@@ -8,6 +8,7 @@ import {
   DEVOPS_GUARANTEES,
   devopsGuaranteeProblem,
   devopsRuntimeProblem,
+  devopsScanInBox,
   devopsUnboxedProblem,
   devopsWorkProblem,
   isDevopsRole,
@@ -172,14 +173,13 @@ describe('DevOps on a Claude Code backend', () => {
 describe('GWP-519: DevOps work per runtime and backend', () => {
   const WORKS = ['box', 'outer', 'scan', 'prep'] as const;
 
-  it('opencode: the inner and the outer box (the guard shell); scan and release prep keep their named refusals', () => {
+  it('opencode: the inner and the outer box (the guard shell) and a scan in the inner box; release prep keeps its named refusal', () => {
     expect(RUNTIME_GUARANTEES.opencode?.devopsGuardShell).toBe(true);
     expect(devopsWorkProblem('opencode', 'qwen3', 'box')).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'outer')).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'outer', { harness: true })).toBeNull();
-    expect(devopsWorkProblem('opencode', 'qwen3', 'scan')).toMatch(
-      /approval ceiling, worktree protection, grant folders.*read-only scan/,
-    );
+    expect(devopsWorkProblem('opencode', 'qwen3', 'scan')).toBeNull();
+    expect(devopsWorkProblem('opencode', 'qwen3', 'scan', { harness: true })).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'prep')).toMatch(
       /^DevOps needs its approval ceiling.*release prep/,
     );
@@ -193,6 +193,21 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(p).not.toMatch(/devops-outside/);
     // the inner box does not need the guard shell
     expect(devopsWorkProblem('opencode', 'qwen3', 'box', env)).toBeNull();
+  });
+
+  it('opencode scan where the guard shell cannot run: refused naming the approval ceiling, the scan and the reason', () => {
+    const env = { guardShellMissing: 'no bash on this computer that the guard shell can cover' };
+    const p = devopsWorkProblem('opencode', 'qwen3', 'scan', env);
+    expect(p).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: /);
+    expect(p).toContain('a read-only scan needs');
+    expect(p).toContain('no bash on this computer that the guard shell can cover');
+    // release prep keeps its own refusal
+    expect(devopsWorkProblem('opencode', 'qwen3', 'prep', env)).toMatch(/release prep/);
+  });
+
+  it('devopsScanInBox: only opencode runs its scans in the inner box', () => {
+    expect(devopsScanInBox('opencode')).toBe(true);
+    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown']) expect(devopsScanInBox(r)).toBe(false);
   });
 
   it('Gemini and Codex (no safety box, no guard shell) refuse every kind of DevOps work, with or without the harness', () => {

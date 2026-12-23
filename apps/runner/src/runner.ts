@@ -167,6 +167,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  devopsScanInBox,
   VAULT_REMOVE_CAPABILITY,
   type VaultWriteCommand,
   type WorktreeSweepResult,
@@ -5042,6 +5043,7 @@ export class Runner {
       boxMissing: this.boxMissing(msg),
       boxBroken: this.boxBroken(msg),
       crossRequestOk: (id, agentId) => firstSight && id === requestId && this.crossRequestOk(id, agentId),
+      scanInBox: devopsScanInBox(msg.agent.runtime),
     });
     if (route.route === 'refuse') {
       const broken = this.boxBroken(msg) ? this.boxMissing(msg) : null;

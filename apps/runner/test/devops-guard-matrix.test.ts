@@ -76,7 +76,7 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       );
   });
 
-  it('opencode runs the inner and the outer box (the guard shell); release prep and scans stay refused', () => {
+  it('opencode runs the inner and the outer box (the guard shell) and scans in the inner box; release prep stays refused', () => {
     expect(verdict('opencode', 'box')).toBeNull();
     // the tidy-up routine runs no AI session: it runs on any runtime
     expect(verdict('opencode', 'hygiene')).toBeNull();
@@ -86,9 +86,8 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('opencode', 'prep')).toMatch(
       /^DevOps needs its approval ceiling, which cannot be held here: .*release prep/,
     );
-    expect(verdict('opencode', 'scan')).toMatch(
-      /approval ceiling, worktree protection, grant folders.*read-only scan/,
-    );
+    // GWP-563: a read-only scan runs in the inner box with the guard shell
+    expect(verdict('opencode', 'scan')).toBeNull();
   });
 
   it('opencode where the guard shell cannot run on this computer: nothing outside the inner box is held (fail closed)', () => {
@@ -98,6 +97,11 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
         new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*\\(${why}\\)`),
       );
     expect(verdict('opencode', 'box', 'devops', why)).toBeNull();
+    // GWP-563: the scan's allowlist and audit sit in the guard shell: refused naming the ceiling and the reason
+    expect(verdict('opencode', 'scan', 'devops', why)).toMatch(
+      new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*read-only scan needs.*`),
+    );
+    expect(verdict('opencode', 'scan', 'devops', why)).toContain(why);
     // the one outer rule the runner and the supervisor share
     expect(devopsOuterProblem({ agent: AGENTS.opencode }, null)).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.opencode }, why)).toContain(why);

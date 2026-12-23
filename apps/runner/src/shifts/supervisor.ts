@@ -74,6 +74,7 @@ import {
   type RepoReport,
   type ResumeState,
   RUNTIME_GUARANTEES,
+  devopsScanInBox,
   renderCardAttachments,
   renderReadableFolders,
   type ServerToRunnerOf,
@@ -250,6 +251,7 @@ import {
   isReadOnlyScan,
   NO_OUTSIDE_REPORT,
   OUTSIDE_HINT,
+  scanBoxNote,
   outsideWay,
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
@@ -2395,8 +2397,9 @@ export class ShiftSupervisor {
     s.releaseTmp = holdAgentTmp(sandbox);
     let cwd = sandbox.scratch;
     // quiet-approvals [B2] (fail closed): only a runtime that builds the box runs a shift inside it
+    // GWP-563: a read-only scan the runtime runs in the inner box needs the box too
     const boxGap =
-      s.devopsMode === 'box'
+      s.devopsMode === 'box' || this.scanInBox(msg)
         ? adapter.boxMissing
           ? adapter.boxMissing({
               model: msg.agent.model,
@@ -2412,7 +2415,7 @@ export class ShiftSupervisor {
     // the conflict's scratch clone, checked for room before the accept and made after it
     let plannedClone: { dir: string; requestDir: string } | null = null;
     // quiet-approvals [B2]: a DevOps shift in a box (inner, or outer after a yes) works in its own request folder
-    if ((s.devopsMode === 'box' || s.devopsMode === 'outside') && msg.devops) {
+    if ((s.devopsMode === 'box' || s.devopsMode === 'outside' || this.scanInBox(msg)) && msg.devops) {
       if (!/^[0-9a-f-]{36}$/i.test(msg.devops.requestId)) {
         this.reject(msg.shiftId, 'internal', 'a DevOps request without a valid request id');
         return;
@@ -2955,6 +2958,8 @@ export class ShiftSupervisor {
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
     if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(this.outerProblemOf(s.msg))}\n`;
+    // GWP-563: a scan in the inner box gets its own note (its scratch is the request folder), never the box note's way out
+    else if (this.scanInBox(msg)) texts.instructions += `\n${scanBoxNote(cwd)}\n`;
     // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
     if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const section = this.deps.maintenance?.noteSection?.(msg.orgId);
@@ -3217,12 +3222,19 @@ export class ShiftSupervisor {
         ? { ...guardFor0, dockerUnavailable: s.docker.reason }
         : guardFor0;
     const devopsGuard = guardFor && installScriptsOff ? { ...guardFor, installScriptsOff: true } : guardFor;
-    const boxed = inBox || s.devopsMode === 'outside';
+    // GWP-563: a read-only scan in the inner box (opencode): boxed, with the scan's guard and no write grant
+    const scanBox = this.scanInBox(msg);
+    const boxed = inBox || s.devopsMode === 'outside' || scanBox;
     if (boxed) s.boxed = true;
-    const boxReadDirs = boxed ? await this.devopsCloneDirs(msg) : [];
+    // the box ignores `addDirs`: a scan's checkouts join the clones it reads
+    const boxReadDirs = scanBox
+      ? [...new Set([...(await this.devopsCloneDirs(msg)), ...scanDirs])]
+      : boxed
+        ? await this.devopsCloneDirs(msg)
+        : [];
     // gate-fixes-5 Always (`allowedPaths`) plus p8's locally remembered folders: both boxes open them through `openGrants`
     const alwaysWrite =
-      boxed && msg.devops
+      boxed && !scanBox && msg.devops
         ? [
             ...new Set([
               ...(msg.devops.access?.allowedPaths ?? []),
@@ -3265,7 +3277,7 @@ export class ShiftSupervisor {
         ...(resumeSessionId ? { resumeSessionId } : {}),
         ...(accountKey !== 'main' ? { account: accountKey } : {}),
         ...(devopsGuard ? { devopsGuard } : {}),
-        ...(inBox ? { devopsBox: true } : {}),
+        ...(inBox || scanBox ? { devopsBox: true } : {}),
         // quiet-approvals phase B: the runner builds the box (inner, or outer after a local yes) around this session
         ...(boxed && msg.devops ? { boxRequestId: msg.devops.requestId } : {}),
         // runner-bare-bin (S7): the trusted audit of a boxed session comes from the model proxy outside the box
@@ -4150,6 +4162,16 @@ export class ShiftSupervisor {
    */
   private outerProblemOf(msg: ShiftStartMsg): string | null {
     return devopsOuterProblem(msg, this.deps.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null);
+  }
+
+  /** GWP-563: a read-only scan the runner runs in its inner box (opencode); never for Claude Code. */
+  private scanInBox(msg: ShiftStartMsg): boolean {
+    return (
+      msg.kind === 'devops' &&
+      msg.agent.isDevops === true &&
+      isReadOnlyScan(msg) &&
+      devopsScanInBox(msg.agent.runtime)
+    );
   }
 
   /** GWP-519: what the agent's runtime's outer box cannot provide yet (opencode: Docker, the tool-folder write). */
