@@ -53,6 +53,7 @@ import {
   identityLast,
   isDelegateServerRpc,
   isHandoffCheckRole,
+  isPathLimitedEdit,
   isPublishRequest,
   isSafeGitRef,
   isTerminalReport,
@@ -398,6 +399,7 @@ import {
   testServicesSpec,
   withReachability,
 } from '../sandbox/test-services.ts';
+import { outsideScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { redact } from '../secrets/redact.ts';
 import type { TargetSecrets } from '../secrets/targets.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
@@ -1019,6 +1021,11 @@ interface ActiveShift {
   identity?: { name: string; email: string; source: string } | null;
   /** What the "merge latest main first" step did (reported with `shift.started`). */
   syncMain?: { result: NonNullable<ShiftStartedSyncMain['result']>; commit?: string; files?: string[] };
+  /**
+   * Path-limited edit: the merge of main was undone because it conflicts in these files the session cannot write. Kept apart
+   * from `syncMain`, which goes on the wire as it is (its `result` is then `skipped_conflict`).
+   */
+  syncMainOutOfScope?: string[];
   /** `origin/<main>` SHAs merged into the card branch this shift: the guard exempts what those merges brought in. */
   mainShas: string[];
   /** Shas of the card's base and working branch (local and origin/): merges of them are exempt in the guard. */
@@ -2786,7 +2793,8 @@ export class ShiftSupervisor {
         if (s.counter) s.counter.briefBytes = Buffer.byteLength(section);
       }
     }
-    if (s.syncMain && msg.kind === 'card') texts.prompt += `\n${mainSyncNote(s.syncMain)}\n`;
+    if (s.syncMain && msg.kind === 'card')
+      texts.prompt += `\n${mainSyncNote(s.syncMain, s.syncMainOutOfScope)}\n`;
     // lean team: the tester runs the E2E specs of the areas the card touches, not the whole suite.
     if (msg.kind === 'card' && msg.brief.e2e) {
       const areas = await e2eAreasSection(msg.brief, s.worktree?.path ?? null).catch(() => undefined);
@@ -3091,12 +3099,7 @@ export class ShiftSupervisor {
     }
     try {
       // path-limited edit: the box's write scope comes from the same globs the guard judges by
-      const scopeGlobs = effectiveWritableGlobs({
-        roleKey: msg.agent.roleKey,
-        permissions: msg.agent.permissions,
-        e2eGlobs: msg.brief.project.e2eGlobs,
-        extraWritableGlobs: extraWritableGlobsOf(msg),
-      });
+      const scopeGlobs = this.scopeGlobsOf(msg);
       s.session = await adapter.start({
         shiftId: msg.shiftId,
         ...(scopeGlobs ? { writeScopeGlobs: scopeGlobs } : {}),
@@ -5129,6 +5132,18 @@ export class ShiftSupervisor {
     };
   }
 
+  /** Path-limited edit: the globs a session's write scope is built from (the same ones the guard judges by). */
+  private scopeGlobsOf(msg: ActiveShift['msg']): string[] | undefined {
+    return (
+      effectiveWritableGlobs({
+        roleKey: msg.agent.roleKey,
+        permissions: msg.agent.permissions,
+        e2eGlobs: msg.brief.project.e2eGlobs,
+        extraWritableGlobs: extraWritableGlobsOf(msg),
+      }) ?? undefined
+    );
+  }
+
   /**
    * After the card worktree exists: the working branch could not take the latest main, so the card branch does. A
    * conflict is left in the worktree when the architect holds the shift (it resolves it); anyone else gets the merge
@@ -5146,6 +5161,10 @@ export class ShiftSupervisor {
     if (sync.report) this.log.warn(`${msg.brief.card.ref}: ${sync.report}`);
     const wt = s.worktree.path;
     const main = msg.prepare.syncMain?.mainBranch ?? msg.worktree?.mainBranch;
+    // path-limited edit: the scope the session will get (its conflicted regular files join it, as at every start); a conflict
+    // in a path that cannot be bound into it (a symlink, a protected git path, a deleted file) is undone, never handed over
+    const pathLimited = msg.agent.permissions.allowedTools.includes('edit') && isPathLimitedEdit(msg.agent);
+    const globs = this.scopeGlobsOf(msg) ?? msg.agent.permissions.writableGlobs ?? [];
     const r = await mergeMainIntoCard(wt, {
       ...(main ? { mainBranch: main } : {}),
       baseBranch: s.worktree.baseBranch,
@@ -5154,6 +5173,15 @@ export class ShiftSupervisor {
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
       signOff: signOffFor(msg.postAs, msg.worktree?.remoteUrlNormalized),
       ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+      ...(pathLimited
+        ? {
+            scopeCheck: (files: string[]) => {
+              const sc = writeScopeFor(wt, globs, { conflicted: files });
+              // a refused scope (too many files): nothing is writable
+              return sc.ok ? outsideScope(wt, sc.scope, files) : files;
+            },
+          }
+        : {}),
     });
     if ('error' in r) {
       this.log.warn(`merging the latest main into ${msg.brief.card.ref} failed: ${r.error}`);
@@ -5163,6 +5191,20 @@ export class ShiftSupervisor {
     if (r.result === 'merged_into_card') {
       s.mainShas.push(r.main);
       s.syncMain = { result: 'merged_into_card', commit: r.commit };
+      return;
+    }
+    if (r.result === 'aborted_out_of_scope') {
+      // already undone; the wire value stays `skipped_conflict` (the paths are kept for the note only)
+      s.syncMain = { result: 'skipped_conflict', files: r.files };
+      s.syncMainOutOfScope = r.outOfScope;
+      this.log.warn(
+        `${msg.brief.card.ref}: the latest main conflicts in files this session cannot write (${r.outOfScope.join(', ')}); the merge was undone`,
+      );
+      this.addProgress(
+        s,
+        'status',
+        `note: the latest main conflicts in files this session cannot write (${r.outOfScope.join(', ')}); the merge was undone`,
+      );
       return;
     }
     // A conflict: the architect resolves it in this shift; no one else can.
@@ -6100,6 +6142,13 @@ export class ShiftSupervisor {
         this.persist(s);
       },
       startMainSha: () => s.mainShas.at(-1),
+      // path-limited edit: the box's bind mounts are fixed, so a conflict outside the scope it started with is undone
+      ...(s.session?.writeScope
+        ? {
+            scopeCheck: (files: string[]) =>
+              outsideScope(s.worktree?.path ?? '', s.session?.writeScope ?? { dirs: [], files: [] }, files),
+          }
+        : {}),
     };
     let r: GitReply;
     if (method === 'git.push')
@@ -8142,7 +8191,7 @@ function architectFields(data: InvestigationData): Partial<InvestigationData> {
 }
 
 /** The note the architect's prompt gets about the merge of the latest main branch. */
-function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>): string {
+export function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>, outOfScope?: string[]): string {
   switch (sync.result) {
     case 'conflict_in_card':
       return [
@@ -8155,7 +8204,9 @@ function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>): string {
     case 'merged_into_card':
       return '## Main branch\nThe working branch could not take the latest main branch directly, so it was merged into this card branch.';
     case 'skipped_conflict':
-      return '## Main branch\nThe latest main branch conflicts with the working branch; it was not merged.';
+      return outOfScope?.length
+        ? `## Main branch\nThe latest main branch conflicts in files you cannot write (${outOfScope.join(', ')}): the merge was undone and the card branch is as before. Work on it as it is.`
+        : '## Main branch\nThe latest main branch conflicts with the working branch; it was not merged.';
   }
 }
 

@@ -2069,8 +2069,21 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   credential removed from every command claude starts and the Vertex key file hidden from the shell. Inside the box `WebFetch`
   reaches only the allowed hosts. On macOS the architect and the writer on Claude Code are refused with the guarantee-based
   message (the runner's sandbox is Linux-only; owner decision on this card).
-- **Merges.** A merge that conflicts in files outside the scope cannot be resolved inside the box (the write fails); the guard
-  still rejects out-of-scope changes at the shift end. Aborting such a merge automatically is a follow-up.
+- **Merges.** A merge of main that conflicts in a file the session cannot write is undone (`git merge --abort` in the
+  worktree, then checked: HEAD back at the pre-merge commit, no `MERGE_HEAD`, nothing unmerged, a clean status) and the paths
+  are reported; no main commit is recorded. At shift start "cannot write" means outside the scope the session will get: its
+  conflicted regular files still join the scope (the architect resolves them), so only paths that cannot be bound (a symlink,
+  a protected git path, a missing file) undo the merge; the shift's note says so and the wire result is `skipped_conflict`.
+  During a shift (`aom git merge-main`) it means outside the scope the running box started with (`RuntimeSession.writeScope`,
+  set by every runtime); the command is refused with the paths. A merge left in progress by an earlier shift is never undone
+  (it may hold uncommitted resolution work). The guard still rejects out-of-scope changes at the shift end.
+- **Chats.** On Claude Code a chat of the architect or the writer in the card worktree runs in the same box: a working
+  mention with its write scope, a read-only mention with an empty scope (the worktree read-only, its shell runs only `aom`).
+  Each start gets a config dir of its own (`config/scoped/chat-<id>-<random>`). Where the box cannot be enforced (macOS, a
+  failing probe) a working mention is refused as a shift is; a read-only mention keeps its unboxed path (it writes nothing).
+- **Transcripts and failed starts.** When a boxed session ends only its own transcript (the session id Claude reported) goes
+  back to the agent's config dir; nothing else leaves the box. A start that fails after the launch closes its egress proxy
+  and removes its temp folder, the scoped config dir and the session's own settings; the cleanup is safe to run twice.
 
 ### Provider keys: workstation and organization
 

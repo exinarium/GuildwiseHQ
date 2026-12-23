@@ -3,6 +3,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -170,10 +171,68 @@ describe("the box's own Claude config dir", () => {
     // the session writes its transcript; a symlinked one is never followed back
     writeFileSync(transcriptFile(dir, cwd, 'sess-1'), 'old\nnew\n');
     symlinkSync(join(agentConfig, '.credentials.json'), transcriptFile(dir, cwd, 'evil-3'));
-    closeScopedConfigDir(dir, agentConfig);
+    closeScopedConfigDir(dir, agentConfig, { cwd, sessionId: 'sess-1' });
     expect(existsSync(dir)).toBe(false);
     expect(readFileSync(resumed, 'utf8')).toBe('old\nnew\n');
     expect(existsSync(transcriptFile(agentConfig, cwd, 'evil-3'))).toBe(false);
+  });
+
+  it("two sessions of one agent: closing one copies back only its own transcript, never another's or other files", () => {
+    const t = realpathSync(homeTemp('csd2-'));
+    const agentConfig = join(t, 'claude');
+    const cwd = join(t, 'w');
+    const otherCwd = join(t, 'other');
+    mkdirSync(dirname(transcriptFile(agentConfig, cwd, 'sess-b')), { recursive: true });
+    writeFileSync(transcriptFile(agentConfig, cwd, 'sess-b'), 'b-original\n');
+    writeFileSync(join(agentConfig, 'settings.json'), 'real');
+    const a = openScopedConfigDir({ agentDir: t, agentConfigDir: agentConfig, sessionRef: 'shift-a', cwd });
+    const b = openScopedConfigDir({
+      agentDir: t,
+      agentConfigDir: agentConfig,
+      sessionRef: 'chat-b',
+      cwd,
+      resumeSessionId: 'sess-b',
+    });
+    // session A writes its own transcript, forges B's (also under another project key) and a settings file
+    mkdirSync(dirname(transcriptFile(a, cwd, 'sess-a')), { recursive: true });
+    writeFileSync(transcriptFile(a, cwd, 'sess-a'), 'a\n');
+    writeFileSync(transcriptFile(a, cwd, 'sess-b'), 'forged\n');
+    mkdirSync(dirname(transcriptFile(a, otherCwd, 'sess-b')), { recursive: true });
+    writeFileSync(transcriptFile(a, otherCwd, 'sess-b'), 'forged\n');
+    writeFileSync(join(a, 'settings.json'), 'forged');
+    writeFileSync(transcriptFile(b, cwd, 'sess-b'), 'b-original\nb-new\n');
+
+    closeScopedConfigDir(a, agentConfig, { cwd, sessionId: 'sess-a' });
+    expect(existsSync(a)).toBe(false);
+    expect(readFileSync(transcriptFile(agentConfig, cwd, 'sess-a'), 'utf8')).toBe('a\n');
+    expect(readFileSync(transcriptFile(agentConfig, cwd, 'sess-b'), 'utf8')).toBe('b-original\n');
+    expect(existsSync(transcriptFile(agentConfig, otherCwd, 'sess-b'))).toBe(false);
+    expect(readFileSync(join(agentConfig, 'settings.json'), 'utf8')).toBe('real');
+
+    // B, still running, closes later: its own transcript comes back (resume keeps working)
+    closeScopedConfigDir(b, agentConfig, { cwd, sessionId: 'sess-b' });
+    expect(readFileSync(transcriptFile(agentConfig, cwd, 'sess-b'), 'utf8')).toBe('b-original\nb-new\n');
+    expect(readFileSync(transcriptFile(agentConfig, cwd, 'sess-a'), 'utf8')).toBe('a\n');
+  });
+
+  it('the own transcript under another project key comes back under that key; without a session id nothing does', () => {
+    const t = realpathSync(homeTemp('csd3-'));
+    const agentConfig = join(t, 'claude');
+    const cwd = join(t, 'w');
+    const elsewhere = join(t, 'elsewhere');
+    const dir = openScopedConfigDir({ agentDir: t, agentConfigDir: agentConfig, sessionRef: 's', cwd });
+    mkdirSync(dirname(transcriptFile(dir, elsewhere, 'sess-x')), { recursive: true });
+    writeFileSync(transcriptFile(dir, elsewhere, 'sess-x'), 'x\n');
+    closeScopedConfigDir(dir, agentConfig, { cwd, sessionId: 'sess-x' });
+    expect(readFileSync(transcriptFile(agentConfig, elsewhere, 'sess-x'), 'utf8')).toBe('x\n');
+
+    const none = openScopedConfigDir({ agentDir: t, agentConfigDir: agentConfig, sessionRef: 'n', cwd });
+    mkdirSync(dirname(transcriptFile(none, cwd, 'sess-y')), { recursive: true });
+    writeFileSync(transcriptFile(none, cwd, 'sess-y'), 'y\n');
+    closeScopedConfigDir(none, agentConfig, { cwd });
+    closeScopedConfigDir(none, agentConfig, { cwd, sessionId: '../evil' });
+    expect(existsSync(none)).toBe(false);
+    expect(existsSync(transcriptFile(agentConfig, cwd, 'sess-y'))).toBe(false);
   });
 });
 
@@ -206,6 +265,7 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
     });
   }
   const launches: HarnessLaunch[] = [];
+  let cleanups = 0;
   const adapter = new ClaudeCodeAdapter(
     ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off', authMode: 'api_key', apiKey: 'sk-ant-own-key' }),
     paths,
@@ -220,12 +280,53 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
         return {
           command: { bin: l.cmd.bin, args: l.cmd.args, env: l.cmd.env },
           proxy: { denied: () => [] } as never,
-          cleanup: async () => {},
+          cleanup: async () => {
+            cleanups++;
+          },
         };
       },
     },
   );
-  const start = async (roleKey: string, model = 'sonnet') => {
+  const agentOf = (roleKey: string, model = 'sonnet') => {
+    const r = role(roleKey);
+    return {
+      agentId: A,
+      name: 'Bob',
+      roleKey: r.key,
+      seniority: 'senior',
+      runtime: 'claude-code',
+      model,
+      skills: [],
+      permissions: r.permissions,
+      isDevops: false,
+    };
+  };
+  const startChat = async (
+    roleKey: string,
+    o: { work?: boolean; readOnly?: boolean; cwd?: string; logFile?: string } = {},
+  ) => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await adapter.startChat({
+        chatId: 'c1',
+        message: 'hi',
+        cwd: o.cwd ?? cwd,
+        sandbox,
+        env: {},
+        readOnly: o.readOnly ?? !o.work,
+        ...(o.work ? { work: true } : {}),
+        ...(o.logFile ? { logFile: o.logFile } : {}),
+        agent: agentOf(roleKey),
+      } as never);
+      for await (const _ of s.events()) {
+        // drain
+      }
+      return s;
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  };
+  const start = async (roleKey: string, model = 'sonnet', o: { logFile?: string } = {}) => {
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
       const r = role(roleKey);
@@ -238,6 +339,7 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
         addDirs: [],
         env: {},
         maxShiftMinutes: 5,
+        ...(o.logFile ? { logFile: o.logFile } : {}),
         agent: {
           agentId: A,
           name: 'Bob',
@@ -253,11 +355,12 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
       for await (const _ of s.events()) {
         // drain
       }
+      return s;
     } finally {
       delete process.env.AOM_CLAUDE_SMOKE;
     }
   };
-  return { t, cwd, launches, start, adapter, sandbox };
+  return { t, cwd, launches, start, startChat, adapter, sandbox, cleanups: () => cleanups };
 }
 
 describe('Claude Code: path-limited edit in the runner sandbox', () => {
@@ -333,3 +436,122 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
     expect(linux.launches).toEqual([]);
   });
 });
+
+describe('Claude Code: the session carries its write scope', () => {
+  it("a path-limited shift's session names the scope its box started with; a builder's has none", async () => {
+    const w = await world();
+    const s = await w.start('architect');
+    expect(s.writeScope?.dirs).toContain(join(w.cwd, 'docs'));
+    const b = await (await world({ probeOk: false })).start('builder');
+    expect(b.writeScope).toBeUndefined();
+  });
+});
+
+describe('Claude Code: chats of a path-limited agent run in the runner box', () => {
+  const scopedOf = (w: Awaited<ReturnType<typeof world>>) =>
+    join(dirname(w.sandbox.home), 'config', 'scoped');
+
+  for (const roleKey of ['architect', 'writer'])
+    for (const kind of ['work', 'mention'] as const)
+      it(`${roleKey}: a ${kind === 'work' ? 'work chat' : 'read-only mention'} in the card worktree starts in the box`, async () => {
+        const w = await world();
+        const s = await w.startChat(roleKey, kind === 'work' ? { work: true } : { readOnly: true });
+        expect(w.launches).toHaveLength(1);
+        const l = w.launches[0] as HarnessLaunch;
+        const configDir = l.cmd.env.CLAUDE_CONFIG_DIR as string;
+        expect(configDir.startsWith(join(scopedOf(w), 'chat-c1-'))).toBe(true);
+        // the box's config dir is gone after the turn; the agent's own config dir is never bound
+        expect(existsSync(configDir)).toBe(false);
+        for (const m of harnessMounts(l.sandbox))
+          expect(m.dest === w.sandbox.configDir || m.dest.startsWith(`${w.sandbox.configDir}/`)).toBe(false);
+        // the worktree itself is read-only; only the scope is writable
+        expect(harnessMounts(l.sandbox).find((m) => m.dest === w.cwd)?.kind).toBe('ro-bind');
+        expect(JSON.stringify(l.cmd.env)).not.toContain('sk-ant-own-key');
+        expect(l.testServices).toBeUndefined();
+        if (kind === 'work') {
+          expect(l.sandbox.writeScope?.dirs).toContain(join(w.cwd, 'docs'));
+          expect(s.writeScope?.dirs).toContain(join(w.cwd, 'docs'));
+          expect(l.aomOnlyShell).toBeUndefined();
+          if (realBwrap)
+            expectScopedWrites(l.sandbox, {
+              allowedFile: 'README.md',
+              blockedFile: 'package.json',
+              outside: w.t,
+            });
+        } else {
+          expect(l.sandbox.writeScope).toEqual({ dirs: [], files: [] });
+          expect(l.sandbox.mayCommit).toBe(false);
+          expect(l.aomOnlyShell).toBe(true);
+        }
+      });
+
+  it('two turns of the same chat get config dirs of their own', async () => {
+    const w = await world();
+    await w.startChat('architect', { work: true });
+    await w.startChat('architect', { work: true });
+    const [a, b] = w.launches.map((l) => l.cmd.env.CLAUDE_CONFIG_DIR);
+    expect(a).not.toBe(b);
+  });
+
+  it('where the box cannot be enforced: a work chat is refused as a shift is, a read-only mention keeps its path', async () => {
+    for (const w of [await world({ platform: 'darwin' }), await world({ probeOk: false })]) {
+      await expect(w.startChat('architect', { work: true })).rejects.toThrow(
+        /runtime_role_refused: path-limited edit cannot be enforced on this workstation/,
+      );
+      await w.startChat('writer', { readOnly: true });
+      expect(w.launches).toEqual([]);
+    }
+  });
+
+  it('other chats are unchanged: a builder, a chat in the scratch folder, a business role', async () => {
+    const w = await world();
+    await w.startChat('builder', { work: true });
+    await w.startChat('architect', { readOnly: true, cwd: w.sandbox.scratch });
+    await w.startChat(BUSINESS_ROLES[0]?.key as string, { readOnly: true });
+    expect(w.launches).toEqual([]);
+  });
+});
+
+describe('Claude Code: a scoped start that fails releases what it created', () => {
+  it('spawn throws after the launch: the proxy, the scoped config dir and the own settings go; the error reaches the caller', async () => {
+    const w = await world();
+    const blocker = join(w.t, 'not-a-dir');
+    writeFileSync(blocker, 'x');
+    const registry = join(dirname(w.sandbox.home), 'config');
+    await expect(
+      w.start('architect', 'sonnet', { logFile: join(blocker, 'log', 'shift.log') }),
+    ).rejects.toThrow(/ENOTDIR|EEXIST/);
+    expect(w.launches).toHaveLength(1);
+    expect(w.cleanups()).toBe(1);
+    expect(existsSync(join(registry, 'scoped', 'zz'))).toBe(false);
+    // the session's own settings folder (the `--settings` file the launch named) is gone too
+    const own = ownSettingsOf(w.launches[0] as HarnessLaunch);
+    expect(own).toContain(join('scoped', 'zz'));
+    expect(existsSync(own)).toBe(false);
+    expect(existsSync(dirname(own))).toBe(false);
+    // the start after it works as usual (nothing left behind blocks it)
+    await w.start('architect');
+    expect(w.cleanups()).toBe(2);
+  });
+
+  it('the same for a chat in the box', async () => {
+    const w = await world();
+    const blocker = join(w.t, 'not-a-dir');
+    writeFileSync(blocker, 'x');
+    await expect(w.startChat('writer', { work: true, logFile: join(blocker, 'chat.log') })).rejects.toThrow(
+      /ENOTDIR|EEXIST/,
+    );
+    expect(w.cleanups()).toBe(1);
+    const scoped = join(dirname(w.sandbox.home), 'config', 'scoped');
+    expect(existsSync(scoped) ? readdirSync(scoped) : []).toEqual([]);
+    const own = ownSettingsOf(w.launches[0] as HarnessLaunch);
+    expect(existsSync(dirname(own))).toBe(false);
+  });
+});
+
+/** The session's own settings file a launch hands to claude (`--settings <file>`). */
+function ownSettingsOf(l: HarnessLaunch): string {
+  const i = l.cmd.args.indexOf('--settings');
+  expect(i).toBeGreaterThanOrEqual(0);
+  return l.cmd.args[i + 1] as string;
+}

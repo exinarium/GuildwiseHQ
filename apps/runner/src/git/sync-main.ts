@@ -189,6 +189,11 @@ export type CardMergeOutcome =
   | { result: 'merged_into_card'; commit: string; main: string }
   /** The merge is left in progress in the worktree. */
   | { result: 'conflict_in_card'; files: string[]; main: string }
+  /**
+   * Path-limited edit: the merge conflicted in files the session cannot write (`outOfScope`), so it was undone; the worktree is
+   * back at its pre-merge commit, clean, with no merge in progress.
+   */
+  | { result: 'aborted_out_of_scope'; files: string[]; outOfScope: string[]; main: string }
   | { result: 'up_to_date'; main: string };
 
 /**
@@ -207,6 +212,11 @@ export async function mergeMainIntoCard(
     auth?: GitAuth;
     /** "Sign off commits (DCO)" is on for the repository. */
     signOff?: boolean;
+    /**
+     * Path-limited edit: of the conflicted files (worktree-relative), the ones the session cannot write. Any: the merge is
+     * undone (`aborted_out_of_scope`). Absent: a conflict is left in place as always.
+     */
+    scopeCheck?: (conflicted: string[]) => string[];
   },
 ): Promise<CardMergeOutcome | { error: string }> {
   let main = opts.mainBranch;
@@ -326,8 +336,33 @@ export async function mergeMainIntoCard(
       await git(worktree, ['merge', '--abort']);
       return { error: `git merge ${mainSha} failed: ${(again.stderr || again.stdout).trim().slice(0, 300)}` };
     }
+    // path-limited edit: a conflict in a file the session cannot write is never handed to it; the merge is undone and the
+    // worktree checked to be exactly as before
+    const outOfScope = opts.scopeCheck ? opts.scopeCheck(files) : [];
+    if (outOfScope.length) {
+      const undone = await undoMerge(worktree, head);
+      if (undone) return { error: `the merge of main could not be undone cleanly: ${undone}` };
+      return { result: 'aborted_out_of_scope', files, outOfScope, main: mainSha };
+    }
     return { result: 'conflict_in_card', files, main: mainSha };
   });
+}
+
+/**
+ * `git merge --abort` in the worktree, then checks that nothing of the merge is left: HEAD is `head` again, no MERGE_HEAD, no
+ * unmerged file, no change to a tracked file. Null when all holds, else what does not.
+ */
+async function undoMerge(worktree: string, head: string): Promise<string | null> {
+  const r = await git(worktree, ['merge', '--abort']);
+  if (r.exitCode !== 0) return `git merge --abort failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`;
+  const now = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+  if (now !== head) return `HEAD is ${now.slice(0, 12) || 'gone'}, not ${head.slice(0, 12)}`;
+  if (await mergeInProgress(worktree)) return 'a merge is still in progress';
+  const unmerged = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout.trim();
+  if (unmerged) return `files are still unmerged: ${unmerged.split('\n').slice(0, 5).join(', ')}`;
+  const status = (await git(worktree, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim();
+  if (status) return `the worktree is not clean: ${status.split('\n').slice(0, 5).join(', ')}`;
+  return null;
 }
 
 /** Is a merge in progress in the worktree (conflicted or waiting for `git commit`)? */
