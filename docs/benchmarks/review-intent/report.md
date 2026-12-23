@@ -1,5 +1,8 @@
 # Review benchmark: set 1.1 and the reviewer prompt before and after intent, scope and test-quality review
 
+Re-measured after GWP-437 and the reviewer shell fix: see
+[../review-remeasure/GWP-510/summary.md](../review-remeasure/GWP-510/summary.md).
+
 ## What was measured
 
 - **Path:** PR review (`PrReviewCommands.run`, offline replay on local bare hosts). This is not the board's Review

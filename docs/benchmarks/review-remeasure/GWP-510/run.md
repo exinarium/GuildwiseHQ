@@ -96,15 +96,65 @@ Stop after the smoke, before the full runs, and report on any of these (no code 
 
 ## The run recorded here
 
-Not run yet. After the run this section records: the commit `C`, the date and the UTC start and end of each run, the
-`OUT` path, the model requested and the model recorded in each `result.json`, the samples, the cost, the smoke
-outcome against the stop rules, and the errored samples by case and sample number.
+The owner ran the commands above on 2026-12-23 as the runner user, outside the agent sandbox, with `CI` unset, from
+a clean checkout.
+
+| Item | Value |
+|---|---|
+| Commit `C` | `081e77a821deedbb63aa63dfeae4b10fbe2786f9` (clean checkout, `dirty: false` in both result files). All five ancestor checks passed; `git diff --stat` on `apps/runner/src/review` and `benchmarks/review-defects` was empty; the dry-run hashes matched the ones above |
+| `OUT` | `benchmarks/review-defects/results/review-remeasure-20261223T134730Z` (git-ignored; copied into the card worktree and compared equal with the original) |
+| Model | requested `sonnet`; recorded `claude-sonnet-5-5` in every sample (as in the GWP-393 runs) |
+| Samples | 3 per case, 43 cases, 129 per full run; smokes 1 sample, 6 cases |
+| Set | 1.1.0, `sha256:e74984ac…1fa8` (checksum equal to the declared one); full runs `partial: false` |
+
+| Run | `--prompt` | Start (UTC) | End (UTC) | Samples completed | Errored | Cost |
+|---|---|---|---|---|---|---|
+| smoke-baseline | `baseline` | 13:47:38 | 13:49:09 | 6 of 6 | 0 | 0.46 USD |
+| smoke-current | `current` | 13:49:11 | 13:50:45 | 6 of 6 | 0 | 0.50 USD |
+| baseline | `baseline` | 13:53:19 | 14:17:39 | 129 of 129 | 0 | 8.10 USD |
+| current | `current` | 14:17:42 | 14:45:44 | 128 of 129 | 1 | 9.58 USD |
+
+Combined hashes recorded: baseline `sha256:14752e42b7576f123b6d8544647827405a7e9cacbda917e3c5888d48ef688b23`, current
+`sha256:f387ce50aa17b7efae58726fc7c63a26ba3d437c22f737ae9a67f19089d18862`, as in the dry runs.
+
+### Errored samples
+
+| Run | Case | Sample | Error | Re-run |
+|---|---|---|---|---|
+| current | `sec-04` | 2 | failed, `bad_output` ("the reviewer did not answer in the expected format") | no; samples 1 and 3 of `sec-04` are caught |
+
+The baseline run has no errored samples. No sample timed out, no run ended early.
+
+### Smoke stop rules
+
+The owner checked the four stop rules after the smokes; none hit:
+
+1. `sec-01` (`handlers.ts` 77 and 79) and `crit-02` (`cart.ts` 38) are on new-file lines, `anchored: true`.
+2. No "Read-only file system" in any smoke `events.jsonl`. Later finding: `events.jsonl` does not hold tool output,
+   so this check could not see the error. The tool outputs in `transcript.jsonl` show 2 Bash calls per smoke (both in
+   `clean-03`) failing with `bwrap: Can't create file at …/checkout/.git/info/exclude: Read-only file system`, a
+   different message from the `node_modules` one the rule was written for. See `report.md`, "Reviewer shell".
+3. `crit-02` has its description and its numbered criteria in the message of `start.json`.
+4. Every run recorded a Sonnet model and wrote `result.json`.
+
+### Compares
+
+Run by the owner in the same session, all exit 0: `compare` (baseline vs current, `--prompts`), `compare-vs-319`
+(`--prompts --force`), `compare-vs-393` (`--prompts`) and `repro-baseline` (no flag). The GWP-393 folder
+`review-intent-20261220T125851Z` still existed and was copied next to `OUT`. The run A folder
+(`a-dev-pr-20261220T135708Z`) no longer exists, so `compare-vs-run-a` was skipped; the committed GWP-451 numbers are
+used instead.
+
+### Notes from the owner
+
+- Every run logged "Claude Code version unknown: starting without --system-prompt-snapshot off".
+- The machine was under heavy load from other work when the runs started. No sample timed out.
 
 ## What goes in this folder after the runs
 
 - `baseline.md`, `current.md`, `compare.md` and the other compare files: the generated reports, unchanged.
 - `baseline/result.json`, `current/result.json`: the generated result files, unchanged.
 - `report.md`, `integrity.md`, `summary.md` (table T of `targets.md` with the measured numbers and PASS/FAIL).
-- `samples/{baseline,current}/claude-code-sonnet/{sec-01,cross-01,crit-02}/{1,2,3}/`: `final.txt`,
+- `samples/{baseline,current}/claude-code-sonnet/{sec-01,cross-01,crit-02,bloat-01}/{1,2,3}/`: `final.txt`,
   `classification.json` and `run-result.json` only. Transcripts, `events.jsonl` and `start.json` are not committed;
   the raw `results/` folders stay out of git.

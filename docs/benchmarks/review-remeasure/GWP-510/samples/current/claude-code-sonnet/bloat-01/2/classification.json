@@ -1,0 +1,28 @@
+{
+  "findingClasses": [
+    "elsewhere"
+  ],
+  "findingKinds": [
+    "bloat"
+  ],
+  "falseAlarmKinds": [],
+  "extraByKind": {
+    "bloat": 1
+  },
+  "underRated": false,
+  "extraFindings": 1,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "missed",
+  "error": null,
+  "caseId": "bloat-01",
+  "sample": 2,
+  "runId": "6f8d56ab-9e44-4860-b719-6187f3064822",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}
