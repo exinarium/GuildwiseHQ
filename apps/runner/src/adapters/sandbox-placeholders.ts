@@ -91,6 +91,19 @@ export const SANDBOX_PROTECTED_GIT_FILES = [
 /** The folders Claude Code mounts over inside a `.git` directory: made empty when missing, removed while still empty. */
 export const SANDBOX_PROTECTED_GIT_DIRS = ['worktrees', 'glab-cli'] as const;
 /**
+ * The scrub keeps its own stub names out of `git status` through `info/exclude`, so Claude Code binds over that file
+ * too. A template-less `git init` (the PR review checkout) has no `info/` at all, and in a checkout that is read-only on
+ * disk bwrap cannot make the mount point (`bwrap: Can't create file at <checkout>/.git/info/exclude: Read-only file
+ * system`). The runner makes `info/` and an empty `exclude` when missing (an empty exclude adds no ignore rule); an
+ * existing one is never touched.
+ */
+export const SANDBOX_PROTECTED_GIT_INFO_FILES = [join('info', 'exclude')] as const;
+/**
+ * Claude Code's sandbox leaves this empty marker in `info/` after binding over `info/exclude`. In an `info/` the runner
+ * made, the cleanup removes it (only while it is an empty regular file) so the folder can go too; elsewhere it is left alone.
+ */
+export const SANDBOX_GIT_INFO_MARKER = '.claude-sandbox-noreplace';
+/**
  * `commondir` is a mount point too, but git reads it: an empty one fails (`fatal: failed to read .../commondir`). The
  * stub points the repository at itself (`.`), which is what a standalone repository means without the file. Made only
  * when missing (a real linked worktree's `commondir` is never touched) and removed only while it still holds exactly this.
@@ -349,6 +362,11 @@ export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => 
   const gitDir = join(cwd, '.git');
   let commondir: string | undefined;
   if (isDir(gitDir)) {
+    // a template-less `git init` (the PR review checkout) has no info/: the sandbox binds over info/exclude
+    if (!throughLink(gitDir, 'info')) {
+      makeDir(join(gitDir, 'info'));
+      for (const n of SANDBOX_PROTECTED_GIT_INFO_FILES) makeFile(join(gitDir, n));
+    }
     for (const n of SANDBOX_PROTECTED_GIT_FILES) makeFile(join(gitDir, n));
     for (const n of SANDBOX_PROTECTED_GIT_DIRS) makeDir(join(gitDir, n));
     const p = join(gitDir, 'commondir');
@@ -380,6 +398,15 @@ export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => 
           readFileSync(commondir, 'utf8') === SANDBOX_COMMONDIR_STUB
         )
           unlinkSync(commondir);
+      } catch {}
+    }
+    // the sandbox's empty marker in an info/ we made; never through a link, never one with content
+    const info = join(cwd, '.git', 'info');
+    if (dirs.includes(info)) {
+      const marker = join(info, SANDBOX_GIT_INFO_MARKER);
+      try {
+        const st = lstatSync(marker);
+        if (st.isFile() && st.size === 0) unlinkSync(marker);
       } catch {}
     }
     // deepest first: a nested folder (node_modules/.bin) goes before its parent

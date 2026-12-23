@@ -494,16 +494,23 @@ async function carryOut(
     try {
       t = await runBacklogTriage(ctx, ceo, f.triage, now);
     } catch (err) {
-      // Release and asked triage keep their path. A sweep that stops on an error ends as failed, so the organization's
-      // next sweep starts on a later pass and the rest of this pass goes on.
-      if (f.triage.trigger !== 'sweep') throw err;
-      ctx.log.error({ err, orgId: ceo.orgId, runKey: f.triage.runKey }, 'backlog sweep failed');
+      // A triage run that stops on an error ends as failed, whatever started it: the rest of this pass goes on and the
+      // run is not tried again (a sweep also frees the organization's sweep slot for a later pass).
+      const sweep = f.triage.trigger === 'sweep';
+      ctx.log.error(
+        { err, orgId: ceo.orgId, runKey: f.triage.runKey, trigger: f.triage.trigger },
+        sweep ? 'backlog sweep failed' : 'backlog triage failed',
+      );
       await endTriageRun(ctx.pool, f.triage, level, 'failed', now);
       return {
         ...base,
         verdict: 'act',
         outcome: 'failed',
-        did: 'Started a backlog sweep; it stopped on an error',
+        did: sweep
+          ? 'Started a backlog sweep; it stopped on an error'
+          : f.triage.trigger === 'release'
+            ? 'Started the backlog triage after a release; it stopped on an error'
+            : 'Started a backlog triage; it stopped on an error',
         why: (err as Error).message?.slice(0, 300),
       };
     }

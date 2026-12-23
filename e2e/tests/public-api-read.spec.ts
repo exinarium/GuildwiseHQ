@@ -353,7 +353,7 @@ test.describe('with cards, comments and backlog items in the project', () => {
 
   test('a project outside the key is 404, its cards and backlog too, without data', async () => {
     const proj = await admin.post('/api/projects', {
-      data: { key: 'PAX', name: 'Public API outside project' },
+      data: { key: 'PRX', name: 'Public API outside project' },
     });
     expect(proj.status(), await proj.text()).toBe(201);
     const otherId = (await proj.json()).project.id as string;

@@ -165,9 +165,10 @@ export async function detectTriageNeeds(db: Queryable, orgId: string, now: Date)
 }
 
 /**
- * Ends a sweep that cannot finish (failed or cancelled), so the organization's next sweep may start on a later pass.
- * The run row is written when the error came before it existed: the project then has a run this week and is not picked
- * again, so it cannot block the queue. `counts.ended` records why it ended.
+ * Ends a triage run that cannot finish (failed or cancelled), whatever started it, so it is not tried again and the
+ * organization's next sweep may start on a later pass. The run row is written when the error came before it existed:
+ * the project then has a run this week and is not picked again, so it cannot block the queue; a release run also keeps
+ * its `release_at`, which is what stops the same release from being detected again. `counts.ended` records why it ended.
  */
 export async function endTriageRun(
   db: Queryable,
@@ -178,11 +179,22 @@ export async function endTriageRun(
 ): Promise<void> {
   await exec(
     db,
-    `INSERT INTO backlog_triage_runs (run_key, org_id, project_id, trigger, level, started_at, completed_at, counts)
-     VALUES ($1,$2,$3,$4,$5,$6,$6,jsonb_build_object('ended',$7::text))
+    `INSERT INTO backlog_triage_runs (run_key, org_id, project_id, trigger, release_label, release_at, level, started_at,
+                                      completed_at, counts)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,jsonb_build_object('ended',$9::text))
      ON CONFLICT (run_key) DO UPDATE SET completed_at=EXCLUDED.completed_at,
        counts = backlog_triage_runs.counts || EXCLUDED.counts`,
-    [run.runKey, run.orgId, run.projectId, run.trigger, level, now, ended],
+    [
+      run.runKey,
+      run.orgId,
+      run.projectId,
+      run.trigger,
+      run.releaseLabel ?? null,
+      run.releaseAt ?? null,
+      level,
+      now,
+      ended,
+    ],
   );
 }
 
@@ -370,12 +382,17 @@ export async function runBacklogTriage(
 ): Promise<TriageRunResult> {
   const db = ctx.pool;
   const level = involvementOf(ceo.policy).level;
-  if (
-    run.trigger === 'sweep' &&
-    !(await one(db, `SELECT 1 FROM projects WHERE id=$1 AND status='active'`, [run.projectId]))
-  ) {
+  // a run of any trigger on a project that is no longer active (archived) ends as cancelled and is not picked up again
+  if (!(await one(db, `SELECT 1 FROM projects WHERE id=$1 AND status='active'`, [run.projectId]))) {
     await endTriageRun(db, run, level, 'cancelled', now);
-    return { complete: true, did: 'Stopped the backlog sweep: the project is no longer active.', counts: {} };
+    return {
+      complete: true,
+      did:
+        run.trigger === 'sweep'
+          ? 'Stopped the backlog sweep: the project is no longer active.'
+          : 'Stopped the backlog triage: the project is no longer active.',
+      counts: {},
+    };
   }
   await exec(
     db,

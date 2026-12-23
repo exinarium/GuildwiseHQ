@@ -66,6 +66,8 @@ async function runBashAs(
     mention?: boolean;
     /** A PR review checkout: the tree loses its write bit on disk after the placeholders are made (createReviewCheckout). */
     readOnlyOnDisk?: boolean;
+    /** The repository is made with `git init --template=` like createReviewCheckout: its `.git` has no `info/`. */
+    templateless?: boolean;
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
@@ -103,7 +105,7 @@ async function runBashAs(
     spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'init'], { env: gitEnv });
     spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'X-1', cwd]);
   } else if (opts.cwdKind !== 'scratch') {
-    spawnSync('git', ['init', '-q', '-b', 'main', cwd]);
+    spawnSync('git', ['init', '-q', ...(opts.templateless ? ['--template='] : []), '-b', 'main', cwd]);
     spawnSync('git', ['-C', cwd, 'commit', '-q', '--allow-empty', '-m', 'init'], {
       env: {
         ...process.env,
@@ -347,6 +349,36 @@ describe.skipIf(!enabled)(
       for (const r of [read, write])
         for (const n of ['node_modules', '.claude']) expect(existsSync(join(r.cwd, n)), n).toBe(false);
     }, 240_000);
+
+    it('reviewer with the scrub on in a template-less checkout read-only on disk (PR review): caller search and status work', async () => {
+      // the GWP-510 benchmark: `bwrap: Can't create file at <checkout>/.git/info/exclude: Read-only file system` on
+      // caller searches and test runs; createReviewCheckout inits with an empty template, so `.git` has no info/
+      const opts = { scrub: true, readOnlyOnDisk: true, templateless: true };
+      for (const [command, marker] of [
+        ['git grep -n init -- . ; echo PROBE-GREP', 'PROBE-GREP'],
+        ['git status --short; echo PROBE-STATUS', 'PROBE-STATUS'],
+        ['ls -a; echo PROBE-LS', 'PROBE-LS'],
+      ] as const) {
+        const r = await runBashAs('reviewer', command, opts);
+        expect(r.output, r.stderr).not.toContain("Can't create file");
+        expect(r.output, r.stderr).not.toContain("Can't mkdir");
+        expect(r.output, r.stderr).not.toMatch(/has been denied/i);
+        expect(r.output, r.stderr).toContain(marker);
+        // the info/ the runner made is gone again
+        expect(existsSync(join(r.cwd, '.git', 'info')), command).toBe(false);
+      }
+      const write = await runBashAs('reviewer', 'git tag PROBE-write 2>&1', opts);
+      expect(write.output, write.stderr).not.toContain("Can't create file");
+      expect(write.output, write.stderr).not.toMatch(/has been denied/i);
+      expect(write.output, write.stderr).toMatch(
+        /Read-only file system|Permission denied|cannot lock|unable to/i,
+      );
+      expect(
+        spawnSync('git', ['-C', write.cwd, 'tag', '--list', 'PROBE-write'], {
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe('');
+    }, 480_000);
   },
 );
 

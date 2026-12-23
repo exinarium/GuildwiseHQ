@@ -13,10 +13,12 @@ import { describe, expect, it } from 'vitest';
 import {
   createSandboxPlaceholders,
   SANDBOX_COMMONDIR_STUB,
+  SANDBOX_GIT_INFO_MARKER,
   SANDBOX_PROTECTED_DIRS,
   SANDBOX_PROTECTED_FILES,
   SANDBOX_PROTECTED_GIT_DIRS,
   SANDBOX_PROTECTED_GIT_FILES,
+  SANDBOX_PROTECTED_GIT_INFO_FILES,
   SCRUB_STUB_DIRS,
 } from '../src/adapters/sandbox-placeholders.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
@@ -190,5 +192,111 @@ describe('sandbox placeholders for a read-only worktree (hotfix #72)', () => {
     drop();
     expect(existsSync(join(cwd, '.claude', 'notes.md'))).toBe(true);
     expect(existsSync(join(cwd, '.claude', 'agents'))).toBe(false);
+  });
+});
+
+describe(".git/info/exclude is a mount point (bwrap: Can't create file at <checkout>/.git/info/exclude)", () => {
+  it('a template-less repository (the PR review checkout) gets info/ and an empty exclude, removed again', () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    expect(existsSync(join(cwd, '.git', 'info'))).toBe(false);
+    const drop = createSandboxPlaceholders(cwd);
+    expect(lstatSync(join(cwd, '.git', 'info')).isDirectory()).toBe(true);
+    for (const n of SANDBOX_PROTECTED_GIT_INFO_FILES) {
+      const st = lstatSync(join(cwd, '.git', n));
+      expect(st.isFile(), n).toBe(true);
+      expect(st.size, n).toBe(0);
+    }
+    // git still works with the empty exclude
+    const status = spawnSync('git', ['-C', cwd, 'status', '--porcelain'], { encoding: 'utf8' });
+    expect(status.status).toBe(0);
+    drop();
+    expect(existsSync(join(cwd, '.git', 'info', 'exclude'))).toBe(false);
+    expect(existsSync(join(cwd, '.git', 'info'))).toBe(false);
+  });
+
+  it('an existing exclude is never changed or removed', () => {
+    const cwd = tmp();
+    mkdirSync(join(cwd, '.git', 'info'), { recursive: true });
+    writeFileSync(join(cwd, '.git', 'info', 'exclude'), '*.log\n');
+    const drop = createSandboxPlaceholders(cwd);
+    expect(readFileSync(join(cwd, '.git', 'info', 'exclude'), 'utf8')).toBe('*.log\n');
+    drop();
+    expect(readFileSync(join(cwd, '.git', 'info', 'exclude'), 'utf8')).toBe('*.log\n');
+    // an existing empty info/ gets the exclude, and keeps the folder at cleanup
+    const empty = tmp();
+    mkdirSync(join(empty, '.git', 'info'), { recursive: true });
+    const dropEmpty = createSandboxPlaceholders(empty);
+    expect(existsSync(join(empty, '.git', 'info', 'exclude'))).toBe(true);
+    dropEmpty();
+    expect(existsSync(join(empty, '.git', 'info', 'exclude'))).toBe(false);
+    expect(lstatSync(join(empty, '.git', 'info')).isDirectory()).toBe(true);
+  });
+
+  it('never creates the exclude through a symbolic link, and nothing in a linked worktree', () => {
+    const cwd = tmp();
+    mkdirSync(join(cwd, '.git'));
+    mkdirSync(join(cwd, 'outside'));
+    symlinkSync(join(cwd, 'outside'), join(cwd, '.git', 'info'));
+    const drop = createSandboxPlaceholders(cwd);
+    expect(existsSync(join(cwd, 'outside', 'exclude'))).toBe(false);
+    drop();
+    expect(lstatSync(join(cwd, '.git', 'info')).isSymbolicLink()).toBe(true);
+    // a dangling link named info: nothing is made at its target
+    const dangling = tmp();
+    mkdirSync(join(dangling, '.git'));
+    symlinkSync(join(dangling, 'nowhere'), join(dangling, '.git', 'info'));
+    createSandboxPlaceholders(dangling)();
+    expect(existsSync(join(dangling, 'nowhere'))).toBe(false);
+    // a linked worktree: `.git` is a file, no info is made
+    const linked = tmp();
+    writeFileSync(join(linked, '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');
+    createSandboxPlaceholders(linked)();
+    expect(readFileSync(join(linked, '.git'), 'utf8')).toContain('gitdir:');
+    expect(existsSync(join(linked, 'info'))).toBe(false);
+  });
+
+  it("removes the sandbox's empty marker in an info/ it made, so the folder goes too", () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    const drop = createSandboxPlaceholders(cwd);
+    writeFileSync(join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER), '');
+    drop();
+    expect(existsSync(join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER))).toBe(false);
+    expect(existsSync(join(cwd, '.git', 'info'))).toBe(false);
+  });
+
+  it('keeps a marker with content, and the info/ that holds it', () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    const drop = createSandboxPlaceholders(cwd);
+    const marker = join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER);
+    writeFileSync(marker, 'kept');
+    drop();
+    expect(readFileSync(marker, 'utf8')).toBe('kept');
+    expect(lstatSync(join(cwd, '.git', 'info')).isDirectory()).toBe(true);
+  });
+
+  it('never removes a marker that is a symbolic link', () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    writeFileSync(join(cwd, 'empty'), '');
+    const drop = createSandboxPlaceholders(cwd);
+    const marker = join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER);
+    symlinkSync(join(cwd, 'empty'), marker);
+    drop();
+    expect(lstatSync(marker).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(cwd, 'empty'))).toBe(true);
+  });
+
+  it('leaves the marker untouched in an info/ that was there before', () => {
+    const cwd = tmp();
+    mkdirSync(join(cwd, '.git', 'info'), { recursive: true });
+    const marker = join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER);
+    writeFileSync(marker, '');
+    const drop = createSandboxPlaceholders(cwd);
+    drop();
+    expect(lstatSync(marker).isFile()).toBe(true);
+    expect(lstatSync(join(cwd, '.git', 'info')).isDirectory()).toBe(true);
   });
 });
