@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
+import { BEDROCK_BOX_AUTH, type BedrockBoxAuth } from '../src/box/launch.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import type { BackendConfig } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -23,7 +25,11 @@ cleanupTmp();
  *   without /proc, /sys and /dev) for the runner's credential values. None of them is found;
  * - opt-in (design test 9, `AOM_CLAUDE_REAL_BIN`): the real Claude Code in the inner box on Bedrock, against a fake Bedrock
  *   on this workstation behind the runner's route. It shows which path, headers and body keys Claude Code sends, and that its
- *   bearer reaches the route (the x-api-key header of ANTHROPIC_CUSTOM_HEADERS): the fake sees only the runner's signature.
+ *   bearer reaches the route: the fake sees only the runner's signature.
+ * - GWP-560: the route admits the bearer in one header only (`BEDROCK_BOX_AUTH`), so the shipped-mode case passing proves the
+ *   binary sent exactly that header; the other mode runs too, for the record. Each case prints a `GWP-560 finding:` line with
+ *   the binary's version (read outside the box), the mode, whether a reply came and what the route saw (header names only).
+ *   The stand-in guard also checks that the box holds only the placeholder bearer.
  */
 
 const bwrapOk = process.platform === 'linux' && probeBwrap().ok && probeHarnessSandbox().ok;
@@ -77,6 +83,11 @@ async function startBox(o: {
   bin: string;
   fields: Record<string, string>;
   pathVar?: string;
+  bedrockAuth?: BedrockBoxAuth;
+  /** Each refusal of the box's proxy as it happens (host, or host and path). */
+  onDeny?: (host: string) => void;
+  /** The session once started (the caller may stop it early). */
+  onSession?: (session: { stop(reason: string): Promise<void> }) => void;
 }) {
   const s = await setup();
   const config = {
@@ -92,7 +103,8 @@ async function startBox(o: {
       home: s.home,
       ...(o.pathVar ? { pathVar: o.pathVar } : {}),
       providers: { getBackend: (id: string) => (id === 'bedrock' ? config : undefined), endpoints: () => [] },
-      proxyTest: { allowPrivate: true },
+      proxyTest: { allowPrivate: true, ...(o.onDeny ? { onDeny: o.onDeny } : {}) },
+      ...(o.bedrockAuth ? { bedrockAuth: o.bedrockAuth } : {}),
     } as never,
   );
   const saved = { policy: process.env.AOM_RUNNER_POLICY_DIR, env: { ...process.env } };
@@ -145,6 +157,7 @@ async function startBox(o: {
             },
           }),
     } as never);
+    o.onSession?.(session);
     let out = '';
     for await (const e of session.events()) out += `${JSON.stringify(e)}\n`;
     return { ...s, events: out };
@@ -186,6 +199,14 @@ describe.skipIf(!bwrapOk)('the guard with the real bubblewrap: a DevOps box on B
       ).toEqual([]);
       for (const v of VALUES) expect(out, `the box saw ${v}`).not.toContain(v);
       expect(out.split('\n').filter((l) => l.startsWith('HIT='))).toEqual([]);
+      // GWP-560 (AC 5): only the placeholder is visible, in the shipped mode's variable, and it is the only sk-ant- value
+      expect(BEDROCK_BOX_AUTH).toBe('x-api-key');
+      const placeholder = /^ANTHROPIC_CUSTOM_HEADERS=x-api-key: (sk-ant-br-box-[A-Za-z0-9_-]+)$/m.exec(
+        env,
+      )?.[1];
+      expect(placeholder, env).toBeTruthy();
+      expect(env).not.toMatch(/^ANTHROPIC_AUTH_TOKEN=/m);
+      expect(new Set(env.match(/sk-ant-[A-Za-z0-9_-]+/g))).toEqual(new Set([placeholder]));
     }, 180_000);
 });
 
@@ -244,68 +265,151 @@ const ANSWER = (text: string) =>
     chunk({ type: 'message_stop' }),
   ]);
 
-describe.skipIf(!realOk)('opt-in: the real Claude Code in the inner box on Bedrock (design test 9)', () => {
-  it('reaches the fake Bedrock only through the route, signed outside the box', async () => {
-    const seen: Array<{ url: string; headers: IncomingHttpHeaders; keys: string[] }> = [];
-    const up = createServer((req, res) => {
-      const parts: Buffer[] = [];
-      req.on('data', (c: Buffer) => parts.push(c));
-      req.on('end', () => {
-        let keys: string[] = [];
-        try {
-          keys = Object.keys(JSON.parse(Buffer.concat(parts).toString('utf8')));
-        } catch {}
-        seen.push({ url: req.url ?? '', headers: req.headers, keys });
-        if (req.url?.endsWith('/invoke-with-response-stream')) {
-          res.writeHead(200, { 'content-type': 'application/vnd.amazon.eventstream' });
-          res.end(ANSWER('BEDROCK-BOX-OK'));
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            id: 'msg_1',
-            type: 'message',
-            role: 'assistant',
-            model: MODEL,
-            content: [{ type: 'text', text: 'BEDROCK-BOX-OK' }],
-            stop_reason: 'end_turn',
-            stop_sequence: null,
-            usage: { input_tokens: 3, output_tokens: 2 },
-          }),
-        );
-      });
+type Seen = Array<{ url: string; headers: IncomingHttpHeaders; keys: string[] }>;
+
+type RealRun = { seen: Seen; events: string; deny: string[]; refused: string[]; stopped: string | undefined };
+
+/**
+ * A refusal that ends the run: a model call refused at the route (its path), never a startup lookup such as
+ * `/inference-profiles` (refused on purpose; Claude Code does without it) or another host.
+ */
+const modelPathRefused = (host: string) => /\/model\//.test(host);
+
+/**
+ * GWP-560: one run of the real binary in the inner box with the route in the given mode. The proxy's deny line (header names
+ * and the auth scheme only) is collected from stderr, so a refused bearer says which header did arrive. A refused bearer or
+ * model path stops the session at once (Claude Code would retry until the test's time limit otherwise).
+ */
+async function realRun(mode: BedrockBoxAuth): Promise<RealRun> {
+  const seen: Seen = [];
+  const up = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on('data', (c: Buffer) => parts.push(c));
+    req.on('end', () => {
+      let keys: string[] = [];
+      try {
+        keys = Object.keys(JSON.parse(Buffer.concat(parts).toString('utf8')));
+      } catch {}
+      seen.push({ url: req.url ?? '', headers: req.headers, keys });
+      if (req.url?.endsWith('/invoke-with-response-stream')) {
+        res.writeHead(200, { 'content-type': 'application/vnd.amazon.eventstream' });
+        res.end(ANSWER('BEDROCK-BOX-OK'));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: MODEL,
+          content: [{ type: 'text', text: 'BEDROCK-BOX-OK' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 3, output_tokens: 2 },
+        }),
+      );
     });
-    servers.push(up);
-    await new Promise<void>((r) => up.listen(0, '127.0.0.1', () => r()));
-    const baseUrl = `http://127.0.0.1:${(up.address() as { port: number }).port}`;
+  });
+  servers.push(up);
+  await new Promise<void>((r) => up.listen(0, '127.0.0.1', () => r()));
+  const baseUrl = `http://127.0.0.1:${(up.address() as { port: number }).port}`;
+  const deny: string[] = [];
+  const refused: string[] = [];
+  let stopped: string | undefined;
+  let stopSession: (() => void) | undefined;
+  const stop = (why: string) => {
+    stopped ??= why;
+    stopSession?.();
+  };
+  const write = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((c: string | Uint8Array, ...rest: never[]) => {
+    const text = String(c);
+    for (const l of text.split('\n'))
+      if (l.includes('bearer expected in')) {
+        deny.push(l);
+        stop('bearer refused');
+      }
+    return write(c, ...rest);
+  }) as typeof process.stderr.write;
+  try {
     const r = await startBox({
       level: 'inner',
       bin: REAL as string,
+      bedrockAuth: mode,
       fields: {
         region: 'us-east-1',
         baseUrl,
         accessKeyId: SENTINEL.accessKeyId,
         secretAccessKey: SENTINEL.secretAccessKey,
       },
+      onDeny: (host) => {
+        refused.push(host);
+        if (modelPathRefused(host)) stop(`model path refused: ${host}`);
+      },
+      onSession: (session) => {
+        stopSession = () => void session.stop(stopped ?? 'refused');
+        if (stopped) stopSession();
+      },
     });
-    // what Claude Code sent, for the record (the tester reads it when the bearer fallback is decided)
-    process.stdout.write(
-      `GWP-521 real binary: ${JSON.stringify(seen.map((s) => ({ url: s.url, keys: s.keys, headers: Object.keys(s.headers) })))}\n`,
+    return { seen, events: r.events, deny, refused, stopped };
+  } finally {
+    process.stderr.write = write;
+  }
+}
+
+/** Every request that reached the fake Bedrock was signed by the runner, never carrying the box's header. */
+function expectSignedOnly(seen: Seen): void {
+  for (const s of seen) {
+    expect(s.url).toMatch(
+      // the model id as Claude Code sends it: the colon as is (2.1.332) or %-encoded
+      /^\/model\/us\.anthropic\.claude-haiku-4-5-20251001-v1(:|%3A)0\/invoke(-with-response-stream)?$/,
     );
-    // the route accepted the box's bearer (a missing x-api-key would be a 401 and the fake would see nothing)
-    expect(seen.length, r.events).toBeGreaterThan(0);
-    for (const s of seen) {
-      expect(s.url).toMatch(
-        /^\/model\/us\.anthropic\.claude-haiku-4-5-20251001-v1%3A0\/invoke(-with-response-stream)?$/,
+    expect(String(s.headers.authorization)).toMatch(
+      new RegExp(`^AWS4-HMAC-SHA256 Credential=${SENTINEL.accessKeyId}/`),
+    );
+    expect(s.headers['x-api-key']).toBeUndefined();
+  }
+}
+
+const finding = (version: string, mode: BedrockBoxAuth, r: RealRun) =>
+  `GWP-560 finding: claude ${version}; mode ${mode}; reply ${r.events.includes('BEDROCK-BOX-OK') ? 'yes' : 'no'}; route saw ${
+    r.deny.length ? r.deny.map((l) => l.slice(l.indexOf('present:'))).join(' | ') : 'admitted'
+  }; refused ${r.refused.length ? r.refused.join(', ') : 'nothing'}${r.stopped ? `; stopped early (${r.stopped})` : ''}\n`;
+
+describe.skipIf(!realOk)(
+  'opt-in: the real Claude Code in the inner box on Bedrock (design test 9, GWP-560)',
+  () => {
+    // read outside the box, before anything starts
+    const version = realOk
+      ? execFileSync(REAL as string, ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim()
+      : '';
+
+    it(`the shipped mode (${BEDROCK_BOX_AUTH}): the binary sends exactly that header; the fake sees only the runner's signature`, async () => {
+      const r = await realRun(BEDROCK_BOX_AUTH);
+      process.stdout.write(finding(version, BEDROCK_BOX_AUTH, r));
+      // what Claude Code sent, for the record
+      process.stdout.write(
+        `GWP-560 real binary: ${JSON.stringify(r.seen.map((s) => ({ url: s.url, keys: s.keys, headers: Object.keys(s.headers) })))}\n`,
       );
-      expect(String(s.headers.authorization)).toMatch(
-        new RegExp(`^AWS4-HMAC-SHA256 Credential=${SENTINEL.accessKeyId}/`),
-      );
-      expect(s.headers['x-api-key']).toBeUndefined();
-      expect(s.keys).toContain('anthropic_version');
-      expect(s.keys).not.toContain('model');
-    }
-    expect(r.events).toContain('BEDROCK-BOX-OK');
-  }, 180_000);
-});
+      // the strict route admitted the box's bearer: any other header (or both) would be a 401 and the fake would see nothing
+      expect(r.deny, r.events).toEqual([]);
+      // every model call took an allowed path (the --model is the Bedrock id); a startup lookup may be refused, nothing more
+      expect(r.refused.filter(modelPathRefused), r.events).toEqual([]);
+      expect(r.seen.length, r.events).toBeGreaterThan(0);
+      expectSignedOnly(r.seen);
+      for (const s of r.seen) {
+        expect(s.keys).toContain('anthropic_version');
+        expect(s.keys).not.toContain('model');
+      }
+      expect(r.events).toContain('BEDROCK-BOX-OK');
+    }, 180_000);
+
+    const other: BedrockBoxAuth = BEDROCK_BOX_AUTH === 'x-api-key' ? 'bearer' : 'x-api-key';
+    it(`the other mode (${other}), informational: whatever comes back, nothing unsigned reaches Bedrock`, async () => {
+      const r = await realRun(other);
+      process.stdout.write(finding(version, other, r));
+      expectSignedOnly(r.seen);
+    }, 180_000);
+  },
+);

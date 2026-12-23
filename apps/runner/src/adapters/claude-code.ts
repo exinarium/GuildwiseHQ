@@ -46,6 +46,7 @@ import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import { type GrantContext, openNamedFolder } from '../box/folder-check.ts';
 import {
+  type BedrockBoxAuth,
   type BoxPlanInput,
   bedrockModelCredential,
   boundDirsOf,
@@ -566,6 +567,17 @@ export function instructionArgs(
   return args;
 }
 
+/**
+ * A backend session's `--model` (GWP-560): the backend's own model id (`bedrock:<id>` and `vertex:<id>` give `<id>`), never
+ * the prefixed name, which Bedrock and Vertex AI do not know. Unchanged without a backend session.
+ */
+export function withBackendModel<T extends { agent: { model: string } }>(
+  input: T,
+  bk?: { model: string },
+): T {
+  return bk ? { ...input, agent: { ...input.agent, model: bk.model } } : input;
+}
+
 /** The exact argv/env of docs/ARCHITECTURE.md section 12.2. Pure; unit tested. */
 export function buildClaudeCommand(
   input: ShiftStartInput,
@@ -853,8 +865,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       providers?: ProviderStore;
       /** Test hook (runner-bare-bin [A11]): the model upstream of the boxes' route (a fake API on 127.0.0.1). */
       modelUpstream?: string;
-      /** Test hook: the boxes' egress proxy may reach loopback (the fake API). Never passed by registry.ts. */
-      proxyTest?: { allowPrivate: true; resolve?: (host: string) => Promise<string> };
+      /**
+       * Test hook: the boxes' egress proxy may reach loopback (the fake API), and `onDeny` sees each refusal as it happens.
+       * Never passed by registry.ts.
+       */
+      proxyTest?: {
+        allowPrivate: true;
+        resolve?: (host: string) => Promise<string>;
+        onDeny?: (host: string) => void;
+      };
       /** Test hook (B6): what each boxed model request used, refused or stripped; it never changes the verdict. */
       modelCapture?: ModelCapture;
       /** Test hook (gate-fixes-3 B-1): runs right after the outer box's writer entry is added, before the pins are read. */
@@ -874,6 +893,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
        * (a fake on 127.0.0.1). Never passed by registry.ts.
        */
       googleToken?: { fetch: FetchFn; allowTokenUri?: boolean; now?: () => number };
+      /** Test hook (GWP-560): the header a boxed Bedrock route takes its bearer in (default `BEDROCK_BOX_AUTH`). Never passed by registry.ts. */
+      bedrockAuth?: BedrockBoxAuth;
     } = {},
   ) {
     this.registry =
@@ -1775,6 +1796,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         serverTools,
         observe: ledger.observer(),
         ...(this.host.modelCapture ? { capture: this.host.modelCapture } : {}),
+        ...(this.host.bedrockAuth ? { bedrockAuth: this.host.bedrockAuth } : {}),
       },
     };
   }
@@ -2047,7 +2069,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const boxSb = { ...input.sandbox, configDir, home: join(configDir, 'home'), tmp };
       // devops-box-access: no --add-dir; the settings list the folders (the box's own, never a separate list)
       const cmd = buildClaudeCommand(
-        { ...input, sandbox: boxSb, addDirs: [], readDirs: [] },
+        { ...withBackendModel(input, bk), sandbox: boxSb, addDirs: [], readDirs: [] },
         this.noClaudeToken(this.liveFor(account)),
         launchFile ? { launchSettings: launchFile } : {},
       );
@@ -2264,7 +2286,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const cmd = buildClaudeCommand(
-      { ...input, sandbox: { ...input.sandbox, configDir, home, tmp }, addDirs: [], readDirs: [] },
+      {
+        ...withBackendModel(input, bk),
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
       this.noClaudeToken(this.liveFor(account)),
       launchFile ? { launchSettings: launchFile } : {},
     );

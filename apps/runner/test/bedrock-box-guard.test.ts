@@ -21,6 +21,7 @@ import { cleanupTmp, tmp } from './helpers.ts';
 
 const launched: LaunchedHarness[] = [];
 const spawned: ProcessSpec[] = [];
+const proxyOptions: Array<Record<string, unknown>> = [];
 
 vi.mock('../src/box/bwrap.ts', async (orig) => ({
   ...(await orig<typeof import('../src/box/bwrap.ts')>()),
@@ -34,7 +35,10 @@ vi.mock('../src/adapters/bin-lookup.ts', async (orig) => ({
 vi.mock('../src/sandbox/egress-proxy.ts', async (orig) => ({
   ...(await orig<typeof import('../src/sandbox/egress-proxy.ts')>()),
   // the socket is never listened on here: the command and the files are what this test reads
-  startEgressProxy: async () => ({ close: async () => {}, denied: () => [] }),
+  startEgressProxy: async (o: unknown) => {
+    proxyOptions.push(o as Record<string, unknown>);
+    return { close: async () => {}, denied: () => [] };
+  },
 }));
 vi.mock('../src/adapters/harness-session.ts', async (orig) => {
   const real = await orig<typeof import('../src/adapters/harness-session.ts')>();
@@ -87,6 +91,7 @@ const saved: Record<string, string | undefined> = {};
 beforeEach(() => {
   launched.length = 0;
   spawned.length = 0;
+  proxyOptions.length = 0;
   for (const [k, v] of Object.entries(INHERITED)) {
     saved[k] = process.env[k];
     process.env[k] = v;
@@ -125,6 +130,7 @@ async function startBedrockBox(
   level: 'inner' | 'outer',
   fields: Record<string, string>,
   model = `bedrock:${MODEL}`,
+  hostExtra: Record<string, unknown> = {},
 ) {
   const home = realpathSync(tmp('aom-bbg-home-'));
   const policy = join(home, '.config', 'aom-runner');
@@ -149,6 +155,7 @@ async function startBedrockBox(
           return id === 'bedrock' ? config : undefined;
         },
       },
+      ...hostExtra,
     } as never,
   );
   const savedPolicy = process.env.AOM_RUNNER_POLICY_DIR;
@@ -251,6 +258,36 @@ describe('the guard: a DevOps box on Bedrock holds no AWS credential (AC 2)', ()
         for (const f of written)
           for (const v of VALUES) expect(f.text.includes(v), `${f.path} holds ${v}`).toBe(false);
       });
+});
+
+describe('the --model of a box session on Bedrock (GWP-560)', () => {
+  for (const level of ['inner', 'outer'] as const)
+    it(`${level} box: claude gets the Bedrock model id, never the runner's bedrock: name`, async () => {
+      await startBedrockBox(level, CREDENTIALS[0]?.[1] ?? {});
+      const args = launched[0]?.command.args ?? [];
+      const at = args.indexOf('--model');
+      expect(at).toBeGreaterThan(-1);
+      expect(args[at + 1]).toBe(MODEL);
+      expect(args.filter((a) => a.includes('bedrock:'))).toEqual([]);
+    });
+});
+
+describe('the proxy test hook of a box (GWP-560: the real-binary test stops on a refused model path)', () => {
+  it('its onDeny reaches the egress proxy; without the hook the box passes none', async () => {
+    const onDeny = (_host: string) => {};
+    await startBedrockBox('inner', CREDENTIALS[0]?.[1] ?? {}, undefined, {
+      proxyTest: { allowPrivate: true, onDeny },
+    });
+    expect(proxyOptions).toHaveLength(1);
+    expect(proxyOptions[0]?.onDeny).toBe(onDeny);
+    expect(proxyOptions[0]?.allowPrivate).toBe(true);
+    proxyOptions.length = 0;
+    launched.length = 0;
+    await startBedrockBox('inner', CREDENTIALS[0]?.[1] ?? {});
+    expect(proxyOptions).toHaveLength(1);
+    expect(proxyOptions[0]?.onDeny).toBeUndefined();
+    expect(proxyOptions[0]?.allowPrivate).toBeUndefined();
+  });
 });
 
 describe('the box check of a request shift is made for the agent’s model (AC 1)', () => {
