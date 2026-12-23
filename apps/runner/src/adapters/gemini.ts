@@ -285,7 +285,10 @@ export function geminiPolicy(i: GeminiPolicyInput): string {
  * guard shell in the outer box), so the CLI's own layer is opened as opencode's is: the shell (the role's denied prefixes stay)
  * and the write tools. Never the web, a search, a question, memory or an MCP tool. No ask rule: an ask is a refusal headless.
  */
-export function geminiBoxPolicy(perms: Pick<AgentPermissions, 'allowedTools' | 'deniedShellPatterns'>, roleKey: string): string {
+export function geminiBoxPolicy(
+  perms: Pick<AgentPermissions, 'allowedTools' | 'deniedShellPatterns'>,
+  roleKey: string,
+): string {
   const out: string[] = [];
   const rule = (lines: string[]): void => {
     out.push(`[[rule]]\n${lines.join('\n')}\n`);
@@ -862,7 +865,10 @@ export class GeminiAdapter implements RuntimeAdapter {
   // -------------------------------------------------------------------------------------- DevOps safety box
 
   /** GWP-509: the Google key a DevOps box's route carries (a login never enters the box), whatever `authMode` says. */
-  private devopsKey(orgId?: string, account?: string): { apiKey: string; source: 'org' | 'workstation' } | null {
+  private devopsKey(
+    orgId?: string,
+    account?: string,
+  ): { apiKey: string; source: 'org' | 'workstation' } | null {
     const named = account && account !== 'main' && !this.host.accounts?.get(account) ? account : undefined;
     const k = this.store?.get('google', orgId, named);
     return k?.apiKey ? { apiKey: k.apiKey, source: k.source ?? 'workstation' } : null;
@@ -921,7 +927,8 @@ export class GeminiAdapter implements RuntimeAdapter {
   private boxCli(): HarnessBoxCli {
     const route = (input: ShiftStartInput | ChatStartInput) => {
       const key = this.devopsKey(input.orgId, input.account);
-      if (!key) throw new Error('the safety box for DevOps cannot start on this computer: no Google Gemini key');
+      if (!key)
+        throw new Error('the safety box for DevOps cannot start on this computer: no Google Gemini key');
       return key;
     };
     return {

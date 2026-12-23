@@ -38,8 +38,7 @@ describe('DevOps guarantees', () => {
   it('no DevOps guarantee text says "full workstation access" (GWP-519)', () => {
     expect(ROLE_GUARANTEE_TEXT.own_guard).not.toMatch(/full workstation access/);
     expect(
-      runtimeRoleRefusal('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })
-        ?.guarantee,
+      runtimeRoleRefusal('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })?.guarantee,
     ).toBe('own_guard');
   });
 
@@ -213,7 +212,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
       const scan = devopsWorkProblem(runtime, 'm', 'scan', env);
       expect(scan).toMatch(/approval ceiling, worktree protection, grant folders.*read-only scan/);
       expect(scan).toContain(short);
-      expect(devopsWorkProblem(runtime, 'm', 'prep', env)).toMatch(/^DevOps needs its approval ceiling.*release prep/);
+      expect(devopsWorkProblem(runtime, 'm', 'prep', env)).toMatch(
+        /^DevOps needs its approval ceiling.*release prep/,
+      );
     }
   });
 
@@ -230,7 +231,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     );
     for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, { harness: false })).toBe(own);
     expect(devopsUnboxedProblem('codex', { harness: false })).toBe(own);
-    expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })).toBe(own);
+    expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })).toBe(
+      own,
+    );
   });
 
   it('Gemini and Codex where the guard shell cannot run: the outer box is refused naming the reason, the inner box runs', () => {
@@ -244,8 +247,12 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
   });
 
   it('an unboxed DevOps session on Gemini or Codex is still refused, naming all three', () => {
-    expect(devopsUnboxedProblem('gemini')).toMatch(/approval ceiling, worktree protection, grant folders.*Gemini CLI session would run outside/);
-    expect(devopsUnboxedProblem('codex', { harness: true })).toMatch(/approval ceiling, worktree protection, grant folders.*Codex session would run outside/);
+    expect(devopsUnboxedProblem('gemini')).toMatch(
+      /approval ceiling, worktree protection, grant folders.*Gemini CLI session would run outside/,
+    );
+    expect(devopsUnboxedProblem('codex', { harness: true })).toMatch(
+      /approval ceiling, worktree protection, grant folders.*Codex session would run outside/,
+    );
   });
 
   it('Claude Code: a Claude model does all; a gateway and Bedrock the inner and outer box; Vertex nothing', () => {

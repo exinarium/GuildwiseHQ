@@ -74,7 +74,9 @@ describe('the one role x runtime table', () => {
     ] as const) {
       expect(cell.includes('outer box with')).toBe(devopsWorkProblem(runtime, '', 'outer', env) === null);
       expect(cell.includes('scans refused')).toBe(devopsWorkProblem(runtime, '', 'scan', env) !== null);
-      expect(cell.includes('release prep refused')).toBe(devopsWorkProblem(runtime, '', 'prep', env) !== null);
+      expect(cell.includes('release prep refused')).toBe(
+        devopsWorkProblem(runtime, '', 'prep', env) !== null,
+      );
     }
     // Codex in its own sandbox: refused, naming all three
     expect(cells[3]).toBe('no: approval ceiling, worktree protection, grant folders');

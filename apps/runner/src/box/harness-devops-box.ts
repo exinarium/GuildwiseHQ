@@ -206,7 +206,12 @@ export async function launchHarnessDevopsBox(
     const plain = boxSandbox(planBase);
     return {
       roots: shift?.ceilingRoots ?? [],
-      nl: { home: d.realHome, policyRoot: localPolicyDir(), worktrees: join(root, 'worktrees'), runnerRoot: root },
+      nl: {
+        home: d.realHome,
+        policyRoot: localPolicyDir(),
+        worktrees: join(root, 'worktrees'),
+        runnerRoot: root,
+      },
       avoid: [
         ...new Set([
           ...harnessMounts(plain).map((m) => m.dest),
@@ -275,9 +280,13 @@ export async function launchHarnessDevopsBox(
     }
     const boxPlan = boxSandbox({
       ...planBase,
-      ...(opened.length ? { fdBinds: opened.map((f, i) => ({ fdIndex: 3 + i, real: f.real, writable: true })) } : {}),
+      ...(opened.length
+        ? { fdBinds: opened.map((f, i) => ({ fdIndex: 3 + i, real: f.real, writable: true })) }
+        : {}),
     });
-    const sandboxPlan = guard ? { ...boxPlan, guardShell: { shim: guard.shell, real: realShellPath() } } : boxPlan;
+    const sandboxPlan = guard
+      ? { ...boxPlan, guardShell: { shim: guard.shell, real: realShellPath() } }
+      : boxPlan;
     const cmd = cli.command({
       input,
       chat,
@@ -300,7 +309,10 @@ export async function launchHarnessDevopsBox(
     const routes = cli.routes(input);
     const egress = outer ? shift?.outerEgress : undefined;
     // only the owner's entries the box's model routes go to (never the rest of the list)
-    const privateEndpoints = [...devopsBoxPrivateEndpoints(routes, d.endpoints), ...(egress?.privateEndpoints ?? [])];
+    const privateEndpoints = [
+      ...devopsBoxPrivateEndpoints(routes, d.endpoints),
+      ...(egress?.privateEndpoints ?? []),
+    ];
     const harness = await (d.launch ?? launchInHarnessSandbox)({
       routes,
       // S5: no direct line to any model service; the model only through the routes

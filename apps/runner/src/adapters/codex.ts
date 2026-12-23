@@ -737,7 +737,9 @@ export function codexShellCoverage(
   const shell = loginShell.trim();
   const ok =
     shell !== '' &&
-    (covered.includes(shell) || resolved(shell) === resolved(real) || covered.some((c) => resolved(c) === resolved(shell)));
+    (covered.includes(shell) ||
+      resolved(shell) === resolved(real) ||
+      covered.some((c) => resolved(c) === resolved(shell)));
   if (!ok)
     return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
   if (!verified)
@@ -1059,7 +1061,8 @@ export class CodexAdapter implements RuntimeAdapter {
   boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
     if (this.sandboxKind() !== 'harness')
       return devopsRuntimeProblem(CODEX_RUNTIME, { harness: false }) ?? 'Codex runs in its own sandbox here';
-    if ((this.host.platform ?? process.platform) !== 'linux') return 'Codex runs in the safety box only on Linux here';
+    if ((this.host.platform ?? process.platform) !== 'linux')
+      return 'Codex runs in the safety box only on Linux here';
     const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
     if (probe) return probe;
     if (!agent) return null;
@@ -1929,7 +1932,9 @@ export class CodexAdapter implements RuntimeAdapter {
     if (isDevopsRole(input.agent)) {
       // GWP-509: a DevOps chat turn runs in the inner box (harness sandbox only); never anywhere else
       if (input.devopsBox !== true || this.sandboxKind() !== 'harness')
-        throw new Error(`codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, this.devopsEnvironment())}`);
+        throw new Error(
+          `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, this.devopsEnvironment())}`,
+        );
       return this.startBoxed(input, true);
     }
     if (input.agent.roleKey === 'ceo') return this.startCeo(input, true);

@@ -120,21 +120,29 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
         const ref = verdict('opencode', r);
         expect(mine === null).toBe(ref === null);
       }
-      expect(verdict(a, 'held', 'release_prep') === null).toBe(verdict('opencode', 'held', 'release_prep') === null);
+      expect(verdict(a, 'held', 'release_prep') === null).toBe(
+        verdict('opencode', 'held', 'release_prep') === null,
+      );
       expect(verdict(a, 'scan')).toContain(a === 'gemini' ? 'Gemini CLI' : 'Codex');
       // where the guard shell cannot run: outer refused naming the reason, the inner box runs
       const why = 'no bash here';
       for (const r of ['outside', 'held'])
-        expect(verdict(a, r, 'devops', why)).toMatch(new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*\\(${why}\\)`));
+        expect(verdict(a, r, 'devops', why)).toMatch(
+          new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*\\(${why}\\)`),
+        );
       expect(verdict(a, 'box', 'devops', why)).toBeNull();
-      expect(devopsOuterProblem({ agent: AGENTS[a] }, null, a === 'codex' ? { harness: true } : {})).toBeNull();
+      expect(
+        devopsOuterProblem({ agent: AGENTS[a] }, null, a === 'codex' ? { harness: true } : {}),
+      ).toBeNull();
     }
   });
 
   it('GWP-509: Codex in its own sandbox is refused on every route, naming all three, the reason and the way out', () => {
     for (const r of ['box', 'outside', 'held', 'scan', 'prep']) {
       const p = verdict('codex', r, 'devops', null, { harness: false });
-      expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: /);
+      expect(p).toMatch(
+        /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: /,
+      );
       expect(p).toContain('own sandbox');
       expect(p).toContain('runtimes.codex.sandbox "harness"');
       expect(p).toContain('another runtime');

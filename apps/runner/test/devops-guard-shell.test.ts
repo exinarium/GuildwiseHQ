@@ -151,42 +151,45 @@ async function viaShell(row: Row, form: (c: string) => string = (c) => c) {
   return { decision: out.code === 0 ? 'allowed' : 'refused', reason: out.stderr, entries: r.entries };
 }
 
-describe.each(FORMS)('GWP-518/509 T-table on %s: the guard shell and the Claude Code hook decide alike', (_runtime, form) => {
-  for (const row of ROWS) {
-    it(row.name, async () => {
-      const hook = await viaHook(row);
-      const shell = await viaShell(row, form);
-      expect(hook.decision).toBe(row.decision);
-      expect(shell.decision).toBe(row.decision);
-      // the same audit record, field for field
-      expect(shell.entries).toEqual(hook.entries);
-      expect(hook.entries).toHaveLength(1);
-      expect(hook.entries[0]?.decision).toBe(row.decision);
-      if (row.rule) expect(hook.entries[0]?.rule).toBe(row.rule);
-      if (row.decision === 'refused') {
-        const rule = hook.entries[0]?.rule as string;
-        // the hook's text is unchanged; the shell's names the guarantee after the rule
-        expect(hook.reason).toMatch(new RegExp(`^Refused by the DevOps guard \\(${rule}\\): `));
-        if (row.guarantee) {
-          expect(GUARD_RULE_GUARANTEE[rule]).toBe(row.guarantee);
-          expect(shell.reason).toContain(`(${rule}, ${DEVOPS_GUARANTEES[row.guarantee]}): `);
+describe.each(FORMS)(
+  'GWP-518/509 T-table on %s: the guard shell and the Claude Code hook decide alike',
+  (_runtime, form) => {
+    for (const row of ROWS) {
+      it(row.name, async () => {
+        const hook = await viaHook(row);
+        const shell = await viaShell(row, form);
+        expect(hook.decision).toBe(row.decision);
+        expect(shell.decision).toBe(row.decision);
+        // the same audit record, field for field
+        expect(shell.entries).toEqual(hook.entries);
+        expect(hook.entries).toHaveLength(1);
+        expect(hook.entries[0]?.decision).toBe(row.decision);
+        if (row.rule) expect(hook.entries[0]?.rule).toBe(row.rule);
+        if (row.decision === 'refused') {
+          const rule = hook.entries[0]?.rule as string;
+          // the hook's text is unchanged; the shell's names the guarantee after the rule
+          expect(hook.reason).toMatch(new RegExp(`^Refused by the DevOps guard \\(${rule}\\): `));
+          if (row.guarantee) {
+            expect(GUARD_RULE_GUARANTEE[rule]).toBe(row.guarantee);
+            expect(shell.reason).toContain(`(${rule}, ${DEVOPS_GUARANTEES[row.guarantee]}): `);
+          }
+          expect(shell.reason.replace(/, [a-z ]+\): /, '): ')).toBe(hook.reason);
+        } else {
+          expect(shell.reason).toBe('');
         }
-        expect(shell.reason.replace(/, [a-z ]+\): /, '): ')).toBe(hook.reason);
-      } else {
-        expect(shell.reason).toBe('');
-      }
-    });
-  }
+      });
+    }
 
-  it('an empty command runs with no audit, as with the hook', async () => {
-    const r = recorder();
-    expect(await runGuardShellCheck({ command: '  ', cfg: cfg(), cwd: CWD, report: r.report })).toEqual({
-      code: 0,
-      stderr: '',
+    it('an empty command runs with no audit, as with the hook', async () => {
+      const r = recorder();
+      expect(await runGuardShellCheck({ command: '  ', cfg: cfg(), cwd: CWD, report: r.report })).toEqual({
+        code: 0,
+        stderr: '',
+      });
+      expect(r.entries).toEqual([]);
     });
-    expect(r.entries).toEqual([]);
-  });
-});
+  },
+);
 
 describe("GWP-509: the Gemini CLI's shell wrapper", () => {
   it('only the exact form is unwrapped, giving the inner command and the file the wrapper writes', () => {
@@ -204,8 +207,9 @@ describe("GWP-509: the Gemini CLI's shell wrapper", () => {
   });
 
   it('a wrapped command audits the inner command, and an approved command matches when wrapped', async () => {
-    const shell = await viaShell({ name: 'x', command: SSH, cfg: { approvedCommands: [SSH] }, decision: 'allowed' }, (c) =>
-      geminiWrap(c),
+    const shell = await viaShell(
+      { name: 'x', command: SSH, cfg: { approvedCommands: [SSH] }, decision: 'allowed' },
+      (c) => geminiWrap(c),
     );
     expect(shell.decision).toBe('allowed');
     expect(shell.entries).toHaveLength(1);

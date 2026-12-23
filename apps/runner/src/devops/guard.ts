@@ -3235,7 +3235,10 @@ export async function runGuardShellCheck(o: {
     try {
       own = classifyCommand(`: > '${unwrapped.extraWrite}'`, o.cfg, o.cwd, o.deps);
     } catch {
-      own = refuse('guard_error', 'the DevOps guard could not judge this command. Say the command was not run.');
+      own = refuse(
+        'guard_error',
+        'the DevOps guard could not judge this command. Say the command was not run.',
+      );
     }
     if (own.decision === 'refused') {
       try {

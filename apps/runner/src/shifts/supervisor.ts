@@ -4150,7 +4150,11 @@ export class ShiftSupervisor {
    */
   private outerProblemOf(msg: ShiftStartMsg): string | null {
     const adapter = this.deps.adapters.get(msg.agent.runtime);
-    return devopsOuterProblem(msg, adapter?.guardShellMissing?.() ?? null, adapter?.devopsEnvironment?.() ?? {});
+    return devopsOuterProblem(
+      msg,
+      adapter?.guardShellMissing?.() ?? null,
+      adapter?.devopsEnvironment?.() ?? {},
+    );
   }
 
   /** GWP-519: what the agent's runtime's outer box cannot provide yet (opencode: Docker, the tool-folder write). */
