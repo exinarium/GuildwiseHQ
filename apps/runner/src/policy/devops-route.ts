@@ -205,7 +205,12 @@ export function devopsRouteProblem(
 ): string | null {
   const work = devopsWorkOfRoute(route, msg);
   return work
-    ? devopsWorkProblem(msg.agent.runtime, msg.agent.model, work, guardShellMissing ? { guardShellMissing } : {})
+    ? devopsWorkProblem(
+        msg.agent.runtime,
+        msg.agent.model,
+        work,
+        guardShellMissing ? { guardShellMissing } : {},
+      )
     : null;
 }
 

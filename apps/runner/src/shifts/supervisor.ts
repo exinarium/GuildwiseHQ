@@ -2648,7 +2648,11 @@ export class ShiftSupervisor {
       const noDocker = this.outerBoxLacksOf(msg).docker;
       s.docker = noDocker
         ? { state: 'unavailable', reason: noDocker }
-        : dockerDecision(msg.devops.access.allowDocker, this.deps.dockerGate?.(), this.deps.dockerUnavailable?.());
+        : dockerDecision(
+            msg.devops.access.allowDocker,
+            this.deps.dockerGate?.(),
+            this.deps.dockerUnavailable?.(),
+          );
     }
     const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)

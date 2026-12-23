@@ -12,9 +12,9 @@ import {
   devopsWorkProblem,
   isDevopsRole,
   ROLE_GUARANTEE_TEXT,
-  runtimeRoleRefusal,
   RUNTIME_GUARANTEES,
   runtimeRoleProblem,
+  runtimeRoleRefusal,
 } from '../src/index.ts';
 
 const perms = () => ({ allowedTools: ['read', 'edit', 'shell'], writableGlobs: null, browser: false });
@@ -164,7 +164,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(devopsWorkProblem('opencode', 'qwen3', 'scan')).toMatch(
       /approval ceiling, worktree protection, grant folders.*read-only scan/,
     );
-    expect(devopsWorkProblem('opencode', 'qwen3', 'prep')).toMatch(/^DevOps needs its approval ceiling.*release prep/);
+    expect(devopsWorkProblem('opencode', 'qwen3', 'prep')).toMatch(
+      /^DevOps needs its approval ceiling.*release prep/,
+    );
   });
 
   it('opencode on a workstation where the guard shell cannot run: the outer box is refused, naming the approval ceiling and the reason', () => {

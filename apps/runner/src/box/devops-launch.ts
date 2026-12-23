@@ -73,7 +73,10 @@ export function devopsGuardShellProbe(
   const real = facts.realShell();
   if (real === '/bin/sh' || !isRegularFile(real)) return 'the real bash the guard shell runs is missing';
   const aom = facts.aom();
-  if (!aom.length || !aom.every(isRegularFile)) return "the runner's aom command the guard shell calls is missing";
+  // the node binary and the script (from source the words between are node's import flags)
+  const [node, script] = [aom[0], aom.at(-1)];
+  if (!node || !script || !isRegularFile(node) || !isRegularFile(script))
+    return "the runner's aom command the guard shell calls is missing";
   return null;
 }
 

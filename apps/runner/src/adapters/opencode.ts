@@ -3,9 +3,9 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   type AgentPermissions,
+  type DevopsWork,
   devopsGuaranteeProblem,
   devopsUnboxedProblem,
-  type DevopsWork,
   devopsWorkProblem,
   isDevopsRole,
   isPathLimitedEdit,
@@ -20,8 +20,8 @@ import {
   boxGrantLines,
   devopsBoxProbe,
   devopsGrantExtraDeny,
-  devopsGuardShellProbe,
   devopsGuardConfig,
+  devopsGuardShellProbe,
   type OpenedGrants,
   openBoxGrants,
   pathSpellings,
@@ -63,6 +63,7 @@ import { deniedShellPrefixes } from './denied-shell.ts';
 import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
+  devopsBoxPrivateEndpoints,
   type HarnessLaunch,
   harnessTestServices,
   installDirsOf,
@@ -1003,7 +1004,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
         return [over ? { ...r, upstream: over, allowPrivateUpstream: true, orgSourced: false } : r];
       });
       const egress = outer ? shift?.outerEgress : undefined;
-      const privateEndpoints = [...(this.store?.endpoints() ?? []), ...(egress?.privateEndpoints ?? [])];
+      // GWP-519: only the owner's entries the box's model routes go to (never the rest of the list)
+      const privateEndpoints = [
+        ...devopsBoxPrivateEndpoints(routes, this.store?.endpoints() ?? []),
+        ...(egress?.privateEndpoints ?? []),
+      ];
       const harness = await (this.host.launch ?? launchInHarnessSandbox)({
         routes,
         // S5: no direct line to any model service; the model only through the routes
