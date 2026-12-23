@@ -38,16 +38,34 @@ const envOf = (pid: number): string[] => {
   }
 };
 
-/** The pids of this runner's orphaned sessions and all their descendants (never this process or its ancestors). */
-export function orphanSessionPids(root: string, procs: Proc[] = readProcs(), env = envOf): number[] {
+/**
+ * The pids of this runner's orphaned sessions and all their descendants (never this process or its ancestors). A session
+ * whose process, or any ancestor of it, is in `spare` (a live review benchmark holding a lease, benchmark-lease.ts) is
+ * not an orphan: it belongs to that benchmark, and its whole tree is left alone.
+ */
+export function orphanSessionPids(
+  root: string,
+  procs: Proc[] = readProcs(),
+  env = envOf,
+  spare: ReadonlySet<number> = new Set(),
+): number[] {
   const prefix = `${resolve(root)}${sep}`;
   const self = new Set<number>();
   for (let p: number | undefined = process.pid; p && !self.has(p); ) {
     self.add(p);
     p = procs.find((x) => x.pid === p)?.ppid;
   }
+  const spared = (pid: number): boolean => {
+    const seen = new Set<number>();
+    for (let p: number | undefined = pid; p && !seen.has(p); ) {
+      if (spare.has(p)) return true;
+      seen.add(p);
+      p = procs.find((x) => x.pid === p)?.ppid;
+    }
+    return false;
+  };
   const heads = procs
-    .filter((p) => !self.has(p.pid))
+    .filter((p) => !self.has(p.pid) && !spared(p.pid))
     .filter((p) =>
       env(p.pid).some((e) => e.startsWith('AOM_SHIFT_ENV_FILE=') && resolve(e.slice(19)).startsWith(prefix)),
     )
@@ -65,9 +83,9 @@ export function orphanSessionPids(root: string, procs: Proc[] = readProcs(), env
 }
 
 /** Kills the orphaned sessions (SIGKILL) and returns how many processes were signalled; null where `/proc` is missing. */
-export function killOrphanSessions(root: string): number | null {
+export function killOrphanSessions(root: string, spare: ReadonlySet<number> = new Set()): number | null {
   if (process.platform !== 'linux') return null;
-  const pids = orphanSessionPids(root);
+  const pids = orphanSessionPids(root, readProcs(), envOf, spare);
   let n = 0;
   for (const pid of pids)
     try {

@@ -12,13 +12,19 @@ import {
   snapshotCardWorktrees,
 } from '../src/devops/card-fence.ts';
 import { type RunnerPaths, runnerPaths } from '../src/paths.ts';
-import { CHECKOUTS_DIR, createCheckoutRoot, removeCheckoutRoot } from '../src/review/benchmark/card-stage.ts';
+import {
+  CHECKOUTS_DIR,
+  createCheckoutRoot,
+  removeCheckoutRoot,
+  sweepCheckoutRoots,
+} from '../src/review/benchmark/card-stage.ts';
 import { BenchmarkInterrupted, type RunDeps, reviewBenchmarkRun } from '../src/review/benchmark/cli.ts';
 import { cardReviewFingerprint } from '../src/review/benchmark/fingerprint.ts';
 import { type BenchSet, loadSet } from '../src/review/benchmark/manifest.ts';
 import type { BenchmarkResult } from '../src/review/benchmark/report.ts';
 import { type BenchmarkOptions, RunInterrupted, runBenchmark } from '../src/review/benchmark/run.ts';
 import { stageRoot } from '../src/review/benchmark/stage.ts';
+import { type BenchmarkKeep, leasesDir, liveBenchmarkLeases } from '../src/review/benchmark-lease.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
 
@@ -216,6 +222,34 @@ describe('card-review benchmark: a checkout root of its own', () => {
     expect(process.listenerCount('exit')).toBe(exitListeners);
   }, 120_000);
 
+  it('holds a lease on its root, run and agent while it runs: a runner start-up sweep keeps the root', async () => {
+    const { paths } = dataDir();
+    // a leftover root of a benchmark that was killed outright: the same sweep removes it
+    const leftover = createCheckoutRoot(paths.root);
+    const seen: { keep?: BenchmarkKeep; removed?: number; rootKept?: boolean; leases?: string[] } = {};
+    const adapter = new ScriptedAdapter(async (input, ctl) => {
+      seen.keep = liveBenchmarkLeases(paths);
+      seen.removed = sweepCheckoutRoots(paths.root, () => liveBenchmarkLeases(paths).checkoutRoots);
+      seen.rootKept = existsSync(input.cwd);
+      seen.leases = readdirSync(leasesDir(paths));
+      expect((await changesOn(ctl)).json.accepted).toBe(true);
+      return { finalText: 'done' };
+    });
+    const result = (await runBenchmark(opts(paths, adapter))) as BenchmarkResult;
+    expect(result.samples[0]?.verdict).toBe('caught');
+    const runId = result.samples[0]?.runId as string;
+    expect(seen.keep?.pids.has(process.pid)).toBe(true);
+    expect(seen.keep?.runIds.has(runId)).toBe(true);
+    expect(seen.keep?.agentIds.size).toBe(2); // the sample's agent, and the pr-review name of its run id
+    expect(seen.keep?.checkoutRoots.size).toBe(1);
+    expect(seen.removed).toBe(1);
+    expect(seen.rootKept).toBe(true);
+    expect(existsSync(leftover)).toBe(false);
+    expect(seen.leases).toHaveLength(1);
+    // released when the run ends
+    expect(readdirSync(leasesDir(paths))).toEqual([]);
+  }, 120_000);
+
   it('stops the running review on abort, removes the root and writes no result', async () => {
     const { paths } = dataDir();
     const exitListeners = process.listenerCount('exit');
@@ -236,7 +270,8 @@ describe('card-review benchmark: a checkout root of its own', () => {
     const o = opts(paths, adapter, { signal: ac.signal });
     await expect(runBenchmark(o)).rejects.toBeInstanceOf(RunInterrupted);
     expect(seen.stopped).toBe(true);
-    expect(seen.exitDuring).toBe(exitListeners + 1);
+    // the checkout root's exit hook and the benchmark lease's exit hook
+    expect(seen.exitDuring).toBe(exitListeners + 2);
     expect(existsSync(checkoutsOf(paths))).toBe(false);
     expect(existsSync(paths.agents) ? readdirSync(paths.agents) : []).toEqual([]);
     expect(existsSync(join(o.out, 'result.json'))).toBe(false);

@@ -20,6 +20,7 @@ import { AppIdentityError, inContext } from '../git/identity.ts';
 import type { GitAuth } from '../git/worktrees.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { wipeAgent } from '../sandbox/sandbox.ts';
+import { type BenchmarkKeep, liveBenchmarkLeases } from './benchmark-lease.ts';
 import { postPrNotice } from './notice.ts';
 import { postPrReview } from './post.ts';
 import { resolveRangeHeads, resolveReplayBase } from './replay-base.ts';
@@ -279,15 +280,21 @@ export class PrReviewCommands {
   }
 }
 
-/** Removes `agents/pr-review-<runId>` folders no live run owns (a crash left them). Returns how many it removed. */
+/**
+ * Removes `agents/pr-review-<runId>` folders no live run and no live review benchmark lease owns (a crash left them).
+ * Returns how many it removed.
+ */
 export async function sweepPrReviewAgents(
   paths: RunnerPaths,
   liveRunIds: Iterable<string> = [],
+  leases: () => Pick<BenchmarkKeep, 'runIds'> = () => liveBenchmarkLeases(paths),
 ): Promise<number> {
-  const keep = new Set([...liveRunIds].map((id) => `pr-review-${id}`));
   const root = dirname(paths.agentDir('pr-review-x'));
+  // list FIRST, read the leases AFTER: a benchmark names a run in its lease before its agent folder exists
+  const names = await readdir(root).catch(() => [] as string[]);
+  const keep = new Set([...liveRunIds, ...leases().runIds].map((id) => `pr-review-${id}`));
   let removed = 0;
-  for (const name of await readdir(root).catch(() => [] as string[])) {
+  for (const name of names) {
     if (!name.startsWith('pr-review-') || keep.has(name)) continue;
     await wipeAgent(paths, name).catch(() => undefined);
     removed++;

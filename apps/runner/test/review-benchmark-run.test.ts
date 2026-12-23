@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatStartInput } from '../src/adapters/types.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -10,6 +10,7 @@ import type { BenchmarkResult } from '../src/review/benchmark/report.ts';
 import { intentPayload, runBenchmark } from '../src/review/benchmark/run.ts';
 import { isSeeded, type SeededCase } from '../src/review/benchmark/set.ts';
 import { stageRoot } from '../src/review/benchmark/stage.ts';
+import { leasesDir, liveBenchmarkLeases } from '../src/review/benchmark-lease.ts';
 import { renderReviewerInstructions, renderReviewerPrompt } from '../src/review/instructions.ts';
 import { PrReviewCommands } from '../src/review/pr-review-commands.ts';
 import { type ScriptedAnswer, scriptedReviewer } from './helpers/scripted-reviewer.ts';
@@ -34,6 +35,8 @@ interface Seen {
   diff: string;
   log: string;
   revs: string[];
+  /** The review's run id was in this process's benchmark lease while the review ran. */
+  leased: boolean;
 }
 
 let set: BenchSet;
@@ -90,6 +93,8 @@ beforeAll(async () => {
       diff: readFileSync(diffPath, 'utf8'),
       log: gitOut(input.cwd, ['log', '--all', '--format=%B']),
       revs: gitOut(input.cwd, ['rev-list', '--all']).trim().split('\n').sort(),
+      // the cwd is reviews/<runId>/checkout
+      leased: liveBenchmarkLeases(paths).runIds.has(basename(dirname(input.cwd))),
     });
   });
   globalFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(fetchSpy);
@@ -223,6 +228,13 @@ describe('isolation', () => {
     expect((existsSync(agents) ? readdirSync(agents) : []).filter((n) => n.startsWith('pr-review-'))).toEqual(
       [],
     );
+  });
+
+  it('names every review in its lease while it runs, and leaves no lease behind', () => {
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.leased)).toBe(true);
+    const dir = leasesDir(runnerPaths(dataRoot));
+    expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
   });
 
   it('imports no posting, forge, server or IPC module (the review cap lives on the server, which it never reaches)', () => {
