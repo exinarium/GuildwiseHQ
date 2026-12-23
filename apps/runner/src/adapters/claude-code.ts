@@ -567,6 +567,14 @@ export function instructionArgs(
   return args;
 }
 
+/**
+ * A backend session's `--model` (GWP-560): the backend's own model id (`bedrock:<id>` and `vertex:<id>` give `<id>`), never
+ * the prefixed name, which Bedrock and Vertex AI do not know. Unchanged without a backend session.
+ */
+export function withBackendModel<T extends { agent: { model: string } }>(input: T, bk?: { model: string }): T {
+  return bk ? { ...input, agent: { ...input.agent, model: bk.model } } : input;
+}
+
 /** The exact argv/env of docs/ARCHITECTURE.md section 12.2. Pure; unit tested. */
 export function buildClaudeCommand(
   input: ShiftStartInput,
@@ -2051,7 +2059,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const boxSb = { ...input.sandbox, configDir, home: join(configDir, 'home'), tmp };
       // devops-box-access: no --add-dir; the settings list the folders (the box's own, never a separate list)
       const cmd = buildClaudeCommand(
-        { ...input, sandbox: boxSb, addDirs: [], readDirs: [] },
+        { ...withBackendModel(input, bk), sandbox: boxSb, addDirs: [], readDirs: [] },
         this.noClaudeToken(this.liveFor(account)),
         launchFile ? { launchSettings: launchFile } : {},
       );
@@ -2268,7 +2276,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const cmd = buildClaudeCommand(
-      { ...input, sandbox: { ...input.sandbox, configDir, home, tmp }, addDirs: [], readDirs: [] },
+      {
+        ...withBackendModel(input, bk),
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
       this.noClaudeToken(this.liveFor(account)),
       launchFile ? { launchSettings: launchFile } : {},
     );

@@ -253,6 +253,18 @@ describe('the guard: a DevOps box on Bedrock holds no AWS credential (AC 2)', ()
       });
 });
 
+describe('the --model of a box session on Bedrock (GWP-560)', () => {
+  for (const level of ['inner', 'outer'] as const)
+    it(`${level} box: claude gets the Bedrock model id, never the runner's bedrock: name`, async () => {
+      await startBedrockBox(level, CREDENTIALS[0]?.[1] ?? {});
+      const args = launched[0]?.command.args ?? [];
+      const at = args.indexOf('--model');
+      expect(at).toBeGreaterThan(-1);
+      expect(args[at + 1]).toBe(MODEL);
+      expect(args.filter((a) => a.includes('bedrock:'))).toEqual([]);
+    });
+});
+
 describe('the box check of a request shift is made for the agent’s model (AC 1)', () => {
   it('an inner box on Bedrock starts on a computer with no Claude key (the cases above have none)', async () => {
     await expect(startBedrockBox('inner', CREDENTIALS[1]?.[1] ?? {})).resolves.toBeTruthy();
