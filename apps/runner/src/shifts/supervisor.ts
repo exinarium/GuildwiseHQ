@@ -592,6 +592,8 @@ export interface ShiftTransport {
 export interface SupervisorDeps {
   /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
   onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
+  /** The scratch `.git` is gone (removed at shift start, or absent): the alert raised for it is cleared. */
+  onScratchGitGone?: (agentId: string, path: string) => void;
   /**
    * The maintenance permission's runner-side actions (`aom maintenance ...`). A verb reaches `handle` only from a DevOps
    * shift whose organization has the permission on for the verb's kind; otherwise it takes today's path unchanged.
@@ -1612,14 +1614,26 @@ export class ShiftSupervisor {
     return false;
   }
 
-  private cleanScratchGitAtStart(msg: ShiftStartMsg, scratch: string): void {
+  private cleanScratchGitAtStart(msg: ShiftStartMsg, sb: Pick<Sandbox, 'scratch' | 'tmp'>): void {
     const agentId = msg.agent.agentId;
     cleanScratchGit({
       agentId,
       shiftId: msg.shiftId,
-      scratch,
+      scratch: sb.scratch,
+      // the shift start owns the decision here; ensureSandbox below gets keepScratchGit: true
+      keepScratchGit: false,
       otherShiftOfAgent: () => this.otherShiftOfAgent(agentId, msg.shiftId),
+      // the starting shift holds the agent TMPDIR only after ensureSandbox: a hold here is a chat, delegate or shift
+      held: () => agentTmpHeld(sb.tmp),
       log: this.log,
+      onGone: (agent, path) => {
+        this.scratchGitAlerts.delete(`${agent}\0${path}`);
+        try {
+          this.deps.onScratchGitGone?.(agent, path);
+        } catch (err) {
+          this.log.warn(`could not clear the scratch .git step: ${String(err)}`);
+        }
+      },
       onRealContent: (agent, path, entries: ScratchGitEntry[]) => {
         const list = entries.map((e) => `${e.path} (${e.size} bytes)`).join(', ');
         const key = `${agent}\0${path}`;
@@ -2163,7 +2177,7 @@ export class ShiftSupervisor {
     const acct = accountKey === 'main' ? undefined : accountKey;
     // a leftover scrub stub `.git` in scratch would stop every Bash call of the shift: removed before the box is built
     // (and before ensureSandbox, which would otherwise move it aside without asking whether another shift uses it)
-    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct).scratch);
+    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct));
     const sandbox = await ensureSandbox(paths, msg.agent.agentId, msg.agent.name, identity, acct, {
       log: this.log,
       keepScratchGit: true,
@@ -3932,6 +3946,7 @@ export class ShiftSupervisor {
             ...(s.identity ? { identity: { name: s.identity.name, email: s.identity.email } } : {}),
           }
         : {}),
+      ...(s.sandbox ? { agentTmp: s.sandbox.tmp } : {}),
     };
   }
 
