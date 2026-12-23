@@ -188,6 +188,7 @@ const config = defineConfig({
     { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
     // The 2.0 project page: four tabs with their own addresses, Where it runs before going live, More menu.
     { name: 'project-page', testMatch: 'project-page.spec.ts', dependencies: ['pairing'] },
+    { name: 'web-csp-console', testMatch: 'web-csp-console.spec.ts', dependencies: ['pairing'] },
     // The deploy-setup journey: a stack outside /opt with a literal tag on a throwaway sshd + fake docker, a real registry container,
     // every update method, a second environment, merge of a DevOps proposal, removal. Own runner and project.
     {

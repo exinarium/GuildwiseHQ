@@ -50,9 +50,12 @@ describe('the assistant knowledge, split by topic', () => {
     const facts = index.slice(0, index.indexOf('<help_topics>'));
     const topics = readArticles();
     const inApp = new Set(topics.filter((t) => t.inApp).map((t) => t.title));
-    const quoted = [...facts.matchAll(/"([^"]+)" help (?:article|topic)/g)].map((m) => m[1]);
+    const quotedIn = (text: string) =>
+      [...text.matchAll(/"([^"]+)" help (?:article|topic)/g)].map((m) => m[1]);
+    const quoted = quotedIn(facts);
     expect(quoted.length).toBeGreaterThan(0);
-    for (const title of quoted) expect(inApp).toContain(title);
+    for (const title of [...quoted, ...quotedIn(Object.values(buildTopicFiles()).join('\n'))])
+      expect(inApp).toContain(title);
     const assistantOnly = topics.filter((t) => !t.inApp);
     expect(assistantOnly.map((t) => t.title)).toContain('Security and safety settings');
     for (const t of assistantOnly) {
