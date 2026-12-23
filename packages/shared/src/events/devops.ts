@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ConflictMoveSchema } from '../devops/conflict-move.ts';
+import { DevOpsRuntimeRefusalSchema } from '../devops/runtime-refusal.ts';
 import { HygieneSpecSchema } from '../hygiene/index.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -236,6 +237,8 @@ export const devopsEvents = [
       summary: z.string(),
       /** A conflict request: what the runner did with the resolution (absent before GWP-164 and for other requests). */
       conflictMove: ConflictMoveSchema.optional(),
+      /** GWP-562: refused for the workstation's DevOps runtime (absent on older events and for other failures). */
+      refusal: DevOpsRuntimeRefusalSchema.optional(),
     }),
   ),
   /** The request was cancelled (in the web app, by the terminal deny, or closed as no longer needed). */

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { streamId } from '@aom/shared';
 import { devopsPostAs } from '../commands/commit-as.ts';
 import { orgScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { cardThreadNote } from '../commands/devops-ada.ts';
 import { devopsParkBackoffMs } from '../commands/devops-park.ts';
 import { failDevopsRequestEvents } from '../commands/devops-retire.ts';
 import type { Ctx } from '../context.ts';
@@ -24,11 +25,19 @@ async function failRefusedRequest(ctx: Ctx, requestId: string, why: string): Pro
   await withAppendTx(ctx.pool, async (tx) => {
     const row = await one(
       tx,
-      `SELECT id, org_id, thread_id, approval, status FROM devops_requests WHERE id=$1 FOR UPDATE`,
+      `SELECT id, org_id, thread_id, card_id, approval, status FROM devops_requests WHERE id=$1 FOR UPDATE`,
       [requestId],
     );
     if (row?.status !== 'queued') return;
-    await ctx.store.append(failDevopsRequestEvents([row], why, why), { tx });
+    // GWP-562: the card that asked sees why the request was closed, not only the request thread
+    const card = row.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [row.card_id]) : null;
+    await ctx.store.append(
+      [
+        ...failDevopsRequestEvents([row], why, why),
+        ...cardThreadNote(card, why, { devopsRequestId: row.id }),
+      ],
+      { tx },
+    );
   });
 }
 

@@ -34,6 +34,7 @@ export {
   type ConflictMove,
   ConflictMoveSchema,
 } from './conflict-move.ts';
+export { type DevOpsRuntimeRefusal, DevOpsRuntimeRefusalSchema } from './runtime-refusal.ts';
 
 export const DevopsDoneDataSchema = z.object({
   summary: z.string().min(1).max(20000),

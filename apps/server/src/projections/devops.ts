@@ -211,13 +211,17 @@ export const devopsProjectors: Record<string, Projector> = {
   },
   DevOpsRequestCompleted: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestCompleted'>).payload;
+    // Structured add-ons merged into `context` (absent on older events: context stays as it is)
+    const add = {
+      ...(p.conflictMove ? { conflictMove: p.conflictMove } : {}),
+      ...(p.refusal ? { runtimeRefusal: p.refusal } : {}),
+    };
     await exec(
       tx,
       `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4,
-         context = CASE WHEN $5::jsonb IS NULL THEN context
-                        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('conflictMove', $5::jsonb) END
+         context = CASE WHEN $5::jsonb IS NULL THEN context ELSE COALESCE(context, '{}'::jsonb) || $5::jsonb END
        WHERE id=$1`,
-      [p.requestId, p.status, p.summary, e.createdAt, p.conflictMove ? JSON.stringify(p.conflictMove) : null],
+      [p.requestId, p.status, p.summary, e.createdAt, Object.keys(add).length ? JSON.stringify(add) : null],
     );
   },
   DevOpsRequestCancelled: async (tx, e) => {
@@ -256,7 +260,8 @@ export const devopsProjectors: Record<string, Projector> = {
       `UPDATE devops_requests
           SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
               cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
-              cancel_source=NULL, cancel_reason=NULL
+              cancel_source=NULL, cancel_reason=NULL,
+              context = CASE WHEN context ? 'runtimeRefusal' THEN context - 'runtimeRefusal' ELSE context END
         WHERE id=$1`,
       [p.requestId, p.attempt, e.createdAt],
     );
