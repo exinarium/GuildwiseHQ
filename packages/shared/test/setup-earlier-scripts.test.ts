@@ -97,10 +97,10 @@ describe('earlierScriptsOf', () => {
     expect(onceEver).not.toContain('run_job');
     // apart from the list (and the default set's one-time skip), it is the script that release wrote without a list
     expect(onceEver).toBe(
-      ONCE_EVER_GOLDEN.replace('  for s in $(dc config --services); do', "  for s in 'caddy' 'migrate'; do").replace(
-        '    ! is_one_shot "$s" || continue\n',
-        '',
-      ),
+      ONCE_EVER_GOLDEN.replace(
+        '  for s in $(dc config --services); do',
+        "  for s in 'caddy' 'migrate'; do",
+      ).replace('    ! is_one_shot "$s" || continue\n', ''),
     );
     const now = r.files.find((f) => f.path === 'scripts/uat.sh')?.content;
     expect(earlier[0]).not.toBe(now);

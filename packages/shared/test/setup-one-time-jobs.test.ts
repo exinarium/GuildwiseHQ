@@ -4,8 +4,8 @@ import {
   compileSetup,
   describeSetupStep,
   earlierScriptsOf,
-  SVC_BUILD_AWK,
   type SetupEnv,
+  SVC_BUILD_AWK,
   shq,
 } from '../src/index.ts';
 import { FIRST_ADOPTER } from './setup-fixtures.ts';

@@ -552,9 +552,7 @@ describe('the already-deployed shortcut does not hide a missing companion', () =
     return t.slice(at, t.indexOf('\n}\n', at) + 3);
   };
   const runShortcut = (running: string[]) => {
-    const fns = ['svc_running', 'find_missing_companions', 'no_companion_missing']
-      .map(fn)
-      .join('');
+    const fns = ['svc_running', 'find_missing_companions', 'no_companion_missing'].map(fn).join('');
     const script = [
       'SERVICE=app',
       "ONE_SHOT=' '",
