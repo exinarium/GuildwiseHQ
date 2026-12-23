@@ -86,11 +86,15 @@ export async function decisionOfAction(
   );
 }
 
-/** A decision memory by its id (any status but forgotten). */
+/**
+ * A decision memory by its id (any status but forgotten), with its text: the undo lesson and the correction quote it.
+ * Without it every undo lesson read the same, so a second undo only re-observed the first lesson.
+ */
 export async function decisionById(db: Queryable, orgId: string, id: string): Promise<Row | undefined> {
   return one(
     db,
-    `SELECT * FROM ceo_memories WHERE org_id=$1 AND kind='decision' AND id=$2 AND status <> 'forgotten'`,
+    `SELECT m.*, t.text FROM ceo_memories m LEFT JOIN ceo_memory_text t ON t.memory_id = m.id
+      WHERE m.org_id=$1 AND m.kind='decision' AND m.id=$2 AND m.status <> 'forgotten'`,
     [orgId, id],
   );
 }

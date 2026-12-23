@@ -425,6 +425,39 @@ describe("park and next-batch verdicts in Ada's decision memory", () => {
     expect(undo.body?.error?.code ?? undo.body?.code).toBe('nothing_to_undo');
   });
 
+  it("undo of a next batch keeps the item open as the owner's and records the lesson once", async () => {
+    const decision = (await memoryOf(id('next')))[0];
+    const res = await ok<any>(
+      owner('POST', '/api/ceo/corrections', {
+        decisionId: decision.id,
+        text: 'Leave this one with me',
+        remedy: 'undo',
+      }),
+    );
+    expect(res.remedyResult).toMatch(/^Kept open/);
+    const v = await verdictOf(id('next'));
+    expect([v.verdict, v.state]).toEqual(['next_batch', 'owner_kept']);
+    expect((await row(id('next'))).status).toBe('open');
+    const lessons = async () =>
+      (await q(`SELECT * FROM ceo_memories WHERE org_id=$1 AND source='owner_undo' AND about_memory_id=$2`, [
+        org,
+        decision.id,
+      ])) as any[];
+    const lesson = await lessons();
+    expect(lesson).toHaveLength(1);
+    expect(lesson[0].source_ref).toBe(decision.source_ref);
+    // a second undo changes nothing more
+    const again = await ok<any>(
+      owner('POST', '/api/ceo/corrections', {
+        decisionId: decision.id,
+        text: 'Leave this one with me',
+        remedy: 'undo',
+      }),
+    );
+    expect(again.remedyResult).toMatch(/already kept open/);
+    expect((await verdictOf(id('next'))).state).toBe('owner_kept');
+  });
+
   it("undo of a park keeps the item open as the owner's, records the lesson, and the next run only suggests", async () => {
     const decision = (await memoryOf(id('park')))[0];
     const res = await ok<any>(
