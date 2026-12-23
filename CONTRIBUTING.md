@@ -24,7 +24,7 @@ For a large change, open a discussion or an issue first. This saves you from wri
 **Requirements**
 
 - Node.js 22.23 (`.nvmrc`). Use `nvm use`, or install the version listed there.
-- pnpm 12.8.1 (pinned by `packageManager` in `package.json`). Run `corepack enable`, or `npm install -g pnpm@12.8.1`.
+- pnpm 12.30.1 (pinned by `packageManager` in `package.json`). Run `corepack enable`, or `npm install -g pnpm@12.30.1`.
 - Docker, for the development Postgres database and for the server tests.
 - Git 2.40 or later.
 
