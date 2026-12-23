@@ -4,6 +4,7 @@
 // killed run at the start of the next one.
 import {
   createRunDatabase,
+  RUN_MARK,
   withAdmin,
   workerDatabaseName,
   workerDatabaseUrl,
@@ -23,8 +24,19 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
   await withAdmin(baseUrl, async (c) => {
     await c.query('SELECT pg_advisory_lock($1)', [CLONE_LOCK]);
     try {
-      const exists = await c.query('SELECT 1 FROM pg_database WHERE datname = $1', [name]);
-      if (exists.rowCount) return;
+      const exists = await c.query<{ d: string | null }>(
+        `SELECT shobj_description(oid, 'pg_database') AS d FROM pg_database WHERE datname = $1`,
+        [name],
+      );
+      if (exists.rowCount) {
+        // Only this run's own clone is reused (the global setup dropped older marked ones); never one made by hand.
+        if (!exists.rows[0]?.d?.startsWith(RUN_MARK)) {
+          throw new Error(
+            `database ${name} exists and was not created by the test harness: drop it by hand or pick another test database`,
+          );
+        }
+        return;
+      }
       for (let attempt = 0; ; attempt++) {
         try {
           await createRunDatabase(c, name, { replaceMarked: false, template: base });
@@ -39,8 +51,6 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
           }
           await createRunDatabase(c, name, { replaceMarked: false });
           how = 'created and migrated (the template was in use)';
-          const { migrate } = await import('../src/db/migrate.ts');
-          await migrate(url);
           return;
         }
       }
@@ -48,6 +58,12 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
       await c.query('SELECT pg_advisory_unlock($1)', [CLONE_LOCK]).catch(() => undefined);
     }
   });
+  // Migrated after the clone lock is released, on the worker's own database only: the other workers never wait for it,
+  // and migrate()'s own advisory lock is per database.
+  if (how !== 'reused' && how !== 'created from template') {
+    const { migrate } = await import('../src/db/migrate.ts');
+    await migrate(url);
+  }
   process.stdout.write(`worker ${poolId} uses database ${name} (${how})\n`);
 }
 
