@@ -4,9 +4,11 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   rmdirSync,
   statSync,
   unlinkSync,
+  writeSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { git } from '../git/git.ts';
@@ -82,9 +84,18 @@ export const SCRUB_STUB_DIRS = [
 export const SANDBOX_PROTECTED_GIT_FILES = [
   'config.lock',
   'config.worktree.lock',
+  'config.worktree',
   'modules',
   'hooks',
 ] as const;
+/** The folders Claude Code mounts over inside a `.git` directory: made empty when missing, removed while still empty. */
+export const SANDBOX_PROTECTED_GIT_DIRS = ['worktrees', 'glab-cli'] as const;
+/**
+ * `commondir` is a mount point too, but git reads it: an empty one fails (`fatal: failed to read .../commondir`). The
+ * stub points the repository at itself (`.`), which is what a standalone repository means without the file. Made only
+ * when missing (a real linked worktree's `commondir` is never touched) and removed only while it still holds exactly this.
+ */
+export const SANDBOX_COMMONDIR_STUB = '.\n';
 
 /**
  * Names (at the worktree root) of the sandbox mount stubs: the protected files, which show up in `git status` as empty
@@ -336,13 +347,39 @@ export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => 
     makeDir(join(cwd, n));
   }
   const gitDir = join(cwd, '.git');
-  if (isDir(gitDir)) for (const n of SANDBOX_PROTECTED_GIT_FILES) makeFile(join(gitDir, n));
+  let commondir: string | undefined;
+  if (isDir(gitDir)) {
+    for (const n of SANDBOX_PROTECTED_GIT_FILES) makeFile(join(gitDir, n));
+    for (const n of SANDBOX_PROTECTED_GIT_DIRS) makeDir(join(gitDir, n));
+    const p = join(gitDir, 'commondir');
+    try {
+      if (!existsSync(p)) {
+        // 'wx': never over an existing name, a dangling symbolic link included
+        const fd = openSync(p, 'wx', 0o444);
+        try {
+          writeSync(fd, SANDBOX_COMMONDIR_STUB);
+        } finally {
+          closeSync(fd);
+        }
+        commondir = p;
+      }
+    } catch {}
+  }
   return () => {
     // another shift of this worktree still runs: it may be using these as mount points; the last one to end cleans up
     if (shiftId && otherShiftsUse(cwd, shiftId)) return;
     for (const p of files) {
       try {
         if (statSync(p).size === 0) unlinkSync(p);
+      } catch {}
+    }
+    if (commondir) {
+      try {
+        if (
+          !lstatSync(commondir).isSymbolicLink() &&
+          readFileSync(commondir, 'utf8') === SANDBOX_COMMONDIR_STUB
+        )
+          unlinkSync(commondir);
       } catch {}
     }
     // deepest first: a nested folder (node_modules/.bin) goes before its parent

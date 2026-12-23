@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReviewerRunSpec } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -61,6 +61,17 @@ describe('the PR review checkout has the sandbox scrub mount points before it be
           expect(st.mode & 0o222, n).toBe(0);
         }
         expect(lstatSync(join(co.path, '.git', 'modules')).size).toBe(0);
+        for (const n of ['worktrees', 'glab-cli']) {
+          const st = lstatSync(join(co.path, '.git', n));
+          expect(st.isDirectory(), n).toBe(true);
+          expect(st.mode & 0o222, n).toBe(0);
+        }
+        expect(lstatSync(join(co.path, '.git', 'config.worktree')).mode & 0o222).toBe(0);
+        expect(readFileSync(join(co.path, '.git', 'commondir'), 'utf8')).toBe('.\n');
+        expect(() => writeFileSync(join(co.path, '.git', 'commondir'), '/elsewhere\n')).toThrow(/EACCES/);
+        expect(() => writeFileSync(join(co.path, '.git', 'worktrees', 'x'), 'x')).toThrow(/EACCES/);
+        // git still reads the repository through the stubs
+        expect(sh(co.path, 'git', ['rev-parse', 'HEAD'])).toBe(headSha);
         expect(() => writeFileSync(join(co.path, '.git', 'modules'), 'x')).toThrow(/EACCES/);
         expect(() => writeFileSync(join(co.path, '.git', 'x'), 'x')).toThrow(/EACCES/);
         expect(sh(co.path, 'git', ['status', '--porcelain'])).not.toMatch(/^ ?[MDA]/m);

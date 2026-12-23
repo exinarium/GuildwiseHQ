@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -11,8 +12,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   createSandboxPlaceholders,
+  SANDBOX_COMMONDIR_STUB,
   SANDBOX_PROTECTED_DIRS,
   SANDBOX_PROTECTED_FILES,
+  SANDBOX_PROTECTED_GIT_DIRS,
   SANDBOX_PROTECTED_GIT_FILES,
   SCRUB_STUB_DIRS,
 } from '../src/adapters/sandbox-placeholders.ts';
@@ -75,12 +78,80 @@ describe('sandbox placeholders for a read-only worktree (hotfix #72)', () => {
     drop3();
     for (const n of ['hooks', 'modules'])
       expect(lstatSync(join(real, '.git', n)).isDirectory(), n).toBe(true);
+    // the .git folders and commondir (".": the repository itself) are made, and removed again
+    const sa = tmp();
+    mkdirSync(join(sa, '.git'));
+    const drop4 = createSandboxPlaceholders(sa);
+    for (const n of SANDBOX_PROTECTED_GIT_DIRS)
+      expect(lstatSync(join(sa, '.git', n)).isDirectory(), n).toBe(true);
+    expect(readFileSync(join(sa, '.git', 'commondir'), 'utf8')).toBe(SANDBOX_COMMONDIR_STUB);
+    expect(readFileSync(join(sa, '.git', 'config.worktree'), 'utf8')).toBe('');
+    drop4();
+    for (const n of [...SANDBOX_PROTECTED_GIT_DIRS, 'commondir', 'config.worktree'])
+      expect(existsSync(join(sa, '.git', n)), n).toBe(false);
     // a linked worktree: `.git` is a file, nothing is made beside or inside it
     const linked = tmp();
     writeFileSync(join(linked, '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');
     const drop2 = createSandboxPlaceholders(linked);
     expect(readFileSync(join(linked, '.git'), 'utf8')).toContain('gitdir:');
     drop2();
+  });
+
+  it('commondir: made only when missing, an existing one is never changed, and only our "." stub is removed', () => {
+    // a repository whose .git holds a real commondir (a linked worktree's admin folder shape): left exactly as it is
+    const real = tmp();
+    mkdirSync(join(real, '.git'));
+    writeFileSync(join(real, '.git', 'commondir'), '../..\n');
+    const dropReal = createSandboxPlaceholders(real);
+    expect(readFileSync(join(real, '.git', 'commondir'), 'utf8')).toBe('../..\n');
+    dropReal();
+    expect(readFileSync(join(real, '.git', 'commondir'), 'utf8')).toBe('../..\n');
+    // a real commondir that holds "." too: not ours, so it stays
+    const dot = tmp();
+    mkdirSync(join(dot, '.git'));
+    writeFileSync(join(dot, '.git', 'commondir'), SANDBOX_COMMONDIR_STUB);
+    createSandboxPlaceholders(dot)();
+    expect(readFileSync(join(dot, '.git', 'commondir'), 'utf8')).toBe(SANDBOX_COMMONDIR_STUB);
+    // ours, but its content changed during the shift: kept
+    const changed = tmp();
+    mkdirSync(join(changed, '.git'));
+    const dropChanged = createSandboxPlaceholders(changed);
+    const p = join(changed, '.git', 'commondir');
+    chmodSync(p, 0o644);
+    writeFileSync(p, 'elsewhere\n');
+    dropChanged();
+    expect(readFileSync(p, 'utf8')).toBe('elsewhere\n');
+    // a dangling symbolic link named commondir: nothing is written through it
+    const link = tmp();
+    mkdirSync(join(link, '.git'));
+    symlinkSync(join(link, 'target'), join(link, '.git', 'commondir'));
+    createSandboxPlaceholders(link)();
+    expect(existsSync(join(link, 'target'))).toBe(false);
+    expect(lstatSync(join(link, '.git', 'commondir')).isSymbolicLink()).toBe(true);
+  });
+
+  it('git still reads a standalone repository with the commondir stub', () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '-b', 'main', cwd]);
+    spawnSync('git', [
+      '-C',
+      cwd,
+      '-c',
+      'user.email=a@b.c',
+      '-c',
+      'user.name=a',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'init',
+    ]);
+    const drop = createSandboxPlaceholders(cwd);
+    const log = spawnSync('git', ['-C', cwd, 'log', '-1', '--format=%s'], { encoding: 'utf8' });
+    expect(log.stderr).toBe('');
+    expect(log.stdout.trim()).toBe('init');
+    drop();
+    expect(existsSync(join(cwd, '.git', 'commondir'))).toBe(false);
   });
 
   it('makes the scrub folders (node_modules/.bin, .claude/...) as mount points and removes them deepest first', () => {
