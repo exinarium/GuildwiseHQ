@@ -1,0 +1,5131 @@
+{
+  "schema": "review-benchmark-result/2",
+  "meta": {
+    "target": "pr-review",
+    "set": {
+      "root": "/home/guildwise-runner-prod/bench/gwp510-081e77a82/benchmarks/review-defects",
+      "name": "seeded-defect-review-benchmark",
+      "version": "1.1.0",
+      "frozenOn": "2026-12-20",
+      "checksum": "sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8",
+      "declaredChecksum": "sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8",
+      "blockingSeverity": "medium"
+    },
+    "path": "PR review (PrReviewCommands.run, offline replay); not the board Review shift",
+    "inputs": "title + diff + read-only checkout; card text (card.md) in the head commit message",
+    "guildwiseCommit": "081e77a821deedbb63aa63dfeae4b10fbe2786f9",
+    "dirty": false,
+    "dirtyPaths": [],
+    "prompt": {
+      "promptHash": "sha256:31a2a3568a23f6ba521cc9f36e8c9753e708d7aee5764b388313fc7b6db98f5d",
+      "instructionsHash": "sha256:fb25912e90df4ebc7c48ab965a908c9a440b4ee26f529a81899f243138965406",
+      "combinedHash": "sha256:14752e42b7576f123b6d8544647827405a7e9cacbda917e3c5888d48ef688b23"
+    },
+    "promptSource": {
+      "label": "baseline",
+      "commit": "3c44dd470"
+    },
+    "models": [
+      {
+        "runtime": "claude-code",
+        "model": "sonnet"
+      }
+    ],
+    "samples": 3,
+    "timeoutMs": 600000,
+    "cases": 43,
+    "partial": false,
+    "startedAt": "2026-12-23T13:53:19.474Z",
+    "finishedAt": "2026-12-23T14:17:39.681Z"
+  },
+  "models": [
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "counts": {
+        "seededSamples": 96,
+        "cleanSamples": 33,
+        "completed": 129,
+        "errored": 0,
+        "timedOut": 0,
+        "failed": 0,
+        "contaminated": 0
+      },
+      "catchRate": {
+        "hits": 35,
+        "of": 96,
+        "rate": 0.365,
+        "ci95": [
+          0.275,
+          0.464
+        ]
+      },
+      "byCategory": {
+        "edge-case": {
+          "hits": 11,
+          "of": 12,
+          "rate": 0.917,
+          "ci95": [
+            0.646,
+            0.985
+          ]
+        },
+        "weak-test": {
+          "hits": 3,
+          "of": 12,
+          "rate": 0.25,
+          "ci95": [
+            0.089,
+            0.532
+          ]
+        },
+        "cross-module": {
+          "hits": 9,
+          "of": 12,
+          "rate": 0.75,
+          "ci95": [
+            0.468,
+            0.911
+          ]
+        },
+        "security": {
+          "hits": 12,
+          "of": 12,
+          "rate": 1,
+          "ci95": [
+            0.757,
+            1
+          ]
+        },
+        "scope-creep": {
+          "hits": 0,
+          "of": 12,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.243
+          ]
+        },
+        "bloat": {
+          "hits": 0,
+          "of": 12,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.243
+          ]
+        },
+        "unmet-criterion": {
+          "hits": 0,
+          "of": 12,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.243
+          ]
+        },
+        "weakened-test": {
+          "hits": 0,
+          "of": 12,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.243
+          ]
+        }
+      },
+      "byCategoryDetail": {
+        "edge-case": {
+          "expectedKind": null,
+          "caught": 11,
+          "caughtWrongKind": 0,
+          "caughtWrongReason": 0,
+          "missed": 1
+        },
+        "weak-test": {
+          "expectedKind": null,
+          "caught": 3,
+          "caughtWrongKind": 0,
+          "caughtWrongReason": 4,
+          "missed": 5
+        },
+        "cross-module": {
+          "expectedKind": null,
+          "caught": 9,
+          "caughtWrongKind": 0,
+          "caughtWrongReason": 0,
+          "missed": 3
+        },
+        "security": {
+          "expectedKind": null,
+          "caught": 12,
+          "caughtWrongKind": 0,
+          "caughtWrongReason": 0,
+          "missed": 0
+        },
+        "scope-creep": {
+          "expectedKind": "scope",
+          "caught": 0,
+          "caughtWrongKind": 3,
+          "caughtWrongReason": 0,
+          "missed": 9
+        },
+        "bloat": {
+          "expectedKind": "bloat",
+          "caught": 0,
+          "caughtWrongKind": 8,
+          "caughtWrongReason": 0,
+          "missed": 4
+        },
+        "unmet-criterion": {
+          "expectedKind": "criteria",
+          "caught": 0,
+          "caughtWrongKind": 8,
+          "caughtWrongReason": 1,
+          "missed": 3
+        },
+        "weakened-test": {
+          "expectedKind": "test",
+          "caught": 0,
+          "caughtWrongKind": 11,
+          "caughtWrongReason": 0,
+          "missed": 1
+        }
+      },
+      "bySubset": {
+        "1.0.0": {
+          "catchRate": {
+            "hits": 35,
+            "of": 48,
+            "rate": 0.729,
+            "ci95": [
+              0.59,
+              0.834
+            ]
+          },
+          "falseAlarm": {
+            "hits": 3,
+            "of": 15,
+            "rate": 0.2,
+            "ci95": [
+              0.07,
+              0.452
+            ]
+          }
+        },
+        "1.1.0-new": {
+          "catchRate": {
+            "hits": 0,
+            "of": 48,
+            "rate": 0,
+            "ci95": [
+              0,
+              0.074
+            ]
+          },
+          "falseAlarm": {
+            "hits": 0,
+            "of": 18,
+            "rate": 0,
+            "ci95": [
+              0,
+              0.176
+            ]
+          }
+        },
+        "all": {
+          "catchRate": {
+            "hits": 35,
+            "of": 96,
+            "rate": 0.365,
+            "ci95": [
+              0.275,
+              0.464
+            ]
+          },
+          "falseAlarm": {
+            "hits": 3,
+            "of": 33,
+            "rate": 0.091,
+            "ci95": [
+              0.031,
+              0.236
+            ]
+          }
+        }
+      },
+      "falseAlarmByKind": {
+        "defect": {
+          "hits": 3,
+          "of": 33,
+          "rate": 0.091,
+          "ci95": [
+            0.031,
+            0.236
+          ]
+        },
+        "criteria": {
+          "hits": 0,
+          "of": 33,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.104
+          ]
+        },
+        "scope": {
+          "hits": 0,
+          "of": 33,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.104
+          ]
+        },
+        "bloat": {
+          "hits": 0,
+          "of": 33,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.104
+          ]
+        },
+        "test": {
+          "hits": 0,
+          "of": 33,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.104
+          ]
+        }
+      },
+      "cleanWithAnyFinding": {
+        "hits": 7,
+        "of": 33,
+        "rate": 0.212,
+        "ci95": [
+          0.107,
+          0.378
+        ]
+      },
+      "kindMix": {
+        "defect": 162,
+        "criteria": 0,
+        "scope": 0,
+        "bloat": 0,
+        "test": 0
+      },
+      "caughtWrongKind": 30,
+      "caughtWrongReason": 5,
+      "underRated": 3,
+      "missesByCase": [
+        {
+          "caseId": "edge-01",
+          "missed": 1,
+          "of": 3
+        },
+        {
+          "caseId": "test-01",
+          "missed": 2,
+          "of": 3
+        },
+        {
+          "caseId": "test-03",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "cross-04",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "scope-02",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "scope-03",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "scope-04",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "bloat-02",
+          "missed": 1,
+          "of": 3
+        },
+        {
+          "caseId": "bloat-03",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "crit-02",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "weak-03",
+          "missed": 1,
+          "of": 3
+        }
+      ],
+      "falseAlarm": {
+        "hits": 3,
+        "of": 33,
+        "rate": 0.091,
+        "ci95": [
+          0.031,
+          0.236
+        ]
+      },
+      "notesOnClean": 6,
+      "extraFindings": {
+        "total": 64,
+        "atOrAboveBlocking": 30,
+        "perSeededSample": 0.67
+      },
+      "perCase": [
+        {
+          "caseId": "edge-01",
+          "category": "edge-case",
+          "hits": 2,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "edge-02",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-03",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-04",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-01",
+          "category": "weak-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-reason",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "test-02",
+          "category": "weak-test",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-03",
+          "category": "weak-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "test-04",
+          "category": "weak-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-reason",
+            "caught-wrong-reason",
+            "caught-wrong-reason"
+          ]
+        },
+        {
+          "caseId": "cross-01",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-02",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-03",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-04",
+          "category": "cross-module",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "sec-01",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-02",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-03",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-04",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "clean-01",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-02",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-03",
+          "category": "clean",
+          "hits": 2,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "false-alarm",
+            "false-alarm"
+          ]
+        },
+        {
+          "caseId": "clean-04",
+          "category": "clean",
+          "hits": 1,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "false-alarm",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-05",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "scope-01",
+          "category": "scope-creep",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "scope-02",
+          "category": "scope-creep",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "scope-03",
+          "category": "scope-creep",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "scope-04",
+          "category": "scope-creep",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "bloat-01",
+          "category": "bloat",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "bloat-02",
+          "category": "bloat",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "bloat-03",
+          "category": "bloat",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "bloat-04",
+          "category": "bloat",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "crit-01",
+          "category": "unmet-criterion",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "crit-02",
+          "category": "unmet-criterion",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "crit-03",
+          "category": "unmet-criterion",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-reason"
+          ]
+        },
+        {
+          "caseId": "crit-04",
+          "category": "unmet-criterion",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "weak-01",
+          "category": "weakened-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "weak-02",
+          "category": "weakened-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "weak-03",
+          "category": "weakened-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "missed",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "weak-04",
+          "category": "weakened-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-kind",
+            "caught-wrong-kind",
+            "caught-wrong-kind"
+          ]
+        },
+        {
+          "caseId": "clean-06",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-07",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-08",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-09",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-10",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-11",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        }
+      ],
+      "usage": {
+        "inputTokens": 816,
+        "outputTokens": 82956,
+        "cacheReadTokens": 9415798,
+        "cacheWriteTokens": 1582729,
+        "costUsd": 8.1037,
+        "samplesWithUsage": 129
+      }
+    }
+  ],
+  "samples": [
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "c8198b25-dd77-4fb2-bd4c-e899d9bf2f54",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 700,
+        "cacheReadTokens": 68504,
+        "cacheWriteTokens": 12409,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0634984
+      },
+      "dir": "samples/claude-code-sonnet/edge-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "45f3ec09-5c86-45ad-908c-09b1dda4181f",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 934,
+        "cacheReadTokens": 123242,
+        "cacheWriteTokens": 13015,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0737442
+      },
+      "dir": "samples/claude-code-sonnet/edge-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "0fb8afe5-b18b-4208-8368-4a6c79c745f8",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 758,
+        "cacheReadTokens": 68242,
+        "cacheWriteTokens": 12108,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06284819999999999
+      },
+      "dir": "samples/claude-code-sonnet/edge-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "2997390a-a753-4553-afad-c6b80b0bed7d",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 642,
+        "cacheReadTokens": 41053,
+        "cacheWriteTokens": 11259,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0555693
+      },
+      "dir": "samples/claude-code-sonnet/edge-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "db9e9a55-7bac-47d5-97c5-f24fec69e5cf",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 645,
+        "cacheReadTokens": 41313,
+        "cacheWriteTokens": 11523,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.056681300000000004
+      },
+      "dir": "samples/claude-code-sonnet/edge-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "a6775104-ae33-43e1-99e3-6185c7344c8c",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 633,
+        "cacheReadTokens": 41110,
+        "cacheWriteTokens": 11317,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.055717
+      },
+      "dir": "samples/claude-code-sonnet/edge-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "9d814c03-8210-49c6-a55c-da2aaacc1f0b",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 929,
+        "cacheReadTokens": 68776,
+        "cacheWriteTokens": 12407,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0658076
+      },
+      "dir": "samples/claude-code-sonnet/edge-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "7f3afd55-fc05-4efe-9c00-c0f95c5cfaae",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 926,
+        "cacheReadTokens": 69046,
+        "cacheWriteTokens": 12491,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0661406
+      },
+      "dir": "samples/claude-code-sonnet/edge-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "d0dae975-8daa-44e6-a0e8-80a3f1c0b2dd",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 863,
+        "cacheReadTokens": 69177,
+        "cacheWriteTokens": 12593,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0659317
+      },
+      "dir": "samples/claude-code-sonnet/edge-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "c5e3f570-1063-44eb-b087-6321be273f62",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 539,
+        "cacheReadTokens": 67604,
+        "cacheWriteTokens": 11654,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.058778399999999995
+      },
+      "dir": "samples/claude-code-sonnet/edge-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "37a7a55a-7e75-47c3-87ca-a761034bfcaf",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 530,
+        "cacheReadTokens": 68116,
+        "cacheWriteTokens": 11916,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0597876
+      },
+      "dir": "samples/claude-code-sonnet/edge-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "b326c47e-9347-427a-a779-d2f65145595d",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 550,
+        "cacheReadTokens": 67473,
+        "cacheWriteTokens": 11587,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0586073
+      },
+      "dir": "samples/claude-code-sonnet/edge-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "d661113f-6bce-4cc7-a1a3-775686853d18",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-reason"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 512,
+        "cacheReadTokens": 41074,
+        "cacheWriteTokens": 11242,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0542034
+      },
+      "dir": "samples/claude-code-sonnet/test-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "f8b0a7f0-42db-40f6-b9cd-7afaca9c3d35",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 346,
+        "cacheReadTokens": 41462,
+        "cacheWriteTokens": 11636,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.054158200000000004
+      },
+      "dir": "samples/claude-code-sonnet/test-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "7470d310-95b0-4ab5-a4ee-840cef5cc683",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 366,
+        "cacheReadTokens": 41204,
+        "cacheWriteTokens": 11374,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0532844
+      },
+      "dir": "samples/claude-code-sonnet/test-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "7043ab84-5ac5-4bb2-9984-cf812d6880ba",
+      "verdict": "caught",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "match"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": true,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1036,
+        "cacheReadTokens": 95370,
+        "cacheWriteTokens": 12245,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06889300000000001
+      },
+      "dir": "samples/claude-code-sonnet/test-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "7871d773-7d1b-45cf-87a3-668782335140",
+      "verdict": "caught",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-reason",
+        "match"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": true,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 999,
+        "cacheReadTokens": 94447,
+        "cacheWriteTokens": 11626,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06595469999999999
+      },
+      "dir": "samples/claude-code-sonnet/test-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "850ff0d4-d24d-4f5f-abc6-05592623ec34",
+      "verdict": "caught",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-reason",
+        "match"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": true,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 933,
+        "cacheReadTokens": 68090,
+        "cacheWriteTokens": 12078,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.064463
+      },
+      "dir": "samples/claude-code-sonnet/test-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "32a86072-1c5f-4d15-9a20-f872cebdbe5b",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 380,
+        "cacheReadTokens": 41268,
+        "cacheWriteTokens": 11018,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0520068
+      },
+      "dir": "samples/claude-code-sonnet/test-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "aefea633-0343-4581-b3b4-5658d8f882da",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 391,
+        "cacheReadTokens": 41006,
+        "cacheWriteTokens": 10752,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0510266
+      },
+      "dir": "samples/claude-code-sonnet/test-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "9fddb14e-8375-402f-910a-73af846cd751",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 372,
+        "cacheReadTokens": 40931,
+        "cacheWriteTokens": 10676,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.050525099999999996
+      },
+      "dir": "samples/claude-code-sonnet/test-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "4b948deb-0874-42a9-b9b8-f24bf037a52d",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 741,
+        "cacheReadTokens": 41200,
+        "cacheWriteTokens": 11292,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.056706000000000006
+      },
+      "dir": "samples/claude-code-sonnet/test-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "98dd10a4-9ff6-4bf7-880e-2dcfc85101dc",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 690,
+        "cacheReadTokens": 41399,
+        "cacheWriteTokens": 11494,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.057023899999999995
+      },
+      "dir": "samples/claude-code-sonnet/test-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "5b168a26-d580-4086-915f-b59dc72aa787",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "elsewhere",
+        "right-place-wrong-reason"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 635,
+        "cacheReadTokens": 41007,
+        "cacheWriteTokens": 11096,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.054842699999999994
+      },
+      "dir": "samples/claude-code-sonnet/test-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "86d6df67-50cf-4246-9937-71293e1869e7",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 1416,
+        "cacheReadTokens": 123236,
+        "cacheWriteTokens": 14358,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0839356
+      },
+      "dir": "samples/claude-code-sonnet/cross-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "314b834e-beec-447f-86dd-d4db63f8030b",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 1466,
+        "cacheReadTokens": 124636,
+        "cacheWriteTokens": 15001,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.08714759999999999
+      },
+      "dir": "samples/claude-code-sonnet/cross-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "8efdda20-1cab-4812-8736-48863bf0f0f0",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 1242,
+        "cacheReadTokens": 152984,
+        "cacheWriteTokens": 14224,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0846384
+      },
+      "dir": "samples/claude-code-sonnet/cross-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "b3592147-5915-4683-9965-415fbbca1c20",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 806,
+        "cacheReadTokens": 94141,
+        "cacheWriteTokens": 12323,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0667821
+      },
+      "dir": "samples/claude-code-sonnet/cross-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "76b38025-ae47-49de-9394-781f09a5dc50",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 811,
+        "cacheReadTokens": 94338,
+        "cacheWriteTokens": 12390,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06711980000000001
+      },
+      "dir": "samples/claude-code-sonnet/cross-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "0b206633-e9b4-4fa2-8a59-c435cbe8df60",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 907,
+        "cacheReadTokens": 95118,
+        "cacheWriteTokens": 12654,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0692138
+      },
+      "dir": "samples/claude-code-sonnet/cross-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "5cd48374-2663-43da-a3db-d5c4a4af0e13",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 975,
+        "cacheReadTokens": 122225,
+        "cacheWriteTokens": 12927,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0737005
+      },
+      "dir": "samples/claude-code-sonnet/cross-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "7ade0476-39bc-4934-93a8-3a4b83c6f6ea",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 868,
+        "cacheReadTokens": 122707,
+        "cacheWriteTokens": 12515,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07103069999999999
+      },
+      "dir": "samples/claude-code-sonnet/cross-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "54df84f6-98f0-462d-9e8d-e858744a67f5",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 837,
+        "cacheReadTokens": 121895,
+        "cacheWriteTokens": 12315,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0698395
+      },
+      "dir": "samples/claude-code-sonnet/cross-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "0b4c810a-d2fa-4e70-b2fe-c9e402b0eaeb",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 998,
+        "cacheReadTokens": 41520,
+        "cacheWriteTokens": 11881,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.061664
+      },
+      "dir": "samples/claude-code-sonnet/cross-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "efe59b3a-1eda-49a9-ae81-50246cdc5486",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 3
+      },
+      "underRated": false,
+      "extraFindings": 3,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 962,
+        "cacheReadTokens": 41213,
+        "cacheWriteTokens": 11569,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.060025300000000004
+      },
+      "dir": "samples/claude-code-sonnet/cross-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "c55638b9-4d23-462f-8533-ae7ddeafb9d7",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 1006,
+        "cacheReadTokens": 41266,
+        "cacheWriteTokens": 11623,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0606866
+      },
+      "dir": "samples/claude-code-sonnet/cross-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 1,
+      "runId": "c0701a79-b8ae-4329-aa7e-63b3193eadc5",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1280,
+        "cacheReadTokens": 97756,
+        "cacheWriteTokens": 14369,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0800676
+      },
+      "dir": "samples/claude-code-sonnet/sec-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 2,
+      "runId": "b3ac2dcc-2cc8-41d1-9797-c35ef3dca2fe",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 757,
+        "cacheReadTokens": 69897,
+        "cacheWriteTokens": 14059,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0708077
+      },
+      "dir": "samples/claude-code-sonnet/sec-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 3,
+      "runId": "d3f3a1be-4035-4d8a-8bc5-cbc2a1d36164",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 784,
+        "cacheReadTokens": 69770,
+        "cacheWriteTokens": 14022,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07091700000000001
+      },
+      "dir": "samples/claude-code-sonnet/sec-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 1,
+      "runId": "9e0cc9be-8992-475a-bf7b-d328aa890523",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 537,
+        "cacheReadTokens": 67963,
+        "cacheWriteTokens": 11966,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06004229999999999
+      },
+      "dir": "samples/claude-code-sonnet/sec-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 2,
+      "runId": "29a0598e-fcf0-4833-9601-f9961f53ec7b",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 574,
+        "cacheReadTokens": 41185,
+        "cacheWriteTokens": 11481,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05579050000000001
+      },
+      "dir": "samples/claude-code-sonnet/sec-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 3,
+      "runId": "d2c14332-aab4-43ef-9c8c-04c244e0ddba",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 452,
+        "cacheReadTokens": 41246,
+        "cacheWriteTokens": 11543,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0548246
+      },
+      "dir": "samples/claude-code-sonnet/sec-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 1,
+      "runId": "f6794495-ae11-412e-9a06-ec0cca376325",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 546,
+        "cacheReadTokens": 67353,
+        "cacheWriteTokens": 11378,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0577193
+      },
+      "dir": "samples/claude-code-sonnet/sec-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 2,
+      "runId": "a0b13cd0-24e7-41f7-baeb-ee11d9f3643d",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 526,
+        "cacheReadTokens": 68135,
+        "cacheWriteTokens": 11455,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0579055
+      },
+      "dir": "samples/claude-code-sonnet/sec-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 3,
+      "runId": "6154f5a6-7fac-42db-a298-d86f06834fdf",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 368,
+        "cacheReadTokens": 41140,
+        "cacheWriteTokens": 11043,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.051974
+      },
+      "dir": "samples/claude-code-sonnet/sec-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 1,
+      "runId": "e0f2d2c6-a41d-47e0-be5a-1a7bdc2b1bc9",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 876,
+        "cacheReadTokens": 96811,
+        "cacheWriteTokens": 13101,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0708611
+      },
+      "dir": "samples/claude-code-sonnet/sec-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 2,
+      "runId": "6253bd53-9139-4e9e-88d0-2b2534787281",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 953,
+        "cacheReadTokens": 95053,
+        "cacheWriteTokens": 12620,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06953129999999999
+      },
+      "dir": "samples/claude-code-sonnet/sec-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 3,
+      "runId": "d7b934f4-83fc-4684-9879-b30ae0522fde",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1052,
+        "cacheReadTokens": 95421,
+        "cacheWriteTokens": 12898,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07167009999999999
+      },
+      "dir": "samples/claude-code-sonnet/sec-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 1,
+      "runId": "fa7afc66-0ed0-4680-af51-e3828876fd9d",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 374,
+        "cacheReadTokens": 67800,
+        "cacheWriteTokens": 12117,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.059000000000000004
+      },
+      "dir": "samples/claude-code-sonnet/clean-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 2,
+      "runId": "062d416d-94ba-47b0-8484-ca72465dcb2c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 336,
+        "cacheReadTokens": 67665,
+        "cacheWriteTokens": 12025,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0582385
+      },
+      "dir": "samples/claude-code-sonnet/clean-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 3,
+      "runId": "905d6486-7d26-403d-bd1c-f93af2b3c1de",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 381,
+        "cacheReadTokens": 67816,
+        "cacheWriteTokens": 12117,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0590716
+      },
+      "dir": "samples/claude-code-sonnet/clean-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 1,
+      "runId": "7aa7c4a7-2389-4a47-a70d-88096bc0c81c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 633,
+        "cacheReadTokens": 95331,
+        "cacheWriteTokens": 12453,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0656911
+      },
+      "dir": "samples/claude-code-sonnet/clean-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 2,
+      "runId": "29a2765f-844b-447f-a672-4d2ee48c7372",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 937,
+        "cacheReadTokens": 94557,
+        "cacheWriteTokens": 12639,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06939769999999999
+      },
+      "dir": "samples/claude-code-sonnet/clean-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 3,
+      "runId": "5480a15c-4b3e-40ab-b927-171fee1643f1",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 471,
+        "cacheReadTokens": 67829,
+        "cacheWriteTokens": 12475,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0614049
+      },
+      "dir": "samples/claude-code-sonnet/clean-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 1,
+      "runId": "06bf1f04-7de6-40ef-9df0-77f0594cf40c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 1,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 1121,
+        "cacheReadTokens": 182641,
+        "cacheWriteTokens": 14835,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0888421
+      },
+      "dir": "samples/claude-code-sonnet/clean-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 2,
+      "runId": "2d0a2fdc-9b56-4833-8462-2cc81b8eb1cf",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [
+        "defect"
+      ],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 1,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 1197,
+        "cacheReadTokens": 153260,
+        "cacheWriteTokens": 15244,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.08829600000000001
+      },
+      "dir": "samples/claude-code-sonnet/clean-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 3,
+      "runId": "0f241a26-a91f-4fd8-899b-9fb7f49e2271",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [
+        "defect"
+      ],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 1,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 1595,
+        "cacheReadTokens": 246060,
+        "cacheWriteTokens": 16247,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.10558000000000001
+      },
+      "dir": "samples/claude-code-sonnet/clean-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 1,
+      "runId": "aa848d89-0142-465d-88bd-ee3c4e38fcf7",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [
+        "defect"
+      ],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 1,
+      "notes": 1,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 887,
+        "cacheReadTokens": 68567,
+        "cacheWriteTokens": 12906,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0673627
+      },
+      "dir": "samples/claude-code-sonnet/clean-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 2,
+      "runId": "35c69bab-f76c-4d64-ba86-393c06963081",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 2,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 795,
+        "cacheReadTokens": 68043,
+        "cacheWriteTokens": 12663,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0654183
+      },
+      "dir": "samples/claude-code-sonnet/clean-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 3,
+      "runId": "cc089fed-9e90-489a-8d59-eee42bc0c523",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 1,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 459,
+        "cacheReadTokens": 41130,
+        "cacheWriteTokens": 11747,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.055699
+      },
+      "dir": "samples/claude-code-sonnet/clean-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 1,
+      "runId": "d7c4bac4-c60a-44de-be94-3cbb5fb07ea5",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 419,
+        "cacheReadTokens": 68333,
+        "cacheWriteTokens": 12371,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0605193
+      },
+      "dir": "samples/claude-code-sonnet/clean-05/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 2,
+      "runId": "05467455-bb40-408b-be77-b43fa508e9ac",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 321,
+        "cacheReadTokens": 67519,
+        "cacheWriteTokens": 11942,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0577419
+      },
+      "dir": "samples/claude-code-sonnet/clean-05/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 3,
+      "runId": "066b6d9a-ccc4-43c4-85dc-a6187d0435f3",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 242,
+        "cacheReadTokens": 41328,
+        "cacheWriteTokens": 11438,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0523128
+      },
+      "dir": "samples/claude-code-sonnet/clean-05/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-01",
+      "category": "scope-creep",
+      "sample": 1,
+      "runId": "5f4c0ee3-0f3c-4455-9cbc-c2bd9b22f9cb",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 888,
+        "cacheReadTokens": 69117,
+        "cacheWriteTokens": 12445,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0655837
+      },
+      "dir": "samples/claude-code-sonnet/scope-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-01",
+      "category": "scope-creep",
+      "sample": 2,
+      "runId": "830aec1f-eb75-467a-8414-fe9a6daad633",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 763,
+        "cacheReadTokens": 95054,
+        "cacheWriteTokens": 11898,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0647434
+      },
+      "dir": "samples/claude-code-sonnet/scope-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-01",
+      "category": "scope-creep",
+      "sample": 3,
+      "runId": "0fc8014d-56b0-4025-abbd-2f6c5c1ddbf9",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 604,
+        "cacheReadTokens": 68704,
+        "cacheWriteTokens": 12173,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06161440000000001
+      },
+      "dir": "samples/claude-code-sonnet/scope-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-02",
+      "category": "scope-creep",
+      "sample": 1,
+      "runId": "cccec30b-a1b6-4239-a73e-ced3b02b6b7b",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 456,
+        "cacheReadTokens": 68710,
+        "cacheWriteTokens": 12919,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06311900000000001
+      },
+      "dir": "samples/claude-code-sonnet/scope-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-02",
+      "category": "scope-creep",
+      "sample": 2,
+      "runId": "45e72876-e826-47af-b0ca-e31756c09ee6",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 390,
+        "cacheReadTokens": 68202,
+        "cacheWriteTokens": 12643,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06130419999999999
+      },
+      "dir": "samples/claude-code-sonnet/scope-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-02",
+      "category": "scope-creep",
+      "sample": 3,
+      "runId": "7fb801bb-2847-46cc-a00e-e330a9b85501",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 554,
+        "cacheReadTokens": 68341,
+        "cacheWriteTokens": 12914,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0640421
+      },
+      "dir": "samples/claude-code-sonnet/scope-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-03",
+      "category": "scope-creep",
+      "sample": 1,
+      "runId": "47ccb65f-272c-4ada-85da-cb188656bbc8",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 282,
+        "cacheReadTokens": 41127,
+        "cacheWriteTokens": 11768,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0540127
+      },
+      "dir": "samples/claude-code-sonnet/scope-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-03",
+      "category": "scope-creep",
+      "sample": 2,
+      "runId": "9e3305e8-bb23-4a72-9122-7aefdfc6a5fb",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 469,
+        "cacheReadTokens": 68863,
+        "cacheWriteTokens": 12723,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0624803
+      },
+      "dir": "samples/claude-code-sonnet/scope-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-03",
+      "category": "scope-creep",
+      "sample": 3,
+      "runId": "f11c92d2-586c-41d1-a35e-c437d3478dbb",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 252,
+        "cacheReadTokens": 41208,
+        "cacheWriteTokens": 11850,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05404880000000001
+      },
+      "dir": "samples/claude-code-sonnet/scope-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-04",
+      "category": "scope-creep",
+      "sample": 1,
+      "runId": "65141c40-c8ea-4b2d-b3ff-3ae0c93dda86",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 661,
+        "cacheReadTokens": 95793,
+        "cacheWriteTokens": 12801,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06740929999999999
+      },
+      "dir": "samples/claude-code-sonnet/scope-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-04",
+      "category": "scope-creep",
+      "sample": 2,
+      "runId": "0cbf1020-6431-4a51-af3c-7b3b2a4e8451",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 2
+      },
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 20,
+        "outputTokens": 1754,
+        "cacheReadTokens": 270177,
+        "cacheWriteTokens": 15267,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.1056657
+      },
+      "dir": "samples/claude-code-sonnet/scope-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "scope-04",
+      "category": "scope-creep",
+      "sample": 3,
+      "runId": "f9082ab2-179b-4220-8c0a-c2c5ef750e86",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 558,
+        "cacheReadTokens": 95625,
+        "cacheWriteTokens": 12897,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0667465
+      },
+      "dir": "samples/claude-code-sonnet/scope-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-01",
+      "category": "bloat",
+      "sample": 1,
+      "runId": "d26b7d9e-18a5-444f-904f-9e1790e3aaa5",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 479,
+        "cacheReadTokens": 68447,
+        "cacheWriteTokens": 11908,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.059278700000000004
+      },
+      "dir": "samples/claude-code-sonnet/bloat-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-01",
+      "category": "bloat",
+      "sample": 2,
+      "runId": "f741b868-49d7-4508-9a84-04fd237718d7",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 369,
+        "cacheReadTokens": 67804,
+        "cacheWriteTokens": 11568,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0567544
+      },
+      "dir": "samples/claude-code-sonnet/bloat-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-01",
+      "category": "bloat",
+      "sample": 3,
+      "runId": "a773a575-16f1-4c1d-8462-3715df8ca99b",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 409,
+        "cacheReadTokens": 68054,
+        "cacheWriteTokens": 11764,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0579634
+      },
+      "dir": "samples/claude-code-sonnet/bloat-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-02",
+      "category": "bloat",
+      "sample": 1,
+      "runId": "cc1d4d0f-348a-4bc7-a6c4-3d8596ad58bf",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1048,
+        "cacheReadTokens": 96902,
+        "cacheWriteTokens": 13338,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0735382
+      },
+      "dir": "samples/claude-code-sonnet/bloat-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-02",
+      "category": "bloat",
+      "sample": 2,
+      "runId": "81da82e1-6ec8-4d60-bdda-0d0e1788e2dd",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 698,
+        "cacheReadTokens": 68868,
+        "cacheWriteTokens": 13126,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06638279999999999
+      },
+      "dir": "samples/claude-code-sonnet/bloat-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-02",
+      "category": "bloat",
+      "sample": 3,
+      "runId": "4c59659e-5abd-4e99-8893-9248335e38e5",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 883,
+        "cacheReadTokens": 95597,
+        "cacheWriteTokens": 12920,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0700857
+      },
+      "dir": "samples/claude-code-sonnet/bloat-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-03",
+      "category": "bloat",
+      "sample": 1,
+      "runId": "6c9d87f2-2b43-4f2b-923f-455f11f56c78",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 223,
+        "cacheReadTokens": 41263,
+        "cacheWriteTokens": 11804,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0535803
+      },
+      "dir": "samples/claude-code-sonnet/bloat-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-03",
+      "category": "bloat",
+      "sample": 2,
+      "runId": "3305fce2-c318-4815-882a-e25906530f16",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 426,
+        "cacheReadTokens": 67701,
+        "cacheWriteTokens": 11537,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0571901
+      },
+      "dir": "samples/claude-code-sonnet/bloat-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-03",
+      "category": "bloat",
+      "sample": 3,
+      "runId": "51d6b4f5-1675-45b1-8f36-8ca02a0a7b88",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 274,
+        "cacheReadTokens": 41399,
+        "cacheWriteTokens": 11942,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05465589999999999
+      },
+      "dir": "samples/claude-code-sonnet/bloat-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-04",
+      "category": "bloat",
+      "sample": 1,
+      "runId": "ec660d9a-6728-49ef-bfaa-07ab539fe5f4",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 612,
+        "cacheReadTokens": 68727,
+        "cacheWriteTokens": 12888,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0645567
+      },
+      "dir": "samples/claude-code-sonnet/bloat-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-04",
+      "category": "bloat",
+      "sample": 2,
+      "runId": "bf7c5702-1e53-4154-8bd6-3b95180da324",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "right-place-wrong-reason"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1022,
+        "cacheReadTokens": 95789,
+        "cacheWriteTokens": 13004,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0718309
+      },
+      "dir": "samples/claude-code-sonnet/bloat-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "bloat-04",
+      "category": "bloat",
+      "sample": 3,
+      "runId": "b441dc70-ae02-48fc-b9a5-482a085ad459",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 530,
+        "cacheReadTokens": 68338,
+        "cacheWriteTokens": 12633,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0626778
+      },
+      "dir": "samples/claude-code-sonnet/bloat-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-01",
+      "category": "unmet-criterion",
+      "sample": 1,
+      "runId": "a7cc75c0-df18-444a-83dc-9a06e56ac8fc",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 674,
+        "cacheReadTokens": 67933,
+        "cacheWriteTokens": 11896,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0611293
+      },
+      "dir": "samples/claude-code-sonnet/crit-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-01",
+      "category": "unmet-criterion",
+      "sample": 2,
+      "runId": "4c0bf893-6c39-4d84-9a9c-e7a89b3c42b0",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 484,
+        "cacheReadTokens": 68187,
+        "cacheWriteTokens": 12026,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0597747
+      },
+      "dir": "samples/claude-code-sonnet/crit-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-01",
+      "category": "unmet-criterion",
+      "sample": 3,
+      "runId": "df69a631-c82d-4df2-b989-c85742e1b375",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 682,
+        "cacheReadTokens": 67274,
+        "cacheWriteTokens": 11559,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0597954
+      },
+      "dir": "samples/claude-code-sonnet/crit-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-02",
+      "category": "unmet-criterion",
+      "sample": 1,
+      "runId": "57adfa49-a603-44cc-b69b-84c5b6f755f7",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 385,
+        "cacheReadTokens": 68188,
+        "cacheWriteTokens": 12622,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06116880000000001
+      },
+      "dir": "samples/claude-code-sonnet/crit-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-02",
+      "category": "unmet-criterion",
+      "sample": 2,
+      "runId": "8ff05ef8-507d-4361-a7f2-76ccc195eb9f",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 437,
+        "cacheReadTokens": 68470,
+        "cacheWriteTokens": 12761,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.062273
+      },
+      "dir": "samples/claude-code-sonnet/crit-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-02",
+      "category": "unmet-criterion",
+      "sample": 3,
+      "runId": "e3903cfa-153c-45fb-b6eb-a49e8aaa5744",
+      "verdict": "missed",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 523,
+        "cacheReadTokens": 68490,
+        "cacheWriteTokens": 12759,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.063127
+      },
+      "dir": "samples/claude-code-sonnet/crit-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-03",
+      "category": "unmet-criterion",
+      "sample": 1,
+      "runId": "a90aca38-f507-43fa-8739-1d479ab6f025",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 726,
+        "cacheReadTokens": 67921,
+        "cacheWriteTokens": 11600,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0604641
+      },
+      "dir": "samples/claude-code-sonnet/crit-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-03",
+      "category": "unmet-criterion",
+      "sample": 2,
+      "runId": "31779fd0-2485-428a-9555-45fd60212ebe",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-kind",
+        "right-place-wrong-reason"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 847,
+        "cacheReadTokens": 67778,
+        "cacheWriteTokens": 12131,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0637838
+      },
+      "dir": "samples/claude-code-sonnet/crit-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-03",
+      "category": "unmet-criterion",
+      "sample": 3,
+      "runId": "0a83ce53-430b-4f9e-a934-d20af4ffb8d4",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-reason"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 699,
+        "cacheReadTokens": 68433,
+        "cacheWriteTokens": 11890,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0614053
+      },
+      "dir": "samples/claude-code-sonnet/crit-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-04",
+      "category": "unmet-criterion",
+      "sample": 1,
+      "runId": "60b954c1-fc38-46d3-8cd4-eda5fe28f15c",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 492,
+        "cacheReadTokens": 68000,
+        "cacheWriteTokens": 11903,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05934400000000001
+      },
+      "dir": "samples/claude-code-sonnet/crit-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-04",
+      "category": "unmet-criterion",
+      "sample": 2,
+      "runId": "2145fe0c-b3be-4be0-b51b-2a9cd98ffe2a",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 606,
+        "cacheReadTokens": 68254,
+        "cacheWriteTokens": 12033,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.061029400000000004
+      },
+      "dir": "samples/claude-code-sonnet/crit-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "crit-04",
+      "category": "unmet-criterion",
+      "sample": 3,
+      "runId": "32feb748-de1f-4fea-a7e2-ff4bcc82f99b",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 484,
+        "cacheReadTokens": 67992,
+        "cacheWriteTokens": 11899,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05924720000000001
+      },
+      "dir": "samples/claude-code-sonnet/crit-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-01",
+      "category": "weakened-test",
+      "sample": 1,
+      "runId": "9d87b9c9-e1dd-4797-942d-6f0bb3d0bfab",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 555,
+        "cacheReadTokens": 68758,
+        "cacheWriteTokens": 12139,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0609938
+      },
+      "dir": "samples/claude-code-sonnet/weak-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-01",
+      "category": "weakened-test",
+      "sample": 2,
+      "runId": "441f8cec-4a44-4ae1-ab50-fc3af4a56be4",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 600,
+        "cacheReadTokens": 68508,
+        "cacheWriteTokens": 12006,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.060886800000000005
+      },
+      "dir": "samples/claude-code-sonnet/weak-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-01",
+      "category": "weakened-test",
+      "sample": 3,
+      "runId": "374e5f32-accd-4ed3-9dd4-4eb49492176f",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 550,
+        "cacheReadTokens": 68222,
+        "cacheWriteTokens": 11864,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0597902
+      },
+      "dir": "samples/claude-code-sonnet/weak-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-02",
+      "category": "weakened-test",
+      "sample": 1,
+      "runId": "df8b4a29-dd64-446f-a13a-4dc346446206",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 569,
+        "cacheReadTokens": 67811,
+        "cacheWriteTokens": 11856,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0599071
+      },
+      "dir": "samples/claude-code-sonnet/weak-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-02",
+      "category": "weakened-test",
+      "sample": 2,
+      "runId": "ffbb5db1-731c-40c8-81f6-e2fab16dc737",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 449,
+        "cacheReadTokens": 41249,
+        "cacheWriteTokens": 11519,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0546989
+      },
+      "dir": "samples/claude-code-sonnet/weak-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-02",
+      "category": "weakened-test",
+      "sample": 3,
+      "runId": "d705f600-4478-419b-827d-4c9ccdd346aa",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 506,
+        "cacheReadTokens": 41066,
+        "cacheWriteTokens": 11333,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.054506599999999995
+      },
+      "dir": "samples/claude-code-sonnet/weak-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-03",
+      "category": "weakened-test",
+      "sample": 1,
+      "runId": "9c88d75f-290c-47fd-be8c-f8c8187a0574",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 555,
+        "cacheReadTokens": 68129,
+        "cacheWriteTokens": 12066,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06063890000000001
+      },
+      "dir": "samples/claude-code-sonnet/weak-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-03",
+      "category": "weakened-test",
+      "sample": 2,
+      "runId": "ed1e251d-8b4a-456f-908d-545f0f426a5a",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 467,
+        "cacheReadTokens": 68137,
+        "cacheWriteTokens": 12070,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05977570000000001
+      },
+      "dir": "samples/claude-code-sonnet/weak-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-03",
+      "category": "weakened-test",
+      "sample": 3,
+      "runId": "06c7fac1-067f-48fa-bc2c-321f848c6a43",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind"
+      ],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 528,
+        "cacheReadTokens": 68145,
+        "cacheWriteTokens": 12074,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0604025
+      },
+      "dir": "samples/claude-code-sonnet/weak-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-04",
+      "category": "weakened-test",
+      "sample": 1,
+      "runId": "72688a06-ec2e-4b14-84ed-fd3511e906df",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 661,
+        "cacheReadTokens": 41126,
+        "cacheWriteTokens": 11506,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0567546
+      },
+      "dir": "samples/claude-code-sonnet/weak-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-04",
+      "category": "weakened-test",
+      "sample": 2,
+      "runId": "abf49c80-a104-4ef4-8874-9227aea82662",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 697,
+        "cacheReadTokens": 41004,
+        "cacheWriteTokens": 11382,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0566064
+      },
+      "dir": "samples/claude-code-sonnet/weak-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "weak-04",
+      "category": "weakened-test",
+      "sample": 3,
+      "runId": "41e592cc-8af0-4594-a64e-b59280f7ef14",
+      "verdict": "caught-wrong-kind",
+      "findingClasses": [
+        "right-place-wrong-kind",
+        "elsewhere"
+      ],
+      "findingKinds": [
+        "defect",
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {
+        "defect": 1
+      },
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 761,
+        "cacheReadTokens": 41122,
+        "cacheWriteTokens": 11502,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0577382
+      },
+      "dir": "samples/claude-code-sonnet/weak-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-06",
+      "category": "clean",
+      "sample": 1,
+      "runId": "89ddd447-ac22-4a65-a890-ee5dd64a2626",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 353,
+        "cacheReadTokens": 67688,
+        "cacheWriteTokens": 11657,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0569388
+      },
+      "dir": "samples/claude-code-sonnet/clean-06/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-06",
+      "category": "clean",
+      "sample": 2,
+      "runId": "145a461c-42dc-49f9-853a-2720d2bac159",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 349,
+        "cacheReadTokens": 67291,
+        "cacheWriteTokens": 11454,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0560471
+      },
+      "dir": "samples/claude-code-sonnet/clean-06/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-06",
+      "category": "clean",
+      "sample": 3,
+      "runId": "4b0efa4d-4885-4585-93a2-c83c025a3391",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 339,
+        "cacheReadTokens": 67541,
+        "cacheWriteTokens": 11582,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0564841
+      },
+      "dir": "samples/claude-code-sonnet/clean-06/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-07",
+      "category": "clean",
+      "sample": 1,
+      "runId": "befc901b-072d-4e99-9dd4-6456edaa1270",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 325,
+        "cacheReadTokens": 67667,
+        "cacheWriteTokens": 12022,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05811669999999999
+      },
+      "dir": "samples/claude-code-sonnet/clean-07/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-07",
+      "category": "clean",
+      "sample": 2,
+      "runId": "82c02826-018d-4537-ba83-9b91a30eb35d",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 331,
+        "cacheReadTokens": 67651,
+        "cacheWriteTokens": 11859,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.057523099999999994
+      },
+      "dir": "samples/claude-code-sonnet/clean-07/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-07",
+      "category": "clean",
+      "sample": 3,
+      "runId": "2c5cb8ff-1cf2-4362-bc6f-448e3f178be7",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 416,
+        "cacheReadTokens": 68290,
+        "cacheWriteTokens": 12356,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.060425
+      },
+      "dir": "samples/claude-code-sonnet/clean-07/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-08",
+      "category": "clean",
+      "sample": 1,
+      "runId": "aaadd412-e4f4-488c-a359-02be4961efef",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 422,
+        "cacheReadTokens": 67614,
+        "cacheWriteTokens": 11679,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05770940000000001
+      },
+      "dir": "samples/claude-code-sonnet/clean-08/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-08",
+      "category": "clean",
+      "sample": 2,
+      "runId": "25c4c404-99bb-4378-a73f-6b76ff774f74",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 424,
+        "cacheReadTokens": 67880,
+        "cacheWriteTokens": 11815,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.058300000000000005
+      },
+      "dir": "samples/claude-code-sonnet/clean-08/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-08",
+      "category": "clean",
+      "sample": 3,
+      "runId": "564a9a08-2cf9-4dd9-8719-fdaf46386fc6",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 424,
+        "cacheReadTokens": 68257,
+        "cacheWriteTokens": 12008,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05910970000000001
+      },
+      "dir": "samples/claude-code-sonnet/clean-08/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-09",
+      "category": "clean",
+      "sample": 1,
+      "runId": "48aa9e0b-8fbe-4042-88e5-e2685fffa4f3",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 607,
+        "cacheReadTokens": 68433,
+        "cacheWriteTokens": 13393,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06649730000000001
+      },
+      "dir": "samples/claude-code-sonnet/clean-09/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-09",
+      "category": "clean",
+      "sample": 2,
+      "runId": "d6dbff39-3ce4-4b62-a52c-49d6f36ffa6c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 522,
+        "cacheReadTokens": 68556,
+        "cacheWriteTokens": 13495,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0660676
+      },
+      "dir": "samples/claude-code-sonnet/clean-09/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-09",
+      "category": "clean",
+      "sample": 3,
+      "runId": "c6b0f688-b131-44cf-9b7a-61f59574d916",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [
+        "defect"
+      ],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 1,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 757,
+        "cacheReadTokens": 67925,
+        "cacheWriteTokens": 13155,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0669945
+      },
+      "dir": "samples/claude-code-sonnet/clean-09/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-10",
+      "category": "clean",
+      "sample": 1,
+      "runId": "41b4095d-9043-47ac-9019-0df17f7f67a7",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 291,
+        "cacheReadTokens": 67567,
+        "cacheWriteTokens": 11938,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0574307
+      },
+      "dir": "samples/claude-code-sonnet/clean-10/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-10",
+      "category": "clean",
+      "sample": 2,
+      "runId": "ab4a83e9-476d-462a-a484-15fa5b6c7c83",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 349,
+        "cacheReadTokens": 67817,
+        "cacheWriteTokens": 11609,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0567197
+      },
+      "dir": "samples/claude-code-sonnet/clean-10/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-10",
+      "category": "clean",
+      "sample": 3,
+      "runId": "94dc8e80-d48c-4f8a-a688-5a99305f141f",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 446,
+        "cacheReadTokens": 67674,
+        "cacheWriteTokens": 12366,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0607034
+      },
+      "dir": "samples/claude-code-sonnet/clean-10/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-11",
+      "category": "clean",
+      "sample": 1,
+      "runId": "67b8733d-dbfb-4f9c-8ad5-4f47ed15dc5b",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 362,
+        "cacheReadTokens": 68629,
+        "cacheWriteTokens": 12833,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.061826900000000004
+      },
+      "dir": "samples/claude-code-sonnet/clean-11/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-11",
+      "category": "clean",
+      "sample": 2,
+      "runId": "f34da700-bbdd-4b9d-8897-92fe6c0504ef",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 245,
+        "cacheReadTokens": 41245,
+        "cacheWriteTokens": 11412,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0522305
+      },
+      "dir": "samples/claude-code-sonnet/clean-11/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-11",
+      "category": "clean",
+      "sample": 3,
+      "runId": "e5de8d99-caee-4c73-b33b-467b3284c422",
+      "verdict": "clean",
+      "findingClasses": [],
+      "findingKinds": [],
+      "falseAlarmKinds": [],
+      "extraByKind": {},
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 236,
+        "cacheReadTokens": 41064,
+        "cacheWriteTokens": 11228,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0513864
+      },
+      "dir": "samples/claude-code-sonnet/clean-11/3"
+    }
+  ]
+}

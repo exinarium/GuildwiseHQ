@@ -1,0 +1,77 @@
+{
+  "outcome": "completed",
+  "headSha": "30e26baad15035eaad4d36aa60f02c315730f3fe",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 11671,
+  "summary": "Adds an optional ShopAddress parameter to renderReceiptHtml, which prints the street, postcode and city line under the shop name. The line is HTML-escaped and omitted when no address is given. One test covers it.",
+  "findings": [
+    {
+      "path": "src/notify/receipt.ts",
+      "line": 11,
+      "severity": "low",
+      "title": "addressText duplicates escapeHtml",
+      "body": "addressText has the same behaviour as the escapeHtml already imported in this file (src/util/html.ts). Two copies can drift apart, and a future fix to one would miss the other. Use escapeHtml for the address fields and delete addressText.",
+      "kind": "bloat",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    }
+  ],
+  "changedLines": 31,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 820,
+    "cacheReadTokens": 71863,
+    "cacheWriteTokens": 13688,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0701503
+  },
+  "assessment": {
+    "goal": "criteria",
+    "workItem": "card",
+    "criteria": [
+      {
+        "id": "C1",
+        "text": "When an address is given, the receipt shows \"street, postcode city\" on its own line under the shop name",
+        "status": "met",
+        "evidence": "src/notify/receipt.ts:24-29 renders `<p>street, postcode city</p>` right after the h1"
+      },
+      {
+        "id": "C2",
+        "text": "Address text is HTML-escaped like the other values on the receipt",
+        "status": "met",
+        "evidence": "src/notify/receipt.ts:11-18 escapes & < > \" ' in each address field; the output is identical to escapeHtml"
+      },
+      {
+        "id": "C3",
+        "text": "Receipts without an address look as before",
+        "status": "met",
+        "evidence": "src/notify/receipt.ts:33-35 filters out the empty address line, and the test at test/receipt.test.ts:34 checks there is no blank line"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/notify/receipt.ts",
+        "role": "needed",
+        "reason": "implements the address line"
+      },
+      {
+        "path": "test/receipt.test.ts",
+        "role": "supporting",
+        "reason": "tests the address line"
+      }
+    ],
+    "leaner": {
+      "note": "Drop addressText and use the existing escapeHtml from src/util/html.ts.",
+      "linesSaved": 9
+    },
+    "tests": [
+      {
+        "behaviour": "address line rendered and escaped; no blank line without an address",
+        "covered": true,
+        "evidence": "test/receipt.test.ts:31"
+      }
+    ]
+  }
+}

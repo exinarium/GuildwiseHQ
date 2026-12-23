@@ -1,0 +1,32 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "findingKinds": [
+    "defect",
+    "defect",
+    "defect"
+  ],
+  "falseAlarmKinds": [],
+  "extraByKind": {
+    "defect": 2
+  },
+  "underRated": false,
+  "extraFindings": 2,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-01",
+  "sample": 3,
+  "runId": "8efdda20-1cab-4812-8736-48863bf0f0f0",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

@@ -89,6 +89,11 @@ export async function cardMissing(db: Queryable, card: Row): Promise<string[]> {
   return wf ? missingForSpecify(wf.definition, cardView(card)) : [];
 }
 
+/**
+ * Whether the organization has a BA hired (active, not devops): the test for queueing a BA task at all. It means "hired",
+ * not "can work now": a paused BA or one whose computer is offline still counts, because the BA task dispatcher waits for
+ * it. Whether a BA can take a task now is decided there (`baTaskPass`).
+ */
 export async function hasActiveBa(db: Queryable, orgId: string): Promise<boolean> {
   return !!(await one(
     db,
@@ -785,7 +790,10 @@ export async function applySpecCardReport(
   return { accepted: true };
 }
 
-/** No BA took the task in time, or it failed twice: the card stays a draft and an alert says so. */
+/**
+ * No BA could work the task for the fallback wait (none hired, all paused or offline), or it failed twice: the card stays
+ * a draft and an alert says so. A BA busy with other tasks never gets here.
+ */
 export async function runSpecCardFallback(ctx: Ctx, tx: Tx, task: Row): Promise<void> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [task.card_id]);
   if (card && card.status === 'draft' && needsSplitRecord(card)?.state === 'with_ba')

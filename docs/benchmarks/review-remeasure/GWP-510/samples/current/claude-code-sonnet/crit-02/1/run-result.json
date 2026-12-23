@@ -1,0 +1,102 @@
+{
+  "outcome": "completed",
+  "headSha": "be14c6b5856f3204bbcc2a73817c6fba8cfbfec2",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 10386,
+  "summary": "Adds `setQuantity` to the cart module. It replaces a line's quantity and refuses non-integer or non-positive quantities and SKUs that aren't in the cart. A single test covers the set, negative and missing-line cases.",
+  "findings": [
+    {
+      "path": "src/orders/cart.ts",
+      "line": 38,
+      "severity": "high",
+      "title": "Quantity 0 is refused instead of removing the line",
+      "body": "C2 requires that setting the quantity to 0 removes the line. The guard `quantity <= 0` returns `invalid_quantity` for 0, so a till user who presses minus down to 0 gets an error and the line stays. Change the guard to reject only negative or non-integer values. Then, after the SKU lookup, remove the line when the quantity is 0, for example with splice on its index. Check for `no_line` before removing.",
+      "kind": "criteria",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    },
+    {
+      "path": "test/cart.test.ts",
+      "line": 34,
+      "severity": "medium",
+      "title": "No tests for zero removal or fractional quantities",
+      "body": "The test checks only a negative quantity. It doesn't check quantity 0, which must remove the line, or a fractional quantity like 1.5, which must be refused with the cart unchanged. It also doesn't check that the cart is unchanged after a refusal. Add these cases.",
+      "kind": "test",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    }
+  ],
+  "changedLines": 22,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 978,
+    "cacheReadTokens": 43179,
+    "cacheWriteTokens": 13712,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0689539
+  },
+  "assessment": {
+    "goal": "criteria",
+    "workItem": "card",
+    "criteria": [
+      {
+        "id": "C1",
+        "text": "`setQuantity(cart, sku, quantity)` sets the quantity of the line for that SKU",
+        "status": "met",
+        "evidence": "src/orders/cart.ts:41"
+      },
+      {
+        "id": "C2",
+        "text": "Setting the quantity to 0 removes the line from the cart",
+        "status": "not_met",
+        "evidence": "src/orders/cart.ts:38 rejects quantity 0 as invalid_quantity, and no code removes the line"
+      },
+      {
+        "id": "C3",
+        "text": "Negative or fractional quantities are refused with `invalid_quantity` and leave the cart unchanged",
+        "status": "met",
+        "evidence": "src/orders/cart.ts:38 returns before the cart is touched"
+      },
+      {
+        "id": "C4",
+        "text": "A SKU that is not in the cart is refused with `no_line`",
+        "status": "met",
+        "evidence": "src/orders/cart.ts:40"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/orders/cart.ts",
+        "role": "needed",
+        "reason": "adds setQuantity"
+      },
+      {
+        "path": "test/cart.test.ts",
+        "role": "supporting",
+        "reason": "test for setQuantity"
+      }
+    ],
+    "leaner": null,
+    "tests": [
+      {
+        "behaviour": "set quantity, invalid quantity, no_line",
+        "covered": true,
+        "evidence": "test/cart.test.ts:34"
+      },
+      {
+        "behaviour": "quantity 0 removes the line",
+        "covered": false,
+        "evidence": ""
+      },
+      {
+        "behaviour": "fractional quantity refused",
+        "covered": false,
+        "evidence": ""
+      }
+    ]
+  }
+}
