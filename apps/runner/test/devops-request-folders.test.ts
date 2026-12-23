@@ -296,6 +296,8 @@ describe('GWP-158: the runner sweeps devops/ at start and every hour', () => {
     // a clone that gets old while the runner runs goes on a later sweep, the folder stays
     age(young, Date.now() - 30 * HOUR);
     await waitUntil(() => !existsSync(join(young, 'clone')), 10_000, 'periodic sweep');
+    // the clone is gone on disk before that sweep has returned and logged: let it end before reading the log
+    await h.runner.sweepDevops();
     expect(existsSync(join(young, 'note.txt'))).toBe(true);
     expect(lines.join('\n')).toMatch(
       new RegExp(`devops sweep: removed 1 \\(agent a1 request ${REQ2} clone 1 MB\\), freed 1 MB in total`),
