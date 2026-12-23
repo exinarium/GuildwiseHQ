@@ -10,6 +10,7 @@ import {
   MAX_INSTANCE_VISITS,
   MAX_STEP_VISITS,
   nextMove,
+  redactSecretShapes,
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -130,7 +131,7 @@ export async function advanceIn(
   result: 'done' | 'cancelled' | 'skipped',
   card: Row | null,
   outcome?: 'approved' | 'rejected' | 'failed',
-  /** Why a step failed (kept on the event; a 'Review on GitHub' step that could not run or post). */
+  /** Why a step failed (kept on the event, redacted; a 'Review on GitHub' step that could not run or post). */
   reason?: string,
 ): Promise<void> {
   const record = (await one(tx, 'SELECT * FROM journey_records WHERE id=$1', [inst.record_id])) as Row;
@@ -151,7 +152,8 @@ export async function advanceIn(
         result,
         ...(outcome ? { outcome } : {}),
         ...(card ? { cardId: card.id } : {}),
-        ...(reason ? { reason: reason.slice(0, 500) } : {}),
+        // redacted before the event is written: the event store keeps it for ever
+        ...(reason ? { reason: redactSecretShapes(reason).slice(0, 500) } : {}),
       },
     }),
   ];

@@ -70,6 +70,12 @@ export interface InstanceView {
     enteredAt: string | null;
     startedAt: string | null;
     endedAt: string | null;
+    /** The outcome the step ended with (`failed`, `approved`, ...); absent from an older server. */
+    outcome?: string | null;
+    /** The step failed (a 'Review on GitHub' step that could not run or post). */
+    failed?: boolean;
+    /** Why it failed, redacted by the server; null when no reason was stored (a step that failed before it was). */
+    failureReason?: string | null;
   }>;
 }
 export type { JourneyIssue };

@@ -1,4 +1,10 @@
-import type { JourneyDefinition, JourneyPrReviewStep, PrReviewTarget } from '@aom/shared';
+import {
+  type JourneyDefinition,
+  type JourneyPrReviewStep,
+  type PrReviewTarget,
+  prReviewFailureText,
+  redactSecretShapes,
+} from '@aom/shared';
 import { advanceIn, loadDefinition, lockInstance } from '../commands/journey-runtime.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
@@ -156,8 +162,18 @@ export async function enterPrReviewStep(
       if (ended) {
         if (ended === 'done') await advanceIn(ctx, tx, inst, def, run, 'done', null);
         else {
-          const r = await one(tx, 'SELECT reason FROM pr_review_requests WHERE id=$1', [requestId]);
-          await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed', failedReason(r?.reason));
+          const r = await one(tx, REQUEST_FAILURE_SQL, [requestId]);
+          await advanceIn(
+            ctx,
+            tx,
+            inst,
+            def,
+            run,
+            'cancelled',
+            null,
+            'failed',
+            failedReason(r?.reason, r?.run_error),
+          );
         }
         ctx.log.info(
           { instanceId: inst.id, visit: run.visit, requestId },
@@ -176,10 +192,22 @@ export async function enterPrReviewStep(
   return [];
 }
 
-/** The reason a failed or skipped review request gives the step. */
-function failedReason(reason: unknown): string {
-  return `the review could not run or be posted (${typeof reason === 'string' && reason ? reason : 'unknown reason'})`;
+/**
+ * The reason a failed or skipped review request gives the step, in plain words, with the redacted error of the run that
+ * ended the round when there is one (it carries the HTTP status of a failed post).
+ */
+export function failedReason(reason: unknown, runError?: unknown): string {
+  const text = prReviewFailureText(typeof reason === 'string' ? reason : null);
+  const err = typeof runError === 'string' ? redactSecretShapes(runError).trim().slice(0, 200) : '';
+  return err ? `${text} (${err})` : text;
 }
+
+/** The request's reason and the error of the run that caused its round to end (pr_review_rounds.cause_run_id). */
+const REQUEST_FAILURE_SQL = `
+SELECT q.reason, r.error AS run_error FROM pr_review_requests q
+  LEFT JOIN pr_review_rounds x ON x.id = q.round_id
+  LEFT JOIN pr_review_runs r ON r.id = x.cause_run_id
+ WHERE q.id = $1`;
 
 /** The step outcome of a review request state: posted (also unchanged) continues `done`; anything else `failed`. */
 export function stepOutcomeOf(state: string): 'done' | 'failed' | null {
@@ -195,9 +223,11 @@ export function stepOutcomeOf(state: string): 'done' | 'failed' | null {
 export async function settleJourneyReviewSteps(ctx: Ctx, projectId: string | null = null): Promise<number> {
   const ended = await rows(
     ctx.pool,
-    `SELECT w.instance_id, w.visit, q.state, q.reason
+    `SELECT w.instance_id, w.visit, q.state, q.reason, r.error AS run_error
        FROM pr_review_step_waits w JOIN pr_review_requests q ON q.id = w.request_id
        JOIN journey_instances i ON i.id = w.instance_id
+       LEFT JOIN pr_review_rounds x ON x.id = q.round_id
+       LEFT JOIN pr_review_runs r ON r.id = x.cause_run_id
       WHERE q.state IN ('posted','failed','skipped') AND i.status='waiting' AND i.current_visit = w.visit
         AND ($1::uuid IS NULL OR w.project_id = $1) LIMIT 100`,
     [projectId],
@@ -216,7 +246,18 @@ export async function settleJourneyReviewSteps(ctx: Ctx, projectId: string | nul
       if (!run || run.status !== 'waiting') return false;
       const def = await loadDefinition(tx, inst.journey_id, inst.journey_version);
       if (outcome === 'done') await advanceIn(ctx, tx, inst, def, run, 'done', null);
-      else await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed', failedReason(e.reason));
+      else
+        await advanceIn(
+          ctx,
+          tx,
+          inst,
+          def,
+          run,
+          'cancelled',
+          null,
+          'failed',
+          failedReason(e.reason, e.run_error),
+        );
       return true;
     });
     if (moved) n++;
