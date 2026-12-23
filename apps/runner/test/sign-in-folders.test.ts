@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { homeSecretsOf } from '../src/adapters/claude-policy.ts';
+import { codexFilesystem } from '../src/adapters/codex.ts';
+import { devopsGuardConfig } from '../src/box/devops-launch.ts';
 import { macHiddenReadPatterns, macHiddenReads } from '../src/box/macos-launch.ts';
 import { macDevopsProfile, macScopedProfile } from '../src/box/macos-profile.ts';
 import { classifyCommand, deleteRootsFor, type GuardConfig } from '../src/devops/guard.ts';
@@ -14,8 +16,11 @@ import {
   isHomeSecretPath,
   isSupportedGlobEntry,
   movedSignInDirs,
+  ownerSignInDirs,
+  setOwnerSignInDirs,
 } from '../src/devops/home-secrets.ts';
 import { maskedPaths } from '../src/runs/sandbox.ts';
+import { harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 
 /** GWP-574: the sign-in folders of the other AI tools are on the one list; globs, moved folders and links are covered. */
 
@@ -287,5 +292,127 @@ describe('the other sandboxes read the same list', () => {
     ])
       expect(text).toContain(`(subpath "${p}")`);
     for (const g of ['claude', 'gemini', 'codex']) expect(text).toContain(`${g}-gw-[^/]+`);
+  });
+});
+
+describe('owner-chosen account folders (GWP-574 rework)', () => {
+  it('every deny list reads the registered account folders, minus a folder the session works in', () => {
+    const home = fakeHome();
+    const acct = join(home, 'chosen/codex-acct');
+    const own = join(home, 'chosen/gemini-own');
+    mkdirSync(acct, { recursive: true });
+    mkdirSync(own, { recursive: true });
+    setOwnerSignInDirs(() => [acct, own]);
+    try {
+      expect(ownerSignInDirs()).toEqual([acct, own]);
+      expect(ownerSignInDirs([own])).toEqual([acct]);
+      expect(ownerSignInDirs([join(own, 'inner')])).toEqual([acct]);
+      expect(homeSecretsOf(home)).toContain(acct);
+      expect(homeSecretsOf(home, undefined, [own])).not.toContain(own);
+      expect(macHiddenReads(join(home, '.aom-runner'), home, {})).toContain(acct);
+      const cfg = devopsGuardConfig({
+        paths: { root: join(home, '.aom-runner'), worktrees: join(home, 'wt'), logs: join(home, 'logs') },
+        realHome: home,
+        guard: { sessionRef: 's' },
+        kind: 'shift',
+      });
+      expect(cfg?.signInDirs).toContain(acct);
+    } finally {
+      setOwnerSignInDirs(() => []);
+    }
+  });
+
+  it('a provider that throws adds nothing', () => {
+    setOwnerSignInDirs(() => {
+      throw new Error('boom');
+    });
+    try {
+      expect(ownerSignInDirs()).toEqual([]);
+    } finally {
+      setOwnerSignInDirs(() => []);
+    }
+  });
+});
+
+describe('the DevOps guard on moved and chosen folders', () => {
+  const home = fakeHome();
+  const dir = join(home, 'moved/gemini/.gemini');
+  mkdirSync(dir, { recursive: true });
+  const cfg: GuardConfig = {
+    sessionRef: 's',
+    kind: 'shift',
+    deleteRoots: deleteRootsFor(join(home, '.aom-runner'), '/tmp'),
+    home,
+    protectedBranches: [],
+    approvedCommands: [],
+    readOnlyScan: true,
+    signInDirs: [dir],
+  };
+  for (const c of [
+    `cat ${dir}/oauth_creds.json`,
+    `ls ${dir}`,
+    `find ${dir} -type f`,
+    `tar czf /tmp/x.tgz ${dir}`,
+    `cp -r ${dir} /tmp/y`,
+    `git -C ${dir} status`,
+    `docker run -v ${dir}:/x alpine ls /x`,
+  ])
+    it(`refuses: ${c.replace(home, '~')}`, () => {
+      expect(classifyCommand(c, cfg, join(home, 'projects/x')).decision).toBe('refused');
+    });
+});
+
+describe('folders bound from the home keep their secrets hidden', () => {
+  it('harnessMounts masks a sign-in folder and a credential file inside a bound folder', () => {
+    const home = fakeHome();
+    writeFileSync(join(home, '.npmrc'), 'x');
+    const cwd = join(home, 'projects/x');
+    const mounts = harnessMounts({
+      cwd,
+      home: join(home, '.aom-runner/agents/a/home'),
+      tmp: join(home, '.aom-runner/agents/a/tmp'),
+      scratch: join(home, '.aom-runner/agents/a/scratch'),
+      readOnlyCwd: false,
+      writable: [],
+      readonly: [home],
+      readDirs: [],
+      gitDirs: [],
+      realHome: home,
+    } as unknown as Parameters<typeof harnessMounts>[0]);
+    const at = (dest: string) => mounts.find((m) => m.dest === dest);
+    expect(at(join(home, '.codex'))?.kind).toBe('tmpfs');
+    expect(at(join(home, '.gemini-gw-a'))?.kind).toBe('tmpfs');
+    expect(at(join(home, '.claude-gw-a'))?.kind).toBe('tmpfs');
+    expect(at(join(home, '.npmrc'))?.kind).toBe('ro-null');
+    // masks come after the bind that opened the folder
+    expect(mounts.findIndex((m) => m.dest === join(home, '.codex'))).toBeGreaterThan(
+      mounts.findIndex((m) => m.dest === home),
+    );
+  });
+
+  it('codexFilesystem denies them inside a folder the table opens, and leaves other paths alone', () => {
+    const home = fakeHome();
+    const fs = codexFilesystem({
+      cwd: join(home, 'projects/x'),
+      readOnlyCwd: false,
+      sandbox: {
+        home: join(home, '.aom-runner/agents/a/home'),
+        scratch: join(home, '.aom-runner/agents/a/scratch'),
+        tmp: join(home, '.aom-runner/agents/a/tmp'),
+      },
+      gitDirs: [],
+      mayCommit: false,
+      readDirs: [],
+      addDirs: [home],
+      toolchainReadPaths: [],
+      aomReadPaths: [],
+      codexReadPaths: [],
+      realHome: home,
+    });
+    expect(fs[join(home, '.codex')]).toBe('deny');
+    expect(fs[join(home, '.gemini-gw-a')]).toBe('deny');
+    expect(fs[join(home, '.config/opencode')]).toBe('deny');
+    expect(fs[home]).toBe('read');
+    expect(fs[join(home, 'projects/x')]).toBeUndefined();
   });
 });

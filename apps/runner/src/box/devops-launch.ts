@@ -17,7 +17,7 @@ import { sandboxMissing } from '../adapters/claude-policy.ts';
 import { probeDevopsBox, probeHarnessSandbox } from '../adapters/harness-session.ts';
 import type { DevopsGuardInput, ShiftStartInput, ToolchainWrite } from '../adapters/types.ts';
 import { classifyCommand, deleteRootsFor, type GuardConfig, grantFolder, realBase } from '../devops/guard.ts';
-import { captureSignInEnv, movedSignInDirs } from '../devops/home-secrets.ts';
+import { captureSignInEnv, movedSignInDirs, ownerSignInDirs } from '../devops/home-secrets.ts';
 import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
@@ -340,7 +340,13 @@ export function devopsGuardConfig(o: {
       : {}),
     secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(paths.root ?? '', d)),
     // sign-in folders moved by the runner's own variables (never the hook's environment) and the owner-chosen account folders
-    signInDirs: [...new Set([...movedSignInDirs(o.realHome, captureSignInEnv()), ...(o.signInDirs ?? [])])],
+    signInDirs: [
+      ...new Set([
+        ...movedSignInDirs(o.realHome, captureSignInEnv()),
+        ...ownerSignInDirs(),
+        ...(o.signInDirs ?? []),
+      ]),
+    ],
     auditFile: join(paths.logs, 'devops-audit.jsonl'),
     ...(grants
       ? {

@@ -219,3 +219,28 @@ export function isHomeSecretPath(p: string, home: string, o: HomeSecretOptions =
   const r = existsSync(norm) ? real(norm) : null;
   return r !== null && r !== norm && hit(r);
 }
+
+let ownerSignInProvider: () => string[] = () => [];
+
+/**
+ * The runner registers where the owner's account folders are (Claude `configDir`s, Codex and Gemini login folders and their
+ * named accounts, read from the configuration, never from an agent). Every consumer that builds a deny list adds them.
+ */
+export function setOwnerSignInDirs(provider: () => string[]): void {
+  ownerSignInProvider = provider;
+}
+
+/**
+ * The registered account folders, without any that is, or lies inside or around, one of `own` (the folders the session is
+ * given to work in: denying those would stop it signing in).
+ */
+export function ownerSignInDirs(own: readonly string[] = []): string[] {
+  let all: string[] = [];
+  try {
+    all = ownerSignInProvider().filter(Boolean);
+  } catch {
+    all = [];
+  }
+  const cover = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  return [...new Set(all.map((p) => resolve(p)))].filter((d) => !own.some((o) => o && cover(resolve(o), d)));
+}

@@ -18,6 +18,7 @@ import {
   captureSignInEnv,
   homeSecretGlobs,
   homeSecretPaths,
+  ownerSignInDirs,
   type SignInEnv,
 } from '../devops/home-secrets.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
@@ -167,7 +168,10 @@ export function macHiddenReads(
   env: NodeJS.ProcessEnv | SignInEnv,
   extra: string[] = [],
 ): string[] {
-  return [...new Set([root, ...homeSecretPaths(realHome, { env: captureSignInEnv(env), extra }), ...extra])];
+  const all = [...ownerSignInDirs(), ...extra];
+  return [
+    ...new Set([root, ...homeSecretPaths(realHome, { env: captureSignInEnv(env), extra: all }), ...all]),
+  ];
 }
 
 /** SBPL regexes for the named account folders (`~/.gemini-gw-<key>` and the like), also those made later. */
