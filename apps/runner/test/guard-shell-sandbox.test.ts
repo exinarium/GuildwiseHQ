@@ -1,3 +1,5 @@
+import { createServer } from 'node:net';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { launchInHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { GUARDED_MARKER } from '../src/box/guard-shell.ts';
@@ -13,6 +15,23 @@ import {
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
+
+/** Whether this environment may listen on a Unix socket (the launch starts the egress proxy on one; some sandboxes refuse). */
+async function canListenOnUnixSocket(): Promise<boolean> {
+  const srv = createServer();
+  try {
+    await new Promise<void>((res, rej) => {
+      srv.once('error', rej);
+      srv.listen(join(tmp('gs-sock-'), 'probe.sock'), () => res());
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    srv.close();
+  }
+}
+const CAN_LISTEN = await canListenOnUnixSocket();
 
 /** GWP-518 T-sandbox: the DevOps guard shell in the box's argv, and the launch's environment. */
 
@@ -82,61 +101,67 @@ describe('GWP-518 T-sandbox: the guard shell in a DevOps box', () => {
     expect(plain.args[plain.args.indexOf('--') + 1]).toBe('/bin/sh');
   });
 
-  it('the launch sets SHELL=/bin/bash and never hands the CLI the nested marker', async () => {
-    const t = tmp('gs-launch-');
-    const launched = await launchInHarnessSandbox({
-      cliHosts: [],
-      sandbox: {
-        cwd: t,
-        readOnlyCwd: true,
-        home: t,
-        scratch: t,
-        tmp: t,
-        writable: [],
-        readonly: [],
-        readDirs: [],
-        gitDirs: [],
-        mayCommit: false,
-        devopsBox: true,
-        guardShell: GUARD,
-      },
-      cmd: {
-        bin: 'opencode',
-        args: [],
-        env: { SHELL: '/usr/bin/zsh', [GUARDED_MARKER]: '1', PATH: '/usr/bin' },
-      },
-    });
-    try {
-      expect(launched.command.env.SHELL).toBe('/bin/bash');
-      expect(launched.command.env[GUARDED_MARKER]).toBeUndefined();
-      expect(launched.command.env.PATH).toBe('/usr/bin');
-    } finally {
-      await launched.cleanup();
-    }
-  });
+  it.skipIf(!CAN_LISTEN)(
+    'the launch sets SHELL=/bin/bash and never hands the CLI the nested marker',
+    async () => {
+      const t = tmp('gs-launch-');
+      const launched = await launchInHarnessSandbox({
+        cliHosts: [],
+        sandbox: {
+          cwd: t,
+          readOnlyCwd: true,
+          home: t,
+          scratch: t,
+          tmp: t,
+          writable: [],
+          readonly: [],
+          readDirs: [],
+          gitDirs: [],
+          mayCommit: false,
+          devopsBox: true,
+          guardShell: GUARD,
+        },
+        cmd: {
+          bin: 'opencode',
+          args: [],
+          env: { SHELL: '/usr/bin/zsh', [GUARDED_MARKER]: '1', PATH: '/usr/bin' },
+        },
+      });
+      try {
+        expect(launched.command.env.SHELL).toBe('/bin/bash');
+        expect(launched.command.env[GUARDED_MARKER]).toBeUndefined();
+        expect(launched.command.env.PATH).toBe('/usr/bin');
+      } finally {
+        await launched.cleanup();
+      }
+    },
+  );
 
-  it('a launch without the guard shell keeps the CLI`s environment as it was', async () => {
-    const t = tmp('gs-launch-');
-    const launched = await launchInHarnessSandbox({
-      cliHosts: [],
-      sandbox: {
-        cwd: t,
-        readOnlyCwd: true,
-        home: t,
-        scratch: t,
-        tmp: t,
-        writable: [],
-        readonly: [],
-        readDirs: [],
-        gitDirs: [],
-        mayCommit: false,
-      },
-      cmd: { bin: 'opencode', args: [], env: { SHELL: '/usr/bin/zsh' } },
-    });
-    try {
-      expect(launched.command.env.SHELL).toBe('/usr/bin/zsh');
-    } finally {
-      await launched.cleanup();
-    }
-  });
+  it.skipIf(!CAN_LISTEN)(
+    'a launch without the guard shell keeps the CLI`s environment as it was',
+    async () => {
+      const t = tmp('gs-launch-');
+      const launched = await launchInHarnessSandbox({
+        cliHosts: [],
+        sandbox: {
+          cwd: t,
+          readOnlyCwd: true,
+          home: t,
+          scratch: t,
+          tmp: t,
+          writable: [],
+          readonly: [],
+          readDirs: [],
+          gitDirs: [],
+          mayCommit: false,
+        },
+        cmd: { bin: 'opencode', args: [], env: { SHELL: '/usr/bin/zsh' } },
+      });
+      try {
+        expect(launched.command.env.SHELL).toBe('/usr/bin/zsh');
+      } finally {
+        await launched.cleanup();
+      }
+    },
+  );
 });
