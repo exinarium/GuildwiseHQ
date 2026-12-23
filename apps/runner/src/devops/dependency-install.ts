@@ -20,6 +20,7 @@ import { HOST_LOCALE_CA_ENV } from '../runs/sandbox-env.ts';
 import { startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { cacheEnv, ensureSharedCaches } from '../sandbox/sandbox.ts';
 import { BREW_BIN_DIRS, type Executor, userBinDirs } from '../toolchain/exec.ts';
+import { pnpmRefusal, pnpmVersionAt, pnpmVulnerable } from '../toolchain/pnpm.ts';
 import { NO_PM_SWITCH } from './install-env.ts';
 
 /**
@@ -742,6 +743,16 @@ function toolDirAllowed(candDir: string, real: string, gate: ToolGate): Skip | n
 const OPEN_GATE: ToolGate = { waiting: [], treeOk: () => true, guardedRootOf: () => null };
 
 /**
+ * GHSA-jg5c-8mvg-5wph: why the package manager found at `real` must not run (a vulnerable pnpm), else null. An unknown
+ * version is not refused.
+ */
+export function vulnerablePackageManager(cmd: string, real: string): string | null {
+  const v = cmd === 'pnpm' ? pnpmVersionAt(real) : null;
+  if (!v || !pnpmVulnerable(v)) return null;
+  return `${pnpmRefusal(v)} (${real}): run aom toolchain ensure pnpm, or check the environment again on the Desk`;
+}
+
+/**
  * Where the package manager is, and which Node runs it: the registered agent toolchains first (a tool DevOps installed
  * at user level and registered with `aom toolchain add`; its own Node, from the same bin folder or another toolchain bin
  * folder, then runs it), else the user bin folders, the runner's PATH and Homebrew with the runner's own Node.
@@ -1092,6 +1103,8 @@ export async function runDependencyChange(o: {
     });
     if (!found) return refuse(`${plan.cmd} is not installed on this workstation`);
     if ('refusal' in found) return refuse(found.refusal);
+    const vulnerable = vulnerablePackageManager(plan.cmd, found.real);
+    if (vulnerable) return refuse(vulnerable);
     // the checked real path is what runs (and what is re-opened in the box)
     const toolPath = found.real;
     const nodeExec = found.nodeExec ?? process.execPath;

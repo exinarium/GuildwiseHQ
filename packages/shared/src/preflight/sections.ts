@@ -44,6 +44,7 @@ export const PREFLIGHT_SECTION: Record<PreflightCheckId, Exclude<HealthSection, 
   'pinned-fetch': 'tools',
   'yt-dlp': 'tools',
   'yt-dlp-unused': 'tools',
+  pnpm: 'tools',
   'approval-passkey': 'devices',
 };
 

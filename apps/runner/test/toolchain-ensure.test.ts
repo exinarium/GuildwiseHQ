@@ -253,16 +253,17 @@ describe('env.ensure', () => {
     expect(r.tools[0]?.fix).toContain('Guildwise does not install system packages');
   });
 
-  it('no step runs as root: user-space installs and `any` steps only (pnpm into the toolchains folder)', async () => {
+  it('no step runs as root: user-space installs only (pnpm as a checked download into the toolchains folder)', async () => {
     const { m, installer, deps, payload } = setup({ 'package.json': '{}', 'pnpm-lock.yaml': '' });
     m.managers = ['apt-get'];
     m.answers.set('node --version', ok('v22.1.0'));
-    m.installs.set(`npm install -g --prefix ${toolchainsRoot()} pnpm`, {
-      effect: { 'pnpm --version': ok('9.12.0') },
-    });
+    installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
     const r = await ensureEnvironment(payload(access()), deps);
     expect(r.state).toBe('ready');
-    expect(installer.calls).toEqual([]);
+    expect(installer.calls).toEqual(['node-pnpm']);
+    expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({ status: 'installed', version: '12.30.1' });
+    // no npm recipe for pnpm any more
+    expect(m.calls.some((c) => c.includes('install -g --prefix'))).toBe(false);
     // package managers are only probed (`--version`) to name an owner's command; none runs
     const managerRuns = m.calls.filter(
       (c) => /^(sudo|apt-get|dnf|yum|pacman|zypper|apk|choco)\b/.test(c) && !c.endsWith(' --version'),
@@ -554,20 +555,34 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
   it('a checksum-verified download runs; a tool without one is not run and is deferred for a local yes', async () => {
     const { m, installer, deps, payload } = setup({
       'package.json': '{}',
-      'pnpm-lock.yaml': '',
+      'yarn.lock': '',
       '.nvmrc': '22',
     });
     answerAll(m, ownNode('v18.19.0'));
     installer.effects.set('node', { answers: ownNode('v22.4.0') });
-    m.installs.set(`npm install -g --prefix ${toolchainsRoot()} pnpm`, {
-      effect: { 'pnpm --version': ok('9.12.0') },
+    m.installs.set(`${TC_NPM} install -g --prefix ${toolchainsRoot()} yarn`, {
+      effect: { 'yarn --version': ok('1.22.22') },
     });
     const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true });
     expect(installer.calls).toEqual(['node']);
     expect(r.tools.find((t) => t.tool.toLowerCase().includes('node'))?.status).toBe('installed');
-    // pnpm comes from an npm step (no published checksum): never run in a tools-only run
-    expect(m.calls.some((c) => c.startsWith('npm install -g'))).toBe(false);
-    expect(r.deferred?.some((d) => /pnpm/i.test(d))).toBe(true);
+    // Yarn comes from an npm step (no published checksum): never run in a tools-only run
+    expect(m.calls.some((c) => c.includes('install -g'))).toBe(false);
+    expect(r.deferred?.some((d) => /yarn/i.test(d))).toBe(true);
+  });
+
+  it('pnpm is a checksum-verified download: a tools-only run installs it without a local yes', async () => {
+    const { m, installer, deps, payload } = setup({
+      'package.json': '{}',
+      'pnpm-lock.yaml': '',
+      '.nvmrc': '22',
+    });
+    answerAll(m, ownNode('v22.4.0'));
+    installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
+    const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true });
+    expect(installer.calls).toEqual(['node-pnpm']);
+    expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({ status: 'installed', version: '12.30.1' });
+    expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBeFalsy();
   });
 
   it('dependency steps never run in a tools-only run; each is listed for the local yes', async () => {
@@ -628,8 +643,9 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
     });
 
     it('a deferred tool defers every dependency step, even an allowed one', async () => {
+      // Yarn still comes from an npm step, so a tools-only run defers it (pnpm is a checked download now)
       const { m, installer, deps, payload } = setup(
-        { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '22' },
+        { 'package.json': '{}', 'yarn.lock': '', '.nvmrc': '22' },
         { dependencies: true },
       );
       answerAll(m, ownNode('v18.19.0'));
@@ -639,12 +655,13 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
         toolsOnly: true,
         depsAllowed: () => true,
       });
-      expect(m.calls).not.toContain('pnpm install');
-      expect(r.deferred).toContain('pnpm install');
-      expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBe(true);
+      expect(m.calls.some((c) => c.startsWith('yarn install'))).toBe(false);
+      const step = r.deferred?.find((d) => d.startsWith('yarn install'));
+      expect(step).toBeDefined();
+      expect(r.deferred?.some((d) => /yarn/i.test(d) && d !== step)).toBe(true);
       // an accepted repository is held only by the deferred tool: it is not "added after Standard"
       expect(r.deferredDeps).toBeUndefined();
-      expect(r.waitingOnTools?.['pnpm install']?.some((t) => /pnpm/i.test(t))).toBe(true);
+      expect(r.waitingOnTools?.[step as string]?.some((t) => /yarn/i.test(t))).toBe(true);
     });
 
     it('without depsAllowed the report is the same as before', async () => {
@@ -703,21 +720,20 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     '.nvmrc': '22.23\n',
   };
 
-  it("T1: an older system Node.js without npm is not accepted: Guildwise's own Node.js is installed and pnpm uses its npm", async () => {
+  it("T1: an older system Node.js without npm is not accepted: Guildwise's own Node.js is installed, then pnpm as a checked download", async () => {
     const { m, installer, deps, payload } = setup(PINNED);
     m.answers.delete('npm --version');
     m.answers.set('node --version', ok('v22.22.1'));
     installer.effects.set('node', { answers: ownNode('v22.23.4') });
-    const pnpmStep = `${TC_NPM} install -g --prefix ${toolchainsRoot()} pnpm@12.8.1`;
-    m.installs.set(pnpmStep, { effect: { 'pnpm --version': ok('12.8.1') } });
+    installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
     const r = await ensureEnvironment(payload(access()), deps);
     expect(r.state).toBe('ready');
-    expect(installer.calls).toEqual(['node']);
+    expect(installer.calls).toEqual(['node', 'node-pnpm']);
     expect(r.tools[0]).toMatchObject({ tool: 'Node.js', status: 'installed', version: '22.23.4' });
-    expect(r.tools[1]).toMatchObject({ tool: 'pnpm', status: 'installed', version: '12.8.1' });
-    expect(m.calls).toContain(pnpmStep);
-    // never a bare (system) npm
-    expect(m.calls.filter((c) => c.startsWith('npm '))).toEqual([]);
+    // the repository pins the vulnerable pnpm 12.8.1: the safe pinned version is installed instead
+    expect(r.tools[1]).toMatchObject({ tool: 'pnpm', status: 'installed', version: '12.30.1' });
+    // never a bare (system) npm, and no npm recipe for pnpm
+    expect(m.calls.filter((c) => c.startsWith('npm ') || c.includes('install -g'))).toEqual([]);
     expect(r.logTail.join('\n')).toContain(
       "Node.js 22.23 is pinned: Guildwise's own Node.js is not installed yet (the system Node.js 22.22.1 is not used)",
     );
@@ -733,13 +749,59 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
 
     const b = setup(PINNED);
     answerAll(b.m, ownNode('v22.23.4'));
-    b.m.answers.set('pnpm --version', ok('12.8.1'));
+    b.m.answers.set('pnpm --version', ok('12.30.1'));
     const r2 = await ensureEnvironment(b.payload(access()), b.deps);
     expect(r2.state).toBe('ready');
     expect(r2.tools[0]).toMatchObject({ tool: 'Node.js', status: 'ok', version: '22.23.4' });
     expect(b.installer.calls).toEqual([]);
     expect(b.m.calls).toContain(`${TC_NPM} --version`);
     expect(b.m.calls.some((c) => c.startsWith('node ') || c.startsWith('npm '))).toBe(false);
+  });
+
+  it.each([
+    ['the repository pins 12.8.1', PINNED],
+    ['no pin', { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '22.23\n' }],
+  ])(
+    'GHSA-jg5c-8mvg-5wph: pnpm 12.8.1 is upgraded in a tools-only run through the checked download (%s)',
+    async (_, files) => {
+      const { m, installer, deps, payload } = setup(files);
+      answerAll(m, ownNode('v22.23.4'));
+      m.answers.set('pnpm --version', ok('12.8.1'));
+      installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
+      const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true });
+      expect(installer.calls).toEqual(['node-pnpm']);
+      expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({
+        status: 'installed',
+        version: '12.30.1',
+      });
+      expect(r.tools.find((t) => t.tool === 'pnpm')?.detail).toContain('checksum-verified');
+    },
+  );
+
+  it('a vulnerable pnpm is reported with the version Guildwise needs; a failed download keeps it and says so', async () => {
+    const a = setup(PINNED);
+    answerAll(a.m, ownNode('v22.23.4'));
+    a.m.answers.set('pnpm --version', ok('12.8.1'));
+    const held = await ensureEnvironment(a.payload(access({ allowInstall: false })), a.deps);
+    const line = held.tools.find((t) => t.tool === 'pnpm');
+    expect(line?.status).toBe('needs_access');
+    expect(`${line?.detail}`).toContain('GHSA-jg5c-8mvg-5wph');
+    expect(`${line?.detail}`).toContain('Guildwise needs 12.10.0 or newer');
+
+    const b = setup(PINNED);
+    answerAll(b.m, ownNode('v22.23.4'));
+    b.m.answers.set('pnpm --version', ok('12.8.1'));
+    b.installer.effects.set('node-pnpm', {
+      answers: {},
+      result: { ok: false, detail: 'checksum mismatch: refused (pnpm-12.30.1.tgz)' },
+    });
+    const r = await ensureEnvironment(b.payload(access()), { ...b.deps, toolsOnly: true });
+    expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({
+      status: 'failed',
+      detail: 'checksum mismatch: refused (pnpm-12.30.1.tgz)',
+    });
+    // the old pnpm still answers: nothing replaced it
+    expect(await b.m.run('pnpm', ['--version'])).toMatchObject({ stdout: '12.8.1' });
   });
 
   it('T2: our own Node.js without its npm is not ok (npm is missing beside Node.js)', async () => {

@@ -567,6 +567,7 @@ import {
   playwrightBrowsersPath,
   runnerChromiumStatus,
 } from './toolchain/playwright.ts';
+import { repairVulnerablePnpm } from './toolchain/pnpm.ts';
 import { prepareWorktree, prepNote } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
@@ -739,6 +740,8 @@ export interface RunnerOptions {
   roleSmoke?: boolean;
   /** Install the verified shared browser in the background at start when it is missing. Default on, off under tests. */
   pdfRepair?: boolean;
+  /** Replace a vulnerable pnpm in the tool folder at start and hourly while it stays. Default on, off under tests. */
+  pnpmRepair?: boolean;
   /** Test seam: the PDF renderer (default: chromiumPdfRenderer on the shared verified browser). */
   pdfRenderer?: PdfRenderer;
   /** Test seam: replaces the start-up repair's ensure call (default: env.ensure of the Playwright Chromium tool). */
@@ -2519,6 +2522,8 @@ export class Runner {
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
     if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
+    // GHSA-jg5c-8mvg-5wph: a vulnerable pnpm in the tool folder is replaced through the checked install
+    if (this.opts.pnpmRepair ?? !process.env.VITEST) this.startPnpmRepair();
     // GWP-247: an installed runner without the pinned gh gets it in the background (sign-in retries it too)
     if (!process.env.VITEST)
       void ensurePrivateGh(this.paths.root, {}, (l) => this.log.info(l))
@@ -2832,6 +2837,42 @@ export class Runner {
       { toolsOnly: true, onlyTools: [toolId], extraTools: [toolId] },
     );
     return report.tools.find((t) => t.stack !== 'repository');
+  }
+
+  /**
+   * A vulnerable pnpm (12.0.0 to 12.9.x) in the tool folder is replaced at start, then retried hourly on its own timer
+   * while it stays: through env.ensure (checksum-verified download, the ensure lock, the tool folder pin). The old pnpm
+   * stays linked until the verified one is in place; a failure is warned once per reason.
+   */
+  private startPnpmRepair(): void {
+    const warned = new Set<string>();
+    let running = false;
+    let timer: NodeJS.Timeout | undefined;
+    const tick = async (): Promise<void> => {
+      if (running) return;
+      running = true;
+      try {
+        const still = await repairVulnerablePnpm({
+          root: this.opts.toolchainsRoot ?? toolchainsRoot(),
+          ensure: () => this.ensurePinnedTool('node-pnpm'),
+          log: { info: (l) => this.log.info(l), warn: (l) => this.log.warn(l) },
+          warned,
+        });
+        if (still && !timer) {
+          timer = setInterval(() => void tick(), 60 * 60_000);
+          timer.unref();
+          this.timers.push(timer);
+        } else if (!still && timer) {
+          clearInterval(timer);
+          timer = undefined;
+        }
+      } catch (err) {
+        this.log.warn(`pnpm upgrade check failed: ${String(err)}`);
+      } finally {
+        running = false;
+      }
+    };
+    void tick();
   }
 
   /** The verified PDF browser is installed in the background when missing; until then copies report 'unavailable'. */

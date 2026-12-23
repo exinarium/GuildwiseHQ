@@ -31,6 +31,8 @@ import { chromiumPdfRenderer } from '../storage/pdf.ts';
 import { clamdClient } from '../storage/scan.ts';
 import { ytDlpDoctorLines } from '../toolchain/extras.ts';
 import { PgpTool } from '../toolchain/pgp-verify.ts';
+import { pnpmDoctorLines } from '../toolchain/pnpm.ts';
+import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { LocalPasskeyStore } from '../window/local-passkeys.ts';
 import type { AiRuntime } from './checks/ai-sign-in.ts';
 import type { DoctorProbes } from './run.ts';
@@ -118,6 +120,7 @@ export function realDoctorProbes(o: {
     },
     pgpFound: () => !!PgpTool.discover(),
     ytDlpLines: () => ytDlpDoctorLines(),
+    pnpmLines: () => pnpmDoctorLines(toolchainsRoot()),
     policy: () => new PolicyStore().get(),
     uid,
     rootlessDaemon: (sockPath) =>

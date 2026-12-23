@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { PNPM_VERSION } from './pins.ts';
 import {
   chromiumBuildFor,
   detectPlaywright,
@@ -7,6 +8,7 @@ import {
   playwrightChromiumUserInstall,
   playwrightVersionFor,
 } from './playwright.ts';
+import { pnpmInstallVersion, pnpmMinVersion, pnpmRefusal, pnpmVulnerable } from './pnpm.ts';
 import {
   androidCmdlineUserInstall,
   bunUserInstall,
@@ -16,6 +18,7 @@ import {
   jdkUserInstall,
   mavenUserInstall,
   nodeUserInstall,
+  pnpmUserInstall,
   pythonUserInstall,
   rustUserInstall,
   uvToolUserInstall,
@@ -757,7 +760,10 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         name: 'pnpm',
         after: ['node'],
         checks: () => [one('pnpm', ['--version'], VER)],
-        minVersion: (p) => p.pmVersion,
+        // GHSA-jg5c-8mvg-5wph: a vulnerable pin is raised, and a vulnerable pnpm found counts as missing
+        minVersion: (p) => pnpmMinVersion(p.pmVersion),
+        refuseVersion: (v) => (pnpmVulnerable(v) ? pnpmRefusal(v) : null),
+        // where the checked download has no build (Windows, pnpm before 11): npm, at a version that is not vulnerable
         recipes: (p, platform) => ({
           any: [
             {
@@ -767,12 +773,14 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
                 '-g',
                 '--prefix',
                 toolchainsRoot(),
-                p.pmVersion ? `pnpm@${p.pmVersion}` : 'pnpm',
+                `pnpm@${pnpmInstallVersion(p.pmVersion).version}`,
               ],
             },
           ],
         }),
-        manual: () => 'npm install -g pnpm (or corepack enable)',
+        userInstall: pnpmUserInstall,
+        versionPinned: true,
+        manual: () => `Install pnpm ${PNPM_VERSION} or newer (npm install -g pnpm@${PNPM_VERSION})`,
       },
       {
         id: 'node-yarn',

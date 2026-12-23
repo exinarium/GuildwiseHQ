@@ -1086,6 +1086,9 @@ async function probe(
     if (r.exitCode !== 0) continue;
     if (c.contains && !containsToken(output, c.contains)) continue;
     const version = c.version ? (c.version.exec(output)?.[1] ?? undefined) : undefined;
+    // a known-vulnerable version names its reason (and the fixed release) before the plain minimum
+    const refused = version ? spec.refuseVersion?.(version) : null;
+    if (refused) return { ok: false, version, output: `found ${version}: ${refused}` };
     const want = spec.minVersion?.(params);
     if (want && version && !versionAtLeast(version, want))
       return { ok: false, version, output: `found ${version}, need ${want} or newer` };

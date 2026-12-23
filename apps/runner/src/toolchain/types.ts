@@ -75,6 +75,11 @@ export interface ToolSpec {
   /** Minimal version (dotted numbers, compared segment by segment) the repository asks for. */
   minVersion?: (p: Params) => string | undefined;
   /**
+   * A found version that must not be used whatever the minimum (a known vulnerability): the reason, else null. Such a
+   * tool counts as missing, so the checked install replaces it.
+   */
+  refuseVersion?: (version: string) => string | null;
+  /**
    * Per package manager: the system packages, shown to the owner as the command to run (never run here). `any`: steps
    * the runner user runs itself.
    */

@@ -1,3 +1,5 @@
+import { PNPM_NO_SWITCH_ENV } from '../toolchain/pnpm.ts';
+
 /**
  * Install scripts off in DevOps sessions (runner-authority-fixes T4, D4). A builder may write `package.json` scripts,
  * `.npmrc`, `.pnpmfile.cjs` or `.yarnrc.yml` in its card worktree; the DevOps engineer runs unsandboxed, so an install
@@ -16,6 +18,7 @@ export const NO_PM_SWITCH: Record<string, string> = {
   COREPACK_ENABLE_STRICT: '0',
   COREPACK_ENABLE_AUTO_PIN: '0',
   npm_config_manage_package_manager_versions: 'false',
+  ...PNPM_NO_SWITCH_ENV,
 };
 
 export const INSTALL_SCRIPTS_OFF_ENV: Record<string, string> = {

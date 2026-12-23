@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, sep } from 'node:path';
 import { commitEnv } from '../git/identity.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { PNPM_NO_SWITCH_ENV } from '../toolchain/pnpm.ts';
 
 export interface Sandbox {
   agentId: string;
@@ -389,6 +390,8 @@ export function sandboxEnv(
     ...(identity ? commitEnv(identity) : {}),
     // read-only: packages already restored for the user are found without a download
     ...(nugetFallback ? { NUGET_FALLBACK_PACKAGES: nugetFallback } : {}),
+    // the workstation's checked pnpm runs as it is; a repository pin never makes it fetch another version
+    ...PNPM_NO_SWITCH_ENV,
     HOME: sb.home,
     USERPROFILE: sb.home,
     GIT_CONFIG_GLOBAL: join(sb.home, '.gitconfig'),
