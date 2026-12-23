@@ -2230,7 +2230,7 @@ Some things no key can ever do, whatever its scopes. The request is refused with
 
 #### Sending requests
 
-Send `Authorization: Bearer <key>` to `/api/v1`. Every write also needs an `Idempotency-Key` header (1 to 128 characters of letters, digits and `_.:-`). Repeating a write with the same key and body returns the stored answer with `Idempotent-Replayed: true`; the same key with another body is `422 idempotency_key_reused`; while the first is still running it is `409 idempotency_in_progress`. Errors have one shape:
+Send `Authorization: Bearer <key>` to `/api/v1`. Every write also needs an `Idempotency-Key` header (1 to 128 characters of letters, digits and `_.:-`). Repeating a write with the same key and body returns the stored answer with `Idempotent-Replayed: true`; the same key with another body is `422 idempotency_key_reused`; while the first is still running it is `409 idempotency_in_progress`. Two writes are not replayed: creating a webhook (`POST /webhooks`) and rotating its secret (`POST /webhooks/{id}/rotate-secret`). Their answer carries a secret, which is never stored, so repeating either with the same key runs it again: a repeated create makes a second webhook, and a repeated rotate makes another new secret (the one from the first rotate keeps working only for its 24-hour overlap). After a timeout, list your webhooks before you create one again. Errors have one shape:
 
 ```json
 { "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
