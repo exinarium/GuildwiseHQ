@@ -368,6 +368,12 @@ export const RunnerConfigSchema = z.object({
    */
   dotnetRoot: z.string().optional(),
   maxConcurrentShifts: z.number().int().positive().default(4),
+  /**
+   * Low disk space (GB): below the warning limit the owner is told once, below the stop limit no new shift starts. The
+   * owner's setting on Settings > Computers wins; defaults 15 / 5.
+   */
+  diskWarnGb: z.number().positive().optional(),
+  diskStopGb: z.number().positive().optional(),
   /** Run a branch (#58): how many run environments this workstation holds at once, and the range allocated ports come from. */
   maxRunEnvironments: z.number().int().positive().default(3),
   runPortRange: z

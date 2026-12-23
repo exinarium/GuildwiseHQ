@@ -867,6 +867,13 @@ export interface SupervisorDeps {
   diskTmpDir?: string;
   /** Free-space limits of the disk check (tests lower them). */
   diskLimits?: { minTmp?: number; minData?: number };
+  /**
+   * The low-disk stop limit (`DiskGuard.startHold`): why a new shift may not start now, or null. A guard that throws
+   * never refuses a shift.
+   */
+  diskHold?: () => Promise<string | null>;
+  /** The reason a held start is refused with: `busy` for a server with `disk-guard:1`, else `worktree_failed`. */
+  diskHoldReason?: () => 'busy' | 'worktree_failed';
   /** After the server released the claim of a shift whose report was accepted: how long Claude gets to write its result line. Default 5 s. */
   claimLostGraceMs?: number;
   /** How often a running session's context size is sent to the server. Default 2 min. */
@@ -1447,6 +1454,18 @@ export class ShiftSupervisor {
     } = {},
   ): Promise<void> {
     if (this.active.has(msg.shiftId)) return; // redelivery
+    // Low disk: no new shift starts below the stop limit. Running and resumed shifts go on; DevOps shifts free the
+    // space; chat and CEO turns write almost nothing. Before the slot check, which must stay synchronous with
+    // `active.set`.
+    if (!resume && !opts.recheckOnly && msg.kind !== 'devops' && takesShiftSlot(msg.kind) && this.deps.diskHold) {
+      const hold = await this.deps.diskHold().catch(() => null);
+      if (this.active.has(msg.shiftId)) return; // redelivered while reading
+      if (hold) {
+        this.log.warn(`shift ${msg.shiftId} not started: ${hold}`);
+        this.reject(msg.shiftId, this.deps.diskHoldReason?.() ?? 'busy', hold);
+        return;
+      }
+    }
     // The CEO's management shift has a slot of its own (one at a time, outside the owner's limit like a chat): a
     // workstation full of card shifts used to refuse it every time and nothing was logged (backlog #79). Which kinds
     // take a slot is one rule shared with the server and the Workstations page (`takesShiftSlot`).
