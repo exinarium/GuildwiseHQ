@@ -142,10 +142,18 @@ export class AppApiClient {
     level: string;
     kinds?: Record<string, string>;
     goWithRecommendations?: boolean;
-  }): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }> {
+    devopsRequests?: 'auto' | 'ask';
+  }): Promise<
+    { ok: true; devopsOffer?: 'auto' | 'ask' | 'closed' } | { ok: false; reason?: string; detail?: string }
+  > {
     try {
-      await this.call('POST', 'involvement/choose', z.object({}).passthrough(), answer);
-      return { ok: true };
+      const r = await this.call(
+        'POST',
+        'involvement/choose',
+        z.object({ devopsOffer: z.enum(['auto', 'ask', 'closed']).optional() }).passthrough(),
+        answer,
+      );
+      return { ok: true, ...(r.devopsOffer ? { devopsOffer: r.devopsOffer } : {}) };
     } catch (e) {
       if (!(e instanceof AppApiError)) return { ok: false };
       const body = e.body as { reason?: string; detail?: string } | undefined;

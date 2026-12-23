@@ -126,6 +126,10 @@ export const documentEvents = [
         id: z.string().max(80).nullable(),
       }),
       sourceThreadIds: z.array(Id).max(20).optional(),
+      /** A file document's new bytes (operational, not in the event): the file the document holds from this version on. */
+      file: z
+        .object({ size: z.number().int().min(1), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+        .optional(),
     }),
   ),
   /** `version` is the version the change applies to (the approved one for `approved`). */

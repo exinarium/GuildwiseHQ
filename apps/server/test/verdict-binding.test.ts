@@ -1,6 +1,12 @@
+import {
+  getBuiltinWorkflow,
+  isClassicVerdictWorkflow,
+  VERDICT_HEAD_MISSING,
+  type WorkflowDefinition,
+} from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { approvalCarry } from '../src/commands/owner-approval-carry.ts';
-import { verdictHeadProblem, verdictSha } from '../src/commands/shifts.ts';
+import { verdictHeadMissing, verdictHeadProblem, verdictKindOf, verdictSha } from '../src/commands/shifts.ts';
 import {
   landingCheck,
   reviewCarry,
@@ -140,9 +146,12 @@ describe('a verdict is for the head the reviewer read', () => {
     expect(verdictHeadProblem(card(), { start_sha: A }, B)).toContain('moved during the review');
   });
 
-  it('accepts a review verdict for the commit read, and an older runner without a head', () => {
+  it('accepts a review verdict for the commit read; a missing head is not its comparison (verdictHeadMissing refuses it)', () => {
     expect(verdictHeadProblem(card(), { start_sha: A }, A)).toBeNull();
     expect(verdictHeadProblem(card(), { start_sha: A }, undefined)).toBeNull();
+    expect(verdictHeadMissing({ ref: 'GWP-1', ...card() }, 'review', undefined)).toContain(
+      VERDICT_HEAD_MISSING,
+    );
   });
 
   it('refuses a test pass when the review is for another commit than the tests started at', () => {
@@ -156,6 +165,80 @@ describe('a verdict is for the head the reviewer read', () => {
 
   it('does not check cards of the older workflows', () => {
     expect(verdictHeadProblem(card({ head_sha: null }), { start_sha: A }, B)).toBeNull();
+  });
+});
+
+describe('verdictKindOf: which reports are review or test verdicts', () => {
+  const lean = getBuiltinWorkflow('code', 6) as WorkflowDefinition;
+  const classic = getBuiltinWorkflow('code', 5) as WorkflowDefinition;
+  const research = getBuiltinWorkflow('research') as WorkflowDefinition;
+
+  it('names every review stage outcome a review verdict, approvals and change requests alike (lean and classic)', () => {
+    for (const stage of ['pre_review', 'review', 'merge_review']) {
+      expect(verdictKindOf(lean, stage, 'StageCompleted')).toBe('review');
+      expect(verdictKindOf(lean, stage, 'ChangesRequested')).toBe('review');
+    }
+    expect(verdictKindOf(classic, 'review', 'ReviewApproved')).toBe('review');
+    expect(verdictKindOf(classic, 'review', 'ChangesRequested')).toBe('review');
+  });
+
+  it('names a test pass or failure a test verdict (lean and classic)', () => {
+    for (const def of [lean, classic]) {
+      expect(verdictKindOf(def, 'test', 'TestPassed')).toBe('test');
+      expect(verdictKindOf(def, 'test', 'TestFailed')).toBe('test');
+    }
+  });
+
+  it('leaves builder, architect, docs, finalize and planning reports alone', () => {
+    const reports: [string, string][] = [
+      ['build', 'StageCompleted'],
+      ['investigate', 'StageCompleted'],
+      ['docs', 'StageCompleted'],
+      ['finalize', 'CardFinalized'],
+      ['planning', 'StageCompleted'],
+      ['spec', 'CardSpecified'],
+    ];
+    for (const [stage, event] of reports) {
+      expect(verdictKindOf(lean, stage, event)).toBeNull();
+      expect(verdictKindOf(classic, stage, event)).toBeNull();
+    }
+  });
+
+  it('has no verdicts on a workflow without review or test outcomes', () => {
+    expect(verdictKindOf(research, 'review', 'StageCompleted')).toBeNull();
+    expect(verdictKindOf(research, 'test', 'StageCompleted')).toBeNull();
+  });
+
+  it('covers every built-in code version, classic (v1 to v5) and lean (v6 and later)', () => {
+    for (let v = 1; v <= 9; v++) {
+      const def = getBuiltinWorkflow('code', v) as WorkflowDefinition;
+      expect(isClassicVerdictWorkflow(def)).toBe(v <= 5);
+      expect(verdictKindOf(def, 'review', 'ReviewApproved')).toBe('review');
+      expect(verdictKindOf(def, 'test', 'TestPassed')).toBe('test');
+    }
+  });
+});
+
+describe('verdictHeadMissing: no head, no verdict', () => {
+  const card = { ref: 'GWP-7', stage: 'review' };
+
+  it('refuses a review or test verdict without a head, naming the card, the verdict and the missing commit', () => {
+    for (const reported of [undefined, '', 'not-a-sha']) {
+      const review = verdictHeadMissing(card, 'review', reported);
+      expect(review).toMatch(
+        /^verdict_head_missing: the review verdict for GWP-7 arrived without the head commit/,
+      );
+      expect(review).toContain('stays in review');
+      expect(verdictHeadMissing({ ...card, stage: 'test' }, 'test', reported)).toMatch(
+        /^verdict_head_missing: the test verdict for GWP-7 arrived without the head commit/,
+      );
+    }
+  });
+
+  it('accepts a verdict that names a commit, and every report that is no verdict', () => {
+    expect(verdictHeadMissing(card, 'review', A)).toBeNull();
+    expect(verdictHeadMissing(card, 'test', 'abc1234')).toBeNull();
+    expect(verdictHeadMissing(card, null, undefined)).toBeNull();
   });
 });
 

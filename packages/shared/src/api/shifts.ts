@@ -22,6 +22,12 @@ export const ShiftDtoSchema = z.object({
   effort: z.string().nullable().optional(),
   /** The model the shift was started with (the model of its shift.start); null: not recorded. */
   startModel: z.string().nullable().optional(),
+  /**
+   * The agent's own model when the shift was claimed: what was asked for before a card override, the workstation
+   * switch or its fallback. Differs from `startModel` when the shift was started on another model. Absent: an older
+   * server.
+   */
+  requestedModel: z.string().optional(),
   /** The Claude account the shift ran on; absent = main. */
   accountKey: z.string().optional(),
   startedAt: IsoTime,

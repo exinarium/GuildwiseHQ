@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { classifyScratchGit, cleanScratchGit } from '../src/sandbox/scratch-git.ts';
+import { classifyScratchGit, cleanScratchGit, scratchGitStepKey } from '../src/sandbox/scratch-git.ts';
 
 let scratch: string;
 beforeEach(() => {
@@ -76,20 +76,112 @@ describe('cleanScratchGit', () => {
   const mk = (over: Partial<Parameters<typeof cleanScratchGit>[0]> = {}) => {
     const log = { info: vi.fn(), warn: vi.fn() };
     const onRealContent = vi.fn();
+    const onGone = vi.fn();
     return {
       log,
       onRealContent,
+      onGone,
       deps: {
         agentId: 'a1',
         shiftId: 's1',
         scratch,
+        keepScratchGit: false,
         otherShiftOfAgent: () => false,
+        held: () => false,
         log,
         onRealContent,
+        onGone,
         ...over,
       },
     };
   };
+
+  it('nothing held: removes the stub and reports it gone', () => {
+    stubLayout();
+    const { deps, onGone } = mk();
+    cleanScratchGit(deps);
+    expect(existsSync(git())).toBe(false);
+    expect(onGone).toHaveBeenCalledTimes(1);
+    expect(onGone).toHaveBeenCalledWith('a1', git());
+  });
+
+  it('without .git it reports the .git gone', () => {
+    const { deps, onGone } = mk();
+    cleanScratchGit(deps);
+    expect(onGone).toHaveBeenCalledWith('a1', git());
+  });
+
+  it('a live chat or delegate of the agent holds its folder: the stub and the folder are left alone', () => {
+    stubLayout();
+    writeFileSync(join(scratch, 'notes.txt'), 'chat');
+    const { deps, log, onGone, onRealContent } = mk({ held: () => true });
+    cleanScratchGit(deps);
+    expect(existsSync(join(git(), 'commondir'))).toBe(true);
+    expect(readFileSync(join(scratch, 'notes.txt'), 'utf8')).toBe('chat');
+    expect(log.info).toHaveBeenCalledTimes(1);
+    expect(log.info.mock.calls[0]?.[0]).toContain('a chat or delegate of the agent uses its folder');
+    expect(onGone).not.toHaveBeenCalled();
+    expect(onRealContent).not.toHaveBeenCalled();
+  });
+
+  it('an unknown held state (a throw) keeps the .git', () => {
+    stubLayout();
+    const { deps, log, onGone } = mk({
+      held: () => {
+        throw new Error('unknown');
+      },
+    });
+    expect(() => cleanScratchGit(deps)).not.toThrow();
+    expect(existsSync(git())).toBe(true);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(onGone).not.toHaveBeenCalled();
+  });
+
+  it('keepScratchGit keeps the stub without asking anything else', () => {
+    stubLayout();
+    const otherShiftOfAgent = vi.fn(() => false);
+    const held = vi.fn(() => false);
+    const { deps, log, onGone, onRealContent } = mk({ keepScratchGit: true, otherShiftOfAgent, held });
+    cleanScratchGit(deps);
+    expect(existsSync(git())).toBe(true);
+    expect(otherShiftOfAgent).not.toHaveBeenCalled();
+    expect(held).not.toHaveBeenCalled();
+    expect(onGone).not.toHaveBeenCalled();
+    expect(onRealContent).not.toHaveBeenCalled();
+    expect(log.info.mock.calls[0]?.[0]).toContain('the caller keeps it');
+  });
+
+  it('keepScratchGit also keeps real content (nothing is reported)', () => {
+    stubLayout();
+    writeFileSync(join(git(), 'config'), 'x');
+    const { deps, onRealContent, onGone } = mk({ keepScratchGit: true });
+    cleanScratchGit(deps);
+    expect(readFileSync(join(git(), 'config'), 'utf8')).toBe('x');
+    expect(onRealContent).not.toHaveBeenCalled();
+    expect(onGone).not.toHaveBeenCalled();
+  });
+
+  it('another shift of the agent: held is not asked and the .git is not reported gone', () => {
+    stubLayout();
+    const held = vi.fn(() => false);
+    const { deps, onGone } = mk({ otherShiftOfAgent: () => true, held });
+    cleanScratchGit(deps);
+    expect(held).not.toHaveBeenCalled();
+    expect(onGone).not.toHaveBeenCalled();
+  });
+
+  it('real content is not reported gone', () => {
+    stubLayout();
+    writeFileSync(join(git(), 'HEAD'), 'ref: refs/heads/main\n');
+    const { deps, onGone, onRealContent } = mk();
+    cleanScratchGit(deps);
+    expect(onRealContent).toHaveBeenCalledTimes(1);
+    expect(onGone).not.toHaveBeenCalled();
+  });
+
+  it('scratchGitStepKey is the key the step is raised and cleared with', () => {
+    expect(scratchGitStepKey('a1', '/x/scratch/.git')).toBe('scratch.git:a1:/x/scratch/.git');
+  });
 
   it('removes a stub, logs agent, shift and path, leaves other scratch content', () => {
     stubLayout();

@@ -90,7 +90,7 @@ describe('POST /api/v1/ada/messages', () => {
     // The Owner sees the chat, marked as the key's, and its messages.
     const list = await w.t.req('GET', '/api/chats', { cookie: w.owner.cookie });
     const chat = (list.body as any).chats.find((c: any) => c.threadId === body.threadId);
-    expect(chat?.apiKey).toEqual({ name: 'ops-bot' });
+    expect(chat?.apiKey).toEqual({ id: key.id, name: 'ops-bot', status: 'active' });
     const msgs = await w.t.req('GET', `/api/threads/${body.threadId}/messages`, { cookie: w.owner.cookie });
     expect(msgs.status).toBe(200);
 
@@ -240,6 +240,35 @@ describe('Ada works a key message as an untrusted wake', () => {
     expect(second.data[0].id).toBe(page.data[1].id);
     expect(second.nextCursor).toBeNull();
     expect((await read(secret, '?cursor=bogus')).statusCode).toBe(400);
+  });
+
+  it('pages the thread by microsecond position: messages a microsecond apart come exactly once', async () => {
+    const { secret } = await mintOrgKey(w, ['ada:chat']);
+    const sent = (await post(secret, { text: 'first', intent: 'chat' })).json();
+    // Five more messages in the same millisecond, a microsecond apart (a millisecond cursor would skip or repeat them).
+    for (let i = 1; i <= 5; i++)
+      await q(
+        `INSERT INTO thread_messages
+           SELECT (jsonb_populate_record(NULL::thread_messages, to_jsonb(m) || jsonb_build_object(
+             'id', gen_random_uuid(), 'body', $2::text,
+             'created_at', to_char(date_trunc('milliseconds', m.created_at) AT TIME ZONE 'UTC' + interval '1 second'
+               + make_interval(secs => $3::int / 1000000.0), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))).*
+           FROM thread_messages m WHERE m.id=$1`,
+        [sent.messageId, `m${i}`, i],
+      );
+    const all = (await read(secret, '?limit=100')).json().data.map((m: { id: string }) => m.id);
+    expect(all).toHaveLength(6);
+    const seen: string[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const page: { data: { id: string }[]; nextCursor: string | null } = (
+        await read(secret, `?limit=2${cursor ? `&cursor=${cursor}` : ''}`)
+      ).json();
+      seen.push(...page.data.map((m: { id: string }) => m.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual(all);
+    expect(new Set(seen).size).toBe(6);
   });
 
   it('act intent: an action that needs the owner becomes a Desk recommendation, and no order turn starts', async () => {

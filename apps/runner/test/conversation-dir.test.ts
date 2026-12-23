@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,6 +16,7 @@ import {
   conversationDirOf,
   dropAgentConversations,
   openConversationDir,
+  sealConversationDir,
   sweepConversationDirs,
   sweepTurnDirs,
 } from '../src/ceo/conversation-dir.ts';
@@ -74,6 +76,62 @@ describe('conversationDirOf / openConversationDir', () => {
     expect(openConversationDir(d, new Date()).why).toBe('corrupt');
     expect(existsSync(d.configDir)).toBe(false);
     expect(existsSync(join(elsewhere, 'secret'))).toBe(true);
+  });
+});
+
+const modeOf = (p: string) => statSync(p).mode & 0o777;
+
+describe('sealConversationDir', () => {
+  it.skipIf(process.platform === 'win32')(
+    'makes every folder 0700 and every file 0600; links inside are removed, their targets untouched',
+    () => {
+      const root = tmp('aom-conv-');
+      const c = conversationDirOf(root, A, T1)!;
+      openConversationDir(c, new Date());
+      const f = transcriptFile(c.configDir, c.workDir, 'sess-1');
+      mkdirSync(join(f, '..'), { recursive: true, mode: 0o755 });
+      chmodSync(join(f, '..'), 0o755);
+      writeFileSync(f, '{}\n', { mode: 0o644 });
+      chmodSync(f, 0o644);
+      mkdirSync(join(c.workDir, 'sub'), { recursive: true });
+      chmodSync(join(c.workDir, 'sub'), 0o755);
+      writeFileSync(join(c.workDir, 'sub', 'note.txt'), 'x');
+      chmodSync(join(c.workDir, 'sub', 'note.txt'), 0o664);
+      const outside = join(root, 'outside.txt');
+      writeFileSync(outside, 'keep');
+      chmodSync(outside, 0o644);
+      symlinkSync(outside, join(c.configDir, 'link'));
+
+      expect(sealConversationDir(c.dir)).toBe(true);
+      for (const d of [c.dir, c.configDir, join(f, '..'), c.workDir, join(c.workDir, 'sub')])
+        expect(modeOf(d)).toBe(0o700);
+      expect(modeOf(f)).toBe(0o600);
+      expect(modeOf(join(c.workDir, 'sub', 'note.txt'))).toBe(0o600);
+      expect(existsSync(join(c.configDir, 'link'))).toBe(false);
+      expect(() => lstatSync(join(c.configDir, 'link'))).toThrow();
+      expect(modeOf(outside)).toBe(0o644);
+      expect(readFileSync(outside, 'utf8')).toBe('keep');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('openConversationDir tightens a dir kept with loose modes', () => {
+    const root = tmp('aom-conv-');
+    const c = conversationDirOf(root, A, T1)!;
+    openConversationDir(c, new Date());
+    const f = transcriptFile(c.configDir, c.workDir, 'sess-1');
+    mkdirSync(join(f, '..'), { recursive: true });
+    chmodSync(join(f, '..'), 0o755);
+    writeFileSync(f, '{}\n');
+    chmodSync(f, 0o644);
+    expect(openConversationDir(c, new Date())).toEqual({ fresh: false });
+    expect(modeOf(join(f, '..'))).toBe(0o700);
+    expect(modeOf(f)).toBe(0o600);
+  });
+
+  it('a missing dir returns without throwing', () => {
+    const root = tmp('aom-conv-');
+    expect(() => sealConversationDir(join(root, 'nope'))).not.toThrow();
+    expect(sealConversationDir(join(root, 'nope'))).toBe(true);
   });
 });
 

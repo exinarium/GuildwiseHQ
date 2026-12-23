@@ -168,6 +168,45 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         p.correctionId,
       ]);
   },
+  CeoCompensationTaken: async (tx, e) => {
+    const p = ev<'CeoCompensationTaken'>(e).payload;
+    // Only a failed release can be taken again: any other earlier row for the key stays as it is.
+    await exec(
+      tx,
+      `INSERT INTO ceo_compensations (id, org_id, key, kind, status, by_user_id, action_id, involvement_decision_id,
+         desk_item_id, correction_id, review_id, result, message, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)
+       ON CONFLICT (org_id, key) DO UPDATE SET id=EXCLUDED.id, status=EXCLUDED.status, by_user_id=EXCLUDED.by_user_id,
+         action_id=EXCLUDED.action_id, involvement_decision_id=EXCLUDED.involvement_decision_id,
+         desk_item_id=EXCLUDED.desk_item_id, correction_id=EXCLUDED.correction_id, review_id=EXCLUDED.review_id,
+         result=EXCLUDED.result, message=EXCLUDED.message, created_at=EXCLUDED.created_at, settled_at=NULL
+       WHERE ceo_compensations.status='failed'`,
+      [
+        p.compensationId,
+        p.orgId,
+        p.key,
+        p.kind,
+        p.status,
+        p.by,
+        p.actionId ?? null,
+        p.involvementDecisionId ?? null,
+        p.deskItemId ?? null,
+        p.correctionId ?? null,
+        p.reviewId ?? null,
+        j(p.result),
+        p.message,
+        e.createdAt,
+      ],
+    );
+  },
+  CeoCompensationSettled: async (tx, e) => {
+    const p = ev<'CeoCompensationSettled'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ceo_compensations SET status=$2, result=$3::jsonb, message=$4, settled_at=$5 WHERE id=$1`,
+      [p.compensationId, p.status, j(p.result), p.message, e.createdAt],
+    );
+  },
   CeoCorrectionEdited: async (tx, e) => {
     const p = ev<'CeoCorrectionEdited'>(e).payload;
     await exec(tx, 'UPDATE ceo_corrections SET rule=$2, edited_at=$3 WHERE id=$1', [

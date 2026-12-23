@@ -12,6 +12,7 @@ import {
   ChooseFirstInvolvementRequestSchema,
   ConfirmTurnRequestSchema,
   CorrectCeoRequestSchema,
+  CorrectionOfferQuerySchema,
   CreateCeoMemoryRequestSchema,
   CreateCeoTaskRequestSchema,
   DEFAULT_CEO_POLICY,
@@ -40,6 +41,7 @@ import {
   updateCeoPolicy,
   updateCeoSettings,
 } from '../ceo/commands.ts';
+import { correctionOffer } from '../ceo/compensation.ts';
 import { editCorrection, listCorrections, recordCorrection, redoCorrection } from '../ceo/corrections.ts';
 import { ceoChatThread, moveCeo, newCeoChatThread } from '../ceo/home.ts';
 import { chooseFirstInvolvement } from '../ceo/involvement-setup.ts';
@@ -269,6 +271,16 @@ export function ceoRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       return recordCorrection(ctx, a.session.user, a.orgId, req.body);
     });
+
+    // The way back on offer for a decision that cannot be undone, looked up when the correction dialog opens.
+    app.get(
+      '/api/ceo/corrections/offer',
+      { schema: { querystring: CorrectionOfferQuerySchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        return { offer: await correctionOffer(ctx.pool, a.orgId, req.query) };
+      },
+    );
 
     app.get('/api/ceo/corrections', async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });

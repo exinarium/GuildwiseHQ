@@ -14,11 +14,11 @@ let otherProject: string;
 let otherRepo: string;
 let secondRepo: string;
 
-async function mint(scopes: string[], projectIds: string[]) {
+async function mint(scopes: string[], projectIds: string[], cardAccess?: 'own' | 'all') {
   const name = `k-${Math.random().toString(36).slice(2, 8)}`;
   const r = await w.t.req('POST', '/api/org/api-keys', {
     cookie: w.owner.cookie,
-    body: { name, scopes, projectIds },
+    body: { name, scopes, projectIds, ...(cardAccess ? { cardAccess } : {}) },
   });
   expect(r.status).toBe(201);
   return { secret: r.body.secret as string, name, id: r.body.key.id as string };
@@ -259,6 +259,51 @@ describe('PATCH /api/v1/cards/{card}', () => {
     const r = await send(outside.secret, 'PATCH', `/api/v1/cards/${card.id}`, { title: 'x' });
     expect(r.status).toBe(404);
     expect(r.body.error.code).toBe('card_not_found');
+  });
+});
+
+describe("what cardAccess 'all' and 'own' allow (docs/api/README.md)", () => {
+  it.each(['all', 'own'] as const)('a %s key', async (access) => {
+    const k = await mint(
+      ['cards:write', 'cards:comment', 'board:read', 'projects:read'],
+      [w.projectId],
+      access,
+    );
+    const own = (await send(k.secret, 'POST', '/api/v1/cards', { projectId: w.projectId, title: 'Mine' }))
+      .body.card.id as string;
+    const persons = await w.card({ title: `A person's card ${access}` });
+    const op = (await q('SELECT operator_user_id FROM org_api_keys WHERE id=$1', [k.id]))[0]
+      ?.operator_user_id;
+    const role = (
+      await q('SELECT role, status FROM project_members WHERE project_id=$1 AND user_id=$2', [
+        w.projectId,
+        op,
+      ])
+    )[0];
+    expect(role).toMatchObject({ status: 'active' });
+    const elsewhere = await w
+      .card({ title: 'Elsewhere', projectId: otherProject } as never)
+      .catch(() => null);
+
+    expect((await send(k.secret, 'PATCH', `/api/v1/cards/${own}`, { title: 'Mine 2' })).status).toBe(200);
+    const other = await send(k.secret, 'PATCH', `/api/v1/cards/${persons.id}`, { title: 'Changed by a key' });
+    if (access === 'all') expect(other.status, JSON.stringify(other.body)).toBe(200);
+    else {
+      expect(other.status).toBe(403);
+      expect(other.body.error.code).toBe('forbidden');
+    }
+    // Reading and commenting are the same for both values.
+    expect((await get(k.secret, `/api/v1/cards/${persons.id}`)).status).toBe(200);
+    expect(
+      (await send(k.secret, 'POST', `/api/v1/cards/${persons.id}/comments`, { body: 'hi' })).status,
+    ).toBe(201);
+    // Never outside the key's projects.
+    const projects = (await get(k.secret, '/api/v1/projects')).body.data.map((p: { id: string }) => p.id);
+    expect(projects).toEqual([w.projectId]);
+    if (elsewhere) {
+      const r = await send(k.secret, 'PATCH', `/api/v1/cards/${elsewhere.id}`, { title: 'x' });
+      expect(r.status).toBe(404);
+    }
   });
 });
 

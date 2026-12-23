@@ -6,7 +6,7 @@ import { execa } from 'execa';
 import { buildShiftSettings, type ClaudePolicyContext, ruleAbs } from '../adapters/claude-policy.ts';
 import type { IpcServer } from '../ipc/server.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { ensureSandbox, sandboxEnv } from '../sandbox/sandbox.ts';
+import { agentTmpDir, agentTmpHeld, ensureSandbox, sandboxEnv } from '../sandbox/sandbox.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 
 /**
@@ -179,10 +179,15 @@ export async function runRoleSmoke(deps: RoleSmokeDeps): Promise<SmokeResult[]> 
   for (const role of roles) {
     const c = CASES[role.key] ?? DEFAULT_CASE;
     const agentId = `smoke-${role.key}`;
-    const sb = await ensureSandbox(paths, agentId, role.key, {
-      name: 'Smoke Test',
-      email: 'smoke@localhost',
-    }).catch((err) => err as Error);
+    const sb = await ensureSandbox(
+      paths,
+      agentId,
+      role.key,
+      { name: 'Smoke Test', email: 'smoke@localhost' },
+      undefined,
+      // the same rule as a chat: a live user of the smoke agent's folder keeps its scratch .git
+      { keepScratchGit: agentTmpHeld(agentTmpDir(paths, agentId)) },
+    ).catch((err) => err as Error);
     if (sb instanceof Error) {
       out.push({
         roleKey: role.key,

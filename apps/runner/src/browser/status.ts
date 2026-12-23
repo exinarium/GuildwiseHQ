@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { macBoxMissing, SANDBOX_EXEC } from '../box/macos-launch.ts';
 import {
   chromiumPlatformPinned,
   type RunnerChromiumStatus,
@@ -68,18 +69,34 @@ export function onPath(name: string, path = process.env.PATH ?? '', exists = exi
   return null;
 }
 
-export interface BoxTools {
-  bwrap: string;
-  socat: string;
-}
+/** The Linux box (bubblewrap and socat) or the macOS box (sandbox-exec with a runner-generated Seatbelt profile). */
+export type BoxTools = { bwrap: string; socat: string } | { sandboxExec: string };
 
-/** The browser box needs Linux with bubblewrap and socat: the tools, or why the box cannot run here. */
+/** True for the macOS (Seatbelt) box tools. */
+export const seatbeltBox = (t: BoxTools): t is { sandboxExec: string } => 'sandboxExec' in t;
+
+/**
+ * The browser box needs Linux with bubblewrap and socat, or macOS with sandbox-exec: the tools, or why the box cannot run
+ * here. `exists` is a test hook for the macOS check.
+ */
 export function browserBoxTools(
   platform: NodeJS.Platform = process.platform,
   find: (name: string) => string | null = (n) => onPath(n),
-): { ok: true; tools: BoxTools } | { ok: false; reason: string } {
+  exists: (p: string) => boolean = existsSync,
+): { ok: true; tools: BoxTools } | { ok: false; reason: string; platform?: 'darwin' } {
+  if (platform === 'darwin')
+    return macBoxMissing(exists)
+      ? {
+          ok: false,
+          reason: `the runner's browser on macOS needs ${SANDBOX_EXEC}, which is missing on this workstation`,
+          platform: 'darwin',
+        }
+      : { ok: true, tools: { sandboxExec: SANDBOX_EXEC } };
   if (platform !== 'linux')
-    return { ok: false, reason: "the runner's browser needs Linux with bubblewrap and socat" };
+    return {
+      ok: false,
+      reason: "the runner's browser needs Linux (bubblewrap and socat) or macOS (sandbox-exec)",
+    };
   const bwrap = find('bwrap');
   const socat = find('socat');
   const missing = [bwrap ? null : 'bubblewrap (bwrap)', socat ? null : 'socat'].filter(Boolean);
@@ -96,24 +113,47 @@ export type BrowserToolStatus =
   | { ready: true; executablePath: string; browsersPath: string; browserVersion?: string; tools: BoxTools }
   | { ready: false; reason: string };
 
+/** Whether the macOS box started (the start probe or the last launch): null while it is unknown or it did start. */
+export type BoxStartState = { ok: false; reason: string } | null;
+
+const buildReason = (build: Extract<RunnerBrowserBuild, { ready: false }>): string =>
+  build.reason === 'missing'
+    ? `${build.detail} (the runner installs it on start; \`guildwise-runner pdf-renderer install\` installs it now)`
+    : build.detail;
+
+/**
+ * Whether the tool can serve shifts. Linux: the first missing prerequisite, as before. macOS: one reason per missing
+ * prerequisite (sandbox-exec, Chromium, the box start), joined with '; '. `boxStart` is only passed on macOS.
+ */
 export function browserToolStatus(
   build: RunnerBrowserBuild,
   box: ReturnType<typeof browserBoxTools>,
+  boxStart: BoxStartState = null,
 ): BrowserToolStatus {
-  if (!box.ok) return { ready: false, reason: box.reason };
-  if (!build.ready) {
-    if (build.reason === 'missing')
-      return {
-        ready: false,
-        reason: `${build.detail} (the runner installs it on start; \`guildwise-runner pdf-renderer install\` installs it now)`,
-      };
-    return { ready: false, reason: build.detail };
+  const mac = box.ok ? seatbeltBox(box.tools) : box.platform === 'darwin';
+  if (mac) {
+    const reasons = [
+      box.ok ? null : box.reason,
+      build.ready ? null : buildReason(build),
+      boxStart && !boxStart.ok ? `the macOS browser box did not start: ${boxStart.reason}` : null,
+    ].filter((r): r is string => r !== null);
+    if (reasons.length || !box.ok || !build.ready) return { ready: false, reason: reasons.join('; ') };
+    return readyStatus(build, box.tools);
   }
+  if (!box.ok) return { ready: false, reason: box.reason };
+  if (!build.ready) return { ready: false, reason: buildReason(build) };
+  return readyStatus(build, box.tools);
+}
+
+function readyStatus(
+  build: Extract<RunnerBrowserBuild, { ready: true }>,
+  tools: BoxTools,
+): BrowserToolStatus {
   return {
     ready: true,
     executablePath: build.executablePath,
     browsersPath: build.browsersPath,
     ...(build.browserVersion ? { browserVersion: build.browserVersion } : {}),
-    tools: box.tools,
+    tools,
   };
 }

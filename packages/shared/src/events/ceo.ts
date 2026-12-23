@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CompensationKind } from '../ceo/compensation.ts';
 import { CeoPolicySchema, OwnerReservedKey } from '../ceo/policy.ts';
 import { FixCardSchema } from '../ceo/review.ts';
 import { CeoSettingsSchema, CeoTrainingSchema, NotifyKind, RecommendationResponse } from '../ceo/settings.ts';
@@ -362,6 +363,8 @@ export const ceoEvents = [
       correction: z.string().max(4000).optional(),
       applyNow: z.boolean().optional(),
       applied: z.string().max(500).optional(),
+      /** The way back taken with the correction (GW2-07 4.3): what it made, for the item's history. */
+      compensation: z.record(z.string(), z.unknown()).optional(),
       reviewId: Id.optional(),
       memoryId: Id.optional(),
       /** Acknowledge all: how many were closed in the same append. */
@@ -593,6 +596,42 @@ export const ceoEvents = [
   defineEvent(
     'CeoCorrectionEdited',
     z.object({ correctionId: Id, orgId: Id, rule: z.string().max(1000), by: Id }),
+  ),
+  /**
+   * The owner took the way back on offer for a decision that cannot be undone (GW2-07 4.3): a revert card, the previous
+   * release again, or hiring again. One per compensating thing (`key` is unique per organization), so accepting again
+   * from any entry point makes nothing new. A release is first `pending` (the command runs outside this transaction),
+   * then settled.
+   */
+  defineEvent(
+    'CeoCompensationTaken',
+    z.object({
+      compensationId: Id,
+      orgId: Id,
+      key: z.string().min(1).max(200),
+      kind: CompensationKind,
+      status: z.enum(['pending', 'done']),
+      by: Id,
+      actionId: Id.optional(),
+      involvementDecisionId: Id.optional(),
+      deskItemId: Id.optional(),
+      correctionId: Id.optional(),
+      reviewId: Id.optional(),
+      /** What was made (card, runs, agent). */
+      result: z.record(z.string(), z.unknown()).default({}),
+      message: z.string().max(1000).default(''),
+    }),
+  ),
+  /** A pending way back settled: it ran (`done`) or the command refused it (`failed`, which may be taken again). */
+  defineEvent(
+    'CeoCompensationSettled',
+    z.object({
+      compensationId: Id,
+      orgId: Id,
+      status: z.enum(['done', 'failed']),
+      result: z.record(z.string(), z.unknown()).default({}),
+      message: z.string().max(1000).default(''),
+    }),
   ),
   /** The runtime needed a permission it lacks: "authorize this execution" is a question on the desk. */
   defineEvent(

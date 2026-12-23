@@ -119,19 +119,19 @@ export async function metrics(
     [projectIds, from, to],
   );
 
-  // Team tuning: shift time and cost by role, seniority and the model the shift ran on (delegated calls of a shift
-  // are part of its cost).
+  // Team tuning: shift time and cost by role, seniority and the model the shift was started with (delegated calls of a
+  // shift are part of its cost). Shifts recorded before start_model existed: the agent's model when claimed.
   const byRole = await rows(
     ctx.pool,
-    `SELECT a.role_key, a.seniority, s.model, count(*)::int AS shifts, count(DISTINCT s.card_id)::int AS cards,
+    `SELECT a.role_key, a.seniority, COALESCE(s.start_model, s.model) AS model, count(*)::int AS shifts, count(DISTINCT s.card_id)::int AS cards,
             COALESCE(sum(s.duration_ms), 0)::bigint AS total,
             percentile_cont(0.5) WITHIN GROUP (ORDER BY s.duration_ms)::float AS median,
             COALESCE(sum((SELECT sum(sc.cost_usd_micros) FROM shift_costs sc
                            WHERE sc.shift_id = s.id OR sc.parent_id = s.id)), 0)::bigint AS cost
        FROM shifts s JOIN agents a ON a.id = s.agent_id JOIN cards c ON c.id = s.card_id
       WHERE c.project_id = ANY($1::uuid[]) AND s.status='ended' AND s.ended_at >= $2 AND s.ended_at < $3
-      GROUP BY a.role_key, a.seniority, s.model
-      ORDER BY COALESCE(sum(s.duration_ms), 0) DESC, a.role_key, a.seniority, s.model`,
+      GROUP BY a.role_key, a.seniority, COALESCE(s.start_model, s.model)
+      ORDER BY COALESCE(sum(s.duration_ms), 0) DESC, a.role_key, a.seniority, 3`,
     [projectIds, from, to],
   );
   // Rework per builder seniority, model and card size: cards submitted in the range that came back from review.

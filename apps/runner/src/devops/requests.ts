@@ -247,7 +247,18 @@ export const NO_OUTSIDE_REPORT = 'Report what could not be done in `aom devops-d
 export const boxRefusal = (what: string, outerProblem?: string | null): string =>
   outerProblem
     ? `\`${what}\` needs outside the box, which this request cannot reach: ${outerProblem}. ${NO_OUTSIDE_REPORT}`
-    : `\`${what}\` needs outside the box: \`${OUTSIDE_HINT}\` (the owner says yes once on this computer).`;
+    : `\`${what}\` needs the outer safety box: \`${OUTSIDE_HINT}\` (the owner says yes once on this computer).`;
+
+/**
+ * GWP-519: the one way out every box message gives. With an outer problem (the runtime, the backend or this computer cannot
+ * run the outer box): none, the problem and what to report. Without: the ask, and that a yes continues the request in the
+ * outer safety box (never an unboxed run).
+ */
+export function outsideWay(outerProblem?: string | null): string {
+  return outerProblem
+    ? `This request cannot leave the inner box: ${outerProblem}. ${NO_OUTSIDE_REPORT}`
+    : `If the request needs something the box does not allow, run \`${OUTSIDE_HINT}\`: after one yes on this computer it continues in the outer safety box.`;
+}
 
 /**
  * card 22: the tool and clone lines of both DevOps notes (in the box and outside it): a pinned toolchain comes from
@@ -276,7 +287,7 @@ install outside your folders, a remote host), do not try to work around it. Run:
 
     ${OUTSIDE_HINT}
 
-That ends this session and asks the owner once on this computer; after the yes the request continues outside the box.
+That ends this session and asks the owner once on this computer; after the yes the request continues in the outer safety box.
 To write in a folder outside the box, name each one by its full path with \`--write <full path>\` (at most 8): the same yes
 then opens it for this request, when this computer allows it. A plain write error in the box asks nobody.`;
   return `# You work inside the safety box

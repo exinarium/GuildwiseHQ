@@ -1,5 +1,11 @@
 import { PassThrough } from 'node:stream';
-import { CreateWebhookRequestSchema, DeliveryListQuerySchema, UpdateWebhookRequestSchema } from '@aom/shared';
+import {
+  CreateWebhookRequestSchema,
+  DeliveryListQuerySchema,
+  opOf,
+  PUBLIC_WEBHOOK_RETENTION_DAYS,
+  UpdateWebhookRequestSchema,
+} from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
@@ -48,8 +54,7 @@ const feedKey = (k: OrgKeyAuth) => ({
 /** Key-authenticated routes: replay, stream and the key's own webhooks. Registered inside `publicApiRoutes`. */
 export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   const app = typed(fastify);
-  const auth = (req: any, reply: any, operation: string, rateClass: 'read' | 'write') =>
-    authenticateOrgKey(ctx, req, reply, { operation, scope: 'events:subscribe', rateClass });
+  const auth = (req: any, reply: any, id: string) => authenticateOrgKey(ctx, req, reply, opOf(id));
   const owner = (k: OrgKeyAuth): WebhookOwner => ({ kind: 'key', keyId: k.keyId, orgId: k.orgId });
   const filterOf = (q: z.infer<typeof FeedQuery>): FeedFilter => ({
     ...(q.types ? { types: q.types.split(',').map((t) => t.trim()) } : {}),
@@ -57,7 +62,7 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   });
 
   app.get('/api/v1/events', { schema: { querystring: FeedQuery } }, async (req, reply) => {
-    const key = await auth(req, reply, 'events.list', 'read');
+    const key = await auth(req, reply, 'events.list');
     const after = Number(req.query.after ?? 0);
     await assertInReplayWindow(ctx, after);
     const limit = req.query.limit ?? 100;
@@ -66,7 +71,7 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   });
 
   app.get('/api/v1/events/stream', { schema: { querystring: FeedQuery } }, async (req, reply) => {
-    const key = await auth(req, reply, 'events.stream', 'read');
+    const key = await auth(req, reply, 'events.stream');
     const header = req.headers['last-event-id'];
     let last = Number(req.query.after ?? (typeof header === 'string' && /^\d+$/.test(header) ? header : 0));
     await assertInReplayWindow(ctx, last);
@@ -132,18 +137,18 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   });
 
   app.get('/api/v1/webhooks', async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.list', 'read');
+    const key = await auth(req, reply, 'webhooks.list');
     return { data: await listWebhooks(ctx, owner(key)), nextCursor: null };
   });
   app.get('/api/v1/webhooks/:id', { schema: { params: IdParams } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.get', 'read');
+    const key = await auth(req, reply, 'webhooks.get');
     return getWebhook(ctx, owner(key), req.params.id);
   });
   app.get(
     '/api/v1/webhooks/:id/deliveries',
     { schema: { params: IdParams, querystring: DeliveryListQuerySchema } },
     async (req, reply) => {
-      const key = await auth(req, reply, 'webhooks.deliveries.list', 'read');
+      const key = await auth(req, reply, 'webhooks.deliveries.list');
       return listDeliveries(ctx, owner(key), req.params.id, req.query);
     },
   );

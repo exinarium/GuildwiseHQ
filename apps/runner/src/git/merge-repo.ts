@@ -13,6 +13,7 @@ import { isProtectedBranchRejection, withPushReport } from './gh.ts';
 import {
   appPushEntry,
   casUpdateRef,
+  cleanEmptyRefs,
   GitError,
   type GitOptions,
   type GitResult,
@@ -392,6 +393,8 @@ export async function ingest(
   // always fetched: a failed fetch can leave a commit whose tree is incomplete, so presence proves nothing (git's own
   // connectivity check skips the transfer when the whole closure is already here)
   const ref = `refs/guildwise/ingest/${sha}`;
+  // GWP-480: the source is the main clone; an empty ref file a sandbox left there breaks the fetch
+  cleanEmptyRefs(mr.clone);
   const f = await gitIn(
     mr,
     [...FILE_FETCH, 'fetch', '--no-tags', '--no-write-fetch-head', mr.clone, `+${sha}:${ref}`],

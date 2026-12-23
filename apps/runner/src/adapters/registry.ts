@@ -59,6 +59,8 @@ export function buildAdapters(
         {
           ...(direct?.store ? { store: direct.store } : {}),
           ...(loginAccounts?.codex ? { accounts: loginAccounts.codex } : {}),
+          // the one `sandbox.mainCloneShield` switch, for Codex's own profile on Linux too
+          mainCloneShield: config.runtimes['claude-code'].mainCloneShield,
         },
       ),
     );

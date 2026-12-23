@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CEO_GUARANTEES } from '../src/index.ts';
+import {
+  CEO_GUARANTEES,
+  CODEX_RUNTIME,
+  devopsRuntimeProblem,
+  devopsWorkProblem,
+  GEMINI_RUNTIME,
+  OPENCODE_RUNTIME,
+} from '../src/index.ts';
 
 const docs = join(__dirname, '..', '..', '..', 'docs');
 
@@ -32,5 +39,34 @@ describe('the one role x runtime table', () => {
     expect(cells).toHaveLength(7);
     expect(cells.filter((c) => c.startsWith('no'))).toEqual([`no: ${CEO_GUARANTEES.aomShell}`]);
     expect(cells[3]).toBe(`no: ${CEO_GUARANTEES.aomShell}`);
+  });
+
+  it('matches the shared rule for DevOps: opencode refusals and the outer box only where devopsWorkProblem says so', () => {
+    const row = table('RUNNER.md')
+      .split('\n')
+      .find((l) => l.startsWith('| DevOps |'));
+    const cells =
+      row
+        ?.split('|')
+        .slice(2, -1)
+        .map((c) => c.trim()) ?? [];
+    expect(cells).toHaveLength(7);
+    // header order: Claude model, backend, Codex box, Codex own, Gemini, opencode, Direct
+    const opencode = cells[5] ?? '';
+    const opencodeRefuses = (['box', 'outer', 'scan', 'prep'] as const).some(
+      (w) => devopsWorkProblem(OPENCODE_RUNTIME, '', w) !== null,
+    );
+    expect(opencode.includes('refused')).toBe(opencodeRefuses);
+    expect(opencode.startsWith('yes')).toBe(devopsRuntimeProblem(OPENCODE_RUNTIME) === null);
+    expect(opencode.includes('outer box with')).toBe(
+      devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer') === null,
+    );
+    expect(opencode.includes('scans refused')).toBe(devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan') !== null);
+    expect(opencode.includes('release prep refused')).toBe(
+      devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep') !== null,
+    );
+    // Gemini and Codex in the runner box: "no:" exactly when the runtime refuses DevOps
+    expect(cells[4]?.startsWith('no:')).toBe(devopsRuntimeProblem(GEMINI_RUNTIME) !== null);
+    expect(cells[2]?.startsWith('no:')).toBe(devopsRuntimeProblem(CODEX_RUNTIME, { harness: true }) !== null);
   });
 });

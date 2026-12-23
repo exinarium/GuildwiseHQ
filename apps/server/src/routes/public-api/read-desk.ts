@@ -1,18 +1,12 @@
-import {
-  encodeCursor,
-  opOf,
-  type Page,
-  type PublicDeskHistoryEntry,
-  type PublicDeskItem,
-  pageLimit,
-} from '@aom/shared';
+import { opOf, type PublicDeskHistoryEntry, type PublicDeskItem } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { refusalOfDeskRow } from '../../commands/org-key-actions.ts';
 import { assertKeyProject, authenticateOrgKey, type OrgKeyAuth } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { rows } from '../../db/sql.ts';
-import { HttpError, notFound } from '../../errors.ts';
+import { notFound } from '../../errors.ts';
+import { byPosition, keysetPage, keysetSorted, keysetTime, type Position } from '../../public-api/keyset.ts';
 import {
   decodeHistoryCursor,
   encodeHistoryCursor,
@@ -21,7 +15,6 @@ import {
   listDeskHistory,
 } from '../../queries/desk.ts';
 import { typed } from '../util.ts';
-import { byPosition, filterHash, pageSorted, readCursor, strAt, uuidAt } from './paging.ts';
 import { toDeskItem } from './project-dto.ts';
 import { ListQuery } from './read-projects.ts';
 import { deskItemSubject } from './resolve.ts';
@@ -42,7 +35,7 @@ async function deskFacts(
   if (ids.length === 0) return new Map();
   const found = await rows(
     ctx.pool,
-    'SELECT id, kind, subkind, data, updated_at::text AS updated_at_text FROM desk_items WHERE id = ANY($1::uuid[]) AND org_id=$2',
+    `SELECT id, kind, subkind, data, ${keysetTime('updated_at')} AS updated_at_text FROM desk_items WHERE id = ANY($1::uuid[]) AND org_id=$2`,
     [ids, orgId],
   );
   return new Map(
@@ -61,7 +54,6 @@ export function readDeskRoutes(ctx: Ctx) {
       const key = await authenticateOrgKey(ctx, req, reply, opOf('desk.list'));
       if (req.query.projectId) assertKeyProject(key, req.query.projectId);
       const filters = { projectId: req.query.projectId ?? null, status: req.query.status };
-      const limit = pageLimit(req.query.limit);
       // Organization-level items (no project) and items of projects outside the key are never listed.
       const mayList = (d: { projectId: string | null }) =>
         d.projectId !== null && key.projectIds.includes(d.projectId);
@@ -83,54 +75,40 @@ export function readDeskRoutes(ctx: Ctx) {
         });
         const items = (await decorate(res.items.filter(mayList))).map((x) => x.item);
         const pos = (d: (typeof items)[number]): [string, string] => [d.createdAt, d.id];
-        return pageSorted(items.sort(byPosition(pos, true)), {
-          limit,
-          cursor: req.query.cursor,
-          filters,
-          positionOf: pos,
-          desc: true,
-        });
+        return keysetSorted(
+          req.query,
+          { filters, positionOf: pos, desc: true },
+          items.sort(byPosition(pos, true)),
+        );
       }
-      // Closed items: the web query's order (updated_at newest first, then id) as a keyset, so the walk reaches every item.
-      const after = readCursor(req.query.cursor, filters, 2);
-      let at: { at: string; id: string } | undefined = after
-        ? { at: strAt(after, 0), id: uuidAt(after, 1) }
-        : undefined;
-      if (at && Number.isNaN(Date.parse(at.at)))
-        throw new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
-      const kept: Array<{ item: PublicDeskItem; updatedAt: string }> = [];
-      let exhausted = false;
-      for (let batch = 0; batch < 10 && kept.length <= limit; batch++) {
-        const res = await listDesk(ctx.pool, key.operatorUserId, key.orgId, {
-          projectId: req.query.projectId,
-          status: 'closed',
-          closedAfter: at,
-          closedLimit: limit + 1,
-        });
-        const decorated = await decorate(res.items);
-        const lastScanned = decorated[decorated.length - 1];
-        const mine = new Set(res.items.filter(mayList).map((d) => d.id));
-        kept.push(...decorated.filter((x) => mine.has(x.item.id)));
-        if (res.items.length < limit + 1 || !lastScanned) {
-          exhausted = true;
-          break;
-        }
-        at = { at: lastScanned.updatedAt, id: lastScanned.item.id };
-      }
-      const page = kept.slice(0, limit);
-      const last = page[page.length - 1];
-      const next =
-        kept.length > limit && last
-          ? last
-          : exhausted
-            ? null
-            : at
-              ? { updatedAt: at.at, item: { id: at.id } }
-              : null;
-      return {
-        data: page.map((x) => x.item),
-        nextCursor: next ? encodeCursor([next.updatedAt, next.item.id, filterHash(filters)]) : null,
-      } satisfies Page<PublicDeskItem>;
+      // Closed items: the web query's order (updated_at newest first, then id) as a keyset, so the walk reaches every
+      // item. The position is the microsecond `updated_at` text, so rows a microsecond apart are neither skipped nor repeated.
+      type Closed = { item: PublicDeskItem; updatedAt: string };
+      const page = await keysetPage(
+        req.query,
+        { filters, shape: ['time', 'uuid'], positionOf: (x: Closed) => [x.updatedAt, x.item.id] },
+        async (after, take) => {
+          let at = after ? { at: String(after[0]), id: String(after[1]) } : undefined;
+          const kept: Closed[] = [];
+          for (let batch = 0; batch < 10 && kept.length < take; batch++) {
+            const res = await listDesk(ctx.pool, key.operatorUserId, key.orgId, {
+              projectId: req.query.projectId,
+              status: 'closed',
+              closedAfter: at,
+              closedLimit: take,
+            });
+            const decorated = await decorate(res.items);
+            const lastScanned = decorated[decorated.length - 1];
+            const mine = new Set(res.items.filter(mayList).map((d) => d.id));
+            kept.push(...decorated.filter((x) => mine.has(x.item.id)));
+            if (res.items.length < take || !lastScanned) return kept;
+            at = { at: lastScanned.updatedAt, id: lastScanned.item.id };
+          }
+          // Ten batches scanned without filling the page: the next page starts after the last row scanned.
+          return { rows: kept, more: true, resumeAt: kept.length >= take || !at ? null : [at.at, at.id] };
+        },
+      );
+      return { data: page.data.map((x) => x.item), nextCursor: page.nextCursor };
     });
 
     // Registered before `/desk/:itemId`: the fixed path wins in find-my-way, kept in this order for readability.
@@ -138,8 +116,6 @@ export function readDeskRoutes(ctx: Ctx) {
       const key = await authenticateOrgKey(ctx, req, reply, opOf('desk.history'));
       if (req.query.projectId) assertKeyProject(key, req.query.projectId);
       const filters = { projectId: req.query.projectId ?? null };
-      const after = readCursor(req.query.cursor, filters, 2);
-      const limit = pageLimit(req.query.limit);
       const allowed = new Set(
         (
           await rows(ctx.pool, 'SELECT key FROM projects WHERE id = ANY($1::uuid[]) AND org_id=$2', [
@@ -148,33 +124,45 @@ export function readDeskRoutes(ctx: Ctx) {
           ])
         ).map((r) => r.key as string),
       );
-      // The web query pages over everything the operator sees: keep the key's projects and page on until full.
-      const kept: Awaited<ReturnType<typeof listDeskHistory>>['entries'] = [];
-      let cursor: string | undefined = after
-        ? encodeHistoryCursor(strAt(after, 0), uuidAt(after, 1))
-        : undefined;
-      let more = false;
-      for (let batch = 0; batch < 10; batch++) {
-        const res = await listDeskHistory(ctx.pool, key.operatorUserId, key.orgId, {
-          limit,
-          projectId: req.query.projectId,
-          cursor,
-        });
-        kept.push(...res.entries.filter((e) => e.project !== null && allowed.has(e.project.key)));
-        cursor = res.nextCursor ?? undefined;
-        more = cursor !== undefined;
-        if (kept.length >= limit || !more) break;
-      }
-      const page = kept.slice(0, limit);
-      const last = page[page.length - 1];
-      const next =
-        kept.length > limit && last
-          ? { at: last.decidedAt, id: last.id }
-          : more
-            ? decodeHistoryCursor(cursor)
-            : null;
+      type Entry = Awaited<ReturnType<typeof listDeskHistory>>['entries'][number];
+      // The position is the decision time as microsecond text (the entry's `decidedAt` is rounded to milliseconds).
+      const exact = new Map<string, string>();
+      const page = await keysetPage(
+        req.query,
+        {
+          filters,
+          shape: ['time', 'uuid'],
+          positionOf: (e: Entry) => [exact.get(e.id) ?? e.decidedAt, e.id],
+        },
+        async (after, take) => {
+          // The web query pages over everything the operator sees: keep the key's projects and page on until full.
+          const kept: Entry[] = [];
+          let cursor = after ? encodeHistoryCursor(String(after[0]), String(after[1])) : undefined;
+          let more = false;
+          for (let batch = 0; batch < 10; batch++) {
+            const res = await listDeskHistory(ctx.pool, key.operatorUserId, key.orgId, {
+              limit: take - 1,
+              projectId: req.query.projectId,
+              cursor,
+            });
+            kept.push(...res.entries.filter((e) => e.project !== null && allowed.has(e.project.key)));
+            cursor = res.nextCursor ?? undefined;
+            more = cursor !== undefined;
+            if (kept.length >= take || !more) break;
+          }
+          const times = await rows(
+            ctx.pool,
+            `SELECT id, ${keysetTime('answered_at')} AS at FROM desk_items WHERE id = ANY($1::uuid[])`,
+            [kept.map((e) => e.id)],
+          );
+          for (const t of times) exact.set(t.id as string, t.at as string);
+          const resume = decodeHistoryCursor(cursor);
+          const resumeAt: Position | null = resume ? [resume.at, resume.id] : null;
+          return { rows: kept, more, resumeAt: kept.length >= take ? null : resumeAt };
+        },
+      );
       return {
-        data: page.map(
+        data: page.data.map(
           (e): PublicDeskHistoryEntry => ({
             id: e.id,
             kind: e.kind,
@@ -186,7 +174,7 @@ export function readDeskRoutes(ctx: Ctx) {
             decidedAt: e.decidedAt,
           }),
         ),
-        nextCursor: next ? encodeCursor([next.at, next.id, filterHash(filters)]) : null,
+        nextCursor: page.nextCursor,
       };
     });
 

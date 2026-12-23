@@ -1,4 +1,5 @@
 import {
+  COMPENSATION_WORDS,
   changeHref,
   chipText,
   choiceLabel,
@@ -307,6 +308,12 @@ export function DecidedForYouSection({
                   {chip && <span>{chip}</span>}
                   {!e.reversible && <Badge tone="amber">{DECIDED_FOR_YOU.cantUndoChip}</Badge>}
                   {e.corrected && <Badge tone="blue">Corrected</Badge>}
+                  {e.compensation && (
+                    <span className="text-xs text-muted" data-testid="decided-compensation">
+                      {COMPENSATION_WORDS.wayBack}
+                      {e.compensation.message}
+                    </span>
+                  )}
                 </span>
                 <span className="mt-1 flex flex-wrap items-center gap-2">
                   {owner && !e.corrected && (

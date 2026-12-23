@@ -60,7 +60,6 @@ import {
   type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
-  devopsWorkProblem,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
@@ -231,8 +230,9 @@ import {
   toolchainWriteDir,
   withNoToolchainWriter,
 } from './box/tool-box.ts';
+import { MacBoxStart, probeMacBrowserBox } from './browser/mac-box.ts';
 import { BrowserService } from './browser/service.ts';
-import { browserBoxTools, browserToolStatus, resolveRunnerBrowser } from './browser/status.ts';
+import { browserBoxTools, browserToolStatus, resolveRunnerBrowser, seatbeltBox } from './browser/status.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
@@ -254,7 +254,14 @@ import {
   ciSecretReleaseOf,
   ciSecretSameSlot,
 } from './ci/secrets.ts';
-import { CodexRuntimeConfigSchema, loadConfig, type RunnerConfig, saveConfig } from './config.ts';
+import {
+  browserMcpIgnored,
+  browserMcpWanted,
+  CodexRuntimeConfigSchema,
+  loadConfig,
+  type RunnerConfig,
+  saveConfig,
+} from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
@@ -279,7 +286,7 @@ import {
   describeRemovals,
   sweepDevopsFolders,
 } from './devops/request-folders.ts';
-import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
+import { boxRefusal, type DevopsMode, outsideWay, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backend-cli.ts';
 import { enterOfficeKey } from './direct/office-key.ts';
@@ -327,7 +334,7 @@ import { type CompletionInput, executeCompletion } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder, setEmptyRefLog } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -339,7 +346,14 @@ import {
 import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
-import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import {
+  recoverActiveClones,
+  rekeyWorktreeRecords,
+  seedOnce,
+  setTipStore,
+  TipStore,
+  tipStore,
+} from './git/pushable-tips.ts';
 import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
@@ -396,6 +410,7 @@ import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { DeployTargetsSeen } from './policy/deploy-targets-seen.ts';
 import {
   boxBrokenText,
+  devopsOuterProblem,
   devopsRouteProblem,
   devopsShiftInput,
   isRequestShift,
@@ -465,6 +480,7 @@ import {
   wipeAgent,
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
+import { scratchGitStepKey } from './sandbox/scratch-git.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
@@ -1000,6 +1016,8 @@ export class Runner {
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // GWP-480: every empty ref file removed before a fetch is a WARN line (repository, ref path, reason)
+    setEmptyRefLog((line) => this.log.warn(line));
     // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
     setBranchMoves(BranchMoves.forRoot(this.paths.root));
     setBranchMoveRecorder(recordBranchMove);
@@ -1203,6 +1221,7 @@ export class Runner {
         },
         { codex: this.codexAccounts, gemini: this.geminiAccounts },
       );
+    for (const line of browserMcpIgnored(opts.config.browserMcp, this.adapters)) this.log.warn(line);
     this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
@@ -1244,19 +1263,30 @@ export class Runner {
             : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
       });
     const browserBox = browserBoxTools();
+    // macOS: the box denies the account home and the runner data folder (agent folders are added per shift)
+    const macBox = { home: accountHome(), deny: [this.paths.root] };
+    // the start probe, once per Chromium build and again after a backoff when it failed; pending counts as ready
+    const macStart = new MacBoxStart(
+      (exe) => probeMacBrowserBox(exe, macBox),
+      (reason) => this.log.warn(`browser: the macOS browser box did not start: ${reason}`),
+    );
     this.browser = new BrowserService({
-      status: () =>
-        browserToolStatus(
-          resolveRunnerBrowser({
-            toolchainsRoot: tcRoot,
-            untrusted: () =>
-              this.sharedBrowsersUsable(tcRoot)
-                ? null
-                : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
-          }),
-          browserBox,
-        ),
+      status: () => {
+        const build = resolveRunnerBrowser({
+          toolchainsRoot: tcRoot,
+          untrusted: () =>
+            this.sharedBrowsersUsable(tcRoot)
+              ? null
+              : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+        });
+        if (!browserBox.ok || !seatbeltBox(browserBox.tools)) return browserToolStatus(build, browserBox);
+        const boxStart = build.ready ? macStart.check(build.executablePath) : macStart.current();
+        return browserToolStatus(build, browserBox, boxStart);
+      },
       log: this.log,
+      macBox,
+      // a failed launch is shown until a launch or a new probe (at the next status) starts the box again
+      onBoxStart: (s) => macStart.launched(s),
     });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,
@@ -1457,6 +1487,7 @@ export class Runner {
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
       browser: this.browser,
+      browserMcpWanted: (runtime, model) => browserMcpWanted(this.freshConfig().browserMcp, runtime, model),
       onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
@@ -1476,7 +1507,8 @@ export class Runner {
           shiftId,
         }),
       onScratchGitContent: (agentId, path, summary) =>
-        this.approvals.needStep({ key: `scratch.git:${agentId}:${path}`, kind: 'scratch.git', summary }),
+        this.approvals.needStep({ key: scratchGitStepKey(agentId, path), kind: 'scratch.git', summary }),
+      onScratchGitGone: (agentId, path) => this.approvals.clearStep(scratchGitStepKey(agentId, path)),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();
@@ -2426,6 +2458,8 @@ export class Runner {
         await recoverActiveClones(store, (m) => this.log.warn(m)).catch((err) =>
           this.log.warn(`push records: recovery failed: ${String(err)}`),
         );
+        // GWP-498: records an earlier version keyed by a worktree path of a clone without an origin move to the clone
+        await rekeyWorktreeRecords(store, (m) => this.log.info(m));
         await seedOnce(
           store,
           this.catalog.map((r) => r.localPath),
@@ -4837,7 +4871,7 @@ export class Runner {
     }
     // GWP-443: work this runtime or backend cannot do (outside the inner box on opencode, outside any box on a backend
     // model) is refused here, naming the guarantee, before anything is held: never a yes the runtime then refuses
-    const workProblem = devopsRouteProblem(route, msg);
+    const workProblem = devopsRouteProblem(route, msg, this.guardShellMissingOf(msg));
     if (workProblem) {
       this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${workProblem}`);
       return;
@@ -5245,7 +5279,7 @@ export class Runner {
     this.client.send('shift.accepted', { shiftId: msg.shiftId });
     if (requestId) this.blocked.delete(requestId);
     // gate-fixes-3 (S1): a local yes on a DevOps request can run it outside the box (runApproved): say what that adds
-    const grant = requestId ? this.outsideGrantLines() : '';
+    const grant = requestId ? this.outsideGrantLines(msg) : '';
     this.approvals.hold({
       decision: grant ? { ...d, detail: `${d.detail}\n${grant}` } : d,
       // p3 card 8 (S3): the write folders beside the body, never inside it (the R2 record and `rebind` never carry them)
@@ -5270,15 +5304,36 @@ export class Runner {
    * gate-fixes-3 (S1): the runner's own lines about what an approved outside run gets beyond what the helper wrote (never
    * built from its words): GitHub's download hosts and the DevOps tools folder, both only with the "download tools" tick.
    */
-  private outsideGrantLines(): string {
+  private outsideGrantLines(msg: Extract<ServerToRunner, { type: 'shift.start' }>): string {
     const w = this.toolchainWrite();
-    if (!w) return '';
+    // GWP-519: a runtime whose outer box cannot write the tool folder (opencode) is never told it may
+    if (!w || this.outerBoxLacksOf(msg).toolWrite) return '';
     return [
       '',
       'Outside the box it may also (set by this computer, not by the helper):',
       `  - reach GitHub's download hosts: ${GITHUB_ASSET_HOSTS.join(', ')}`,
       `  - write new tools in ${w.dir}/<tool>/<version>; they wait for \`toolchain approve\``,
     ].join('\n');
+  }
+
+  /** GWP-519: why the guard shell of the agent's runtime cannot run here (its adapter's probe), or null. */
+  private guardShellMissingOf(msg: { agent: { runtime: string } }): string | null {
+    return this.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null;
+  }
+
+  /** GWP-519: what the agent's runtime's outer box cannot provide yet (nothing for Claude Code). */
+  private outerBoxLacksOf(msg: { agent: { runtime: string } }): { docker?: string; toolWrite?: string } {
+    return this.adapters.get(msg.agent.runtime)?.outerBoxLacks?.() ?? {};
+  }
+
+  /** GWP-519: the one outer rule (routing, the backstop and the box messages). */
+  private outerProblem(msg: { agent: { runtime: string; model: string } }): string | null {
+    return devopsOuterProblem(msg, this.guardShellMissingOf(msg));
+  }
+
+  /** GWP-519: the way out of a tool install: the outer rule, or the runtime's outer box that cannot write the tool folder. */
+  private toolOuterProblem(msg: { agent: { runtime: string; model: string } }): string | null {
+    return this.outerProblem(msg) ?? this.outerBoxLacksOf(msg).toolWrite ?? null;
   }
 
   /**
@@ -5290,8 +5345,8 @@ export class Runner {
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     ask: { why: string; needs: string; writes?: string[] },
   ): void {
-    // GWP-443: a runtime that runs DevOps only in the inner box (opencode) cannot work outside it: refused, never held
-    const outer = devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer');
+    // GWP-443/519: a runtime, backend or computer that cannot run the outer box: refused, never held
+    const outer = this.outerProblem(msg);
     if (outer) {
       this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${outer}`);
       return;
@@ -5715,7 +5770,7 @@ export class Runner {
     if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
-        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`, devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer'))}`,
+        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`, this.toolOuterProblem(msg))}`,
       };
     // tool-pin-lib N2: env.ensure runs one at a time and can take up to 30 minutes; the box's request is answered now
     // instead of timing out silently behind it
@@ -5736,7 +5791,7 @@ export class Runner {
       return {
         ok: false,
         error: id
-          ? `${spec?.name ?? tool} is not needed by this project: use \`${OUTSIDE_HINT}\``
+          ? `${spec?.name ?? tool} is not needed by this project. ${outsideWay(this.toolOuterProblem(msg))}`
           : 'this request names no project repository to prepare',
       };
     // the payload needs one repository: a tools-only run of a pinned tool without one names none that exists
@@ -5770,7 +5825,7 @@ export class Runner {
         return {
           ok: false,
           error: id
-            ? `${spec?.name ?? tool} is not needed by this project: use \`${OUTSIDE_HINT}\``
+            ? `${spec?.name ?? tool} is not needed by this project. ${outsideWay(this.toolOuterProblem(msg))}`
             : `the project needs no tool "${tool}" (${report.summary})`,
         };
       if (t.status === 'ok' || t.status === 'installed')

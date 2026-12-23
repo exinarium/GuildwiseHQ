@@ -5,6 +5,7 @@ import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, appRepos, tripwireMessage } from '../forge/app-repos.ts';
 import { redactSecrets } from '../redact.ts';
 import { clearLockStub } from './config-lock.ts';
+import { removeEmptyLooseRefs } from './empty-refs.ts';
 import {
   GIT_HARDEN_ENV,
   gitlinkExcludes,
@@ -217,6 +218,9 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
   // a push to a repository that posts as an app must carry the app credential (fail closed, never another identity)
   const tripped = await pushTripwire(cwd, args, opts.env);
   if (tripped) return { stdout: '', stderr: tripped, exitCode: 128 };
+  // GWP-480: an empty ref file a sandbox left behind as a mount point makes every fetch fail; removed (and logged) first,
+  // inside this call, so under whatever repository lock the caller holds
+  beforeFetch(cwd, args, opts.env);
   for (let attempt = 0; ; attempt++) {
     const journal = getRefJournal();
     const r = await execa('git', runnerGitArgs(args, journal?.hooksDir ?? null), {
@@ -246,6 +250,32 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
     if (res.exitCode === 0 || delay === undefined || !LOCK_ERROR.test(res.stderr)) return res;
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
+}
+
+/** Where the empty-ref clean-up logs (runner.ts sets the runner logger's warn); default: stderr. */
+type EmptyRefLog = (line: string) => void;
+const stderrLog: EmptyRefLog = (line) => process.stderr.write(`WARN ${line}\n`);
+let emptyRefLog: EmptyRefLog = stderrLog;
+export const setEmptyRefLog = (fn: EmptyRefLog | null): void => {
+  emptyRefLog = fn ?? stderrLog;
+};
+
+/**
+ * Removes the empty loose ref files of the repository at `dir` (git/empty-refs.ts), logged like the pre-fetch clean-up:
+ * for a fetch whose SOURCE is a local clone (a private merge repository or a scratch clone fetching from a main clone).
+ */
+export function cleanEmptyRefs(dir: string): void {
+  removeEmptyLooseRefs(dir, emptyRefLog);
+}
+
+/** For `fetch` and `pull`: removes the empty loose ref files of the repository the command runs in (git/empty-refs.ts). */
+function beforeFetch(cwd: string, args: readonly string[], env: Record<string, string> | undefined): void {
+  const at = subcommandIndex(args);
+  if (at < 0 || (args[at] !== 'fetch' && args[at] !== 'pull')) return;
+  let dir = cwd;
+  for (let i = 0; i < at; i += 2)
+    if (args[i] === '-C' && args[i + 1]) dir = resolve(dir, args[i + 1] as string);
+  removeEmptyLooseRefs(dir, emptyRefLog, env?.GIT_DIR ? { gitDir: env.GIT_DIR } : {});
 }
 
 /**

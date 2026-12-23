@@ -16,9 +16,11 @@ import {
   checkIp,
   checkLife,
   checkScope,
+  createKeyRecord,
   lastUsedDue,
   newOrgKeySecret,
   parseBearer,
+  revokeKeyRecord,
   safeEqualHex,
 } from '../api-keys/core.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -100,83 +102,85 @@ export async function createOrgApiKey(
     projectIds,
   ]);
   if (found.length !== projectIds.length) throw notFound('project not found', 'project_not_found');
-  if (
-    await one(
-      ctx.pool,
-      'SELECT 1 FROM org_api_keys WHERE org_id=$1 AND lower(name)=lower($2) AND revoked_at IS NULL',
-      [orgId, input.name],
-    )
-  )
-    throw new HttpError(409, 'name_taken', 'an active key with this name exists');
 
   const id = randomUUID();
   const operatorUserId = randomUUID();
   const { secret, prefix, hash } = newOrgKeySecret();
-  // The event creates the operator user (through its projector); the key row follows and references it.
-  await ctx.store.append([
-    {
-      streamId: keyStream(id),
-      event: {
-        type: 'OrgApiKeyCreated',
-        payload: {
-          keyId: id,
-          orgId,
-          name: input.name,
-          prefix,
-          scopes,
-          projectIds,
-          cardAccess: input.cardAccess,
-          expiresAt: expiresAt.toISOString(),
-          operatorUserId,
-          by: by.id,
-        },
-      },
-      actor: userActor(by.id),
-      scope: keyScope(orgId),
+  // One transaction: the event creates the operator user (through its projector), the key row follows and references
+  // it. A failure anywhere leaves no event, no operator user and no key.
+  const r = await createKeyRecord(ctx, {
+    table: 'org_api_keys',
+    check: async (tx) => {
+      if (
+        await one(
+          tx,
+          'SELECT 1 FROM org_api_keys WHERE org_id=$1 AND lower(name)=lower($2) AND revoked_at IS NULL',
+          [orgId, input.name],
+        )
+      )
+        throw new HttpError(409, 'name_taken', 'an active key with this name exists');
     },
-  ]);
-  await exec(
-    ctx.pool,
-    `INSERT INTO org_api_keys (id, org_id, name, prefix, key_hash, scopes, project_ids, card_access, ip_allow_list,
-       operator_user_id, created_by, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-    [
-      id,
-      orgId,
-      input.name,
-      prefix,
-      hash,
-      scopes,
-      projectIds,
-      input.cardAccess,
-      input.ipAllowList,
-      operatorUserId,
-      by.id,
-      now,
-      expiresAt,
+    events: [
+      {
+        streamId: keyStream(id),
+        event: {
+          type: 'OrgApiKeyCreated',
+          payload: {
+            keyId: id,
+            orgId,
+            name: input.name,
+            prefix,
+            scopes,
+            projectIds,
+            cardAccess: input.cardAccess,
+            expiresAt: expiresAt.toISOString(),
+            operatorUserId,
+            by: by.id,
+          },
+        },
+        actor: userActor(by.id),
+        scope: keyScope(orgId),
+      },
     ],
-  );
-  const r = (await one(ctx.pool, 'SELECT * FROM org_api_keys WHERE id=$1', [id])) as Row;
+    row: {
+      id,
+      org_id: orgId,
+      name: input.name,
+      prefix,
+      key_hash: hash,
+      scopes,
+      project_ids: projectIds,
+      card_access: input.cardAccess,
+      ip_allow_list: input.ipAllowList,
+      operator_user_id: operatorUserId,
+      created_by: by.id,
+      created_at: now,
+      expires_at: expiresAt,
+    },
+  });
   const names = await userNames(ctx, [by.id]);
   return { key: orgKeyDto(r, now, names), secret };
 }
 
-/** Owner and Admin. Idempotent. A key of another organization is 404. */
+/**
+ * Owner and Admin. Idempotent. A key of another organization is 404. The status change, the `OrgApiKeyRevoked` event
+ * and switching off the key's webhooks commit together: once this returns, the key is refused and no delivery of its
+ * webhooks is claimed any more.
+ */
 export async function revokeOrgApiKey(
   ctx: Ctx,
   by: AuthSession['user'],
   orgId: string,
   id: string,
 ): Promise<OrgApiKeyDto> {
-  const k = await one(ctx.pool, 'SELECT * FROM org_api_keys WHERE id=$1 AND org_id=$2', [id, orgId]);
-  if (!k) throw notFound('key not found', 'key_not_found');
   const now = ctx.clock.now();
-  if (!k.revoked_at) {
-    await exec(
-      ctx.pool,
-      'UPDATE org_api_keys SET revoked_at=$2, revoked_by=$3 WHERE id=$1 AND revoked_at IS NULL',
-      [id, now, by.id],
-    );
-    await ctx.store.append([
+  const out = await revokeKeyRecord(ctx, {
+    table: 'org_api_keys',
+    id,
+    orgId,
+    at: now,
+    set: { revoked_by: by.id },
+    events: (k) => [
       {
         streamId: keyStream(id),
         event: {
@@ -193,9 +197,18 @@ export async function revokeOrgApiKey(
         actor: userActor(by.id),
         scope: keyScope(orgId),
       },
-    ]);
-  }
-  const r = (await one(ctx.pool, 'SELECT * FROM org_api_keys WHERE id=$1', [id])) as Row;
+    ],
+    linked: async (tx) => {
+      await exec(
+        tx,
+        `UPDATE api_webhooks SET status='disabled', disabled_reason='key_revoked', updated_at=$2
+         WHERE key_id=$1 AND status='active'`,
+        [id, now],
+      );
+    },
+  });
+  if (!out) throw notFound('key not found', 'key_not_found');
+  const r = out.row;
   return orgKeyDto(r, now, await userNames(ctx, [r.created_by, r.revoked_by].filter(Boolean)));
 }
 
@@ -398,6 +411,8 @@ export async function authenticateOrgKey(
       throw e;
     }
   }
+  // The window nearest its limit; its headers go on every answer after this check, as the 429 carries them.
+  let tightest: { limit: number; remaining: number } | null = null;
   for (const w of RATE[op.rateClass]) {
     const n = (
       await one(
@@ -420,6 +435,13 @@ export async function authenticateOrgKey(
         }),
       );
     }
+    // This request's own log row is inserted below, so it counts here.
+    const remaining = Math.max(0, w.limit - n - 1);
+    if (!tightest || remaining < tightest.remaining) tightest = { limit: w.limit, remaining };
+  }
+  if (tightest) {
+    void reply.header('ratelimit-limit', String(tightest.limit));
+    void reply.header('ratelimit-remaining', String(tightest.remaining));
   }
   void reply.header('guildwise-api-version', '1');
   const log = await one(

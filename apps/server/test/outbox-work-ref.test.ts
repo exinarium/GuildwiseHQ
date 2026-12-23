@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { devopsCardBrief } from '../src/runner-gateway/brief.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -81,5 +82,25 @@ describe('the DevOps card brief', () => {
       workRef: plain.ref,
       isClientRef: false,
     });
+  });
+
+  it("carries the working branch of the card's repository, else the project's", async () => {
+    const card = await w.card({ fields: fullFields({}) });
+    const orgId = (await q('SELECT org_id FROM cards WHERE id=$1', [card.id]))[0]?.org_id;
+    const projectId = (await q('SELECT project_id FROM cards WHERE id=$1', [card.id]))[0]?.project_id;
+    const repoId = randomUUID();
+    await q(
+      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch)
+       VALUES ($1,$2,'acme/bench','git@example.com:acme/bench.git','example.com/acme/bench','development')`,
+      [repoId, projectId],
+    );
+    await q('UPDATE cards SET repo_id=$1 WHERE id=$2', [repoId, card.id]);
+    await q(`UPDATE projects SET working_branch='trunk' WHERE id=$1`, [projectId]);
+    expect(await devopsCardBrief(w.t.app.ctx, card.id, orgId)).toMatchObject({
+      remoteUrlNormalized: 'example.com/acme/bench',
+      workingBranch: 'development',
+    });
+    await q('UPDATE project_repos SET working_branch=NULL WHERE id=$1', [repoId]);
+    expect(await devopsCardBrief(w.t.app.ctx, card.id, orgId)).toMatchObject({ workingBranch: 'trunk' });
   });
 });
