@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { boxedClaudeEnv, MODEL_PATHS, type ModelProxyPlan } from '../box/launch.ts';
+import { boxedClaudeEnv, MODEL_PATHS, type ModelProxyPlan, vertexUpstream } from '../box/launch.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { findTranscriptAnywhere, transcriptFile } from '../sessions/registry.ts';
@@ -115,11 +115,11 @@ export function backendModelAccess(i: {
     if (region) hosts.push(`bedrock-runtime.${region}.amazonaws.com`);
     hostOf(i.env.ANTHROPIC_BEDROCK_BASE_URL);
   } else {
-    const region = i.env.CLOUD_ML_REGION ?? 'global';
-    hosts.push(
-      region === 'global' ? 'aiplatform.googleapis.com' : `${region}-aiplatform.googleapis.com`,
-      'oauth2.googleapis.com',
-    );
+    // the host Claude Code calls for the region (global, the multi-regions us/eu, or a region), from the one
+    // region-to-host mapping; a region that is not a plain name gets no host
+    const region = i.env.CLOUD_ML_REGION || 'global';
+    if (/^[a-z0-9-]+$/.test(region)) hostOf(vertexUpstream(region));
+    hosts.push('oauth2.googleapis.com');
     hostOf(i.env.ANTHROPIC_VERTEX_BASE_URL);
   }
   const keyFile = i.env.GOOGLE_APPLICATION_CREDENTIALS;
