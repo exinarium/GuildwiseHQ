@@ -31,7 +31,7 @@ export function filterHash(filters: Record<string, unknown>): string {
  * The position a cursor points after (`arity` values, without the filter hash), or null for the first page.
  * An unreadable cursor, one of another shape or one made for other filters is a 400 `invalid_cursor`.
  */
-export function readCursor(
+function readCursor(
   raw: string | undefined,
   filters: Record<string, unknown>,
   arity: number,
@@ -40,6 +40,11 @@ export function readCursor(
   const pos = decodeCursor(raw);
   if (!pos || pos.length !== arity + 1 || pos[arity] !== filterHash(filters)) throw invalid();
   return pos.slice(0, arity);
+}
+
+/** The cursor that continues a list after `position` (for a list shown in part elsewhere, such as a board column). */
+export function keysetCursor(position: Position, filters: Record<string, unknown>): string {
+  return encodeCursor([...position, filterHash(filters)]);
 }
 
 /** A cursor position that must be a string at `i` (ids and ISO times), else 400. */
@@ -56,46 +61,27 @@ export function uuidAt(pos: Position, i: number): string {
   return v;
 }
 
-/** The page of rows fetched with `limit + 1`: the extra row only says there is more. */
-export function pageOf<T>(
-  rows: T[],
+/**
+ * What a keyset fetch returns: up to `limit + 1` rows (the extra row only says there is more), or the rows with its own
+ * `more` probe. `resumeAt` is where the next page starts when the fetch scanned rows it did not return (rows filtered
+ * out after the query); without it the next page starts after the last row returned.
+ */
+export type Fetched<T> = T[] | { rows: T[]; more: boolean; resumeAt?: Position | null };
+
+function pageOf<T>(
+  fetched: Fetched<T>,
   limit: number,
   positionOf: (t: T) => Position,
   filters: Record<string, unknown>,
 ): Page<T> {
-  const data = rows.slice(0, limit);
+  const list = Array.isArray(fetched) ? fetched : fetched.rows;
+  const data = list.slice(0, limit);
   const last = data[data.length - 1];
-  return {
-    data,
-    nextCursor: rows.length > limit && last ? encodeCursor([...positionOf(last), filterHash(filters)]) : null,
-  };
-}
-
-/**
- * Pages a list already sorted by (sort value, id) in memory. `desc` is the direction of both. The position is
- * `[sortValue, id]`; rows at or before it are skipped, so a changed list never repeats or skips a row.
- */
-export function pageSorted<T>(
-  sorted: T[],
-  opts: {
-    limit: number;
-    cursor: string | undefined;
-    filters: Record<string, unknown>;
-    positionOf: (t: T) => [string, string];
-    desc: boolean;
-  },
-): Page<T> {
-  const after = readCursor(opts.cursor, opts.filters, 2);
-  let rest = sorted;
-  if (after) {
-    const a: [string, string] = [strAt(after, 0), strAt(after, 1)];
-    rest = sorted.filter((t) => {
-      const [s, id] = opts.positionOf(t);
-      const c = s < a[0] ? -1 : s > a[0] ? 1 : id < a[1] ? -1 : id > a[1] ? 1 : 0;
-      return opts.desc ? c < 0 : c > 0;
-    });
-  }
-  return pageOf(rest.slice(0, opts.limit + 1), opts.limit, opts.positionOf, opts.filters);
+  let next: Position | null = null;
+  if (list.length > limit && last) next = positionOf(last);
+  else if (!Array.isArray(fetched) && fetched.more)
+    next = fetched.resumeAt ?? (last ? positionOf(last) : null);
+  return { data, nextCursor: next ? keysetCursor(next, filters) : null };
 }
 
 /** Comparator for `[sortValue, id]` pairs, in the direction of the list. */
@@ -110,11 +96,12 @@ export function byPosition<T>(positionOf: (t: T) => [string, string], desc: bool
 /**
  * One page of a keyset list: reads the limit and the cursor (checked against `shape` and the filters), asks `fetch` for
  * up to `limit + 1` rows strictly after the position (null: the first page) and makes the next cursor from the last row.
+ * Every Public API list pages through here; a `time` position part is microsecond text (see `keysetTime`).
  */
 export async function keysetPage<T>(
   q: { cursor?: string | undefined; limit?: unknown },
   spec: { filters: Record<string, unknown>; shape: readonly KeyPart[]; positionOf: (row: T) => Position },
-  fetch: (after: Position | null, take: number) => Promise<T[]>,
+  fetch: (after: Position | null, take: number) => Promise<Fetched<T>>,
 ): Promise<Page<T>> {
   const limit = pageLimit(q.limit);
   const after = readCursor(q.cursor, spec.filters, spec.shape.length);
@@ -124,4 +111,30 @@ export async function keysetPage<T>(
       else if (!TIME.test(strAt(after, i)) && kind === 'time') throw invalid();
     });
   return pageOf(await fetch(after, limit + 1), limit, spec.positionOf, spec.filters);
+}
+
+/**
+ * One page of a list already in memory, sorted by `byPosition(positionOf, desc)` on `[sortValue, id]`: rows at or
+ * before the cursor are skipped, so a changed list never repeats or skips a row.
+ */
+export function keysetSorted<T>(
+  q: { cursor?: string | undefined; limit?: unknown },
+  spec: { filters: Record<string, unknown>; positionOf: (t: T) => [string, string]; desc: boolean },
+  sorted: T[],
+): Promise<Page<T>> {
+  return keysetPage(
+    q,
+    { filters: spec.filters, shape: ['text', 'text'], positionOf: spec.positionOf },
+    async (after, take) => {
+      if (!after) return sorted.slice(0, take);
+      const a: [string, string] = [strAt(after, 0), strAt(after, 1)];
+      return sorted
+        .filter((t) => {
+          const [s, id] = spec.positionOf(t);
+          const c = s < a[0] ? -1 : s > a[0] ? 1 : id < a[1] ? -1 : id > a[1] ? 1 : 0;
+          return spec.desc ? c < 0 : c > 0;
+        })
+        .slice(0, take);
+    },
+  );
 }

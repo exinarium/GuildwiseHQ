@@ -1,10 +1,10 @@
-import { opOf, type PublicProject, pageLimit } from '@aom/shared';
+import { opOf, type PublicProject } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateOrgKey } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { iso, rows } from '../../db/sql.ts';
-import { byPosition, pageSorted } from '../../public-api/keyset.ts';
+import { byPosition, keysetSorted } from '../../public-api/keyset.ts';
 import { getBoard } from '../../queries/cards.ts';
 import { getProjectDetail, listProjects } from '../../queries/misc.ts';
 import { typed } from '../util.ts';
@@ -45,13 +45,11 @@ export function readProjectRoutes(ctx: Ctx) {
         ),
       }));
       const pos = (x: (typeof items)[number]): [string, string] => [x.at, x.summary.id];
-      const page = pageSorted(items.sort(byPosition(pos, true)), {
-        limit: pageLimit(req.query.limit),
-        cursor: req.query.cursor,
-        filters: {},
-        positionOf: pos,
-        desc: true,
-      });
+      const page = await keysetSorted(
+        req.query,
+        { filters: {}, positionOf: pos, desc: true },
+        items.sort(byPosition(pos, true)),
+      );
       return { data: page.data.map((x) => x.summary), nextCursor: page.nextCursor };
     });
 

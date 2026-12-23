@@ -242,6 +242,33 @@ describe('Ada works a key message as an untrusted wake', () => {
     expect((await read(secret, '?cursor=bogus')).statusCode).toBe(400);
   });
 
+  it('pages the thread by microsecond position: messages a microsecond apart come exactly once', async () => {
+    const { secret } = await mintOrgKey(w, ['ada:chat']);
+    const sent = (await post(secret, { text: 'first', intent: 'chat' })).json();
+    // Five more messages in the same millisecond, a microsecond apart (a millisecond cursor would skip or repeat them).
+    for (let i = 1; i <= 5; i++)
+      await q(
+        `INSERT INTO thread_messages
+           SELECT (jsonb_populate_record(NULL::thread_messages, to_jsonb(m) || jsonb_build_object(
+             'id', gen_random_uuid(), 'body', $2::text,
+             'created_at', to_char(date_trunc('milliseconds', m.created_at) AT TIME ZONE 'UTC' + interval '1 second'
+               + make_interval(secs => $3::int / 1000000.0), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))).*
+           FROM thread_messages m WHERE m.id=$1`,
+        [sent.messageId, `m${i}`, i],
+      );
+    const all = (await read(secret, '?limit=100')).json().data.map((m: { id: string }) => m.id);
+    expect(all).toHaveLength(6);
+    const seen: string[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const page = (await read(secret, `?limit=2${cursor ? `&cursor=${cursor}` : ''}`)).json();
+      seen.push(...page.data.map((m: { id: string }) => m.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual(all);
+    expect(new Set(seen).size).toBe(6);
+  });
+
   it('act intent: an action that needs the owner becomes a Desk recommendation, and no order turn starts', async () => {
     // A hire with valid evidence is decided from the owner's own wake (agent.hire is "decide" by default); from a
     // key it must reach the Desk as a recommendation.

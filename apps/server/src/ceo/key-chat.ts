@@ -3,12 +3,9 @@ import {
   ADA_MESSAGE_RATE,
   type AdaMessageIntent,
   type AdaMessagesPage,
-  decodeCursor,
-  encodeCursor,
   type PostAdaMessageRequest,
   type PostAdaMessageResponse,
   type PublicThreadMessage,
-  pageLimit,
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -20,6 +17,7 @@ import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { keysetPage, keysetTime } from '../public-api/keyset.ts';
 import { loadCeo } from './state.ts';
 import { enqueueWake } from './wakes.ts';
 
@@ -338,40 +336,31 @@ export async function keyThreadPage(
   cursor: string | undefined,
   rawLimit: string | undefined,
 ): Promise<AdaMessagesPage> {
-  const limit = pageLimit(rawLimit);
-  let after: [string, string] | null = null;
-  if (cursor) {
-    const c = decodeCursor(cursor);
-    if (
-      !c ||
-      c.length !== 2 ||
-      typeof c[0] !== 'string' ||
-      typeof c[1] !== 'string' ||
-      Number.isNaN(Date.parse(c[0]))
-    )
-      throw badRequest('validation_error', 'invalid cursor');
-    after = [c[0], c[1]];
-  }
   const ceo = await loadCeo(ctx.pool, key.orgId);
-  if (!ceo?.agentId) return { data: [], nextCursor: null };
-  const t = await keyAdaThread(ctx.pool, key.orgId, ceo.agentId, key, { create: false });
-  if (!t.threadId) return { data: [], nextCursor: null };
-  const agent = await one(ctx.pool, 'SELECT name FROM agents WHERE id=$1', [ceo.agentId]);
-  const list = await rows(
-    ctx.pool,
-    `SELECT id, thread_id, author_kind, body, data, created_at,
-            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM thread_messages
-      WHERE thread_id=$1 AND kind='chat' AND author_kind IN ('user','agent')
-        AND ($2::timestamptz IS NULL OR (created_at, id) > ($2::timestamptz, $3::uuid))
-      ORDER BY created_at, id LIMIT $4`,
-    [t.threadId, after?.[0] ?? null, after?.[1] ?? null, limit + 1],
-  );
-  const page = list.slice(0, limit);
-  const last = page.at(-1);
+  const t = ceo?.agentId
+    ? await keyAdaThread(ctx.pool, key.orgId, ceo.agentId, key, { create: false })
+    : { threadId: null };
+  const agent = ceo?.agentId
+    ? await one(ctx.pool, 'SELECT name FROM agents WHERE id=$1', [ceo.agentId])
+    : null;
   const names = { key: key.name, ada: (agent?.name as string | undefined) ?? 'Ada' };
-  return {
-    data: page.map((r) => toPublicThreadMessage(r, names)),
-    nextCursor:
-      list.length > limit && last ? encodeCursor([last.cursor_at as string, last.id as string]) : null,
-  };
+  return keysetPage(
+    { cursor, limit: rawLimit },
+    { filters: {}, shape: ['time', 'uuid'], positionOf: (r: Row) => [r.cursor_at as string, r.id as string] },
+    async (after, take) =>
+      t.threadId
+        ? rows(
+            ctx.pool,
+            `SELECT id, thread_id, author_kind, body, data, created_at, ${keysetTime('created_at')} AS cursor_at
+               FROM thread_messages
+              WHERE thread_id=$1 AND kind='chat' AND author_kind IN ('user','agent')
+                AND ($2::timestamptz IS NULL OR (created_at, id) > ($2::timestamptz, $3::uuid))
+              ORDER BY created_at, id LIMIT $4`,
+            [t.threadId, after?.[0] ?? null, after?.[1] ?? null, take],
+          )
+        : [],
+  ).then((page) => ({
+    data: page.data.map((r) => toPublicThreadMessage(r, names)),
+    nextCursor: page.nextCursor,
+  }));
 }
