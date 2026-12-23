@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { createServer, request as httpRequest } from 'node:http';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import {
-  OPENCODE_OUTER_LACKS,
   OpencodeAdapter,
   opencodeBoxPermission,
   opencodeDevopsRefusal,
@@ -11,14 +12,18 @@ import {
   opencodeModelCredential,
 } from '../src/adapters/opencode.ts';
 import type { RuntimeSession } from '../src/adapters/types.ts';
-import { devopsGuardShellProbe } from '../src/box/devops-launch.ts';
+import { devopsGuardConfig, devopsGuardShellProbe } from '../src/box/devops-launch.ts';
+import { startDockerProxy } from '../src/box/docker-proxy.ts';
+import { GITHUB_ASSET_HOSTS } from '../src/box/egress-allow.ts';
 import { grantFolders } from '../src/box/grant-record.ts';
 import { GUARD_SHELL_REFUSED, GUARDED_MARKER } from '../src/box/guard-shell.ts';
 import { MODEL_ROUTE, modelProxyPlan } from '../src/box/launch.ts';
 import { strictParse } from '../src/box/strict-json.ts';
+import { liveToolchainWriters, TOOLCHAIN_WRITER_LOCK, TreePins } from '../src/box/tool-box.ts';
 import { OpencodeRuntimeConfigSchema } from '../src/config.ts';
 import { type GuardConfig, runGuardShellCheck } from '../src/devops/guard.ts';
 import { ProviderStore } from '../src/direct/store.ts';
+import { holdWriters } from '../src/git/pushable-tips.ts';
 import { runnerPaths } from '../src/paths.ts';
 import {
   GUARD_REAL_SHELL_IN_BOX,
@@ -34,8 +39,27 @@ import { sealWs } from './seal-helpers.ts';
 vi.mock('node:fs', async (importOriginal) =>
   (await import('./userns-root.ts')).overflowOwnerAsRoot(await importOriginal<typeof import('node:fs')>()),
 );
+// pass-through spies: a test may record which folders hold the writer fence, or stand in for the gatekeeper's socket
+vi.mock('../src/git/pushable-tips.ts', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/git/pushable-tips.ts')>();
+  return { ...m, holdWriters: vi.fn(m.holdWriters) };
+});
+vi.mock('../src/box/docker-proxy.ts', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/box/docker-proxy.ts')>();
+  return { ...m, startDockerProxy: vi.fn(m.startDockerProxy) };
+});
 
 cleanupTmp();
+
+// The gatekeeper listens on a unix socket; some sandboxes refuse that (EPERM). Probed once, as quiet-approvals-phase-b does.
+const unixSocketsWork = await new Promise<boolean>((done) => {
+  const probe = createServer();
+  probe.once('error', () => done(false));
+  probe.listen(join(mkdtempSync(join(tmpdir(), 'aom-probe-')), 'p.sock'), () =>
+    probe.close(() => done(true)),
+  );
+});
+const itSockets = it.skipIf(!unixSocketsWork);
 
 const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a2';
 const PERMS = {
@@ -56,6 +80,10 @@ async function world(
     command?: { bin: string; args: string[] };
     /** the guard shell probe's answer (null: it can run here); absent: the real probe */
     guardShell?: string | null;
+    /** runs right after the outer box's toolchain writer entry is added */
+    afterToolchainWriter?: () => void;
+    /** runs at the launch, before it answers (a throw fails the start) */
+    atLaunch?: (l: HarnessLaunch) => Promise<void> | void;
     /** GWP-564: the agent model's provider (default openai) */
     provider?: 'openai' | 'anthropic' | 'google' | 'openai-compatible';
     /** GWP-564: the model id after `provider/` (default model-a) */
@@ -103,8 +131,10 @@ async function world(
       boxProbe: () => (o.probe === undefined ? null : o.probe),
       boxedBin: () => ({ path: '/usr/bin/true', real: realpathSync('/usr/bin/true') }),
       ...(o.guardShell !== undefined ? { guardShellProbe: () => o.guardShell ?? null } : {}),
+      ...(o.afterToolchainWriter ? { afterToolchainWriter: o.afterToolchainWriter } : {}),
       ...(o.routeUpstream ? { routeUpstream: () => o.routeUpstream } : {}),
       launch: async (l) => {
+        await o.atLaunch?.(l);
         launches.push(l);
         if (l.sandbox.guardShell) {
           const file = l.cmd.env.AOM_DEVOPS_GUARD as string;
@@ -312,8 +342,8 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
   const SSH = 'ssh deploy@host uptime';
   const ACCESS = { allowInstall: false, allowDocker: false, allowedPaths: [] as string[] };
 
-  async function outerWorld() {
-    const w = await world({ guardShell: null });
+  async function outerWorld(o: Parameters<typeof world>[0] = {}) {
+    const w = await world({ guardShell: null, ...o });
     // a ceiling root outside every temp root (the grant checks refuse folders under tmp), owned by this user, mode 0755
     const srv = realpathSync(homeTemp('ops-srv-'));
     chmodSync(srv, 0o755);
@@ -456,16 +486,419 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     expect((await check(SSH, approved)).code).toBe(0);
   });
 
-  it('refuses Docker and the tool-folder write in the outer box, naming the approval ceiling; nothing starts', async () => {
+  it('GWP-565: without the gatekeeper the outer box has no Docker: no DOCKER_HOST (an inherited one is dropped), the guard refuses docker', async () => {
     const w = await outerWorld();
-    await expect(
-      w.startOuter({ dockerGate: { upstream: '/var/run/docker.sock', instance: 'i', containerEgress: [] } }),
-    ).rejects.toThrow(/runtime_role_refused: DevOps needs its approval ceiling.*Docker/);
-    await expect(
-      w.startOuter({ toolchainWrite: { root: '/x', dir: '/x/devops', pinned: [] } }),
-    ).rejects.toThrow(/runtime_role_refused: DevOps needs its approval ceiling/);
-    expect(w.launches).toHaveLength(0);
+    await w.startOuter({
+      env: {
+        PATH: '/usr/bin',
+        HOME: w.sb.home,
+        AOM_SHIFT_TOKEN: 'tok',
+        DOCKER_HOST: 'unix:///var/run/docker.sock',
+        DOCKER_CONTEXT: 'other',
+      },
+    });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.cmd.env.DOCKER_HOST).toBeUndefined();
+    expect(l.cmd.env.DOCKER_CONTEXT).toBeUndefined();
+    expect(l.sandbox.readonly.some((p) => p.includes('aom-dk-'))).toBe(false);
+    const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    expect(cfg.access?.allowDocker).toBe(false);
+    expect(cfg.toolchainWrite ?? null).toBeNull();
+    const r = await runGuardShellCheck({
+      command: 'docker ps',
+      cfg,
+      cwd: w.cwd,
+      report: async () => true,
+      deps: { headBranch: () => null, originUrl: () => null },
+    });
+    expect(r.code).toBe(2);
+    // the inner box keeps its environment as before and never gets a gatekeeper or a tool write
+    await w.start({ boxRequestId: 'in2', devopsBox: true });
+    const inner = w.launches.at(-1) as HarnessLaunch;
+    expect(inner.sandbox.readonly.some((p) => p.includes('aom-dk-'))).toBe(false);
+    expect(inner.sandbox.fdBinds ?? []).toEqual([]);
   });
+
+  /** A DevOps tool folder owned by this account (0755), outside the runner's data folder. */
+  const toolFolder = () => {
+    const tc = join(realpathSync(tmp()), 'toolchains');
+    for (const d of [tc, join(tc, 'devops'), join(tc, 'node')]) mkdirSync(d, { recursive: true });
+    for (const d of [tc, join(tc, 'devops'), join(tc, 'node')]) chmodSync(d, 0o755);
+    return tc;
+  };
+  const withPolicy = async <T>(policy: string, fn: () => Promise<T>): Promise<T> => {
+    const saved = process.env.AOM_RUNNER_POLICY_DIR;
+    process.env.AOM_RUNNER_POLICY_DIR = policy;
+    try {
+      return await fn();
+    } finally {
+      if (saved === undefined) delete process.env.AOM_RUNNER_POLICY_DIR;
+      else process.env.AOM_RUNNER_POLICY_DIR = saved;
+    }
+  };
+
+  it('GWP-565: the tool-folder write: devops by its checked fd after the grants, the guard and GitHub hosts get it, the writer lock lives with the run', async () => {
+    const tc = toolFolder();
+    const policy = join(tmp(), 'policy');
+    mkdirSync(policy, { recursive: true });
+    let lockDuring = '';
+    let lockAtLaunch = '';
+    const w = await outerWorld({
+      afterToolchainWriter: () => {
+        lockDuring = readFileSync(join(policy, TOOLCHAIN_WRITER_LOCK), 'utf8');
+      },
+      atLaunch: () => {
+        lockAtLaunch = readFileSync(join(policy, TOOLCHAIN_WRITER_LOCK), 'utf8');
+      },
+    });
+    await withPolicy(policy, () =>
+      w.startOuter({ toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] } }),
+    );
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(lockDuring).toContain('s1');
+    expect(lockAtLaunch).toContain('s1');
+    // released with the session
+    expect(liveToolchainWriters(policy)).toEqual([]);
+    // the Always grant first, then the tool folder (R2-3): a grant can never re-open a pinned version read-write
+    expect(l.sandbox.fdBinds).toEqual([
+      { fdIndex: 3, real: w.grant, writable: true },
+      { fdIndex: 4, real: join(tc, 'devops'), writable: true },
+    ]);
+    // never by path
+    expect(l.sandbox.writable.some((p) => p === tc || p.startsWith(`${tc}/`))).toBe(false);
+    const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    expect(cfg.toolchainWrite).toMatchObject({ roots: expect.arrayContaining([tc]) });
+    expect(cfg.toolchainWrite?.dirs).toContain(join(tc, 'devops'));
+    // GitHub's download hosts only with the write
+    expect(l.extraHosts).toEqual(expect.arrayContaining([...GITHUB_ASSET_HOSTS]));
+  });
+
+  it('GWP-565: a tool folder that fails its checks drops the write (fail closed): no fds, no guard write, no GitHub hosts, the lock released', async () => {
+    const tc = toolFolder();
+    chmodSync(tc, 0o775);
+    const policy = join(tmp(), 'policy');
+    mkdirSync(policy, { recursive: true });
+    const w = await outerWorld();
+    const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await withPolicy(policy, () =>
+        w.startOuter({ toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] } }),
+      );
+      expect(warn.mock.calls.map((c) => String(c[0])).join('')).toMatch(
+        /WARN DevOps box: no write in the tool folder: .*writable by others/,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.fdBinds).toEqual([{ fdIndex: 3, real: w.grant, writable: true }]);
+    expect(w.guardAtLaunch.at(-1)?.cfg.toolchainWrite ?? null).toBeNull();
+    expect(l.extraHosts ?? []).not.toEqual(expect.arrayContaining([...GITHUB_ASSET_HOSTS]));
+    expect(liveToolchainWriters(policy)).toEqual([]);
+  });
+
+  it('GWP-565: the guard decides the tool-folder writes and the Docker calls of the launched outer box; each one is audited', async () => {
+    const tc = toolFolder();
+    const policy = join(tmp(), 'policy');
+    mkdirSync(policy, { recursive: true });
+    const w = await outerWorld();
+    await withPolicy(policy, () =>
+      w.startOuter({
+        toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] },
+        devopsGuard: {
+          sessionRef: 's1',
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          access: { ...ACCESS, allowDocker: true },
+        },
+      }),
+    );
+    const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    // the request allows Docker but no gatekeeper was started (no dockerGate): the guard keeps Docker off, as Claude Code
+    expect(cfg.access?.allowDocker).toBe(false);
+    expect(cfg.dockerSwitchOnly).toBe(true);
+    const entries: unknown[] = [];
+    const check = (command: string) =>
+      runGuardShellCheck({
+        command,
+        cfg,
+        cwd: w.cwd,
+        report: async (e) => {
+          entries.push(...e);
+          return true;
+        },
+        deps: { headBranch: () => null, originUrl: () => null },
+      });
+    expect((await check(`mkdir -p ${tc}/devops/jq/1.7`)).code).toBe(0);
+    const outside = await check(`touch ${tc}/node/x`);
+    expect(outside.code).toBe(2);
+    expect(outside.stderr).toMatch(/toolchain_fixed, grant folders/);
+    expect((await check('docker ps')).code).toBe(2);
+    // the real daemon is never reached around the gatekeeper
+    expect((await check('docker -H unix:///var/run/docker.sock ps')).code).toBe(2);
+    expect((await check('DOCKER_HOST=unix:///var/run/docker.sock docker ps')).code).toBe(2);
+    expect(entries).toHaveLength(5);
+  });
+
+  it('GWP-565: the guard with the gatekeeper route (Docker on): docker runs, the real socket never', async () => {
+    const tc = toolFolder();
+    const w = await outerWorld();
+    await w.startOuter();
+    const base = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    // the guard config the outer box gets with a gatekeeper: the same builder as Claude Code's (devopsGuardConfig)
+    const cfg = devopsGuardConfig({
+      paths: w.paths,
+      realHome: homedir(),
+      guard: {
+        sessionRef: 's1',
+        protectedBranches: [],
+        approvedCommands: [],
+        frozenBranches: [],
+        access: { ...ACCESS, allowDocker: true },
+      },
+      kind: 'shift',
+      sandbox: w.sb,
+      dockerRoute: { kind: 'outer', docker: true },
+      toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] },
+      grants: { dirs: [], pathGrant: base.pathGrant as NonNullable<GuardConfig['pathGrant']> },
+    }) as GuardConfig;
+    expect(cfg.access?.allowDocker).toBe(true);
+    const check = async (command: string) =>
+      (
+        await runGuardShellCheck({
+          command,
+          cfg,
+          cwd: w.cwd,
+          report: async () => true,
+          deps: { headBranch: () => null, originUrl: () => null },
+        })
+      ).code;
+    expect(await check('docker ps')).toBe(0);
+    expect(await check('docker -H tcp://x:2375 ps')).toBe(2);
+    // a daemon off this computer is refused by the guard; the real local socket is not in the box at all (the box plan)
+    expect(await check('DOCKER_HOST=tcp://x:2375 docker ps')).toBe(2);
+    expect(await check(`mkdir -p ${tc}/devops/jq/1.7`)).toBe(0);
+    expect(await check(`touch ${tc}/node/x`)).toBe(2);
+  });
+
+  it('GWP-565: a failed start leaves no tool-folder writer and no guard folder behind', async () => {
+    const tc = toolFolder();
+    const policy = join(tmp(), 'policy');
+    mkdirSync(policy, { recursive: true });
+    const w = await outerWorld({
+      atLaunch: () => {
+        throw new Error('launch failed');
+      },
+    });
+    await expect(
+      withPolicy(policy, () =>
+        w.startOuter({ toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] } }),
+      ),
+    ).rejects.toThrow(/launch failed/);
+    expect(liveToolchainWriters(policy)).toEqual([]);
+    const guardDir = `${join(w.sb.home, '..', 'config', 'outer', 'out1')}.guard`;
+    expect(existsSync(guardDir)).toBe(false);
+  });
+
+  it('GWP-565: a pinned tool version is bound read-only, after the writable devops folders, and never holds the writer fence', async () => {
+    const tc = toolFolder();
+    const tool = join(tc, 'devops', 'jq');
+    const pinnedVersion = join(tool, '1.6');
+    mkdirSync(pinnedVersion, { recursive: true });
+    for (const d of [tool, pinnedVersion]) chmodSync(d, 0o755);
+    const policy = join(tmp(), 'policy');
+    mkdirSync(policy, { recursive: true });
+    // the pin record (written by `toolchain approve` on the owner's side) stands in for TreePins' stored state
+    const pins = vi.spyOn(TreePins.prototype, 'pinnedSubroots').mockReturnValue([pinnedVersion]);
+    const held = vi.mocked(holdWriters);
+    held.mockClear();
+    try {
+      const w = await outerWorld();
+      await withPolicy(policy, () =>
+        w.startOuter({ toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] } }),
+      );
+      const l = w.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.fdBinds).toEqual([
+        { fdIndex: 3, real: w.grant, writable: true },
+        { fdIndex: 4, real: join(tc, 'devops'), writable: true },
+        { fdIndex: 5, real: tool, writable: true },
+        { fdIndex: 6, real: pinnedVersion, writable: false },
+      ]);
+      // the guard gets the pinned version read fresh, and refuses a write into it
+      const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+      expect(cfg.toolchainWrite?.pinned).toEqual([pinnedVersion]);
+      const pinnedWrite = await runGuardShellCheck({
+        command: `touch ${pinnedVersion}/x`,
+        cfg,
+        cwd: w.cwd,
+        report: async () => true,
+        deps: { headBranch: () => null, originUrl: () => null },
+      });
+      expect(pinnedWrite.code).toBe(2);
+      expect(pinnedWrite.stderr).toContain('toolchain_fixed');
+      // the writer fence: only the folders the box binds writable
+      expect(held).toHaveBeenCalledTimes(1);
+      expect(held.mock.calls[0]?.[0]).toEqual([w.grant, join(tc, 'devops'), tool]);
+      expect(held.mock.calls[0]?.[0]).not.toContain(pinnedVersion);
+    } finally {
+      pins.mockRestore();
+    }
+  });
+
+  it('GWP-565: the gatekeeper wiring without a socket: started with the owner, its folder read-only, DOCKER_HOST only to it, closed with the session', async () => {
+    const closed: string[] = [];
+    const started: Array<Parameters<typeof startDockerProxy>[0]> = [];
+    vi.mocked(startDockerProxy).mockImplementationOnce(async (o) => {
+      started.push(o);
+      return { gate: {} as never, close: async () => void closed.push(o.socketPath) };
+    });
+    let atLaunch: { dockerHost?: string; gateDirThere: boolean } = { gateDirThere: false };
+    const w = await outerWorld({
+      atLaunch: (l) => {
+        const host = l.cmd.env.DOCKER_HOST;
+        atLaunch = {
+          ...(host ? { dockerHost: host } : {}),
+          gateDirThere: !!host && existsSync(dirname(host.replace(/^unix:\/\//, ''))),
+        };
+      },
+    });
+    await w.startOuter({
+      env: {
+        PATH: '/usr/bin',
+        HOME: w.sb.home,
+        AOM_SHIFT_TOKEN: 'tok',
+        DOCKER_HOST: 'unix:///var/run/docker.sock',
+        DOCKER_CONTEXT: 'host',
+      },
+      dockerGate: {
+        upstream: '/var/run/docker.sock',
+        instance: 'i',
+        containerEgress: false,
+        owner: { requestId: 'out1', shiftId: 's1' },
+      },
+      devopsGuard: {
+        sessionRef: 's1',
+        protectedBranches: [],
+        approvedCommands: [],
+        frozenBranches: [],
+        access: { ...ACCESS, allowDocker: true },
+      },
+    });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(started).toHaveLength(1);
+    const socket = started[0]?.socketPath as string;
+    expect(socket).toMatch(/aom-dk-[^/]+\/docker\.sock$/);
+    expect(started[0]?.upstream).toBe('/var/run/docker.sock');
+    expect(started[0]?.policy.owner).toEqual({ requestId: 'out1', shiftId: 's1' });
+    expect(started[0]?.policy.bindRoots).toEqual([w.cwd]);
+    // the box: DOCKER_HOST to the gate only, no inherited context, the gate folder read-only, the real socket never bound
+    expect(atLaunch).toEqual({ dockerHost: `unix://${socket}`, gateDirThere: true });
+    expect(l.cmd.env.DOCKER_CONTEXT).toBeUndefined();
+    expect(l.sandbox.readonly).toContain(dirname(socket));
+    expect(l.sandbox.writable).not.toContain(dirname(socket));
+    expect([...l.sandbox.readonly, ...l.sandbox.writable].some((p) => p.startsWith('/var/run/docker'))).toBe(
+      false,
+    );
+    // the guard opens Docker only because the gatekeeper runs
+    expect(w.guardAtLaunch.at(-1)?.cfg.access?.allowDocker).toBe(true);
+    // closed with the session, its folder removed
+    expect(closed).toEqual([socket]);
+    expect(existsSync(dirname(socket))).toBe(false);
+  });
+
+  // The end-to-end gatekeeper (a real unix-socket proxy in front of a fake daemon). It runs wherever this process may listen
+  // on a unix socket; a sandbox that refuses that (EPERM) skips it, and the socketless wiring test above still runs.
+  itSockets(
+    'GWP-565: Docker in the outer box only through the gatekeeper: its folder read-only, DOCKER_HOST to it, containers labelled; gone after the session',
+    async () => {
+      const seen: Array<{ method: string; url: string; body: string }> = [];
+      const dir = mkdtempSync(join(tmpdir(), 'aom-oc-dk-'));
+      const upstream = join(dir, 'docker.sock');
+      const fake = createServer((req, res) => {
+        let b = '';
+        req.on('data', (c) => (b += c));
+        req.on('end', () => {
+          seen.push({ method: req.method ?? '', url: req.url ?? '', body: b });
+          if (req.url?.endsWith('/_ping')) return res.end('OK');
+          res.setHeader('content-type', 'application/json');
+          // the gatekeeper makes its internal default network before the first container: none yet, then made
+          if (req.method === 'GET' && req.url?.startsWith('/networks/')) {
+            res.statusCode = 404;
+            return res.end('{}');
+          }
+          if (req.url === '/networks/create') {
+            res.statusCode = 201;
+            return res.end(JSON.stringify({ Id: 'net-id-1' }));
+          }
+          res.statusCode = req.url?.includes('/containers/create') ? 201 : 200;
+          res.end('{}');
+        });
+      });
+      await new Promise<void>((r) => fake.listen(upstream, () => r()));
+      const call = (socketPath: string, method: string, path: string, body?: string) =>
+        new Promise<{ status: number; text: string }>((done) => {
+          const req = httpRequest(
+            { socketPath, path, method, headers: { 'content-type': 'application/json', host: 'docker' } },
+            (res) => {
+              let t = '';
+              res.on('data', (c) => (t += c));
+              res.on('end', () => done({ status: res.statusCode ?? 0, text: t }));
+            },
+          );
+          req.on('error', () => done({ status: 0, text: '' }));
+          req.end(body);
+        });
+      let gate = '';
+      const atLaunch: Array<{ status: number; text: string }> = [];
+      const w = await outerWorld({
+        atLaunch: async (l) => {
+          gate = (l.cmd.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '');
+          atLaunch.push(await call(gate, 'GET', '/_ping'));
+          atLaunch.push(await call(gate, 'GET', '/v1.45/info'));
+          atLaunch.push(
+            await call(gate, 'POST', '/v1.45/containers/create', JSON.stringify({ Image: 'redis' })),
+          );
+        },
+      });
+      try {
+        await w.startOuter({
+          dockerGate: {
+            upstream,
+            instance: 'i',
+            containerEgress: false,
+            owner: { requestId: 'out1', shiftId: 's1' },
+          },
+          devopsGuard: {
+            sessionRef: 's1',
+            protectedBranches: [],
+            approvedCommands: [],
+            frozenBranches: [],
+            access: { ...ACCESS, allowDocker: true },
+          },
+        });
+        const l = w.launches.at(-1) as HarnessLaunch;
+        expect(gate).toMatch(/aom-dk-[^/]+\/docker\.sock$/);
+        expect(l.sandbox.readonly).toContain(dirname(gate));
+        expect(l.sandbox.writable.some((p) => p === dirname(gate))).toBe(false);
+        expect(atLaunch[0]).toEqual({ status: 200, text: 'OK' });
+        expect(atLaunch[1]?.status).toBe(403);
+        expect(atLaunch[2]?.status).toBe(201);
+        const created = seen.find((s) => s.url.includes('/containers/create'));
+        expect(created?.body).toContain('"guildwise.devops.request":"out1"');
+        expect(created?.body).toContain('"guildwise.devops.shift":"s1"');
+        // the container joins the gatekeeper's own network, made internal (no internet)
+        const net = seen.find((s) => s.method === 'POST' && s.url === '/networks/create');
+        expect(net?.body).toContain('"Internal":true');
+        expect(seen.some((s) => s.url.includes('/info'))).toBe(false);
+        expect(w.guardAtLaunch.at(-1)?.cfg.access?.allowDocker).toBe(true);
+        // closed with the session
+        expect(existsSync(dirname(gate))).toBe(false);
+      } finally {
+        fake.close();
+      }
+    },
+  );
 
   it('keeps release prep, a scan without the inner box and an unboxed start refused; outer work starts, unless the guard shell cannot run here', async () => {
     const w = await outerWorld();
@@ -500,7 +933,7 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     expect(noGuard.adapter.guardShellMissing()).toBe('the real bash the guard shell runs is missing');
   });
 
-  it('opencodeDevopsWork maps a shift start to its work; outerBoxLacks names Docker and the tool write', async () => {
+  it('opencodeDevopsWork maps a shift start to its work; the outer box lacks nothing (as Claude Code)', async () => {
     expect(opencodeDevopsWork({ kind: 'devops', boxRequestId: 'r', devopsBox: true })).toBe('box');
     expect(opencodeDevopsWork({ kind: 'devops', boxRequestId: 'r' })).toBe('outer');
     expect(opencodeDevopsWork({ kind: 'devops' })).toBe('unboxed');
@@ -548,9 +981,8 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
       } as never),
     ).toBe('prep');
     const w = await world();
-    expect(w.adapter.outerBoxLacks()).toEqual(OPENCODE_OUTER_LACKS);
-    expect(OPENCODE_OUTER_LACKS.docker).toMatch(/Docker/);
-    expect(OPENCODE_OUTER_LACKS.toolWrite).toMatch(/tool folder/);
+    // GWP-565: Docker and the tool-folder write are built; each is lifted only where its own protection opens
+    expect('outerBoxLacks' in w.adapter).toBe(false);
   });
 
   it('devopsGuardShellProbe: a bash to cover, the real bash and the aom command, or the reason (fail closed)', () => {

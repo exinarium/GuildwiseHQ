@@ -3005,6 +3005,7 @@ export const GUARD_RULE_GUARANTEE: Readonly<Record<string, DevopsGuarantee>> = {
   path_beyond_limit: 'grants',
   path_unavailable: 'grants',
   path_spelling: 'grants',
+  toolchain_fixed: 'grants',
 };
 
 /** The guard shell's refusal text: the hook's, with the guarantee the rule protects named after the rule. */
