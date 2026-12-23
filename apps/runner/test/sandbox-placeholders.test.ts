@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createSandboxPlaceholders,
   SANDBOX_COMMONDIR_STUB,
+  SANDBOX_GIT_INFO_MARKER,
   SANDBOX_PROTECTED_DIRS,
   SANDBOX_PROTECTED_FILES,
   SANDBOX_PROTECTED_GIT_DIRS,
@@ -253,5 +254,49 @@ describe(".git/info/exclude is a mount point (bwrap: Can't create file at <check
     createSandboxPlaceholders(linked)();
     expect(readFileSync(join(linked, '.git'), 'utf8')).toContain('gitdir:');
     expect(existsSync(join(linked, 'info'))).toBe(false);
+  });
+
+  it("removes the sandbox's empty marker in an info/ it made, so the folder goes too", () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    const drop = createSandboxPlaceholders(cwd);
+    writeFileSync(join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER), '');
+    drop();
+    expect(existsSync(join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER))).toBe(false);
+    expect(existsSync(join(cwd, '.git', 'info'))).toBe(false);
+  });
+
+  it('keeps a marker with content, and the info/ that holds it', () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    const drop = createSandboxPlaceholders(cwd);
+    const marker = join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER);
+    writeFileSync(marker, 'kept');
+    drop();
+    expect(readFileSync(marker, 'utf8')).toBe('kept');
+    expect(lstatSync(join(cwd, '.git', 'info')).isDirectory()).toBe(true);
+  });
+
+  it('never removes a marker that is a symbolic link', () => {
+    const cwd = tmp();
+    spawnSync('git', ['init', '-q', '--template=', cwd]);
+    writeFileSync(join(cwd, 'empty'), '');
+    const drop = createSandboxPlaceholders(cwd);
+    const marker = join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER);
+    symlinkSync(join(cwd, 'empty'), marker);
+    drop();
+    expect(lstatSync(marker).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(cwd, 'empty'))).toBe(true);
+  });
+
+  it('leaves the marker untouched in an info/ that was there before', () => {
+    const cwd = tmp();
+    mkdirSync(join(cwd, '.git', 'info'), { recursive: true });
+    const marker = join(cwd, '.git', 'info', SANDBOX_GIT_INFO_MARKER);
+    writeFileSync(marker, '');
+    const drop = createSandboxPlaceholders(cwd);
+    drop();
+    expect(lstatSync(marker).isFile()).toBe(true);
+    expect(lstatSync(join(cwd, '.git', 'info')).isDirectory()).toBe(true);
   });
 });
