@@ -12,6 +12,8 @@ export function sandboxAdvice(reason?: string | null): string {
   if (/override/i.test(r)) return 'This state is forced by a test override.';
   if (/\bwindows\b/i.test(r)) return 'Run the runner in WSL2 to sandbox it.';
   if (/bwrap|socat/i.test(r)) return 'Install bubblewrap and socat to sandbox it.';
+  if (/sandbox-exec|seatbelt/i.test(r))
+    return 'On macOS the runner needs /usr/bin/sandbox-exec to sandbox it.';
   if (/"off"/.test(r))
     return 'Set the runtime sandbox back to "required" in the runner config to sandbox it.';
   return 'Run the runner in WSL2, or on Linux with bubblewrap and socat, to sandbox it.';

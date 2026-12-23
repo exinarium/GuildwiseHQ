@@ -128,6 +128,8 @@ export interface MacScopedProfileInput {
   fileDests?: readonly string[];
   /** Hidden from reads unless a mount re-opens them: the runner's data directory, the owner's secret paths. */
   hiddenReads: readonly string[];
+  /** GWP-570: SBPL regexes (anchored paths) hidden the same way, for folders that do not exist yet (named login accounts). */
+  hiddenReadPatterns?: readonly string[];
   /** The owner's home (`~/Library/LaunchAgents` write deny; `~/.claude`, `~/.claude.json`, the keychains read deny). */
   home: string;
   proxyPort: number;
@@ -171,6 +173,7 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
   }
   const hidden = [
     ...i.hiddenReads.map((p) => `(subpath ${lit(p)})`),
+    ...(i.hiddenReadPatterns ?? []).map((p) => `(regex #"${p.replaceAll('"', '\\"')}")`),
     `(subpath ${lit(`${i.home}/.claude`)})`,
     `(literal ${lit(`${i.home}/.claude.json`)})`,
     `(subpath ${lit(`${i.home}/Library/Keychains`)})`,

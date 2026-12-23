@@ -60,7 +60,13 @@ import {
   modelProxyPlan,
   vertexModelCredential,
 } from '../box/launch.ts';
-import { launchMacBox, launchMacScopedBox, macBoxMissing, probeMacScopedBox } from '../box/macos-launch.ts';
+import {
+  launchMacBox,
+  launchMacScopedBox,
+  macBoxMissing,
+  macHiddenReads,
+  probeMacScopedBox,
+} from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import { type BoxModelAudit, boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
@@ -230,7 +236,6 @@ import {
   DEVOPS_INHERITED_ENV,
   forRunnerBox,
   gitDirsOf,
-  HOME_SECRETS,
   isReadOnlyWorktreeRole,
   type LaunchSettings,
   type SandboxMode,
@@ -2617,7 +2622,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ? await (this.host.macLaunch ?? launchMacScopedBox)({
           ...common,
           // reads: everything but the runner's data and the owner's secrets (re-opened where the plan mounts them)
-          hiddenReads: [root, ...HOME_SECRETS.map((p) => join(this.realHome(), p))],
+          hiddenReads: macHiddenReads(root, this.realHome(), process.env),
           home: this.realHome(),
           // the install is bound by its real folder: start it by its checked real path
           cmd: (port) => ({ bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, accessFor(port)) }),
