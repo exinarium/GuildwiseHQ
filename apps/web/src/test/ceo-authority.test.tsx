@@ -1,4 +1,4 @@
-import { clonePolicy, DEFAULT_CEO_POLICY } from '@aom/shared';
+import { clonePolicy, DEFAULT_CEO_POLICY, involvementPreset } from '@aom/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -220,5 +220,90 @@ describe('the CEO authority tab', () => {
     expect(screen.queryByRole('button', { name: /^Delegate/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reset to defaults' })).toBeNull();
     expect(screen.getByTestId('ceo-policy-version')).toHaveTextContent('Policy version 1');
+  });
+
+  describe('rows set by the involvement level', () => {
+    const atLevel = (level: 'check_ins' | 'hands_off', version = 1) => ({
+      policy: { ...clonePolicy(DEFAULT_CEO_POLICY), involvement: involvementPreset(level), version },
+      defaults: DEFAULT_CEO_POLICY,
+      canEdit: true,
+    });
+    const statusRoute: [string, () => unknown] = ['GET /api/ceo/status', () => ceoStatus()];
+
+    it('shows the label, a link and disabled radios with the level value; other rows stay editable', async () => {
+      stubApi('owner', [statusRoute, ['GET /api/ceo/policy', () => atLevel('check_ins')]]);
+      renderCeoPage('?tab=authority');
+      const cancel = await screen.findByTestId('ceo-class-card.cancel');
+      expect(within(cancel).getByTestId('ceo-governed')).toHaveTextContent('Set by your involvement level');
+      expect(within(cancel).getByRole('link', { name: /Go to the switch/ })).toHaveAttribute(
+        'href',
+        '/settings/ada',
+      );
+      expect(within(cancel).getByRole('radio', { name: 'Cancel a card: Decide' })).toBeChecked();
+      expect(within(cancel).getByRole('radio', { name: 'Cancel a card: Decide' })).toBeDisabled();
+      const other = screen.getByTestId('ceo-class-card.reprioritise');
+      expect(within(other).queryByTestId('ceo-governed')).toBeNull();
+      for (const radio of within(other).getAllByRole('radio')) expect(radio).toBeEnabled();
+    });
+
+    it('shows governed reserved and desk rows without Delegate or Take back', async () => {
+      stubApi('owner', [statusRoute, ['GET /api/ceo/policy', () => atLevel('check_ins')]]);
+      renderCeoPage('?tab=authority');
+      const reserved = await screen.findByTestId('ceo-reserved');
+      expect(within(reserved).getAllByTestId('ceo-governed').length).toBeGreaterThan(0);
+      expect(within(reserved).getAllByText('Delegated to the CEO').length).toBeGreaterThan(0);
+      expect(screen.queryByRole('button', { name: /^Take back: Merging/ })).toBeNull();
+      const desk = screen.getByTestId('ceo-desk-map');
+      expect(within(desk).getAllByTestId('ceo-governed').length).toBeGreaterThan(0);
+      for (const li of desk.querySelectorAll('li[data-governed="true"]'))
+        for (const radio of within(li as HTMLElement).getAllByRole('radio')) expect(radio).toBeDisabled();
+    });
+
+    it('shows the governed rows of the new level once the policy refreshes', async () => {
+      let level: 'check_ins' | 'hands_off' = 'check_ins';
+      stubApi('owner', [
+        statusRoute,
+        ['GET /api/ceo/policy', () => atLevel(level, level === 'check_ins' ? 1 : 2)],
+        [
+          'PUT /api/ceo/policy',
+          () => {
+            level = 'hands_off';
+            return atLevel('hands_off', 2);
+          },
+        ],
+      ]);
+      renderCeoPage('?tab=authority');
+      const retire = await screen.findByTestId('ceo-class-agent.retire');
+      expect(within(retire).getByRole('radio', { name: /Recommend/ })).toBeChecked();
+      await userEvent.click(
+        within(screen.getByTestId('ceo-class-card.reprioritise')).getByRole('radio', { name: /Never/ }),
+      );
+      await userEvent.click(screen.getByTestId('ceo-policy-save'));
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('ceo-class-agent.retire')).getByRole('radio', { name: /Decide/ }),
+        ).toBeChecked(),
+      );
+      expect(
+        within(screen.getByTestId('ceo-class-agent.retire')).getByTestId('ceo-governed'),
+      ).toBeInTheDocument();
+    });
+
+    it('saves without the involvement block', async () => {
+      const calls = stubApi('owner', [statusRoute, ['GET /api/ceo/policy', () => atLevel('check_ins')]]);
+      renderCeoPage('?tab=authority');
+      const row = await screen.findByTestId('ceo-class-card.reprioritise');
+      await userEvent.click(within(row).getByRole('radio', { name: /Never/ }));
+      await userEvent.click(screen.getByTestId('ceo-policy-save'));
+      await waitFor(() => expect(putBody(calls)).toBeDefined());
+      expect(putBody(calls)?.policy).not.toHaveProperty('involvement');
+    });
+
+    it('says in the reset dialog that governed rows keep the level value', async () => {
+      stubApi('owner', [statusRoute, ['GET /api/ceo/policy', () => atLevel('check_ins')]]);
+      renderCeoPage('?tab=authority');
+      await userEvent.click(await screen.findByRole('button', { name: 'Reset to defaults' }));
+      expect(await screen.findByRole('dialog')).toHaveTextContent("keep the level's value");
+    });
   });
 });

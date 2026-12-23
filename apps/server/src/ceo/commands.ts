@@ -1,19 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ActionClass,
   type AgentChanges,
   agreementScores,
   type CeoPolicy,
   CeoPolicySchema,
   type CeoSettings,
   CeoSettingsSchema,
+  CLASS_LABEL,
   clonePolicy,
   DEFAULT_CEO_POLICY,
+  type GovernedRow,
+  governedChanges,
   INVOLVEMENT_KIND_LABEL,
   INVOLVEMENT_KINDS,
   type Involvement,
   type InvolvementKind,
   involvementLoosening,
   isOrgManager,
+  keepGovernedRows,
+  OWNER_RESERVED_LABEL,
   type RecommendationResponse,
   streamId,
 } from '@aom/shared';
@@ -178,6 +184,13 @@ export function involvementChosenOnSave(
   );
 }
 
+const governedLabel = (r: GovernedRow): string =>
+  r.kind === 'class'
+    ? (CLASS_LABEL[r.key as ActionClass] ?? r.key)
+    : r.kind === 'reserved'
+      ? OWNER_RESERVED_LABEL[r.key]
+      : r.key;
+
 /** The owner saves the policy: a new version, validated; delegations need the explicit confirmation. */
 export async function updateCeoPolicy(
   ctx: Ctx,
@@ -207,6 +220,12 @@ export async function updateCeoPolicy(
           : {}),
       version: ceo.policyVersion + 1,
     };
+    const changed = governedChanges(ceo.policy, next);
+    if (changed.length)
+      throw conflict(
+        'involvement_governed',
+        `These are set by your involvement level and change only in Settings > Ada: ${changed.map(governedLabel).join(', ')}.`,
+      );
     const loosened = involvementLoosening(ceo.policy, next);
     if (loosened.length && !opts.confirmDelegation)
       throw conflict(
@@ -239,10 +258,12 @@ export async function resetCeoPolicy(
   opts: { confirmDelegation?: boolean } = {},
 ): Promise<CeoPolicy> {
   // Choosing a level is the reset of the involvement block: a reset keeps it (GW2-07 8.2).
-  const kept = (await loadCeo(ctx.pool, orgId))?.policy.involvement;
+  // Rows the level or a switch sets keep their stored value, so the reset never changes what Ada does for them.
+  const stored = (await loadCeo(ctx.pool, orgId))?.policy;
   const defaults = clonePolicy(DEFAULT_CEO_POLICY);
-  if (kept) defaults.involvement = kept;
-  return updateCeoPolicy(ctx, user, orgId, defaults, {
+  if (stored?.involvement) defaults.involvement = stored.involvement;
+  const next = stored ? keepGovernedRows(defaults, stored) : defaults;
+  return updateCeoPolicy(ctx, user, orgId, next, {
     note: 'reset to defaults',
     confirmDelegation: opts.confirmDelegation !== false,
   });

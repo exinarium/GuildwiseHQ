@@ -1,4 +1,10 @@
-import { changeLevel, effectiveSwitch, involvementLoosening, involvementOf } from './involvement.ts';
+import {
+  changeLevel,
+  effectiveSwitch,
+  INVOLVEMENT_WRITTEN_RESERVED,
+  involvementLoosening,
+  involvementOf,
+} from './involvement.ts';
 import {
   INVOLVEMENT_KINDS,
   INVOLVEMENT_PRESETS,
@@ -21,14 +27,8 @@ import {
  * policy to save; the server stores what parses and decides nothing here.
  */
 
-/** Reserved keys the overlay sets from a switch or a level (a mirror of `applyInvolvement`; a test probes it). */
-export const INVOLVEMENT_GOVERNED_RESERVED: readonly OwnerReservedKey[] = [
-  'finalize_merge',
-  'definition_approval',
-  'completion_action',
-  'outbound',
-  'taste_rules',
-];
+/** Reserved keys the overlay sets from a switch or a level (static: every level), derived from the overlay's table. */
+export const INVOLVEMENT_GOVERNED_RESERVED: readonly OwnerReservedKey[] = INVOLVEMENT_WRITTEN_RESERVED;
 
 /** The two keys that together hand "Release to production" to Ada. */
 const RELEASE_KEYS: readonly OwnerReservedKey[] = ['production_deploy', 'release_publish'];
