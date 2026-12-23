@@ -87,7 +87,7 @@ async function prepareWorkerDatabases(url: string, base: string): Promise<void> 
   if (swept.length) log(`dropped stale worker databases of other runs: ${swept.join(', ')}`);
   const workers = process.env.AOM_TEST_WORKERS?.trim() || 'default';
   log(
-    `test databases: template ${base}, one per worker ${base}_w1..w<N>, one per isolated file ${base}_w<N>p<pid> (AOM_TEST_WORKERS=${workers})`,
+    `test databases: template ${base}, one per worker process ${base}_w<pool id>p<pid> (AOM_TEST_WORKERS=${workers})`,
   );
 }
 
