@@ -1,7 +1,9 @@
 import {
+  NAME_TOO_LONG_TEXT,
   normalizeRegressionScope,
   type ProjectDetailResponse,
   planRegression,
+  REGRESSION_CATALOG_LIMITS,
   REGRESSION_PART_LABEL,
   REGRESSION_SCOPE_DEFAULT,
   type RegressionScope,
@@ -70,7 +72,11 @@ export function RegressionScopePanel({
       <p className="ml-6 text-xs text-muted">
         {of(key).length
           ? of(key)
-              .map((a) => a.name)
+              .map((a) =>
+                a.nameTooLong
+                  ? `${a.name} (name over ${REGRESSION_CATALOG_LIMITS.name} characters: not run)`
+                  : a.name,
+              )
               .join(', ')
           : 'none declared in this repository'}
         {key === 'desktop' && ' (the desktop unit suite is chosen in the unit suites of the project)'}
@@ -106,8 +112,8 @@ export function RegressionScopePanel({
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={!off}
-                    disabled={dis}
+                    checked={!off && !a.nameTooLong}
+                    disabled={dis || a.nameTooLong}
                     data-testid={`scope-area-${a.name}`}
                     onChange={(e) => toggleArea(a.name, e.target.checked)}
                   />
@@ -116,6 +122,11 @@ export function RegressionScopePanel({
                     <span className="text-xs text-subtle">{a.tests} tests</span>
                   )}
                 </label>
+                {a.nameTooLong && (
+                  <span className="ml-6 text-xs text-warning" data-testid={`scope-too-long-${a.name}`}>
+                    Not run: {NAME_TOO_LONG_TEXT}
+                  </span>
+                )}
                 {off && needed && (
                   <span className="ml-6 text-xs text-warning" data-testid={`scope-setup-${a.name}`}>
                     runs anyway as setup for: {needed.join(', ')}

@@ -72,6 +72,32 @@ describe('what the regression runs (project settings)', () => {
     expect(screen.getByTestId('scope-listed')).toHaveTextContent('Listed from toy-web at abcdef12');
   });
 
+  it('a project name over 120 characters is shown disabled with a warning; 120 characters works as before', () => {
+    const long = 'a'.repeat(120);
+    const edge = 'b'.repeat(120);
+    renderPanel(project(), [
+      {
+        ...catalog,
+        areas: [
+          ...catalog.areas,
+          { name: long, part: 'e2e', dependencies: [], tests: 1, nameTooLong: true },
+          { name: edge, part: 'e2e', dependencies: [], tests: 1 },
+          { name: 'h'.repeat(120), part: 'hosted', dependencies: [], nameTooLong: true },
+        ],
+      },
+    ]);
+    expect(screen.getByTestId(`scope-area-${long}`)).toBeDisabled();
+    expect(screen.getByTestId(`scope-area-${long}`)).not.toBeChecked();
+    expect(screen.getByTestId(`scope-too-long-${long}`)).toHaveTextContent(
+      'Not run: the Playwright project name is over 120 characters: shorten it to run it',
+    );
+    expect(screen.getByTestId(`scope-area-${edge}`)).toBeEnabled();
+    expect(screen.getByTestId(`scope-area-${edge}`)).toBeChecked();
+    expect(screen.queryByTestId(`scope-too-long-${edge}`)).toBeNull();
+    expect(screen.getByTestId('scope-area-cards')).toBeEnabled();
+    expect(screen.getByTestId('scope-part-hosted')).toHaveTextContent('name over 120 characters: not run');
+  });
+
   it('says so when no areas are listed yet', () => {
     renderPanel(project(), []);
     expect(screen.getByTestId('scope-listed')).toHaveTextContent('appears after the first full-suite run');

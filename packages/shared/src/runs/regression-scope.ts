@@ -63,6 +63,8 @@ export const REGRESSION_CATALOG_LIMITS = {
   listedAt: 40,
 } as const;
 const L = REGRESSION_CATALOG_LIMITS;
+/** Why an area whose Playwright project name is over the name limit never runs. */
+export const NAME_TOO_LONG_TEXT = `the Playwright project name is over ${L.name} characters: shorten it to run it`;
 
 /** The areas of one repository, as the runner listed them in the latest job. */
 export const RegressionCatalogAreaSchema = z.object({
@@ -74,6 +76,8 @@ export const RegressionCatalogAreaSchema = z.object({
   tests: z.number().int().min(0).optional(),
   requires: z.array(z.string().max(L.require)).max(L.requires).optional(),
   healthUrl: z.string().max(L.healthUrl).optional(),
+  /** The Playwright project's name is longer than the name limit: it is never run and cannot be chosen. */
+  nameTooLong: z.literal(true).optional(),
 });
 export type RegressionCatalogArea = z.infer<typeof RegressionCatalogAreaSchema>;
 export const RegressionCatalogSchema = z.object({
@@ -163,6 +167,30 @@ export function validateRegressionScope(
   return added.filter((n) => !known.some((a) => eqi(a.name, n))).map((n) => `unknown area "${n}"`);
 }
 
+/**
+ * Off-areas a new scope may not name (empty list: fine): a name over the name limit, or a listed area whose Playwright
+ * project name is too long (it never runs, so it cannot be chosen). Only newly added names are checked.
+ */
+export function longAreaNameProblems(
+  next: RegressionScope,
+  previous: RegressionScope,
+  catalogs: ReadonlyArray<Pick<RegressionCatalog, 'areas'>>,
+): string[] {
+  const added = next.e2eAreasOff.filter((n) => !previous.e2eAreasOff.some((x) => eqi(x, n)));
+  const flagged = catalogs.flatMap((c) => c.areas.filter((a) => a.nameTooLong));
+  const problems: string[] = [];
+  for (const n of added) {
+    const shown = n.length > 60 ? `${n.slice(0, 60)}…` : n;
+    if (n.length > L.name)
+      problems.push(
+        `"${shown}" is over ${L.name} characters: a Playwright project with a name this long is never run; shorten the name in the Playwright config`,
+      );
+    else if (flagged.some((a) => eqi(a.name, n)))
+      problems.push(`"${shown}": ${NAME_TOO_LONG_TEXT}; it cannot be chosen in the regression scope`);
+  }
+  return problems;
+}
+
 /** Removes duplicates (case-insensitive) and sorts the off-areas. */
 export function normalizeRegressionScope(scope: RegressionScope): RegressionScope {
   const seen = new Set<string>();
@@ -207,6 +235,8 @@ export function catalogFromListing(
         );
     }
     if (docker.has(p.name)) part = 'docker';
+    const tooLong = p.name.length > L.name;
+    if (tooLong) warnings.push(cut(`project ${cut(p.name, 60)}…: ${NAME_TOO_LONG_TEXT}`, L.warning));
     if (meta?.healthUrl && meta.healthUrl.length > L.healthUrl)
       warnings.push(
         cut(`project ${p.name}: healthUrl is longer than ${L.healthUrl} characters and was cut`, L.warning),
@@ -221,6 +251,7 @@ export function catalogFromListing(
         ? { requires: meta.requires.slice(0, L.requires).map((r) => cut(r, L.require)) }
         : {}),
       ...(meta?.healthUrl ? { healthUrl: cut(meta.healthUrl, L.healthUrl) } : {}),
+      ...(tooLong ? { nameTooLong: true as const } : {}),
     };
   });
   return {
@@ -261,6 +292,17 @@ export function planRegression(
   const ran: RegressionScopeReport['ran'] = [];
   for (const a of areas) {
     if (!partOn(a)) continue;
+    // the cut name matches no project of the listing: say so instead of a silent missing batch
+    if (a.nameTooLong) {
+      excluded.push({
+        part: a.part,
+        name: a.name,
+        reason: 'not_available',
+        selected: true,
+        detail: NAME_TOO_LONG_TEXT,
+      });
+      continue;
+    }
     const av =
       a.part === 'e2e'
         ? { ok: true }

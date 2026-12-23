@@ -3,6 +3,8 @@ import {
   catalogFromListing,
   excludedUnitSuites,
   IntegrationTestsSchema,
+  longAreaNameProblems,
+  NAME_TOO_LONG_TEXT,
   planRegression,
   REGRESSION_CATALOG_LIMITS,
   REGRESSION_SCOPE_DEFAULT,
@@ -318,6 +320,72 @@ describe('regression scope', () => {
         { name: 'bad', part: 'e2e', dependencies: [], tests: 1 },
       ],
       warnings: ['project bad: invalid metadata.regression, treated as an end-to-end area'],
+    });
+  });
+
+  describe('Playwright project names over the 120-character limit', () => {
+    const long = 'a'.repeat(121);
+    const edge = 'b'.repeat(120);
+    const named = {
+      projects: [
+        { name: long, dependencies: [] },
+        { name: edge, dependencies: [] },
+        { name: 'short', dependencies: [] },
+      ],
+      tests: [
+        { project: long, file: 'l.spec.ts', title: 'l1' },
+        { project: edge, file: 'e.spec.ts', title: 'e1' },
+        { project: 'short', file: 's.spec.ts', title: 's1' },
+      ],
+    };
+    const cat = catalogFromListing(named, { repoId, commit: 'abc', listedAt: '2026-12-20T10:00:00Z' });
+
+    it('the listed catalog flags a name over 120 characters with a warning; 120 characters is fine', () => {
+      expect(REGRESSION_CATALOG_LIMITS.name).toBe(120);
+      const [a, b, c] = cat.areas;
+      expect(a).toMatchObject({ name: 'a'.repeat(120), nameTooLong: true });
+      expect(b?.name).toBe(edge);
+      expect(b?.nameTooLong).toBeUndefined();
+      expect(c?.nameTooLong).toBeUndefined();
+      expect(cat.warnings).toHaveLength(1);
+      expect(cat.warnings?.[0]).toContain('over 120 characters');
+      expect(cat.warnings?.[0]).toContain(NAME_TOO_LONG_TEXT);
+      expect(() => RegressionCatalogSchema.parse(cat)).not.toThrow();
+    });
+
+    it('the plan leaves the long project out as not run, and the others still get their batches', () => {
+      const plan = planRegression(REGRESSION_SCOPE_DEFAULT, cat, okAv);
+      expect(plan.projects).toEqual([edge, 'short']);
+      expect(plan.report.ran.map((r) => r.name)).toEqual([edge, 'short']);
+      expect(plan.report.excluded).toContainEqual({
+        part: 'e2e',
+        name: 'a'.repeat(120),
+        reason: 'not_available',
+        selected: true,
+        detail: NAME_TOO_LONG_TEXT,
+      });
+      expect(renderExcludedSection(plan.report).join('\n')).toContain(
+        `not run (not available on this computer: ${NAME_TOO_LONG_TEXT})`,
+      );
+      const targets = planSuiteBatches(named, {
+        batchTargetMin: 20,
+        projects: plan.projects,
+      }).batches.flatMap((x) => x.targets);
+      expect(new Set(targets)).toEqual(new Set([edge, 'short']));
+    });
+
+    it('a scope may not newly name a name over 120 characters or a flagged area', () => {
+      const none = sc({});
+      expect(longAreaNameProblems(sc({ e2eAreasOff: [edge] }), none, [cat])).toEqual([]);
+      const over = longAreaNameProblems({ ...none, e2eAreasOff: [long] }, none, [cat]);
+      expect(over).toHaveLength(1);
+      expect(over[0]).toContain('is over 120 characters');
+      const flagged = longAreaNameProblems(sc({ e2eAreasOff: ['a'.repeat(120)] }), none, [cat]);
+      expect(flagged).toHaveLength(1);
+      expect(flagged[0]).toContain(NAME_TOO_LONG_TEXT);
+      // a name already stored is not checked again
+      const stored = sc({ e2eAreasOff: ['a'.repeat(120)] });
+      expect(longAreaNameProblems(stored, stored, [cat])).toEqual([]);
     });
   });
 });
