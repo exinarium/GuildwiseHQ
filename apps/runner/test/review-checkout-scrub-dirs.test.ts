@@ -74,6 +74,18 @@ describe('the PR review checkout has the sandbox scrub mount points before it be
         expect(sh(co.path, 'git', ['rev-parse', 'HEAD'])).toBe(headSha);
         expect(() => writeFileSync(join(co.path, '.git', 'modules'), 'x')).toThrow(/EACCES/);
         expect(() => writeFileSync(join(co.path, '.git', 'x'), 'x')).toThrow(/EACCES/);
+        // the template-less init makes no info/: .git/info/exclude is a sandbox mount point too
+        // (bwrap: Can't create file at <checkout>/.git/info/exclude: Read-only file system), made before the write bit goes
+        const info = lstatSync(join(co.path, '.git', 'info'));
+        expect(info.isDirectory()).toBe(true);
+        expect(info.isSymbolicLink()).toBe(false);
+        expect(info.mode & 0o222).toBe(0);
+        const exclude = lstatSync(join(co.path, '.git', 'info', 'exclude'));
+        expect(exclude.isFile()).toBe(true);
+        expect(exclude.size).toBe(0);
+        expect(exclude.mode & 0o222).toBe(0);
+        expect(() => writeFileSync(join(co.path, '.git', 'info', 'exclude'), 'x')).toThrow(/EACCES/);
+        expect(() => writeFileSync(join(co.path, '.git', 'info', 'x'), 'x')).toThrow(/EACCES/);
         expect(sh(co.path, 'git', ['status', '--porcelain'])).not.toMatch(/^ ?[MDA]/m);
       } finally {
         await removeReviewCheckout(runDir);
