@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -21,8 +22,10 @@ import {
   codexRoleProblem,
   devopsUnboxedProblem,
   isPathLimitedEdit,
+  pathLimitedEditRefusal,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { launchMacScopedBox, probeMacScopedBox } from '../box/macos-launch.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -30,7 +33,7 @@ import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
-import { harnessWriteScope, withWriteScope } from '../sandbox/path-limited.ts';
+import { harnessWriteScope, scopedLauncherFor, withWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -40,6 +43,7 @@ import {
   agentEnv,
   BRANCH_MOVING_DENIED,
   GIT_PUSH_DENIED,
+  HOME_SECRETS,
   inside,
   STASH_REMOVING_DENIED,
   shellDeny,
@@ -669,6 +673,10 @@ export interface CodexHost {
   launch?: (l: HarnessLaunch) => Promise<LaunchedHarness>;
   /** Test hook (harness sandbox): the self-test result. */
   harnessProbe?: () => { ok: boolean; reason: string };
+  /** Test hook (macOS path-limited edit): the Seatbelt box's self-test result (default: `probeMacScopedBox`). */
+  seatbeltProbe?: () => { ok: boolean; reason: string };
+  /** Test hook (macOS path-limited edit): start the command without sandbox-exec (default: `launchMacScopedBox`). */
+  macLaunch?: typeof launchMacScopedBox;
   /** Linux, Codex's own profile: the `sandbox.mainCloneShield` switch (default `auto`). */
   mainCloneShield?: 'auto' | 'off';
   /** Test hook (main-clone shield): where bwrap is. */
@@ -960,12 +968,24 @@ export class CodexAdapter implements RuntimeAdapter {
 
   // -------------------------------------------------------------------------------------------- session
 
+  /** macOS, path-limited edit: the runner's Seatbelt box replaces Codex's own profile (it is never nested in it). */
+  private seatbeltScoped(pathLimited: boolean): boolean {
+    return pathLimited && scopedLauncherFor(this.host.platform ?? process.platform) === 'seatbelt';
+  }
+
+  private seatbeltProbe(): { ok: boolean; reason: string } {
+    return this.host.seatbeltProbe?.() ?? probeMacScopedBox(this.host.platform ?? process.platform);
+  }
+
   private assertRole(roleKey: string, isDevops: boolean | undefined, permissions: AgentPermissions): void {
     // Q68: a role without a shell runs only where the runner's harness sandbox makes the box's shell aom-only
-    const problem = codexRoleProblem(
-      { roleKey, isDevops: isDevops === true, permissions },
-      { harness: this.sandboxKind() === 'harness' },
-    );
+    // GWP-487: a path-limited role on macOS runs where the runner's Seatbelt box starts (`osWriteLimit`)
+    const role = { roleKey, isDevops: isDevops === true, permissions };
+    const seatbelt = !isDevops && this.seatbeltScoped(isPathLimitedEdit(role));
+    const problem = codexRoleProblem(role, {
+      harness: this.sandboxKind() === 'harness',
+      ...(seatbelt ? { osWriteLimit: this.seatbeltProbe().ok } : {}),
+    });
     if (problem) throw new Error(`codex_role_refused: ${problem}`);
   }
 
@@ -1434,10 +1454,16 @@ export class CodexAdapter implements RuntimeAdapter {
       extraHosts?: string[];
     },
   ): Promise<RuntimeSession> {
-    const sb = await this.probeSandbox();
+    const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
+    const sb = seatbelt ? this.seatbeltProbe() : await this.probeSandbox();
     if (!sb.ok) throw new Error(`the Codex sandbox is unavailable: ${sb.reason}`);
     const sel = this.authSelection(input.orgId, input.account);
     if (sel.via === 'none') throw new Error(sel.reason);
+    // macOS has no second sandbox for the shell: the login file would be readable by the agent's commands
+    if (seatbelt && sel.via === 'login')
+      throw new Error(
+        `runtime_role_refused: ${pathLimitedEditRefusal("the login file cannot be kept from the agent's commands in the macOS sandbox; use an API key")}`,
+      );
     const { codexHome, own, files } = this.openSession(input, o.perms, o.roleKey, true);
     try {
       return await this.runHarnessIn(input, o, sel, codexHome, own, files);
@@ -1465,24 +1491,31 @@ export class CodexAdapter implements RuntimeAdapter {
     files: ReturnType<CodexAdapter['prepareSessionHome']>,
   ): Promise<RuntimeSession> {
     await this.prepareLogin(codexHome, input.account);
-    const shellEnv = { ...this.shellEnv(input), ...proxyEnv(BRIDGE_PORT) };
-    const cmd = buildCodexHarnessCommand(
-      {
-        prompt: o.prompt,
-        cwd: input.cwd,
-        model: input.agent.model,
-        ...(input.agent.effort ? { effort: input.agent.effort } : {}),
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        shellEnv,
-        web: o.perms.allowedTools.includes('web'),
-        codexHome: own.dir,
-        auth: sel.via,
-        bridgePort: BRIDGE_PORT,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    this.withExtra(cmd);
+    const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
+    // macOS: the bridge's loopback port is reachable by other local processes, so the key route checks a stand-in of its own
+    const bearer = seatbelt ? `aom-codex-box-${randomBytes(24).toString('base64url')}` : undefined;
+    const cmdFor = (port: number): CodexCommand => {
+      const c = buildCodexHarnessCommand(
+        {
+          prompt: o.prompt,
+          cwd: input.cwd,
+          model: input.agent.model,
+          ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          shellEnv: { ...this.shellEnv(input), ...proxyEnv(port) },
+          web: o.perms.allowedTools.includes('web'),
+          codexHome: own.dir,
+          auth: sel.via,
+          bridgePort: port,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      if (bearer && sel.via === 'key') c.env.CODEX_API_KEY = bearer;
+      this.withExtra(c);
+      return c;
+    };
+    const cmd = cmdFor(BRIDGE_PORT);
     const authFile = join(codexHome, 'auth.json');
     const testServices = harnessTestServices(input, o.roleKey, o.chat);
     const launch: HarnessLaunch = {
@@ -1503,6 +1536,7 @@ export class CodexAdapter implements RuntimeAdapter {
                 prefix: '/openai',
                 upstream: this.host.upstream?.url ?? 'https://api.openai.com',
                 headers: { authorization: `Bearer ${sel.apiKey}` },
+                ...(bearer ? { bearer } : {}),
               },
             ],
           }
@@ -1524,7 +1558,26 @@ export class CodexAdapter implements RuntimeAdapter {
       ...(!o.perms.allowedTools.includes('shell') || o.chat ? { aomOnlyShell: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
-    const harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
+    let harness: LaunchedHarness;
+    if (seatbelt) {
+      // no shell shim on macOS: a role that needs the aom-only shell is refused (fail closed), the login was refused above;
+      // Codex's own `shell_environment_policy` (inherit none) keeps its key variable from the commands it starts
+      if (launch.aomOnlyShell)
+        throw new Error(
+          `runtime_role_refused: ${pathLimitedEditRefusal('a shell limited to aom cannot be enforced in the macOS sandbox')}`,
+        );
+      const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+      const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
+      harness = await (this.host.macLaunch ?? launchMacScopedBox)({
+        ...rest,
+        hiddenReads: [root, ...HOME_SECRETS.map((p) => join(this.realHome(), p))],
+        home: this.realHome(),
+        cmd: (port) => {
+          const c = cmdFor(port);
+          return { bin: c.bin, args: c.args, env: c.env };
+        },
+      });
+    } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new CodexStreamParser({
       model: input.agent.model,
       chat: o.chat,
@@ -1564,10 +1617,12 @@ export class CodexAdapter implements RuntimeAdapter {
       platform: this.host.platform ?? process.platform,
       codexSandbox: this.sandboxKind(),
       probe: () => probed,
+      seatbeltProbe: () => this.seatbeltProbe(),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });
-    if (this.sandboxKind() === 'harness')
+    // macOS: a path-limited session runs in the runner's Seatbelt box, never in Codex's own profile
+    if (this.sandboxKind() === 'harness' || (writeScope && this.seatbeltScoped(true)))
       return withWriteScope(
         await this.runHarness(input, {
           prompt: input.prompt,

@@ -1,46 +1,75 @@
 import { NOT_RUNNER_SANDBOX_REASON, pathLimitedEditRefusal } from '@aom/shared';
+import { probeMacScopedBox } from '../box/macos-launch.ts';
 import { type WriteScope, writeScopeFor } from './write-scope.ts';
 
 /**
  * Which enforcement a path-limited session (the architect, the writer: `isPathLimitedEdit`) gets (docs/RUNNER.md, "Path-limited
  * edit"). One explicit rule, never a silent fallback to an unconfined launch:
  * - `runner-box`: the runner's harness sandbox with a write scope (Linux and WSL2, the sandbox probe passes);
+ * - `seatbelt`: the runner's Seatbelt box with the same write scope (macOS, the Seatbelt probe passes);
  * - `refused`: the full refusal text, naming the guarantee and the reason, never the vendor.
  * The CLIs' own sandboxes (Codex's permission profile, Gemini's) are not counted as equivalent: none is proven by a test to keep
  * writes inside the allowed paths. The runner's sandbox mode setting does not apply: a path-limited session is boxed or refused.
  */
-export type PathLimitedEnforcement = { kind: 'runner-box' } | { kind: 'refused'; reason: string };
+export type PathLimitedEnforcement =
+  | { kind: 'runner-box' }
+  | { kind: 'seatbelt' }
+  | { kind: 'refused'; reason: string };
 
 export type PathLimitedRuntime = 'claude-code' | 'codex' | 'gemini' | 'opencode';
+
+type Probe = () => { ok: boolean; reason: string };
+
+const runProbe = (p: Probe): { ok: boolean; reason: string } => {
+  try {
+    return p();
+  } catch (err) {
+    return { ok: false, reason: (err as Error).message };
+  }
+};
 
 export function pathLimitedEnforcement(i: {
   runtime: PathLimitedRuntime;
   platform: NodeJS.Platform;
   /** Codex: which sandbox the session would use (its own profile on macOS or when configured `native`). */
   codexSandbox?: 'harness' | 'native';
-  probe: () => { ok: boolean; reason: string };
+  probe: Probe;
+  /** macOS: can the runner's Seatbelt box start here (default: `probeMacScopedBox`). */
+  seatbeltProbe?: Probe;
 }): PathLimitedEnforcement {
+  // macOS: the runner's Seatbelt box replaces every CLI's own sandbox (Codex's profile included) for these roles
+  if (i.platform === 'darwin') {
+    const sb = runProbe(i.seatbeltProbe ?? (() => probeMacScopedBox(i.platform)));
+    if (!sb.ok)
+      return {
+        kind: 'refused',
+        reason: pathLimitedEditRefusal(
+          `the runner's macOS sandbox (Seatbelt) cannot start here (${sb.reason})`,
+        ),
+      };
+    return { kind: 'seatbelt' };
+  }
   if (i.platform !== 'linux')
     return {
       kind: 'refused',
       reason: pathLimitedEditRefusal(
-        `the runner's sandbox runs on Linux and WSL2 only, and it is not available on ${i.platform === 'darwin' ? 'macOS' : i.platform}`,
+        `the runner's sandbox runs on Linux and WSL2 only, and it is not available on ${i.platform}`,
       ),
     };
   if (i.runtime === 'codex' && i.codexSandbox === 'native')
     return { kind: 'refused', reason: pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON) };
-  let probe: { ok: boolean; reason: string };
-  try {
-    probe = i.probe();
-  } catch (err) {
-    probe = { ok: false, reason: (err as Error).message };
-  }
+  const probe = runProbe(i.probe);
   if (!probe.ok)
     return {
       kind: 'refused',
       reason: pathLimitedEditRefusal(`the runner's sandbox cannot start here (${probe.reason})`),
     };
   return { kind: 'runner-box' };
+}
+
+/** Which launcher boxes a path-limited session on this platform (the selector has already said it can start). */
+export function scopedLauncherFor(platform: NodeJS.Platform): 'seatbelt' | 'bwrap' {
+  return platform === 'darwin' ? 'seatbelt' : 'bwrap';
 }
 
 /**
@@ -60,7 +89,8 @@ export function harnessWriteScope(i: {
   runtime: PathLimitedRuntime;
   platform: NodeJS.Platform;
   codexSandbox?: 'harness' | 'native';
-  probe: () => { ok: boolean; reason: string };
+  probe: Probe;
+  seatbeltProbe?: Probe;
   cwd: string;
   globs: string[];
   warn?: (m: string) => void;

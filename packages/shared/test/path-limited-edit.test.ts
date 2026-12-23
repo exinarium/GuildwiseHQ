@@ -7,9 +7,11 @@ import {
   GEMINI_RUNTIME,
   isPathLimitedEdit,
   OPENCODE_RUNTIME,
+  OS_WRITE_LIMIT_MISSING_REASON,
   pathLimitedEditRefusal,
   runtimeAllowsRole,
   runtimeRoleProblem,
+  runtimeRoleRefusal,
 } from '../src/index.ts';
 
 const perms = (over = {}) => ({
@@ -102,6 +104,38 @@ describe('path-limited edit on every runtime', () => {
   it('a business role (edit, no write path) is not path-limited', () => {
     expect(isPathLimitedEdit(business)).toBe(false);
     expect(isPathLimitedEdit({ roleKey: 'x', permissions: perms({ writableGlobs: [] }) })).toBe(false);
+  });
+
+  it('macOS: the OS write limit decides (Seatbelt available: allowed; not available: refused on every runtime)', () => {
+    // Codex in its own sandbox on macOS: the runner's Seatbelt box replaces it when it can start
+    expect(codexRoleProblem(architect, { harness: false })).toMatch(/has not been proven/);
+    expect(codexRoleProblem(architect, { harness: false, osWriteLimit: true })).toBeNull();
+    expect(codexRoleProblem(writer, { harness: false, osWriteLimit: true })).toBeNull();
+    for (const runtime of ['claude-code', CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
+      for (const role of [architect, writer, custom]) {
+        const r = runtimeRoleRefusal(runtime, role, { harness: false, osWriteLimit: false });
+        expect(r?.guarantee).toBe('path_scoped_writes');
+        expect(r?.message).toBe(pathLimitedEditRefusal(OS_WRITE_LIMIT_MISSING_REASON));
+        expect(r?.message).not.toMatch(VENDORS);
+        expect(runtimeRoleProblem(runtime, role, { osWriteLimit: false })).toMatch(/Seatbelt on macOS/);
+      }
+      // other roles are not touched by the flag
+      expect(
+        runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() }, { osWriteLimit: false }),
+      ).toBe(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() }));
+    }
+    // the server and the web (no environment): unchanged, allowed
+    expect(runtimeRoleProblem('claude-code', architect)).toBeNull();
+    expect(runtimeRoleProblem(GEMINI_RUNTIME, writer)).toBeNull();
+    expect(runtimeRoleProblem('claude-code', architect, { osWriteLimit: true })).toBeNull();
+    // DevOps and the CEO keep their own rules
+    expect(
+      runtimeRoleProblem(
+        'claude-code',
+        { roleKey: 'devops', isDevops: true, permissions: perms() },
+        { osWriteLimit: false },
+      ),
+    ).toBeNull();
   });
 
   it('Claude Code backends accept the architect and the writer (a gateway with a local model included)', () => {

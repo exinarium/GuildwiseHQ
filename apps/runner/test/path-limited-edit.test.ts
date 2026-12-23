@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFi
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type HarnessSandboxInput, harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
-import { harnessWriteScope, pathLimitedEnforcement } from '../src/sandbox/path-limited.ts';
+import { harnessWriteScope, pathLimitedEnforcement, scopedLauncherFor } from '../src/sandbox/path-limited.ts';
 import { dirOfGlob, writeScopeFor } from '../src/sandbox/write-scope.ts';
 import { homeTemp } from './bin-home.ts';
 
@@ -98,6 +98,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
     ['gemini', 'linux', undefined, up, 'runner-box'],
     ['opencode', 'linux', undefined, up, 'runner-box'],
     ['codex', 'linux', 'native', up, 'refused'],
+    // darwin without a working Seatbelt box (no sandbox-exec on this Linux host): refused whatever the bwrap probe says
     ['codex', 'darwin', 'native', up, 'refused'],
     ['claude-code', 'darwin', undefined, up, 'refused'],
     ['opencode', 'win32', undefined, up, 'refused'],
@@ -116,6 +117,79 @@ describe('pathLimitedEnforcement: the whole table', () => {
       expect(e.reason).toMatch(/^path-limited edit cannot be enforced on this workstation: /);
       expect(e.reason).not.toMatch(VENDOR);
     }
+  });
+
+  const sbUp = () => ({ ok: true, reason: 'Seatbelt box (sandbox-exec) with a write scope' });
+  const sbDown = () => ({ ok: false, reason: 'sandbox-exec is missing (macOS only)' });
+  it.each([
+    ['claude-code', undefined],
+    ['codex', 'native'],
+    ['codex', 'harness'],
+    ['gemini', undefined],
+    ['opencode', undefined],
+  ] as const)(
+    'darwin: %s (%s) gets the Seatbelt box when it starts, the refusal when not',
+    (runtime, codexSandbox) => {
+      const base = { runtime, platform: 'darwin' as const, ...(codexSandbox ? { codexSandbox } : {}) };
+      // the bwrap probe is never asked on macOS
+      const probe = () => {
+        throw new Error('the bwrap probe must not run on macOS');
+      };
+      expect(pathLimitedEnforcement({ ...base, probe, seatbeltProbe: sbUp })).toEqual({ kind: 'seatbelt' });
+      const down = pathLimitedEnforcement({ ...base, probe, seatbeltProbe: sbDown });
+      expect(down.kind).toBe('refused');
+      if (down.kind === 'refused') {
+        expect(down.reason).toBe(
+          "path-limited edit cannot be enforced on this workstation: the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+        );
+        expect(down.reason).not.toMatch(VENDOR);
+      }
+      const thrown = pathLimitedEnforcement({
+        ...base,
+        probe,
+        seatbeltProbe: () => {
+          throw new Error('profile rejected');
+        },
+      });
+      expect(thrown).toMatchObject({
+        kind: 'refused',
+        reason: expect.stringMatching(/Seatbelt.*profile rejected/),
+      });
+    },
+  );
+
+  it('linux never asks the Seatbelt probe; win32 keeps its refusal', () => {
+    const seatbeltProbe = () => {
+      throw new Error('must not run');
+    };
+    expect(
+      pathLimitedEnforcement({ runtime: 'claude-code', platform: 'linux', probe: up, seatbeltProbe }),
+    ).toEqual({
+      kind: 'runner-box',
+    });
+    expect(
+      pathLimitedEnforcement({ runtime: 'gemini', platform: 'win32', probe: up, seatbeltProbe: up }),
+    ).toEqual({
+      kind: 'refused',
+      reason:
+        "path-limited edit cannot be enforced on this workstation: the runner's sandbox runs on Linux and WSL2 only, and it is not available on win32",
+    });
+    expect(scopedLauncherFor('darwin')).toBe('seatbelt');
+    expect(scopedLauncherFor('linux')).toBe('bwrap');
+  });
+
+  it('harnessWriteScope on darwin with the Seatbelt box up returns the scope', () => {
+    const wt = repo();
+    const s = harnessWriteScope({
+      pathLimited: true,
+      runtime: 'claude-code',
+      platform: 'darwin',
+      probe: () => ({ ok: false, reason: 'no bwrap' }),
+      seatbeltProbe: sbUp,
+      cwd: wt,
+      globs: ['docs/**'],
+    });
+    expect(s?.dirs).toEqual([join(wt, 'docs')]);
   });
 
   it('a probe that throws refuses (fail closed)', () => {

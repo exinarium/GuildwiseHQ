@@ -11,6 +11,8 @@
  * Not tested on a Mac here (no Mac on the DevBox): unit tests check the generated text only; Mac QA is required.
  */
 
+import type { Mount } from '../sandbox/harness-sandbox.ts';
+
 export interface MacProfileInput {
   level: 'inner' | 'outer';
   home: string;
@@ -45,7 +47,14 @@ export const MACH_NEVER: readonly string[] = [
   'com.apple.securityd',
 ];
 
-const lit = (p: string): string => JSON.stringify(p);
+/** A path as an SBPL string literal. */
+export const lit = (p: string): string => JSON.stringify(p);
+
+/** SBPL filters: `(subpath "a") (subpath "b")` and `(literal "a") ...`. Shared by every macOS profile generator. */
+export const subpaths = (paths: readonly string[]): string =>
+  paths.map((p) => `(subpath ${lit(p)})`).join(' ');
+export const literals = (paths: readonly string[]): string =>
+  paths.map((p) => `(literal ${lit(p)})`).join(' ');
 
 /**
  * The system folders both profiles let every process read (`/dev` apart). devops-box-access: also the system part of the boxed
@@ -86,6 +95,106 @@ export function macDevopsProfile(i: MacProfileInput): string {
     `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
     ...(i.ipcSocket ? [`(allow network-outbound (literal ${lit(i.ipcSocket)}))`] : []),
     ...(i.dockerSocket ? [`(allow network-outbound (literal ${lit(i.dockerSocket)}))`] : []),
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
+/** Where a path-limited session may start programs from besides its mounted paths: the system and the developer tools. */
+export const MAC_SCOPED_EXEC: readonly string[] = [
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/System',
+  '/Library/Apple',
+  '/Library/Developer/CommandLineTools',
+];
+
+/** The devices every session writes to (its output, the terminal, the null device). */
+const MAC_SCOPED_DEVICES: readonly string[] = [
+  '/dev/null',
+  '/dev/tty',
+  '/dev/stdout',
+  '/dev/stderr',
+  '/dev/dtracehelper',
+];
+
+export interface MacScopedProfileInput {
+  /**
+   * `harnessMounts(plan)` of the session, every dest already turned into its real path (Seatbelt checks the resolved path).
+   * The same list the Linux box is built from: one source of what is visible and what is writable.
+   */
+  mounts: Mount[];
+  /** Mount dests that are regular files (a write rule names the file itself, not a folder below it). */
+  fileDests?: readonly string[];
+  /** Hidden from reads unless a mount re-opens them: the runner's data directory, the owner's secret paths. */
+  hiddenReads: readonly string[];
+  /** The owner's home (`~/Library/LaunchAgents` write deny; `~/.claude`, `~/.claude.json`, the keychains read deny). */
+  home: string;
+  proxyPort: number;
+  ipcSocket?: string;
+}
+
+/**
+ * GWP-487: the Seatbelt profile of a path-limited edit session (the architect, the writer) on macOS, the counterpart of the
+ * bubblewrap box on Linux (docs/RUNNER.md, "Path-limited edit"). Seatbelt applies the LAST matching rule, so:
+ * - reads: the whole filesystem, minus `hiddenReads` and the owner's Claude login and keychains, re-opened for every path the
+ *   plan mounts, minus the masked secret files of the reference repositories;
+ * - writes: the mounts in the order bubblewrap binds them (parents first, by dest length): a `bind` allows, a `ro-bind` or a
+ *   mask denies, so a read-only child (a protected git path, the ref fence, the session's own settings) wins over its writable
+ *   parent, and a writable scope folder wins over the read-only working folder. Nothing else is writable apart from the
+ *   standard devices (no shared `/tmp`: the session's temp folder is one of the mounts);
+ * - programs only from the system, the developer tools and the mounted paths; signals and process info only within the box;
+ * - network only to the egress proxy's loopback port and the runner's IPC socket; the `mach-lookup` allowlist of the DevOps
+ *   profile (no launchd jobs, LaunchServices, AppleEvents or keychain).
+ * Pure: unit tested on Linux by its text; Mac QA is required.
+ */
+export function macScopedProfile(i: MacScopedProfileInput): string {
+  const files = new Set(i.fileDests ?? []);
+  const shown = [
+    ...new Set(i.mounts.filter((m) => m.kind === 'bind' || m.kind === 'ro-bind').map((m) => m.dest)),
+  ];
+  const nullMasks = i.mounts.filter((m) => m.kind === 'ro-null').map((m) => m.dest);
+  const dirMasks = i.mounts.filter((m) => m.kind === 'tmpfs').map((m) => m.dest);
+  const target = (d: string): string => (files.has(d) ? `(literal ${lit(d)})` : `(subpath ${lit(d)})`);
+  // bubblewrap's order: parents before children (a stable sort), duplicates dropped
+  const ordered = [...i.mounts].sort((a, b) => a.dest.length - b.dest.length);
+  const seen = new Set<string>();
+  const writes: string[] = [];
+  for (const m of ordered) {
+    const key = `${m.kind}:${m.dest}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (m.kind === 'bind') writes.push(`(allow file-write* ${target(m.dest)})`);
+    else if (m.kind === 'ro-bind') writes.push(`(deny file-write* ${target(m.dest)})`);
+    else if (m.kind === 'ro-null') writes.push(`(deny file-write* (literal ${lit(m.dest)}))`);
+    else writes.push(`(deny file-write* (subpath ${lit(m.dest)}))`);
+  }
+  const hidden = [
+    ...i.hiddenReads.map((p) => `(subpath ${lit(p)})`),
+    `(subpath ${lit(`${i.home}/.claude`)})`,
+    `(literal ${lit(`${i.home}/.claude.json`)})`,
+    `(subpath ${lit(`${i.home}/Library/Keychains`)})`,
+  ];
+  const lines = [
+    '(version 1)',
+    '(deny default)',
+    '(allow process-fork)',
+    `(allow process-exec ${subpaths([...MAC_SCOPED_EXEC, ...shown])})`,
+    '(allow sysctl-read)',
+    '(allow signal (target same-sandbox))',
+    '(allow process-info* (target same-sandbox))',
+    '(allow file-read*)',
+    `(deny file-read* ${hidden.join(' ')})`,
+    ...(shown.length ? [`(allow file-read* ${shown.map(target).join(' ')})`] : []),
+    ...(nullMasks.length || dirMasks.length
+      ? [`(deny file-read* ${[literals(nullMasks), subpaths(dirMasks)].filter(Boolean).join(' ')})`]
+      : []),
+    ...writes,
+    `(allow file-write* ${literals(MAC_SCOPED_DEVICES)})`,
+    `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
+    `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,
+    `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
+    ...(i.ipcSocket ? [`(allow network-outbound (literal ${lit(i.ipcSocket)}))`] : []),
   ];
   return `${lines.join('\n')}\n`;
 }

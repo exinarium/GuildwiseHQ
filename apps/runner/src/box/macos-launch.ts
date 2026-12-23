@@ -1,11 +1,23 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathLimitedEditRefusal } from '@aom/shared';
+import { type HarnessLaunch, type LaunchedHarness, SHELL_DOMAINS } from '../adapters/harness-session.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
-import { proxyEnv } from '../sandbox/harness-sandbox.ts';
+import { harnessMounts, type Mount, proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { isModelApiHost } from './launch.ts';
-import { type MacProfileInput, macDevopsProfile } from './macos-profile.ts';
+import { type MacProfileInput, macDevopsProfile, macScopedProfile } from './macos-profile.ts';
 
 /**
  * quiet-approvals phase B, S5: the DevOps boxes on macOS. The inner and the outer box are alternative Seatbelt profiles
@@ -84,4 +96,194 @@ export async function launchMacBox(o: {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+// ------------------------------------------------------------------------------------------------ path-limited edit (GWP-487)
+
+/** The path as Seatbelt sees it (`/tmp`, `/var`, `/etc` are links to `/private/...` on macOS); as given when it does not exist. */
+export function realOrSelf(p: string, realpath: (p: string) => string = realpathSync): string {
+  try {
+    return realpath(p);
+  } catch {
+    return p;
+  }
+}
+
+/** The mounts with every dest resolved, and the dests that are regular files. */
+export function resolvedMounts(
+  mounts: Mount[],
+  realpath: (p: string) => string = realpathSync,
+  isFile: (p: string) => boolean = (p) => {
+    try {
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  },
+): { mounts: Mount[]; fileDests: string[] } {
+  const out = mounts.map((m) => ({ ...m, dest: realOrSelf(m.dest, realpath) }));
+  return {
+    mounts: out,
+    fileDests: out.filter((m) => m.kind !== 'tmpfs' && isFile(m.dest)).map((m) => m.dest),
+  };
+}
+
+export interface MacScopedLaunch extends Omit<HarnessLaunch, 'cmd'> {
+  /** Hidden from reads unless the plan mounts them: the runner's data directory, the owner's secret paths. */
+  hiddenReads: string[];
+  /** The owner's real home. */
+  home: string;
+  /** Built after the bridge exists: the model's base URL and the proxy variables need its port. */
+  cmd: (port: number) => { bin: string; args: string[]; env: Record<string, string> };
+  /** Test hooks. */
+  realpath?: (p: string) => string;
+  missing?: () => string | null;
+}
+
+/**
+ * Path-limited edit on macOS: the session's command in a Seatbelt box generated from the same mount plan as the Linux box
+ * (`harnessMounts`), with its egress proxy behind a runner-side loopback port. Fails closed: no `sandbox-exec`, no write scope,
+ * or a launch that needs a file or variable hidden from the agent's commands (macOS has no second sandbox for the shell)
+ * throws, and nothing starts.
+ */
+export async function launchMacScopedBox(l: MacScopedLaunch): Promise<LaunchedHarness> {
+  const missing = (l.missing ?? macBoxMissing)();
+  if (missing) throw new Error(`runtime_role_refused: ${pathLimitedEditRefusal(missing)}`);
+  if (!l.sandbox.writeScope) throw new Error('the macOS scoped box is for path-limited sessions only');
+  if (l.hiddenFromShell?.length || l.unsetForShell?.length || l.aomOnlyShell || l.replaceShell)
+    throw new Error(
+      `runtime_role_refused: ${pathLimitedEditRefusal("a credential cannot be kept from the agent's commands in the macOS sandbox")}`,
+    );
+  const dir = mkdtempSync(join(tmpdir(), 'aom-mac-'));
+  chmodSync(dir, 0o700);
+  const socketPath = join(dir, 'p.sock');
+  let proxy: EgressProxy | undefined;
+  let bridge: { port: number; close(): Promise<void> } | undefined;
+  const stop = async (): Promise<void> => {
+    await bridge?.close().catch(() => undefined);
+    await proxy?.close().catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    proxy = await startEgressProxy({
+      socketPath,
+      allowedHosts: [...l.cliHosts, ...SHELL_DOMAINS, ...(l.extraHosts ?? [])],
+      ...(l.routes ? { routes: l.routes } : {}),
+      ...(l.onDeny ? { onDeny: l.onDeny } : {}),
+      ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
+      ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
+      ...(l.testServices?.length ? { testServices: l.testServices } : {}),
+      ...(l.proxyTest ?? {}),
+    });
+    bridge = await startTcpBridge(socketPath);
+    const rp = l.realpath ?? realpathSync;
+    const { mounts, fileDests } = resolvedMounts(
+      harnessMounts({ ...l.sandbox, proxySocket: socketPath }),
+      rp,
+    );
+    const file = join(dir, 'scoped.sb');
+    writeFileSync(
+      file,
+      macScopedProfile({
+        mounts,
+        fileDests,
+        hiddenReads: l.hiddenReads.map((p) => realOrSelf(p, rp)),
+        home: realOrSelf(l.home, rp),
+        proxyPort: bridge.port,
+        ...(l.sandbox.ipcSocket ? { ipcSocket: realOrSelf(l.sandbox.ipcSocket, rp) } : {}),
+      }),
+      { mode: 0o600 },
+    );
+    const command = macBoxCommand(file, l.cmd(bridge.port), bridge.port);
+    let done = false;
+    return {
+      command,
+      proxy,
+      cleanup: async () => {
+        if (done) return;
+        done = true;
+        await stop();
+      },
+    };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+}
+
+const SCOPED_PROBE_TTL_MS = 10 * 60_000;
+let scopedProbeCache: { at: number; result: { ok: boolean; reason: string } } | undefined;
+
+/**
+ * Can the path-limited Seatbelt box start here, and does it hold? Runs `sandbox-exec` with a profile from the same generator
+ * and a write scope of one folder: a write inside it must work AND a write next to it must fail. Cached ten minutes; `run`
+ * and `exists` are test hooks (with `run`, nothing is cached).
+ */
+export function probeMacScopedBox(
+  platform: NodeJS.Platform = process.platform,
+  now: () => number = Date.now,
+  run?: (bin: string, args: string[], cwd: string) => { status: number | null; stderr: string },
+  exists?: (p: string) => boolean,
+): { ok: boolean; reason: string } {
+  if (platform !== 'darwin') return { ok: false, reason: 'the Seatbelt box runs on macOS only' };
+  const missing = macBoxMissing(exists);
+  if (missing) return { ok: false, reason: missing };
+  const t = now();
+  if (!run && scopedProbeCache && t - scopedProbeCache.at < SCOPED_PROBE_TTL_MS)
+    return scopedProbeCache.result;
+  let result: { ok: boolean; reason: string };
+  const dir = realOrSelf(mkdtempSync(join(tmpdir(), 'aom-sprobe-')));
+  try {
+    const cwd = join(dir, 'cwd');
+    for (const d of ['cwd/in', 'cwd/out', 'home', 'tmp']) mkdirSync(join(dir, d), { recursive: true });
+    const mounts = harnessMounts({
+      cwd,
+      readOnlyCwd: false,
+      writeScope: { dirs: [join(cwd, 'in')], files: [] },
+      home: join(dir, 'home'),
+      scratch: join(dir, 'home'),
+      tmp: join(dir, 'tmp'),
+      writable: [],
+      readonly: [],
+      readDirs: [],
+      gitDirs: [],
+      mayCommit: false,
+    });
+    const file = join(dir, 'p.sb');
+    writeFileSync(
+      file,
+      macScopedProfile({ mounts, hiddenReads: [], home: join(dir, 'home'), proxyPort: 1 }),
+      {
+        mode: 0o600,
+      },
+    );
+    const args = ['-f', file, '/bin/sh', '-c', 'touch in/x && ! touch out/y 2>/dev/null'];
+    const r = run
+      ? run(SANDBOX_EXEC, args, cwd)
+      : (() => {
+          const x = spawnSync(SANDBOX_EXEC, args, { encoding: 'utf8', timeout: 20_000, cwd });
+          return { status: x.status, stderr: `${x.stderr ?? ''}` };
+        })();
+    const text = r.stderr.trim().split('\n')[0]?.slice(0, 200) ?? '';
+    result =
+      r.status === 0
+        ? { ok: true, reason: 'Seatbelt box (sandbox-exec) with a write scope' }
+        : {
+            ok: false,
+            reason: text
+              ? `the Seatbelt profile was rejected: ${text}`
+              : `the Seatbelt box does not keep writes inside the allowed paths (exit ${r.status})`,
+          };
+  } catch (err) {
+    result = { ok: false, reason: `the Seatbelt box cannot start: ${(err as Error).message}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  if (!run) scopedProbeCache = { at: t, result };
+  return result;
+}
+
+/** Test hook: forget the cached Seatbelt probe. */
+export function resetMacScopedProbe(): void {
+  scopedProbeCache = undefined;
 }
