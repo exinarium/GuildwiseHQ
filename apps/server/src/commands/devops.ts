@@ -17,6 +17,7 @@ import {
   type DevOpsRequestDto,
   type DevOpsRequester,
   type DevOpsRequestOrigin,
+  type DevOpsRuntimeRefusal,
   DevopsApprovalDataSchema,
   DevopsDoneDataSchema,
   DevopsNotNeededDataSchema,
@@ -51,6 +52,7 @@ import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
 import { cardThreadNote } from './devops-ada.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
+import { refusedWorkOf, runtimeRefusalText } from './devops-refusal.ts';
 import {
   autoApprovalEvents,
   devopsQuestionEvents,
@@ -1740,8 +1742,27 @@ export function devopsShiftEndEvents(
   refusedLocally = false,
   /** A20: the request waits in a park: the thread gets this one message (`''`: none, a probe was refused again). */
   parkedMessage?: string,
+  /** GWP-562: refused for the workstation's DevOps runtime: closed as failed with the reason, never re-queued. */
+  runtimeRefused?: { refusal: DevOpsRuntimeRefusal; card?: Row | null },
 ): AppendInput[] {
   if (req.status !== 'running') return [];
+  if (runtimeRefused) {
+    const { refusal, card } = runtimeRefused;
+    const text = runtimeRefusalText(refusal).slice(0, 2000);
+    return [
+      {
+        streamId: streamId.thread(req.id),
+        event: {
+          type: 'DevOpsRequestCompleted',
+          payload: { requestId: req.id, status: 'failed', summary: text, refusal },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(orgId),
+      },
+      threadMessage(req.thread_id, orgId, { kind: 'system' }, 'system', text, { runtimeRefusal: refusal }),
+      ...cardThreadNote(card, text, { devopsRequestId: req.id, runtimeRefusal: refusal }),
+    ];
+  }
   // REVIEW S1: refused at the workstation (a local no, or no answer in 24 h) ends the request; a re-queue held it again
   const requeue = !refusedLocally && (outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped');
   const text = refusedLocally
@@ -1784,9 +1805,22 @@ export async function endDevopsShift(
     refusedLocally?: boolean;
     /** A20: the work is parked (grant or box setup missing): one thread message at the start, none later. */
     parkedMessage?: string;
+    /** GWP-562: the runner refused the shift for its DevOps runtime (the request is closed, not re-queued). */
+    runtimeRefused?: { runtime: string; why: string };
   } = {},
 ): Promise<AppendInput[]> {
   const req = await runningRequestOfShift(tx, shift.id);
+  const refused =
+    req && req.status === 'running' && extra.runtimeRefused
+      ? {
+          refusal: {
+            runtime: extra.runtimeRefused.runtime.slice(0, 60) || 'unknown',
+            what: refusedWorkOf(req),
+            why: extra.runtimeRefused.why.slice(0, 2000),
+          },
+          card: req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : null,
+        }
+      : undefined;
   const events: AppendInput[] = [
     {
       streamId: streamId.shift(shift.id),
@@ -1815,6 +1849,7 @@ export async function endDevopsShift(
         extra.finalText,
         extra.refusedLocally,
         extra.parkedMessage,
+        refused,
       ),
     );
   events.push(...cardFenceNotice(shift, extra.guardViolations ?? []));

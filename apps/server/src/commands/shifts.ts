@@ -100,6 +100,7 @@ import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { applyDevopsReport, endDevopsShift } from './devops.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
+import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
@@ -1875,10 +1876,13 @@ export async function applyShiftRejected(
           ctx.services.runners.get(ws.id)?.pushesDevopsState === true,
         )
       : undefined;
+    // GWP-562: refused for the DevOps runtime: the request is closed with the reason (a park keeps priority)
+    const refusedWhy = block ? null : runtimeRefusalOf(msg);
     await ctx.store.append(
       await endDevopsShift(tx, s, 'rejected', {
         finalText: msg.detail,
         ...(park ? { parkedMessage: park.first ? park.text : '' } : {}),
+        ...(refusedWhy ? { runtimeRefused: { runtime: String(s.runtime ?? ''), why: refusedWhy } } : {}),
         ...(msg.refusedLocally ? { refusedLocally: true } : {}),
         // T9: a usage limit or an expired login still reports what the card worktree check could not revert
         ...(msg.guardViolations?.length ? { guardViolations: msg.guardViolations } : {}),
