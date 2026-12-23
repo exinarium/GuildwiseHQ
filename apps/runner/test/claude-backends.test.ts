@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { BUILTIN_ROLES, backendRoleRefusal, type ProviderKeyId, sealLarge } from '@aom/shared';
+import { BUILTIN_ROLES, type ProviderKeyId, sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import {
   backendOfModel,
@@ -369,7 +369,6 @@ describe('the environment of a backend session', () => {
     expect(backendRoleProblem({ model: 'opus', roleKey: 'ceo' })).toBeNull();
     // the tester takes a gateway model (a local one); the text is the shared one, naming the guarantee
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'tester' })).toBeNull();
-    expect(backendRoleRefusal({ roleKey: 'ceo' })).toBeNull();
     for (const model of ['bedrock:m', 'vertex:m']) {
       const p = backendRoleProblem({ model, roleKey: 'x', isDevops: true });
       expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);

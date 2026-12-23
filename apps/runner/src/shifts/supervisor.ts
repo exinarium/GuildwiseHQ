@@ -33,7 +33,6 @@ import {
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
-  devopsWorkProblem,
   E2E_CHANGE_ROLES,
   type E2eChangeClaim,
   type E2eChangeEntry,
@@ -244,6 +243,7 @@ import {
   isReadOnlyScan,
   NO_OUTSIDE_REPORT,
   OUTSIDE_HINT,
+  outsideWay,
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
   scanRpcRefusal,
@@ -358,6 +358,7 @@ import { isMaintenanceChangeRpc, isMaintenanceRpc, KIND_OF } from '../maintenanc
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { devopsOuterProblem } from '../policy/devops-route.ts';
 import { MAINTENANCE_WORDS, type MaintenanceKind } from '../policy/maintenance.ts';
 import { maintenanceActionEntry } from '../policy/maintenance-log.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
@@ -875,13 +876,6 @@ interface ReportVerdict {
 
 /** Roles whose stages only read the code and record a verdict: they make no commits of their own. */
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
-
-/**
- * GWP-443: why this DevOps agent's runtime cannot work outside the inner box (opencode: no command guard there yet), or null
- * when a yes can run it outside (Claude Code). The same rule the runner applies before it holds anything.
- */
-const outerProblemOf = (msg: ShiftStartMsg): string | null =>
-  devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer');
 
 /** The tracker ticket key the card came from (`DCPL-4276`), the only reference that may appear in a commit message. */
 const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -2680,12 +2674,17 @@ export class ShiftSupervisor {
       }
     }
     // gate-fixes-1 F3: an outside run's Docker is decided once, here, before the texts that tell the model about it
-    if (s.devopsMode === 'outside' && msg.devops)
-      s.docker = dockerDecision(
-        msg.devops.access.allowDocker,
-        this.deps.dockerGate?.(),
-        this.deps.dockerUnavailable?.(),
-      );
+    if (s.devopsMode === 'outside' && msg.devops) {
+      // GWP-519: a runtime whose outer box has no Docker gatekeeper yet (opencode): unavailable, with its reason
+      const noDocker = this.outerBoxLacksOf(msg).docker;
+      s.docker = noDocker
+        ? { state: 'unavailable', reason: noDocker }
+        : dockerDecision(
+            msg.devops.access.allowDocker,
+            this.deps.dockerGate?.(),
+            this.deps.dockerUnavailable?.(),
+          );
+    }
     const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
@@ -2794,7 +2793,7 @@ export class ShiftSupervisor {
       if (areas) texts.prompt += `\n${areas.text}\n`;
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
-    if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(outerProblemOf(s.msg))}\n`;
+    if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(this.outerProblemOf(s.msg))}\n`;
     // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
     if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const section = this.deps.maintenance?.noteSection?.(msg.orgId);
@@ -2812,7 +2811,7 @@ export class ShiftSupervisor {
       else if (sr || s.recheck) texts.instructions += `\n${devopsRecheckNote(facts, 'first')}\n`;
     }
     if (s.devopsMode === 'outside' && s.docker)
-      texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.deps.toolchainWrite?.()?.dir)}\n`;
+      texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
       texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
     const tc = this.deps.toolchains?.resolve();
@@ -3078,7 +3077,7 @@ export class ShiftSupervisor {
     if (s.worktree && !s.releaseWriter) s.releaseWriter = await writerStart(s.worktree.path);
     // the maintenance permission: the state of the tool folders an approved outside run can write is recorded first
     if (s.devopsMode === 'outside' && msg.devops && msg.orgId && this.deps.maintenance?.recordOutsideRun) {
-      const tw = this.deps.toolchainWrite?.() ?? null;
+      const tw = this.outerToolchainWrite(msg);
       try {
         this.deps.maintenance.recordOutsideRun({
           shiftId: msg.shiftId,
@@ -3122,7 +3121,7 @@ export class ShiftSupervisor {
           ? {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
-              toolchainWrite: this.deps.toolchainWrite?.() ?? null,
+              toolchainWrite: this.outerToolchainWrite(msg),
               ...(s.onceWriteFolders?.length ? { onceWriteFolders: s.onceWriteFolders } : {}),
               ...(alwaysWrite.length ? { alwaysWriteFolders: alwaysWrite } : {}),
             }
@@ -3980,6 +3979,26 @@ export class ShiftSupervisor {
     };
   }
 
+  /**
+   * GWP-519: the one outer rule: why this DevOps agent cannot work outside the inner box (its runtime or backend, or the guard
+   * shell its runtime needs cannot run on this computer: the adapter's probe, fail closed), or null when a yes runs it in the
+   * outer safety box. The same rule the runner applies before it holds anything.
+   */
+  private outerProblemOf(msg: ShiftStartMsg): string | null {
+    return devopsOuterProblem(msg, this.deps.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null);
+  }
+
+  /** GWP-519: what the agent's runtime's outer box cannot provide yet (opencode: Docker, the tool-folder write). */
+  private outerBoxLacksOf(msg: ShiftStartMsg): { docker?: string; toolWrite?: string } {
+    return this.deps.adapters.get(msg.agent.runtime)?.outerBoxLacks?.() ?? {};
+  }
+
+  /** The tool folder an outer run may write: this computer's (the tick), unless the runtime's outer box cannot write it. */
+  private outerToolchainWrite(msg: ShiftStartMsg): import('../adapters/types.ts').ToolchainWrite | null {
+    if (this.outerBoxLacksOf(msg).toolWrite) return null;
+    return this.deps.toolchainWrite?.() ?? null;
+  }
+
   /** `aom toolchain ensure <tool>` of a DevOps shift (in the box, or outside it): the runner's recipe of one tool. */
   private async toolchainEnsureRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
     const tool = typeof params.tool === 'string' ? params.tool.trim() : '';
@@ -3987,7 +4006,7 @@ export class ShiftSupervisor {
       return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
     return this.deps.toolchainEnsure
       ? this.deps.toolchainEnsure(s.msg, tool)
-      : ({ ok: false, error: boxRefusal('toolchain ensure', outerProblemOf(s.msg)) } as IpcRpcResponse);
+      : ({ ok: false, error: boxRefusal('toolchain ensure', this.outerProblemOf(s.msg)) } as IpcRpcResponse);
   }
 
   /**
@@ -4084,7 +4103,7 @@ export class ShiftSupervisor {
         // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
-            return { ok: false, error: boxRefusal(req.method, outerProblemOf(s.msg)) } as IpcRpcResponse;
+            return { ok: false, error: boxRefusal(req.method, this.outerProblemOf(s.msg)) } as IpcRpcResponse;
           if (req.method === 'devops.outside') {
             if (s.recheckOnly)
               return {
@@ -5635,7 +5654,7 @@ export class ShiftSupervisor {
   private devopsOutside(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
     // GWP-443: a runtime that cannot work outside the box (opencode) is never told the owner will be asked; the session
     // goes on and reports what it could not do (the runner's holdOutside refuses the same ask as a backstop)
-    const outer = outerProblemOf(s.msg);
+    const outer = this.outerProblemOf(s.msg);
     if (outer)
       return {
         ok: false,
@@ -7586,7 +7605,7 @@ export class ShiftSupervisor {
       !/^\s*question:/i.test(String((report as { data?: { action?: unknown } }).data?.action ?? ''))
     )
       return rejected(
-        `You work inside the safety box: an approval is not asked from here. If the request needs something the box does not allow, run \`${OUTSIDE_HINT}\`.`,
+        `You work inside the safety box: an approval is not asked from here. ${outsideWay(this.outerProblemOf(s.msg))}`,
       );
     // GWP-34: a re-check session only closes the request as not needed; it never finishes, approves or runs it
     if (

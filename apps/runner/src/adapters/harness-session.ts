@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { endpointListed, hostKey } from '@aom/shared';
 import { GUARDED_MARKER } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
@@ -87,6 +88,47 @@ export interface LaunchedHarness {
   cleanup: () => Promise<void>;
 }
 
+const normHost = (h: string): string => hostKey(h.replace(/\.$/, ''));
+
+/**
+ * GWP-519: the owner's private endpoints a DevOps box may use: only those its model routes go to (a local model on the LAN),
+ * never the rest of the list. Runner-bare-bin S5: the route's host is still refused for direct traffic
+ * (`devopsBoxRefuseHost`), so the entry serves the route only.
+ */
+export function devopsBoxPrivateEndpoints(
+  routes: readonly EgressRoute[],
+  listed: readonly string[],
+): string[] {
+  const out = new Set<string>();
+  for (const r of routes) {
+    let u: URL;
+    try {
+      u = new URL(r.upstream);
+    } catch {
+      continue;
+    }
+    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    for (const e of listed) if (endpointListed(u.hostname, port, [e])) out.add(e);
+  }
+  return [...out];
+}
+
+/**
+ * runner-bare-bin (S5) and GWP-519: the hosts a DevOps box never reaches by a CONNECT or a plain request: the model APIs and
+ * its own routes' upstream hosts (the route itself is not affected).
+ */
+export function devopsBoxRefuseHost(routes: readonly EgressRoute[]): (host: string) => boolean {
+  const own = new Set<string>();
+  for (const r of routes) {
+    try {
+      own.add(normHost(new URL(r.upstream).hostname));
+    } catch {
+      // a route without a valid upstream reaches nothing
+    }
+  }
+  return (h) => isModelApiHost(h) || own.has(normHost(h));
+}
+
 /** Starts the egress proxy for one session and wraps the CLI's command in the sandbox. */
 export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<LaunchedHarness> {
   const dir = mkdtempSync(join(tmpdir(), 'aom-eg-'));
@@ -100,7 +142,8 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
     // whatever `extraHosts` lists
     ...(l.sandbox.devopsBox
       ? {
-          refuseHost: isModelApiHost,
+          // GWP-519: the box's own model routes' hosts too (a local model on the LAN): only through the route
+          refuseHost: devopsBoxRefuseHost(l.routes ?? []),
           routeHosts: (l.routes ?? []).map((r) => new URL(r.upstream).hostname),
         }
       : {}),
