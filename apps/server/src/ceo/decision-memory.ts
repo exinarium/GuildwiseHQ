@@ -86,6 +86,24 @@ export async function decisionOfAction(
   );
 }
 
+/** A decision memory by its id (any status but forgotten). */
+export async function decisionById(db: Queryable, orgId: string, id: string): Promise<Row | undefined> {
+  return one(
+    db,
+    `SELECT * FROM ceo_memories WHERE org_id=$1 AND kind='decision' AND id=$2 AND status <> 'forgotten'`,
+    [orgId, id],
+  );
+}
+
+/** The source of the decision memory of a backlog triage verdict (park or next batch) Ada acted on: run and item. */
+export const triageDecisionRef = (runKey: string, itemId: string): string => `triage:${runKey}:${itemId}`;
+
+/** The run and item of a triage decision's source; a run key may hold colons, so the item id is read from the end. */
+export function parseTriageDecisionRef(ref: unknown): { runKey: string; itemId: string } | null {
+  const m = typeof ref === 'string' ? /^triage:(.+):([0-9a-f-]{36})$/.exec(ref) : null;
+  return m ? { runKey: m[1] as string, itemId: m[2] as string } : null;
+}
+
 /** Records one decision memory in the caller's transaction; returns the existing id when the action (or source) has one. */
 export async function recordDecisionIn(ctx: Ctx, tx: Tx, d: DecisionMemoryInput): Promise<string> {
   const sourceRef = d.sourceRef ?? (d.actionId ? `action:${d.actionId}` : '');

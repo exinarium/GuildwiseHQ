@@ -218,6 +218,7 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
           return [false, undefined, "corrections are recorded in the owner's chat turn only"];
         const r = await recordCorrection(ctx, owner, orgId, {
           ...(rpc.action ? { actionId: rpc.action } : {}),
+          ...(rpc.decision ? { decisionId: rpc.decision } : {}),
           ...(turn.message_id ? { chatMessageId: turn.message_id } : {}),
           text: rpc.text,
           rule: rpc.rule,

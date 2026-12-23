@@ -1220,17 +1220,17 @@ const REPORT_TEXT_MAX = 200_000;
 const ACCEPTED_MESSAGE = 'Recorded. Finish now; do not make further changes.';
 
 /**
- * The vaults a shift reads (read-only). Card, question and BA task shifts read every vault the server named (`vaults`;
- * an older server sends only `vault`); a CEO shift reads its one `vault`; any other shift reads none.
+ * The vaults a shift reads (read-only). Card, question, BA task and CEO shifts read every vault the server named
+ * (`vaults`; an older server sends only `vault`); any other shift reads none.
  */
 export function shiftVaultsOf(msg: {
   kind?: string;
   vault?: ShiftVault | null;
   vaults?: ShiftVault[];
 }): ShiftVault[] {
-  if (msg.kind === 'card' || msg.kind === 'question' || msg.kind === 'ba_task')
+  if (msg.kind === 'card' || msg.kind === 'question' || msg.kind === 'ba_task' || msg.kind === 'ceo')
     return msg.vaults?.length ? msg.vaults : msg.vault ? [msg.vault] : [];
-  return msg.kind === 'ceo' && msg.vault ? [msg.vault] : [];
+  return [];
 }
 
 /**
@@ -2634,8 +2634,8 @@ export class ShiftSupervisor {
     if (msg.kind === 'card' && msg.agent.roleKey === 'tester' && !msg.agent.isDevops)
       this.startRegressionUnits(s);
 
-    // The vaults this shift reads (read-only). Card, question and BA task shifts read every vault the server named
-    // (`vaults`; an older server sends only `vault`); a CEO shift reads its one `vault`; a DevOps shift reads none.
+    // The vaults this shift reads (read-only). Card, question, BA task and CEO shifts read every vault the server named
+    // (`vaults`; an older server sends only `vault`); a DevOps shift reads none.
     const shiftVaults = shiftVaultsOf(msg);
     const vaultCtxs = await readVaultContexts(paths.vaults, shiftVaults);
     // Every vault opens as a read-only folder (secret files blocked, like a reference repository).
