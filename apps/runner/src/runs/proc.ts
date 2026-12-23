@@ -19,18 +19,39 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+const linuxStartTime = (pid: number): string | null => {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The command name (field 2) may contain spaces and parentheses: count fields after the last ')'.
+    const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    return rest[19] ?? null; // field 22 (starttime), 0-based index 19 after "state"
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The same start time as procStartTime, read synchronously (for sync sweeps). Two processes that compare start times
+ * (a lease owner and the runner) must use the same reader, so the strings are equal for the same process.
+ */
+export function procStartTimeSync(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  if (process.platform === 'linux') return linuxStartTime(pid);
+  try {
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      timeout: 3000,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return out.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 /** The kernel's start time of a process (an opaque string that is stable for the life of the process), or null. */
 export async function procStartTime(pid: number): Promise<string | null> {
-  if (process.platform === 'linux') {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-      // The command name (field 2) may contain spaces and parentheses: count fields after the last ')'.
-      const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      return rest[19] ?? null; // field 22 (starttime), 0-based index 19 after "state"
-    } catch {
-      return null;
-    }
-  }
+  if (process.platform === 'linux') return linuxStartTime(pid);
   return new Promise((resolve) => {
     execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { timeout: 3000 }, (err, stdout) =>
       resolve(err ? null : stdout.trim() || null),

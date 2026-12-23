@@ -18,6 +18,7 @@ import type { RunnerPaths } from '../../paths.ts';
 import { ensureSandbox, sandboxEnv } from '../../sandbox/sandbox.ts';
 import { issueShiftCredential } from '../../session/shift-credential.ts';
 import { reviewReportRefusal } from '../../shifts/review-report-rules.ts';
+import type { BenchmarkLease } from '../benchmark-lease.ts';
 import {
   BENCH_CARD_AGENT,
   buildCardReviewBrief,
@@ -48,6 +49,8 @@ export interface CardSampleInput {
   dir: string;
   /** This run's own checkout root (createCheckoutRoot); the sample's checkout goes under it. */
   checkoutRoot: string;
+  /** The benchmark's lease: the sample's run and agent ids are added before anything is created for them. */
+  lease?: Pick<BenchmarkLease, 'add'>;
   /** Aborting stops the running review (as the time limit does); the checkout is still removed. */
   signal?: AbortSignal;
   /** The Review stage's limit (production: the stage's maxShiftMinutes). */
@@ -90,6 +93,8 @@ export async function startCardIpc(): Promise<IpcServer> {
 export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampleOutcome> {
   const runId = randomUUID();
   const agentId = randomUUID();
+  // named in the benchmark lease before the agent folder and the session env exist (a runner restart keeps them)
+  i.lease?.add({ runIds: [runId], agentIds: [agentId] });
   const at = i.now().toISOString();
   const brief = buildCardReviewBrief({
     ref: i.staged.ref,
