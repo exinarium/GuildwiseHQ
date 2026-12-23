@@ -371,3 +371,21 @@ log, `AOM_TEST_WORKERS=1` vs default, the leftover check). Say so in the handoff
 | Killed run does not break the next | 4.2 steps 1.2, 1.3, 4; 6.6 |
 | Worker count by env var, documented | 4.1 `AOM_TEST_WORKERS`, 4.6 |
 | After-report next to the baseline | 4.4, 6.7 |
+
+## 9. Build measurements (devbox, 2026-12-23)
+
+| Run | Config | Wall | Files | Tests | Sum of per-file time | Failed files |
+|---|---|---|---|---|---|---|
+| Sample (every 48th file, 17 files) | original (sequential) | 328 s | 17 | 159 passed | 316 s | 0 |
+| Same sample | parallel, default workers (4) | 150 s | 17 | 159 passed | 343 s | 0 |
+| Full suite, `AOM_TEST_WORKERS=8`, run id `gwp504full`, `timeout 27m` | parallel | **758 s** (vitest summary printed) | 774 (762 passed, 11 failed, 1 skipped) | 7,804 (7,759 passed, 21 failed, 24 skipped) | 5,869 s | see below |
+
+- Module import with a warm transform cache is now 2-3 s per file on the original config (median collect 2.3 s), not 9-10 s; the shared
+  project brings it to ~10-30 ms. Most time is in the tests themselves: sum of per-file times ≈ 98 min, so the default of 4 workers
+  is expected near 25 min, 8 workers 12.6 min measured. Slowest: code-v6 484 s, recommendations 174 s, manual-qa 101 s.
+- Each worker logged its own database (`aom_test_gwp504full_w1` … `_w8`, created from template); teardown logged all eight dropped.
+  No `deadlock detected` or `too many clients` in the log.
+- Failed files in that run (not yet compared with a baseline): installer-release, installer-legacy (environment, named on the card),
+  installer-instances, empty-repo, org-mode, cli-password-stdin, admin-create, run-database (CREATE DATABASE hook/test timeouts at
+  30 s under 8 workers), ceo-review-discussion, desk-snooze (401), public-api-replay-floor. org-provider-keys fails identically on
+  the original config (pre-existing).
