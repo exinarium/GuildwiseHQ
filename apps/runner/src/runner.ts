@@ -194,6 +194,7 @@ import { BootstrapExecutor, toolReportsById } from './bootstrap/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
+import { FirstToolCheck } from './box/first-tool-check.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
 import {
   configureDevopsWritten,
@@ -1642,6 +1643,7 @@ export class Runner {
         }),
       git: this.agentGit,
       toolchains: this.toolchains,
+      firstToolCheck: () => this.firstToolCheck?.wait(),
       runs: this.runs,
       onTestServices: () => this.writeStatus(this.connected),
       targetSecrets: this.targetSecrets,
@@ -1709,6 +1711,7 @@ export class Runner {
       findLocal: (k) => this.findLocal(k),
       git: this.agentGit,
       toolchains: this.toolchains,
+      firstToolCheck: () => this.firstToolCheck?.wait(),
       orgSourceFolder: (orgId) => this.orgSourceFolder(orgId),
       repoRoots: () => this.opts.config.repoRoots,
     });
@@ -2408,6 +2411,15 @@ export class Runner {
     }
     this.adoptPolicySeal();
     this.adoptTreePins();
+    // the first check of the tool folder after this start: sessions wait for it (never awaited here, the heartbeat runs)
+    const firstGuard = this.guard();
+    this.firstToolCheck = new FirstToolCheck(
+      async () => {
+        if (this.adopting) await this.adopting;
+        for (const r of firstGuard.whole) await this.treePins.checked(r);
+      },
+      { log: (m) => this.log.warn(m) },
+    );
     try {
       this.maintenance().markStale();
     } catch (err) {
@@ -2858,6 +2870,8 @@ export class Runner {
 
   /** The one-time adoption of the tool folders while it runs (review S1). */
   private adopting: Promise<void> | null = null;
+  /** The first check of the tool folder after this start; sessions wait for it before they take their toolchains. */
+  private firstToolCheck: FirstToolCheck | null = null;
 
   private maintenanceSvc: MaintenanceService | null = null;
 
@@ -3017,6 +3031,8 @@ export class Runner {
    * it pins, review B3); pending raises nothing (the folder is still being read).
    */
   private noteTreeStatus(root: string, st: RootStatus): void {
+    if (st.state !== 'pending' && root === (this.opts.toolchainsRoot ?? toolchainsRoot()))
+      this.firstToolCheck?.noteVerdict();
     if (st.state === 'ok' || st.state === 'absent') {
       this.clearTreeStep(root);
       return;
@@ -3088,7 +3104,8 @@ export class Runner {
     const why = inFlight
       ? 'an environment preparation is installing tools right now; they come back for sessions started after it ends'
       : this.adopting || g.whole.some((r) => this.treePins.status(r).state === 'pending')
-        ? 'the Guildwise tool folder is still being checked after a start or an install'
+        ? (this.firstToolCheck?.reason() ??
+          'the Guildwise tool folder is still being checked after a start or an install')
         : "a tool folder changed outside Guildwise's own installs (the owner is asked on this computer)";
     this.log.info(`toolchains off for a new session (${names.join(', ')}): ${why}`);
     return `Not available right now: ${names.join(', ')} (${why}).`;
