@@ -47,6 +47,11 @@ Redirects are not followed; the host must be public and the URL https.
 `POST /webhooks/{id}/deliveries/{deliveryId}/redeliver`. The secret is returned once, on create and rotate.
 The delivery log is kept 7 days.
 
+The 7-day boundary that replay, the stream and a webhook resume check against is refreshed at most once a minute per
+server (each server holds its own copy). A boundary up to a minute old lets a cursor just below the window through, so
+the events are still replayed; it never refuses a cursor that is inside the window. A transaction that stays open
+longer than 10 minutes is not covered by this guarantee.
+
 ## Writes need an Idempotency-Key
 
 `POST`, `PATCH` and `DELETE` on `/webhooks` (create, update, delete, rotate-secret, ping, redeliver) go through the
