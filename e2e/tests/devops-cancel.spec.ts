@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import {
   type APIRequestContext,
@@ -13,7 +12,14 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  addRepoRoot,
+  denyHeld,
+  grantDevops,
+  killRunner,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { stepUp } from '../support/step-up.ts';
 import { expandWorkstation } from '../support/ui.ts';
 
@@ -507,13 +513,6 @@ test('@ui AC2: Cancel and Retry on the card page', async ({ browser }) => {
 // workstation for a local yes (`held devops.task ...`). Its own policy folder keeps the grant out of other specs.
 // The person at the workstation runs these commands in their own terminal, never inside an agent session: the runner
 // refuses local settings writes from there, so these tests are skipped when the suite runs inside an agent session.
-const POLICY = `${HOME}-policy`;
-const runnerCli = (...args: string[]) =>
-  execFileSync('node', [paths.runnerBin, ...args], {
-    env: { ...process.env, AOM_RUNNER_MOCK: '1', AOM_RUNNER_HOME: HOME, AOM_RUNNER_POLICY_DIR: POLICY },
-    encoding: 'utf8',
-  });
-
 const connected = async () =>
   (
     (await (await api.get('/api/workstations')).json()).workstations as Array<{
@@ -554,7 +553,7 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   )[0] as { id: string; org_id: string };
   killRunner('SIGTERM', HOME);
   await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
-  runnerCli('devops', 'grant', agent.org_id, '--agent', agent.id);
+  grantDevops(HOME, { orgId: agent.org_id, agentId: agent.id });
   startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   await waitFor('DevOps is no longer parked', parked, (p) => !p, 60_000);
@@ -612,7 +611,7 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   // (2) the terminal route: `guildwise-runner deny <id>` ends in the same server state, from the workstation
   const b = await askDevops('delete the old screenshot folder');
   const holdB = await heldOnWorkstation(b);
-  expect(runnerCli('deny', holdB)).toContain(`Denied ${holdB}`);
+  expect(denyHeld(HOME, holdB)).toContain(`Denied ${holdB}`);
   const rb = await waitFor(
     `request ${b.slice(0, 8)} is cancelled after the terminal deny`,
     () => requestById(b),
@@ -950,7 +949,7 @@ test('a DevOps request grouped with an environment step of its card repo: Cancel
   expect((await requestById(id)).status).toBe('cancelled');
 
   // leave nothing held: deny the environment prepare on the workstation, installs off again
-  expect(runnerCli('deny', env.id)).toContain(`Denied ${env.id}`);
+  expect(denyHeld(HOME, env.id)).toContain(`Denied ${env.id}`);
   const off = await api.patch(`/api/workstations/${workstationId}/devops-access`, {
     data: { allowInstall: false },
   });
