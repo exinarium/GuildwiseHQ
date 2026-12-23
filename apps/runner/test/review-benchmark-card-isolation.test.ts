@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
 import {
@@ -14,6 +14,7 @@ import {
 import { type RunnerPaths, runnerPaths } from '../src/paths.ts';
 import { CHECKOUTS_DIR, createCheckoutRoot, removeCheckoutRoot } from '../src/review/benchmark/card-stage.ts';
 import { BenchmarkInterrupted, type RunDeps, reviewBenchmarkRun } from '../src/review/benchmark/cli.ts';
+import { cardReviewFingerprint } from '../src/review/benchmark/fingerprint.ts';
 import { type BenchSet, loadSet } from '../src/review/benchmark/manifest.ts';
 import type { BenchmarkResult } from '../src/review/benchmark/report.ts';
 import { type BenchmarkOptions, RunInterrupted, runBenchmark } from '../src/review/benchmark/run.ts';
@@ -293,7 +294,7 @@ describe('createCheckoutRoot / removeCheckoutRoot', () => {
   });
 });
 
-describe('review-benchmark run: Ctrl-C and SIGTERM', () => {
+describe('review-benchmark run --target card-review (CLI)', () => {
   const deps = (
     paths: RunnerPaths,
     adapter: ScriptedAdapter,
@@ -323,6 +324,46 @@ describe('review-benchmark run: Ctrl-C and SIGTERM', () => {
     yes: true,
     out: tmp('aom-bench-sig-out-'),
   });
+
+  it('writes report.md and result.json with meta.target card-review and the prompt fingerprint', async () => {
+    const { paths } = dataDir();
+    const treeBefore = tree(paths.worktrees);
+    const signals = new EventEmitter();
+    const exit = vi.fn();
+    const lines: string[] = [];
+    const adapter = new ScriptedAdapter(async (_input, ctl) => {
+      expect((await changesOn(ctl)).json.accepted).toBe(true);
+      return { finalText: 'done' };
+    }, 'claude-code');
+    const a = args('card-review');
+    const out = await reviewBenchmarkRun(
+      a,
+      deps(paths, adapter, signals, exit, (l) => lines.push(l)),
+    );
+
+    expect(out).toBe(resolve(a.out));
+    const fingerprint = cardReviewFingerprint();
+    const result = JSON.parse(readFileSync(join(a.out, 'result.json'), 'utf8')) as BenchmarkResult;
+    expect(result.meta.target).toBe('card-review');
+    expect(result.meta.prompt).toEqual(fingerprint);
+    expect(result.meta.promptSource).toEqual({ label: 'current' });
+    expect(result.meta.partial).toBe(true);
+    expect(result.meta.cases).toBe(1);
+    expect(result.samples.map((s) => [s.caseId, s.verdict, s.decision])).toEqual([
+      ['edge-01', 'caught', 'changes'],
+    ]);
+    const md = readFileSync(join(a.out, 'report.md'), 'utf8');
+    expect(md).toContain('- Target: card-review, 1 cases × 1 samples');
+    expect(md).toContain(`- Combined hash: ${fingerprint.combinedHash}`);
+    expect(lines).toContain('Target: card-review');
+    expect(lines).toContain(`Prompt hash ${fingerprint.combinedHash}`);
+    expect(lines.some((l) => l.startsWith('Wrote '))).toBe(true);
+    // the run's checkouts are gone, the live worktrees folder is untouched, no signal listener is left, no exit
+    expect(existsSync(checkoutsOf(paths))).toBe(false);
+    expect(tree(paths.worktrees)).toEqual(treeBefore);
+    expect(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM')).toBe(0);
+    expect(exit).not.toHaveBeenCalled();
+  }, 120_000);
 
   it('a first signal stops the review and removes the checkouts; a second one quits at once', async () => {
     const { paths } = dataDir();
