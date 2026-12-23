@@ -33,7 +33,13 @@ import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
-import { harnessWriteScope, scopedLauncherFor, withWriteScope } from '../sandbox/path-limited.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  scopedLauncherFor,
+  withWriteScope,
+} from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -975,6 +981,26 @@ export class CodexAdapter implements RuntimeAdapter {
     return pathLimited && scopedLauncherFor(this.host.platform ?? process.platform) === 'seatbelt';
   }
 
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private async pathLimitedInput(pathLimited = true) {
+    const probed =
+      pathLimited && this.sandboxKind() === 'harness'
+        ? await this.probeSandbox()
+        : { ok: false, reason: 'not probed' };
+    return {
+      runtime: 'codex' as const,
+      platform: this.host.platform ?? process.platform,
+      codexSandbox: this.sandboxKind(),
+      probe: () => probed,
+      seatbeltProbe: () => this.seatbeltProbe(),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(await this.pathLimitedInput());
+  }
+
   private seatbeltProbe(): { ok: boolean; reason: string } {
     return this.host.seatbeltProbe?.() ?? probeMacScopedBox(this.host.platform ?? process.platform);
   }
@@ -1629,17 +1655,9 @@ export class CodexAdapter implements RuntimeAdapter {
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee. Codex's own profile is
     // not proven to keep writes inside the allowed paths, so it is refused here before any profile is built.
     const pathLimited = edit && isPathLimitedEdit(input.agent);
-    const probed =
-      pathLimited && this.sandboxKind() === 'harness'
-        ? await this.probeSandbox()
-        : { ok: false, reason: 'not probed' };
     const writeScope = harnessWriteScope({
       pathLimited,
-      runtime: 'codex',
-      platform: this.host.platform ?? process.platform,
-      codexSandbox: this.sandboxKind(),
-      probe: () => probed,
-      seatbeltProbe: () => this.seatbeltProbe(),
+      ...(await this.pathLimitedInput(pathLimited)),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });

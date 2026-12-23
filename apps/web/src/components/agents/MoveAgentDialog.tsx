@@ -1,10 +1,24 @@
-import { agentPlacementProblem, CEO_EFFECTIVE_PERMISSIONS, isCeoRole } from '@aom/shared';
+import {
+  type AgentPermissions,
+  agentPlacementProblem,
+  CEO_EFFECTIVE_PERMISSIONS,
+  getBuiltinRole,
+  isCeoRole,
+} from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { useRoles } from '../../api/queries/agents.ts';
 import { useMoveTargets, useRehomeAgent } from '../../api/queries/members.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import {
+  agentWarning,
+  isRuntimeUnsandboxed,
+  sandboxReasonOf,
+  writeLimitCheck,
+  writeLimitOption,
+} from '../../lib/sandbox.ts';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Dialog, ErrorBox, Select, TextInput } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 
 /** What the move dialog needs to know about an agent (the Agents page and the org chart both map to it). */
 export type MovableAgent = {
@@ -16,6 +30,8 @@ export type MovableAgent = {
   isDevops: boolean;
   /** The agent's role: the CEO's fixed profile lets the dialog say before the move where it cannot run. */
   roleKey?: string;
+  /** The agent's permissions (the write limit rule needs them); a built-in role's are used when absent. */
+  permissions?: AgentPermissions;
 };
 
 /**
@@ -26,6 +42,7 @@ export type MovableAgent = {
 export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null; onClose: () => void }) {
   const targets = useMoveTargets(agent?.id);
   const rehome = useRehomeAgent();
+  const roles = useRoles();
   const rehoming = agent?.status === 'needs_rehome';
   const list = targets.data?.workstations ?? [];
   const [stationId, setStationId] = useState('');
@@ -50,6 +67,20 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           permissions: CEO_EFFECTIVE_PERMISSIONS,
         })
       : null;
+  // path-limited edit (the architect, the writer): a computer that reported no working write limit cannot take it
+  // the role list carries a custom role's permissions; a built-in role's are the fallback
+  const movePermissions =
+    agent?.permissions ??
+    roles.data?.find((r) => r.definition.key === agent?.roleKey)?.definition.permissions ??
+    (agent?.roleKey ? getBuiltinRole(agent.roleKey)?.permissions : undefined);
+  const writeLimit =
+    station && agent?.roleKey && movePermissions
+      ? writeLimitCheck(station.runtimes, effRuntime, {
+          roleKey: agent.roleKey,
+          isDevops: agent.isDevops,
+          permissions: movePermissions,
+        })
+      : { problem: null, unknown: false };
   const rehomeUnsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effRuntime);
   const [rehomeAck, setRehomeAck] = useState(false);
   const devopsThere = agent?.isDevops && station?.devops ? station.devops : null;
@@ -71,7 +102,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!eff || devopsThere) return;
+            if (!eff || devopsThere || writeLimit.problem) return;
             rehome.mutate(
               {
                 agentId: agent.id,
@@ -124,11 +155,20 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
             </p>
           )}
           <Select label="Runtime" value={effRuntime} onChange={(e) => setRuntime(e.target.value)}>
-            {(runtimes.length ? runtimes : [agent.runtime]).map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
+            {(runtimes.length ? runtimes : [agent.runtime]).map((r) => {
+              const o = writeLimitOption(
+                station?.runtimes,
+                r,
+                agent.roleKey && movePermissions
+                  ? { roleKey: agent.roleKey, isDevops: agent.isDevops, permissions: movePermissions }
+                  : undefined,
+              );
+              return (
+                <option key={r} value={r} disabled={o.disabled} title={o.title}>
+                  {o.label}
+                </option>
+              );
+            })}
           </Select>
           {runtimeChanges && station && (
             <p className="text-xs text-subtle" data-testid="move-runtime-changes">
@@ -140,6 +180,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
               {ceoProblem}
             </p>
           )}
+          <WriteLimitNotice {...writeLimit} testId="move-write-limit" />
           <TextInput
             label="Model"
             placeholder={agent.model}
@@ -168,7 +209,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
             <Button
               type="submit"
               variant="primary"
-              disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem}
+              disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem || !!writeLimit.problem}
             >
               {rehoming ? 'Re-home' : 'Move'}
             </Button>

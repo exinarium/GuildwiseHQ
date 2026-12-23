@@ -240,3 +240,97 @@ test('AI plan capacity: no sign-in, token or key is kept or returned, only plan 
   const body = JSON.parse(text);
   expect(Object.keys(body)).toContain('accounts');
 });
+
+const setWriteLimit = (writeLimit?: string, writeLimitReason?: string) =>
+  q('UPDATE workstations SET runtimes=$2::jsonb WHERE id=$1', [
+    workstationId,
+    JSON.stringify([
+      { id: 'mock', version: '1', available: true, capabilities: ['shell', 'edit', 'web'] },
+      {
+        id: 'claude-code',
+        version: '1',
+        available: true,
+        capabilities: [],
+        sandbox: 'enforced',
+        accounts: [acct()],
+        ...(writeLimit ? { writeLimit, writeLimitReason } : {}),
+      },
+    ]),
+  ]);
+
+test('write limit: a computer that cannot enforce it refuses an architect and a writer, never a builder', async () => {
+  await setWriteLimit('not_working', 'the Seatbelt profile does not load');
+  for (const [name, roleKey] of [
+    ['Wlarch', 'architect'],
+    ['Wlwrit', 'writer'],
+  ] as const) {
+    const r = await api.post('/api/agents', {
+      data: { name, roleKey, seniority: 'senior', workstationId, projectId, runtime: 'claude-code' },
+    });
+    expect(r.status(), await r.text()).toBe(409);
+    const text = await r.text();
+    expect(text).toContain('write_limit_not_working');
+    expect(text).toContain('Team Box');
+    expect(text).toContain('the Seatbelt profile does not load');
+  }
+  const ok = await api.post('/api/agents', {
+    data: {
+      name: 'Wlbuild',
+      roleKey: 'builder',
+      seniority: 'senior',
+      workstationId,
+      projectId,
+      runtime: 'claude-code',
+    },
+  });
+  expect(ok.status(), await ok.text()).toBe(201);
+  expect((await q("SELECT 1 FROM agents WHERE name IN ('Wlarch','Wlwrit')", [])).length).toBe(0);
+});
+
+test('write limit: a proven report and an older runner report (no field) place an architect', async () => {
+  await setWriteLimit('proven');
+  const a = await api.post('/api/agents', {
+    data: {
+      name: 'Wlprov',
+      roleKey: 'architect',
+      seniority: 'senior',
+      workstationId,
+      projectId,
+      runtime: 'claude-code',
+    },
+  });
+  expect(a.status(), await a.text()).toBe(201);
+  await setWriteLimit();
+  const b = await api.post('/api/agents', {
+    data: {
+      name: 'Wlold',
+      roleKey: 'architect',
+      seniority: 'senior',
+      workstationId,
+      projectId,
+      runtime: 'claude-code',
+    },
+  });
+  expect(b.status(), await b.text()).toBe(201);
+});
+
+test('write limit: the hire dialog disables the architect on a not-working runtime and shows the reason', async () => {
+  await setWriteLimit('not_working', 'the Seatbelt profile does not load');
+  await page.goto('/team');
+  await page.getByRole('button', { name: 'Hire', exact: true }).first().click();
+  const sheet = page.getByRole('form', { name: 'Hire an agent' });
+  const more = sheet.getByText('More roles', { exact: true });
+  if (await more.isVisible()) await more.click();
+  await expect(async () => {
+    await sheet
+      .getByRole('radio', { name: /Architect/ })
+      .first()
+      .check({ force: true });
+    await expect(sheet.getByRole('radio', { name: /Architect/ }).first()).toBeChecked({ timeout: 1000 });
+  }).toPass();
+  await sheet.getByLabel('Name', { exact: true }).fill('Wlui');
+  await sheet.getByText('Model, effort, computer').click();
+  await expect(sheet.getByText('the Seatbelt profile does not load').first()).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Hire', exact: true })).toBeDisabled();
+  await setWriteLimit();
+});

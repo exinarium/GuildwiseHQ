@@ -2074,6 +2074,17 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   `pathScopedWritesNeedsHarness` on Codex: the server and the hire pickers offer the architect and the writer on every runtime;
   the runner decides at session start. Claude Code backends (Bedrock, Vertex, a gateway with any model, local ones included)
   never refused them.
+- **Reported to the server.** Each CLI runtime's entry in `hello` and `runtimes.report` carries `writeLimit` (`proven`,
+  `not_working` or `unknown`) and, for `not_working`, `writeLimitReason` (the refusal text above, at most 500 characters). The
+  value comes from the same `pathLimitedEnforcement()` call the adapter makes at shift start (one input helper per adapter), is
+  cached by `WriteLimitReport` (`sandbox/write-limit-report.ts`) and refreshed with fresh probes in the background after start
+  (the hello is never held), on every rescan and after a runtime install. `direct-model` and the mock runtime report nothing.
+  An older runner sends no field: the server reads that as `unknown`. The shift start still probes on its own and refuses as
+  before: the report is only what lets the server decide at hiring.
+- **Placement.** The server (`assertWriteLimit` in the sandbox gate: every hire, pack and crew hire, move, rehome, runtime and
+  role change, the HR junior split) refuses an architect or writer (any path-limited role, `needsWriteLimit` in shared) on a
+  runtime that reported `not_working`: `409 write_limit_not_working`, naming the computer, the runtime and the reason. `unknown`
+  never blocks (the hire pickers show a note; the shift start decides). The hire and move dialogs show the reason and block.
 - **Second layer.** The end-of-shift guard (`outOfScope`) stays: the OS layer cannot see git's index (`git update-index`).
 - **Claude Code.** On Linux and WSL2 the whole claude process of an architect or writer card shift runs in the runner's box
   with the write scope (`claude-scoped-box.ts`), Claude Code's own sandbox off (never nested), the Edit glob rules kept as
