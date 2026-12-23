@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,7 +10,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { copyFile, cp, mkdir, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { isSafeGitRef } from '@aom/shared';
 import type { MaintenanceKind } from '../policy/maintenance.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 import type { MaintenanceLogEvent } from './log.ts';
@@ -55,6 +56,10 @@ export interface BenchmarkJob {
   exit: number | null;
   result?: string;
   withheld?: number;
+  /** Files kept although a secret shape matched in them (no sign-in value): their names, at most 50. */
+  flagged?: string[];
+  /** How many files were flagged (can be more than the names kept). */
+  flaggedCount?: number;
   /** The starting shift's request folder (the copy target at the end). */
   requestDir?: string | null;
   /** Where the output was copied for the shift (absent: it stays in the data dir only). */
@@ -94,6 +99,13 @@ export interface BenchmarkDeps {
   pidCwd: (pid: number) => string | null;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => { unref?: () => void };
+  /** The recursive copy of the output at the end (default `copyTree`). */
+  copyTree?: (from: string, to: string) => Promise<void>;
+}
+
+/** The output copy at the end of a run: off the event loop (libuv's thread pool), links copied as links. */
+export function copyTree(from: string, to: string): Promise<void> {
+  return cp(from, to, { recursive: true, verbatimSymlinks: true });
 }
 
 export interface StartInput {
@@ -103,6 +115,8 @@ export interface StartInput {
   remoteNormalized: string;
   /** The starting shift's request folder: the output is copied there at the end (null: none). */
   requestDir?: string | null;
+  /** The working branch of the request card's repository: only its merged code runs (absent: refused). */
+  workingBranch?: string | null;
   params: Record<string, unknown>;
 }
 
@@ -179,6 +193,8 @@ interface Live {
   tail: string[];
   consoleBytes: number;
   stopReason: string | null;
+  /** The process ended: its end steps run (no stop may signal its pid any more). */
+  exited: boolean;
   done: Promise<void>;
 }
 
@@ -259,7 +275,7 @@ export class BenchmarkService {
   }
 
   private endText(j: BenchmarkJob): string {
-    return `Review benchmark finished under the maintenance permission: ${j.repo} at ${j.commit.slice(0, 12)}, model ${j.models.join(', ')}, ${j.samples} samples, output ${j.out}, result ${j.result ?? j.state}; ${j.withheld ?? 0} files withheld${j.copiedTo ? `; copied to ${j.copiedTo}` : ''}`;
+    return `Review benchmark finished under the maintenance permission: ${j.repo} at ${j.commit.slice(0, 12)}, model ${j.models.join(', ')}, ${j.samples} samples, output ${j.out}, result ${j.result ?? j.state}; ${j.withheld ?? 0} files withheld${j.flaggedCount ? `; ${j.flaggedCount} files flagged (secret shape only, kept)` : ''}${j.copiedTo ? `; copied to ${j.copiedTo}` : ''}`;
   }
 
   async start(i: StartInput): Promise<Answer> {
@@ -269,16 +285,18 @@ export class BenchmarkService {
     if (!this.d.allowed(i.orgId, KIND))
       return this.refuse(i, 'the maintenance permission is off for this organization on this computer');
     if (!i.remoteNormalized) return this.refuse(i, 'this request names no repository of this organization');
+    const wb = i.workingBranch ?? '';
+    if (!wb || !isSafeGitRef(wb)) return this.refuse(i, W.noWorkingBranch);
     const repo = await this.d.repoOf(i.orgId, i.remoteNormalized);
     if (typeof repo === 'string') return this.refuse(i, repo);
     const clone = repo.localPath;
-    // D1: only merged code of the working branch, after a fresh fetch by the runner itself
+    // D1: only merged code of the working branch, after a fresh fetch by the runner itself. The full remote ref, so a
+    // local branch or a tag of the same name is never picked.
     const fetched = await this.d.git(clone, ['fetch', '--quiet', 'origin']);
     if (fetched.code !== 0) return this.refuse(i, 'the runner could not fetch the repository');
-    const head = await this.d.git(clone, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
-    const branch = head.code === 0 && head.stdout.trim() ? head.stdout.trim() : 'origin/main';
+    const branch = `refs/remotes/origin/${wb}`;
     const tip = await this.d.git(clone, ['rev-parse', '--verify', `${branch}^{commit}`]);
-    if (tip.code !== 0) return this.refuse(i, 'the working branch was not found in the repository');
+    if (tip.code !== 0) return this.refuse(i, `the working branch ${wb} was not found in the repository`);
     const want = v.commit ?? tip.stdout.trim();
     const full = await this.d.git(clone, ['rev-parse', '--verify', `${want}^{commit}`]);
     if (full.code !== 0) return this.refuse(i, W.notOnBranch);
@@ -358,6 +376,7 @@ export class BenchmarkService {
       tail: [],
       consoleBytes: 0,
       stopReason: null,
+      exited: false,
       done: new Promise<void>((r) => {
         resolveDone = r;
       }),
@@ -404,7 +423,7 @@ export class BenchmarkService {
 
   private stop(state: 'stopped' | 'timed_out', reason: string): void {
     const live = this.live;
-    if (!live || live.stopReason) return;
+    if (!live || live.stopReason || live.exited) return;
     live.stopReason = reason;
     live.job.state = state;
     const pid = live.job.pid;
@@ -425,7 +444,18 @@ export class BenchmarkService {
     t.unref?.();
   }
 
+  /** A folder the end steps expected is not there: one line naming it (paths only); the run goes on. */
+  private missingFolder(job: BenchmarkJob, what: string): void {
+    this.d.log({
+      ...this.who(job),
+      decision: 'allowed',
+      text: `Review benchmark under the maintenance permission: ${what}`,
+    });
+  }
+
   private async finish(live: Live, code: number | null): Promise<void> {
+    // first: no stop (a switch-off tick, the timeout) may signal the ended process or change its state from here on
+    live.exited = true;
     const job = live.job;
     job.exit = code;
     if (live.stopReason) job.result = live.stopReason;
@@ -436,16 +466,24 @@ export class BenchmarkService {
       job.state = 'failed';
       job.result = `failed (exit ${code ?? 'signal'})`;
     }
-    this.copyStaged(job.out);
-    let withheld: string[] = [];
+    await this.copyStaged(job);
+    let scanned = false;
     try {
-      withheld = scanOutput(job.out, this.d.secretValues()).withheld;
+      const scan = scanOutput(job.out, this.d.secretValues());
+      job.withheld = scan.withheld.length;
+      job.flaggedCount = scan.flagged.length;
+      job.flagged = scan.flagged.slice(0, 50);
+      if (scan.missing)
+        this.missingFolder(job, `the output folder ${job.out} is missing; nothing was scanned or copied`);
+      else scanned = true;
     } catch {
-      withheld = [];
+      // the scan did not finish: nothing leaves the data dir (fail closed)
+      job.withheld = 0;
     }
-    job.withheld = withheld.length;
-    const copied = this.copyForShift(job);
-    if (copied) job.copiedTo = copied;
+    if (scanned) {
+      const copied = await this.copyForShift(job);
+      if (copied) job.copiedTo = copied;
+    }
     this.live = null;
     this.save(job);
     this.d.log({ ...this.who(job), decision: 'allowed', text: this.endText(job) });
@@ -455,7 +493,8 @@ export class BenchmarkService {
         W.endNote({
           result: job.result ?? job.state,
           out: job.out,
-          withheld: job.withheld,
+          withheld: job.withheld ?? 0,
+          flagged: job.flaggedCount ?? 0,
           copiedTo: job.copiedTo ?? null,
         }),
       )
@@ -465,41 +504,59 @@ export class BenchmarkService {
   /**
    * After the scan: the output is copied into the starting shift's request folder, so the shift can read the report and
    * quote it on the card. The copy is made in the run's own folder (no box can write it) and then moved in by one rename,
-   * so nothing the shift placed in its folder can redirect the write. Null: no folder (the request ended) or the copy
-   * failed; the original always stays in the data dir.
+   * so nothing the shift placed in its folder can redirect the write. The copy runs off the event loop. Null: no folder
+   * (the request ended) or the copy failed; the original always stays in the data dir.
    */
-  private copyForShift(job: BenchmarkJob): string | null {
+  private async copyForShift(job: BenchmarkJob): Promise<string | null> {
     const reqDir = job.requestDir;
     if (!reqDir) return null;
+    let isDir = false;
+    try {
+      isDir = lstatSync(reqDir).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
+      this.missingFolder(job, `the request folder ${reqDir} is missing; the output stays in ${job.out}`);
+      return null;
+    }
     const stage = join(this.root, job.runId, 'share');
     try {
-      if (!lstatSync(reqDir).isDirectory()) return null;
-      rmSync(stage, { recursive: true, force: true });
-      cpSync(job.out, stage, { recursive: true, verbatimSymlinks: true });
+      await rm(stage, { recursive: true, force: true });
+      await (this.d.copyTree ?? copyTree)(job.out, stage);
       const to = join(reqDir, `benchmark-${job.runId}`);
-      renameSync(stage, to);
+      await rename(stage, to);
       return to;
     } catch {
-      rmSync(stage, { recursive: true, force: true });
+      await rm(stage, { recursive: true, force: true }).catch(() => {});
       return null;
     }
   }
 
   /** The staged index of the run's set, next to the output (the staged folders stay unreadable to agents). */
-  private copyStaged(out: string): void {
+  private async copyStaged(job: BenchmarkJob): Promise<void> {
+    const out = job.out;
+    let id = '';
     try {
       const r = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8')) as {
         meta?: { setChecksum?: unknown };
       };
       const sum = typeof r.meta?.setChecksum === 'string' ? r.meta.setChecksum : '';
-      const id = /^[0-9a-f]{16,64}$/.test(sum) ? sum.slice(0, 16) : '';
-      if (!id) return;
-      const staged = join(this.d.dataDir, 'benchmarks', 'review', id, 'staged.json');
-      if (!existsSync(staged)) return;
-      mkdirSync(join(out, 'staged'), { recursive: true, mode: 0o700 });
-      cpSync(staged, join(out, 'staged', 'staged.json'));
+      id = /^[0-9a-f]{16,64}$/.test(sum) ? sum.slice(0, 16) : '';
     } catch {
       // no result: nothing staged to copy
+    }
+    if (!id) return;
+    const staged = join(this.d.dataDir, 'benchmarks', 'review', id, 'staged.json');
+    if (!existsSync(staged)) {
+      this.missingFolder(job, `the staged folder ${dirname(staged)} is missing; no staged index was copied`);
+      return;
+    }
+    try {
+      await mkdir(join(out, 'staged'), { recursive: true, mode: 0o700 });
+      await copyFile(staged, join(out, 'staged', 'staged.json'));
+    } catch {
+      // the staged index stays out of the output
     }
   }
 
@@ -529,6 +586,7 @@ export class BenchmarkService {
       result: job.result ?? null,
       out: job.out,
       withheld: job.withheld ?? 0,
+      flagged: job.flagged ?? [],
       copiedTo: job.copiedTo ?? null,
       tail: tail.map((l) => redactSecrets(l)),
     });
