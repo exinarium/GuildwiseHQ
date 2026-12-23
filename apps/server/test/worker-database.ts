@@ -35,14 +35,6 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
             `database ${name} exists and was not created by the test harness: drop it by hand or pick another test database`,
           );
         }
-        // This process has not connected yet, and no other worker running now has this pool id: a connection left on the
-        // database belongs to the previous file's process, which may still be shutting down (an isolated file gets a
-        // fresh process). End it, so its late writes cannot deadlock or dirty this file's data.
-        const ended = await c.query(
-          'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()',
-          [name],
-        );
-        if (ended.rowCount) how = `reused, ended ${ended.rowCount} connection(s) of the previous process`;
         return;
       }
       for (let attempt = 0; ; attempt++) {
@@ -68,7 +60,7 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
   });
   // Migrated after the clone lock is released, on the worker's own database only: the other workers never wait for it,
   // and migrate()'s own advisory lock is per database.
-  if (how.startsWith('created and migrated')) {
+  if (how !== 'reused' && how !== 'created from template') {
     const { migrate } = await import('../src/db/migrate.ts');
     await migrate(url);
   }
