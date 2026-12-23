@@ -129,9 +129,9 @@ Three projects, defined inline (no `extends: true`), all spreading one shared op
 
 | Project | Files | `isolate` | `groupOrder` | Workers |
 |---|---|---|---|---|
-| `server` | all files not listed below | `false` | 0 | root `maxWorkers` |
-| `server-isolated` | files that patch modules or process state (auto-detected + a short hand list) | `true` | 1 | root `maxWorkers` |
-| `server-sequential` | files that must run alone (hand list with a reason each; **empty at the start**) | `true` | 2 | `maxWorkers: 1` |
+| `server` | all files not listed below | `false` | 1 (was 0) | root `maxWorkers` |
+| `server-isolated` | files that patch modules or process state (auto-detected + a short hand list) | `true` | 2 (was 1) | root `maxWorkers` |
+| `server-sequential` | files that must run alone (hand list with a reason each; **empty at the start**) | `true` | 0 (was 2, see 4.3) | `maxWorkers: 1` |
 
 Leave a project out of `projects` when its list is empty (vitest must not report "no test files" for it).
 
@@ -191,6 +191,14 @@ name in `AOM_TEST_DB_URL`). Examples: `aom_test_c1a2b3c4d5e6f7a8b9c0d1e2_w3` (33
 `aom_test_core_w1`, CI `aom_test_w2`. Derived from the base URL by replacing the path only, so host, port, user and
 options stay the base test URL's.
 
+**Changed in the build (section 9.3):** a pool id is private only to a long-lived shared worker. Isolated and sequential
+files (a fresh process per file) get a database per process, `<base>_w<pool id>p<pid>` (for example
+`aom_test_core_w3p4711`, at most 44 characters for a run id of 24), because the pool starts the next file's process on a
+pool id while the previous one is still alive. The projects with `isolate: true` set `AOM_TEST_DB_PER_PROCESS=1`; an
+existing `…p<pid>` database (an ended process whose id was given out again) is dropped and cloned again. The name
+patterns of `db.ts`, `workerPattern` and the stale sweep accept the optional `p<pid>`. They are dropped at teardown with
+the others; a killed run's go the same way as `_wN` ones.
+
 The base database becomes the **template**: it is created and migrated once by the global setup as today, and no test
 connects to it any more.
 
@@ -245,7 +253,10 @@ importing only `pg` and node built-ins; existing signatures stay compatible):
 None need to for database reasons (section 2.4): every reason the files ran one at a time was the shared database,
 which is gone. `server-sequential` started **empty**; after the first full run it holds `run-database.test.ts` (it
 creates and drops databases on the test server; next to 8 workers cloning theirs, its `CREATE DATABASE` waited past the
-30 s hook and test timeouts; it passes alone and with 4 workers). A file goes there only when the order checks (section 6, steps 4
+30 s hook and test timeouts; it passes alone and with 4 workers). In the third build shift it timed out once more while
+running alone **after** the other files, so `server-sequential` now runs **first** (`groupOrder` 0, then `server` 1,
+`server-isolated` 2), before this run's workers write to the database server: `DROP DATABASE` waits for a checkpoint,
+measured 0.3 to 11.6 s on the shared test server. A file goes there only when the order checks (section 6, steps 4
 and 5) show it fails in parallel and passes alone, and the cause is CPU timing rather than shared data (which can no
 longer happen); each entry gets its reason in `SEQUENTIAL`. Moving a file never changes the file.
 
@@ -451,3 +462,26 @@ resetDb (4.5): not measured on its own; per-file setup median is 2 ms, so it was
 
 Not done: the sequential baseline (2.5-4 h, longer than a shift), the comparison of `AOM_TEST_WORKERS=1` with the
 default, and a green full run.
+
+### 9.3 Per-process databases for isolated files (third build shift, devbox, 2026-12-23)
+
+Built the fix proposed in 9.2: the projects with `isolate: true` set `AOM_TEST_DB_PER_PROCESS=1`, and
+`test/worker-database.ts` then clones `<base>_w<pool id>p<pid>` (section 4.2). The trial confirmed the cause: pool id 1
+was handed to three isolated processes in one 11-file run (`…_w1p160`, `…_w1p206`, `…_w1p338`).
+
+| Run | Config | Wall | Files | Tests | Notes |
+|---|---|---|---|---|---|
+| `gwp504p1`: the 9 files that failed only in parallel + costs, ci-manual(-binding), run-database | per-process DBs, sequential last | — | 11: 2 failed | 112: 3 failed | remote-worker-heartbeat 1 (fake-timer assertion, step `input` instead of `voice`), run-database 2 (30 s timeouts while running **alone at the end**) |
+| `gwp504p3`: same 11 files | per-process DBs, **sequential first** | 134 s | **11 passed** | **112 passed** | teardown dropped 11 databases in 3.2 s; no deadlock |
+| `gwp504e1`: full suite, default (8 workers), `timeout 30m` | same | killed by the 30 m limit (see below) | 310 done after 20 min | 3,724 done | devbox load average 47-50 on 16 CPUs during the run (the sequential baseline and other jobs); median per file 17.7 s, against 3.0 s in `gwp504d1` |
+
+`DROP DATABASE` on the shared test server took 0.3 to 11.6 s (it waits for a checkpoint), `CREATE DATABASE` 40 ms
+(`WAL_LOG`): the reason the sequential file now runs first, see 4.3.
+
+`gwp504e1` failures by 20 min: the 6 environment/pre-existing files of 9.1, plus boardroom (1), recommendations (2) and
+ba-tasks (4), all `Test timed out in 30000ms` in the shared `server` project, i.e. load, not isolation. None of the
+9.2 isolated-only failures (forms-offline-flow, public-forms-complete-race, remote-worker-heartbeat) appeared.
+
+Still open: a full green run at the default inside 30 min on a devbox that is not loaded by the 2-4 h sequential baseline;
+the baseline itself (running on devbox since 07:52 SAST from a separate copy); `AOM_TEST_WORKERS=1` vs default; two runs
+in a row. If devbox stays this loaded, 8 workers is too many: the load, not the suite, pushes tests past 30 s.
