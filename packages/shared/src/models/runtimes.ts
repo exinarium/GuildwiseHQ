@@ -191,6 +191,7 @@ export interface RuntimeEnvironment {
    * macOS). Unknown (the server, the web): absent.
    */
   osWriteLimit?: boolean;
+  /**
    * Why the guard shell cannot run on this workstation (the runner probes it), or absent when it can or the caller does not
    * know (the server). Only read for work outside the inner box on a runtime with `devopsGuardShell`.
    */
