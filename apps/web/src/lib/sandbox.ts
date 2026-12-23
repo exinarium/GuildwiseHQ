@@ -51,7 +51,7 @@ export function writeLimitCheck(
   runtimeId: string,
   role: RoleForRuntimeCheck | undefined,
 ): { problem: string | null; unknown: boolean } {
-  if (!role?.permissions) return { problem: null, unknown: false };
+  if (!Array.isArray(role?.permissions?.allowedTools)) return { problem: null, unknown: false };
   const p = writeLimitPlacement(
     role,
     runtimeId,
