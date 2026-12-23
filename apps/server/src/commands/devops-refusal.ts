@@ -1,4 +1,4 @@
-import type { DevOpsRuntimeRefusal } from '@aom/shared';
+import type { DevOpsRuntimeRefusal, DevopsWork } from '@aom/shared';
 import type { Row } from '../db/sql.ts';
 
 /**
@@ -40,4 +40,15 @@ export function runtimeRefusalText(r: DevOpsRuntimeRefusal): string {
     `DevOps on ${r.runtime} cannot do ${r.what}: ${why}. The request is closed and will not be offered again. ` +
     `Switch the workstation's DevOps runtime or update the runner to a release that allows it, then press Retry on the request.`
   );
+}
+
+/** The work a refused request asks for, as the runtime rule names it: a read-only scan, else work in the safety box. */
+export function refusedWorkKind(req: Row): DevopsWork {
+  const kind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
+  return kind === 'run_scan' || kind === 'deploy_scan' ? 'scan' : 'box';
+}
+
+/** The one line the request thread and the card thread get when a runtime change reopens a refused request. */
+export function runtimeReopenText(from: string, to: string, what: string, attempt: number): string {
+  return `Reopened: the DevOps engineer now runs on ${to} instead of ${from}, which can do ${what}. Attempt ${attempt}.`;
 }

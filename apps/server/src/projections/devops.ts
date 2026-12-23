@@ -266,6 +266,22 @@ export const devopsProjectors: Record<string, Projector> = {
       [p.requestId, p.attempt, e.createdAt],
     );
   },
+  DevOpsRequestReopened: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestReopened'>).payload;
+    // As a Retry, plus the marker `runtimeReopened` that nothing clears: a runtime change reopens a request only once.
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
+              cancel_source=NULL, cancel_reason=NULL,
+              context = (COALESCE(context, '{}'::jsonb) - 'runtimeRefusal')
+                || jsonb_build_object('runtimeReopened',
+                     jsonb_build_object('at', $6::text, 'from', $4::text, 'to', $5::text))
+        WHERE id=$1`,
+      [p.requestId, p.attempt, e.createdAt, p.fromRuntime, p.toRuntime, new Date(e.createdAt).toISOString()],
+    );
+  },
   DevOpsAccessChanged: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsAccessChanged'>).payload;
     await exec(tx, 'UPDATE workstations SET devops_access=$2::jsonb WHERE id=$1', [

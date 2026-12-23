@@ -80,6 +80,7 @@ const TRIGGER_TYPES = new Set([
   'QaSentBack',
   'DevOpsRequested',
   'DevOpsRequestRequeued',
+  'DevOpsRequestReopened',
   'DevOpsApprovalResolved',
   'DevOpsRequestCompleted',
   'FinalizeFailed',

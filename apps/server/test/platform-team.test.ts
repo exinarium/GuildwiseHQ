@@ -397,6 +397,37 @@ describe('bug intake', () => {
       expect(bugs).toHaveLength(1);
       expect(bugs[0]?.title).toContain('internal: e');
     });
+
+    it('a burst of expired sign-ins or missing runtimes files no bug card and no Desk item', async () => {
+      await designate();
+      await refusals(10, 'auth_expired: OAuth session expired', 'auth_expired');
+      await refusals(10, 'runtime_unavailable: runtime codex is not available', 'runtime_unavailable');
+      await platformScan(ctx);
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(0);
+      expect(await platformBugDesk()).toHaveLength(0);
+    });
+
+    it('the same reason text with another code still storms: the code decides, never the text', async () => {
+      await designate();
+      await refusals(8, 'auth_expired: OAuth session expired', null);
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(1);
+    });
+
+    it('in a mixed burst only the refusals with another code count toward the threshold', async () => {
+      await designate();
+      await refusals(10, 'auth_expired: OAuth session expired', 'auth_expired');
+      await refusals(10, 'runtime_unavailable: runtime codex is not available', 'runtime_unavailable');
+      await refusals(7, 'internal: e', 'internal');
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(0);
+      await refusals(1, 'internal: e', 'internal');
+      await platformScan(ctx);
+      const bugs = await bugRows();
+      expect(bugs).toHaveLength(1);
+      expect(bugs[0]?.title).toContain('internal: e');
+    });
   });
 
   it('files a role smoke-test failure once per role and version', async () => {
