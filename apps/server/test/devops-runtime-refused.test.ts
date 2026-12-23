@@ -1,4 +1,4 @@
-import { devopsWorkProblem, RUNTIME_GUARANTEES, streamId } from '@aom/shared';
+import { devopsWorkProblem, isKnownChoice, RUNTIME_GUARANTEES, streamId } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { alignDevopsRuntime, runtimeReopenEvents } from '../src/commands/devops.ts';
 import { refusedWorkKind, runtimeReopenText } from '../src/commands/devops-refusal.ts';
@@ -291,11 +291,20 @@ describe('the DevOps engineer moves to a runtime that can do the work', () => {
   it('the system path: a hello without the engineer runtime moves it and reopens once', async () => {
     const id = await refused('install fd after a refusal');
     const agentId = await engineer(id);
+    // the runtime reports its own model list (opencode has no built-in one)
+    const models = [{ id: 'acme/coder-m', label: 'Coder M', tier: 'medium' as const }];
     await alignDevopsRuntime(ctx(), w.workstationId, [
       { id: 'mock', available: false },
-      { id: both as string, available: true },
+      { id: both as string, available: true, models },
     ]);
-    expect((await q('SELECT runtime FROM agents WHERE id=$1', [agentId]))[0]?.runtime).toBe(both);
+    const moved = (await q('SELECT runtime, model FROM agents WHERE id=$1', [agentId]))[0];
+    expect(moved?.runtime).toBe(both);
+    // the mock's model name is not carried over to a runtime that does not know it
+    expect(moved?.model).not.toBe('mock');
+    const extras = { models: { [both as string]: models } };
+    expect(isKnownChoice({ runtime: both as string, model: String(moved?.model) }, undefined, extras)).toBe(
+      true,
+    );
     expect((await row(id)).status).toBe('queued');
     expect(await reopenedEvents(id)).toBe(1);
     const actor = (

@@ -57,6 +57,17 @@ and it never lifts a scope or the never-list.
 - Writes take an `Idempotency-Key`; webhook create and rotate-secret are not replayed (they run again), see
   [events.md](events.md#writes-need-an-idempotency-key).
 
+## Request size
+
+A request body to `/api/v1` may be at most **2 MiB** on a self-hosted Guildwise HQ, and at most **1 MiB** on
+Guildwise Cloud.
+
+- The app answers a larger body with 413 and the usual JSON error (`{"error": {"code": "bad_request", ...}}`).
+- On Guildwise Cloud the cloud edge refuses a body over 1 MiB before it reaches the app. Its answer is a plain HTTP 413
+  page (HTML), not the JSON error.
+
+Handle a 413 by its status code and do not expect a JSON body with it.
+
 ## Keeping openapi.json correct
 
 The file is generated only from the operation table (`PUBLIC_API_OPERATIONS`; there is no other route list), the

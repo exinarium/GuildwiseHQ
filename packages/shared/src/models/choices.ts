@@ -265,6 +265,18 @@ export function isKnownChoice(
   return !c.effort || opt.effortLevels.includes(c.effort);
 }
 
+const TIER_ORDER: readonly ModelTier[] = ['small', 'medium', 'large'];
+
+/** The model of `options` closest to `want` (exact tier first, then the nearest size, then the first). */
+export function closestByTier<T extends { tier?: ModelTier | undefined }>(
+  options: readonly T[],
+  want: ModelTier,
+): T | undefined {
+  const rank = (t: ModelTier | undefined) => TIER_ORDER.indexOf(t ?? 'medium');
+  const w = rank(want);
+  return [...options].sort((x, y) => Math.abs(rank(x.tier) - w) - Math.abs(rank(y.tier) - w))[0];
+}
+
 export type ModelChoiceSource = 'message' | 'thread' | 'default';
 
 /** Message override, else thread override, else the default (`ceo.settings.models.chat`). */
