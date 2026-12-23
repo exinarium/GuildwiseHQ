@@ -668,6 +668,7 @@ export function moveBlockReason(code: string): MoveBlockReason {
     case 'limit_reached':
       return 'workstation_limit';
     case 'sandbox_unavailable':
+    case 'write_limit_not_working':
     case 'unsandboxed_ack_required':
     case 'runtime_not_for_role':
     case 'runtime_not_for_agents':

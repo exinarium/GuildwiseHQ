@@ -55,7 +55,12 @@ import {
   realShellPath,
   systemRoBinds,
 } from '../sandbox/harness-sandbox.ts';
-import { harnessWriteScope, withWriteScope } from '../sandbox/path-limited.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  withWriteScope,
+} from '../sandbox/path-limited.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
@@ -474,6 +479,20 @@ export class OpencodeAdapter implements RuntimeAdapter {
     return (this.store?.configured(orgId, pick) ?? []).filter((p) =>
       (OPENCODE_PROVIDERS as readonly string[]).includes(p.id),
     );
+  }
+
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    return {
+      runtime: 'opencode' as const,
+      platform: this.host.platform ?? process.platform,
+      probe: () => this.sandboxProblem(),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
   }
 
   private sandboxProblem(): { ok: boolean; reason: string } {
@@ -1276,9 +1295,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
     const writeScope = harnessWriteScope({
       pathLimited: edit && isPathLimitedEdit(input.agent),
-      runtime: 'opencode',
-      platform: this.host.platform ?? process.platform,
-      probe: () => this.sandboxProblem(),
+      ...this.pathLimitedInput(),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });

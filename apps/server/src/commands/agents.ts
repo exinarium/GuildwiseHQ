@@ -22,12 +22,16 @@ import {
   type PackPersonaRef,
   type PackProvenance,
   RUNTIME_GUARANTEES,
+  RUNTIME_LABEL,
   randomAvatarSeed,
   runtimeRoleProblem,
   splitBackendModel,
   splitDirectModel,
   streamId,
   type UnsandboxedAck,
+  type WriteLimitState,
+  writeLimitPlacement,
+  writeLimitRefusal,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -256,6 +260,30 @@ export function officeDefaultModel(runtimes: unknown): string | undefined {
 }
 
 /**
+ * Path-limited edit (the architect, the writer): refuses a runtime whose write limit the computer reported not working, naming
+ * the computer, the runtime and the reason. An unknown report (an older runner, not checked yet) passes: the shift start still
+ * decides. A role that is not path-limited, or a role without known permissions, is placed as before.
+ */
+export function assertWriteLimit(
+  ws: { name?: string; runtimes?: unknown } | undefined,
+  runtimeId: string,
+  role: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions } | undefined,
+): void {
+  if (!role?.permissions) return;
+  const report = (
+    Array.isArray(ws?.runtimes)
+      ? (ws.runtimes as Array<{ id: string; writeLimit?: WriteLimitState; writeLimitReason?: string }>)
+      : []
+  ).find((r) => r.id === runtimeId);
+  const p = writeLimitPlacement({ ...role, permissions: role.permissions }, runtimeId, report);
+  if (p?.kind === 'refused')
+    throw conflict(
+      'write_limit_not_working',
+      writeLimitRefusal(ws?.name ?? 'this computer', RUNTIME_LABEL[runtimeId] ?? runtimeId, p.reason),
+    );
+}
+
+/**
  * A workstation's runtime may only take an agent when it can run one: `unavailable` is refused with the runner's reason;
  * `unsandboxed` needs the caller's explicit acknowledgement, which is returned for the event (who and when).
  */
@@ -302,6 +330,7 @@ export async function sandboxGate(
   }
   if (runtimeId === DIRECT_RUNTIME) return undefined;
   if (role) assertRuntimeFitsRole(runtimeId, role);
+  assertWriteLimit(ws, runtimeId, role);
   const rt = (
     ws?.runtimes as Array<{ id: string; sandbox?: string; sandboxReason?: string }> | undefined
   )?.find((r) => r.id === runtimeId);
@@ -608,6 +637,15 @@ export async function patchAgent(
               : {}),
           })
         : undefined;
+    // A new role or new permissions on the same runtime: the agent stays where it is, so the write limit is checked here.
+    if ((roleChanged || changes.permissions) && !(next.runtime && next.runtime !== a.runtime) && a.workstation_id) {
+      const perms = (next.permissions ?? role?.definition.permissions) as AgentPermissions | undefined;
+      assertWriteLimit(
+        await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [a.workstation_id]),
+        next.runtime ?? a.runtime,
+        { roleKey: next.roleKey ?? a.role_key, isDevops: a.is_devops === true, ...(perms ? { permissions: perms } : {}) },
+      );
+    }
     await ctx.store.append(
       [
         {

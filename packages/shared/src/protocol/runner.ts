@@ -273,6 +273,13 @@ export const RuntimeInfoSchema = z.object({
   sandbox: SandboxStateSchema.optional(),
   sandboxReason: z.string().optional(),
   /**
+   * Path-limited edit (the architect, the writer): whether the runner's own write limit was proven to start on this computer
+   * for this runtime, by the same check a shift start makes. `not_working` comes with the refusal text in `writeLimitReason`.
+   * Absent from older runners and from runtimes without the check (direct-model, mock): read as `unknown`.
+   */
+  writeLimit: z.enum(['proven', 'not_working', 'unknown']).optional(),
+  writeLimitReason: z.string().max(500).optional(),
+  /**
    * The runtime's login: `expired` when its sign-in no longer works (Claude Code: "OAuth session expired"); such a
    * runtime is also reported `available: false` so nothing is dispatched to it. Absent from older runners.
    */

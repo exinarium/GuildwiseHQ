@@ -151,6 +151,49 @@ export const isPathLimitedEdit = (r: RoleForRuntimeCheck): boolean =>
   r.roleKey !== 'tester' &&
   !r.permissions.browser;
 
+/** Whether a computer proved the runner's write limit for a runtime (`RuntimeInfo.writeLimit`). Absent is `unknown`. */
+export type WriteLimitState = 'proven' | 'not_working' | 'unknown';
+
+/** The runtimes whose shifts check the write limit at start (the CLI runtimes); the others report nothing about it. */
+export const WRITE_LIMIT_RUNTIMES: readonly string[] = ['claude-code', ...CLI_HARNESS_RUNTIMES];
+
+/** A role the write-limit rule applies to: path-limited edit, never DevOps or the CEO (same test as `osWriteLimit`). */
+export const needsWriteLimit = (role: RoleForRuntimeCheck): boolean =>
+  !role.isDevops && role.roleKey !== 'devops' && !isCeoRole(role) && isPathLimitedEdit(role);
+
+/** What a runtime report says about the write limit; absent (an older runner, not checked yet) is unknown. */
+export function writeLimitOf(
+  r: { writeLimit?: WriteLimitState; writeLimitReason?: string } | undefined,
+): { state: WriteLimitState; reason?: string } {
+  const state = r?.writeLimit ?? 'unknown';
+  return r?.writeLimitReason ? { state, reason: r.writeLimitReason } : { state };
+}
+
+/**
+ * Placing `role` on a runtime with this report: `refused` (with the reason) when the computer reported the write limit not
+ * working, `unknown` when nothing is known (not blocking: the shift start decides), null when it is proven, the role does not
+ * need it or the runtime has no such check. One rule for the server and the web.
+ */
+export function writeLimitPlacement(
+  role: RoleForRuntimeCheck,
+  runtime: string,
+  report: { writeLimit?: WriteLimitState; writeLimitReason?: string } | undefined,
+): { kind: 'refused'; reason: string } | { kind: 'unknown' } | null {
+  if (!needsWriteLimit(role) || !WRITE_LIMIT_RUNTIMES.includes(runtime)) return null;
+  const { state, reason } = writeLimitOf(report);
+  if (state === 'proven') return null;
+  if (state === 'unknown') return { kind: 'unknown' };
+  return { kind: 'refused', reason: reason ?? pathLimitedEditRefusal(OS_WRITE_LIMIT_MISSING_REASON) };
+}
+
+/** "<computer>: <runtime> cannot run this agent: <reason>". */
+export const writeLimitRefusal = (workstation: string, runtimeLabel: string, reason: string): string =>
+  `${workstation}: ${runtimeLabel} cannot run this agent: ${reason}`;
+
+/** The non-blocking note when the computer has not reported its write limit. */
+export const WRITE_LIMIT_UNKNOWN_NOTE =
+  "This computer has not reported yet whether it can keep this agent's writes inside its allowed paths. The hire goes ahead; if it cannot, the agent's shifts are refused when they start.";
+
 /** What each runtime's sandbox can and cannot give a role. Claude Code is the reference and is not listed. */
 export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
   [CODEX_RUNTIME]: {

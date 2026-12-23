@@ -503,6 +503,7 @@ import {
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
 import { scratchGitStepKey } from './sandbox/scratch-git.ts';
+import { WriteLimitReport } from './sandbox/write-limit-report.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
@@ -876,6 +877,8 @@ export class Runner {
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
   private lastRuntimes: string | undefined;
+  /** Whether each runtime's write limit for path-limited edit was proven here: probed in the background, reported with the runtimes. */
+  private readonly writeLimits = new WriteLimitReport();
   /** The plugin MCP servers last reported, to send a new report only on change. */
   private lastMcp: string | undefined;
   private lastToolchains: string | undefined;
@@ -2130,8 +2133,23 @@ export class Runner {
         `runtime install of ${kind}: could not register the program (${err instanceof Error ? err.message : String(err)})`,
       );
     }
+    await this.refreshWriteLimits(false);
     await this.reportRuntimes();
     return r;
+  }
+
+  /** Probes the write limit of every runtime afresh and reports the runtimes when it changed. `send: false` leaves the report to the caller. */
+  private async refreshWriteLimits(send = true): Promise<void> {
+    try {
+      await this.writeLimits.refresh(this.adapters.values(), { fresh: true });
+      for (const [id] of this.adapters) {
+        const f = this.writeLimits.get(id);
+        if (f?.writeLimit === 'not_working') this.log.warn(`write limit not working for ${id}: ${f.writeLimitReason}`);
+      }
+      if (send) await this.reportRuntimes();
+    } catch (err) {
+      this.log.warn(`write-limit check failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private appTokens: AppTokenBroker | undefined;
@@ -2616,6 +2634,9 @@ export class Runner {
     // a workstation with no Claude sign-in at all reports main as not signed in, never as a trusted `ok`
     if (!this.office && !realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
     this.client.start();
+    // The write-limit probes run after the connection is started and never hold the hello: it carries what is known, the result
+    // follows as a runtimes report.
+    void this.refreshWriteLimits();
     this.approvals.start();
     this.sync.start(this.opts.syncIntervalMs);
     // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
@@ -3305,6 +3326,7 @@ export class Runner {
         ...(c.backends ? { backends: c.backends } : {}),
         ...(c.models ? { models: c.models } : {}),
         ...(c.authVia ? { authVia: c.authVia } : {}),
+        ...(this.writeLimits.get(c.runtime) ?? {}),
       });
     }
     return out;
@@ -3674,6 +3696,7 @@ export class Runner {
       ...this.reposPayload(),
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
+    await this.refreshWriteLimits(false);
     await this.reportRuntimes();
     await this.reportGit(false);
     await this.reportIntegrations(false);

@@ -81,7 +81,12 @@ import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
-import { harnessWriteScope, pathLimitedEnforcement, scopedLauncherFor } from '../sandbox/path-limited.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  scopedLauncherFor,
+} from '../sandbox/path-limited.ts';
 import { type WriteScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
@@ -1780,6 +1785,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * `runtime_role_refused: path-limited edit cannot be enforced on this workstation: <reason>` (macOS, no working sandbox, a
    * scope too large). Null for every other session (unchanged).
    */
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    const platform = this.host.platform ?? process.platform;
+    return {
+      runtime: 'claude-code' as const,
+      platform,
+      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
+      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
+  }
+
   pathLimitedScope(
     input: Pick<ShiftStartInput, 'agent' | 'cwd' | 'kind' | 'writeScopeGlobs' | 'devopsBox' | 'boxRequestId'>,
   ): WriteScope | null {
@@ -1794,10 +1815,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         input.kind !== 'ceo' &&
         a.permissions.allowedTools.includes('edit') &&
         isPathLimitedEdit(a),
-      runtime: 'claude-code',
-      platform,
-      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
-      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
+      ...this.pathLimitedInput(),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? a.permissions.writableGlobs ?? [],
       warn: (m) => process.stderr.write(`WARN path-limited edit: ${m}\n`),
@@ -2886,12 +2904,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     )
       return null;
     const platform = this.host.platform ?? process.platform;
-    const e = pathLimitedEnforcement({
-      runtime: 'claude-code',
-      platform,
-      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
-      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
-    });
+    const e = pathLimitedEnforcement(this.pathLimitedInput());
     if (e.kind === 'refused') {
       if (work) throw new Error(`runtime_role_refused: ${e.reason}`);
       return null;

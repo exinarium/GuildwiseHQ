@@ -10,6 +10,7 @@ import type {
   ReportedProvider,
   Usage,
 } from '@aom/shared';
+import type { PathLimitedEnforcement } from '../sandbox/path-limited.ts';
 import type { GrantContext } from '../box/folder-check.ts';
 import type { GrantedSkill } from '../capabilities/materialize.ts';
 import type { GuardConfig } from '../devops/guard.ts';
@@ -438,6 +439,11 @@ export interface RuntimeAdapter {
   readonly browserMcp?: true;
   /** Probed at start and every 10 min. */
   capabilities(): Promise<RuntimeCapabilities>;
+  /**
+   * Path-limited edit: which enforcement an architect's or writer's shift would get here now (`pathLimitedEnforcement`, with the
+   * exact inputs the shift start uses). Absent: the runtime does not run path-limited sessions (direct-model, mock).
+   */
+  pathLimitedEnforcement?(): Promise<PathLimitedEnforcement>;
   /**
    * True when the runtime's CLI and its shell reach the network only through the runner's egress proxy (the harness box), so a
    * declared local test service can be opened there as an exact proxy entry. Absent: false.
