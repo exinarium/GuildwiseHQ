@@ -19,6 +19,8 @@ elsewhere; it imports `loadManifest`, `materialiseCase` and `scoreCase` from thi
 
 Version 1.1.0 is a superset of 1.0.1: the 21 cases of 1.0.1 are byte-identical (a unit test pins a digest of the
 fixture, their case and oracle folders and their manifest entries) and 22 cases are new, marked `addedIn: "1.1.0"`.
+Version 1.1.1 changes only the match windows (and sample lines) of bloat-01, bloat-02 and bloat-03, which were given
+in patch line numbers.
 
 | Category | Id prefix | Cases | Expected kind | Proof | Since |
 |---|---|---|---|---|---|
@@ -122,7 +124,8 @@ These are fixed before any run. `src/match.ts` implements them.
 minimums (at least 12 seeded, 3 per category for all 8 categories, 8 clean of which 4 new in 1.1), kinds, checksum and version, card format, giveaway words, real hosts
 or secrets, base tests and type check, and per case: the change applies, its visible tests pass and it type-checks, the
 defect lies in the added lines, the samples classify as expected, the oracle fails on the change and passes on the fix,
-the mutant survives the visible tests (and, for weakened-test cases, was caught before the change), the lean patch
+every window of a changed file is in new-file line numbers (a window that fits the change better when read as line
+numbers of the patch fails as `window-not-file-lines`) and both samples lie inside the defect range, the mutant survives the visible tests (and, for weakened-test cases, was caught before the change), the lean patch
 applies and passes, a 1.1 clean case's tests fail on revert, and nothing hidden leaks into the checkout or into the
 intent context (`intent-leak`). It runs in this package's unit tests
 (`pnpm --filter @aom/review-benchmark test`).

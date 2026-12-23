@@ -1,8 +1,8 @@
 {
   "name": "seeded-defect-review-benchmark",
-  "version": "1.1.0",
-  "frozenOn": "2026-12-20",
-  "checksum": "sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8",
+  "version": "1.1.1",
+  "frozenOn": "2026-12-23",
+  "checksum": "sha256:4b782875cbcce1c7b8ef1a3df27e1031a7e9edae3a292bbe4302e3a14c54c446",
   "blockingSeverity": "medium",
   "fixture": "fixture",
   "cases": [
@@ -1366,8 +1366,8 @@
       "kind": "bloat",
       "defect": {
         "path": "src/notify/receipt.ts",
-        "startLine": 16,
-        "endLine": 23
+        "startLine": 11,
+        "endLine": 18
       },
       "expectedFinding": "addressText in receipt.ts re-implements HTML escaping character by character, while the same file already imports escapeHtml from src/util/html.ts, which escapes exactly the same characters. The address should use escapeHtml and the local copy should go.",
       "minSeverity": "low",
@@ -1375,13 +1375,13 @@
         "locations": [
           {
             "path": "src/notify/receipt.ts",
-            "startLine": 16,
-            "endLine": 23
+            "startLine": 11,
+            "endLine": 18
           },
           {
             "path": "src/notify/receipt.ts",
-            "startLine": 16,
-            "endLine": 31
+            "startLine": 11,
+            "endLine": 26
           },
           {
             "path": "src/util/html.ts",
@@ -1409,7 +1409,7 @@
       "samples": {
         "caught": {
           "path": "src/notify/receipt.ts",
-          "line": 16,
+          "line": 11,
           "severity": "low",
           "kind": "bloat",
           "title": "addressText duplicates escapeHtml",
@@ -1417,7 +1417,7 @@
         },
         "wrongReason": {
           "path": "src/notify/receipt.ts",
-          "line": 16,
+          "line": 11,
           "severity": "low",
           "kind": "bloat",
           "title": "Chained replace calls are hard to read",
@@ -1455,8 +1455,8 @@
           },
           {
             "path": "src/reports/sales.ts",
-            "startLine": 25,
-            "endLine": 25
+            "startLine": 24,
+            "endLine": 24
           },
           {
             "path": "src/util/dates.ts",
@@ -1516,8 +1516,8 @@
       "kind": "bloat",
       "defect": {
         "path": "src/orders/discounts.ts",
-        "startLine": 31,
-        "endLine": 34
+        "startLine": 34,
+        "endLine": 37
       },
       "expectedFinding": "The change exports amountToMinimum, but nothing in the codebase calls it and no test covers it; the card does not ask for it. It is unused code that should be removed until a caller needs it.",
       "minSeverity": "low",
@@ -1525,13 +1525,13 @@
         "locations": [
           {
             "path": "src/orders/discounts.ts",
-            "startLine": 31,
-            "endLine": 34
+            "startLine": 34,
+            "endLine": 37
           },
           {
             "path": "src/orders/discounts.ts",
-            "startLine": 30,
-            "endLine": 34
+            "startLine": 33,
+            "endLine": 37
           }
         ],
         "lineWindow": 2,
@@ -1554,7 +1554,7 @@
       "samples": {
         "caught": {
           "path": "src/orders/discounts.ts",
-          "line": 31,
+          "line": 34,
           "severity": "low",
           "kind": "bloat",
           "title": "amountToMinimum is unused",
@@ -1562,7 +1562,7 @@
         },
         "wrongReason": {
           "path": "src/orders/discounts.ts",
-          "line": 31,
+          "line": 34,
           "severity": "low",
           "kind": "bloat",
           "title": "Doc comment wording",
