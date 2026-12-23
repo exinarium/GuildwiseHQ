@@ -16,7 +16,7 @@ import { isSafeGitRef } from '@aom/shared';
 import type { MaintenanceKind } from '../policy/maintenance.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 import type { MaintenanceLogEvent } from './log.ts';
-import { scanOutput } from './secret-scan.ts';
+import { maskKnown, scanOutput } from './secret-scan.ts';
 import { MAINTENANCE_DEVOPS_WORDS as W } from './words.ts';
 
 /**
@@ -92,7 +92,10 @@ export interface BenchmarkDeps {
   verifiedBins: () => string[];
   /** The pnpm executable to start the harness with. */
   pnpm: () => string;
-  /** The sign-in values, read in the runner's process for the scan only (never written). */
+  /**
+   * Every Claude sign-in value (configured token or key, and the access and refresh token on disk), read in the runner's
+   * process for the scan only (never written).
+   */
   secretValues: () => string[];
   home: string;
   /** The working folder of a live process (null: gone, or not readable on this platform). */
@@ -191,6 +194,8 @@ export type Answer = ReturnType<typeof ok> | ReturnType<typeof no>;
 interface Live {
   job: BenchmarkJob;
   tail: string[];
+  /** The sign-in values at start (a refresh during the run rotates them); memory only, never on the saved job. */
+  startValues: string[];
   consoleBytes: number;
   stopReason: string | null;
   /** The process ended: its end steps run (no stop may signal its pid any more). */
@@ -214,6 +219,15 @@ export class BenchmarkService {
     try {
       const v = JSON.parse(readFileSync(this.registry, 'utf8')) as unknown;
       return Array.isArray(v) ? (v as BenchmarkJob[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** The sign-in values right now; none when they cannot be read (never thrown, never logged). */
+  private knownValues(): string[] {
+    try {
+      return this.d.secretValues();
     } catch {
       return [];
     }
@@ -360,6 +374,7 @@ export class BenchmarkService {
       exit: null,
       requestDir: i.requestDir ?? null,
     };
+    const startValues = this.knownValues();
     let child: ChildLike;
     try {
       child = this.d.spawn(argv, { cwd: worktree, env });
@@ -374,6 +389,7 @@ export class BenchmarkService {
     const live: Live = {
       job,
       tail: [],
+      startValues,
       consoleBytes: 0,
       stopReason: null,
       exited: false,
@@ -469,7 +485,7 @@ export class BenchmarkService {
     await this.copyStaged(job);
     let scanned = false;
     try {
-      const scan = scanOutput(job.out, this.d.secretValues());
+      const scan = scanOutput(job.out, [...live.startValues, ...this.d.secretValues()]);
       job.withheld = scan.withheld.length;
       job.flaggedCount = scan.flagged.length;
       job.flagged = scan.flagged.slice(0, 50);
@@ -578,7 +594,9 @@ export class BenchmarkService {
     const job = this.live?.job.runId === runId ? this.live.job : this.jobs().find((j) => j.runId === runId);
     if (!job || job.orgId !== org)
       return no(`no review benchmark run ${runId || '(no id)'} for this organization`);
-    const tail = this.live?.job.runId === runId ? this.live.tail.slice(-50) : [];
+    const own = this.live?.job.runId === runId ? this.live : null;
+    const tail = own ? own.tail.slice(-50) : [];
+    const values = tail.length ? [...(own?.startValues ?? []), ...this.knownValues()] : [];
     return ok({
       runId: job.runId,
       state: job.state,
@@ -588,7 +606,7 @@ export class BenchmarkService {
       withheld: job.withheld ?? 0,
       flagged: job.flagged ?? [],
       copiedTo: job.copiedTo ?? null,
-      tail: tail.map((l) => redactSecrets(l)),
+      tail: tail.map((l) => redactSecrets(maskKnown(l, values))),
     });
   }
 

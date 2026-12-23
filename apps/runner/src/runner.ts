@@ -3070,10 +3070,7 @@ export class Runner {
         bins()
           .map((d) => join(d, 'pnpm'))
           .find((p) => existsSync(p)) ?? 'pnpm',
-      secretValues: () => {
-        const c = resolveClaudeCredential(this.claudeStore, this.opts.config.runtimes['claude-code']);
-        return [c.oauthToken, c.apiKey].filter((v): v is string => !!v);
-      },
+      secretValues: () => this.claudeAccounts.signInValues(),
       home: homedir(),
       pidCwd: (pid) => {
         try {
