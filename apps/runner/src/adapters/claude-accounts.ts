@@ -4,7 +4,13 @@ import { type AiPlanFacts, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/sha
 import type { ClaudeAccountConfig } from '../config.ts';
 import { displayDir, expandHome } from '../home-path.ts';
 import { ClaudeCredentialStore, claudeAccountFile } from '../integrations/claude-store.ts';
-import { ClaudeAuthMonitor, type CredentialPaths, loginTokens, readCredentials } from './claude-auth.ts';
+import {
+  ClaudeAuthMonitor,
+  type CredentialPaths,
+  loginTokens,
+  mcpTokens,
+  readCredentials,
+} from './claude-auth.ts';
 import { ClaudeUsageMonitor, formatLimitTime } from './claude-usage-limit.ts';
 
 /**
@@ -569,9 +575,9 @@ export class ClaudeAccountRegistry {
 
   /**
    * Every sign-in value of this workstation's Claude accounts right now, for the benchmark output scan only: each
-   * account's token or key, and the access and refresh token in its credentials file (main: ~/.claude/.credentials.json;
-   * a config-dir account: its own). Read fresh at each call; a missing, unreadable or malformed file adds nothing. Never
-   * throws, never logs.
+   * account's token or key, and the access and refresh token of the model login and of every MCP sign-in (`mcpOAuth`) in
+   * its credentials file (main: ~/.claude/.credentials.json; a config-dir account: its own), login tokens first. Read fresh
+   * at each call; a missing, unreadable or malformed file or entry adds nothing. Never throws, never logs.
    */
   signInValues(): string[] {
     const out = new Set<string>();
@@ -591,7 +597,10 @@ export class ClaudeAccountRegistry {
       }
       try {
         const f = a.canonicalFile();
-        if (f) for (const v of loginTokens(readCredentials(f))) out.add(v);
+        if (f) {
+          const doc = readCredentials(f);
+          for (const v of [...loginTokens(doc), ...mcpTokens(doc)]) out.add(v);
+        }
       } catch {
         /* no file readable: nothing */
       }

@@ -93,8 +93,8 @@ export interface BenchmarkDeps {
   /** The pnpm executable to start the harness with. */
   pnpm: () => string;
   /**
-   * Every Claude sign-in value (configured token or key, and the access and refresh token on disk), read in the runner's
-   * process for the scan only (never written).
+   * Every Claude sign-in value (configured token or key, and the access and refresh tokens on disk, of the model login and
+   * of every MCP sign-in), read in the runner's process for the scan only (never written).
    */
   secretValues: () => string[];
   home: string;

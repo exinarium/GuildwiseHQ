@@ -544,6 +544,64 @@ describe('account registry: sign-in values for the benchmark output scan', () =>
     }
   });
 
+  it('adds the access and refresh token of every MCP sign-in after the login tokens, main and config-dir account', () => {
+    const t = setup([{ key: 'work', source: 'config_dir' }]);
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' },
+      mcpOAuth: {
+        'plugin:atlassian:atlassian|ab12': {
+          accessToken: 'MCP_A_ACCESS',
+          refreshToken: 'MCP_A_REFRESH',
+          expiresAt: 1,
+        },
+        'plugin:linear:linear|cd34': {
+          accessToken: 'MCP_B_ACCESS',
+          refreshToken: 'MCP_B_REFRESH',
+          expiresAt: 1,
+        },
+      },
+    });
+    writeCreds(join(t.home, '.claude-gw-work'), {
+      mcpOAuth: { 'plugin:x:y|ef56': { accessToken: 'WORK_MCP_ACCESS', refreshToken: 'WORK_MCP_REFRESH' } },
+    });
+    const values = t.make().signInValues();
+    expect([...values].sort()).toEqual(
+      [
+        'ACCESS',
+        'MAIN-TOKEN',
+        'MCP_A_ACCESS',
+        'MCP_A_REFRESH',
+        'MCP_B_ACCESS',
+        'MCP_B_REFRESH',
+        'REFRESH',
+        'WORK_MCP_ACCESS',
+        'WORK_MCP_REFRESH',
+      ].sort(),
+    );
+    expect(values.indexOf('REFRESH')).toBeLessThan(values.indexOf('MCP_A_ACCESS'));
+  });
+
+  it('a malformed MCP sign-in map or entry adds nothing and never throws', () => {
+    const t = setup([]);
+    const reg = bare(t.home, t.root);
+    const file = join(t.home, '.claude', '.credentials.json');
+    mkdirSync(join(t.home, '.claude'), { recursive: true });
+    for (const body of [
+      '{"mcpOAuth":"x"}',
+      '{"mcpOAuth":[]}',
+      '{"mcpOAuth":null}',
+      '{"mcpOAuth":{"k":"x"}}',
+      '{"mcpOAuth":{"k":null}}',
+      '{"mcpOAuth":{"k":["a"]}}',
+      '{"mcpOAuth":{"k":{"accessToken":5,"refreshToken":""}}}',
+    ]) {
+      writeFileSync(file, body);
+      expect(reg.signInValues()).toEqual([]);
+    }
+    writeFileSync(file, '{"mcpOAuth":{"k":{"accessToken":5},"j":{"refreshToken":"ONLY_REFRESH"}}}');
+    expect(reg.signInValues()).toEqual(['ONLY_REFRESH']);
+  });
+
   it('reads the file again at each call (a refreshed token is covered)', () => {
     const t = setup([]);
     const reg = bare(t.home, t.root);
