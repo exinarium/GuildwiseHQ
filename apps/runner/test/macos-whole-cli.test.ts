@@ -5,12 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { harnessBoxFor, probeHarnessBox } from '../src/adapters/harness-box.ts';
 import {
   launchMacScopedBox,
-  MAC_RUNTIME_LOGIN_ENTRIES,
   macHiddenReadPatterns,
   macHiddenReads,
   SANDBOX_EXEC,
 } from '../src/box/macos-launch.ts';
 import { macScopedProfile } from '../src/box/macos-profile.ts';
+import { HOME_SECRET_ENTRIES } from '../src/devops/home-secrets.ts';
 import { harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { homeTemp } from './bin-home.ts';
 
@@ -122,7 +122,10 @@ describe('macHiddenReads', () => {
       ['/Users/o/.gemini-gw-a/.gemini'],
     );
     expect(r).toContain('/runner');
-    for (const e of MAC_RUNTIME_LOGIN_ENTRIES) expect(r).toContain(join('/Users/o', e));
+    for (const e of HOME_SECRET_ENTRIES.filter((x) => !x.includes('*')))
+      expect(r).toContain(join('/Users/o', e));
+    expect(r).toContain('/Users/o/.gemini');
+    expect(r).toContain('/Users/o/Library/Application Support/opencode');
     for (const p of ['/g/.gemini', '/c', '/x/c/opencode', '/x/d/opencode', '/Users/o/.gemini-gw-a/.gemini'])
       expect(r).toContain(p);
     expect(r).toContain('/Users/o/.ssh');
@@ -130,11 +133,12 @@ describe('macHiddenReads', () => {
   });
 
   it('the account pattern escapes the home path and covers sibling account folders only', () => {
-    const [p] = macHiddenReadPatterns('/Users/a b/o.k+x');
-    expect(p).toBe('^/Users/a b/o\\.k\\+x/\\.(gemini|codex)-gw-[^/]+(/|$)');
-    const re = new RegExp(p as string);
+    const patterns = macHiddenReadPatterns('/Users/a b/o.k+x');
+    expect(patterns).toContain('^/Users/a b/o\\.k\\+x/\\.gemini-gw-[^/]+(/|$)');
+    const re = new RegExp(patterns.join('|'));
     expect(re.test('/Users/a b/o.k+x/.gemini-gw-work/.gemini/oauth_creds.json')).toBe(true);
     expect(re.test('/Users/a b/o.k+x/.codex-gw-x')).toBe(true);
+    expect(re.test('/Users/a b/o.k+x/.claude-gw-acme/.credentials.json')).toBe(true);
     expect(re.test('/Users/a b/oXk+x/.gemini-gw-work')).toBe(false);
     expect(re.test('/Users/a b/o.k+x/.gemini-work')).toBe(false);
   });

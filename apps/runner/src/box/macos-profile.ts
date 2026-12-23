@@ -22,6 +22,10 @@ export interface MacProfileInput {
   ipcSocket?: string;
   /** The Docker gatekeeper's socket (outer box with Docker allowed): the only Docker the box can reach. */
   dockerSocket?: string;
+  /** Folders no process in the box may read (the one list of home secrets, resolved). The outer level still reads `~/.ssh` and `~/.gitconfig`. */
+  hiddenReads?: readonly string[];
+  /** SBPL regexes for named account folders (`~/.codex-gw-<key>`), also those made later. */
+  hiddenReadPatterns?: readonly string[];
 }
 
 /** Services a CLI and its tools need; nothing that starts jobs, opens apps, sends AppleEvents or reaches the keychain. */
@@ -70,6 +74,17 @@ export const MAC_SYSTEM_READ: readonly string[] = [
   '/private/var/db/timezone',
 ];
 
+/** The extra deny of the DevOps profile (Seatbelt: the last matching rule wins, so what the level reads on purpose stays out). */
+function devopsHiddenReads(i: MacProfileInput): string[] {
+  const keep = i.level === 'outer' ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : [];
+  const paths = (i.hiddenReads ?? []).filter((p) => !keep.some((k) => p === k || p.startsWith(`${k}/`)));
+  const items = [
+    ...paths.map((p) => `(subpath ${lit(p)})`),
+    ...(i.hiddenReadPatterns ?? []).map((p) => `(regex #"${p.replaceAll('"', '\\"')}")`),
+  ];
+  return items.length ? [`(deny file-read* ${items.join(' ')})`] : [];
+}
+
 export function macDevopsProfile(i: MacProfileInput): string {
   // the order of the profile text is unchanged: `/dev` stays where it was in the list
   const sys = [...MAC_SYSTEM_READ.slice(0, 6), '/dev', ...MAC_SYSTEM_READ.slice(6)];
@@ -91,6 +106,7 @@ export function macDevopsProfile(i: MacProfileInput): string {
     `(allow file-write* ${i.writePaths.map((p) => `(subpath ${lit(p)})`).join(' ')} (literal "/dev/null") (literal "/dev/tty"))`,
     `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
     `(deny file-read* (subpath ${lit(`${i.home}/.claude`)}) (literal ${lit(`${i.home}/.claude.json`)}) (subpath ${lit(`${i.home}/Library/Keychains`)}))`,
+    ...devopsHiddenReads(i),
     `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,
     `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
     ...(i.ipcSocket ? [`(allow network-outbound (literal ${lit(i.ipcSocket)}))`] : []),

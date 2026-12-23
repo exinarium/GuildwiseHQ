@@ -1831,7 +1831,10 @@ export class CodexAdapter implements RuntimeAdapter {
       const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
       harness = await (this.host.macLaunch ?? launchMacScopedBox)({
         ...rest,
-        hiddenReads: macHiddenReads(root, this.realHome(), process.env),
+        hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv(), [
+          codexMainFolder(this.cfg, this.realHome(), this.parentEnv()),
+          ...(this.host.accounts?.list().map((a) => a.folder) ?? []),
+        ]),
         home: this.realHome(),
         cmd: (port) => {
           const c = cmdFor(port);
