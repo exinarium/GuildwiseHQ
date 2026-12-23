@@ -6,12 +6,20 @@ import {
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { approvalCarry } from '../src/commands/owner-approval-carry.ts';
-import { verdictHeadMissing, verdictHeadProblem, verdictKindOf, verdictSha } from '../src/commands/shifts.ts';
+import {
+  mergeReviewedSha,
+  verdictHeadMissing,
+  verdictHeadProblem,
+  verdictKindOf,
+  verdictSha,
+} from '../src/commands/shifts.ts';
 import {
   landingCheck,
+  landingLapseEvents,
   reviewCarry,
   testCarry,
   testerCommitCarry,
+  UNREVIEWED_REASON,
   verdictLapse,
 } from '../src/commands/verdict-binding.ts';
 
@@ -284,33 +292,61 @@ describe('landingCheck: what a landing gate may land', () => {
     { head_sha: A, reviewed_sha: null, tested_sha: null },
   ];
 
-  it('lean team: the same decision as verdictLapse, and no expected commit of its own', () => {
+  it('no binding (no verdicts, investigation-only): the same decision as verdictLapse, nothing more', () => {
     for (const card of lean) {
       const lapse = verdictLapse(card);
-      expect(landingCheck(card, false)).toEqual(lapse ? { kind: 'lapsed', lapse } : { kind: 'ok' });
+      expect(landingCheck(card, 'none')).toEqual(lapse ? { kind: 'lapsed', lapse } : { kind: 'ok' });
     }
   });
 
+  it('lean team: verdictLapse first, and no expected commit of its own', () => {
+    for (const card of lean.filter((c) => !(c.head_sha && !c.reviewed_sha))) {
+      const lapse = verdictLapse(card);
+      expect(landingCheck(card, 'lean')).toEqual(lapse ? { kind: 'lapsed', lapse } : { kind: 'ok' });
+    }
+  });
+
+  it('lean team: a head with no reviewed commit (lapsed review, hand-moved card) is sent back as unreviewed', () => {
+    expect(landingCheck({ head_sha: A, reviewed_sha: null, tested_sha: null }, 'lean')).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: A, actualSha: A },
+      unreviewed: true,
+    });
+    expect(landingCheck({ head_sha: A, reviewed_sha: null, tested_sha: A }, 'lean')).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: A, actualSha: A },
+      unreviewed: true,
+    });
+  });
+
+  it('lean team: a head that was reviewed and tested lands, with no head nothing changes', () => {
+    expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: A }, 'lean')).toEqual({ kind: 'ok' });
+    expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: null }, 'lean')).toEqual({ kind: 'ok' });
+    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: null }, 'lean')).toEqual({
+      kind: 'ok',
+    });
+  });
+
   it('classic with a head: lands only the head while the verdicts hold', () => {
-    expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: A }, true)).toEqual({
+    expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: A }, 'classic')).toEqual({
       kind: 'ok',
       expectedSha: A,
     });
   });
 
   it('classic with a head: a moved head lapses as in lean', () => {
-    expect(landingCheck({ head_sha: B, reviewed_sha: A, tested_sha: A }, true)).toEqual({
+    expect(landingCheck({ head_sha: B, reviewed_sha: A, tested_sha: A }, 'classic')).toEqual({
       kind: 'lapsed',
       lapse: { verdict: 'review', boundSha: A, actualSha: B },
     });
-    expect(landingCheck({ head_sha: B, reviewed_sha: B, tested_sha: A }, true)).toEqual({
+    expect(landingCheck({ head_sha: B, reviewed_sha: B, tested_sha: A }, 'classic')).toEqual({
       kind: 'lapsed',
       lapse: { verdict: 'test', boundSha: A, actualSha: B },
     });
   });
 
   it('classic with a head: a review that recorded no commit fails closed', () => {
-    expect(landingCheck({ head_sha: A, reviewed_sha: null, tested_sha: A }, true)).toEqual({
+    expect(landingCheck({ head_sha: A, reviewed_sha: null, tested_sha: A }, 'classic')).toEqual({
       kind: 'lapsed',
       lapse: { verdict: 'review', boundSha: A, actualSha: A },
       unbound: true,
@@ -318,31 +354,87 @@ describe('landingCheck: what a landing gate may land', () => {
   });
 
   it('classic with no head yet: lands only the reviewed commit', () => {
-    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: A }, true)).toEqual({
+    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: A }, 'classic')).toEqual({
       kind: 'ok',
       expectedSha: A,
     });
-    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: null }, true)).toEqual({
+    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: null }, 'classic')).toEqual({
       kind: 'ok',
       expectedSha: A,
     });
   });
 
   it('classic with no head yet: tests at another commit than the review lapse the review', () => {
-    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: B }, true)).toEqual({
+    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: B }, 'classic')).toEqual({
       kind: 'lapsed',
       lapse: { verdict: 'review', boundSha: A, actualSha: B },
     });
   });
 
   it('classic with no head yet: no review commit fails closed', () => {
-    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: B }, true)).toEqual({
+    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: B }, 'classic')).toEqual({
       kind: 'lapsed',
       lapse: { verdict: 'review', boundSha: B, actualSha: B },
       unbound: true,
     });
-    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: null }, true)).toEqual({
+    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: null }, 'classic')).toEqual({
       kind: 'unbound',
     });
+  });
+});
+
+describe('landingLapseEvents: a lean card nobody reviewed at its head', () => {
+  const card = {
+    id: '00000000-0000-4000-8000-000000000001',
+    ref: 'GWP-1',
+    stage: 'finalize',
+    org_id: '00000000-0000-4000-8000-000000000002',
+    project_id: '00000000-0000-4000-8000-000000000003',
+    head_sha: A,
+    reviewed_sha: null,
+  };
+
+  it('goes back to Build with EvidenceLapsed and says why in the thread', async () => {
+    const check = landingCheck(card, 'lean');
+    if (check.kind !== 'lapsed') throw new Error('expected a lapse');
+    // a review lapse never reads the database (only a test lapse looks up its retry stage)
+    const events = await landingLapseEvents(null as never, card, check);
+    expect(events.map((e) => e.event.type)).toEqual(['EvidenceLapsed', 'ThreadMessagePosted']);
+    expect(events[0]?.event.payload).toMatchObject({
+      verdict: 'review',
+      expectedSha: A,
+      actualSha: A,
+      reason: UNREVIEWED_REASON,
+    });
+    const body = (events[1]!.event.payload as { body: string }).body;
+    expect(body).toContain('has no review approval for its current commit');
+    expect(body).toContain(A.slice(0, 10));
+    expect(body).toContain('moved past it by hand');
+    expect(body).not.toContain('recorded no commit');
+  });
+
+  it('a classic unbound review keeps its own wording', async () => {
+    const check = landingCheck({ ...card, tested_sha: A }, 'classic');
+    if (check.kind !== 'lapsed') throw new Error('expected a lapse');
+    const events = await landingLapseEvents(null as never, card, check);
+    expect((events[1]!.event.payload as { body: string }).body).toContain('recorded no commit');
+  });
+});
+
+describe('mergeReviewedSha: a merge review approval records the resolved merge it read', () => {
+  const card = { stage: 'merge_review', head_sha: B };
+
+  it('success at merge_review: the commit the shift started at', () => {
+    expect(mergeReviewedSha(card, { start_sha: B }, 'success')).toEqual({ reviewedSha: B });
+    expect(mergeReviewedSha(card, { start_sha: null }, 'success')).toEqual({ reviewedSha: B });
+  });
+
+  it('a send-back or any other stage records nothing', () => {
+    expect(mergeReviewedSha(card, { start_sha: B }, 'failure')).toEqual({});
+    for (const stage of ['review', 'pre_review', 'test', 'build', 'finalize'])
+      expect(mergeReviewedSha({ ...card, stage }, { start_sha: B }, 'success')).toEqual({});
+    expect(
+      mergeReviewedSha({ stage: 'merge_review', head_sha: null }, { start_sha: null }, 'success'),
+    ).toEqual({});
   });
 });

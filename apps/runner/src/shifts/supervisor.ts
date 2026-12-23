@@ -58,7 +58,6 @@ import {
   isSafeGitRef,
   isTerminalReport,
   isValidReportPath,
-  isVerdictRole,
   type LedgerMatch,
   normalizeRemoteUrl,
   normalizeUrl,
@@ -512,6 +511,7 @@ import {
   suiteJobNoteBlock,
   suitePassProblem,
 } from './suite-results.ts';
+import { reportVerdictKind, verdictHeadPath } from './verdict-kind.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 
@@ -823,6 +823,8 @@ export interface SupervisorDeps {
   idle?: Partial<IdleLimits> & { now?: () => number };
   /** Agent toolchains (PATH, read access, variables of sandboxed agents; `aom toolchain` of the DevOps engineer). */
   toolchains?: ToolchainRegistry;
+  /** Resolves when the first tool-folder check after a start has an outcome; awaited before a session takes its toolchains. */
+  firstToolCheck?: () => Promise<unknown> | undefined;
   /** T4: the owner allowed install scripts for this normalized remote (policy.json `installScripts`); absent: never. */
   installScriptsAllowed?: (remote: string) => boolean;
   /** Run a branch (#58): the environments `aom run` of a DevOps `run` request works on. */
@@ -2918,6 +2920,7 @@ export class ShiftSupervisor {
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
       texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
+    await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     if (tc && msg.kind !== 'devops')
       texts.instructions += `\n${toolchainNote(describeToolchains(tc.entries), tc.offNote)}\n`;
@@ -8120,14 +8123,16 @@ export class ShiftSupervisor {
       }
     }
 
-    // A verdict (any outcome of a pre-reviewer, a reviewer or a tester in a card worktree) is bound to the runner's record
-    // of the card branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write
-    // the clone's refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the
-    // server refuses a verdict without a head, `verdict_head_missing`). Every other role keeps only a head an earlier step
-    // measured.
-    if (toSend.kind === 'outcome' && s.worktree && isVerdictRole(msg.agent.roleKey)) {
-      const role = msg.agent.roleKey === 'tester' ? 'tester' : 'reviewer';
-      const bound = await this.boundVerdictHead(s, role, attach);
+    // A verdict (a review or test outcome in a card worktree, whatever role works the stage: the server names it on each
+    // brief outcome, an older server by the stage id) is bound to the runner's record of the card branch tip, never to
+    // the worktree: the branch is not on origin while the card runs, and agents can write the clone's refs. A tip that
+    // moved or cannot be confirmed refuses the report here, before anything is sent (the server refuses a verdict without
+    // a head, `verdict_head_missing`). Every other report keeps only a head an earlier step measured.
+    const verdictKind =
+      toSend.kind === 'outcome' && s.worktree ? reportVerdictKind(msg.brief.shift, toSend.outcomeId) : null;
+    if (verdictKind) {
+      const path = verdictHeadPath(verdictKind, msg.agent.permissions.mayCommit === true);
+      const bound = await this.boundVerdictHead(s, path, attach);
       if ('refused' in bound) return rejected(bound.refused);
       attach = { ...attach, headSha: bound.headSha };
     }

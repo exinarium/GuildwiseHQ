@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  isVerdictRole,
   LOCAL_VAULT_CAPABILITY,
   makeEnvelope,
   RUNNER_SUBPROTOCOL,
   type RunnerToServer,
   type ServerToRunner,
   ServerToRunnerSchema,
+  verdictKindOfStage,
 } from '@aom/shared';
 import WebSocket from 'ws';
 
@@ -73,7 +73,11 @@ export class FakeRunner {
     silent: false,
   };
   /** The role of each shift this runner was sent (`shift.start`). */
-  private readonly shiftRoles = new Map<string, string>();
+  /** The stage and outcomes of each shift's brief: a verdict outcome's report carries the head, like the real runner. */
+  private readonly shiftBriefs = new Map<
+    string,
+    { stage: string; outcomes: { id: string; verdict?: 'review' | 'test' | null }[] }
+  >();
   /** The worktree head each shift started at (`shift.started`). */
   private readonly startedHeads = new Map<string, string>();
 
@@ -85,7 +89,9 @@ export class FakeRunner {
       if (!parsed.success) return;
       const f = parsed.data;
       this.received.push(f);
-      if (f.type === 'shift.start') this.shiftRoles.set(f.shiftId, f.agent.roleKey);
+      if (f.type === 'shift.start') {
+        this.shiftBriefs.set(f.shiftId, f.brief.shift);
+      }
       if (f.type === 'shift.stop') this.send('ack', { ackOf: f.id });
       if (f.type === 'repo.commit.probe') this.answerProbe(f);
       for (const w of [...this.waiters]) {
@@ -203,21 +209,27 @@ export class FakeRunner {
     return this.send('shift.started', { shiftId, ...(worktree ? { worktree } : {}), ...extra });
   }
   /**
-   * Like the real runner, an outcome of a verdict role (pre-reviewer, reviewer, tester) carries the head it is for: the
-   * head the shift started at (`abc1234`, the `startShift` default, when it started without one). A test that needs a
-   * verdict without a head passes `{ headSha: undefined }`; its own `headSha` always wins.
+   * Like the real runner, a verdict outcome (the brief names it `verdict: 'review' | 'test'`, whatever role works the
+   * stage; a brief that does not say falls back to the stage id) carries the head it is for: the head the shift started
+   * at (`abc1234`, the `startShift` default, when it started without one). A test that needs a verdict without a head
+   * passes `{ headSha: undefined }`; its own `headSha` always wins.
    */
   report(shiftId: string, report: Record<string, unknown>, extra: Record<string, unknown> = {}) {
     const reportId = randomUUID();
-    const role = this.shiftRoles.get(shiftId);
     const bindHead =
       report.kind === 'outcome' &&
-      role !== undefined &&
-      isVerdictRole(role) &&
+      this.isVerdictOutcome(shiftId, report.outcomeId) &&
       !Object.hasOwn(extra, 'headSha');
     const head = bindHead ? { headSha: this.startedHeads.get(shiftId) ?? 'abc1234' } : {};
     const id = this.send('shift.report', { shiftId, reportId, report, ...head, ...extra });
     return { id, reportId };
+  }
+  private isVerdictOutcome(shiftId: string, outcomeId: unknown): boolean {
+    const shift = this.shiftBriefs.get(shiftId);
+    if (!shift) return false;
+    const o = shift.outcomes.find((x) => x.id === outcomeId);
+    if (o && o.verdict !== undefined) return o.verdict !== null;
+    return verdictKindOfStage(shift.stage) !== null;
   }
   ended(shiftId: string, outcome = 'reported', extra: Record<string, unknown> = {}) {
     return this.send('shift.ended', {

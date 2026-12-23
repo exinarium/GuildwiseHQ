@@ -3,7 +3,9 @@ import {
   CHANGED_PATHS_MAX,
   classifyChangedPaths,
   classifyForTest,
+  hasReviewVerdict,
   isClassicVerdictWorkflow,
+  isLeanTeamWorkflow,
   pathListText,
   streamId,
 } from '@aom/shared';
@@ -108,13 +110,27 @@ export function verdictLapse(card: Row): VerdictLapse | null {
 /** The built-in stages after the review where a lapsed review or test verdict sends the card back. */
 export const POST_REVIEW_STAGES: ReadonlySet<string> = new Set(['test', 'docs', 'finalize']);
 
+/** How a card's landing is bound to its verdicts: classic (v1 to v5), lean team (v6 and later), or not at all. */
+export type LandingBinding = 'classic' | 'lean' | 'none';
+
+/**
+ * The binding of a card's landing: `classic` on a classic workflow with verdicts, `lean` on a lean team workflow with a
+ * review verdict, `none` for every other card (no workflow, an investigation-only card, a workflow with no verdicts).
+ */
+export async function landingBinding(db: Queryable, card: Row): Promise<LandingBinding> {
+  if (!card.workflow_version_id) return 'none';
+  // An investigation-only card has a report, never a review commit: there is nothing to bind a landing to.
+  if (card.investigation_only === true) return 'none';
+  const wf = await loadWorkflowById(db, card.workflow_version_id as string);
+  if (!wf) return 'none';
+  if (isClassicVerdictWorkflow(wf.definition)) return 'classic';
+  // lean: only when the workflow has a review verdict to bind to (a variant without a review is never refused for it)
+  return isLeanTeamWorkflow(wf.definition) && hasReviewVerdict(wf.definition) ? 'lean' : 'none';
+}
+
 /** Is the card on a classic workflow whose verdicts are bound to a commit (code v1 to v5 and variants on them)? */
 export async function classicBound(db: Queryable, card: Row): Promise<boolean> {
-  if (!card.workflow_version_id) return false;
-  // An investigation-only card has a report, never a review commit: there is nothing to bind a landing to.
-  if (card.investigation_only === true) return false;
-  const wf = await loadWorkflowById(db, card.workflow_version_id as string);
-  return !!wf && isClassicVerdictWorkflow(wf.definition);
+  return (await landingBinding(db, card)) === 'classic';
 }
 
 /**
@@ -133,18 +149,30 @@ export async function keepsReviewedCommit(db: Queryable, card: Row): Promise<boo
  */
 export type LandingCheck =
   | { kind: 'ok'; expectedSha?: string }
-  | { kind: 'lapsed'; lapse: VerdictLapse; unbound?: true }
+  | { kind: 'lapsed'; lapse: VerdictLapse; unbound?: true; unreviewed?: true }
   | { kind: 'unbound' };
 
 /**
- * The landing gate. Lean team: `verdictLapse` as it is (the expected commit follows from the build evidence). Classic:
- * the same, and it fails closed when the review recorded no commit; a card with no recorded head yet (no shift since
- * head tracking) lands only the reviewed commit, and lapses when the tests ran at another commit than the review.
+ * The landing gate. Every card: `verdictLapse`. No binding: nothing more. Lean team: a head with no reviewed commit (the
+ * review lapsed, or the owner moved the card past it by hand) is sent back to be reviewed again; otherwise it lands
+ * (the expected commit follows from the build evidence). Classic: it fails closed when the review recorded no commit; a
+ * card with no recorded head yet (no shift since head tracking) lands only the reviewed commit, and lapses when the
+ * tests ran at another commit than the review.
  */
-export function landingCheck(card: Row, classic: boolean): LandingCheck {
+export function landingCheck(card: Row, binding: LandingBinding): LandingCheck {
   const lapse = verdictLapse(card);
   if (lapse) return { kind: 'lapsed', lapse };
-  if (!classic) return { kind: 'ok' };
+  if (binding === 'none') return { kind: 'ok' };
+  if (binding === 'lean') {
+    const head = card.head_sha as string | null;
+    if (head && !card.reviewed_sha)
+      return {
+        kind: 'lapsed',
+        lapse: { verdict: 'review', boundSha: head, actualSha: head },
+        unreviewed: true,
+      };
+    return { kind: 'ok' };
+  }
   const head = card.head_sha as string | null;
   const reviewed = card.reviewed_sha as string | null;
   const tested = card.tested_sha as string | null;
@@ -176,9 +204,16 @@ export function landingLapseEvents(
     db,
     card,
     check.lapse,
-    check.unbound ? { unbound: true, reason: 'the review recorded no commit' } : undefined,
+    check.unbound
+      ? { unbound: true, reason: 'the review recorded no commit' }
+      : check.unreviewed
+        ? { unreviewed: true, reason: UNREVIEWED_REASON }
+        : undefined,
   );
 }
+
+/** Why a lean card with a head and no reviewed commit did not land (`EvidenceLapsed.reason`). */
+export const UNREVIEWED_REASON = 'no review approval for the current commit';
 
 /** The refusal when a classic card has no commit at all to bind its landing to (hand-moved, no verdict history). */
 export const unboundLandingText = (ref: string) =>
@@ -202,7 +237,7 @@ export async function verdictLapsedEvents(
   db: Queryable,
   card: Row,
   lapse: VerdictLapse,
-  cause?: { codePaths?: string[]; reason?: string; unbound?: boolean },
+  cause?: { codePaths?: string[]; reason?: string; unbound?: boolean; unreviewed?: boolean },
 ): Promise<AppendInput[]> {
   const scope = projectScope(card.org_id, card.project_id);
   const codePaths = cause?.codePaths?.slice(0, 50) ?? [];
@@ -238,7 +273,9 @@ export async function verdictLapsedEvents(
         'system',
         cause?.unbound
           ? `The review of ${card.ref} recorded no commit, so it cannot be bound to the code that would merge and nothing was merged. The card goes back to Build for fresh evidence and a new review.`
-          : `The review approved ${lapse.boundSha.slice(0, 10)} but ${at} now: the code changed after the review, so the approval no longer counts and nothing was merged. The card goes back to Build for fresh evidence and a new review.${why}`,
+          : cause?.unreviewed
+            ? `${card.ref} has no review approval for its current commit ${lapse.actualSha.slice(0, 10)} (the review lapsed or the card was moved past it by hand), so nothing was merged. The card goes back to Build for fresh evidence and a new review.`
+            : `The review approved ${lapse.boundSha.slice(0, 10)} but ${at} now: the code changed after the review, so the approval no longer counts and nothing was merged. The card goes back to Build for fresh evidence and a new review.${why}`,
       ),
     ];
   const toStage = await testRetryStage(db, card);

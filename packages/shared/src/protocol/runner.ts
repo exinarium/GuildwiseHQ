@@ -390,7 +390,17 @@ export const ShiftBriefSchema = z.object({
     stageLabel: z.string(),
     doneCriteria: z.string(),
     outcomes: z.array(
-      z.object({ id: z.string(), label: z.string(), kind: z.enum(['success', 'failure']), data: z.string() }),
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        kind: z.enum(['success', 'failure']),
+        data: z.string(),
+        /**
+         * Which verdict this outcome is (the server's `verdictKindOf`): a review or test verdict is bound to the card
+         * branch head. `null`: not a verdict. Absent: an older server (the runner decides by the stage id).
+         */
+        verdict: z.enum(['review', 'test']).nullable().optional(),
+      }),
     ),
     maxShiftMinutes: z.number().int().positive(),
   }),

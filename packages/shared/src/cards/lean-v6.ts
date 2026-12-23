@@ -109,10 +109,6 @@ export const isHandoffCheckRole = (roleKey: string): boolean =>
 
 /** The stable reason code of a review or test verdict that arrived without the commit it is for. */
 export const VERDICT_HEAD_MISSING = 'verdict_head_missing';
-/** The roles whose outcomes are verdicts the runner binds to the card branch tip. */
-export const VERDICT_ROLE_KEYS = ['pre_reviewer', 'reviewer', 'tester'] as const;
-export const isVerdictRole = (roleKey: string): boolean =>
-  (VERDICT_ROLE_KEYS as readonly string[]).includes(roleKey);
 
 export const CHECK_STATUSES = [
   'passed',

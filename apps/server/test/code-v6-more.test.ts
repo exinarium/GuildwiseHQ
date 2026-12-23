@@ -229,6 +229,54 @@ describe('merge conflicts at Finalize in the lean team flow', () => {
     expect((await eventsOfType('CardHeadObserved')).at(-1)).toMatchObject({ source: 'conflict', sha: SHA2 });
   });
 
+  it('after the merge review approves the resolution, the resolved merge is the reviewed commit: tested there, it lands', async () => {
+    const card = await cardAtFinalize();
+    await conflict(card.id);
+    const held = await cardRow(card.id);
+    await q(`UPDATE devops_requests SET status='done', result_summary='Resolved' WHERE id=$1`, [
+      held.parked_request_id,
+    ]);
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'merge_review', 5000, 'merge review');
+    await l.runAt('Rex', verdict('approve'), {}, SHA2);
+    expect(await cardRow(card.id)).toMatchObject({
+      stage: 'test_deploy',
+      head_sha: SHA2,
+      reviewed_sha: SHA2,
+    });
+    expect((await eventsOfType('StageCompleted')).filter((e) => e.cardId === card.id).at(-1)).toMatchObject({
+      fromStage: 'merge_review',
+      reviewedSha: SHA2,
+    });
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy skipped');
+    await l.runAt('Tess', testPass(), {}, SHA2);
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'finalize', reviewed_sha: SHA2, tested_sha: SHA2 });
+    const from = r.received.length;
+    const res = await call('POST', `/api/cards/${card.id}/finalize`, {});
+    expect(res.gate ?? null).toBeNull();
+    await r.waitFor(
+      'command',
+      (f) => f.command === 'finalize.execute' && (f.payload as { cardId?: string }).cardId === card.id,
+      5000,
+      from,
+    );
+    expect((await eventsOfType('EvidenceLapsed')).filter((e) => e.cardId === card.id)).toEqual([]);
+  });
+
+  it('a merge review that sends the resolution back leaves the reviewed commit at the old head', async () => {
+    const card = await cardAtFinalize();
+    await conflict(card.id);
+    const held = await cardRow(card.id);
+    await q(`UPDATE devops_requests SET status='done', result_summary='Resolved' WHERE id=$1`, [
+      held.parked_request_id,
+    ]);
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'merge_review', 5000, 'merge review');
+    await l.runAt('Rex', verdict('changes'), {}, SHA2);
+    expect((await cardRow(card.id)).reviewed_sha).not.toBe(SHA2);
+  });
+
   it('a resolution the reviewer finds touched more than the merge goes back to Build for a full review', async () => {
     const card = await cardAtFinalize();
     await conflict(card.id);
@@ -283,5 +331,64 @@ describe('the manual full suite in a project with several repositories', () => {
     await call('POST', `/api/projects/${w.projectId}/full-suite`, { repoId: second }, 404);
     // one repository left: no repoId needed, as before
     await call('POST', `/api/projects/${w.projectId}/full-suite`, {}, 201);
+  });
+});
+
+describe('the lean landing gate: a card nobody reviewed at its head does not land', () => {
+  async function builtAtSha1() {
+    await freshKeepDevops();
+    dispatcher().cooldown.clear();
+    await hireLeanTeam(w);
+    const card = await w.card({ title: 'Hand-moved card' });
+    await l.run('Pia', planned());
+    await l.run('Arc', designed(card.ref));
+    await l.runAt('Bea', handoffEv(), leanAttach(SHA1), SHA1);
+    return card;
+  }
+  const threadOf = async (cardId: string) =>
+    (await q('SELECT body FROM thread_messages WHERE thread_id=$1 ORDER BY created_at', [cardId]))
+      .map((m) => String(m.body))
+      .join('\n');
+
+  it('a card moved to Finalize by hand with a head and no reviewed commit goes back to Build, and the thread says why', async () => {
+    const card = await builtAtSha1();
+    await call('POST', `/api/cards/${card.id}/move`, { toStage: 'finalize', reason: 'ship it' });
+    const moved = await cardRow(card.id);
+    expect(moved).toMatchObject({ stage: 'finalize', head_sha: SHA1, reviewed_sha: null });
+    const from = r.received.length;
+    const res = await call('POST', `/api/cards/${card.id}/finalize`, {});
+    expect(res.gate).toBe('verdict_lapsed');
+    expect((await cardRow(card.id)).stage).toBe('build');
+    expect((await eventsOfType('EvidenceLapsed')).filter((e) => e.cardId === card.id)).toMatchObject([
+      {
+        verdict: 'review',
+        expectedSha: SHA1,
+        actualSha: SHA1,
+        reason: 'no review approval for the current commit',
+      },
+    ]);
+    expect(await threadOf(card.id)).toContain('has no review approval for its current commit');
+    await r.barrier();
+    expect(
+      r.received.slice(from).some((f) => f.type === 'command' && (f as any).command === 'finalize.execute'),
+    ).toBe(false);
+  });
+
+  it('a card whose head was reviewed and approved still lands when moved to Finalize by hand', async () => {
+    const card = await builtAtSha1();
+    await l.runAt('Pre', verdict('approve'), {}, SHA1);
+    await l.runAt('Rex', verdict('approve'), {}, SHA1);
+    expect((await cardRow(card.id)).reviewed_sha).toBe(SHA1);
+    await call('POST', `/api/cards/${card.id}/move`, { toStage: 'finalize', reason: 'skip the tests' });
+    const from = r.received.length;
+    const res = await call('POST', `/api/cards/${card.id}/finalize`, {});
+    expect(res.gate ?? null).toBeNull();
+    await r.waitFor(
+      'command',
+      (f) => f.command === 'finalize.execute' && (f.payload as { cardId?: string }).cardId === card.id,
+      5000,
+      from,
+    );
+    expect((await eventsOfType('EvidenceLapsed')).filter((e) => e.cardId === card.id)).toEqual([]);
   });
 });

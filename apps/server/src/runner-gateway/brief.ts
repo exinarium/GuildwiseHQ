@@ -55,6 +55,7 @@ import {
   unfinishedSuites,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
+  verdictKindOf,
   type WorktreeSpec,
   workReference,
 } from '@aom/shared';
@@ -470,6 +471,7 @@ export async function buildBrief(
           label: o.label,
           kind: o.kind,
           data: o.data,
+          verdict: verdictKindOf(wf.definition, stage.id, o.event),
         })),
       maxShiftMinutes: stage.maxShiftMinutes,
     },

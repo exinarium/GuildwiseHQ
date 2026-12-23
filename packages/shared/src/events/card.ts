@@ -412,6 +412,11 @@ export const cardEvents = [
       outcome: z.string(),
       /** The outcome sends the card back for rework (research fact-check failure): increments the rework round. */
       rework: z.boolean().optional(),
+      /**
+       * A merge review's approval: the resolved merge it read becomes the reviewed commit. Absent on every other
+       * completion and on older events, which leave the reviewed commit as it is.
+       */
+      reviewedSha: z.string().max(64).optional(),
     }),
   ),
   defineEvent(

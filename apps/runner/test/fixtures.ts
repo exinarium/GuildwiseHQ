@@ -33,6 +33,11 @@ export interface ShiftOptions {
   stage?: Stage;
   /** A built-in role other than the stage's usual one (for example `pre_reviewer` on a review stage). */
   roleKey?: string;
+  /**
+   * A custom role: the built-in role (`roleKey`, else the stage's usual one) cloned under this key, optionally with
+   * another `mayCommit` (a project's own review or test role).
+   */
+  customRole?: { key: string; mayCommit?: boolean };
   remoteNormalized: string;
   projectKey?: string;
   ref?: string;
@@ -83,8 +88,19 @@ export function projectIdFor(key: string): string {
 /** A valid `shift.start` payload for the runner (the server's gateway builds the real one). */
 export function makeShiftStart(o: ShiftOptions): Record<string, unknown> {
   const stage = o.stage ?? 'build';
-  const role = BUILTIN_ROLES.find((r) => r.key === (o.roleKey ?? ROLE[stage]));
-  if (!role) throw new Error('role missing');
+  const builtin = BUILTIN_ROLES.find((r) => r.key === (o.roleKey ?? ROLE[stage]));
+  if (!builtin) throw new Error('role missing');
+  const role = o.customRole
+    ? {
+        ...builtin,
+        key: o.customRole.key,
+        name: `Custom ${builtin.name}`,
+        permissions: {
+          ...builtin.permissions,
+          ...(o.customRole.mayCommit !== undefined ? { mayCommit: o.customRole.mayCommit } : {}),
+        },
+      }
+    : builtin;
   const ref = o.ref ?? 'TOY-1';
   const title = o.title ?? 'Add greeting';
   const shiftId = o.shiftId ?? uuidv7();
