@@ -13,9 +13,10 @@ import { makeDevopsStart } from './vault-fixtures.ts';
 
 /**
  * GWP-443/519: the runner's wiring for a DevOps engineer on opencode. With the guard shell (GWP-518) approved work runs in the
- * outer box, without Docker or the tool-folder write (opencode's outer box has neither yet). Where the guard shell cannot run
- * on this computer, work outside the box is refused naming the approval ceiling, before anything is held, and the box session
- * is never told the owner will be asked.
+ * outer box. GWP-565: opencode's outer box has the Docker gatekeeper and the tool-folder write; a runtime whose outer box lacks
+ * them (`outerBoxLacks`, the generic path) gets neither, with its reason. Where the guard shell cannot run on this computer,
+ * work outside the box is refused naming the approval ceiling, before anything is held, and the box session is never told the
+ * owner will be asked.
  */
 
 let h: Harness | undefined;
@@ -27,12 +28,19 @@ afterEach(async () => {
 const ORG = '0190a000-0000-7000-8000-000000000001';
 const NO_GUARD = 'no bash on this computer that the guard shell can cover';
 const OUTER = devopsWorkProblem('opencode', 'local/qwen', 'outer', { guardShellMissing: NO_GUARD }) as string;
-const LACKS = { docker: "opencode's outer box has no Docker gatekeeper yet", toolWrite: 'no tool write yet' };
+const LACKS = {
+  docker: "this runtime's outer box has no Docker gatekeeper",
+  toolWrite: "this runtime's outer box has no tool write",
+};
 
-/** A scripted opencode adapter that builds the box; its guard shell probe answers `guardShell` (null: it runs here). */
+/**
+ * A scripted adapter that builds the box; its guard shell probe answers `guardShell` (null: it runs here) and its outer box
+ * lacks `lacks` (the generic path; `{}`: it has the Docker gatekeeper and the tool write, as opencode's does).
+ */
 class BoxScripted extends ScriptedAdapter {
   guardShell: string | null = NO_GUARD;
   box: string | null = null;
+  lacks: { docker?: string; toolWrite?: string } = LACKS;
   boxMissing(): string | null {
     return this.box;
   }
@@ -40,7 +48,7 @@ class BoxScripted extends ScriptedAdapter {
     return this.guardShell;
   }
   outerBoxLacks(): { docker?: string; toolWrite?: string } {
-    return LACKS;
+    return this.lacks;
   }
 }
 
@@ -48,7 +56,11 @@ async function opencodeRunner(
   script: (input: ShiftStartInput, ctl: Ctl) => Promise<unknown>,
   guardShell: string | null = NO_GUARD,
   policy: Record<string, unknown> = {},
-  more: { box?: string | null; claude?: ScriptedAdapter } = {},
+  more: {
+    box?: string | null;
+    claude?: ScriptedAdapter;
+    lacks?: { docker?: string; toolWrite?: string };
+  } = {},
 ) {
   const dir = tmp('aom-oc-policy-');
   const store = new PolicyStore(dir);
@@ -56,6 +68,7 @@ async function opencodeRunner(
   const adapter = new BoxScripted(script);
   adapter.guardShell = guardShell;
   adapter.box = more.box ?? null;
+  if (more.lacks) adapter.lacks = more.lacks;
   const toolchains = tmp('aom-oc-tc-');
   h = await startHarness(
     {},
@@ -190,7 +203,7 @@ describe('GWP-443/519: DevOps on opencode in the runner, where the guard shell c
   }, 90_000);
 });
 
-describe('GWP-519: DevOps on opencode in the runner, with the guard shell', () => {
+describe('GWP-519: DevOps in the runner, with the guard shell, on a runtime whose outer box lacks Docker and the tool write', () => {
   it('an approved outside job (R2) starts in the outer box, without Docker or the tool-folder write', async () => {
     const env = await opencodeRunner(async (_input, ctl) => done(ctl), null, { toolInstall: true });
     const msg = opencodeMsg(env.agentId);
@@ -272,6 +285,65 @@ describe('GWP-519: DevOps on opencode in the runner, with the guard shell', () =
     const cc = await runner.toolchainEnsure(claude, 'node');
     expect(cc.error).toContain('aom devops-outside');
     expect(cc.error).toContain('outer safety box');
+  }, 90_000);
+});
+
+describe('GWP-565: DevOps on opencode, whose outer box has the Docker gatekeeper and the tool-folder write', () => {
+  const GATE_POLICY = {
+    toolInstall: true,
+    docker: 'shared',
+    dockerHost: 'unix:///run/aom-gf1-test/docker.sock',
+  };
+
+  it('an approved outside job (R2) gets the gatekeeper and the tool-folder write, as Claude Code', async () => {
+    const env = await opencodeRunner(async (_input, ctl) => done(ctl), null, GATE_POLICY, { lacks: {} });
+    const msg = opencodeMsg(env.agentId);
+    msg.devops.access = { ...msg.devops.access, allowDocker: true };
+    (env.harness.runner as any).approved().record(msg.devops.requestId, msg);
+    env.harness.server.send('shift.start', msg);
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+    expect(env.adapter.inputs).toHaveLength(1);
+    const input = env.adapter.inputs[0] as ShiftStartInput;
+    expect(input.devopsBox).toBeFalsy();
+    expect(input.boxRequestId).toBe(msg.devops.requestId);
+    expect(input.dockerGate?.upstream).toBe('/run/aom-gf1-test/docker.sock');
+    expect(input.dockerGate?.owner?.requestId).toBe(msg.devops.requestId);
+    expect(input.devopsGuard?.access?.allowDocker).toBe(true);
+    expect(input.devopsGuard?.dockerUnavailable).toBeUndefined();
+    expect(input.toolchainWrite?.dir).toBe(join(env.toolchains, 'devops'));
+    expect(env.adapter.instructions[0]).toContain("Docker: yes, through the runner's Docker gatekeeper");
+    expect(env.adapter.instructions[0]).toContain(join(env.toolchains, 'devops'));
+    expect(env.adapter.instructions[0]).not.toContain(LACKS.docker);
+    // the hold text offers the tool write, and aom toolchain ensure offers the way out, as on Claude Code
+    const runner = env.harness.runner as any;
+    expect(runner.outsideGrantLines(msg)).toContain(join(env.toolchains, 'devops'));
+    const m2 = await runner.toolchainEnsure(
+      { ...msg, devops: { ...msg.devops, card: undefined }, postAs: undefined },
+      'node',
+    );
+    expect(m2.ok).toBe(false);
+    expect(m2.error).toContain('aom devops-outside');
+    expect(env.harness.server.of('shift.rejected').some((m) => m.shiftId === msg.shiftId)).toBe(false);
+  }, 90_000);
+
+  it('the ceiling has Docker off: no gatekeeper, the guard refuses Docker with the reason', async () => {
+    const env = await opencodeRunner(
+      async (_input, ctl) => done(ctl),
+      null,
+      { ...GATE_POLICY, ceiling: { docker: false, mountRoots: [], containerEgress: false } },
+      { lacks: {} },
+    );
+    const msg = opencodeMsg(env.agentId);
+    msg.devops.access = { ...msg.devops.access, allowDocker: true };
+    (env.harness.runner as any).approved().record(msg.devops.requestId, msg);
+    env.harness.server.send('shift.start', msg);
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+    const input = env.adapter.inputs[0] as ShiftStartInput;
+    expect(input.dockerGate).toBeUndefined();
+    expect(input.devopsGuard?.dockerUnavailable).toContain('off on this computer');
+    expect(env.adapter.instructions[0]).toContain('Docker: not available');
+    // the tool write does not depend on Docker
+    expect(input.toolchainWrite?.dir).toBe(join(env.toolchains, 'devops'));
   }, 90_000);
 });
 

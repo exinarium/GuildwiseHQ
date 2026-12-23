@@ -57,6 +57,12 @@ interface Row {
 }
 
 const SSH = 'ssh deploy@host uptime';
+const TC = '/home/u/.local/share/guildwise/toolchains';
+const TOOL_WRITE = { roots: [TC], dirs: [`${TC}/devops`], pinned: [`${TC}/devops/jq/1.6`] };
+const DOCKER_ON: Partial<GuardConfig> = {
+  dockerSwitchOnly: true,
+  access: { allowInstall: false, allowDocker: true, allowedPaths: [] },
+};
 const ROWS: Row[] = [
   {
     name: 'above the ceiling',
@@ -98,6 +104,63 @@ const ROWS: Row[] = [
     decision: 'refused',
   },
   { name: 'sh -c', command: "sh -c 'ssh h'", decision: 'refused', guarantee: 'approval' },
+  // GWP-565: the outer box with the tool-folder write and the Docker gatekeeper (the same config as Claude Code's)
+  {
+    name: 'tool write: a new version in the devops folder',
+    command: `mkdir -p ${TC}/devops/jq/1.7`,
+    cfg: { toolchainWrite: TOOL_WRITE },
+    decision: 'allowed',
+  },
+  {
+    name: 'tool write: a pinned version',
+    command: `touch ${TC}/devops/jq/1.6/x`,
+    cfg: { toolchainWrite: TOOL_WRITE },
+    decision: 'refused',
+    rule: 'toolchain_fixed',
+    guarantee: 'grants',
+  },
+  {
+    name: 'tool write: elsewhere in the tool folder',
+    command: `touch ${TC}/node/x`,
+    cfg: { toolchainWrite: TOOL_WRITE },
+    decision: 'refused',
+    rule: 'toolchain_fixed',
+    guarantee: 'grants',
+  },
+  {
+    name: 'docker through the gatekeeper (Docker on)',
+    command: 'docker ps',
+    cfg: DOCKER_ON,
+    decision: 'allowed',
+  },
+  {
+    name: 'docker without the gatekeeper (Docker off, switch only)',
+    command: 'docker ps',
+    cfg: { dockerSwitchOnly: true },
+    decision: 'refused',
+    rule: 'docker_off',
+    guarantee: 'approval',
+  },
+  {
+    name: 'docker where no gatekeeper can run',
+    command: 'docker ps',
+    cfg: { dockerUnavailable: 'no Docker daemon on this computer' },
+    decision: 'refused',
+    rule: 'docker_unavailable',
+    guarantee: 'approval',
+  },
+  {
+    name: 'docker around the gatekeeper (-H to another daemon)',
+    command: 'docker -H tcp://x:2375 ps',
+    cfg: DOCKER_ON,
+    decision: 'refused',
+  },
+  {
+    name: 'docker around the gatekeeper (DOCKER_HOST to another daemon)',
+    command: 'DOCKER_HOST=tcp://x:2375 docker ps',
+    cfg: DOCKER_ON,
+    decision: 'refused',
+  },
 ];
 
 function recorder(ok = true) {
@@ -183,6 +246,8 @@ describe('GWP-518: refusal texts', () => {
     expect(shellRefusalText(v)).toBe('Refused by the DevOps guard (card_worktree, worktree protection): no.');
     expect(shellRefusalText({ ...v, rule: 'paths' })).toContain('grant folders');
     expect(shellRefusalText({ ...v, rule: 'off_workstation' })).toContain('approval ceiling');
+    // GWP-565: a write in the tool folder outside the granted devops folder names the grants
+    expect(shellRefusalText({ ...v, rule: 'toolchain_fixed' })).toContain('grant folders');
     // a rule that protects something else keeps the hook's text
     expect(shellRefusalText({ ...v, rule: 'delete_outside' })).toBe(
       guardRefusalText({ ...v, rule: 'delete_outside' }),
