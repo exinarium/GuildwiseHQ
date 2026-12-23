@@ -12,7 +12,7 @@ export const DOCKER_PROJECTS = [
 ];
 
 /** Specs that need the owner's local approval on their own test runner: the whole spec skips inside an agent session. */
-export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey'];
+export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey', 'maintenance-vault-file'];
 
 /** Projects with some tests that need the owner's local approval: those tests skip inside an agent session. */
 export const LOCAL_APPROVAL_TEST_PROJECTS = [

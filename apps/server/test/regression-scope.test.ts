@@ -76,6 +76,46 @@ describe('project setting: what the regression runs', () => {
     expect(JSON.stringify(unknown)).toMatch(/unknown area/);
   });
 
+  it('refuses a project name over 120 characters with a clear 422; 120 characters works as before', async () => {
+    const edge = 'b'.repeat(120);
+    await q(
+      `INSERT INTO regression_catalogs (project_id, repo_id, commit, source, areas, listed_at)
+       SELECT $1, id, 'abc', 'playwright', $2::jsonb, now() FROM project_repos WHERE project_id=$1 LIMIT 1`,
+      [
+        w.projectId,
+        JSON.stringify({
+          areas: [
+            { name: 'a'.repeat(120), part: 'e2e', dependencies: [], nameTooLong: true },
+            { name: edge, part: 'e2e', dependencies: [] },
+          ],
+          warnings: [],
+        }),
+      ],
+    );
+    const listed = (await detail()).regressionCatalogs[0];
+    expect(listed.areas[0]).toMatchObject({ nameTooLong: true });
+    expect(listed.areas[1].nameTooLong).toBeUndefined();
+
+    const over = await put(
+      { ...REGRESSION_SCOPE_DEFAULT, e2eAreasOff: ['a'.repeat(121)] },
+      w.owner.cookie,
+      422,
+    );
+    expect(JSON.stringify(over)).toContain('"code":"area_name_too_long"');
+    expect(JSON.stringify(over)).toMatch(/over 120 characters/);
+    const flagged = await put(
+      { ...REGRESSION_SCOPE_DEFAULT, e2eAreasOff: ['a'.repeat(120)] },
+      w.owner.cookie,
+      422,
+    );
+    expect(JSON.stringify(flagged)).toContain('"code":"area_name_too_long"');
+    expect(JSON.stringify(flagged)).toMatch(/shorten it to run it/);
+    expect((await detail()).project.regressionScope.e2eAreasOff).toEqual([]);
+
+    const d = await put({ ...REGRESSION_SCOPE_DEFAULT, e2eAreasOff: [edge] });
+    expect(d.project.regressionScope.e2eAreasOff).toEqual([edge]);
+  });
+
   it('a suite card keeps the scope it was created with and the job gets it with the server exclusions', async () => {
     await catalog(['billing']);
     await put({ ...REGRESSION_SCOPE_DEFAULT, e2eAreasOff: ['billing'] });

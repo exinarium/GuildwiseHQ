@@ -97,7 +97,8 @@ export function writeCardRoutes(ctx: Ctx) {
           );
         const body = req.body as PublicPatchCardRequest;
         assertPublicFields(body.fields);
-        // The key's card access is the rule here (the operator's project role is always manager).
+        // The key's card access decides (keyMayChangeCard above); with keyMayChange the operator only needs to see the
+        // card, so its project role (owner for card access 'all', manager for 'own') is not what allows this change.
         await patchCard(ctx, operator, cardId, toInternalPatch(body), {
           outside: outsideOf(key, body),
           keyMayChange: true,
