@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { sandboxMissing } from '../adapters/claude-policy.ts';
@@ -14,8 +25,16 @@ import { selfCommand } from '../shims.ts';
 import { detectionRoots } from '../toolchain/registry.ts';
 import { accountHome } from '../toolchain/user-install.ts';
 import { probeBwrap } from './bwrap.ts';
-import { type GrantContext, type OpenedFolder, openGrantFolder } from './folder-check.ts';
+import { type DockerProxy, startDockerProxy } from './docker-proxy.ts';
+import {
+  type GrantContext,
+  type NeverListContext,
+  type OpenedFolder,
+  openCheckedFolder,
+  openGrantFolder,
+} from './folder-check.ts';
 import { recordGrantFolder } from './grant-record.ts';
+import { addToolchainWriter, removeToolchainWriter, TreePins } from './tool-box.ts';
 
 /**
  * The DevOps safety box's runtime-neutral pieces (the runner builds the box; any CLI runs in it). Claude Code keeps its own
@@ -347,4 +366,206 @@ export function boxGrantLines(
     lines.push(`- Not opened: ${r.g}: ${r.reason}. Writes there fail; never report them as done.`);
   for (const e of g?.existed ?? []) lines.push(`- ${e} exists already: use \`mkdir -p\`, not \`mkdir\`.`);
   return `\n\n## Writing on this computer (from the runner)\n${lines.join('\n')}\n`;
+}
+
+/** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
+export function cardWorktreeRoots(worktrees: string): string[] {
+  const out: string[] = [];
+  try {
+    for (const p of readdirSync(worktrees, { withFileTypes: true }))
+      if (p.isDirectory())
+        for (const c of readdirSync(join(worktrees, p.name), { withFileTypes: true }))
+          if (c.isDirectory()) out.push(join(worktrees, p.name, c.name));
+  } catch {
+    // no worktrees yet
+  }
+  return out;
+}
+
+/**
+ * gate-fixes-3 (c, B1, S4, S6): the outer box's toolchain write, Linux only. Makes `<tcRoot>` (recursively) and
+ * `<tcRoot>/devops` (never recursively), checks both are real folders owned by this account and not group- or
+ * other-writable, and opens by checked fd, in bind order:
+ * 1. `devops` read-write;
+ * 2. each `devops/<tool>` that holds a pinned version, read-write on itself (a mount point: it cannot be renamed);
+ * 3. each pinned `devops/<tool>/<version>` read-only (a mount point: it cannot be renamed, deleted or written).
+ * Any refusal drops the whole grant (fail closed) and returns null.
+ */
+function openToolchainWrite(
+  tw: ToolchainWrite,
+  nl: NeverListContext,
+): { write: ToolchainWrite; folders: Array<OpenedFolder & { writable: boolean }> } | null {
+  const folders: Array<OpenedFolder & { writable: boolean }> = [];
+  const fail = (why: string): null => {
+    for (const f of folders.splice(0)) f.close();
+    process.stderr.write(`WARN DevOps box: no write in the tool folder: ${why}\n`);
+    return null;
+  };
+  const uid = process.geteuid?.();
+  const checkDir = (p: string): string | null => {
+    try {
+      const st = lstatSync(p);
+      if (!st.isDirectory()) return `${p} is not a real folder`;
+      if (uid !== undefined && st.uid !== uid) return `${p} belongs to another account`;
+      if ((st.mode & 0o022) !== 0) return `${p} is writable by others`;
+      return null;
+    } catch {
+      return `${p} cannot be checked`;
+    }
+  };
+  try {
+    mkdirSync(tw.root, { recursive: true, mode: 0o700 });
+    try {
+      mkdirSync(tw.dir, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  } catch (err) {
+    return fail(String(err));
+  }
+  const why = checkDir(tw.root) ?? checkDir(tw.dir);
+  if (why) return fail(why);
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(tw.root);
+  } catch {
+    return fail(`${tw.root} cannot be resolved`);
+  }
+  const open = (p: string, writable: boolean): string | null => {
+    const want = join(realRoot, relative(tw.root, p));
+    const bad = checkDir(p);
+    if (bad) return bad;
+    const r = openCheckedFolder(p, [realRoot], nl);
+    if (!r.ok) return r.reason;
+    if (r.folder.real !== want) {
+      r.folder.close();
+      return `${p} is really ${r.folder.real}`;
+    }
+    folders.push({ ...r.folder, writable });
+    return null;
+  };
+  const pinned = [...new Set(tw.pinned.map((p) => resolve(p)))].filter(
+    (p) => dirname(dirname(p)) === resolve(tw.dir),
+  );
+  const tools = [...new Set(pinned.map((p) => dirname(p)))];
+  const firstErr =
+    open(tw.dir, true) ??
+    tools.reduce<string | null>((e, t) => e ?? (existsSync(t) ? open(t, true) : null), null) ??
+    pinned.reduce<string | null>((e, p) => e ?? (existsSync(p) ? open(p, false) : null), null);
+  if (firstErr) return fail(firstErr);
+  return { write: { ...tw, pinned }, folders };
+}
+
+/** gate-fixes-3 (c, B1, S4, S6): the outer box's toolchain write that really opened. */
+export interface OpenedToolchainWrite {
+  /** The write the guard gets, with the pinned list read fresh under the writer entry. */
+  write: ToolchainWrite;
+  /** In bind order: `devops` read-write, each `devops/<tool>` read-write, each pinned version read-only. */
+  folders: Array<OpenedFolder & { writable: boolean }>;
+  /** Removes the writer entry (idempotent). The fds are closed by whoever holds `folders`. */
+  release(): void;
+}
+
+/**
+ * gate-fixes-3 (B1, REVIEW B-1): the outer box's toolchain write, Linux only. The writer entry FIRST, then `afterWriter`
+ * (a test hook), then the pinned subroots read fresh, then the checked fds. Under the writer lock, `toolchain approve`
+ * either sees this entry and refuses, or pinned before it and that pin is read here (read-only). Any failure closes what
+ * was opened, removes the writer entry, warns and returns null: the run goes on without the write (fail closed).
+ */
+export function openOuterToolchainWrite(
+  tw: ToolchainWrite | null | undefined,
+  o: {
+    platform: NodeJS.Platform;
+    shiftId: string;
+    policyDir: string;
+    nl: NeverListContext;
+    afterWriter?: () => void;
+  },
+): OpenedToolchainWrite | null {
+  if (!tw || o.platform !== 'linux') return null;
+  let writerAdded = false;
+  const release = () => {
+    if (!writerAdded) return;
+    writerAdded = false;
+    try {
+      removeToolchainWriter(o.policyDir, o.shiftId);
+    } catch {
+      /* cleared at the next runner start */
+    }
+  };
+  let opened: ReturnType<typeof openToolchainWrite> = null;
+  try {
+    addToolchainWriter(o.policyDir, o.shiftId);
+    writerAdded = true;
+    o.afterWriter?.();
+    const pinned = new TreePins(o.policyDir, () => {}, { toolchainsRoot: tw.root }).pinnedSubroots();
+    opened = openToolchainWrite({ ...tw, pinned }, o.nl);
+  } catch (err) {
+    process.stderr.write(`WARN DevOps box: no write in the tool folder: ${String(err)}\n`);
+    opened = null;
+  }
+  if (!opened) {
+    release();
+    return null;
+  }
+  return { ...opened, release };
+}
+
+/** R4-B2: Docker for an outer box, only through the gatekeeper; its socket sits in a runner-owned folder. */
+export interface BoxDockerGate {
+  proxy: DockerProxy;
+  /** The folder holding the socket: bound read-only in the box. */
+  dir: string;
+  socket: string;
+  /** The box's only way to Docker. */
+  env: { DOCKER_HOST: string };
+  /** Stops the gatekeeper and removes its folder (idempotent). */
+  close(): Promise<void>;
+}
+
+/**
+ * R4-B2: starts the Docker gatekeeper of an outer box (Linux): a runner-owned folder `aom-dk-*` (0755) holding its socket,
+ * containers may bind the request folder and, read-only (REVIEW S5), the card worktrees; each container is labelled with
+ * the owner. A throw removes the folder and rethrows.
+ */
+export async function startBoxDockerGate(
+  gate: NonNullable<ShiftStartInput['dockerGate']>,
+  o: { cwd: string; worktrees: string },
+): Promise<BoxDockerGate> {
+  const gdir = mkdtempSync(join(tmpdir(), 'aom-dk-'));
+  chmodSync(gdir, 0o755);
+  const socket = join(gdir, 'docker.sock');
+  const bindRoots = [o.cwd];
+  // REVIEW S5: a card worktree is only ever bound read-only into a container
+  const roBindRoots = cardWorktreeRoots(o.worktrees);
+  let proxy: DockerProxy;
+  try {
+    proxy = await startDockerProxy({
+      socketPath: socket,
+      upstream: gate.upstream,
+      policy: {
+        instance: gate.instance,
+        bindRoots,
+        roBindRoots,
+        containerEgress: gate.containerEgress,
+        ...(gate.owner ? { owner: gate.owner } : {}),
+      },
+    });
+  } catch (err) {
+    rmSync(gdir, { recursive: true, force: true });
+    throw err;
+  }
+  let closed = false;
+  return {
+    proxy,
+    dir: gdir,
+    socket,
+    env: { DOCKER_HOST: `unix://${socket}` },
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      await proxy.close().catch(() => undefined);
+      rmSync(gdir, { recursive: true, force: true });
+    },
+  };
 }
