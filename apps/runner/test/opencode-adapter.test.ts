@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { sealLarge } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -22,6 +23,7 @@ import {
 } from '../src/adapters/opencode-stream-parser.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
+import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { OpencodeRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -387,6 +389,8 @@ async function world(
     models?: string[];
   }>,
   mode: object = { lines: REAL_LINES },
+  /** GWP-570: run as this platform (darwin: the Seatbelt launch, captured in `macLaunches`). */
+  platform?: NodeJS.Platform,
 ) {
   const t = tmp();
   const fake = fakeOpencode(mode);
@@ -412,12 +416,26 @@ async function world(
       models: p.models ?? [],
     });
   const launches: HarnessLaunch[] = [];
+  const macLaunches: MacScopedLaunch[] = [];
   const adapter = new OpencodeAdapter(
     OpencodeRuntimeConfigSchema.parse({ bin: fake.bin }) as never,
     paths,
     store,
     {
       sandboxProbe: () => ({ ok: true, reason: 'test' }),
+      ...(platform
+        ? {
+            platform,
+            macLaunch: async (l: MacScopedLaunch) => {
+              macLaunches.push(l);
+              return {
+                command: l.cmd(4321),
+                proxy: { close: async () => {}, denied: () => [], asked: () => [] },
+                cleanup: async () => {},
+              };
+            },
+          }
+        : {}),
       listModels: async (ps) =>
         ps.flatMap((p) => [`${p.id}/model-a`, `${p.id}/model-b`, 'opencode/hosted-free']),
       launch: async (l) => {
@@ -475,7 +493,7 @@ async function world(
     for await (const e of s.events()) ev.push(e);
     return { ev, usage: s.usage() };
   };
-  return { t, fake, paths, sb, cwd, store, keys, adapter, launches, start, agent };
+  return { t, fake, paths, sb, cwd, store, keys, adapter, launches, macLaunches, start, agent };
 }
 
 describe('the opencode adapter (fake binary)', () => {
@@ -485,6 +503,8 @@ describe('the opencode adapter (fake binary)', () => {
     expect(detectOpencode({ bin: '/nope', enabled: true } as never, { platform: 'linux' })).toBeUndefined();
     expect(detectOpencode({ bin: f.bin, enabled: false } as never, { platform: 'linux' })).toBeUndefined();
     expect(detectOpencode({ bin: f.bin, enabled: true } as never, { platform: 'win32' })).toBeUndefined();
+    // GWP-570: macOS runs the CLI in the Seatbelt box
+    expect(detectOpencode({ bin: f.bin, enabled: true } as never, { platform: 'darwin' })).toBe(f.bin);
     expect(detectOpencode(undefined, { platform: 'linux', pathVar: '/nope', blocked: true })).toBeUndefined();
     const t = tmp();
     const cfg = makeConfig(t, { runtimes: { 'claude-code': {}, opencode: { bin: f.bin } } } as never);
@@ -1062,5 +1082,86 @@ describe('GWP-444: the CEO on opencode', () => {
     expect((w.launches.at(-1) as HarnessLaunch).extraHosts).toEqual(
       OpencodeRuntimeConfigSchema.parse({ bin: 'x' }).extraAllowedDomains,
     );
+  });
+});
+
+describe('GWP-570: opencode in the macOS Seatbelt box', () => {
+  it('runs a developer whole-CLI in the Seatbelt box: a bearer on every route and as every stand-in key', async () => {
+    const w = await world(
+      [
+        { id: 'openai', key: 'sk-oai-REAL' },
+        { id: 'openai-compatible', baseUrl: 'http://127.0.0.1:11434', models: ['m'] },
+      ],
+      { lines: REAL_LINES },
+      'darwin',
+    );
+    const { ev } = await w.start();
+    expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    expect(w.launches).toHaveLength(0); // never the bubblewrap launch
+    const l = w.macLaunches[0] as MacScopedLaunch;
+    expect(l.wholeCli).toBe(true);
+    expect(l.sandbox.writeScope).toBeUndefined();
+    expect('hiddenFromShell' in l).toBe(false);
+    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb)]);
+    const bearers = (l.routes ?? []).map((r) => r.bearer);
+    expect(bearers).toHaveLength(2);
+    expect(new Set(bearers).size).toBe(1);
+    expect(bearers[0]).toMatch(/^aom-opencode-box-/);
+    expect(l.routes?.[0]?.headers.authorization).toBe('Bearer sk-oai-REAL');
+    const c = w.fake.calls()[0];
+    const cfg = JSON.parse(c.env.OPENCODE_CONFIG_CONTENT);
+    expect(cfg.provider.openai.options).toEqual({
+      baseURL: 'http://127.0.0.1:4321/openai/v1',
+      apiKey: bearers[0],
+    });
+    expect(cfg.provider['openai-compatible'].options.apiKey).toBe(bearers[0]);
+    expect(cfg.provider['openai-compatible'].options.baseURL).toBe('http://127.0.0.1:4321/compat');
+    expect(JSON.stringify(c.env)).not.toMatch(/REAL/);
+    expect(l.hiddenReads).toContain(join(homedir(), '.config/opencode'));
+    expect(l.hiddenReads).toContain(join(homedir(), '.local/share/opencode'));
+    expect(l.hiddenReads).toContain(join(homedir(), '.gemini'));
+  });
+
+  it('a path-limited role keeps its write scope; DevOps stays refused', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }], { lines: REAL_LINES }, 'darwin');
+    await w.start({ agent: { roleKey: 'architect', permissions: { ...PERMS, writableGlobs: ['docs/**'] } } });
+    expect((w.macLaunches.at(-1) as MacScopedLaunch).sandbox.writeScope).toBeDefined();
+    await expect(w.start({ kind: 'devops' })).rejects.toThrow();
+  });
+
+  it('is unavailable with the Seatbelt reason when sandbox-exec is missing', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const a = new OpencodeAdapter(
+      OpencodeRuntimeConfigSchema.parse({ bin: w.fake.bin }) as never,
+      w.paths,
+      w.store,
+      {
+        platform: 'darwin',
+        sandboxProbe: () => ({
+          ok: false,
+          reason:
+            "the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+        }),
+        listModels: async () => ['openai/m'],
+      },
+    );
+    const caps = await a.capabilities();
+    expect(caps.available).toBe(false);
+    expect(caps.sandbox).toBe('unavailable');
+    expect(caps.sandboxReason).toMatch(/Seatbelt/);
+  });
+
+  it('Linux is unchanged: the bubblewrap launch, no bearer, the fixed stand-in and port', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await w.start();
+    expect(w.macLaunches).toHaveLength(0);
+    const l = w.launches[0] as HarnessLaunch;
+    expect(l.routes?.[0]?.bearer).toBeUndefined();
+    const cfg = JSON.parse(l.cmd.env.OPENCODE_CONFIG_CONTENT as string);
+    expect(cfg.provider.openai.options).toEqual({
+      baseURL: 'http://127.0.0.1:3128/openai/v1',
+      apiKey: DUMMY_KEY,
+    });
+    expect(opencodeProviderConfig([])).toEqual({});
   });
 });

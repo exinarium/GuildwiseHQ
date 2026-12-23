@@ -253,7 +253,7 @@ export function probeHarnessSandbox(
     return {
       ok: false,
       reason:
-        'the sandbox of the Gemini CLI and opencode runtimes uses bubblewrap and runs on Linux (and WSL2) only; there is no macOS or Windows sandbox for them yet',
+        'the sandbox of the Gemini CLI and opencode runtimes uses bubblewrap and runs on Linux (and WSL2); on macOS the runner uses its Seatbelt box; there is no Windows sandbox for them yet',
     };
   const t = now();
   if (cached && t - cached.at < PROBE_TTL_MS) return cached.result;

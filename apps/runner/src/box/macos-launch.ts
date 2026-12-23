@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathLimitedEditRefusal } from '@aom/shared';
 import { type HarnessLaunch, type LaunchedHarness, SHELL_DOMAINS } from '../adapters/harness-session.ts';
+import { HOME_SECRET_ENTRIES as HOME_SECRETS } from '../devops/home-secrets.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, type Mount, proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { isModelApiHost } from './launch.ts';
@@ -135,9 +136,53 @@ export interface MacScopedLaunch extends Omit<HarnessLaunch, 'cmd'> {
   home: string;
   /** Built after the bridge exists: the model's base URL and the proxy variables need its port. */
   cmd: (port: number) => { bin: string; args: string[]; env: Record<string, string> };
+  /** GWP-570: a harness runtime (Gemini CLI, opencode) boxes its whole CLI for every role: a write scope is optional. */
+  wholeCli?: boolean;
+  /** GWP-570: paths no process in the box may read or write (the CLI included), whether they exist or not. */
+  masked?: { files?: string[]; dirs?: string[] };
   /** Test hooks. */
   realpath?: (p: string) => string;
   missing?: () => string | null;
+}
+
+/** Login folders of the runtimes the runner drives: never readable from any macOS box (the runner copies what it needs). */
+export const MAC_RUNTIME_LOGIN_ENTRIES: readonly string[] = [
+  '.gemini',
+  '.codex',
+  '.config/opencode',
+  '.local/share/opencode',
+  'Library/Application Support/opencode',
+];
+
+/** The reads every macOS box hides: the runner's data dir, the owner's secrets and runtime logins, and `extra`. */
+export function macHiddenReads(
+  root: string,
+  realHome: string,
+  env: NodeJS.ProcessEnv,
+  extra: string[] = [],
+): string[] {
+  const fromEnv = [
+    env.GEMINI_CLI_HOME && join(env.GEMINI_CLI_HOME, '.gemini'),
+    env.CODEX_HOME,
+    env.XDG_CONFIG_HOME && join(env.XDG_CONFIG_HOME, 'opencode'),
+    env.XDG_DATA_HOME && join(env.XDG_DATA_HOME, 'opencode'),
+  ].filter((p): p is string => !!p);
+  return [
+    ...new Set([
+      root,
+      ...HOME_SECRETS.map((p) => join(realHome, p)),
+      ...MAC_RUNTIME_LOGIN_ENTRIES.map((p) => join(realHome, p)),
+      ...fromEnv,
+      ...extra,
+    ]),
+  ];
+}
+
+const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** SBPL regexes for the named login account folders (`~/.gemini-gw-<key>`, `~/.codex-gw-<key>`), also those added later. */
+export function macHiddenReadPatterns(realHome: string): string[] {
+  return [`^${reEscape(realHome)}/\\.(gemini|codex)-gw-[^/]+(/|$)`];
 }
 
 /**
@@ -148,8 +193,14 @@ export interface MacScopedLaunch extends Omit<HarnessLaunch, 'cmd'> {
  */
 export async function launchMacScopedBox(l: MacScopedLaunch): Promise<LaunchedHarness> {
   const missing = (l.missing ?? macBoxMissing)();
-  if (missing) throw new Error(`runtime_role_refused: ${pathLimitedEditRefusal(missing)}`);
-  if (!l.sandbox.writeScope) throw new Error('the macOS scoped box is for path-limited sessions only');
+  if (missing)
+    throw new Error(
+      l.wholeCli && !l.sandbox.writeScope
+        ? `the runner's macOS sandbox (Seatbelt) cannot start here (${missing})`
+        : `runtime_role_refused: ${pathLimitedEditRefusal(missing)}`,
+    );
+  if (!l.sandbox.writeScope && !l.wholeCli)
+    throw new Error('the macOS scoped box is for path-limited sessions only');
   if (l.hiddenFromShell?.length || l.unsetForShell?.length || l.aomOnlyShell || l.replaceShell)
     throw new Error(
       `runtime_role_refused: ${pathLimitedEditRefusal("a credential cannot be kept from the agent's commands in the macOS sandbox")}`,
@@ -177,10 +228,12 @@ export async function launchMacScopedBox(l: MacScopedLaunch): Promise<LaunchedHa
     });
     bridge = await startTcpBridge(socketPath);
     const rp = l.realpath ?? realpathSync;
-    const { mounts, fileDests } = resolvedMounts(
-      harnessMounts({ ...l.sandbox, proxySocket: socketPath }),
-      rp,
-    );
+    const plan = harnessMounts({ ...l.sandbox, proxySocket: socketPath });
+    const masks: Mount[] = [
+      ...(l.masked?.files ?? []).map((dest): Mount => ({ kind: 'ro-null', dest })),
+      ...(l.masked?.dirs ?? []).map((dest): Mount => ({ kind: 'tmpfs', dest })),
+    ];
+    const { mounts, fileDests } = resolvedMounts([...plan, ...masks], rp);
     const file = join(dir, 'scoped.sb');
     writeFileSync(
       file,
@@ -188,6 +241,7 @@ export async function launchMacScopedBox(l: MacScopedLaunch): Promise<LaunchedHa
         mounts,
         fileDests,
         hiddenReads: l.hiddenReads.map((p) => realOrSelf(p, rp)),
+        hiddenReadPatterns: macHiddenReadPatterns(realOrSelf(l.home, rp)),
         home: realOrSelf(l.home, rp),
         proxyPort: bridge.port,
         ...(l.sandbox.ipcSocket ? { ipcSocket: realOrSelf(l.sandbox.ipcSocket, rp) } : {}),

@@ -32,6 +32,7 @@ import {
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
+import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { GeminiRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -464,6 +465,8 @@ async function world(
     mode?: FakeMode;
     key?: 'org' | 'own';
     authMode?: 'auto' | 'login' | 'api_key';
+    /** GWP-570: run as this platform (darwin: the Seatbelt launch, captured in `macLaunches`). */
+    platform?: NodeJS.Platform;
   } = {},
 ) {
   const t = tmp();
@@ -490,6 +493,7 @@ async function world(
       models: [],
     });
   const launches: HarnessLaunch[] = [];
+  const macLaunches: MacScopedLaunch[] = [];
   const warnings: string[] = [];
   // another adapter of the same agent (same paths, store, owner home and hooks) in another auth mode
   const adapterFor = (authMode: 'auto' | 'login' | 'api_key') =>
@@ -533,6 +537,19 @@ async function world(
           cleanup: async () => {},
         };
       },
+      ...(opts.platform
+        ? {
+            platform: opts.platform,
+            macLaunch: async (l: MacScopedLaunch) => {
+              macLaunches.push(l);
+              return {
+                command: l.cmd(4321),
+                proxy: { close: async () => {}, denied: () => [], asked: () => [] },
+                cleanup: async () => {},
+              };
+            },
+          }
+        : {}),
     },
   );
   const agent = (over: object = {}) => ({
@@ -592,6 +609,7 @@ async function world(
     adapter,
     adapterFor,
     launches,
+    macLaunches,
     warnings,
     start,
     agent,
@@ -606,7 +624,9 @@ describe('the Gemini adapter (fake binary)', () => {
       detectGemini({ bin: '/no/such/gemini', enabled: true } as never, { platform: 'linux' }),
     ).toBeUndefined();
     expect(detectGemini({ enabled: false, bin: f.bin } as never, { platform: 'linux' })).toBeUndefined();
-    expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'darwin' })).toBeUndefined();
+    expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'win32' })).toBeUndefined();
+    // GWP-570: macOS runs the CLI in the Seatbelt box
+    expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'darwin' })).toBe(f.bin);
     expect(
       detectGemini(undefined, { platform: 'linux', pathVar: '/nonexistent', blocked: true }),
     ).toBeUndefined();
@@ -1493,5 +1513,96 @@ describe('a key session of an agent that also has a login (the shared login copy
     expect(aEnd.oauth).toBe(aStart.oauth);
     expect(JSON.parse(aEnd.settings).security.auth.selectedType).toBe('oauth-personal');
     expect(w.warnings.filter((m) => /not handed back/.test(m))).toEqual([]);
+  });
+});
+
+describe('GWP-570: the Gemini CLI in the macOS Seatbelt box', () => {
+  it('runs a developer whole-CLI in the Seatbelt box on a key: a route bearer, no shell shim, no login', async () => {
+    const w = await world({ key: 'own', mode: { lines: REAL_LINES }, platform: 'darwin' });
+    const { ev } = await w.start();
+    expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    expect(w.launches).toHaveLength(0); // never the bubblewrap launch
+    const l = w.macLaunches[0] as MacScopedLaunch;
+    expect(l.wholeCli).toBe(true);
+    expect(l.sandbox.writeScope).toBeUndefined();
+    expect('hiddenFromShell' in l).toBe(false);
+    expect('unsetForShell' in l).toBe(false);
+    const route = l.routes?.[0];
+    expect(route?.prefix).toBe('/gemini');
+    expect(route?.headers).toEqual({ 'x-goog-api-key': 'AIza-secret-key-1234' });
+    expect(route?.bearer).toMatch(/^aom-gemini-box-/);
+    const c = l.cmd(4321);
+    expect(c.env.GEMINI_API_KEY).toBe(route?.bearer);
+    expect(c.env.GOOGLE_GEMINI_BASE_URL).toBe('http://127.0.0.1:4321/gemini');
+    expect(JSON.stringify(c)).not.toContain('AIza-secret-key-1234');
+    // the login folders are unreadable and the agent's login copies are masked outright
+    const ghome = geminiHomeOf(w.sb);
+    expect(l.hiddenReads).toContain(join(w.ownerHome, '.gemini'));
+    expect(l.hiddenReads).toContain(join(w.ownerHome, '.codex'));
+    expect(l.masked?.files).toEqual(
+      ['gemini-credentials.json', 'oauth_creds.json', 'google_accounts.json'].map((n) =>
+        join(ghome, '.gemini', n),
+      ),
+    );
+    expect(l.sandbox.writable).toEqual([ghome]);
+    expect(w.warnings.some((m) => /Seatbelt box \(sandbox-exec\)/.test(m))).toBe(true);
+    // no pseudo-terminal shell inside the box
+    const settings = JSON.parse(readFileSync(join(ghome, '.gemini', 'settings.json'), 'utf8'));
+    expect(settings.tools.shell).toEqual({ enableInteractiveShell: false });
+  });
+
+  it('a path-limited role keeps its write scope in the Seatbelt box', async () => {
+    const w = await world({ key: 'own', mode: { lines: REAL_LINES }, platform: 'darwin' });
+    await w.start({ agent: { roleKey: 'architect', permissions: { ...PERMS, writableGlobs: ['docs/**'] } } });
+    const l = w.macLaunches[0] as MacScopedLaunch;
+    expect(l?.sandbox.writeScope).toBeDefined();
+  });
+
+  it('a login-only workstation is refused with the macOS text, and reports no login account', async () => {
+    const w = await world({
+      login: j({ access_token: 'ya29.a', refresh_token: 'r', expiry_date: 1_900_000_000_000 }),
+      authMode: 'login',
+      platform: 'darwin',
+    });
+    expect(w.adapter.authSelection()).toMatchObject({ via: 'none' });
+    await expect(w.start()).rejects.toThrow(/only with a Google Gemini key/);
+    expect(w.macLaunches).toHaveLength(0);
+    const caps = await w.adapter.capabilities();
+    expect(caps.auth).toBe('expired');
+    expect(caps.accounts).toBeUndefined();
+  });
+
+  it('is refused when the Seatbelt box cannot start', async () => {
+    const w = await world({ key: 'own', platform: 'darwin' });
+    const a = new GeminiAdapter(
+      GeminiRuntimeConfigSchema.parse({ bin: w.fake.bin, models: ['gemini-9-custom'] }) as never,
+      w.paths,
+      w.store,
+      {
+        home: w.ownerHome,
+        platform: 'darwin',
+        sandboxProbe: () => ({
+          ok: false,
+          reason:
+            "the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+        }),
+      },
+    );
+    const caps = await a.capabilities();
+    expect(caps.available).toBe(false);
+    expect(caps.sandbox).toBe('unavailable');
+    expect(caps.sandboxReason).toMatch(/Seatbelt/);
+  });
+
+  it('Linux is unchanged: the bubblewrap launch, the shim inputs, no interactive-shell setting', async () => {
+    const w = await world({ key: 'own', mode: { lines: REAL_LINES } });
+    await w.start();
+    expect(w.macLaunches).toHaveLength(0);
+    const l = w.launches[0] as HarnessLaunch;
+    expect(l.unsetForShell).toEqual(['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH']);
+    expect(l.routes?.[0]?.bearer).toBeUndefined();
+    expect(l.cmd.env.GEMINI_API_KEY).toBe('aom-key-is-added-by-the-runner');
+    expect(l.cmd.env.GOOGLE_GEMINI_BASE_URL).toBe('http://127.0.0.1:3128/gemini');
+    expect(geminiSettings({ auth: 'gemini-api-key' }).tools).toEqual({ sandbox: false });
   });
 });

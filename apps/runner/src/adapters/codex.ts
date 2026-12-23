@@ -25,7 +25,7 @@ import {
   pathLimitedEditRefusal,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { launchMacScopedBox, probeMacScopedBox } from '../box/macos-launch.ts';
+import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -49,7 +49,6 @@ import {
   agentEnv,
   BRANCH_MOVING_DENIED,
   GIT_PUSH_DENIED,
-  HOME_SECRETS,
   inside,
   STASH_REMOVING_DENIED,
   shellDeny,
@@ -1615,7 +1614,7 @@ export class CodexAdapter implements RuntimeAdapter {
       const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
       harness = await (this.host.macLaunch ?? launchMacScopedBox)({
         ...rest,
-        hiddenReads: [root, ...HOME_SECRETS.map((p) => join(this.realHome(), p))],
+        hiddenReads: macHiddenReads(root, this.realHome(), process.env),
         home: this.realHome(),
         cmd: (port) => {
           const c = cmdFor(port);

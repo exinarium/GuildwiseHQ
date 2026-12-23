@@ -195,6 +195,10 @@ describe('sandbox advice follows the reported cause', () => {
     ['bwrap and socat not installed: install them', 'bubblewrap and socat'],
     ['sandbox is set to "off" in the runner config', '"required"'],
     ['test override: AOM_RUNNER_MOCK_SANDBOX=unsandboxed', 'test override'],
+    [
+      "the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+      '/usr/bin/sandbox-exec',
+    ],
   ])('%s', (reason, expected) => {
     expect(sandboxAdvice(reason)).toContain(expected);
   });
