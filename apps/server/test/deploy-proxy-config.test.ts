@@ -2,6 +2,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { RELAY_BODY_HARD_MAX_BYTES, STORAGE_MAX_FILE_BYTES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import {
+  APP_CASE_TOKENS,
+  URL_APP_CASES,
+  URL_PARITY_CASES,
+  URL_PROXY_OVER_CASES,
+  URL_READABLE,
+} from './fixtures/redact-url-cases.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -179,112 +186,44 @@ describe('deploy/Caddyfile log filter', () => {
     }
   });
 
-  // [input, expected]: redactUrl and the Caddy rule must both give exactly `expected`
-  const PARITY_CASES: Array<[string, string]> = [
-    ['/m/desk/FAKE', '/m/desk/[redacted]'],
-    ['/api/m/desk/FAKE/apply', '/api/m/desk/[redacted]/apply'],
-    ['/login?next=%2Fm%2Fdesk%2FFAKE&a=b', '/login?next=%2Fm%2Fdesk%2F[redacted]&a=b'],
-    ['/invite/FAKE', '/invite/[redacted]'],
-    ['/api/invitations/FAKE/accept', '/api/invitations/[redacted]/accept'],
-    ['/pair?pairing_code=FAKE&x=1', '/pair?pairing_code=[redacted]&x=1'],
-    ['/pair?code=FAKE', '/pair?code=[redacted]'],
-    ['/api/hooks/abc123/FAKESECRET?x=1', '/api/hooks/abc123/[redacted]?x=1'],
-    ['/hooks/in/FAKE?x=1', '/hooks/in/[redacted]'],
-    ['/relay/in/FAKE#FAKEFRAG', '/relay/in/[redacted]'],
-    [
-      '/api/render/out.mp4?attempt=2&exp=FAKEEXP&sig=FAKESIG',
-      '/api/render/out.mp4?attempt=2&exp=[redacted]&sig=[redacted]',
-    ],
-    ['/x?EXP=FAKEEXP&Sig=FAKESIG', '/x?EXP=[redacted]&Sig=[redacted]'],
-    ['/reset-password/FAKE?x=1', '/reset-password/[redacted]?x=1'],
-    ['/verify-email/FAKE', '/verify-email/[redacted]'],
-    ['/api/auth/password-reset/FAKE', '/api/auth/password-reset/[redacted]'],
-    ['/install/FAKEINSTALLTOKEN1/install.sh', '/install/[redacted]/install.sh'],
-    ['/INSTALL/FAKEINSTALLTOKEN1/progress', '/INSTALL/[redacted]/progress'],
-    ['/install/appFAKEINSTALLTOK/x', '/install/[redacted]/x'],
-    ['/install/apFAKEINSTALLTOKN/x', '/install/[redacted]/x'],
-    ['/install/aFAKEINSTALLTOKEN/x', '/install/[redacted]/x'],
-    ['/install/FAKEINSTALLTOKEN1?token=FAKE2', '/install/[redacted]?token=[redacted]'],
-    ['/install/app', '/install/[redacted]'],
-    // sig= and exp= with percent-encoded keys, values and separators
-    ['/x?%73ig=FAKESIG&%65xp=FAKEEXP', '/x?%73ig=[redacted]&%65xp=[redacted]'],
-    ['/x?s%69g=FAKESIG&e%78p=FAKEEXP', '/x?s%69g=[redacted]&e%78p=[redacted]'],
-    ['/x?si%67=FAKESIG&ex%70=FAKEEXP', '/x?si%67=[redacted]&ex%70=[redacted]'],
-    ['/x?%53%49%47=FAKESIG&%45%58%50=FAKEEXP', '/x?%53%49%47=[redacted]&%45%58%50=[redacted]'],
-    ['/x?sig=FAKE%2BSIG%3D%3D&exp=FAKE%31', '/x?sig=[redacted]&exp=[redacted]'],
-    ['/x?sig%3DFAKESIG', '/x?sig%3D[redacted]'],
-    ['/login?next=%2Fr%3Fsig%3DFAKESIG', '/login?next=%2Fr%3Fsig%3D[redacted]'],
-    [
-      '/login?next=%2Fapi%2Frender%2Fo.mp4%3Fattempt%3D1%26exp%3DFAKEEXP%26sig%3DFAKESIG&a=b',
-      '/login?next=%2Fapi%2Frender%2Fo.mp4%3Fattempt%3D1%26exp%3D[redacted]&a=b',
-    ],
-    [
-      '/login?next=%252Fr%253Fsig%253DFAKESIG%2526x%253D1&a=b',
-      '/login?next=%252Fr%253Fsig%253D[redacted]&a=b',
-    ],
-    ['/x?next=%2Fr%3F%2573ig%3DFAKESIG', '/x?next=%2Fr%3F%2573ig%3D[redacted]'],
-    ['/login?next=%2Fpair%3Fcode%3DFAKE', '/login?next=%2Fpair%3Fcode%3D[redacted]'],
-    ['/x?sig=A%26token%3DFAKE', '/x?sig=[redacted]'],
-    ['/x?token=FAKE%26sig%3DFAKE', '/x?token=[redacted]'],
-    ['/api/hooks/abc/FAKE%26sig%3DFAKE2', '/api/hooks/abc/[redacted]'],
-    // /install/app/<file>: the file name stays, secret query values go
-    ['/install/app/linux.sh?sig=FAKESIG&exp=FAKEEXP', '/install/app/linux.sh?sig=[redacted]&exp=[redacted]'],
-    [
-      '/install/app/Guildwise-Setup-2.0.0.exe?token=FAKE&v=2',
-      '/install/app/Guildwise-Setup-2.0.0.exe?token=[redacted]&v=2',
-    ],
-    ['/install/app/x.dmg?%73ig=FAKESIG', '/install/app/x.dmg?%73ig=[redacted]'],
-    // unchanged in both
-    ['/install/app/linux.sh', '/install/app/linux.sh'],
-    ['/install/app/x?y=1', '/install/app/x?y=1'],
-    ['/install/APP/x', '/install/APP/x'],
-    ['/assets/x.js?v=1&lang=en', '/assets/x.js?v=1&lang=en'],
-    ['/projects?page=2&sort=name', '/projects?page=2&sort=name'],
-    ['/x?expires=1&signal=2', '/x?expires=1&signal=2'],
-    ['/install/app/Guildwise-2.0.0.AppImage', '/install/app/Guildwise-2.0.0.AppImage'],
-    ['/install/app/x%20y.deb', '/install/app/x%20y.deb'],
-    ['/x?%65xpires=1&%73ignal=2', '/x?%65xpires=1&%73ignal=2'],
-    ['/x?a=%26design%3D1', '/x?a=%26design%3D1'],
-    ['/x?q=%3Fexpo%3D1', '/x?q=%3Fexpo%3D1'],
-    ['/x?q=100%25', '/x?q=100%25'],
-    ['/x?q=%2', '/x?q=%2'],
-  ];
-
   it('gives exactly the redactUrl result for every case in the shared list', async () => {
     const { redactUrl } = await import('../src/app.ts');
     const f = uriRule();
-    for (const [input, out] of PARITY_CASES) {
+    for (const [input, out] of URL_PARITY_CASES) {
       expect(out).not.toContain('FAKE');
       expect(redactUrl(input), input).toBe(out);
       expect(f(input), input).toBe(out);
     }
   });
 
-  // [input, Caddy result, redactUrl result]: RE2 has no lookahead, so the proxy redacts more here
-  const OVER_REDACTED: Array<[string, string, string]> = [
-    ['/install/app?x=1', '/install/[redacted]', '/install/[redacted]?x=1'],
-    ['/install/ap/x', '/install/[redacted]', '/install/[redacted]/x'],
-    ['/install/a?token=FAKE', '/install/[redacted]', '/install/[redacted]?token=[redacted]'],
-    [
-      '/api/auth/password-reset/request',
-      '/api/auth/password-reset/[redacted]',
-      '/api/auth/password-reset/request',
-    ],
-    [
-      '/api/auth/password-reset/confirm',
-      '/api/auth/password-reset/[redacted]',
-      '/api/auth/password-reset/confirm',
-    ],
-  ];
-
   it('redacts more than redactUrl only in the documented places', async () => {
     const { redactUrl } = await import('../src/app.ts');
     const f = uriRule();
-    for (const [input, proxy, app] of OVER_REDACTED) {
+    for (const [input, proxy, app] of URL_PROXY_OVER_CASES) {
       expect(f(input), input).toBe(proxy);
       expect(redactUrl(input), input).toBe(app);
       expect(proxy).not.toContain('FAKE');
     }
+  });
+
+  it('leaves every readable URL of the shared list unchanged', () => {
+    const f = uriRule();
+    for (const u of URL_READABLE) expect(f(u), u).toBe(u);
+  });
+
+  it('removes every fake token of the redactUrl cases', () => {
+    const f = uriRule();
+    for (const [input] of URL_APP_CASES) {
+      const out = f(input);
+      expect(out, input).not.toContain('FAKE');
+      for (const form of APP_CASE_TOKENS) expect(out, input).not.toContain(form);
+    }
+  });
+
+  it('matches the query secret keys with the same text as redactUrl', async () => {
+    const { QUERY_SECRET_KEY } = await import('../src/app.ts');
+    const m = code.match(/request>uri regexp "([^"]+)"/)!;
+    expect(m[1]).toContain(`|${QUERY_SECRET_KEY}[^&#]*|`);
   });
 
   it('documents the same uri rule in the self-hosting access log example', () => {
