@@ -243,7 +243,7 @@ export async function shieldCommand<C extends ShieldableCommand>(
     if (!warned.has(key)) {
       warned.add(key);
       (o.warn ?? ((m: string) => process.stderr.write(`${m}\n`)))(
-        `WARN sandbox: main-clone shield unavailable (${p.reason}); sandbox stubs can reach ${[...new Set(o.gitDirs)].join(', ')} while sessions run, and the other branches are not OS-fenced`,
+        `WARN sandbox: main-clone shield unavailable (${p.reason}); sandbox stubs can reach ${[...new Set(o.gitDirs)].join(', ')} while sessions run, and the other branches are not OS-fenced; changes to other cards' branches are put back at the end of each shift`,
       );
     }
     return cmd;

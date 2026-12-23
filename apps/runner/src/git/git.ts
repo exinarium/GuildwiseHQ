@@ -262,10 +262,11 @@ export const setEmptyRefLog = (fn: EmptyRefLog | null): void => {
 
 /**
  * Removes the empty loose ref files of the repository at `dir` (git/empty-refs.ts), logged like the pre-fetch clean-up:
- * for a fetch whose SOURCE is a local clone (a private merge repository or a scratch clone fetching from a main clone).
+ * for a fetch whose SOURCE is a local clone (a private merge repository or a scratch clone fetching from a main clone),
+ * and (GWP-538) before the read-only snapshot and restore read the refs of a pinned `gitDir`.
  */
-export function cleanEmptyRefs(dir: string): void {
-  removeEmptyLooseRefs(dir, emptyRefLog);
+export function cleanEmptyRefs(dir: string, gitDir?: string): void {
+  removeEmptyLooseRefs(dir, emptyRefLog, gitDir ? { gitDir } : {});
 }
 
 /** For `fetch` and `pull`: removes the empty loose ref files of the repository the command runs in (git/empty-refs.ts). */

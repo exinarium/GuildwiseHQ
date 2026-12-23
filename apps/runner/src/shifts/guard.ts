@@ -75,7 +75,7 @@ export async function siblingWorktreeBranches(worktree: string): Promise<Set<str
  * the clone's `refs/remotes/*` and object store are never trusted (sessions can write them). A tip that cannot be read
  * there is not a sync.
  */
-async function isSyncOnly(
+export async function isSyncOnly(
   h: TrustedHistory,
   tip: string,
   before: string | undefined,
@@ -185,7 +185,29 @@ export interface GuardInput {
   originNow?: () => Promise<Map<string, string> | null>;
   /** GWP-358: the config keys the runner's own git wrote since the shift started. */
   runnerConfigKeys?: () => ReadonlySet<string>;
+  /**
+   * GWP-538: another session with a git write scope ran on this clone during the shift, or that cannot be known (the
+   * runner restarted since the shift began). A read-only shift then leaves an unexplained branch change as it is.
+   */
+  otherWriterLive?: () => boolean;
 }
+
+/** The GuardInput fields the read-only comparison reads. */
+type RepoCompareInput = Pick<
+  GuardInput,
+  | 'repoAtStart'
+  | 'refJournal'
+  | 'committingBranches'
+  | 'originNow'
+  | 'runnerConfigKeys'
+  | 'cardRef'
+  | 'projectKey'
+  | 'ownTicketBranchPart'
+  | 'cardBranchPrefix'
+  | 'protectedBranches'
+  | 'baseBranch'
+  | 'otherWriterLive'
+>;
 
 /**
  * The builder guard's E2E rule: a changed path inside the project's E2E globs that is real test content (a spec or its
@@ -1198,8 +1220,28 @@ export function cardRefOfBranch(
   return null;
 }
 
+/**
+ * GWP-538: the branch belongs to another card: it carries a card ref that is not this card's, or it sits under a card
+ * branch prefix without carrying this card's ref.
+ */
+export function isOtherCardBranch(
+  b: string,
+  input: Pick<GuardInput, 'cardRef' | 'projectKey' | 'ownTicketBranchPart' | 'cardBranchPrefix'>,
+): boolean {
+  const ownTicket =
+    input.cardRef && input.ownTicketBranchPart
+      ? { cardRef: input.cardRef, ticketPart: input.ownTicketBranchPart }
+      : undefined;
+  const ref = cardRefOfBranch(b, input.projectKey, ownTicket);
+  if (ref) return ref !== input.cardRef?.toUpperCase();
+  return (
+    CARD_BRANCH_PREFIXES.some((p) => b.startsWith(p)) ||
+    (!!input.cardBranchPrefix && b.startsWith(input.cardBranchPrefix))
+  );
+}
+
 /** Heads this worktree's HEAD pointed at through a commit-creating action since the shift began; null: unknown. */
-async function shiftHeadShas(input: GuardInput): Promise<Set<string> | null> {
+export async function shiftHeadShas(input: GuardInput): Promise<Set<string> | null> {
   const cfg = await git(input.worktree, ['config', '--get', 'core.logAllRefUpdates']);
   if (cfg.stdout.trim() === 'false') return null;
   const entries = await headReflogSince(input.worktree, input.startedAtMs);
@@ -1412,19 +1454,22 @@ export function violationsOf(changes: readonly RepoChange[]): GuardViolation[] {
   }));
 }
 
-/** GWP-358: what a read-only shift changed in refs, config, hooks, info and the worktree pointer, judged by value. */
+/**
+ * GWP-358: what a read-only shift changed in refs, config, hooks, info and the worktree pointer, judged by value.
+ * GWP-538: a ref change put on another writer is no violation of this shift; it is told through `onWarn`.
+ */
 export async function readOnlyRepoViolations(
-  input: Pick<
-    GuardInput,
-    'repoAtStart' | 'branchName' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
-  >,
+  input: RepoCompareInput & Pick<GuardInput, 'branchName' | 'onWarn'>,
 ): Promise<GuardViolation[]> {
   const snap = input.repoAtStart;
   if (!snap) return [];
   try {
     const now = await readRepoState(snap.pin, input.branchName, snap.hookDirs);
     const changes = await compareRepo(snap, now, repoCompareOpts(input));
-    return violationsOf(changes);
+    for (const c of changes)
+      if (c.by === 'other')
+        input.onWarn?.(`${c.detail} during this shift: left as is (${c.why ?? 'another writer'})`);
+    return violationsOf(changes.filter((c) => c.by === 'shift'));
   } catch (err) {
     return [
       {
@@ -1435,16 +1480,18 @@ export async function readOnlyRepoViolations(
   }
 }
 
-/** The journal, sibling and origin knowledge the comparison excuses runner and owner writes with. */
-export function repoCompareOpts(
-  input: Pick<
-    GuardInput,
-    'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
-  >,
-): CompareOpts {
+/**
+ * The journal, sibling and origin knowledge the comparison excuses runner and owner writes with, and (GWP-538) what it
+ * tells another writer's branch change by: the protected branches, another card's branch name and a live writer.
+ */
+export function repoCompareOpts(input: RepoCompareInput): CompareOpts {
   const pin = input.repoAtStart?.pin;
+  const protectedBranches = [...(input.protectedBranches ?? []), ...(input.baseBranch ? [input.baseBranch] : [])];
   return {
     journal: input.refJournal?.() ?? [],
+    protectedBranches,
+    otherCardBranch: (b) => isOtherCardBranch(b, input),
+    ...(input.otherWriterLive ? { otherWriterLive: input.otherWriterLive } : {}),
     ...(input.runnerConfigKeys ? { runnerConfigKeys: input.runnerConfigKeys() } : {}),
     ...(input.committingBranches ? { committingBranches: input.committingBranches() } : {}),
     ...(input.originNow ? { originNow: input.originNow } : {}),

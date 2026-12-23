@@ -404,7 +404,7 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
     expect((m?.denyWrite ?? []).filter((p) => p.startsWith(join(common, 'refs', 'heads')))).toEqual([]);
   });
 
-  it('Codex: the fence is read-only inside the writable refs (shielded on Linux: the stable part only)', () => {
+  it('Codex: the fence is read-only inside the writable refs (on Linux, shielded or not: the stable part only)', () => {
     const fsOn = (platform: NodeJS.Platform, shielded?: boolean) =>
       codexFilesystem({
         platform,
@@ -424,9 +424,12 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
     expect(linux[join(common, 'refs')]).toBe('write');
     for (const p of stableRefFence(card)) expect(linux[p], p).toBe('read');
     for (const p of branchRefFence(card)) expect(linux[p], p).toBeUndefined();
-    // no shield (off, or bwrap cannot nest): the profile keeps the other branches read-only itself
+    // GWP-538: no shield (off, or bwrap cannot nest): still no branch path, which Codex would plant as an empty file; the
+    // runner puts other cards' branch changes back at the end of the shift instead
     const bare = fsOn('linux');
-    for (const p of refFence(card)) expect(bare[p], p).toBe('read');
+    for (const p of stableRefFence(card)) expect(bare[p], p).toBe('read');
+    for (const p of branchRefFence(card)) expect(bare[p], p).toBeUndefined();
+    expect(Object.keys(bare).filter((p) => p.startsWith(join(common, 'refs', 'heads')))).toEqual([]);
     const mac = fsOn('darwin', true);
     for (const p of refFence(card)) expect(mac[p], p).toBe('read');
   });

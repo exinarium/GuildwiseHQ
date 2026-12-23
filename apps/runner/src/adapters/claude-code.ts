@@ -2569,7 +2569,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
-      return spawnSession({
+      // GWP-538: other cards' branches are fenced only inside the shield (Linux) or by Seatbelt (macOS)
+      const otherBranchesFenced = !!shielded.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+      return Object.assign(spawnSession({
         bin: shielded.bin,
         args: shielded.args,
         ...(shielded.wrapped ? { agentWrapped: true } : {}),
@@ -2599,7 +2601,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             end();
           }
         },
-      });
+      }), { otherBranchesFenced });
     } catch (err) {
       end();
       throw err;

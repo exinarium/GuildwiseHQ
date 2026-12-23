@@ -1,6 +1,7 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readOnlyRepoViolations } from '../src/shifts/guard.ts';
+import { readOnlyRepoViolations, repoCompareOpts } from '../src/shifts/guard.ts';
 import {
   type CompareOpts,
   compareRepo,
@@ -79,5 +80,113 @@ describe('read-only rollback and other writers (GWP-444)', () => {
       'refs/heads/guildwise/gwp-3-new',
       'refs/heads/guildwise/gwp-4-y',
     ]);
+  });
+
+  it("restores the shift's own changes and reports only them as violations; other writers' refs are warned", async () => {
+    const t = await setup();
+    const other = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'x', `${t.mainSha}^{tree}`]);
+    // own: main moved (protected) and a tag (not a branch)
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/main', other]);
+    sh(t.repo.clone, 'git', ['tag', 'v-x', t.mainSha]);
+    // another writer: another card's branch
+    sh(t.repo.clone, 'git', ['branch', 'guildwise/gwp-3-new', 'main']);
+    const warns: string[] = [];
+    const input = {
+      repoAtStart: t.snap,
+      branchName: BRANCH,
+      cardRef: 'GWP-1',
+      projectKey: 'GWP',
+      protectedBranches: ['main'],
+      onWarn: (m: string) => warns.push(m),
+    };
+    const violations = await readOnlyRepoViolations(input);
+    expect(violations.map((v) => v.rule)).toEqual(['readonly_ref_changed']);
+    expect(violations[0]?.paths?.sort()).toEqual(['refs/heads/main', 'refs/tags/v-x']);
+    expect(warns.join('\n')).toContain('refs/heads/guildwise/gwp-3-new created');
+    expect(warns.join('\n')).toContain("another card's branch");
+
+    const r = await restoreRepo(t.snap, BRANCH, repoCompareOpts(input));
+    expect(r.undone.map((c) => c.name).sort()).toEqual(['refs/heads/main', 'refs/tags/v-x']);
+    expect(t.rev('main')).toBe(t.mainSha);
+    expect(t.has('refs/tags/v-x')).toBe(false);
+    expect(t.has('refs/heads/guildwise/gwp-3-new')).toBe(true);
+  });
+
+  it('a non-card branch is left while another writer is live, restored otherwise; own commits are restored always', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['branch', 'tmp', 'main']);
+    // own evidence: a commit in the read-only checkout on a new branch
+    sh(t.wt, 'git', ['switch', '-q', '-c', 'scratch']);
+    sh(t.wt, 'git', ['commit', '--allow-empty', '-qm', 'own']);
+    const live = await compareRepo(t.snap, await readRepoState(t.pin, BRANCH, t.snap.hookDirs), {
+      otherWriterLive: () => true,
+    });
+    expect(live.find((c) => c.name === 'refs/heads/tmp')?.by).toBe('other');
+    expect(live.find((c) => c.name === 'refs/heads/scratch')?.by).toBe('shift');
+    const r = await restoreRepo(t.snap, BRANCH, { otherWriterLive: () => false });
+    expect(r.undone.map((c) => c.name).sort()).toEqual(['refs/heads/scratch', 'refs/heads/tmp']);
+    expect(t.has('refs/heads/tmp')).toBe(false);
+  });
+
+  it('a deleted other-card branch is not re-created; a runner move journaled with the exact value is kept', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['branch', '-D', 'guildwise/gwp-5-gone']);
+    const other = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'x', `${t.mainSha}^{tree}`]);
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/main', other]);
+    const journal = [{ ref: 'refs/heads/main', old: t.mainSha, new: other, at: Date.now() }];
+    const r = await restoreRepo(t.snap, BRANCH, { journal, otherCardBranch });
+    expect(t.has('refs/heads/guildwise/gwp-5-gone')).toBe(false);
+    expect(t.rev('main')).toBe(other);
+    expect(r.undone).toEqual([]);
+    expect(r.left.map((c) => c.name)).toEqual(['refs/heads/guildwise/gwp-5-gone']);
+  });
+
+  it('an own ref another writer moves between the plan and the transaction is left, not quarantined', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['branch', 'tmp', 'main']);
+    const third = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'third', `${t.mainSha}^{tree}`]);
+    let calls = 0;
+    const r = await restoreRepo(t.snap, BRANCH, {
+      // called while the first plan is made: another writer moves tmp right after it
+      otherWriterLive: () => {
+        if (calls++ === 0) sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/tmp', third]);
+        return false;
+      },
+    });
+    expect(t.rev('tmp')).toBe(third);
+    expect(r.left.map((c) => `${c.name}:${c.why}`)).toEqual(['refs/heads/tmp:moved during the rollback']);
+  });
+
+  it('the packed path is compare-and-swap: a packed own ref moved by another writer is not overwritten', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['branch', 'packed-only', 'main']);
+    const snap = await snapshotRepo(t.pin, BRANCH);
+    sh(t.repo.clone, 'git', ['pack-refs', '--all']);
+    const third = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'third', `${t.mainSha}^{tree}`]);
+    const packed = join(t.pin.commonDir, 'packed-refs');
+    // the packed value changes behind git's back (a loose ref shadows nothing here)
+    writeFileSync(packed, readFileSync(packed, 'utf8').replace(`${t.mainSha} refs/heads/packed-only`, `${third} refs/heads/packed-only`));
+    // another writer moves it again before the restore writes it (loose value wins)
+    const fourth = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'fourth', `${t.mainSha}^{tree}`]);
+    let calls = 0;
+    await restoreRepo(snap, BRANCH, {
+      otherWriterLive: () => {
+        if (calls++ === 0) sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/packed-only', fourth]);
+        return false;
+      },
+    }).catch(() => undefined);
+    expect(t.rev('packed-only')).toBe(fourth);
+  });
+
+  it('an empty loose ref planted under refs/heads does not break the snapshot or the restore', async () => {
+    const t = await setup();
+    const plant = join(t.pin.commonDir, 'refs', 'heads', 'planted');
+    writeFileSync(plant, '');
+    const snap = await snapshotRepo(t.pin, BRANCH);
+    expect(existsSync(plant)).toBe(false);
+    writeFileSync(plant, '');
+    const r = await restoreRepo(snap, BRANCH);
+    expect(r.undone).toEqual([]);
+    expect(existsSync(plant)).toBe(false);
   });
 });
