@@ -625,3 +625,114 @@ test.describe('Settings > Ada', () => {
     await mem.dispose();
   });
 });
+
+test.describe('Authority tab: rows set by the involvement level', () => {
+  test.describe.configure({ mode: 'serial' });
+  const GOVERNED_CLASS = 'card.cancel';
+  const GOVERNED_WORDS = 'Set by your involvement level';
+
+  const setLevel = async (level: 'hands_on' | 'check_ins' | 'hands_off') => {
+    const cur = await getPolicy(newOwner);
+    const res = await putPolicy(newOwner, { ...cur.policy, involvement: { level } }, true);
+    expect(res.status(), await res.text()).toBe(200);
+  };
+  const otherMode = (mode: string | undefined) => (mode === 'decide' ? 'recommend' : 'decide');
+
+  test('Check-ins: a governed row shows the words, disabled controls and a link to the switch', async () => {
+    await setLevel('check_ins');
+    await page.goto('/org/ceo?tab=authority');
+    const row = page.getByTestId(`ceo-class-${GOVERNED_CLASS}`);
+    await expect(row).toHaveAttribute('data-governed', 'true');
+    await expect(row.getByText(GOVERNED_WORDS, { exact: true })).toBeVisible();
+    const radios = row.getByRole('radio');
+    expect(await radios.count()).toBeGreaterThan(0);
+    for (const r of await radios.all()) await expect(r).toBeDisabled();
+    await expect(page.getByTestId('ceo-reserved').getByText(GOVERNED_WORDS).first()).toBeVisible();
+    await row.getByRole('link', { name: /Go to the switch/ }).click();
+    await expect(page).toHaveURL(/\/settings\/ada/);
+  });
+
+  test('a row the level does not govern stays editable and saves', async () => {
+    await page.goto('/org/ceo?tab=authority');
+    await expect(page.getByTestId(`ceo-class-${GOVERNED_CLASS}`)).toBeVisible();
+    const rows = page.locator('[data-testid^="ceo-class-"]:not([data-governed])');
+    expect(await rows.count()).toBeGreaterThan(0);
+    await expect(rows.first().getByRole('radio').first()).toBeEnabled();
+    const before = await getPolicy(newOwner);
+    const res = await putPolicy(newOwner, { ...before.policy, minConfidence: before.policy.minConfidence });
+    expect(res.status(), await res.text()).toBe(200);
+  });
+
+  test('the API refuses a change to a governed row (409) and keeps the stored policy; an ungoverned change succeeds', async () => {
+    const before = await getPolicy(newOwner);
+    const v0 = (await storedPolicy(newOrgId))?.policy_version as number;
+    const events0 = (await policyEvents(newOrgId)).length;
+    const next = structuredClone(before.policy);
+    next.classes[GOVERNED_CLASS] = { mode: otherMode(before.policy.classes[GOVERNED_CLASS]?.mode) };
+    const refused = await putPolicy(newOwner, next);
+    expect(refused.status()).toBe(409);
+    expect(await refused.text()).toContain('involvement_governed');
+    expect((await storedPolicy(newOrgId))?.policy_version).toBe(v0);
+    expect(await policyEvents(newOrgId)).toHaveLength(events0);
+    expect((await getPolicy(newOwner)).policy.classes[GOVERNED_CLASS]?.mode).toBe(
+      before.policy.classes[GOVERNED_CLASS]?.mode,
+    );
+
+    // delegating a governed reserved row is refused too
+    const gov = structuredClone(before.policy);
+    gov.delegated = gov.delegated.includes('completion_action')
+      ? gov.delegated.filter((k: string) => k !== 'completion_action')
+      : [...gov.delegated, 'completion_action'];
+    expect((await putPolicy(newOwner, gov, true)).status()).toBe(409);
+
+    // a change to an ungoverned row only
+    const ok = structuredClone(before.policy);
+    ok.delegated = ok.delegated.includes('working_branch')
+      ? ok.delegated.filter((k: string) => k !== 'working_branch')
+      : [...ok.delegated, 'working_branch'];
+    const res = await putPolicy(newOwner, ok);
+    expect(res.status(), await res.text()).toBe(200);
+    expect((await storedPolicy(newOrgId))?.policy_version).toBe(v0 + 1);
+  });
+
+  test('a save from the Authority tab omits the level; reset to defaults keeps the governed rows', async () => {
+    const before = await getPolicy(newOwner);
+    const res = await newOwner.post('/api/ceo/policy/reset', { headers: hdr });
+    expect(res.status(), await res.text()).toBe(200);
+    const after = await getPolicy(newOwner);
+    expect(after.involvement).toEqual(before.involvement);
+    expect(after.policy.classes[GOVERNED_CLASS]?.mode).toBe(before.policy.classes[GOVERNED_CLASS]?.mode);
+    expect(after.policy.delegated).toContain('working_branch');
+    await page.goto('/org/ceo?tab=authority');
+    await page.getByRole('button', { name: /Take back: Choosing which branch/ }).click();
+    await page.getByTestId('ceo-policy-save').click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    const saved = await getPolicy(newOwner);
+    expect(saved.policy.delegated).not.toContain('working_branch');
+    expect(saved.involvement).toEqual(before.involvement);
+    // the reset button in the UI too
+    await page.reload();
+    await page.getByRole('button', { name: /Reset to defaults/ }).click();
+    const dialog = page.getByTestId('ceo-reset-delegations');
+    if (await dialog.count()) await page.getByRole('button', { name: /^Reset|Confirm/ }).last().click();
+    await expect(page.getByTestId(`ceo-class-${GOVERNED_CLASS}`)).toHaveAttribute('data-governed', 'true');
+  });
+
+  test('changing the level changes the governed set; at Hands-on nothing is governed', async () => {
+    await setLevel('hands_off');
+    await page.goto('/org/ceo?tab=authority');
+    await expect(page.getByTestId(`ceo-class-${GOVERNED_CLASS}`)).toHaveAttribute('data-governed', 'true');
+    expect(await page.getByTestId('ceo-governed').count()).toBeGreaterThan(0);
+    await expect(page.getByTestId('ceo-reserved').getByText(GOVERNED_WORDS).first()).toBeVisible();
+    await setLevel('hands_on');
+    await page.reload();
+    await expect(page.getByTestId(`ceo-class-${GOVERNED_CLASS}`)).toBeVisible();
+    await expect(page.getByTestId('ceo-governed')).toHaveCount(0);
+    await expect(page.getByTestId(`ceo-class-${GOVERNED_CLASS}`).getByRole('radio').first()).toBeEnabled();
+    // and the API accepts the same row change again
+    const cur = await getPolicy(newOwner);
+    const next = structuredClone(cur.policy);
+    next.classes[GOVERNED_CLASS] = { mode: otherMode(cur.policy.classes[GOVERNED_CLASS]?.mode) };
+    expect((await putPolicy(newOwner, next)).status()).toBe(200);
+  });
+});
