@@ -2,12 +2,17 @@ import { randomUUID } from 'node:crypto';
 import {
   type Actor,
   canUnlinkWorkstation,
+  DEFAULT_DISK_STOP_GB,
+  DEFAULT_DISK_WARN_GB,
+  GIB,
   OFFICE_ONLY_CAPABILITY,
   type OfficeReason,
   type PairingLinkRefusal,
   type ShiftLimitSetting,
   type SignedReleaseProof,
+  roundDiskGb,
   streamId,
+  validateDiskLimitsGb,
   type WorkstationMode,
   type WorkstationModelOverride,
 } from '@aom/shared';
@@ -19,10 +24,11 @@ import { exec, one, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { computerRemovedEvents } from '../delivery/computer-removed.ts';
 import { placesOfComputer } from '../delivery/environments.ts';
-import { conflict, HttpError, notFound } from '../errors.ts';
+import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { newWorkstationMail } from '../mail/security-notices.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { dropStaleDiskLimitCommands, runnerAppliesDiskLimits } from '../runner-gateway/disk-limits.ts';
 import {
   dropStaleShiftLimitCommands,
   effectiveShiftLimit,
@@ -435,6 +441,50 @@ export async function setShiftLimit(
   }
   // A raised limit may let waiting cards start now.
   ctx.services.dispatcher.trigger();
+}
+
+/**
+ * The owner's low-disk limits (GB, rounded to half a GB; null: not chosen). The effective pair (a chosen value or the
+ * default for each) must pass `validateDiskLimitsGb`, else a 400 with a plain message. A runner with `disk-guard:1` gets
+ * the new limits at once (`disk.limits`); it applies them without a restart.
+ */
+export async function setDiskLimits(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  id: string,
+  limits: { warnGb: number | null; stopGb: number | null },
+): Promise<void> {
+  const warnGb = limits.warnGb === null ? null : roundDiskGb(limits.warnGb);
+  const stopGb = limits.stopGb === null ? null : roundDiskGb(limits.stopGb);
+  const problem = validateDiskLimitsGb(warnGb ?? DEFAULT_DISK_WARN_GB, stopGb ?? DEFAULT_DISK_STOP_GB);
+  await withAppendTx(ctx.pool, async (tx) => {
+    const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [id]);
+    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (problem) throw badRequest('invalid_disk_limits', problem);
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(id),
+          event: {
+            type: 'WorkstationDiskLimitsSet',
+            payload: { workstationId: id, warnGb, stopGb, changedBy: user.id },
+          },
+          actor: userActor(user.id),
+          scope: userScope(user.id),
+        },
+      ],
+      { tx },
+    );
+  });
+  if (!ctx.services.runners.get(id)) return;
+  await dropStaleDiskLimitCommands(ctx.pool, id);
+  if (await runnerAppliesDiskLimits(ctx.pool, id)) {
+    await enqueueRunnerCommand(ctx.pool, id, 'disk.limits', {
+      warnBytes: warnGb === null ? null : Math.round(warnGb * GIB),
+      stopBytes: stopGb === null ? null : Math.round(stopGb * GIB),
+    });
+    void Promise.resolve(ctx.services.gateway.deliverPending(id)).catch(() => undefined);
+  }
 }
 
 /**

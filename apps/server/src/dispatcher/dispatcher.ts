@@ -302,6 +302,8 @@ export class Dispatcher {
     const full = (workstationId: string): boolean => {
       const conn = this.ctx.services.runners.get(workstationId);
       if (!conn) return false;
+      // Low disk: the runner starts no new shift until there is room again; the card stays queued.
+      if (conn.disk?.hold === true) return true;
       const limit = Math.min(conn.maxShifts, conn.enforcedMaxShifts ?? UNLIMITED_SHIFTS);
       return limit < UNLIMITED_SHIFTS && (load.get(workstationId) ?? 0) >= limit;
     };

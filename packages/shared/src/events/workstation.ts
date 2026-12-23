@@ -42,6 +42,16 @@ export const workstationEvents = [
       changedBy: Id,
     }),
   ),
+  /** The owner set the low-disk limits of this workstation in GB (null: not chosen, the runner's config or the default). */
+  defineEvent(
+    'WorkstationDiskLimitsSet',
+    z.object({
+      workstationId: Id,
+      warnGb: z.number().positive().max(10_000).nullable(),
+      stopGb: z.number().min(1).max(10_000).nullable(),
+      changedBy: Id,
+    }),
+  ),
   /** The owner ran every agent of this workstation on one backend and model (null: switched off). Agents never change. */
   defineEvent(
     'WorkstationModelOverrideSet',

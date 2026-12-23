@@ -21,6 +21,7 @@ import {
   repoTagUrl,
   reviewSettingsStatus,
   SHIFT_LIMIT_CAPABILITY,
+  DISK_GUARD_CAPABILITY,
   SizeUnitSchema,
   StopLossSettingsSchema,
   StoredRiskMapSchema,
@@ -676,6 +677,27 @@ export function shiftsDto(
   };
 }
 
+/** Low disk state from the runner's last `disk.status` (offline or no report: unknown, never low). */
+export function diskDto(ctx: Ctx, w: Row, caps: Row | undefined): NonNullable<WorkstationDto['disk']> {
+  const conn = ctx.services.runners.isOnline(w.id) ? ctx.services.runners.get(w.id) : undefined;
+  const d = conn?.disk;
+  const state = !d ? 'unknown' : d.hold ? 'paused' : d.level === 'warning' || d.level === 'stop' ? 'warning' : d.level;
+  return {
+    state,
+    freeBytes: d?.freeBytes ?? null,
+    warnBytes: d?.warnBytes ?? null,
+    stopBytes: d?.stopBytes ?? null,
+    resumeBytes: d?.resumeBytes ?? null,
+    measuredAt: d?.measuredAt ?? null,
+    readingFailed: !!d?.readingError,
+    setting: {
+      warnGb: w.disk_warn_gb == null ? null : Number(w.disk_warn_gb),
+      stopGb: w.disk_stop_gb == null ? null : Number(w.disk_stop_gb),
+    },
+    supported: caps ? ((caps.capabilities ?? []) as string[]).includes(DISK_GUARD_CAPABILITY) : null,
+  };
+}
+
 function updateCheckDto(
   stored: { requestedAt?: string; result?: { at?: string } & Record<string, unknown> } | null,
   supported: boolean | null,
@@ -910,6 +932,7 @@ export async function workstationDtos(
     },
     rights: w.devops_rights ? { ...w.devops_rights, stale: !!w.devops_rights_stale } : null,
     rightsCheck: rightsCheck(w),
+    disk: diskDto(ctx, w, caps.get(w.id)),
     shifts: shiftsDto(ctx, w, running.find((r) => r.workstation_id === w.id)?.n ?? 0, caps.get(w.id), {
       otherRunning: running.find((r) => r.workstation_id === w.id)?.other ?? 0,
       holders: holdersOf(w.id),

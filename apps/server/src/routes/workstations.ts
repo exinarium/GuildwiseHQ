@@ -10,6 +10,7 @@ import {
   RunnerPairRequestSchema,
   SetModelOverrideRequestSchema,
   SetOrgFolderRequestSchema,
+  SetDiskLimitsRequestSchema,
   SetShiftLimitRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -29,6 +30,7 @@ import {
   pairRunner,
   renameWorkstation,
   setModelOverride,
+  setDiskLimits,
   setShiftLimit,
   unlinkImpact,
   unlinkWorkstation,
@@ -81,6 +83,17 @@ export function workstationRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await setShiftLimit(ctx, s.user, req.params.id, req.body.limit);
+        return own(s.user.id, req.params.id);
+      },
+    );
+
+    /** The low-disk limits of this workstation in GB (owner only; null: not chosen). Invalid pairs get a 400 with the reason. */
+    app.put(
+      '/api/workstations/:id/disk-limits',
+      { schema: { params: IdParamsSchema, body: SetDiskLimitsRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setDiskLimits(ctx, s.user, req.params.id, req.body);
         return own(s.user.id, req.params.id);
       },
     );

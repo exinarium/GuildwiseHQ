@@ -192,6 +192,24 @@ export const WorkstationDtoSchema = z.object({
    * value), `unlimited` that nothing but the machine limits it, `platformCap` the platform's ceiling (null: none) and
    * `runnerLimit` the runner's own configured value. `supported` says whether the runner applies the setting (false: update it).
    */
+  /**
+   * Low disk space (`disk-guard:1`): `paused` while the runner starts no new shift, `warning` below the warning limit,
+   * `unknown` offline or for a runner that does not report it (never shown as low). `setting`: the owner's limits in GB
+   * (null: not chosen); `supported` whether the runner applies them (null: never connected). Absent: an older server.
+   */
+  disk: z
+    .object({
+      state: z.enum(['ok', 'warning', 'paused', 'unknown']),
+      freeBytes: z.number().nullable(),
+      warnBytes: z.number().nullable(),
+      stopBytes: z.number().nullable(),
+      resumeBytes: z.number().nullable(),
+      measuredAt: z.string().nullable(),
+      readingFailed: z.boolean(),
+      setting: z.object({ warnGb: z.number().nullable(), stopGb: z.number().nullable() }),
+      supported: z.boolean().nullable(),
+    })
+    .optional(),
   shifts: z
     .object({
       running: z.number().int().nonnegative(),
@@ -275,6 +293,13 @@ export type RemoveToolchainRequest = z.infer<typeof RemoveToolchainRequestSchema
 /** `PUT /api/workstations/:id/shift-limit`: how many shifts this workstation runs at once (null: the runner's own value). */
 export const SetShiftLimitRequestSchema = z.object({ limit: ShiftLimitSettingSchema });
 export type SetShiftLimitRequest = z.infer<typeof SetShiftLimitRequestSchema>;
+
+/** The low-disk limits of a workstation in GB (null: not chosen; the runner's config or the default applies). */
+export const SetDiskLimitsRequestSchema = z.object({
+  warnGb: z.number({ error: 'The warning limit must be a number of GB.' }).finite().nullable(),
+  stopGb: z.number({ error: 'The stop limit must be a number of GB.' }).finite().nullable(),
+});
+export type SetDiskLimitsRequest = z.infer<typeof SetDiskLimitsRequestSchema>;
 
 /**
  * Run every agent of the workstation on one backend and model (null: off). `allowUnreported` lets Settings save the
