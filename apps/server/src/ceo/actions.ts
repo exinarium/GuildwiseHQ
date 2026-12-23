@@ -385,6 +385,10 @@ export async function heldTriageRefusal(tx: Queryable, item: Row): Promise<strin
     return item.subkind === 'devops'
       ? 'a DevOps approval is not dismissed: decide it with approve-devops (approve or deny)'
       : 'an approval is not dismissed: it needs a decision, not triage';
+  if (item.subkind === 'recipe_approval')
+    return 'a recipe approval is not dismissed: decide it with approve-recipe, or leave it for the owner';
+  if (item.subkind === 'deploy_release')
+    return 'a waiting release is not dismissed: release it with release-test, or leave it for the owner';
   if (item.subkind === DESK_SUBKIND.approvalStep)
     return 'an approval step is not dismissed: decide it with approve-step (approve or send back)';
   if (item.kind !== 'alert')
@@ -516,6 +520,14 @@ const resolveNotice: ActionDef<z.infer<typeof ResolveP>> = {
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
     const heldForAda = !!item.held_for && item.triage === 'pending';
+    if (heldForAda && (item.subkind === 'recipe_approval' || item.subkind === 'deploy_release'))
+      return {
+        ...base,
+        refuse:
+          item.subkind === 'recipe_approval'
+            ? 'acknowledging does not approve the recipe: decide it with approve-recipe, or leave it for the owner'
+            : 'acknowledging does not release the run: release it with release-test, or leave it for the owner',
+      };
     if (item.kind !== 'alert' || (item.blocking && !heldForAda))
       return { ...base, refuse: 'only non-blocking alerts can be acknowledged' };
     return {

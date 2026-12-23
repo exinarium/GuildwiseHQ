@@ -45,7 +45,8 @@ export async function decidedForYou(db: Queryable, orgId: string): Promise<Decid
        FROM involvement_decisions d
        LEFT JOIN ceo_actions a ON a.id = d.action_id
        LEFT JOIN desk_items i ON i.id = d.desk_item_id
-      WHERE d.org_id=$1 AND d.reported_in IS NULL AND d.section='decided' ORDER BY d.created_at LIMIT 60`,
+      WHERE d.org_id=$1 AND d.reported_in IS NULL AND d.section='decided'
+        AND a.accepted_from IS NULL ORDER BY d.created_at LIMIT 60`,
     [orgId],
   );
   const handledRows = await rows(
