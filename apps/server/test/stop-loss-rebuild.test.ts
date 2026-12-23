@@ -259,6 +259,15 @@ describe('every kind of input of the budget, counted live (GWP-236 and controls)
     });
     expect((await cardRow(fixture)).stage).toBe('build');
     expect(await snapshot(fixture)).toMatchObject({ buildPasses: 5, pendingBuildPassFree: true });
+    // the card waits for DevOps' conflict attempt first; it gives up and the card goes on to the builder
+    const row = await cardRow(fixture);
+    expect(row.park_problem).toBe('conflict');
+    await q(`UPDATE devops_requests SET status='failed', result_summary='gave up' WHERE id=$1`, [
+      row.parked_request_id,
+    ]);
+    await dispatcher().run();
+    await until(async () => (await cardRow(fixture)).parked_request_id === null, 5000, 'unparked');
+    expect(await snapshot(fixture)).toMatchObject({ buildPasses: 5, pendingBuildPassFree: true });
     await dispatcher().run();
     await l.runAt('Bea', handoffEv(), leanAttach(SHA6), SHA6);
     const after = await snapshot(fixture);
@@ -267,6 +276,8 @@ describe('every kind of input of the budget, counted live (GWP-236 and controls)
   });
 
   it('a held finalize conflict DevOps could not resolve is free; review rounds and shifts count as before', async () => {
+    // the tester rejected its last shift: the 30-second cooldown of a rejecting agent would hold its next one back
+    dispatcher().cooldown.clear();
     await approvedToTest(fixture, SHA6);
     await l.runAt('Tess', testPass(), {}, SHA6);
     expect((await cardRow(fixture)).stage).toBe('finalize');
@@ -282,6 +293,35 @@ describe('every kind of input of the budget, counted live (GWP-236 and controls)
     expect(after.shifts).toBe(before.shifts + 1);
     expect(after.extensions).toBe(before.extensions);
   });
+
+  it("a person's send-back in the window of a held conflict DevOps could not resolve counts the pass", async () => {
+    // the capped card waits in Finalize with one DevOps attempt used; its second conflict is held again
+    expect((await cardRow(capped)).stage).toBe('finalize');
+    await conflictHeld(capped);
+    await devopsGaveUp(capped);
+    expect(await snapshot(capped)).toMatchObject({ buildPasses: 1, pendingBuildPassFree: true });
+    // the owner sends the card back to Build in the same pass (what a manager's move records on the card)
+    await q(
+      `INSERT INTO events (stream_id, stream_version, type, payload, actor_kind, actor_id, audience)
+       VALUES ($1, $2, 'CardMovedByManager', $3::jsonb, 'user', $4, 'org')`,
+      [
+        `card-${capped}`,
+        900_001,
+        JSON.stringify({
+          cardId: capped,
+          fromStage: 'build',
+          toStage: 'build',
+          status: 'queued',
+          reason: 'one more thing',
+        }),
+        w.owner.id,
+      ],
+    );
+    expect((await snapshot(capped)).pendingBuildPassFree).toBeUndefined();
+    await dispatcher().run();
+    await l.runAt('Bea', handoffEv(), leanAttach(SHA3), SHA3);
+    expect(await snapshot(capped)).toMatchObject({ buildPasses: 2, reviewRounds: 0, extensions: 0 });
+  });
 });
 
 describe('a full projection rebuild', () => {
@@ -290,7 +330,7 @@ describe('a full projection rebuild', () => {
     // every input is in the fixture, so equality cannot pass on zeros
     expect(before.fixture).toMatchObject({ buildPasses: 5, reviewRounds: 3, extensions: 2 });
     expect(before.fixture.shifts).toBeGreaterThan(0);
-    expect(before.capped).toMatchObject({ buildPasses: 1 });
+    expect(before.capped).toMatchObject({ buildPasses: 2 });
 
     await rebuild();
     const once = { capped: await snapshot(capped), fixture: await snapshot(fixture) };
