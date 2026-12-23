@@ -15,6 +15,7 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
 import { orgScope, projectScope, userActor, userScope } from './common.ts';
+import { statusOf } from './org-keys.ts';
 
 /** The user talking to the DevOps engineer that lives on their own workstation (workstation-targeted work is theirs). */
 /** Is the agent allowed on a project of its organization that the user is on? (Members and Guests direct such agents.) */
@@ -65,7 +66,18 @@ export function toChatDto(ctx: Ctx, r: Row, viewerId: string): ChatDto {
     ...(Number(r.unread_count) > 0 ? { unreadCount: Math.min(Number(r.unread_count), CHAT_UNREAD_MAX) } : {}),
     archived: !!r.archived,
     mine: r.created_by === viewerId,
-    ...(r.api_key_name ? { apiKey: { name: String(r.api_key_name) } } : {}),
+    ...(r.api_key_id
+      ? {
+          apiKey: {
+            id: String(r.api_key_id),
+            name: String(r.api_key_name),
+            status: statusOf(
+              { revoked_at: r.api_key_revoked_at, expires_at: r.api_key_expires_at },
+              ctx.clock.now(),
+            ),
+          },
+        }
+      : {}),
   };
 }
 
@@ -93,12 +105,17 @@ SELECT t.*, a.name AS agent_name, a.role_key AS agent_role, a.status AS agent_st
                '-infinity'::timestamptz)
            LIMIT ${CHAT_UNREAD_MAX}) capped) AS unread_count,
        lm.created_at AS last_message_at, lm.author_kind AS last_author_kind, lm.body AS last_body,
-       (SELECT k.name FROM org_api_keys k WHERE k.operator_user_id = t.created_by LIMIT 1) AS api_key_name
+       ak.id AS api_key_id, ak.name AS api_key_name, ak.revoked_at AS api_key_revoked_at,
+       ak.expires_at AS api_key_expires_at
   FROM threads t JOIN agents a ON a.id = t.agent_id LEFT JOIN cards c ON c.id = t.card_id
   LEFT JOIN LATERAL (
     SELECT m.created_at, m.author_kind, left(m.body, 1200) AS body FROM thread_messages m
      WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1
-  ) lm ON true`;
+  ) lm ON true
+  LEFT JOIN LATERAL (
+    SELECT k.id, k.name, k.revoked_at, k.expires_at FROM org_api_keys k
+     WHERE k.operator_user_id = t.created_by AND k.org_id = t.org_id LIMIT 1
+  ) ak ON true`;
 
 /** The user's chat threads plus chats tied to projects they are an active member of, most recently active first. */
 export async function listChats(ctx: Ctx, userId: string): Promise<ChatDto[]> {

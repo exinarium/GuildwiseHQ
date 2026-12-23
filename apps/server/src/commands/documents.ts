@@ -331,6 +331,7 @@ export function versionEvent(
     title?: string | undefined;
     note?: string | undefined;
     sourceThreadIds?: string[] | undefined;
+    file?: { size: number; sha256: string } | undefined;
   } = {},
 ): AppendInput {
   return {
@@ -346,6 +347,7 @@ export function versionEvent(
         ...(extra.title ? { title: extra.title } : {}),
         ...(extra.note ? { note: extra.note } : {}),
         ...(extra.sourceThreadIds ? { sourceThreadIds: extra.sourceThreadIds } : {}),
+        ...(extra.file ? { file: extra.file } : {}),
       },
     },
     actor,
@@ -513,7 +515,11 @@ export async function storeDocumentIn(
   const scope = input.projectId ? projectScope(o.orgId, input.projectId) : orgScope(o.orgId);
   const actor = o.actor;
   if (file)
-    await exec(tx, 'INSERT INTO document_file_data (document_id, data) VALUES ($1,$2)', [id, input.bytes]);
+    await exec(
+      tx,
+      'INSERT INTO document_file_data (document_id, version, sha256, data) VALUES ($1,1,$2,$3)',
+      [id, file.sha256, input.bytes],
+    );
   const status = (from: DocumentStatus, to: DocumentStatus): AppendInput => ({
     streamId: streamId.document(id),
     event: {
@@ -601,12 +607,40 @@ export async function readDocumentFile(
   return fileOf(ctx.pool, d);
 }
 
-async function fileOf(db: Queryable, d: Row): Promise<{ name: string; contentType: string; data: Buffer }> {
+/** The file a document holds at `version` (default: now): the newest bytes saved at or before that version. */
+async function fileOf(
+  db: Queryable,
+  d: Row,
+  version?: number,
+  sha256?: string,
+): Promise<{ name: string; contentType: string; data: Buffer }> {
   const f = d.file_name
-    ? await one(db, 'SELECT data FROM document_file_data WHERE document_id=$1', [d.id])
+    ? await one(
+        db,
+        `SELECT data FROM document_file_data WHERE document_id=$1 AND version <= $2 AND ($3::text IS NULL OR sha256=$3)
+          ORDER BY version DESC LIMIT 1`,
+        [d.id, version ?? d.current_version, sha256 ?? null],
+      )
     : null;
   if (!f) throw notFound('this document has no file');
   return { name: d.file_name, contentType: d.file_content_type, data: f.data };
+}
+
+/** The file of one version of a document, for a member who can see the document. */
+export async function readDocumentVersionFile(
+  ctx: Ctx,
+  who: Who,
+  docId: string,
+  version: number,
+): Promise<{ name: string; contentType: string; data: Buffer }> {
+  const d = await loadDocument(ctx.pool, who, docId);
+  if (!d.file_name) throw notFound('this document has no file');
+  const v = await one(ctx.pool, 'SELECT 1 AS x FROM document_versions WHERE document_id=$1 AND version=$2', [
+    docId,
+    version,
+  ]);
+  if (!v) throw notFound('version not found');
+  return fileOf(ctx.pool, d, version);
 }
 
 /**
@@ -620,15 +654,21 @@ export async function readDocumentFileForRunner(
 ): Promise<Buffer> {
   const queued = await one(
     ctx.pool,
-    `SELECT 1 FROM runner_commands
+    `SELECT payload->>'sha256' AS sha256 FROM runner_commands
       WHERE workstation_id=$1 AND type='vault.write_file' AND payload->>'documentId'=$2
-        AND status IN ('pending','sent')`,
+        AND status IN ('pending','sent') ORDER BY created_at ASC LIMIT 1`,
     [workstationId, docId],
   );
   if (!queued) throw notFound('file not found');
   const d = await one(ctx.pool, 'SELECT * FROM documents WHERE id=$1', [docId]);
   if (!d) throw notFound('file not found');
-  return (await fileOf(ctx.pool, d)).data;
+  // the bytes the queued command names (a replace may have followed it), else the current ones
+  const named = queued.sha256 ? await fileBySha(ctx.pool, d, String(queued.sha256)) : null;
+  return (named ?? (await fileOf(ctx.pool, d))).data;
+}
+
+async function fileBySha(db: Queryable, d: Row, sha256: string) {
+  return fileOf(db, d, 2_147_483_647, sha256).catch(() => null);
 }
 
 export async function getDocument(ctx: Ctx, who: Who, docId: string): Promise<DocumentWithContentDto> {

@@ -16,7 +16,7 @@ import {
 } from '@aom/shared';
 import { z } from 'zod';
 import type { Ctx } from '../context.ts';
-import { exec, one, type Row } from '../db/sql.ts';
+import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { NO_PROJECT_VAULT } from '../delivery/recipes.ts';
 import { conflict, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -108,11 +108,12 @@ export async function maintenanceVaultFileBegin(ctx: Ctx, shift: Row, params: un
       undefined,
       `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`,
     ];
-  const existing = await one(
-    ctx.pool,
-    'SELECT id FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)',
-    [project.id, path],
-  );
+  let existing: Row | undefined;
+  try {
+    existing = await maintenanceExisting(ctx.pool, project.id, folder, path);
+  } catch (err) {
+    return [false, undefined, err instanceof Error ? err.message : String(err)];
+  }
   if (!existing) {
     const taken = await one(
       ctx.pool,
@@ -170,9 +171,58 @@ export async function maintenanceVaultFileBegin(ctx: Ctx, shift: Row, params: un
 type Tx = Parameters<typeof storeDocumentIn>[1];
 
 /**
+ * The document a maintenance write at `path` changes: one with that fixed path, or the file document whose derived
+ * file path (`<folder>/docs/files/<slug>.<ext>`) it is (a file filed on a card or uploaded has no fixed path).
+ * `lock` takes the row lock, so two replaces of one document run one after the other.
+ */
+async function maintenanceExisting(
+  db: Queryable,
+  projectId: string,
+  folder: string,
+  path: string,
+  lock = false,
+): Promise<Row | undefined> {
+  const forUpdate = lock ? ' FOR UPDATE' : '';
+  const fixed = await one(
+    db,
+    `SELECT * FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)${forUpdate}`,
+    [projectId, path],
+  );
+  if (fixed) return fixed;
+  const prefix = `${folder}/docs/files/`;
+  if (!path.startsWith(prefix)) return undefined;
+  const name = path.slice(prefix.length);
+  const dot = name.lastIndexOf('.');
+  if (name.includes('/') || dot <= 0) return undefined;
+  const found = await rows(
+    db,
+    `SELECT * FROM documents WHERE project_id=$1 AND slug=$2 AND file_name IS NOT NULL
+        AND file_vault_path_fixed IS NULL${forUpdate}`,
+    [projectId, name.slice(0, dot)],
+  );
+  const same = found.filter((d) => attachmentExtension(d.file_name) === attachmentExtension(name));
+  if (same.length > 1)
+    throw conflict(
+      'maintenance_update',
+      `${path} matches more than one document: the owner decides it (nothing was stored)`,
+    );
+  return same[0];
+}
+
+type MaintenanceResult = {
+  id: string;
+  title: string;
+  cardRef: string;
+  result: 'created' | 'updated' | 'unchanged';
+  previousVersion?: number;
+  version?: number;
+};
+
+/**
  * The bytes of a maintenance upload: a new document is stored approved at its fixed path. The same bytes already at
- * that path change nothing. An approved text document there gets a new approved version (history kept); a stored file,
- * or a document waiting for approval, rejected, handed off or archived, is left to the owner.
+ * that path change nothing. An approved text document there gets a new approved version (history kept); an approved
+ * file document addressed by its file path gets the new bytes as a new version (the earlier bytes stay). A document
+ * waiting for approval, rejected, handed off or archived, or a file addressed by its text sidecar, is left to the owner.
  */
 export async function completeMaintenanceFile(
   ctx: Ctx,
@@ -180,28 +230,41 @@ export async function completeMaintenanceFile(
   up: Row,
   bytes: Buffer,
   checkBytes: (up: Row, bytes: Buffer) => string,
-): Promise<{ id: string; title: string; cardRef: string; result: 'created' | 'updated' | 'unchanged' }> {
+): Promise<MaintenanceResult> {
   const sha = checkBytes(up, bytes);
   const card = up.card_id ? await one(tx, 'SELECT id, ref FROM cards WHERE id=$1', [up.card_id]) : null;
   if (!(await workstationMaintenanceOn(tx, up.workstation_id, up.org_id)))
     throw conflict('maintenance_off', MAINTENANCE_NOT_ON);
-  const existing = await one(
-    tx,
-    `SELECT * FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)`,
-    [up.project_id, up.vault_path],
-  );
+  const project = await one(tx, 'SELECT key, vault_folder, vault_dir FROM projects WHERE id=$1', [
+    up.project_id,
+  ]);
+  const folder = projectVaultFolder({
+    key: project?.key,
+    vaultFolder: project?.vault_folder,
+    vaultDir: project?.vault_dir,
+  });
+  const existing = await maintenanceExisting(tx, up.project_id, folder, up.vault_path, true);
   const text = DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(attachmentExtension(up.name));
   const agent = await one(tx, 'SELECT name FROM agents WHERE id=$1', [up.agent_id]);
   const note = `written by ${String(agent?.name ?? 'DevOps').slice(0, 200)} under the maintenance permission`;
   const done = () => exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [up.id]);
   if (existing) {
-    const answer = (result: 'updated' | 'unchanged') => ({
+    const isFile = Boolean(existing.file_name);
+    const onFilePath = isFile && existing.vault_path_fixed !== up.vault_path;
+    const answer = (result: 'updated' | 'unchanged', version = existing.current_version as number) => ({
       id: existing.id as string,
       title: existing.title as string,
       cardRef: card?.ref ?? '',
       result,
+      ...(result === 'updated' ? { previousVersion: existing.current_version as number } : {}),
+      version,
     });
-    if (existing.filed_sha256 === sha || existing.file_sha256 === sha) {
+    // a file document holds its current bytes in file_sha256 (filed_sha256 is the first file ever filed)
+    if (
+      onFilePath
+        ? existing.file_sha256 === sha
+        : existing.filed_sha256 === sha || existing.file_sha256 === sha
+    ) {
       await done();
       return answer('unchanged');
     }
@@ -216,7 +279,35 @@ export async function completeMaintenanceFile(
         'maintenance_update',
         `${up.vault_path} is a document that is ${held}: the owner decides it (nothing was stored)`,
       );
-    if (existing.file_name || !text)
+    if (onFilePath) {
+      if (attachmentExtension(up.name) !== attachmentExtension(existing.file_name))
+        throw conflict(
+          'maintenance_update',
+          `${up.vault_path}: the new file must have the same type as ${existing.file_name} (nothing was stored)`,
+        );
+      const from = existing.current_version as number;
+      const version = from + 1;
+      const cur = await one(tx, 'SELECT content FROM document_versions WHERE document_id=$1 AND version=$2', [
+        existing.id,
+        from,
+      ]);
+      await exec(
+        tx,
+        'INSERT INTO document_file_data (document_id, version, sha256, data) VALUES ($1,$2,$3,$4)',
+        [existing.id, version, sha, bytes],
+      );
+      // approved -> draft, the version (same sidecar text, the new file), draft -> in_review -> approved
+      await ctx.store.append(
+        replaceEvents(existing, from, version, cur?.content ?? '', up, note, {
+          note: `${note}: file replaced by ${up.name}`.slice(0, 500),
+          file: { size: bytes.byteLength, sha256: sha },
+        }),
+        { tx },
+      );
+      await done();
+      return answer('updated', version);
+    }
+    if (isFile || !text)
       throw conflict(
         'maintenance_update',
         `${up.vault_path} is a stored file: changing it needs the owner (nothing was stored)`,
@@ -231,31 +322,13 @@ export async function completeMaintenanceFile(
       return answer('unchanged');
     }
     // A new approved version, history kept: approved -> draft, the version, draft -> in_review -> approved.
-    const scope = projectScope(existing.org_id, existing.project_id);
-    const actor = { kind: 'agent' as const, id: up.agent_id as string };
     const version = (existing.current_version as number) + 1;
-    const status = (from: DocumentStatus, to: DocumentStatus, v: number): AppendInput => ({
-      streamId: streamId.document(existing.id),
-      event: {
-        type: 'DocumentStatusChanged',
-        payload: { docId: existing.id, from, to, version: v, by: null, note },
-      },
-      actor,
-      scope,
-    });
     await ctx.store.append(
-      [
-        status('approved', 'draft', existing.current_version),
-        versionEvent(existing.id, version, content, { kind: 'agent', id: up.agent_id }, scope, actor, {
-          note,
-        }),
-        status('draft', 'in_review', version),
-        status('in_review', 'approved', version),
-      ],
+      replaceEvents(existing, existing.current_version, version, content, up, note, { note }),
       { tx },
     );
     await done();
-    return answer('updated');
+    return answer('updated', version);
   }
   const id = await storeDocumentIn(
     ctx,
@@ -275,7 +348,36 @@ export async function completeMaintenanceFile(
     },
   );
   await done();
-  return { id, title: up.title, cardRef: card?.ref ?? '', result: 'created' };
+  return { id, title: up.title, cardRef: card?.ref ?? '', result: 'created', version: 1 };
+}
+
+/** The events of a new approved version of a document: approved -> draft, the version, draft -> in_review -> approved. */
+function replaceEvents(
+  existing: Row,
+  from: number,
+  version: number,
+  content: string,
+  up: Row,
+  note: string,
+  extra: { note: string; file?: { size: number; sha256: string } },
+): AppendInput[] {
+  const scope = projectScope(existing.org_id, existing.project_id);
+  const actor = { kind: 'agent' as const, id: up.agent_id as string };
+  const status = (a: DocumentStatus, b: DocumentStatus, v: number): AppendInput => ({
+    streamId: streamId.document(existing.id),
+    event: {
+      type: 'DocumentStatusChanged',
+      payload: { docId: existing.id, from: a, to: b, version: v, by: null, note },
+    },
+    actor,
+    scope,
+  });
+  return [
+    status('approved', 'draft', from),
+    versionEvent(existing.id, version, content, { kind: 'agent', id: up.agent_id }, scope, actor, extra),
+    status('draft', 'in_review', version),
+    status('in_review', 'approved', version),
+  ];
 }
 
 /** The text of an uploaded text file as a version holds it (UTF-8, no byte-order mark, no front matter). */

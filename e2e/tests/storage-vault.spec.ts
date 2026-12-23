@@ -4,7 +4,7 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { normalizeRemoteUrl } from '../../packages/shared/src/ids.ts';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
 import { pairRunner, startRunner, writeOwnerPolicy } from '../support/runner.ts';
 import { git, makeVault } from '../support/vault.ts';
 
@@ -13,7 +13,7 @@ import { git, makeVault } from '../support/vault.ts';
 // before its first start (its own policy folder, never ~/.config/aom-runner), and it is left out of tester shifts: the project
 // is excluded under AOM_E2E_NO_DOCKER=1 and a direct run in a shift is skipped with the reason. See e2e/README.md.
 test.describe.configure({ mode: 'serial' });
-test.skip(!!(process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID), LOCAL_APPROVAL_REASON);
+test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
 
 const OWNER = {
   email: 'storage-vault@e2e.test',

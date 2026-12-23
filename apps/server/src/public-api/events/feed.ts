@@ -9,6 +9,7 @@ import {
   type MapLookup,
   matchesTypes,
   ORG_LEVEL_INTERNAL_TYPES,
+  operatorName,
   PUBLIC_EVENT_FAMILIES,
   type PublicActor,
   type PublicEvent,
@@ -159,12 +160,20 @@ async function actorsFor(db: Queryable, page: Array<Record<string, any>>): Promi
   const userIds = ids(page.filter((r) => r.actor_kind === 'user').map((r) => r.actor_id));
   const agentIds = ids(page.filter((r) => r.actor_kind === 'agent').map((r) => r.actor_id));
   if (userIds.length)
-    for (const u of await rows(db, 'SELECT id, kind, display_name FROM users WHERE id = ANY($1::uuid[])', [
-      userIds,
-    ]))
+    // A key's operator is named `api-key:<key name>` in the Public API (never the web display name).
+    for (const u of await rows(
+      db,
+      `SELECT u.id, u.kind, u.display_name, k.name AS key_name FROM users u
+       LEFT JOIN org_api_keys k ON u.kind = 'operator' AND k.operator_user_id = u.id
+       WHERE u.id = ANY($1::uuid[])`,
+      [userIds],
+    ))
       out.set(u.id, {
         kind: u.kind === 'operator' ? 'key' : 'person',
-        name: String(u.display_name).slice(0, 100),
+        name: String(u.kind === 'operator' && u.key_name ? operatorName(u.key_name) : u.display_name).slice(
+          0,
+          100,
+        ),
       });
   if (agentIds.length)
     for (const a of await rows(db, 'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])', [agentIds]))

@@ -1317,10 +1317,17 @@ export async function devopsCardBrief(
 ): Promise<DevopsShift['card'] | undefined> {
   const card = await one(ctx.pool, 'SELECT * FROM cards WHERE id=$1 AND org_id=$2', [cardId, orgId]);
   if (!card) return undefined;
-  const project = await one(ctx.pool, 'SELECT key, name FROM projects WHERE id=$1', [card.project_id]);
+  const project = await one(ctx.pool, 'SELECT key, name, working_branch FROM projects WHERE id=$1', [
+    card.project_id,
+  ]);
   const repo = card.repo_id
-    ? await one(ctx.pool, 'SELECT name, remote_url_normalized FROM project_repos WHERE id=$1', [card.repo_id])
+    ? await one(
+        ctx.pool,
+        'SELECT name, remote_url_normalized, working_branch FROM project_repos WHERE id=$1',
+        [card.repo_id],
+      )
     : undefined;
+  const workingBranch = (repo?.working_branch ?? project?.working_branch) as string | null | undefined;
   const comments = await rows(
     ctx.pool,
     `SELECT m.kind, m.body, m.data, m.created_at, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
@@ -1352,6 +1359,7 @@ export async function devopsCardBrief(
     ...(card.branch_name ? { branch: String(card.branch_name).slice(0, 300) } : {}),
     ...(card.worktree_path ? { worktreePath: String(card.worktree_path).slice(0, 4000) } : {}),
     ...(repo?.remote_url_normalized ? { remoteUrlNormalized: repo.remote_url_normalized as string } : {}),
+    ...(workingBranch ? { workingBranch: String(workingBranch).slice(0, 200) } : {}),
     attachments: await briefAttachments(ctx.pool, card.id),
     comments: comments.reverse().map((m) => ({
       authorName: m.user_name ?? m.agent_name ?? 'system',

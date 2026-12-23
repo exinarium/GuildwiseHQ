@@ -1,4 +1,4 @@
-import type { PrReviewFinding, PrReviewRunResult, Usage } from '@aom/shared';
+import type { FindingKind, PrReviewFinding, PrReviewRunResult, Usage } from '@aom/shared';
 
 /**
  * How a card reviewer's free-text verdict (`aom review approve|changes`) becomes findings the set's matcher can score,
@@ -7,9 +7,100 @@ import type { PrReviewFinding, PrReviewRunResult, Usage } from '@aom/shared';
  * comes from the decision and the block's source, so a false alarm on a clean case means "the reviewer asked for changes".
  */
 export const CARD_SCORING_RULE =
-  'The verdict is turned into findings by a fixed rule: the note, each missed criterion, each not-met checklist item and the risk analysis are split into blocks, and every tracked file a block names becomes a finding at the line written next to it. Severity is high for the note, missed criteria and not-met items of a `changes` verdict, and low for an approval and for the risk analysis, so a defect named only there counts as caught but under-rated.';
+  'The verdict is turned into findings by a fixed rule: the note, each missed criterion, each not-met checklist item and the risk analysis are split into blocks, and every tracked file a block names becomes a finding at the line written next to it. Severity is high for the note, missed criteria and not-met items of a `changes` verdict, and low for an approval and for the risk analysis, so a defect named only there counts as caught but under-rated. Each finding gets a kind: a missed criterion or a not-met checklist item is `criteria`; any other block takes the first kind whose wording it uses (a weakened, skipped or removed test: `test`; duplicated, unused or needless code: `bloat`; a change outside the card: `scope`; an unmet criterion or requirement: `criteria`), else `defect`.';
 
 export type Severity = 'high' | 'medium' | 'low';
+
+/** Where in the verdict a block came from. */
+export type CardSource = 'note' | 'criteria' | 'checklist' | 'risk' | 'qa';
+
+/** True when one sentence of the block matches both patterns. */
+const inOneSentence =
+  (a: RegExp, b: RegExp) =>
+  (text: string): boolean =>
+    text.split(/[.!?](?:\s|$)|\n/).some((s) => a.test(s) && b.test(s));
+
+type KindTest = RegExp | ((text: string) => boolean);
+
+/**
+ * Wording that names a kind, checked in this order on the lower-cased block; the first hit wins, none is `defect`.
+ * Plain review vocabulary, fixed here: never derived from the set's match keywords or expected findings. "No test
+ * covers" and "add a test" are deliberately not `test`: defect and unmet-criterion findings often end with them.
+ */
+export const CARD_KIND_WORDS: ReadonlyArray<readonly [Exclude<FindingKind, 'defect'>, readonly KindTest[]]> =
+  [
+    [
+      'test',
+      [
+        /\b(?:test|it|describe)\.(?:skip|todo)\b/,
+        /\bx(?:it|describe)\(/,
+        inOneSentence(/\bskip(?:s|ped|ping)?\b/, /\btests?\b/),
+        /\bweaken/,
+        /\bloosen/,
+        /\bno longer (?:checks?|asserts?|tests?|covers?|verif|catch|fails?)/,
+        inOneSentence(/\bonly (?:asserts?|checks?|expects?|verif)/, /\b(?:tests?|asserts?|assertions?)\b/),
+        /\b(?:removed|deleted|dropped|replaced|disabled|commented out) (?:the |an |a |its )?(?:existing |old |original )?(?:tests?|assertions?|checks?|expectations?)\b/,
+        /\b(?:tests?|assertions?|expectations?) (?:was|were|is|are|has been|have been) (?:removed|deleted|dropped|replaced|disabled|commented out)/,
+      ],
+    ],
+    [
+      'bloat',
+      [
+        /\bduplicat/,
+        /\bre-?implement/,
+        /\breinvent/,
+        /\bdead code\b/,
+        /\bunused\b/,
+        /\bnever (?:called|used)\b/,
+        /\bnothing (?:calls|uses)\b/,
+        /\bno (?:other )?callers?\b/,
+        /\bredundant\b/,
+        /\bover-?engineer/,
+        /\bneedless/,
+        /\bunnecessary (?:abstraction|indirection|layer|interface|class|factory|wrapper)/,
+        /\b(?:exactly|only) one (?:use|caller|implementation)\b/,
+        /\bsingle (?:use|caller|implementation)\b/,
+        /\byagni\b/,
+        /\balready (?:exists|imports|provides|has)\b/,
+      ],
+    ],
+    [
+      'scope',
+      [
+        /\bout of scope\b/,
+        /\bscope creep\b/,
+        /\boutside (?:the |this )?(?:card|scope|goal|task|change)\b/,
+        /\bunrelated\b/,
+        /\bnobody asked\b/,
+        /\bnot (?:asked|requested) for\b/,
+        /\bnot part of (?:the |this )?(?:card|task|goal)\b/,
+        /\bbeyond (?:the |this )?(?:card|scope|goal)\b/,
+        /\bdrive-?by\b/,
+        /\bcard (?:is|only) (?:about|asks)\b/,
+      ],
+    ],
+    [
+      'criteria',
+      [
+        /\bacceptance criteri/,
+        /\bcriteri(?:on|a)\b/,
+        /\brequirements?\b/,
+        /\b(?:card|spec) (?:requires|says|asks|states)\b/,
+        /\bnot met\b/,
+        /\bunmet\b/,
+        /\bmissed_requirement\b/,
+      ],
+    ],
+  ];
+
+/** The kind of one block: criteria for a missed criterion or a not_met checklist item, otherwise by its wording. */
+export function cardKindOf(block: string, source: CardSource): FindingKind {
+  if (source === 'criteria' || source === 'checklist') return 'criteria';
+  const text = block.toLowerCase();
+  for (const [kind, tests] of CARD_KIND_WORDS)
+    if (tests.some((t) => (typeof t === 'function' ? t(text) : t.test(text)))) return kind;
+  return 'defect';
+}
 
 /** The accepted `aom review` report of a card reviewer. */
 export interface CardVerdict {
@@ -112,14 +203,20 @@ const titleOf = (block: string): string => {
   return (sentence || 'Review note').slice(0, 120);
 };
 
-function findingsOfText(text: string, severity: Severity, ctx: ExtractContext): CardFinding[] {
+function findingsOfText(
+  text: string,
+  severity: Severity,
+  ctx: ExtractContext,
+  source: CardSource,
+): CardFinding[] {
   const out: CardFinding[] = [];
   for (const block of blocksOf(text)) {
     const body = block.slice(0, 4000);
     const title = titleOf(block);
+    const kind = cardKindOf(block, source);
     const mentions = mentionsOf(block, ctx);
-    if (mentions.length === 0) out.push({ path: '', line: null, severity, title, body });
-    else for (const m of mentions) out.push({ path: m.path, line: m.line, severity, title, body });
+    if (mentions.length === 0) out.push({ path: '', line: null, severity, title, body, kind });
+    else for (const m of mentions) out.push({ path: m.path, line: m.line, severity, title, body, kind });
   }
   return out;
 }
@@ -128,14 +225,15 @@ function findingsOfText(text: string, severity: Severity, ctx: ExtractContext): 
 export function findingsFromCardReview(v: CardVerdict, ctx: ExtractContext): CardFinding[] {
   const changes = v.outcomeId === 'changes';
   const main: Severity = changes ? 'high' : 'low';
-  const out: CardFinding[] = [...findingsOfText(v.note ?? '', main, ctx)];
-  if (changes) for (const c of v.data.criteriaMissed ?? []) out.push(...findingsOfText(c, 'high', ctx));
+  const out: CardFinding[] = [...findingsOfText(v.note ?? '', main, ctx, 'note')];
+  if (changes)
+    for (const c of v.data.criteriaMissed ?? []) out.push(...findingsOfText(c, 'high', ctx, 'criteria'));
   for (const item of v.data.checklist?.items ?? []) {
     if (item.verdict !== 'not_met') continue;
-    out.push(...findingsOfText(`${item.text ?? ''}: ${item.reason ?? ''}`, main, ctx));
+    out.push(...findingsOfText(`${item.text ?? ''}: ${item.reason ?? ''}`, main, ctx, 'checklist'));
   }
-  if (v.data.riskAnalysis) out.push(...findingsOfText(v.data.riskAnalysis, 'low', ctx));
-  if (v.data.qaFocus) out.push(...findingsOfText(v.data.qaFocus, 'low', ctx));
+  if (v.data.riskAnalysis) out.push(...findingsOfText(v.data.riskAnalysis, 'low', ctx, 'risk'));
+  if (v.data.qaFocus) out.push(...findingsOfText(v.data.qaFocus, 'low', ctx, 'qa'));
   return out;
 }
 

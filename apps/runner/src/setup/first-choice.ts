@@ -1,11 +1,22 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rmSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { assertNotAgentSession } from '../policy/integrity.ts';
 import type { Policy } from '../policy/schema.ts';
 import type { PolicyStore } from '../policy/store.ts';
+import { readAllOffers } from './offers.ts';
 import {
   hasOffers,
   policyForPreset,
+  policyForSettings,
   SAFETY_PRESETS,
   type SafetyInputs,
   type SafetyPreset,
@@ -19,6 +30,12 @@ import {
  * terminal) can change the safety settings.
  */
 export const FIRST_CHOICE_FILE = 'safety-first-choice.json';
+/**
+ * The ticket's second use (GWP-526, GW2-07 8.1): after a Balanced choice on a computer whose organization still asks the
+ * involvement question, the same root-made ticket is renamed to this file and allows ONE more answer: row 2 (DevOps
+ * requests) to "Start without asking", or a decline. Same rules as the first choice, before any passkey exists.
+ */
+export const DEVOPS_OFFER_FILE = 'safety-first-choice.devops.json';
 export const FIRST_CHOICE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface FirstChoiceDeps {
@@ -44,6 +61,7 @@ export type ChooseResult =
     };
 
 const ticketFile = (root: string) => join(root, FIRST_CHOICE_FILE);
+const offerFile = (root: string) => join(root, DEVOPS_OFFER_FILE);
 
 /** Root is uid 0 on Linux, macOS and inside the Windows app's WSL distribution. */
 const ROOT_UID = 0;
@@ -122,9 +140,74 @@ export function chooseFirst(d: FirstChoiceDeps, body: unknown): ChooseResult {
       detail: err instanceof Error ? err.message.slice(0, 200) : 'unknown',
     };
   }
-  rmSync(ticketFile(d.root), { force: true });
+  keepTicketForDevopsOffer(d, chosen);
   d.audit?.('safety.first', { preset: chosen, via: 'app' });
   return { ok: true, preset: chosen };
+}
+
+/**
+ * After Balanced, when an organization still asks the involvement question, the ticket becomes the row-2 offer file
+ * (a rename keeps root as owner, the inode, the one link and `createdAt`). In every other case, or when the rename
+ * fails, both files go: when in doubt, close.
+ */
+function keepTicketForDevopsOffer(d: FirstChoiceDeps, chosen: SafetyPreset): void {
+  const from = ticketFile(d.root);
+  const to = offerFile(d.root);
+  const asked = readAllOffers([...d.inputs().pairingDirs]).orgs.some((o) => o.involvement?.ask);
+  if (chosen === 'balanced' && asked && d.store.get().devopsRequests !== 'auto') {
+    try {
+      renameSync(from, to);
+      d.audit?.('safety.devops_offer.open', {});
+      return;
+    } catch {
+      // fall through: close
+    }
+  }
+  rmSync(from, { force: true });
+  rmSync(to, { force: true });
+}
+
+/** Whether the row-2 offer may still be answered. Deletes an offer file that has ended or that root did not make. */
+export function devopsOfferOpen(d: FirstChoiceDeps, policy: Policy): boolean {
+  const file = offerFile(d.root);
+  if (!lstatSync(file, { throwIfNoEntry: false })) return false;
+  const age = ticketAge(readRootTicket(file, d.ticketOwner ?? ROOT_UID), (d.now ?? Date.now)());
+  const live =
+    age !== null &&
+    age >= -60_000 &&
+    age < FIRST_CHOICE_MAX_AGE_MS &&
+    policy.trustProfile === 'standard' &&
+    policy.devopsRequests !== 'auto' &&
+    policy.passkeys.length === 0 &&
+    d.localPasskeys() === 0;
+  if (!live) {
+    rmSync(file, { force: true });
+    d.audit?.('safety.devops_offer.closed', {});
+  }
+  return live;
+}
+
+export type DevopsOfferResult =
+  | { ok: true; devopsRequests: 'auto' | 'ask' }
+  | { ok: false; status: 409 | 500; reason: 'closed' | 'write_failed'; detail?: string };
+
+/** The one answer: accept sets row 2 to "Start without asking" on this computer only; a decline writes nothing. */
+export function answerDevopsOffer(d: FirstChoiceDeps, accept: boolean): DevopsOfferResult {
+  assertNotAgentSession();
+  if (!devopsOfferOpen(d, d.store.get())) return { ok: false, status: 409, reason: 'closed' };
+  try {
+    if (accept) d.store.update((p) => policyForSettings(p, { devopsRequests: 'auto' }));
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      reason: 'write_failed',
+      detail: err instanceof Error ? err.message.slice(0, 200) : 'unknown',
+    };
+  }
+  rmSync(offerFile(d.root), { force: true });
+  d.audit?.('safety.devops_offer', { accept, via: 'app' });
+  return { ok: true, devopsRequests: accept ? 'auto' : 'ask' };
 }
 
 /** The preset a policy holds now (Standard is Balanced). */

@@ -80,6 +80,12 @@ export interface FinalizeNext {
  * an older built-in `code` version (v1/v2: same stages up to Finalize) is upgraded to the newest built-in version when
  * that one has the QA stages, so in-flight cards follow the project setting too.
  */
+/** The derived QA flags of the workflow view, as Finalize decides them. */
+export async function qaFlags(db: Queryable, card: Row): Promise<{ manualQa: boolean; qaAgent: boolean }> {
+  const applies = await manualQaApplies(db, card);
+  return { manualQa: applies, qaAgent: applies && (await qaAgentAvailable(db, card)) };
+}
+
 export async function finalizeNext(db: Queryable, card: Row): Promise<FinalizeNext> {
   let wf = await loadWorkflowById(db, card.workflow_version_id);
   if (!wf) return { toStage: 'done', workflow: null };
@@ -98,12 +104,7 @@ export async function finalizeNext(db: Queryable, card: Row): Promise<FinalizeNe
   }
   if (!getStage(wf.definition, 'finalize')?.outcomes.some((o) => o.id === 'finalized'))
     return { toStage: 'done', workflow: wf };
-  const applies = await manualQaApplies(db, card);
-  const view = {
-    ...workflowView(card),
-    manualQa: applies,
-    qaAgent: applies && (await qaAgentAvailable(db, card)),
-  };
+  const view = { ...workflowView(card), ...(await qaFlags(db, card)) };
   let to: string;
   try {
     to = resolveOutcome(wf.definition, view, 'finalize', 'finalized').toStage;

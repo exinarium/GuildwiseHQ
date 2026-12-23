@@ -143,6 +143,12 @@ export interface EgressProxyOptions {
    */
   testServices?: string[];
   /**
+   * Loopback ports (`127.0.0.1` / `localhost`) a CONNECT or plain http request may reach while they are in the set, asked on
+   * every request (the macOS browser box: the shift's environment ports, which have no forwards there). Absent: no such
+   * ports (every other caller). `[::1]` is not accepted.
+   */
+  loopbackPorts?: () => ReadonlySet<number>;
+  /**
    * quiet-approvals Rework 2 (REVIEW B4): exact `host:port` entries reached by NAME on any port, only at a public address:
    * the name is resolved at every connect and a private, loopback, link-local or CGNAT answer is refused (no rebinding).
    */
@@ -264,6 +270,20 @@ export function testServiceListed(host: string, port: number, entries: readonly 
   const h = normaliseTestServiceHost(host);
   if (!isTestServiceHost(h)) return false;
   return entries.includes(testServiceDomain({ host: h, port }));
+}
+
+const LOOPBACK_V4 = '127.0.0.1';
+
+/** True when `host` is 127.0.0.1 or localhost and `port` is in the live `loopbackPorts()` set (false when absent). */
+export function loopbackPortOpen(
+  host: string,
+  port: number,
+  loopbackPorts: (() => ReadonlySet<number>) | undefined,
+): boolean {
+  if (!loopbackPorts || !validPort(port)) return false;
+  const h = host.trim().toLowerCase();
+  if (h !== LOOPBACK_V4 && h !== 'localhost') return false;
+  return loopbackPorts().has(port);
 }
 
 const guarded = (f: () => void): void => {
@@ -544,6 +564,11 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         testServiceListed(target.hostname, Number(target.port || 80), testServices)
       )
         testHit = normaliseTestServiceHost(target.hostname);
+      else if (
+        target.protocol === 'http:' &&
+        loopbackPortOpen(target.hostname, Number(target.port || 80), o.loopbackPorts)
+      )
+        testHit = LOOPBACK_V4;
       const listed = endpointListed(target.hostname, Number(target.port || 80), o.privateEndpoints ?? []);
       const port = Number(target.port || 80);
       if (!testHit && o.refuseHost?.(target.hostname)) {
@@ -635,6 +660,8 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     // through the test hook, never through the private-address check, which would refuse loopback).
     if (hp && testServiceListed(hp.host, hp.port, testServices))
       return tunnel(normaliseTestServiceHost(hp.host), hp.port);
+    // An environment port of the macOS browser box, while the environment still allows it (asked on every request).
+    if (hp && loopbackPortOpen(hp.host, hp.port, o.loopbackPorts)) return tunnel(LOOPBACK_V4, hp.port);
     if (hp && o.refuseHost?.(hp.host)) {
       deny(hp.host);
       return refuse('403 Forbidden');

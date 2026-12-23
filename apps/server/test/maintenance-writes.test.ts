@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { storeDocumentIn } from '../src/commands/documents.ts';
 import { MAINTENANCE_NOT_ON, maintenanceVaultFileBegin } from '../src/commands/maintenance-documents.ts';
 import { applyDevopsAudit } from '../src/commands/runner-telemetry.ts';
-import type { Tx } from '../src/db/tx.ts';
+import { type Tx, withAppendTx } from '../src/db/tx.ts';
 import { deployRpc } from '../src/delivery/rpc.ts';
+import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { hireDevopsEngineer } from './helpers/shifts.ts';
@@ -204,14 +206,176 @@ describe('the upload under the maintenance permission', () => {
     await q(`UPDATE documents SET status='approved' WHERE id=$1`, [docId]);
   });
 
-  it('a stored file: created once, a changed file is left to the owner', async () => {
-    const target = { to: 'docs/boards.html', name: 'boards.html', title: 'Involvement boards' };
+  const target = { to: 'docs/boards.html', name: 'boards.html', title: 'Involvement boards' };
+  const getFile = (id: string, version?: number) =>
+    w.t.req('GET', `/api/documents/${id}/${version ? `versions/${version}/` : ''}file`, {
+      cookie: w.owner.cookie,
+    });
+  const dataRows = (id: string) =>
+    q('SELECT version, sha256 FROM document_file_data WHERE document_id=$1 ORDER BY version', [id]);
+  let fileId: string;
+
+  it('a stored file: created once as version 1', async () => {
     const [, t] = await begin(shift(), html, target);
-    expect((await put(t.uploadId, html)).json()).toMatchObject({ result: 'created' });
+    const res = await put(t.uploadId, html);
+    expect(res.json()).toMatchObject({ result: 'created', version: 1 });
+    fileId = res.json().id;
+    expect(await dataRows(fileId)).toEqual([{ version: 1, sha256: sha(html) }]);
+  });
+
+  it('a changed file replaces it as a new version: the old bytes stay readable', async () => {
     const [, t2] = await begin(shift(), html2, target);
+    expect(t2.documentId).toBe(fileId);
     const res = await put(t2.uploadId, html2);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: fileId, result: 'updated', previousVersion: 1, version: 2 });
+    expect((await q('SELECT * FROM documents WHERE id=$1', [fileId]))[0]).toMatchObject({
+      status: 'approved',
+      current_version: 2,
+      file_sha256: sha(html2),
+      file_size: String(html2.byteLength),
+      file_name: 'boards.html',
+    });
+    expect((await getFile(fileId)).body).toBe(html2.toString());
+    expect((await getFile(fileId, 2)).body).toBe(html2.toString());
+    expect((await getFile(fileId, 1)).body).toBe(html.toString());
+    expect((await getFile(fileId, 9)).status).toBe(404);
+    expect((await dataRows(fileId)).map((r: any) => r.version)).toEqual([1, 2]);
+  });
+
+  it('the first bytes again after a replace are a new version, not "unchanged"', async () => {
+    const [, t] = await begin(shift(), html, target);
+    const res = await put(t.uploadId, html);
+    expect(res.json()).toMatchObject({ result: 'updated', previousVersion: 2, version: 3 });
+    const again = await begin(shift(), html, target);
+    expect((await put(again[1].uploadId, html)).json()).toMatchObject({ result: 'unchanged', version: 3 });
+    expect((await dataRows(fileId)).map((r: any) => r.version)).toEqual([1, 2, 3]);
+  });
+
+  it('a replace that fails a check leaves the document unchanged', async () => {
+    const before = (await q('SELECT current_version, file_sha256 FROM documents WHERE id=$1', [fileId]))[0];
+    const unchanged = async () => {
+      expect(
+        (await q('SELECT current_version, file_sha256 FROM documents WHERE id=$1', [fileId]))[0],
+      ).toEqual(before);
+      expect(await dataRows(fileId)).toHaveLength(3);
+    };
+    // a secret in the new file
+    const secret = Buffer.from('<html>token ghp_abcdefghijklmnopqrstuvwxyz0123456789</html>');
+    const [, ts] = await begin(shift(), secret, target);
+    expect((await put(ts.uploadId, secret)).statusCode).toBe(422);
+    await unchanged();
+    // bytes not as announced
+    const [, tb] = await begin(shift(), html2, target);
+    expect((await put(tb.uploadId, Buffer.from('<html>other</html>'))).statusCode).toBeGreaterThanOrEqual(
+      400,
+    );
+    await unchanged();
+    // another type
+    const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const [okk, , why] = await begin(shift(), png, { ...target, name: 'boards.png' });
+    expect(okk).toBe(false);
+    expect(why).toContain('same type');
+    await unchanged();
+    // too large
+    const [bigOk] = await begin(shift(), Buffer.alloc(0), { size: 50 * 1024 * 1024 + 1, ...target });
+    expect(bigOk).toBe(false);
+    await unchanged();
+    // an unsafe target
+    const [badOk] = await begin(shift(), html2, { ...target, to: 'docs/../x.html' });
+    expect(badOk).toBe(false);
+    await unchanged();
+  });
+
+  it('a file addressed by its text sidecar path is still left to the owner', async () => {
+    const fp = ((await q('SELECT file_vault_path_fixed FROM documents WHERE id=$1', [fileId]))[0] as any)
+      .file_vault_path_fixed as string;
+    await q(`UPDATE documents SET vault_path_fixed=$2 WHERE id=$1`, [fileId, fp.replace(/\.html$/, '.md')]);
+    const md = Buffer.from('# Boards\n\ntext\n');
+    const [okk, t, why] = await begin(shift(), md, {
+      to: 'docs/boards.md',
+      name: 'boards.md',
+      title: 'Involvement boards',
+    });
+    expect(why).toBeUndefined();
+    expect(okk).toBe(true);
+    const res = await put(t.uploadId, md);
+    await q(`UPDATE documents SET vault_path_fixed=NULL WHERE id=$1`, [fileId]);
     expect(res.statusCode).toBe(409);
     expect(res.body).toContain('is a stored file: changing it needs the owner');
+  });
+
+  it('a file stored without a fixed path is found at its derived path and replaced', async () => {
+    const ctx = w.t.app.ctx;
+    const id = await withAppendTx(ctx.pool, (tx) =>
+      storeDocumentIn(
+        ctx,
+        tx,
+        { name: 'plan.html', bytes: html, projectId: w.projectId, kind: 'file', title: 'Card plan' },
+        {
+          orgId,
+          createdBy: w.owner.id,
+          actor: { kind: 'user', id: w.owner.id },
+          savedBy: { kind: 'user', id: w.owner.id },
+          target: 'approved',
+          note: 'uploaded',
+        },
+      ),
+    );
+    const slug = ((await q('SELECT slug FROM documents WHERE id=$1', [id]))[0] as any).slug as string;
+    const [okk, t] = await begin(shift(), html2, {
+      to: `docs/files/${slug}.html`,
+      name: 'plan.html',
+      title: 'x',
+    });
+    expect(okk).toBe(true);
+    expect(t.documentId).toBe(id);
+    const res = await put(t.uploadId, html2);
+    expect(res.json()).toMatchObject({ id, result: 'updated', previousVersion: 1, version: 2 });
+    expect((await getFile(id, 1)).body).toBe(html.toString());
+    expect((await getFile(id)).body).toBe(html2.toString());
+  });
+
+  it('a queued vault write of the earlier version still gets the earlier bytes', async () => {
+    // the document now holds version 3 (the first bytes); the command waiting names version 2
+    await q(`DELETE FROM runner_commands WHERE payload->>'documentId'=$1`, [fileId]);
+    await q(
+      `INSERT INTO runner_commands (workstation_id, type, payload, status) VALUES ($1,'vault.write_file',$2::jsonb,'pending')`,
+      [w.workstationId, JSON.stringify({ documentId: fileId, sha256: sha(html2), size: html2.byteLength })],
+    );
+    const res = await w.t.app.inject({
+      method: 'GET',
+      url: `/api/runner/document-files/${fileId}`,
+      headers: { authorization: `Bearer ${w.runnerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe(html2.toString());
+    await q(`DELETE FROM runner_commands WHERE payload->>'documentId'=$1`, [fileId]);
+  });
+
+  it('with the permission off a replace is refused between ticket and bytes: the file stays', async () => {
+    await setMaintenance({ [orgId]: true });
+    const html3 = Buffer.from('<html>third</html>');
+    const [, t] = await begin(shift(), html3, target);
+    await setMaintenance({ [orgId]: false });
+    const res = await put(t.uploadId, html3);
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toContain(MAINTENANCE_NOT_ON);
+    expect((await q('SELECT current_version FROM documents WHERE id=$1', [fileId]))[0]).toMatchObject({
+      current_version: 3,
+    });
+    expect(await dataRows(fileId)).toHaveLength(3);
+    await setMaintenance({ [orgId]: true });
+  });
+
+  it('a projection rebuild keeps the current file facts and every version of the bytes', async () => {
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store, w.t.clock.now());
+    expect((await q('SELECT file_sha256, current_version FROM documents WHERE id=$1', [fileId]))[0]).toEqual({
+      file_sha256: sha(html),
+      current_version: 3,
+    });
+    expect(await dataRows(fileId)).toHaveLength(3);
+    expect((await getFile(fileId, 2)).body).toBe(html2.toString());
   });
 
   it('switched off between the ticket and the bytes: nothing stored', async () => {
@@ -265,6 +429,9 @@ describe('DevOps log rows of actions done under the permission', () => {
       size: 12,
       source: { card: 'TOY-1', branch: 'b', commit: 'abc' },
       result: 'queued',
+      documentId: randomUUID(),
+      fromVersion: 1,
+      toVersion: 2,
     };
     await applyDevopsAudit(w.t.app.ctx.pool as unknown as Tx, { id: w.workstationId, userId: w.owner.id }, {
       type: 'devops.audit',

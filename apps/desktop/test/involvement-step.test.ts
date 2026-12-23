@@ -4,7 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AppApiClient, type Fetch } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
-import { involvementViewOf, involvementWords } from '../src/core/involvement-step.ts';
+import {
+  computerNoun,
+  devopsOfferShown,
+  involvementViewOf,
+  involvementWords,
+} from '../src/core/involvement-step.ts';
 import { InvolvementChoice } from '../src/renderer/InvolvementChoice.tsx';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
@@ -203,5 +208,69 @@ describe('the involvement block', () => {
   it('renders nothing while there is nothing to ask', () => {
     expect(html({ state: 'unknown' } as never)).toBe('');
     expect(html({ state: 'dismissed', orgId: ORG } as never)).toBe('');
+  });
+});
+
+describe('the DevOps offer on this computer (GW2-07 8.1)', () => {
+  const ask = { state: 'ask' as const, orgId: ORG, orgName: 'Acme', level: 'check_ins' as const };
+  const ROW = { id: 'devopsRequests', n: '2', label: 'DevOps requests', value: 'Ask me first' };
+  const choose = { state: 'choose' as const, orgId: ORG, orgName: 'Acme', level: 'check_ins' as const };
+  const html = (v: Parameters<typeof InvolvementChoice>[0]['view'], os = 'win32') =>
+    renderToStaticMarkup(
+      createElement(InvolvementChoice, { view: v, os, onChoose: () => {}, onNotNow: () => {} }),
+    );
+
+  it('the view carries the offer and its rows only while it is open', () => {
+    expect(involvementViewOf({ ...ask, devopsOffer: 'offer', rows: [ROW] })).toMatchObject({
+      state: 'choose',
+      devopsOffer: 'offer',
+      rows: [ROW],
+    });
+    expect(involvementViewOf({ ...ask, devopsOffer: 'strict', rows: [ROW] })).not.toHaveProperty('rows');
+    expect(involvementViewOf(ask)).not.toHaveProperty('devopsOffer');
+  });
+
+  it('shows the callout only for Hands-off and Check-ins with switch 7 at Ada decides', () => {
+    expect(devopsOfferShown('offer', 'check_ins')).toBe('offer');
+    expect(devopsOfferShown('offer', 'hands_off')).toBe('offer');
+    expect(devopsOfferShown('offer', 'hands_on')).toBeNull();
+    expect(devopsOfferShown('offer', 'check_ins', { devops_outside: 'owner' })).toBeNull();
+    expect(devopsOfferShown('strict', 'check_ins')).toBe('strict');
+    expect(devopsOfferShown('strict', 'hands_on')).toBeNull();
+    expect(devopsOfferShown(undefined, 'check_ins')).toBeNull();
+  });
+
+  it('draws the inv-01 callout with the computer noun and the 12-settings link', () => {
+    const h = html({ ...choose, devopsOffer: 'offer', rows: [ROW] });
+    expect(h).toContain('DevOps on this PC starts what the website asks without asking you');
+    expect(h).toContain('See the 12 settings behind this choice');
+    expect(html({ ...choose, devopsOffer: 'offer' }, 'linux')).toContain('DevOps on this computer starts');
+    expect(computerNoun('darwin')).toBe('this computer');
+  });
+
+  it('draws the inv-01s note for Strict and nothing without an offer', () => {
+    const h = html({ ...choose, devopsOffer: 'strict' });
+    expect(h).toContain(INVOLVEMENT_WORDS.devopsOffer.strictNote);
+    expect(h).not.toContain('starts what the website asks');
+    expect(html(choose)).not.toContain('devops-offer');
+  });
+
+  it('the controller sends devopsRequests as clicked and keeps a note when the accept came too late', async () => {
+    const t = setup({
+      involvement: { status: 200, body: { ...ask, devopsOffer: 'offer', rows: [ROW] } },
+      choose: { status: 202, body: { state: 'saving', level: 'check_ins', devopsOffer: 'closed' } },
+    });
+    await t.c.refresh();
+    await t.c.chooseInvolvement({ level: 'check_ins', devopsRequests: 'auto' });
+    expect(t.posts).toEqual([{ level: 'check_ins', devopsRequests: 'auto', orgId: ORG }]);
+    expect(t.c.get().devopsTooLate).toBe(true);
+  });
+
+  it('an answer without the field sends none and shows no note', async () => {
+    const t = setup();
+    await t.c.refresh();
+    await t.c.chooseInvolvement({ level: 'hands_on' });
+    expect(t.posts).toEqual([{ level: 'hands_on', orgId: ORG }]);
+    expect(t.c.get().devopsTooLate).toBe(false);
   });
 });

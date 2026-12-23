@@ -417,6 +417,35 @@ describe('the merge gate by level and switch', () => {
     }
   });
 
+  it('a large and high-risk merge at Hands-on keeps the large-merge approval when only sensitive_code is Ada', async () => {
+    const inv = involvementPreset('hands_on');
+    inv.kinds.sensitive_code = 'ada';
+    inv.handSet = ['sensitive_code' as InvolvementKind];
+    await set(inv);
+    expect(await gate({ large: true, high: true })).toBe('approval');
+    // large only and high-risk only behave as before
+    expect(await gate({ large: true })).toBe('approval');
+    expect(await gate({ high: true })).toBe('waived_involvement');
+    // sensitive_code at the owner: still the owner's approval
+    inv.kinds.sensitive_code = 'owner';
+    await set(inv);
+    expect(await gate({ large: true, high: true })).toBe('approval');
+    expect(await gate({ high: true })).toBe('approval');
+  });
+
+  it('a large and high-risk merge below Hands-on is waived when sensitive_code is Ada, and asks when it is the owner', async () => {
+    for (const level of ['check_ins', 'hands_off'] as const) {
+      const inv = involvementPreset(level);
+      inv.kinds.sensitive_code = 'ada';
+      inv.handSet = ['sensitive_code' as InvolvementKind];
+      await set(inv);
+      expect(await gate({ large: true, high: true }), `${level} ada`).toBe('waived_involvement');
+      inv.kinds.sensitive_code = 'owner';
+      await set(inv);
+      expect(await gate({ large: true, high: true }), `${level} owner`).toBe('approval');
+    }
+  });
+
   it('a card without a large or high-risk merge needs no gate at any level', async () => {
     await set(involvementPreset('hands_off'));
     expect(await gate({})).toBe('none');

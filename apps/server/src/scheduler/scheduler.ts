@@ -40,6 +40,7 @@ import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import {
+  disableQuietFailingWebhooks,
   fanOutWebhooks,
   kickWebhookSender,
   pruneApiWebhookDeliveries,
@@ -135,6 +136,9 @@ export class Scheduler {
       );
       await pruneApiWebhookDeliveries(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'webhook delivery retention failed'),
+      );
+      await disableQuietFailingWebhooks(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'quiet webhook switch-off failed'),
       );
       // Failed sign-ins older than 90 days (R2); at most once a day.
       await pruneLoginFailures(this.ctx).catch((err) =>

@@ -1,6 +1,5 @@
 import {
   CODEX_RUNTIME,
-  HARNESS_REFUSED_ROLES,
   type RoleForRuntimeCheck,
   type RuntimeEnvironment,
   runtimeRoleProblem,
@@ -53,9 +52,6 @@ export function codexPrice(
     .find((k) => m === k || m.startsWith(`${k}-`));
   return hit ? (CODEX_MODEL_PRICES[hit] ?? null) : null;
 }
-
-/** Roles that never run on Codex whatever their permissions (the runtime has no equivalent of their guard). */
-export const CODEX_REFUSED_ROLES: readonly string[] = HARNESS_REFUSED_ROLES;
 
 /**
  * Why an agent with this role and these permissions cannot run on the Codex runtime, or null when it can: the Codex case of

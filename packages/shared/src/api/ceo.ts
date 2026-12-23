@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CompensationResult } from '../ceo/compensation.ts';
 import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoPolicySchema } from '../ceo/policy.ts';
 import { type CeoSettingsSchema, UpdateCeoSettingsRequestSchema } from '../ceo/settings.ts';
@@ -161,6 +162,8 @@ export interface CeoActionDto {
   acceptedFrom: string | null;
   /** The owner corrected this action (the rule he gave), or null. */
   correction: { id: string; rule: string; at: string } | null;
+  /** The way back taken with the correction (a revert card, the previous release again, a new hire). */
+  compensation?: CompensationResult | null;
   /** Set when the call was made inside an order turn: the Owner-authorized standing order it enforced. */
   order: { entryId: string; title: string | null } | null;
 }

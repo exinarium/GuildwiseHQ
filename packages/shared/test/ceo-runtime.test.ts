@@ -13,7 +13,6 @@ import {
   DEFAULT_CEO_MODELS,
   DIRECT_RUNTIME_ROLE_TEXT,
   directRuntimeRoleProblem,
-  HARNESS_REFUSED_ROLES,
   type RoleForRuntimeCheck,
   type RuntimeEnvironment,
   renderDirectSystemPrompt,
@@ -69,7 +68,6 @@ describe('the CEO on every runtime', () => {
     expect(codexRoleProblem(ceo, { harness: true })).toBeNull();
     expect(codexRoleProblem(ceo)).toContain(CEO_GUARANTEES.aomShell);
     expect(agentPlacementProblem('claude-code', 'bedrock:x', ceo)).toBeNull();
-    expect(HARNESS_REFUSED_ROLES).toEqual([]);
   });
 
   it('names the guarantee in every refusal left, and never a credential or a bare "not supported"', () => {

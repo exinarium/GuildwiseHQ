@@ -49,6 +49,8 @@ import {
   TEST_FAIL_OUTPUT_MAX,
 } from '@aom/shared';
 import { z } from 'zod';
+import { BrowserMcpServer } from '../browser/mcp.ts';
+import { browserCallParams } from '../browser/params.ts';
 import {
   loadSkillGuardConfig,
   runSkillGuard,
@@ -64,8 +66,16 @@ import {
   runSubagentDone,
   runSubagentGuard,
 } from '../delegate/subagent-guard.ts';
-import { gitHeadBranch, gitOriginUrl, loadGuardConfig, runGuardHook } from '../devops/guard.ts';
+import {
+  gitHeadBranch,
+  gitOriginUrl,
+  loadGuardConfig,
+  loadGuardConfigStrict,
+  runGuardHook,
+  runGuardShellCheck,
+} from '../devops/guard.ts';
 import type { HygieneRun } from '../devops/hygiene.ts';
+import { serveJsonRpcLines } from '../mcp/stdio.ts';
 import {
   missingTokenMessage,
   resolveShiftEnv,
@@ -135,6 +145,7 @@ const BOOLEAN_FLAGS = new Set([
   'no-free-text',
   'tests-only',
   'dev',
+  'shell-check',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -262,6 +273,22 @@ export function renderFetchPinned(r: FetchPinnedBody): string {
     ...(r.out ? [`  out:     ${r.out}`] : []),
     '',
   ].join('\n');
+}
+
+/** How long the guard shell's check waits for the runner to record a command before it refuses the command. */
+const SHELL_CHECK_AUDIT_MS = 15_000;
+
+/** `p`, or `fallback` when `p` has not settled after `ms`. */
+async function withinMs<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** Where `parseArgs` keeps the command after `--` of `aom run`. */
@@ -1115,70 +1142,64 @@ const CEO_CONTROL_FLAGS = new Set(['reason', 'confidence', 'evidence', 'dry-run'
 const camel = (k: string): string => k.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
 
 const BROWSER_SWITCHES = new Set(['text', 'full-page', 'no-attach', 'all']);
-const BROWSER_USAGE =
-  'usage: aom browser open <url> | snapshot [--text] | click <selector> | fill <selector> <value> | type <selector> <text> | press <key> | wait <selector> | wait --text "<text>" [--timeout <s>] | screenshot [--name <name>] [--full-page] [--no-attach] | console [--all] | status | close';
+/**
+ * One call of the runner's browser, shared by `aom browser` and the typed tool (`aom browser-mcp`): the shared pre-rpc
+ * checks (browser/params.ts), then the `browser` rpc. Throws the refusal; returns the result text.
+ */
+async function browserCall(ctx: AomContext, raw: Record<string, unknown>): Promise<string> {
+  const call = browserCallParams(raw);
+  if (!call.ok) throw new UsageError(call.error);
+  const r = await rpc(ctx, 'browser', call.params);
+  return typeof r === 'string' ? r : JSON.stringify(r, null, 2);
+}
+
+/** The typed browser tool of `aom browser-mcp`: every call is `browserCall`, a refusal is the message `aom browser` prints. */
+export function browserMcpServer(ctx: AomContext): BrowserMcpServer {
+  return new BrowserMcpServer({
+    call: async (args) => {
+      try {
+        return { ok: true, text: await browserCall(ctx, args) };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  });
+}
 
 /** `aom browser <op> ...`: the runner's browser tool (docs/RUNNER.md "Runner browser tool"); the runner answers it. */
 async function browserVerb(ctx: AomContext, p: Parsed): Promise<number> {
   const [op, a, ...rest] = p.positionals;
-  const timeout = one(p, 'timeout');
-  const params: Record<string, unknown> = { op };
-  if (timeout !== undefined) {
-    const n = Number(timeout);
-    if (!Number.isFinite(n) || n <= 0) throw new UsageError(BROWSER_USAGE);
-    params.timeout = Math.min(n, 60);
-  }
+  // argv syntax only: the checks are browserCallParams'
+  const raw: Record<string, unknown> = { op, timeout: one(p, 'timeout') };
   switch (op) {
     case 'open':
-      if (!a) throw new UsageError(BROWSER_USAGE);
-      params.url = a;
-      break;
-    case 'snapshot':
-      if (has(p, 'text')) params.asText = true;
+      raw.url = a;
       break;
     case 'click':
-      if (!a) throw new UsageError(BROWSER_USAGE);
-      params.selector = a;
+    case 'wait':
+      raw.selector = a;
       break;
     case 'fill':
-      if (!a || rest.length === 0) throw new UsageError(BROWSER_USAGE);
-      params.selector = a;
-      params.value = rest.join(' ');
-      break;
     case 'type':
-      if (!a || rest.length === 0) throw new UsageError(BROWSER_USAGE);
-      params.selector = a;
-      params.text = rest.join(' ');
+      raw.selector = a;
+      // no word after the selector: absent; an empty word: present
+      if (rest.length > 0) raw[op === 'fill' ? 'value' : 'text'] = rest.join(' ');
       break;
     case 'press':
-      if (!a) throw new UsageError(BROWSER_USAGE);
-      params.key = a;
+      raw.key = a;
       break;
-    case 'wait': {
-      const t = one(p, 'text');
-      if (t !== undefined && t !== 'true') params.text = t;
-      else if (a) params.selector = a;
-      else throw new UsageError(BROWSER_USAGE);
-      break;
-    }
-    case 'screenshot': {
-      const name = one(p, 'name');
-      if (name) params.name = name;
-      if (has(p, 'full-page')) params.fullPage = true;
-      if (has(p, 'no-attach')) params.attach = false;
-      break;
-    }
-    case 'console':
-      if (has(p, 'all')) params.all = true;
-      break;
-    case 'status':
-    case 'close':
-      break;
-    default:
-      throw new UsageError(BROWSER_USAGE);
   }
-  const r = await rpc(ctx, 'browser', params);
-  ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r, null, 2)}\n`);
+  if (op === 'snapshot') raw.asText = has(p, 'text');
+  if (op === 'wait') {
+    // `wait --text` with no value is the switch form: no text
+    const t = one(p, 'text');
+    if (t !== 'true') raw.text = t;
+  }
+  raw.name = one(p, 'name');
+  raw.fullPage = has(p, 'full-page');
+  raw.attach = !has(p, 'no-attach');
+  raw.all = has(p, 'all');
+  ctx.io.out(`${await browserCall(ctx, raw)}\n`);
   return 0;
 }
 
@@ -1929,6 +1950,16 @@ const VERBS: Record<string, Verb> = {
     await relay.serve(process.stdin, (l) => ctx.io.out(l));
     return 0;
   },
+  /** The typed browser tool: a stdio MCP server over the same calls as `aom browser` (see browser/mcp.ts). Not for the model to call. */
+  'browser-mcp': async (ctx) => {
+    const server = browserMcpServer(ctx);
+    await serveJsonRpcLines(
+      process.stdin,
+      (l) => ctx.io.out(l),
+      (m) => server.handle(m),
+    );
+    return 0;
+  },
   // `aom doc file --file <path> --title "<t>" [--tags a,b] [--card <REF>]`: any stage; waits for the owner's approval.
   doc: async (ctx, p) => {
     const usage = 'usage: aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]';
@@ -2568,7 +2599,40 @@ const VERBS: Record<string, Verb> = {
    * The DevOps guard hook (a Claude Code PreToolUse hook on Bash, see devops/guard.ts): reads the hook input on stdin,
    * records the command through the runner and prints the permission decision. Not listed in `aom help`: agents never call it.
    */
-  'devops-guard': async (ctx) => {
+  'devops-guard': async (ctx, p) => {
+    if (has(p, 'shell-check')) {
+      // the guard shell of a DevOps box (see box/guard-shell.ts): the command raw on stdin, exit 0 runs it, 2 refuses it
+      const strict = loadGuardConfigStrict(ctx.env.AOM_DEVOPS_GUARD);
+      let command = '';
+      try {
+        command = ctx.readFile('-');
+      } catch {
+        command = '';
+      }
+      const r = await runGuardShellCheck({
+        command,
+        cfg: strict,
+        cwd: process.cwd(),
+        deps: {
+          ...(strict?.frozenBranches?.length || strict?.cardWorktreesRoot
+            ? { headBranch: gitHeadBranch }
+            : {}),
+          ...(strict?.appRepos?.length ? { originUrl: gitOriginUrl } : {}),
+        },
+        // a runner that does not answer in time refuses the command instead of hanging the agent
+        report: (entries) =>
+          withinMs(
+            rpc(ctx, 'devops.audit', { entries }).then(
+              () => true,
+              () => false,
+            ),
+            SHELL_CHECK_AUDIT_MS,
+            false,
+          ),
+      });
+      if (r.stderr) ctx.io.err(`${r.stderr}\n`);
+      return r.code;
+    }
     const guardCfg = loadGuardConfig(ctx.env.AOM_DEVOPS_GUARD);
     const r = await runGuardHook({
       stdin: ctx.readFile('-'),

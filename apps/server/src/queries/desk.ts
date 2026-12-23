@@ -612,6 +612,7 @@ export function toDeskDto(
                   text: r.data.correction.text ?? '',
                   at: r.data.correction.at ?? iso(r.updated_at),
                   applied: r.data.correction.applied ?? null,
+                  compensation: r.data.correction.compensation ?? null,
                   review: (r.data.correction.review ?? 'pending') as
                     | 'pending'
                     | 'analysed'
@@ -848,9 +849,16 @@ export async function listDesk(
 
 const HISTORY_BATCHES = 5;
 
+/** The list's columns plus `answered_at` as microsecond UTC text: the history cursor must not round it. */
+const HISTORY_SELECT = SELECT.replace(
+  'SELECT d.*,',
+  `SELECT d.*, to_char(d.answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS answered_at_us,`,
+);
+
 /** The keyset cursor of the history: the last scanned row's decision time and id. */
 export function encodeHistoryCursor(at: Date | string, id: string): string {
-  return Buffer.from(`${new Date(at).toISOString()}|${id}`, 'utf8').toString('base64url');
+  // A string is kept as it is: the microsecond text of `answered_at`, which a Date would round to milliseconds.
+  return Buffer.from(`${typeof at === 'string' ? at : at.toISOString()}|${id}`, 'utf8').toString('base64url');
 }
 
 export function decodeHistoryCursor(cursor: string | undefined): { at: string; id: string } | null {
@@ -932,7 +940,7 @@ export async function listDeskHistory(
   for (let batch = 0; batch < HISTORY_BATCHES && kept.length < opts.limit && more; batch++) {
     const found = await rows(
       db,
-      `${SELECT} WHERE ${deskScopeSql} AND d.status IN ('answered','dismissed') AND d.answered_at IS NOT NULL
+      `${HISTORY_SELECT} WHERE ${deskScopeSql} AND d.status IN ('answered','dismissed') AND d.answered_at IS NOT NULL
           AND d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}'
           AND ($4::timestamptz IS NULL OR (d.answered_at, d.id) < ($4::timestamptz, $5::uuid))
         ORDER BY d.answered_at DESC, d.id DESC LIMIT $6`,
@@ -940,7 +948,7 @@ export async function listDeskHistory(
     );
     more = found.length > opts.limit;
     for (const r of found.slice(0, opts.limit)) {
-      cursor = { at: new Date(r.answered_at).toISOString(), id: r.id };
+      cursor = { at: r.answered_at_us as string, id: r.id };
       const role = r.project_id ? (roles.get(r.project_id) ?? null) : null;
       if (canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null)) kept.push(r);
       if (kept.length >= opts.limit) {

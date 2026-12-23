@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   canonicalTestServices,
   type EgressProxyOptions,
+  loopbackPortOpen,
   startEgressProxy,
   testServiceListed,
 } from '../src/sandbox/egress-proxy.ts';
@@ -266,5 +267,51 @@ describe('test services and private endpoints do not leak into each other', () =
         expect((await connect(s, `127.0.0.1:${lan}`)).status).toBe(403);
       },
     );
+  });
+});
+
+describe('loopbackPorts: the environment ports of the macOS browser box', () => {
+  it('loopbackPortOpen: only 127.0.0.1 and localhost, only ports in the live set, false without the option', () => {
+    const set = new Set([5173]);
+    expect(loopbackPortOpen('127.0.0.1', 5173, () => set)).toBe(true);
+    expect(loopbackPortOpen('LocalHost', 5173, () => set)).toBe(true);
+    expect(loopbackPortOpen('127.0.0.1', 5174, () => set)).toBe(false);
+    for (const h of ['::1', '[::1]', '127.0.0.2', '0x7f.1', '10.0.0.5'])
+      expect(
+        loopbackPortOpen(h, 5173, () => set),
+        h,
+      ).toBe(false);
+    expect(loopbackPortOpen('127.0.0.1', 5173, undefined)).toBe(false);
+    expect(loopbackPortOpen('127.0.0.1', 0, () => new Set([0]))).toBe(false);
+  });
+
+  it('CONNECT and plain HTTP pass while the port is in the set and are refused once it is removed', async () => {
+    const port = await upstream();
+    const other = await upstream();
+    const live = new Set([port]);
+    await withProxy({ allowedHosts: [], loopbackPorts: () => live }, async (s) => {
+      const ok = await connect(s, `127.0.0.1:${port}`);
+      expect(ok.status).toBe(200);
+      expect(ok.body).toContain('UP /through');
+      expect((await connect(s, `localhost:${port}`)).status).toBe(200);
+      expect(await get(s, `http://127.0.0.1:${port}/x`)).toEqual({ status: 200, body: 'UP /x' });
+      expect(await get(s, `http://localhost:${port}/y`)).toEqual({ status: 200, body: 'UP /y' });
+      // another loopback port (something listens there) and another loopback address
+      expect((await connect(s, `127.0.0.1:${other}`)).status).toBe(403);
+      expect((await get(s, `http://127.0.0.1:${other}/x`)).status).toBe(403);
+      expect((await connect(s, `[::1]:${port}`)).status).toBe(403);
+      // the environment stopped: asked again on the next request
+      live.delete(port);
+      expect((await connect(s, `127.0.0.1:${port}`)).status).toBe(403);
+      expect((await get(s, `http://127.0.0.1:${port}/x`)).status).toBe(403);
+    });
+  });
+
+  it('without the option a loopback port is refused as before', async () => {
+    const port = await upstream();
+    await withProxy({ allowedHosts: [] }, async (s) => {
+      expect((await connect(s, `127.0.0.1:${port}`)).status).toBe(403);
+      expect((await get(s, `http://127.0.0.1:${port}/x`)).status).toBe(403);
+    });
   });
 });

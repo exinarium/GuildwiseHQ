@@ -3,11 +3,15 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   type AgentPermissions,
+  type DevopsWork,
+  devopsGuaranteeProblem,
   devopsUnboxedProblem,
   devopsWorkProblem,
+  isDevopsRole,
   isPathLimitedEdit,
   OPENCODE_RUNTIME,
   type ReportedModel,
+  type RuntimeEnvironment,
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
@@ -16,19 +20,31 @@ import {
   boxGrantLines,
   devopsBoxProbe,
   devopsGrantExtraDeny,
+  devopsGuardConfig,
+  devopsGuardShellProbe,
   type OpenedGrants,
   openBoxGrants,
+  pathSpellings,
+  writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
+import { sshThroughProxy } from '../box/egress-allow.ts';
 import type { GrantContext } from '../box/folder-check.ts';
+import { GUARDED_MARKER, writeDevopsGuardShell } from '../box/guard-shell.ts';
 import { type BoxPlanInput, boxSandbox } from '../box/launch.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { OpencodeRuntimeConfig } from '../config.ts';
+import type { GuardConfig } from '../devops/guard.ts';
 import type { ProviderConfig, ProviderStore } from '../direct/store.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
-import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import {
+  GUARD_REAL_SHELL_IN_BOX,
+  harnessMounts,
+  realShellPath,
+  systemRoBinds,
+} from '../sandbox/harness-sandbox.ts';
 import { harnessWriteScope } from '../sandbox/path-limited.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
@@ -47,6 +63,7 @@ import { deniedShellPrefixes } from './denied-shell.ts';
 import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
+  devopsBoxPrivateEndpoints,
   type HarnessLaunch,
   harnessTestServices,
   installDirsOf,
@@ -258,23 +275,35 @@ export function buildOpencodeCommand(
 
 // ------------------------------------------------------------------------------------------------ DevOps safety box
 
-/**
- * GWP-443: why a DevOps shift cannot run on opencode as asked, naming the guarantee, or null when it goes into the inner
- * safety box (a request with `boxRequestId` and `devopsBox`). The outer box (approved work with SSH, Docker or write grants)
- * needs the per-command guard, which Claude Code's hook gives and opencode has no runner-owned point for yet; release prep
- * and a scan run outside any box. None of them ever runs unboxed here.
- */
-export function opencodeDevopsRefusal(
-  input: Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>,
-): string | null {
-  // the same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here
-  if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep')
-    return devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep');
-  if (input.devopsGuard?.readOnlyScan) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan');
-  if (!input.boxRequestId) return devopsUnboxedProblem(OPENCODE_RUNTIME);
-  if (!input.devopsBox) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer');
-  return null;
+type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>;
+
+/** GWP-519: the DevOps work a shift start asks of opencode; `unboxed`: a DevOps shift with no box request. */
+export function opencodeDevopsWork(input: DevopsShiftInput): DevopsWork | 'unboxed' {
+  if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep') return 'prep';
+  if (input.devopsGuard?.readOnlyScan) return 'scan';
+  if (!input.boxRequestId) return 'unboxed';
+  return input.devopsBox ? 'box' : 'outer';
 }
+
+/**
+ * GWP-443/519: why a DevOps shift cannot run on opencode as asked, naming the guarantee, or null. The inner box (a request
+ * with `boxRequestId` and `devopsBox`) and the outer box (approved work, with the runner's guard shell in front of the box's
+ * bash, where it can run here: `env.guardShellMissing`) run; release prep and a scan run outside any box and are refused. The
+ * same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here. None
+ * of them ever runs unboxed.
+ */
+export function opencodeDevopsRefusal(input: DevopsShiftInput, env: RuntimeEnvironment = {}): string | null {
+  const work = opencodeDevopsWork(input);
+  return work === 'unboxed'
+    ? devopsUnboxedProblem(OPENCODE_RUNTIME, env)
+    : devopsWorkProblem(OPENCODE_RUNTIME, '', work, env);
+}
+
+/** GWP-519: what opencode's outer DevOps box cannot provide yet (the supervisor leaves both out; the launch refuses them). */
+export const OPENCODE_OUTER_LACKS = {
+  docker: "opencode's outer box has no Docker gatekeeper yet",
+  toolWrite: "opencode's outer box cannot write the tool folder yet",
+} as const;
 
 /**
  * GWP-443: opencode's permission section inside the DevOps box. The box is the boundary (its mounts, the fd grants, the
@@ -324,6 +353,8 @@ export interface OpencodeHost {
   boxedBin?: () => { path: string; real: string };
   /** The runner process's own PATH (never an agent's), for the boxed binary lookup. */
   pathVar?: string;
+  /** Test hook: why the DevOps guard shell cannot run here (default: `devopsGuardShellProbe`). */
+  guardShellProbe?: () => string | null;
 }
 
 const MODELS_TTL_MS = 10 * 60_000;
@@ -477,7 +508,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
   private assertRole(roleKey: string, isDevops: boolean | undefined, permissions: AgentPermissions): void {
     const problem = runtimeRoleProblem(OPENCODE_RUNTIME, {
       roleKey,
-      isDevops: isDevops === true,
+      isDevops: isDevopsRole({ roleKey, isDevops }),
       permissions,
     });
     if (problem) throw new Error(`runtime_role_refused: ${problem}`);
@@ -725,6 +756,21 @@ export class OpencodeAdapter implements RuntimeAdapter {
     return null;
   }
 
+  /** GWP-519: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
+  guardShellMissing(): string | null {
+    return (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
+  }
+
+  /** GWP-519: opencode's outer box has no Docker gatekeeper and no tool-folder write yet. */
+  outerBoxLacks(): { docker?: string; toolWrite?: string } {
+    return { ...OPENCODE_OUTER_LACKS };
+  }
+
+  private guardShellEnv(): RuntimeEnvironment {
+    const missing = this.guardShellMissing();
+    return missing ? { guardShellMissing: missing } : {};
+  }
+
   /** The opencode binary of a boxed start, looked up on the runner's own PATH and checked (as Claude Code's). */
   private boxedBin(): { path: string; real: string } {
     if (this.host.boxedBin) return this.host.boxedBin();
@@ -749,8 +795,23 @@ export class OpencodeAdapter implements RuntimeAdapter {
    * an empty read-only root, only the request folder, the box's config dir and tmp writable, plus the remembered Always
    * folders bound by their checked fd and recorded before the bind; the project's clones read-only; card worktrees not
    * mounted; no Docker; the model only through the proxy's routes (no key in the box). Fails closed.
+   *
+   * GWP-518: a shift without `devopsBox` (approved work) gets the outer box: the real home read-only, the card worktrees read-only, once and Always folders bound by fd,
+   * and the DevOps guard shell over the box's bash, so every command the CLI starts is judged by the same guard, guard file and
+   * audit as Claude Code's hook. Docker and the tool-folder write are not built for opencode yet: refused, never narrowed.
    */
   private async startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    const shift = chat ? undefined : (input as ShiftStartInput);
+    const outer = shift !== undefined && !shift.devopsBox;
+    if (shift && outer) {
+      // GWP-519: the supervisor sends neither (outerBoxLacks); this is the backstop
+      if (shift.dockerGate || shift.toolchainWrite)
+        throw new Error(
+          `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], `${shift.dockerGate ? OPENCODE_OUTER_LACKS.docker : OPENCODE_OUTER_LACKS.toolWrite}: use Claude Code for it`)}`,
+        );
+      const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer', this.guardShellEnv());
+      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
+    }
     const missing = this.boxMissing({
       model: input.agent.model,
       ...(input.orgId ? { orgId: input.orgId } : {}),
@@ -760,10 +821,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const bin = this.boxedBin();
     const requestId = 'shiftId' in input ? (input.boxRequestId as string) : `chat-${input.chatId}`;
     const agentDir = dirname(input.sandbox.home);
-    const configDir = boxConfigDir(agentDir, 'inner', requestId);
+    const configDir = boxConfigDir(agentDir, outer ? 'outer' : 'inner', requestId);
     const tmp = join(input.sandbox.tmp, requestId);
     mkdirSync(tmp, { recursive: true, mode: 0o700 });
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    // the outer box's guard file and guard shell sit beside the config dir, read-only in the box: the session cannot rewrite them
+    const guardDir = `${configDir}.guard`;
+    if (outer) rmSync(guardDir, { recursive: true, force: true });
     const boxHome = join(configDir, 'home');
     mkdirSync(boxHome, { recursive: true, mode: 0o700 });
     const ohome = join(configDir, 'opencode');
@@ -779,25 +843,31 @@ export class OpencodeAdapter implements RuntimeAdapter {
     );
     const boxReadOnly = 'shiftId' in input ? (input.boxReadOnly ?? []) : [];
     const planBase: BoxPlanInput = {
-      level: 'inner',
+      level: outer ? 'outer' : 'inner',
       requestDir: input.cwd,
       configDir,
       tmp,
       aomReadPaths,
-      plumbingReadPaths: boxReadOnly,
+      plumbingReadPaths: outer ? [guardDir, ...boxReadOnly] : boxReadOnly,
       claudeBin: bin.real,
       cliInstallDirs: opencodeInstallDirs(bin.real),
       toolchainReadDirs: toolchainDirs,
       cloneDirs: input.readDirs ?? [],
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      ...(outer
+        ? {
+            outer: {
+              devopsTools: join(root, 'devops-tools'),
+              cardWorktrees: join(root, 'worktrees'),
+              realHome: this.realHome(),
+            },
+          }
+        : {}),
     };
-    // the remembered Always folders (shifts only: a chat has no grants), with the same checks and record as Claude Code's
-    let grants: OpenedGrants | undefined;
-    const always = 'shiftId' in input ? (input.alwaysWriteFolders ?? []) : [];
-    if (always.length && 'shiftId' in input) {
+    const grantCtx = (): GrantContext => {
       const plain = boxSandbox(planBase);
-      const ctx: GrantContext = {
-        roots: input.ceilingRoots ?? [],
+      return {
+        roots: shift?.ceilingRoots ?? [],
         nl: {
           home: this.realHome(),
           policyRoot: localPolicyDir(),
@@ -812,6 +882,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
             configDir,
             tmp,
             input.cwd,
+            ...(outer ? [guardDir] : []),
             ...systemRoBinds(),
             ...toolchainDirs,
             toolchainsRoot(accountHome()),
@@ -820,16 +891,75 @@ export class OpencodeAdapter implements RuntimeAdapter {
         accountHome: accountHome(),
         extraDeny: devopsGrantExtraDeny(),
       };
-      grants = openBoxGrants(input, undefined, ctx, always, this.paths?.root);
+    };
+    // the remembered Always folders (shifts only: a chat has no grants), with the same checks and record as Claude Code's
+    let grants: OpenedGrants | undefined;
+    let grantContext: GrantContext | undefined;
+    let guard: { cfg: GuardConfig; file: string; shell: string } | undefined;
+    let grantDirs: string[] = [];
+    let pathGrant: NonNullable<GuardConfig['pathGrant']> | undefined;
+    // the outer box's guard configuration: the same builder as Claude Code's (Docker and the tool-folder write are refused above)
+    const outerGuardConfig = (
+      s: ShiftStartInput,
+      dirs: string[],
+      pg: NonNullable<GuardConfig['pathGrant']>,
+    ) =>
+      devopsGuardConfig({
+        paths: this.paths,
+        realHome: this.realHome(),
+        guard: s.devopsGuard,
+        kind: 'shift',
+        sandbox: s.sandbox,
+        dockerRoute: { kind: 'outer', docker: false },
+        toolchainWrite: null,
+        grants: { dirs, pathGrant: pg },
+      });
+    const always = shift ? (shift.alwaysWriteFolders ?? []) : [];
+    if (shift && outer) {
+      // the outer box: once (re-derived from the approved commands by the guard) and Always folders, then the guard file
+      // with exactly the folders the box binds (the same order and builder as Claude Code's outer box)
+      const spell = (p: string) => pathSpellings(p, this.realHome());
+      pathGrant = {
+        roots: (shift.ceilingRoots ?? []).flatMap(spell),
+        boxHome,
+        deny: devopsGrantExtraDeny(),
+      };
+      grantContext = grantCtx();
+      const base = outerGuardConfig(shift, [], pathGrant);
+      if (!base) throw new Error('the DevOps guard could not be attached to the outer box');
+      grants = openBoxGrants(
+        shift,
+        base,
+        grantContext,
+        shift.alwaysWriteFolders ?? shift.devopsGuard?.access?.allowedPaths ?? [],
+        this.paths?.root,
+      );
+      grantDirs = [...grants.always, ...grants.once].map((f) => f.real);
+    } else if (always.length && shift) {
+      grants = openBoxGrants(shift, undefined, grantCtx(), always, this.paths?.root);
     }
-    const opened = grants?.always ?? [];
+    const opened = outer ? [...(grants?.always ?? []), ...(grants?.once ?? [])] : (grants?.always ?? []);
     try {
+      if (shift && outer && pathGrant) {
+        const cfg = outerGuardConfig(shift, grantDirs, pathGrant);
+        if (!cfg) throw new Error('the DevOps guard could not be attached to the outer box');
+        const file = writeDevopsGuardFile(guardDir, cfg, 'shift');
+        const shell = writeDevopsGuardShell(guardDir, {
+          realShell: GUARD_REAL_SHELL_IN_BOX,
+          guardFile: file,
+          aom: selfCommand('aom'),
+        });
+        guard = { cfg, file, shell };
+      }
       const boxPlan = boxSandbox({
         ...planBase,
         ...(opened.length
           ? { fdBinds: opened.map((f, i) => ({ fdIndex: 3 + i, real: f.real, writable: true })) }
           : {}),
       });
+      const sandboxPlan = guard
+        ? { ...boxPlan, guardShell: { shim: guard.shell, real: realShellPath() } }
+        : boxPlan;
       const instructions = `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, this.realHome())}`;
       const agentsFile = join(configDir, 'AGENTS.md');
       writeFileAtomic(agentsFile, instructions);
@@ -859,22 +989,37 @@ export class OpencodeAdapter implements RuntimeAdapter {
         this.cfg,
         this.parentEnv(),
       );
+      const env: Record<string, string> = { ...cmd.env };
+      if (guard) {
+        // for the agent's information (the guard shell has the file baked in); git over ssh only through the egress proxy
+        env.AOM_DEVOPS_GUARD = guard.file;
+        env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
+      }
+      // the marker that lets a nested shell skip the guard is never in the CLI's environment
+      delete env[GUARDED_MARKER];
       const routes = all.flatMap((p): EgressRoute[] => {
         const r = opencodeRoute(p);
         if (!r) return [];
         const over = this.host.routeUpstream?.(p.id);
         return [over ? { ...r, upstream: over, allowPrivateUpstream: true, orgSourced: false } : r];
       });
+      const egress = outer ? shift?.outerEgress : undefined;
+      // GWP-519: only the owner's entries the box's model routes go to (never the rest of the list)
+      const privateEndpoints = [
+        ...devopsBoxPrivateEndpoints(routes, this.store?.endpoints() ?? []),
+        ...(egress?.privateEndpoints ?? []),
+      ];
       const harness = await (this.host.launch ?? launchInHarnessSandbox)({
         routes,
         // S5: no direct line to any model service; the model only through the routes
         cliHosts: [],
-        extraHosts: this.cfg.extraAllowedDomains,
-        ...(this.store?.endpoints().length ? { privateEndpoints: this.store.endpoints() } : {}),
+        extraHosts: [...this.cfg.extraAllowedDomains, ...(egress?.hosts ?? [])],
+        ...(privateEndpoints.length ? { privateEndpoints } : {}),
+        ...(egress?.endpoints.length ? { publicEndpoints: egress.endpoints } : {}),
         ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
-        sandbox: boxPlan,
+        sandbox: sandboxPlan,
         // the install is bound by its real folder: start it by its checked real path
-        cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
+        cmd: { bin: bin.real, args: cmd.args, env },
       });
       const parser = new OpencodeStreamParser({
         model: input.agent.model,
@@ -883,7 +1028,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       });
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
       const releaseWriters = await holdWriters(opened.map((f) => f.real));
-      return spawnSession({
+      const session = spawnSession({
         bin: harness.command.bin,
         args: harness.command.args,
         cwd: input.cwd,
@@ -905,10 +1050,22 @@ export class OpencodeAdapter implements RuntimeAdapter {
             await harness.cleanup();
           } finally {
             rmSync(agentsFile, { force: true });
+            if (outer) rmSync(guardDir, { recursive: true, force: true });
             await releaseWriters();
           }
         },
       });
+      // B5: the guard the runner wrote, kept in memory for the runner's own judgement of a held or refused command
+      return guard
+        ? Object.assign(session, {
+            guardConfig: guard.cfg,
+            ...(grantContext ? { grantContext } : {}),
+            ...(grantDirs.length ? { grantFolders: grantDirs } : {}),
+          })
+        : session;
+    } catch (err) {
+      if (outer) rmSync(guardDir, { recursive: true, force: true });
+      throw err;
     } finally {
       // the child holds its own copies of the fds after spawn
       for (const f of opened) f.close();
@@ -917,9 +1074,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops) {
-      // GWP-443: DevOps on opencode runs only in the runner's safety box, never in the plain harness sandbox
-      const refusal = opencodeDevopsRefusal(input);
+    if (input.devopsGuard || input.kind === 'devops' || isDevopsRole(input.agent)) {
+      // GWP-443/519: DevOps on opencode runs only in the runner's safety box (the inner box, or the outer box with the guard
+      // shell), never in the plain harness sandbox; fails closed where the guard shell cannot run here
+      const refusal = opencodeDevopsRefusal(input, this.guardShellEnv());
       if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
       return this.startBoxed(input, false);
     }
@@ -959,7 +1117,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'devops') {
+    if (isDevopsRole(input.agent)) {
       // GWP-443: a DevOps chat turn runs in the inner box, as on Claude Code; never in the plain harness sandbox
       if (input.devopsBox !== true)
         throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(OPENCODE_RUNTIME)}`);

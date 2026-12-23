@@ -1,20 +1,13 @@
-import {
-  type CeoActionsQuery,
-  encodeCursor,
-  opOf,
-  PUBLIC_REPORT_BODY_MAX,
-  type PublicAdaReport,
-  pageLimit,
-} from '@aom/shared';
+import { type CeoActionsQuery, opOf, PUBLIC_REPORT_BODY_MAX, type PublicAdaReport } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateOrgKey, type OrgKeyAuth } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { iso, one, rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
+import { keysetPage } from '../../public-api/keyset.ts';
 import { listActions, toActionDto } from '../../queries/ceo.ts';
 import { typed } from '../util.ts';
-import { filterHash, readCursor, uuidAt } from './paging.ts';
 import { cut, toDecision } from './project-dto.ts';
 import { ListQuery } from './read-projects.ts';
 
@@ -104,18 +97,27 @@ export function readAdaRoutes(ctx: Ctx) {
     app.get('/api/v1/ada/decided-for-you', { schema: { querystring: DecidedQuery } }, async (req, reply) => {
       const key = await authenticateOrgKey(ctx, req, reply, opOf('ada.decided'));
       await assertAllProjects(ctx, key);
-      const filters = { since: req.query.since ?? null };
-      const after = readCursor(req.query.cursor, filters, 1);
-      const limit = pageLimit(req.query.limit);
-      const res = await listActions(
-        ctx.pool,
-        key.orgId,
-        { mode: 'decided', limit, ...(req.query.since ? { from: req.query.since } : {}) } as CeoActionsQuery,
-        after ? uuidAt(after, 0) : null,
+      return keysetPage(
+        req.query,
+        {
+          filters: { since: req.query.since ?? null },
+          shape: ['uuid'],
+          positionOf: (d: ReturnType<typeof toDecision>) => [d.id],
+        },
+        async (after, take) => {
+          const res = await listActions(
+            ctx.pool,
+            key.orgId,
+            {
+              mode: 'decided',
+              limit: take - 1,
+              ...(req.query.since ? { from: req.query.since } : {}),
+            } as CeoActionsQuery,
+            (after?.[0] as string | undefined) ?? null,
+          );
+          return { rows: res.actions.map(toDecision), more: res.next !== null };
+        },
       );
-      const data = res.actions.map(toDecision);
-      const last = data[data.length - 1];
-      return { data, nextCursor: res.next && last ? encodeCursor([last.id, filterHash(filters)]) : null };
     });
   };
 }

@@ -269,6 +269,7 @@ export const PROJECTION_TABLES = [
   'ceo_offboard_jobs',
   'ceo_repeats',
   'ceo_corrections',
+  'ceo_compensations',
   'ceo_topic_candidates',
   'standing_order_authority',
   'cards',

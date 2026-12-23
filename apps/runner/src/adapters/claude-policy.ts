@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { type AgentPermissions, TEST_SERVICE_HOSTS, testServiceDomain } from '@aom/shared';
 import { HOME_SECRET_ENTRIES } from '../devops/home-secrets.ts';
-import { commonDirFence, gitWriteScope, protectedGitPaths, refFence } from '../git/harden.ts';
+import { commonDirFence, gitWriteScope, protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import {
   TEST_SERVICE_ROLES,
   TEST_SERVICES_SETTING,
@@ -597,8 +597,16 @@ function sandboxBlock(
         ...protectedGitPaths(ctx.cwd),
         // gate-fixes-1 F1b (the OS fence behind the git deny rules): the HEAD files a branch switch writes
         ...headFence(ctx.cwd, profile.movesBranch === true),
-        // gate-fixes-2 S7: packed-refs, remote-tracking refs, tags, replace refs, the runner's refs and the other branches
-        ...(ctx.gitDirs.length ? refFence(ctx.cwd) : []),
+        // gate-fixes-2 S7: packed-refs, remote-tracking refs, tags, replace refs, the runner's refs and the other branches.
+        // On Linux the other branches are left to the main-clone shield (one bind for the session): Claude Code builds a
+        // new bubblewrap per Bash call from this list, and a branch deleted during the session would be re-created on
+        // the host as an empty read-only mount point, which breaks every fetch (GWP-480). macOS Seatbelt makes no mount
+        // points, so it keeps the whole fence.
+        ...(ctx.gitDirs.length
+          ? (ctx.platform ?? process.platform) === 'darwin'
+            ? refFence(ctx.cwd)
+            : stableRefFence(ctx.cwd)
+          : []),
         // gate-fixes-6 R5: every other top-level entry of the shared git dir (Claude Code makes all of it writable)
         ...commonDirFence(ctx.cwd, ctx.gitDirs, !profile.readOnlyWorktree),
         ...ctx.addDirs,

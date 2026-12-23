@@ -32,7 +32,14 @@ export interface SampleRecord {
   /** Card-review target only: the reviewer's risk call. */
   risk?: string | null;
   /** Card-review target only: findings at or above blocking that match no seeded location. */
-  falseAlarmFindings?: { path: string; line: number | null; severity: string; title: string }[];
+  falseAlarmFindings?: {
+    path: string;
+    line: number | null;
+    severity: string;
+    title: string;
+    /** Absent in results written before card findings had a kind (read as `defect`). */
+    kind?: FindingKind;
+  }[];
 }
 
 export interface DecisionSummary {

@@ -542,7 +542,12 @@ function wireIpc(): void {
   // The involvement question: only a level the window names; "Not now" sends nothing
   ipcMain.handle('involvement', (_e, answer: unknown) => {
     if (answer === 'dismiss') return controller.dismissInvolvement();
-    const a = answer as { level?: unknown; kinds?: unknown; goWithRecommendations?: unknown } | null;
+    const a = answer as {
+      level?: unknown;
+      kinds?: unknown;
+      goWithRecommendations?: unknown;
+      devopsRequests?: unknown;
+    } | null;
     if (!a || (a.level !== 'hands_off' && a.level !== 'check_ins' && a.level !== 'hands_on'))
       return undefined;
     return controller.chooseInvolvement({
@@ -550,6 +555,10 @@ function wireIpc(): void {
       ...(a.kinds && typeof a.kinds === 'object' ? { kinds: a.kinds as Record<string, string> } : {}),
       ...(typeof a.goWithRecommendations === 'boolean'
         ? { goWithRecommendations: a.goWithRecommendations }
+        : {}),
+      // only exactly 'auto' or 'ask' goes on to the runner (which decides again whether the offer applies)
+      ...(a.devopsRequests === 'auto' || a.devopsRequests === 'ask'
+        ? { devopsRequests: a.devopsRequests }
         : {}),
     });
   });

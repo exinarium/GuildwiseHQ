@@ -160,7 +160,8 @@ describe('S7 for S13: the fence inside a folder the DevOps outer box binds writa
     } as never);
     const fd = args.indexOf('--bind-fd');
     const ro = args.findIndex(
-      (a, i) => a === '--ro-bind' && args[i + 1] === join(folder, 'toy', '.git', 'refs', 'tags'),
+      // `-try` (GWP-480): a fence path removed since the listing is skipped, never created on the host
+      (a, i) => a === '--ro-bind-try' && args[i + 1] === join(folder, 'toy', '.git', 'refs', 'tags'),
     );
     expect(fd).toBeGreaterThan(-1);
     expect(ro).toBeGreaterThan(fd);

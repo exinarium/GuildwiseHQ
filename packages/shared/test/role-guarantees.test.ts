@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   agentPlacementProblem,
   BUILTIN_ROLES,
-  backendRoleRefusal,
   CLI_HARNESS_RUNTIMES,
   claudeBackendRoleProblem,
   codexRoleProblem,
@@ -78,7 +77,7 @@ describe('role guarantees: the tester on every runtime', () => {
       expect(claudeBackendRoleProblem(m, { roleKey: 'ceo' })).toBeNull();
     }
     expect(claudeBackendRoleProblem('sonnet', { roleKey: 'ceo' })).toBeNull();
-    expect(backendRoleRefusal({ roleKey: 'ceo' })).toBeNull();
+    expect(claudeBackendRoleProblem('gateway:m', { roleKey: 'ceo' })).toBeNull();
   });
 });
 

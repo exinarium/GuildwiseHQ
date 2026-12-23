@@ -33,7 +33,6 @@ import {
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
-  devopsWorkProblem,
   E2E_CHANGE_ROLES,
   type E2eChangeClaim,
   type E2eChangeEntry,
@@ -58,6 +57,7 @@ import {
   isSafeGitRef,
   isTerminalReport,
   isValidReportPath,
+  isVerdictRole,
   type LedgerMatch,
   normalizeRemoteUrl,
   normalizeUrl,
@@ -243,6 +243,7 @@ import {
   isReadOnlyScan,
   NO_OUTSIDE_REPORT,
   OUTSIDE_HINT,
+  outsideWay,
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
   scanRpcRefusal,
@@ -357,6 +358,7 @@ import { isMaintenanceChangeRpc, isMaintenanceRpc, KIND_OF } from '../maintenanc
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { devopsOuterProblem } from '../policy/devops-route.ts';
 import { MAINTENANCE_WORDS, type MaintenanceKind } from '../policy/maintenance.ts';
 import { maintenanceActionEntry } from '../policy/maintenance-log.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
@@ -464,6 +466,7 @@ import {
   ownerOf,
   pinnedBranchTip,
   RollbackError,
+  readOnlyRepoViolations,
   repoCompareOpts,
   resetReadOnlyWorktree,
   runGuard,
@@ -472,7 +475,7 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
-import { Quarantine } from './quarantine.ts';
+import { Quarantine, sameClonePath } from './quarantine.ts';
 import {
   loadSnapshot,
   type PendingItem,
@@ -512,6 +515,13 @@ class RepoUnverifiable extends Error {
     super(`readonly_repo_unverifiable: ${why}`);
   }
 }
+
+/** The branch a shift's repository snapshot leaves out: the card branch, none ('') on a read-only checkout (all watched). */
+const snapshotBranchOf = (s: { worktree?: { branchName: string } }): string => s.worktree?.branchName ?? '';
+
+/** Whether a path lies in a pinned checkout or its admin folder (both removed with a read-only checkout). */
+const insideCheckout = (name: string, pin: { worktree: string; adminDir: string }): boolean =>
+  [pin.worktree, pin.adminDir].some((d) => name === d || name.startsWith(`${d}/`));
 
 /** GWP-358: the card branches of worktrees where a committing shift ran (from, to; no `to` while it runs). */
 const committingWindows: { shiftId: string; branch: string; from: number; to?: number }[] = [];
@@ -592,6 +602,8 @@ export interface ShiftTransport {
 export interface SupervisorDeps {
   /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
   onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
+  /** The scratch `.git` is gone (removed at shift start, or absent): the alert raised for it is cleared. */
+  onScratchGitGone?: (agentId: string, path: string) => void;
   /**
    * The maintenance permission's runner-side actions (`aom maintenance ...`). A verb reaches `handle` only from a DevOps
    * shift whose organization has the permission on for the verb's kind; otherwise it takes today's path unchanged.
@@ -733,6 +745,11 @@ export interface SupervisorDeps {
    * Absent: the tool is not provided, and the shift is told so at start.
    */
   browser?: ShiftBrowser;
+  /**
+   * The runner config `browserMcp`: whether this runtime and model get the typed browser tool as well (docs/RUNNER.md
+   * "Typed tool"). Asked only for a browser shift whose tool is available, on an adapter that can serve it. Absent: never.
+   */
+  browserMcpWanted?: (runtime: string, model: string | undefined) => boolean;
   /** Test/dev override of `maxShiftMinutes` (milliseconds). */
   maxShiftMsOverride?: number;
   /** How long a report waits for `shift.report.result` before being treated as queued. Default 120 s. */
@@ -860,13 +877,6 @@ interface ReportVerdict {
 /** Roles whose stages only read the code and record a verdict: they make no commits of their own. */
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
 
-/**
- * GWP-443: why this DevOps agent's runtime cannot work outside the inner box (opencode: no command guard there yet), or null
- * when a yes can run it outside (Claude Code). The same rule the runner applies before it holds anything.
- */
-const outerProblemOf = (msg: ShiftStartMsg): string | null =>
-  devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer');
-
 /** The tracker ticket key the card came from (`DCPL-4276`), the only reference that may appear in a commit message. */
 const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const ticketOf = (msg: ShiftStartMsg): string | null => {
@@ -938,6 +948,8 @@ interface ActiveShift {
   worktree?: WorktreeResult;
   /** A design before the dependencies landed: a detached read-only checkout of the working branch, removed at the end. */
   readOnlyCheckout?: { path: string; repoPath: string; baseBranch: string };
+  /** GWP-511: the repository of a read-only checkout was put back (at shift end, or by the fallback when the run threw) */
+  repoRestored?: boolean;
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
   startSha?: string;
@@ -1056,6 +1068,8 @@ interface ActiveShift {
   hostedCi?: Promise<HostedCiEvidence>;
   /** A suite card's tester: the suite job's results copied into the shift's scratch (null: the job folder is not here). */
   suiteResults?: SuiteResultsCopy | null;
+  /** The adapter serves the typed browser tool in this shift (a browser shift with the tool available, switched on). */
+  browserMcp?: boolean;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
   lastRefusalHash?: string;
   /** The dependencies were prepared (or found prepared) before this shift's handoff checks. */
@@ -1084,6 +1098,11 @@ interface ActiveShift {
   releaseWriter?: () => Promise<void>;
   /** The server accepted a terminal report of this shift (as opposed to `reportState`, which a lost claim also sets). */
   reportAccepted?: boolean;
+  /**
+   * The server said this shift's claim is gone (`claim_lost`): a report it sent was never accepted. Kept apart from
+   * `stopReason`, which keeps the first stop's reason (a member-removal stop followed by a heartbeat's `claim_lost`).
+   */
+  claimLost?: boolean;
   /** Resolves when the agent's event stream has ended (the process is gone and its result line was read). */
   streamEnded?: Promise<void>;
   /** Settled when the verdict of a terminal report in flight is applied (or timed out); undefined without one. */
@@ -1158,6 +1177,24 @@ export interface IdleLimits {
 /** A shift that may use the runner's browser tool: a card shift of a role that runs browsers, never DevOps. */
 export function browserShift(msg: ShiftStartMsg): boolean {
   return msg.kind === 'card' && !msg.agent.isDevops && msg.agent.permissions.browser === true;
+}
+
+/**
+ * Whether a shift gets the typed browser tool (docs/RUNNER.md "Typed tool"): a browser shift whose `aom browser` is
+ * available, on an adapter that can serve the tool, with the runner config `browserMcp` on for its runtime and model.
+ */
+export function typedBrowserTool(
+  msg: ShiftStartMsg,
+  tool: BrowserToolState,
+  adapter: Pick<RuntimeAdapter, 'browserMcp'> | undefined,
+  wanted: ((runtime: string, model: string | undefined) => boolean) | undefined,
+): boolean {
+  return (
+    browserShift(msg) &&
+    tool.available &&
+    adapter?.browserMcp === true &&
+    wanted?.(msg.agent.runtime, msg.agent.model) === true
+  );
 }
 
 /**
@@ -1485,6 +1522,13 @@ export class ShiftSupervisor {
         await this.endCardFence(shift).catch((err) =>
           this.log.error(`shift ${msg.shiftId}: the card worktree check failed`, err),
         );
+      // an unexpected error skipped the shift end: the repository of a read-only checkout is still put back (fail closed)
+      if (shift.readOnlyCheckout && shift.repoAtStart && !shift.repoRestored) {
+        shift.repoRestored = true;
+        await this.restoreRepoAtEnd(shift).catch((err) =>
+          this.log.error(`shift ${msg.shiftId}: the repository restore failed`, err),
+        );
+      }
       if (shift.readOnlyCheckout)
         await removeReadOnlyCheckout(shift.readOnlyCheckout.repoPath, shift.readOnlyCheckout.path);
       if (shift.prepTask) await removePrepTaskWorktree(shift.prepTask);
@@ -1612,14 +1656,26 @@ export class ShiftSupervisor {
     return false;
   }
 
-  private cleanScratchGitAtStart(msg: ShiftStartMsg, scratch: string): void {
+  private cleanScratchGitAtStart(msg: ShiftStartMsg, sb: Pick<Sandbox, 'scratch' | 'tmp'>): void {
     const agentId = msg.agent.agentId;
     cleanScratchGit({
       agentId,
       shiftId: msg.shiftId,
-      scratch,
+      scratch: sb.scratch,
+      // the shift start owns the decision here; ensureSandbox below gets keepScratchGit: true
+      keepScratchGit: false,
       otherShiftOfAgent: () => this.otherShiftOfAgent(agentId, msg.shiftId),
+      // the starting shift holds the agent TMPDIR only after ensureSandbox: a hold here is a chat, delegate or shift
+      held: () => agentTmpHeld(sb.tmp),
       log: this.log,
+      onGone: (agent, path) => {
+        this.scratchGitAlerts.delete(`${agent}\0${path}`);
+        try {
+          this.deps.onScratchGitGone?.(agent, path);
+        } catch (err) {
+          this.log.warn(`could not clear the scratch .git step: ${String(err)}`);
+        }
+      },
       onRealContent: (agent, path, entries: ScratchGitEntry[]) => {
         const list = entries.map((e) => `${e.path} (${e.size} bytes)`).join(', ');
         const key = `${agent}\0${path}`;
@@ -1767,6 +1823,7 @@ export class ShiftSupervisor {
     s.prepAbort?.abort();
     s.stopAbort.abort();
     if (reason === 'claim_lost') {
+      s.claimLost = true;
       s.reportState = 'accepted'; // no further reports for a shift the server no longer holds
       this.deps.outbox.discard((e) => e.type === 'shift.report' && e.frame.shiftId === shiftId);
       for (const [id, cb] of s.pendingReports) {
@@ -2163,7 +2220,7 @@ export class ShiftSupervisor {
     const acct = accountKey === 'main' ? undefined : accountKey;
     // a leftover scrub stub `.git` in scratch would stop every Bash call of the shift: removed before the box is built
     // (and before ensureSandbox, which would otherwise move it aside without asking whether another shift uses it)
-    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct).scratch);
+    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct));
     const sandbox = await ensureSandbox(paths, msg.agent.agentId, msg.agent.name, identity, acct, {
       log: this.log,
       keepScratchGit: true,
@@ -2265,6 +2322,12 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'repo_missing', `no local clone for ${msg.worktree.remoteUrlNormalized}`);
         return;
       }
+      // a clone whose restore after a read-only shift could not be proven is not used until a retry verifies it
+      const blocked = await this.quarantineBlock(repo.localPath);
+      if (blocked) {
+        this.reject(msg.shiftId, 'worktree_failed', blocked);
+        return;
+      }
       const path = `${paths.worktreePath(msg.brief.project.key, msg.brief.card.ref, msg.brief.project.id)}-design`;
       try {
         const co = await ensureReadOnlyCheckout({
@@ -2279,6 +2342,9 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'worktree_failed', err instanceof Error ? err.message : String(err));
         return;
       }
+      // a shift on a read-only checkout has no branch of its own: the shared repository (every branch, main included,
+      // tags, config, hooks, info, the checkout's pointer) is pinned and snapshotted whatever the role
+      if (!(await this.takeRepoSnapshot(s, s.readOnlyCheckout.path, repo.localPath, ''))) return;
     } else if (msg.worktree) {
       const repo = await this.deps.findRepo(msg.worktree.remoteUrlNormalized);
       if (!repo) {
@@ -2449,51 +2515,7 @@ export class ShiftSupervisor {
       // GWP-358 gap 4: a read-only shift's repository is pinned from the clone the runner owns before anything is read
       // through the worktree's `.git`
       if (isReadOnlyWorktreeRole(msg.agent.permissions)) {
-        try {
-          const pin = await pinRepo(cwd, repo.localPath);
-          if (s.resumed) {
-            // a resumed shift is compared with the snapshot of its first start, never a new one: what it changed
-            // before the runner restarted would otherwise be taken as the start (fail closed without one)
-            const stored = s.storedRepoAtStart;
-            if (!stored)
-              throw new RepoUnverifiable(pin.commonDir, 'the start snapshot of this resumed shift is gone');
-            let snap: RepoSnapshot;
-            try {
-              snap = loadSnapshot(stored);
-            } catch (e) {
-              throw new RepoUnverifiable(pin.commonDir, e instanceof Error ? e.message : String(e));
-            }
-            if (!samePin(snap.pin, pin))
-              throw new RepoUnverifiable(
-                pin.commonDir,
-                `the worktree now belongs to ${pin.commonDir}, not ${snap.pin.commonDir}`,
-              );
-            s.repoAtStart = snap;
-          } else s.repoAtStart = await snapshotRepo(pin, s.worktree.branchName);
-          this.quarantine.lift('worktree', cwd);
-        } catch (err) {
-          const why = err instanceof Error ? err.message : String(err);
-          // what a resumed read-only shift changed before the restart cannot be told apart: the clone waits for a person
-          if (err instanceof RepoUnverifiable)
-            this.quarantine.add({
-              scope: 'clone',
-              path: err.commonDir,
-              shiftId: msg.shiftId,
-              cardRef: msg.brief.card.ref,
-              reason: why,
-            });
-          else if (err instanceof PinError)
-            this.quarantine.add({
-              scope: 'worktree',
-              path: cwd,
-              shiftId: msg.shiftId,
-              cardRef: msg.brief.card.ref,
-              reason: why,
-            });
-          s.releaseWorktree?.();
-          this.reject(msg.shiftId, 'worktree_failed', `the repository of ${cwd} could not be pinned: ${why}`);
-          return;
-        }
+        if (!(await this.takeRepoSnapshot(s, cwd, repo.localPath, s.worktree.branchName))) return;
       }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
       const approvedFrom = msg.prepare.approvalDiffFrom;
@@ -2652,12 +2674,17 @@ export class ShiftSupervisor {
       }
     }
     // gate-fixes-1 F3: an outside run's Docker is decided once, here, before the texts that tell the model about it
-    if (s.devopsMode === 'outside' && msg.devops)
-      s.docker = dockerDecision(
-        msg.devops.access.allowDocker,
-        this.deps.dockerGate?.(),
-        this.deps.dockerUnavailable?.(),
-      );
+    if (s.devopsMode === 'outside' && msg.devops) {
+      // GWP-519: a runtime whose outer box has no Docker gatekeeper yet (opencode): unavailable, with its reason
+      const noDocker = this.outerBoxLacksOf(msg).docker;
+      s.docker = noDocker
+        ? { state: 'unavailable', reason: noDocker }
+        : dockerDecision(
+            msg.devops.access.allowDocker,
+            this.deps.dockerGate?.(),
+            this.deps.dockerUnavailable?.(),
+          );
+    }
     const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
@@ -2766,7 +2793,7 @@ export class ShiftSupervisor {
       if (areas) texts.prompt += `\n${areas.text}\n`;
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
-    if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(outerProblemOf(s.msg))}\n`;
+    if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(this.outerProblemOf(s.msg))}\n`;
     // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
     if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const section = this.deps.maintenance?.noteSection?.(msg.orgId);
@@ -2784,7 +2811,7 @@ export class ShiftSupervisor {
       else if (sr || s.recheck) texts.instructions += `\n${devopsRecheckNote(facts, 'first')}\n`;
     }
     if (s.devopsMode === 'outside' && s.docker)
-      texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.deps.toolchainWrite?.()?.dir)}\n`;
+      texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
       texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
     const tc = this.deps.toolchains?.resolve();
@@ -2878,7 +2905,14 @@ export class ShiftSupervisor {
                 shellReason ??
                 'the shared Playwright browser cache is not installed or not readable by this shift (the Development environment check installs it)',
             };
-      texts.instructions += `\n${browserNote({ tool, shell })}\n`;
+      // the typed browser tool: only where `aom browser` is available, on an adapter that serves it, when switched on
+      s.browserMcp = typedBrowserTool(
+        msg,
+        tool,
+        this.deps.adapters.get(msg.agent.runtime),
+        this.deps.browserMcpWanted,
+      );
+      texts.instructions += `\n${browserNote({ tool, shell, typed: s.browserMcp })}\n`;
       if (!tool.available) this.addProgress(s, 'status', noBrowserProgress(tool.reason));
     }
     // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
@@ -3043,7 +3077,7 @@ export class ShiftSupervisor {
     if (s.worktree && !s.releaseWriter) s.releaseWriter = await writerStart(s.worktree.path);
     // the maintenance permission: the state of the tool folders an approved outside run can write is recorded first
     if (s.devopsMode === 'outside' && msg.devops && msg.orgId && this.deps.maintenance?.recordOutsideRun) {
-      const tw = this.deps.toolchainWrite?.() ?? null;
+      const tw = this.outerToolchainWrite(msg);
       try {
         this.deps.maintenance.recordOutsideRun({
           shiftId: msg.shiftId,
@@ -3082,11 +3116,12 @@ export class ShiftSupervisor {
           ? { boxAudit: (entries: DevopsAuditEntry[]) => this.boxAudit(s, entries) }
           : {}),
         ...(s.scratchClone ? { boxReadOnly: s.scratchClone.protectedPaths } : {}),
+        ...(s.browserMcp ? { browserMcp: true as const } : {}),
         ...(s.devopsMode === 'outside'
           ? {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
-              toolchainWrite: this.deps.toolchainWrite?.() ?? null,
+              toolchainWrite: this.outerToolchainWrite(msg),
               ...(s.onceWriteFolders?.length ? { onceWriteFolders: s.onceWriteFolders } : {}),
               ...(alwaysWrite.length ? { alwaysWriteFolders: alwaysWrite } : {}),
             }
@@ -3430,6 +3465,13 @@ export class ShiftSupervisor {
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
     }
 
+    // a read-only checkout (planning; design before the dependencies landed) has no branch of its own: its shared
+    // repository goes back to the start snapshot whatever the role (the checkout is removed in handleStart's finally)
+    if (s.readOnlyCheckout && s.repoAtStart && !s.repoRestored) {
+      s.repoRestored = true;
+      await this.restoreRepoAtEnd(s);
+    }
+
     // a DevOps shift that changed a card worktree after its report (or without one): reverted all the same (finding 2),
     // before any early return below (usage limit, expired login: REVIEW B2)
     if (s.cardFence) await this.endCardFence(s);
@@ -3538,7 +3580,8 @@ export class ShiftSupervisor {
     }
 
     let outcome: 'reported' | 'no_report' | 'stopped' | 'crashed' | 'timeout';
-    if ((s.reportState !== 'none' && s.stopReason !== 'claim_lost') || s.reportAccepted) outcome = 'reported';
+    // `reportState` is also 'accepted' after a lost claim (no more reports); only a report the server took counts then
+    if ((s.reportState !== 'none' && !s.claimLost) || s.reportAccepted) outcome = 'reported';
     else if (s.stopReason === 'timeout' || s.stopReason === 'idle') outcome = 'timeout';
     else if (s.stopReason) outcome = 'stopped';
     else if (exit.code !== 0) outcome = 'crashed';
@@ -3932,7 +3975,28 @@ export class ShiftSupervisor {
             ...(s.identity ? { identity: { name: s.identity.name, email: s.identity.email } } : {}),
           }
         : {}),
+      ...(s.sandbox ? { agentTmp: s.sandbox.tmp } : {}),
     };
+  }
+
+  /**
+   * GWP-519: the one outer rule: why this DevOps agent cannot work outside the inner box (its runtime or backend, or the guard
+   * shell its runtime needs cannot run on this computer: the adapter's probe, fail closed), or null when a yes runs it in the
+   * outer safety box. The same rule the runner applies before it holds anything.
+   */
+  private outerProblemOf(msg: ShiftStartMsg): string | null {
+    return devopsOuterProblem(msg, this.deps.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null);
+  }
+
+  /** GWP-519: what the agent's runtime's outer box cannot provide yet (opencode: Docker, the tool-folder write). */
+  private outerBoxLacksOf(msg: ShiftStartMsg): { docker?: string; toolWrite?: string } {
+    return this.deps.adapters.get(msg.agent.runtime)?.outerBoxLacks?.() ?? {};
+  }
+
+  /** The tool folder an outer run may write: this computer's (the tick), unless the runtime's outer box cannot write it. */
+  private outerToolchainWrite(msg: ShiftStartMsg): import('../adapters/types.ts').ToolchainWrite | null {
+    if (this.outerBoxLacksOf(msg).toolWrite) return null;
+    return this.deps.toolchainWrite?.() ?? null;
   }
 
   /** `aom toolchain ensure <tool>` of a DevOps shift (in the box, or outside it): the runner's recipe of one tool. */
@@ -3942,7 +4006,7 @@ export class ShiftSupervisor {
       return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
     return this.deps.toolchainEnsure
       ? this.deps.toolchainEnsure(s.msg, tool)
-      : ({ ok: false, error: boxRefusal('toolchain ensure', outerProblemOf(s.msg)) } as IpcRpcResponse);
+      : ({ ok: false, error: boxRefusal('toolchain ensure', this.outerProblemOf(s.msg)) } as IpcRpcResponse);
   }
 
   /**
@@ -4018,6 +4082,7 @@ export class ShiftSupervisor {
               orgId: s.msg.orgId,
               requestId: s.msg.devops?.requestId ?? '',
               remoteNormalized: s.msg.devops?.card?.remoteUrlNormalized ?? '',
+              workingBranch: s.msg.devops?.card?.workingBranch ?? null,
               requestDir:
                 s.sandbox && s.msg.devops?.requestId
                   ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId)
@@ -4038,7 +4103,7 @@ export class ShiftSupervisor {
         // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
-            return { ok: false, error: boxRefusal(req.method, outerProblemOf(s.msg)) } as IpcRpcResponse;
+            return { ok: false, error: boxRefusal(req.method, this.outerProblemOf(s.msg)) } as IpcRpcResponse;
           if (req.method === 'devops.outside') {
             if (s.recheckOnly)
               return {
@@ -4843,19 +4908,21 @@ export class ShiftSupervisor {
     return `the repository ${rec.path} is quarantined: ${rec.reason}; remove its record from quarantine.json after checking it`;
   }
 
+  /** Whether a quarantine record's path is this clone: compared as written, then with symlinks resolved on both sides. */
   private sameClone(commonDir: string, clonePath: string): boolean {
-    return commonDir === clonePath || commonDir === join(clonePath, '.git');
+    return sameClonePath(commonDir, clonePath);
   }
 
   /** A fresh read of origin's heads and tags (the owner's `git pull` is accepted when it lands exactly there). */
   private async originNow(s: ActiveShift): Promise<Map<string, string> | null> {
-    const wt = s.worktree;
-    if (!wt || !(await hasRemote(wt.path))) return null;
+    // a read-only checkout is read through the clone the runner owns, never through the checkout the agent can repoint
+    const dir = s.worktree?.path ?? s.readOnlyCheckout?.repoPath;
+    if (!dir || !(await hasRemote(dir))) return null;
     try {
-      const clone = await cloneRootOf(wt.path);
+      const clone = await cloneRootOf(dir);
       if (!clone) return null;
       const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
-      const a = auth ? await originAuth(wt.path, auth) : undefined;
+      const a = auth ? await originAuth(dir, auth) : undefined;
       return await withMergeRepo(clone, async (mr) => {
         const heads = await originRefsIn(mr, 'all', a ?? undefined);
         const out = new Map<string, string>();
@@ -4874,17 +4941,81 @@ export class ShiftSupervisor {
   }
 
   /**
+   * GWP-358: pins the repository of `checkout` (the card worktree, or a read-only checkout) from the clone the runner owns
+   * and takes its start snapshot (a resumed shift reloads the one of its first start). `cardBranch` is left out of the
+   * compare: '' on a read-only checkout, which has no branch of its own, so every branch is watched. Rejects the shift and
+   * returns false when it cannot.
+   */
+  private async takeRepoSnapshot(
+    s: ActiveShift,
+    checkout: string,
+    clonePath: string,
+    cardBranch: string,
+  ): Promise<boolean> {
+    const { msg } = s;
+    try {
+      const pin = await pinRepo(checkout, clonePath);
+      if (s.resumed) {
+        // a resumed shift is compared with the snapshot of its first start, never a new one: what it changed
+        // before the runner restarted would otherwise be taken as the start (fail closed without one)
+        const stored = s.storedRepoAtStart;
+        if (!stored)
+          throw new RepoUnverifiable(pin.commonDir, 'the start snapshot of this resumed shift is gone');
+        let snap: RepoSnapshot;
+        try {
+          snap = loadSnapshot(stored);
+        } catch (e) {
+          throw new RepoUnverifiable(pin.commonDir, e instanceof Error ? e.message : String(e));
+        }
+        if (!samePin(snap.pin, pin))
+          throw new RepoUnverifiable(
+            pin.commonDir,
+            `the worktree now belongs to ${pin.commonDir}, not ${snap.pin.commonDir}`,
+          );
+        s.repoAtStart = snap;
+      } else s.repoAtStart = await snapshotRepo(pin, cardBranch);
+      this.quarantine.lift('worktree', checkout);
+      return true;
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      // what a resumed read-only shift changed before the restart cannot be told apart: the clone waits for a person
+      if (err instanceof RepoUnverifiable)
+        this.quarantine.add({
+          scope: 'clone',
+          path: err.commonDir,
+          shiftId: msg.shiftId,
+          cardRef: msg.brief.card.ref,
+          reason: why,
+        });
+      else if (err instanceof PinError)
+        this.quarantine.add({
+          scope: 'worktree',
+          path: checkout,
+          shiftId: msg.shiftId,
+          cardRef: msg.brief.card.ref,
+          reason: why,
+        });
+      s.releaseWorktree?.();
+      this.reject(
+        msg.shiftId,
+        'worktree_failed',
+        `the repository of ${checkout} could not be pinned: ${why}`,
+      );
+      return false;
+    }
+  }
+
+  /**
    * GWP-358: puts the shared repository (refs, config, hooks, info) and the worktree pointer of a read-only shift back to
    * its snapshot, pointer first. A restore that cannot be proven ends the shift with `readonly_rollback_failed` and
    * quarantines the clone.
    */
   private async restoreRepoAtEnd(s: ActiveShift): Promise<void> {
     const snap = s.repoAtStart;
-    const wt = s.worktree;
-    if (!snap || !wt) return;
+    if (!snap || (!s.worktree && !s.readOnlyCheckout)) return;
     const ref = s.msg.brief.card.ref;
     try {
-      const undone = await restoreRepo(snap, wt.branchName, repoCompareOpts(this.repoGuardInput(s)));
+      const undone = await restoreRepo(snap, snapshotBranchOf(s), repoCompareOpts(this.repoGuardInput(s)));
       if (undone.length === 0) return;
       for (const c of undone) {
         const v = { rule: c.rule, detail: c.detail };
@@ -4916,10 +5047,16 @@ export class ShiftSupervisor {
    * `pending` is what was still wrong (the only items the retry at the next start may put back); undefined: the
    * quarantine is lifted by hand only.
    */
-  private async failRestore(s: ActiveShift, why: string, pending: PendingItem[] | undefined): Promise<void> {
+  private async failRestore(
+    s: ActiveShift,
+    why: string,
+    pendingIn: PendingItem[] | undefined,
+  ): Promise<void> {
     const snap = s.repoAtStart;
-    const wt = s.worktree;
-    if (!snap || !wt) return;
+    if (!snap || (!s.worktree && !s.readOnlyCheckout)) return;
+    // a read-only checkout is removed after the shift: what was still wrong inside it cannot be retried later
+    const pending =
+      !s.worktree && pendingIn ? pendingIn.filter((p) => !insideCheckout(p.name, snap.pin)) : pendingIn;
     const v = {
       rule: 'readonly_rollback_failed',
       detail: `the repository could not be restored after a read-only shift: ${why}`,
@@ -5517,7 +5654,7 @@ export class ShiftSupervisor {
   private devopsOutside(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
     // GWP-443: a runtime that cannot work outside the box (opencode) is never told the owner will be asked; the session
     // goes on and reports what it could not do (the runner's holdOutside refuses the same ask as a backstop)
-    const outer = outerProblemOf(s.msg);
+    const outer = this.outerProblemOf(s.msg);
     if (outer)
       return {
         ok: false,
@@ -7468,7 +7605,7 @@ export class ShiftSupervisor {
       !/^\s*question:/i.test(String((report as { data?: { action?: unknown } }).data?.action ?? ''))
     )
       return rejected(
-        `You work inside the safety box: an approval is not asked from here. If the request needs something the box does not allow, run \`${OUTSIDE_HINT}\`.`,
+        `You work inside the safety box: an approval is not asked from here. ${outsideWay(this.outerProblemOf(s.msg))}`,
       );
     // GWP-34: a re-check session only closes the request as not needed; it never finishes, approves or runs it
     if (
@@ -7636,6 +7773,22 @@ export class ShiftSupervisor {
         const published = await this.publishNote(s, toSend.data as unknown as PublishRequest);
         if (!published.ok) return rejected(published.error);
         toSend = { ...report, data: published.data };
+      }
+
+      // a shift on a read-only checkout has no branch of its own: the shared repository must be as it was at the start
+      if (s.readOnlyCheckout && s.repoAtStart) {
+        const violations = await readOnlyRepoViolations({ ...this.repoGuardInput(s), branchName: '' });
+        if (violations.length > 0) {
+          for (const v of violations)
+            if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+              s.guardViolations.push(v);
+          return {
+            accepted: false,
+            message: 'Report rejected by the post-shift guard.',
+            error: violations.map((v) => `${v.rule}: ${v.detail}`).join('; '),
+            guardViolations: violations,
+          };
+        }
       }
 
       if (!s.worktree && outcome.kind === 'success' && outcome.data === 'investigation') {
@@ -7822,16 +7975,14 @@ export class ShiftSupervisor {
       }
     }
 
-    // A verdict (any outcome of a reviewer or a tester in a card worktree) is bound to the runner's record of the card
-    // branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write the clone's
-    // refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the server takes a
-    // verdict without a head, so leaving it out would fail open). Every other role keeps only a head an earlier step measured.
-    if (
-      toSend.kind === 'outcome' &&
-      s.worktree &&
-      (msg.agent.roleKey === 'reviewer' || msg.agent.roleKey === 'tester')
-    ) {
-      const bound = await this.boundVerdictHead(s, msg.agent.roleKey, attach);
+    // A verdict (any outcome of a pre-reviewer, a reviewer or a tester in a card worktree) is bound to the runner's record
+    // of the card branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write
+    // the clone's refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the
+    // server refuses a verdict without a head, `verdict_head_missing`). Every other role keeps only a head an earlier step
+    // measured.
+    if (toSend.kind === 'outcome' && s.worktree && isVerdictRole(msg.agent.roleKey)) {
+      const role = msg.agent.roleKey === 'tester' ? 'tester' : 'reviewer';
+      const bound = await this.boundVerdictHead(s, role, attach);
       if ('refused' in bound) return rejected(bound.refused);
       attach = { ...attach, headSha: bound.headSha };
     }

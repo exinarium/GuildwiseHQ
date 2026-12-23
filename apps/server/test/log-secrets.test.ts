@@ -112,6 +112,26 @@ describe('requests', () => {
     for (const secret of [PASSWORD, NEW, token, r1.body.challenge]) expect(out).not.toContain(secret);
     expect(out).not.toMatch(new RegExp(`"code":"${code}"`));
   });
+
+  it('logs the desk undo token and an invitation link encoded in next= as [redacted]', async () => {
+    const undo = 'pending-log-undo-1.FAKE_undo-mac-value';
+    const invite = 'log-invite+token=value';
+    const once = encodeURIComponent(`/invite/${invite}`);
+    await t.req('POST', `/api/m/desk/undo/${undo}`);
+    await t.req('GET', `/login?next=${once}&a=b`);
+    await t.req('GET', `/login?next=${encodeURIComponent(once)}&a=b`);
+    const out = logged();
+    expect(out).toContain('/api/m/desk/undo/[redacted]');
+    expect(out).toContain('%2Finvite%2F[redacted]&a=b');
+    expect(out).toContain('%252Finvite%252F[redacted]&a=b');
+    for (const secret of [
+      undo,
+      invite,
+      encodeURIComponent(invite),
+      encodeURIComponent(encodeURIComponent(invite)),
+    ])
+      expect(out).not.toContain(secret);
+  });
 });
 
 describe('redaction rules', () => {

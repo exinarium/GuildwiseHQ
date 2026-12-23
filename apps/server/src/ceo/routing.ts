@@ -18,6 +18,9 @@ import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoActive, ceoReachable } from './state.ts';
 
+/** Items the owner owns although they name no addressee. */
+const OWNERS_UNADDRESSED: readonly string[] = ['recipe_approval', 'deploy_release', 'definition'];
+
 /**
  * Desk routing (docs/design/ceo-front-door.md step 3, replacing the BA reporter's routing of Part B): non-urgent items
  * are held, hidden from the desk, for the CEO's triage (it is woken by the item). The hold ends when the CEO decides or at
@@ -64,7 +67,10 @@ export function createRoutingInterceptor(ctx: Ctx) {
         devopsSwitchItem: !!(data?.devopsSwitch || data?.blockedBy),
         destructive: data?.destructive === true,
         // A starter's or a member's step, or another person's computer, is theirs: the level does not hand it to Ada.
-        addresseeIsOwner: !!addresseeUserId && addresseeUserId === ownerOf.get(orgId),
+        // A recipe, release or new-role notice names no addressee: it is the owner's (and the floor reads `data.ownerOnly`).
+        addresseeIsOwner: addresseeUserId
+          ? addresseeUserId === ownerOf.get(orgId)
+          : OWNERS_UNADDRESSED.includes(subkind ?? ''),
         data,
       });
       return { route, level: involvementOf(ceo.policy).level };

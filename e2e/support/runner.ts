@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
-import { E2E_DIR, paths, ROOT } from './env.ts';
+import { E2E_DIR, IN_AGENT_SESSION, paths, ROOT } from './env.ts';
 
 /**
  * Runner processes started by the tests (pair + start). The default runner (`paths.runnerData`) is the one the M1
@@ -43,6 +43,14 @@ function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.Pro
   };
 }
 
+/** The built runner is a prerequisite of every spec that starts one: fail at once and name it, do not wait for a timeout. */
+export function assertRunnerBuilt(bin: string = paths.runnerBin): void {
+  if (!existsSync(bin))
+    throw new Error(
+      `the built runner is missing: ${bin} (apps/runner/dist/aom-runner.mjs; build it with pnpm --filter runner build)`,
+    );
+}
+
 export function pairRunner(
   server: string,
   code: string,
@@ -50,6 +58,7 @@ export function pairRunner(
   home = paths.runnerData,
   extraEnv: Record<string, string> = {},
 ): string {
+  assertRunnerBuilt();
   return execFileSync(
     'node',
     [
@@ -74,14 +83,14 @@ export function pairRunner(
  * adopts and seals the file then). Never from an agent session: it refuses, like the runner's own guard, and clears no variable.
  */
 export function writeOwnerPolicy(dir: string, policy: Record<string, unknown>): void {
-  if (process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID)
-    throw new Error('the local approval settings are never written from an agent session');
+  assertOwnerTerminal();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, 'policy.json'), `${JSON.stringify(policy)}\n`, { mode: 0o600 });
 }
 
-function assertOwnerTerminal(): void {
-  if (process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID)
+/** Every helper that writes the owner's local approval settings starts here: never from an agent session. */
+export function assertOwnerTerminal(): void {
+  if (IN_AGENT_SESSION)
     throw new Error('the local approval settings are never written from an agent session');
 }
 
@@ -115,6 +124,12 @@ export function grantDevops(home: string, grant: { orgId: string; agentId: strin
   });
 }
 
+/** `guildwise-runner deny <id>` on the runner of `home`, as the owner would type it. */
+export function denyHeld(home: string, holdId: string): string {
+  assertOwnerTerminal();
+  return execFileSync('node', [paths.runnerBin, 'deny', holdId], { env: runnerEnv(home), encoding: 'utf8' });
+}
+
 /** `guildwise-runner approve <id>` at a terminal (it asks; `yes` is typed), as the owner would. Linux and macOS. */
 export function approveHeld(home: string, holdId: string): string {
   assertOwnerTerminal();
@@ -134,6 +149,7 @@ export function approveHeld(home: string, holdId: string): string {
 }
 
 export function addRepoRoot(dir: string, home = paths.runnerData): void {
+  assertRunnerBuilt();
   execFileSync('node', [paths.runnerBin, 'repos', 'add', dir, '--data-dir', home], {
     env: runnerEnv(home),
     encoding: 'utf8',
@@ -141,6 +157,7 @@ export function addRepoRoot(dir: string, home = paths.runnerData): void {
 }
 
 export function startRunner(extraEnv: Record<string, string> = {}, home = paths.runnerData): ChildProcess {
+  assertRunnerBuilt();
   const out = openSync(logFile(home), 'a');
   const child = spawn('node', [paths.runnerBin, 'start', '--mock', '--data-dir', home], {
     env: runnerEnv(home, extraEnv),

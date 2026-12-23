@@ -26,15 +26,16 @@ import { execa } from 'execa';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
-import { protectedGitPaths, refFence } from '../git/harden.ts';
+import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { proxyEnv } from '../sandbox/harness-sandbox.ts';
+import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
 import { harnessWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
-import { lookupBin } from './bin-lookup.ts';
+import { type BinLookup, lookupBin } from './bin-lookup.ts';
 import {
   agentEnv,
   BRANCH_MOVING_DENIED,
@@ -227,6 +228,17 @@ export interface CodexProfileInput {
   dotnetShmDir?: string;
   /** pnpm 12's fixed lock folders under /tmp that passed `usablePnpmLockDirs` (Linux); writable. */
   pnpmLockDirs?: string[];
+  /**
+   * The OS the profile is enforced on (default `process.platform`). On Linux Codex builds a new bubblewrap per command from
+   * this fixed table: a branch deleted during the session would be re-created on the host as an empty mount point (GWP-480).
+   */
+  platform?: NodeJS.Platform;
+  /**
+   * Linux: the session runs inside the main-clone shield, which binds the other branches read-only once at its start
+   * (`branchRefFence`, sandbox/main-clone-shield.ts). The table then keeps only the stable ref fence. Without the shield the
+   * table keeps the whole fence, so the other branches stay read-only. macOS Seatbelt creates nothing: always the whole fence.
+   */
+  shielded?: boolean;
 }
 
 /** `<repo>/.git/worktrees/<name>` of a linked worktree (read from its `.git` file), if `cwd` is one. */
@@ -281,9 +293,13 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
         set(p, 'write');
     }
   }
-  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win)
+  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win); in a shielded Linux
+  // session only the part that never disappears during a session, the shield fences the other branches (GWP-480)
   if (i.gitDirs.length)
-    for (const p of refFence(i.cwd)) fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
+    for (const p of i.shielded && (i.platform ?? process.platform) !== 'darwin'
+      ? stableRefFence(i.cwd)
+      : refFence(i.cwd))
+      fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
   // The same git paths the harness box and the claude policy keep read-only (git, run later outside the sandbox, reads them and
   // some of what they hold starts programs): the worktree's `.git` file and the admin dir's commondir, gitdir, config,
   // config.worktree and hooks. More specific than the writable admin dir / working folder above, so they win there; never
@@ -653,6 +669,12 @@ export interface CodexHost {
   launch?: (l: HarnessLaunch) => Promise<LaunchedHarness>;
   /** Test hook (harness sandbox): the self-test result. */
   harnessProbe?: () => { ok: boolean; reason: string };
+  /** Linux, Codex's own profile: the `sandbox.mainCloneShield` switch (default `auto`). */
+  mainCloneShield?: 'auto' | 'off';
+  /** Test hook (main-clone shield): where bwrap is. */
+  shieldBwrap?: () => BinLookup;
+  /** Test hook (main-clone shield): the nested-bwrap self-test. */
+  shieldProbe?: (roots: string[], bwrap: string) => Promise<ShieldProbe>;
 }
 
 const PROBE_TTL_MS = 10 * 60_000;
@@ -1095,6 +1117,7 @@ export class CodexAdapter implements RuntimeAdapter {
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
+    shielded = false,
   ): CodexProfileInput {
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
     const script = selfCommand('aom').at(-1);
@@ -1102,6 +1125,8 @@ export class CodexAdapter implements RuntimeAdapter {
     return {
       cwd: input.cwd,
       readOnlyCwd,
+      platform: this.host.platform ?? process.platform,
+      ...(shielded ? { shielded: true } : {}),
       sandbox: input.sandbox,
       gitDirs: gitCommonDirs(input.cwd),
       mayCommit,
@@ -1220,8 +1245,32 @@ export class CodexAdapter implements RuntimeAdapter {
       );
   }
 
+  /**
+   * Codex's own profile on Linux: the command inside the main-clone shield (as Claude Code's sessions), built with the stable
+   * ref fence only (GWP-480). When the shield is off or cannot start, the command is built again with the whole fence in the
+   * profile, so the other branches stay read-only. Other platforms: the command as built.
+   */
+  private async shieldedProfiled(
+    cwd: string,
+    build: (shielded: boolean) => CodexCommand,
+  ): Promise<CodexCommand & { wrapped?: true }> {
+    const platform = this.host.platform ?? process.platform;
+    if (platform !== 'linux') return build(false);
+    const cmd = await shieldCommand(build(true), {
+      gitDirs: gitCommonDirs(cwd),
+      cwd,
+      mainCloneShield: this.host.mainCloneShield ?? 'auto',
+      sandboxMode: 'required',
+      platform,
+      ...(this.host.warn ? { warn: this.host.warn } : {}),
+      ...(this.host.shieldBwrap ? { bwrap: this.host.shieldBwrap } : {}),
+      ...(this.host.shieldProbe ? { probe: this.host.shieldProbe } : {}),
+    });
+    return cmd.wrapped ? cmd : build(false);
+  }
+
   private spawn(
-    cmd: CodexCommand,
+    cmd: CodexCommand & { wrapped?: true },
     cwd: string,
     parser: CodexStreamParser,
     logFile: string | undefined,
@@ -1236,6 +1285,7 @@ export class CodexAdapter implements RuntimeAdapter {
       cwd,
       env: cmd.env,
       inheritEnv: false,
+      ...(cmd.wrapped ? { agentWrapped: true } : {}),
       input: cmd.stdin,
       parseLine: (l) => parser.parseLine(l),
       usage: () => parser.usage(),
@@ -1533,37 +1583,39 @@ export class CodexAdapter implements RuntimeAdapter {
     const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
     try {
       await this.prepareLogin(codexHome, input.account);
-      return this.startProfiled(input, perms, edit, codexHome, own);
+      return await this.startProfiled(input, perms, edit, codexHome, own);
     } catch (err) {
       own.remove();
       throw err;
     }
   }
 
-  private startProfiled(
+  private async startProfiled(
     input: ShiftStartInput,
     perms: AgentPermissions,
     edit: boolean,
     codexHome: string,
     own: OwnSessionDir,
-  ): RuntimeSession {
-    const profile = this.profile(input, !edit, edit && perms.mayCommit);
-    const cmd = buildCodexCommand(
-      {
-        prompt: input.prompt,
-        cwd: input.cwd,
-        model: input.agent.model,
-        ...(input.agent.effort ? { effort: input.agent.effort } : {}),
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        shellEnv: this.shellEnv(input),
-        profile,
-        web: perms.allowedTools.includes('web'),
-        codexHome: own.dir,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    this.withExtra(cmd);
+  ): Promise<RuntimeSession> {
+    const cmd = await this.shieldedProfiled(input.cwd, (shielded) => {
+      const c = buildCodexCommand(
+        {
+          prompt: input.prompt,
+          cwd: input.cwd,
+          model: input.agent.model,
+          ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          shellEnv: this.shellEnv(input),
+          profile: this.profile(input, !edit, edit && perms.mayCommit, shielded),
+          web: perms.allowedTools.includes('web'),
+          codexHome: own.dir,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      this.withExtra(c);
+      return c;
+    });
     return this.spawn(
       cmd,
       input.cwd,
@@ -1600,33 +1652,39 @@ export class CodexAdapter implements RuntimeAdapter {
     const { codexHome, own } = this.openSession(input, input.agent.permissions, input.agent.roleKey, false);
     try {
       await this.prepareLogin(codexHome, input.account);
-      return this.startChatProfiled(input, codexHome, own);
+      return await this.startChatProfiled(input, codexHome, own);
     } catch (err) {
       own.remove();
       throw err;
     }
   }
 
-  private startChatProfiled(input: ChatStartInput, codexHome: string, own: OwnSessionDir): RuntimeSession {
+  private async startChatProfiled(
+    input: ChatStartInput,
+    codexHome: string,
+    own: OwnSessionDir,
+  ): Promise<RuntimeSession> {
     // A chat reads: its working folder is read-only (a card's worktree, or the scratch folder of a session turn).
     const readDirs = [...new Set([...(input.readDirs ?? [])])];
-    const profile = this.profile({ ...input, readDirs }, true, false);
-    const cmd = buildCodexCommand(
-      {
-        prompt: input.message,
-        cwd: input.cwd,
-        model: input.agent.model,
-        ...(input.agent.effort ? { effort: input.agent.effort } : {}),
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        shellEnv: this.shellEnv(input),
-        profile,
-        web: input.agent.permissions.allowedTools.includes('web'),
-        codexHome: own.dir,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    this.withExtra(cmd);
+    const cmd = await this.shieldedProfiled(input.cwd, (shielded) => {
+      const c = buildCodexCommand(
+        {
+          prompt: input.message,
+          cwd: input.cwd,
+          model: input.agent.model,
+          ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          shellEnv: this.shellEnv(input),
+          profile: this.profile({ ...input, readDirs }, true, false, shielded),
+          web: input.agent.permissions.allowedTools.includes('web'),
+          codexHome: own.dir,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      this.withExtra(c);
+      return c;
+    });
     return this.spawn(
       cmd,
       input.cwd,
