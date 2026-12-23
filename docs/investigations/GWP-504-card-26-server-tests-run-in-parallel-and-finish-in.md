@@ -661,3 +661,37 @@ come from this branch. The three member-removal tests after the first fail becau
 
 **Still open:** a second complete full run in a row with its summary, and the 1-worker subset run. Both need a devbox
 that is not at load 80+; at that load even the 26-file subset took 575 s at 8 workers.
+
+### 9.7 Seventh build shift (devbox, 2026-12-23 13:28-14:25 SAST): two full runs in a row
+
+Code: `worker-database.ts` no longer has the unreachable `reused` case (an existing marked database is always dropped and
+cloned again; only the migrate fallback migrates); the comments in `worker-database.ts`, `helpers/db.ts` and
+`workerDatabaseName` say every worker process uses `<base>_w<pool id>p<pid>`. `remote-worker-heartbeat` and
+`forms-offline-flow` moved to `SEQUENTIAL` (CPU timing, reasons in `file-groups.ts`): they failed in `gwp504d1` and
+again in `gwp504h1` (below), only in parallel runs; with them, 3 sequential files run first.
+
+Both runs: `AOM_TEST_RUN_ID=<id> AOM_TEST_TIMINGS=<file> timeout 30m pnpm -C apps/server exec vitest run
+--reporter=default --reporter=./test/reporters/file-timings.ts` under `aom-env --timeout 15`, default 8 workers, started
+at load 28 and 14.
+
+| Run | Commit | Wall (vitest summary) | Files | Tests | Failed files |
+|---|---|---|---|---|---|
+| `gwp504h1` | 782f57641 | **671 s** | 792: 782 passed, 9 failed, 1 skipped | 8,019: 7,989 passed, 15 failed, 15 skipped | the 7 below + forms-offline-flow (desk notice not written yet), remote-worker-heartbeat (step `input` instead of `voice`) |
+| `gwp504h2` | b5892cede (those two sequential) | **877 s** | 792: 781 passed, 10 failed, 1 skipped | 8,019: 7,988 passed, 16 failed, 15 skipped | the 7 below + empty-repo, codespaces-bootstrap (both fail in the baseline too) + signed-runner-sweep (1: `2fa login failed: 401 ... the sign-in expired` in `superAdminSession`) |
+
+In both: installer-instances, installer-legacy, installer-release, admin-create, cli-password-stdin (sandbox environment,
+9.1), member-removal 4 and runner-gateway 3 (fail the same on the original config, 9.6). Same file and test counts in both
+(792 / 8,019; development added one file after 9.6). 63 distinct `worker N uses database` names in each, no
+`deadlock detected`, no `too many clients`.
+
+**Not equal:** empty-repo and codespaces-bootstrap failed in the baseline and in `gwp504f1`/`h2` but passed in `h1`
+(flaky before this card); signed-runner-sweep failed once, in `h2` (a 2FA code that expired under load; not checked
+alone in this shift). forms-offline-flow and remote-worker-heartbeat passed in `h2` as sequential files.
+
+**Leftovers.** After `h1` ended normally its teardown dropped 50 databases in 9.4 s and `pg_database` held none of
+`h1` (only the killed `f2`/`g1` ones). `h2` printed its summary at 877 s, then `aom-env` (15 min cap of the shell,
+not the check) stopped it during teardown: 61 `aom_test_gwp504h2_w*` were left. A one-file run on the same id
+(`login-lockout`, 16 passed) logged `dropped worker databases left by an earlier run:` with those 61, and
+`dropped stale worker databases of other runs:` the 8 of `f2` (now over 2 h old): the kill path once more.
+
+Not done: the `AOM_TEST_WORKERS=1` subset run (9.6).
