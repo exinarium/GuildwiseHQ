@@ -223,6 +223,7 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
           rule: rpc.rule,
           remedy: rpc.remedy === 'undo' ? 'undo' : 'none',
           makeRule: true,
+          compensate: false,
           threadId: turn.thread_id,
           viaCeo: true,
         });

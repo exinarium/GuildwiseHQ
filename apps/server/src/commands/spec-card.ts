@@ -24,6 +24,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from '../dispatcher/ba-agent-sql.ts';
+import { cardOutsideOf } from '../runner-gateway/brief.ts';
 import { copyBacklogLinksIn } from './backlog.ts';
 import { needsRepoScoping, resolveRepo } from './card-repo.ts';
 import {
@@ -223,12 +224,22 @@ export async function buildSpecCardTask(
     if (typeof v === 'string') fields[k] = v;
     else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) fields[k] = v.join('\n');
   }
+  const outside = await cardOutsideOf(db, card.id, card.org_id);
   return {
     cardId: card.id,
     ref: card.ref,
     title: card.title,
     cardType: card.card_type,
     projectKey: card.project_key,
+    ...(outside
+      ? {
+          outside: {
+            label: outside.label ?? (outside.kind === 'webhook' ? 'Webhook' : 'E-mail'),
+            fields: outside.fields,
+            title: outside.title,
+          },
+        }
+      : {}),
     fields,
     missing: split.fields,
     listFields: split.lists,

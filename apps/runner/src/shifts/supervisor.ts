@@ -245,6 +245,7 @@ import {
   OUTSIDE_HINT,
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
+  scanRpcRefusal,
   shiftTexts,
 } from '../devops/requests.ts';
 import {
@@ -352,7 +353,7 @@ import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
 import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
-import { isMaintenanceRpc } from '../maintenance/rpc.ts';
+import { isMaintenanceChangeRpc, isMaintenanceRpc, KIND_OF } from '../maintenance/rpc.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
@@ -591,6 +592,8 @@ export interface ShiftTransport {
 export interface SupervisorDeps {
   /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
   onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
+  /** The scratch `.git` is gone (removed at shift start, or absent): the alert raised for it is cleared. */
+  onScratchGitGone?: (agentId: string, path: string) => void;
   /**
    * The maintenance permission's runner-side actions (`aom maintenance ...`). A verb reaches `handle` only from a DevOps
    * shift whose organization has the permission on for the verb's kind; otherwise it takes today's path unchanged.
@@ -1611,14 +1614,26 @@ export class ShiftSupervisor {
     return false;
   }
 
-  private cleanScratchGitAtStart(msg: ShiftStartMsg, scratch: string): void {
+  private cleanScratchGitAtStart(msg: ShiftStartMsg, sb: Pick<Sandbox, 'scratch' | 'tmp'>): void {
     const agentId = msg.agent.agentId;
     cleanScratchGit({
       agentId,
       shiftId: msg.shiftId,
-      scratch,
+      scratch: sb.scratch,
+      // the shift start owns the decision here; ensureSandbox below gets keepScratchGit: true
+      keepScratchGit: false,
       otherShiftOfAgent: () => this.otherShiftOfAgent(agentId, msg.shiftId),
+      // the starting shift holds the agent TMPDIR only after ensureSandbox: a hold here is a chat, delegate or shift
+      held: () => agentTmpHeld(sb.tmp),
       log: this.log,
+      onGone: (agent, path) => {
+        this.scratchGitAlerts.delete(`${agent}\0${path}`);
+        try {
+          this.deps.onScratchGitGone?.(agent, path);
+        } catch (err) {
+          this.log.warn(`could not clear the scratch .git step: ${String(err)}`);
+        }
+      },
       onRealContent: (agent, path, entries: ScratchGitEntry[]) => {
         const list = entries.map((e) => `${e.path} (${e.size} bytes)`).join(', ');
         const key = `${agent}\0${path}`;
@@ -2162,7 +2177,7 @@ export class ShiftSupervisor {
     const acct = accountKey === 'main' ? undefined : accountKey;
     // a leftover scrub stub `.git` in scratch would stop every Bash call of the shift: removed before the box is built
     // (and before ensureSandbox, which would otherwise move it aside without asking whether another shift uses it)
-    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct).scratch);
+    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct));
     const sandbox = await ensureSandbox(paths, msg.agent.agentId, msg.agent.name, identity, acct, {
       log: this.log,
       keepScratchGit: true,
@@ -3931,6 +3946,7 @@ export class ShiftSupervisor {
             ...(s.identity ? { identity: { name: s.identity.name, email: s.identity.email } } : {}),
           }
         : {}),
+      ...(s.sandbox ? { agentTmp: s.sandbox.tmp } : {}),
     };
   }
 
@@ -3997,6 +4013,11 @@ export class ShiftSupervisor {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
       rpc: async (req: IpcRpcRequest) => {
+        // a read-only scan never changes the machine under the maintenance permission: its change verbs (benchmark start,
+        // tool folder restore) are refused here, before the permission is looked up, so no grant can open them. The read
+        // verbs (benchmark status, restore points) take the path below as today.
+        if (isReadOnlyScan(s.msg) && isMaintenanceChangeRpc(req.method))
+          return this.refuseMaintenanceInScan(s, req.method);
         // the maintenance permission: answered by the runner only for a DevOps shift of an organization that has it on
         // for the verb's kind; otherwise the verb falls through untouched (the box refusal, or the server), as today
         if (
@@ -4022,10 +4043,7 @@ export class ShiftSupervisor {
           );
         // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
         if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
-          return {
-            ok: false,
-            error: `\`${req.method}\` is not available in a read-only scan`,
-          } as IpcRpcResponse;
+          return { ok: false, error: scanRpcRefusal(req.method) } as IpcRpcResponse;
         // The maintenance permission's verbs are answered by the runner, which checks the permission first (also in the
         // box: the runner, not the session, decides what is removed or run). The scope query is the runner's own.
         if (req.method === 'maintenance.containers') return this.maintenanceContainersRpc(s, req.params);
@@ -5323,6 +5341,24 @@ export class ShiftSupervisor {
           command: maintenanceRemovalText(r),
         });
     return swept;
+  }
+
+  /**
+   * A maintenance verb that changes the machine, asked by a read-only scan: refused and logged like the other refusals at
+   * this dispatch point. The permission is never read (neither `maintenance.allowed` nor `maintenanceAllowed/Refusal`).
+   * The log line is built from the verb only; without an organization nothing is logged.
+   */
+  private refuseMaintenanceInScan(s: ActiveShift, method: string): IpcRpcResponse {
+    const kind = KIND_OF[method];
+    if (kind && s.msg.orgId)
+      this.recordMaintenance({
+        orgId: s.msg.orgId,
+        kind,
+        sessionRef: s.msg.shiftId,
+        decision: 'refused',
+        command: `${method} refused: not available in a read-only scan (the maintenance permission was not checked)`,
+      });
+    return { ok: false, error: scanRpcRefusal(method) };
   }
 
   /** `aom maintenance containers [--dry-run]` from a DevOps request shift. */

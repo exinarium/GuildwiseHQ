@@ -550,9 +550,19 @@ describe('the already-deployed shortcut does not hide a missing companion', () =
     return t.slice(at, t.indexOf('\n}\n', at) + 3);
   };
   const runShortcut = (running: string[]) => {
-    const fns = ['svc_running', 'find_missing_companions', 'no_companion_missing'].map(fn).join('');
+    const fns = [
+      'svc_running',
+      'svc_state',
+      'companion_ok',
+      'find_missing_companions',
+      'no_companion_missing',
+    ]
+      .map(fn)
+      .join('');
     const script = [
       'SERVICE=app',
+      "ONE_SHOT=' '",
+      (t.match(/^is_one_shot\(\) .*$/m) as RegExpMatchArray)[0],
       `dc() { case "$1" in --profile) shift 2;; esac; case "$1" in config) printf 'app\\ncaddy\\n';; ps) case " ${running.join(' ')} " in *" $3 "*) echo "id-$3";; esac;; esac; }`,
       'docker() { echo true; }',
       fns,
@@ -571,5 +581,237 @@ describe('the already-deployed shortcut does not hide a missing companion', () =
   });
   it('running-state lookup also tries all profiles', () => {
     expect(fn('svc_running')).toContain("dc --profile '*' ps -q");
+  });
+});
+
+describe('one-time compose services (migrations, init jobs) among the companions', () => {
+  /** What `docker compose config` prints for app + proxy + migrate + init, with long-running services around them. */
+  const CONFIG = [
+    'name: shop',
+    'services:',
+    '  app:',
+    '    depends_on:',
+    '      init:',
+    '        condition: service_completed_successfully',
+    '        required: true',
+    '      db:',
+    '        condition: service_started',
+    '        required: true',
+    '    image: shop-app',
+    '  db:',
+    '    environment:',
+    '      NOTE: |',
+    '        restart: no',
+    '    image: postgres:17',
+    '  init:',
+    '    image: busybox',
+    '  migrate:',
+    '    command:',
+    '      - sh',
+    '      - -c',
+    '      - exit 0',
+    '    restart: "no"',
+    '  proxy:',
+    '    depends_on:',
+    '      app:',
+    '        condition: service_started',
+    '        required: true',
+    '    restart: unless-stopped',
+    '  worker:',
+    '    restart: always',
+    'networks:',
+    '  default:',
+    '    name: shop_default',
+    '',
+  ].join('\n');
+  const SERVICES = ['app', 'db', 'init', 'migrate', 'proxy', 'worker'];
+
+  const withCompanions = (companions?: string[]) => {
+    const input = FIRST_ADOPTER() as unknown as {
+      environments: Array<{ steps: Array<Record<string, unknown>> }>;
+    };
+    const env = input.environments[0] as (typeof input.environments)[number];
+    env.steps = env.steps.map((s) =>
+      s.kind === 'compose_up_local' && companions ? { ...s, companions } : s,
+    );
+    return input;
+  };
+  const script = (companions?: string[]) => fileOf(compile(withCompanions(companions)), 'scripts/uat.sh');
+
+  /** The companion part of the generated script, run in bash against stubbed `dc`/`docker`. */
+  const run = (
+    t: string,
+    states: Record<string, string>,
+    body: string,
+    opts: { afterUp?: Record<string, string>; config?: string } = {},
+  ) => {
+    const start = t.indexOf('svc_running() {');
+    const end = t.indexOf('no_companion_missing() {');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const fns = t.slice(start, t.indexOf('\n}\n', end) + 3);
+    const tailAt = t.indexOf('# start the companions that are not running');
+    const tail = t.slice(tailAt, t.indexOf('FINISHED=1', tailAt));
+    const assoc = (m: Record<string, string>) =>
+      Object.entries(m)
+        .map(([k, v]) => `[${shq(k)}]=${shq(v)}`)
+        .join(' ');
+    const harness = [
+      'set -euo pipefail',
+      'say() { printf \'%s\\n\' "$*"; }',
+      'die() { printf \'AOM: %s\\n\' "$*" >&2; exit 1; }',
+      'would() { say "would: $*"; }',
+      'sleep() { :; }',
+      'SERVICE=app',
+      `declare -A STATE=(${assoc(states)})`,
+      `declare -A AFTER_UP=(${assoc(opts.afterUp ?? {})})`,
+      `CONFIG=${shq(opts.config ?? CONFIG)}`,
+      `SERVICES=${shq(SERVICES.join(' '))}`,
+      'dc() {',
+      '  case "$1" in --profile) shift 2 ;; esac',
+      '  case "$1" in',
+      `    config) [ "$CONFIG" != FAIL ] || return 1; if [ "\${2:-}" = --services ]; then printf '%s\\n' $SERVICES; else printf '%s' "$CONFIG"; fi ;;`,
+      '    ps)',
+      '      if [ "$2" = -a ]; then [ -z "${STATE[$4]:-}" ] || echo "id-$4"',
+      '      else case "${STATE[$3]:-}" in running*) echo "id-$3" ;; esac; fi ;;',
+      '    up)',
+      '      local a',
+      '      for a in "$@"; do case "$a" in up|-*) ;; *) echo "UP $a" >&2; STATE[$a]="${AFTER_UP[$a]:-running 0}" ;; esac; done ;;',
+      '  esac',
+      '  return 0',
+      '}',
+      'docker() {',
+      '  local s="${4#id-}"',
+      '  case "$3" in',
+      `    *Running*) case "\${STATE[$s]:-}" in running*) echo true ;; *) echo false ;; esac ;;`,
+      '    *) echo "${STATE[$s]:-}" ;;',
+      '  esac',
+      '}',
+      fns,
+      body.replace('@TAIL', tail),
+    ].join('\n');
+    const r = spawnSync('bash', ['-c', harness], { encoding: 'utf8' });
+    return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+  };
+  const oneShotOf = (t: string, config = CONFIG) => run(t, {}, 'printf "%s" "$ONE_SHOT"', { config }).out;
+  const missing = (t: string, states: Record<string, string>) =>
+    run(t, states, 'find_missing_companions; echo "${missing_cs[*]:-}"').out;
+
+  it('finds restart "no" and a service_completed_successfully dependency, nothing else', () => {
+    // migrate: restart "no"; init: the app waits for it to complete. db has "restart: no" only inside a value,
+    // proxy and worker restart, and a service without a restart key is long-running.
+    expect(oneShotOf(script()).split(' ').sort()).toEqual(['init', 'migrate']);
+  });
+
+  it('reads an unquoted restart: no and single quotes too, and finds none in a file without one-time services', () => {
+    const t = script();
+    expect(
+      oneShotOf(t, "services:\n  a:\n    restart: no\n  b:\n    restart: 'no'\n  c:\n    image: x\n"),
+    ).toBe('a b');
+    expect(oneShotOf(t, 'services:\n  a:\n    restart: always\n  b:\n    image: x\n')).toBe('');
+  });
+
+  it('treats every service as long-running when the configuration cannot be read', () => {
+    const r = run(script(), {}, 'printf "[%s]" "$ONE_SHOT"', { config: '' });
+    expect(r.code).toBe(0);
+    expect(r.out).toBe('[  ]');
+    const failed = run(script(), {}, 'printf "[%s]" "$ONE_SHOT"', { config: 'FAIL' });
+    expect(failed.code).toBe(0);
+    expect(failed.out).toBe('[  ]');
+  });
+
+  it('default set: a one-time service is never missing, a long-running one is missing until it runs', () => {
+    const t = script();
+    const running = { app: 'running 0', db: 'running 0', proxy: 'running 0', worker: 'running 0' };
+    expect(missing(t, running)).toBe('');
+    expect(missing(t, { ...running, migrate: 'exited 1', init: 'exited 0' })).toBe('');
+    expect(missing(t, { ...running, proxy: 'exited 0' })).toBe('proxy');
+    expect(missing(t, { app: 'running 0', db: 'running 0', worker: 'running 0' })).toBe('proxy');
+  });
+
+  it('a listed one-time service is in place once it has exited 0, and missing otherwise', () => {
+    const t = script(['proxy', 'migrate']);
+    expect(missing(t, { proxy: 'running 0', migrate: 'exited 0' })).toBe('');
+    expect(missing(t, { proxy: 'running 0', migrate: 'exited 1' })).toBe('migrate');
+    expect(missing(t, { proxy: 'running 0' })).toBe('migrate');
+    expect(missing(t, { proxy: 'exited 0', migrate: 'exited 0' })).toBe('proxy');
+  });
+
+  it('a one-time service that exited 0 does not stop the already-deployed shortcut', () => {
+    const t = script(['proxy', 'migrate']);
+    const r = run(t, { proxy: 'running 0', migrate: 'exited 0' }, 'no_companion_missing && echo SHORTCUT');
+    expect(r.out).toBe('SHORTCUT');
+  });
+
+  it('deploying twice: the first run starts and waits for the one-time service, the second has nothing to do', () => {
+    const t = script(['proxy', 'migrate']);
+    const first = run(t, { app: 'running 0', proxy: 'running 0' }, '@TAIL', {
+      afterUp: { migrate: 'exited 0' },
+    });
+    expect(first.code).toBe(0);
+    expect(first.err).toBe('UP migrate');
+    expect(first.out).toContain('ran one-time service migrate (exit code 0)');
+    const second = run(t, { app: 'running 0', proxy: 'running 0', migrate: 'exited 0' }, '@TAIL');
+    expect(second.code).toBe(0);
+    expect(second.out).toContain('no companion needed starting');
+  });
+
+  it('a one-time service that exits with an error fails the deploy, naming the service and the code', () => {
+    const t = script(['proxy', 'migrate']);
+    const r = run(t, { app: 'running 0', proxy: 'running 0' }, '@TAIL', { afterUp: { migrate: 'exited 3' } });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(
+      'AOM: the one-time service migrate failed with exit code 3 (see: docker compose logs migrate)',
+    );
+  });
+
+  it('waits while a one-time service runs and gives up after the time limit', () => {
+    const t = script(['migrate']);
+    const r = run(t, { app: 'running 0' }, '@TAIL', { afterUp: { migrate: 'running 0' } });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('AOM: the one-time service migrate did not finish within 300s');
+  });
+
+  it('a one-time service without a container after the start fails the deploy', () => {
+    const t = script(['migrate']);
+    const r = run(t, { app: 'running 0' }, 'STATE=([app]="running 0"); dc() { :; }; wait_one_shot migrate');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('AOM: the one-time service migrate has no container after it was started');
+  });
+
+  it('a long-running companion keeps the strict check: started and running passes, not running fails', () => {
+    const t = script();
+    const base = { app: 'running 0', db: 'running 0', worker: 'running 0' };
+    const ok = run(t, base, '@TAIL');
+    expect(ok.code).toBe(0);
+    expect(ok.out).toContain('started companion proxy');
+    const bad = run(t, base, '@TAIL', { afterUp: { proxy: 'exited 0' } });
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('AOM: the companion proxy is not running after it was started');
+  });
+
+  it('the dry run names a one-time service it would run and starts nothing', () => {
+    const t = script(['proxy', 'migrate']);
+    const dry = t.slice(t.indexOf('if [ "$DRY_RUN" = 1 ]; then\n  would "check'));
+    const head = dry.slice(0, dry.indexOf('exit 0'));
+    expect(head).toContain('would "run $s once (it has not finished successfully yet)"');
+    expect(head).toContain('would "start $s (not running)"');
+    expect(head).not.toContain(' up ');
+  });
+
+  it('svc_running is unchanged and one-time detection is set up before the shortcut', () => {
+    const t = script();
+    expect(t).toContain(
+      [
+        'svc_running() {',
+        '  local id',
+        `  id="$({ dc --profile '*' ps -q "$1" 2>/dev/null || dc ps -q "$1" 2>/dev/null; } | head -n 1)" || id=`,
+        '  [ -n "$id" ] || return 1',
+        `  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]`,
+        '}',
+      ].join('\n'),
+    );
+    expect(t.indexOf('ONE_SHOT=" $(')).toBeLessThan(t.indexOf('already deployed'));
+    expect(t).toContain('    ! is_one_shot "$s" || continue');
+    expect(script(['proxy'])).not.toContain('    ! is_one_shot "$s" || continue');
   });
 });

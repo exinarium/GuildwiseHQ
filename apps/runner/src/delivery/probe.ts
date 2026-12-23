@@ -255,6 +255,28 @@ export function parseComposeStructure(path: string, text: string, project?: stri
       .filter((p): p is string => typeof p === 'string' && !!p)
       .map((p) => p.slice(0, 200))
       .slice(0, 20);
+    // `restart: no` arrives as the string "no" (YAML 1.2); a 1.1-style boolean false means the same
+    const restart =
+      typeof s.restart === 'string' && s.restart
+        ? s.restart.slice(0, 40)
+        : s.restart === false
+          ? 'no'
+          : undefined;
+    const dependsOn = (
+      Array.isArray(s.depends_on)
+        ? s.depends_on
+            .filter((x): x is string => typeof x === 'string' && !!x)
+            .map((service) => ({ service: service.slice(0, 200) }))
+        : s.depends_on && typeof s.depends_on === 'object'
+          ? Object.entries(s.depends_on as Record<string, unknown>).map(([service, v]) => {
+              const c = v && typeof v === 'object' ? (v as { condition?: unknown }).condition : undefined;
+              return {
+                service: service.slice(0, 200),
+                ...(typeof c === 'string' && c ? { condition: c.slice(0, 60) } : {}),
+              };
+            })
+          : []
+    ).slice(0, 20);
     const { environment: _env, ...withoutEnv } = s;
     void _env;
     const database = image ? DB_IMAGES.find(([re]) => re.test(image))?.[1] : undefined;
@@ -269,6 +291,8 @@ export function parseComposeStructure(path: string, text: string, project?: stri
       vars: [...new Set([...varsIn(withoutEnv), ...varsIn(s.environment)])].slice(0, 40),
       ...(database ? { database } : {}),
       ...(profiles.length ? { profiles } : {}),
+      ...(restart ? { restart } : {}),
+      ...(dependsOn.length ? { dependsOn } : {}),
     });
   }
   const vols = d.volumes && typeof d.volumes === 'object' ? Object.keys(d.volumes as object) : [];

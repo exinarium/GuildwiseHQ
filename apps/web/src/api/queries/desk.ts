@@ -2,6 +2,7 @@ import {
   type AcknowledgeAllCeoDecisionsResponse,
   type AnswerDeskItemRequest,
   type AnswerDeskItemResponse,
+  type CompensationResult,
   type CorrectCeoDecisionRequest,
   type DeskHistoryResponse,
   DeskHistoryResponseSchema,
@@ -81,6 +82,16 @@ export const useAcknowledgeAllCeoDecisions = () =>
     post<AcknowledgeAllCeoDecisionsResponse>('/desk/ceo-decisions/acknowledge-all', {}),
   );
 export const useCorrectCeoDecision = () =>
-  useDeskAction((v: { id: string; body: CorrectCeoDecisionRequest }) =>
-    post<{ applied: string | null }>(`/desk/${v.id}/ceo-decision/correct`, v.body),
+  useDeskAction(
+    (v: {
+      id: string;
+      body: Omit<CorrectCeoDecisionRequest, 'compensate' | 'applyNow'> & {
+        applyNow?: boolean;
+        compensate?: boolean;
+      };
+    }) =>
+      post<{ applied: string | null; compensation: CompensationResult | null }>(
+        `/desk/${v.id}/ceo-decision/correct`,
+        v.body,
+      ),
   );

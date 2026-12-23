@@ -35,6 +35,8 @@ export const backlogEvents = [
           cardRef: z.string().optional(),
         }),
       ]),
+      /** A public API key wrote the title and description. Absent on old events (read as not key-written). */
+      outside: OutsideMark.optional(),
     }),
   ),
   defineEvent(
@@ -45,6 +47,10 @@ export const backlogEvents = [
       description: z.string().max(8000).optional(),
       priority: BacklogPriority.optional(),
       tags: z.array(BacklogTag).max(20).optional(),
+      /** A public API key wrote the `title` / `description` in this payload. */
+      outside: OutsideMark.optional(),
+      /** A person replaced the key-written text of these fields on the web: their mark clears. */
+      outsideCleared: z.array(z.enum(['title', 'description'])).optional(),
     }),
   ),
   defineEvent('BacklogItemFlagged', z.object({ itemId: Id, flagged: z.boolean() })),

@@ -3,7 +3,7 @@
 An organization API key can create a card in one of its projects, change a card's fields (the repository included) and
 add a comment to a card. Each request runs the same server commands as the web app, as the key's operator user, so the
 validation, the events, the card history and the permissions are the web app's. Text a key writes is outside content:
-agents see it inside an untrusted block labelled `API key "<key name>"`, never as instructions.
+agents see it inside an untrusted block labelled `API key "<key name>"`, never as instructions (see the trust model in the [README](README.md#trust-model-key-text-is-outside-content)).
 
 Design: `docs/investigations/GWP-401-api-1-public-api-with-keys-design-part-of-2-0-the.md` (API-1, 4.2, 5.1, 8.2, 10)
 and `docs/investigations/GWP-428-api-4b-api-v1-write-endpoints-for-cards-all-fields.md`.

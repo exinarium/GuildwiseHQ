@@ -19,3 +19,13 @@ export const KIND_OF: Readonly<Record<string, MaintenanceKind>> = {
 };
 
 export const isMaintenanceRpc = (method: string): boolean => Object.hasOwn(KIND_OF, method);
+
+/** The maintenance verbs that only read (a run's state, the restore points): a read-only scan keeps them as today. */
+export const MAINTENANCE_READ_RPC: ReadonlySet<string> = new Set([
+  MAINTENANCE_RPC.benchmarkStatus,
+  MAINTENANCE_RPC.restoreList,
+]);
+
+/** A maintenance verb that changes the machine: every one not listed as read-only (a read-only scan never reaches it). */
+export const isMaintenanceChangeRpc = (method: string): boolean =>
+  isMaintenanceRpc(method) && !MAINTENANCE_READ_RPC.has(method);

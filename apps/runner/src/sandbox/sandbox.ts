@@ -342,7 +342,10 @@ export async function ensureSandbox(
   /** Where a pnpm lock folder that cannot be granted is reported (default: stderr). */
   opts: {
     log?: Logger;
-    /** The caller deals with a `.git` in scratch itself (the shift start's stub check): it is left as it is here. */
+    /**
+     * The caller deals with a `.git` in scratch itself (the shift start's stub check), or a live shift, chat or delegate
+     * of the agent uses the folder: it is left as it is here. Every caller in the product passes it explicitly.
+     */
     keepScratchGit?: boolean;
   } = {},
 ): Promise<Sandbox> {

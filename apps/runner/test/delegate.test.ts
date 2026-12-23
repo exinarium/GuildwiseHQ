@@ -29,6 +29,7 @@ import {
 } from '../src/delegate/delegate.ts';
 import type { ShiftIpcHandler } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { agentTmpDir, agentTmpHeld, holdAgentTmp } from '../src/sandbox/sandbox.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -1455,5 +1456,58 @@ describe('the commit identity of a child', () => {
     expect((await run(s, { target: 'pk:coder', task: 'x' }, { ...base, identity: BOT })).ok).toBe(true);
     expect(configs).toHaveLength(2);
     for (const c of configs) expect(c).not.toContain(BOT.name);
+  });
+});
+
+describe("a delegate holds its caller agent's TMPDIR while it runs", () => {
+  /** Records, when the child starts, whether the caller agent's TMPDIR is held. */
+  const watching = (o: ScriptOpts, agentTmp: () => string) => {
+    const a = scripted(o);
+    const seen: boolean[] = [];
+    const startChat = a.startChat?.bind(a);
+    a.startChat = async (input: ChatStartInput) => {
+      seen.push(agentTmpHeld(agentTmp()));
+      const session = await startChat?.(input);
+      if (!session) throw new Error('no chat session');
+      return session;
+    };
+    return { a, seen };
+  };
+
+  it.each([
+    ['ends normally', {}, {}],
+    ['fails', { exitCode: 3 }, {}],
+    ['times out', { hang: true }, { timeoutMs: 80 }],
+  ] as const)('held during the run, released when it %s', async (_n, script, over) => {
+    let agentTmp = '';
+    const { a, seen } = watching(script, () => agentTmp);
+    const s = setup([a], over);
+    agentTmp = agentTmpDir(s.paths, 'caller-agent');
+    expect(agentTmpHeld(agentTmp)).toBe(false);
+    await run(s, { target: 'security', task: 'x' }, { ...CALLER, agentTmp });
+    expect(seen).toEqual([true]);
+    expect(agentTmpHeld(agentTmp)).toBe(false);
+  });
+
+  it('keeps a hold the caller still has', async () => {
+    let agentTmp = '';
+    const { a } = watching({}, () => agentTmp);
+    const s = setup([a]);
+    agentTmp = agentTmpDir(s.paths, 'caller-agent');
+    const release = holdAgentTmp({ tmp: agentTmp });
+    try {
+      await run(s, { target: 'security', task: 'x' }, { ...CALLER, agentTmp });
+      expect(agentTmpHeld(agentTmp)).toBe(true);
+    } finally {
+      release();
+    }
+    expect(agentTmpHeld(agentTmp)).toBe(false);
+  });
+
+  it('without agentTmp nothing of the caller is held', async () => {
+    const s = setup([scripted()]);
+    const agentTmp = agentTmpDir(s.paths, 'caller-agent');
+    await run(s, { target: 'security', task: 'x' });
+    expect(agentTmpHeld(agentTmp)).toBe(false);
   });
 });

@@ -1,8 +1,10 @@
+import { oneShotServiceNames } from '@aom/shared';
 import type { Answers, Stack } from './answers.ts';
 
 /**
  * This computer: the other services of the compose file that are started when they are not running (a proxy next to
- * the app). Default: every service that is not under a profile. They are never rebuilt or recreated.
+ * the app). Default: every service that is not under a profile and does not run once and stop (a migration or init
+ * job: `restart: "no"`, or waited for until it completes). They are never rebuilt or recreated.
  */
 export function CompanionServices({
   answers,
@@ -18,7 +20,10 @@ export function CompanionServices({
   for (const n of chosen ?? [])
     if (!others.some((s) => s.name === n)) others.push({ name: n } as (typeof others)[number]);
   if (others.length === 0) return null;
-  const isOn = (name: string, profiled: boolean) => (chosen ? chosen.includes(name) : !profiled);
+  // from every service of the file: the app itself is often the one that waits for a one-time service
+  const oneShot = oneShotServiceNames(stack?.services ?? []);
+  const isOn = (name: string, profiled: boolean) =>
+    chosen ? chosen.includes(name) : !profiled && !oneShot.has(name);
   const toggle = (name: string, on: boolean) => {
     const now = others
       .filter((s) => (s.name === name ? on : isOn(s.name, !!s.profiles?.length)))
@@ -30,7 +35,8 @@ export function CompanionServices({
       <span className="text-sm font-medium text-fg">Other services this computer starts</span>
       <p className="text-sm text-fg-muted">
         Started when they are not running, after the app is up (never rebuilt, never restarted). Services that
-        belong to a profile are not started unless you tick them.
+        belong to a profile are not started unless you tick them. Services that run once and stop (restart
+        "no", or waited for until they complete) are not started unless you tick them.
       </p>
       {others.map((s) => {
         const profiled = !!s.profiles?.length;
@@ -46,6 +52,7 @@ export function CompanionServices({
             <span>
               {s.name}
               {profiled ? ' (under a profile)' : ''}
+              {oneShot.has(s.name) ? ' (runs once)' : ''}
             </span>
           </label>
         );

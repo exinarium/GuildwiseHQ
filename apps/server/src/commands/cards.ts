@@ -206,7 +206,8 @@ const changeableCard = async (tx: Tx, user: AuthSession['user'], idOrRef: string
 /** Which card text an outside writer set. A mark is only ever widened, never removed. */
 export interface OutsideMark {
   source: 'api_key';
-  keyId: string;
+  /** Absent when the key cannot be found any more (the label then says only "API key"). */
+  keyId?: string;
   fields: string[];
   title: boolean;
 }
@@ -220,7 +221,7 @@ async function markOutside(tx: Tx, orgId: string, cardId: string, m: OutsideMark
        fields = ARRAY(SELECT DISTINCT unnest(card_untrusted.fields || EXCLUDED.fields) ORDER BY 1),
        title = card_untrusted.title OR EXCLUDED.title,
        key_id = COALESCE(card_untrusted.key_id, EXCLUDED.key_id)`,
-    [cardId, orgId, m.source, m.keyId, m.fields, m.title],
+    [cardId, orgId, m.source, m.keyId ?? null, m.fields, m.title],
   );
 }
 

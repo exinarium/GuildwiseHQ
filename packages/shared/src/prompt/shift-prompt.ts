@@ -677,8 +677,10 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
           m.untrusted
             ? `- ${m.authorName} (${m.kind}, ${m.at}):\n${renderUntrusted(
                 m.untrustedSource === 'api_key'
-                  ? `Message written through an API key by ${m.authorName}`
-                  : `E-mail reply from ${m.authorName}`,
+                  ? `API key comment by ${oneLineText(m.authorName, 80)}`
+                  : m.untrustedSource === 'email'
+                    ? `E-mail reply from ${m.authorName}`
+                    : `Outside message from ${oneLineText(m.authorName, 80)}`,
                 m.body,
               )}`
             : `- ${oneLineText(m.authorName, 80)} (${m.kind}, ${m.at}):\n${renderOrgText(`Message from ${oneLineText(m.authorName, 80)}`, m.body)}`,

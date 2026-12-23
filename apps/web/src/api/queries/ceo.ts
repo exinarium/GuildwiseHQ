@@ -116,12 +116,12 @@ export const useChooseFirstInvolvement = () => {
 export const useResetCeoPolicy = () =>
   useCeoMutation(() => post<CeoPolicyDto>('/ceo/policy/reset', { confirmDelegation: true }));
 
-/** Undo an action of the CEO; refreshes the desk too. */
+/** Undo an action of the CEO; refreshes the desk too (and the backlog: an undone drop reopens an item). */
 export const useUndoCeoAction = () =>
   useCeoMutation(
     (id: string) =>
       post<{ kind: 'inverse' | 'compensating'; message: string }>(`/ceo/actions/${id}/undo`, {}),
-    ['desk', 'board', 'card', 'agents'],
+    ['desk', 'board', 'card', 'agents', 'backlog'],
   );
 
 export const useAddCeoMemory = () =>

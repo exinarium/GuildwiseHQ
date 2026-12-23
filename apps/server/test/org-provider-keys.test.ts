@@ -7,6 +7,7 @@ import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { providerCapProblem, providerCapState } from '../src/provider-keys/caps.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { designer, emptyScopeRole } from './helpers/designer.ts';
 import { FakeRunner } from './helpers/fake-runner.ts';
 import { shiftHelpers } from './helpers/shifts.ts';
 import { createWorld, markOnline, pairWorkstation, until, type World, worksFor } from './helpers/world.ts';
@@ -1040,19 +1041,20 @@ describe('who may run what: the role check is the same for every harness runtime
       },
     });
 
-  it('refuses a tester (browser), a writer (path-limited) and a shell-less analyst on Codex, but lets the shell-less roles onto Gemini and opencode', async () => {
-    const roleKeys = BUILTIN_ROLES.map((x) => x.key);
-    const tester = roleKeys.includes('tester') ? 'tester' : undefined;
-    if (tester) {
-      for (const [rt, model] of [
-        ['codex', 'gpt-6.1-sol'],
-        ['gemini', 'gemini-2.5-pro'],
-        ['opencode', 'openai/gpt-5'],
-      ] as const) {
-        const res = await hireWith(tester, rt, model);
-        expect(res.status, rt).toBe(400);
-        expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
-      }
+  it('hires a tester on Codex, Gemini and opencode, refuses a role whose writes none of them can limit, and lets the builder, architect and writer on', async () => {
+    expect(BUILTIN_ROLES.map((x) => x.key)).toContain('tester');
+    // a custom role with edit and an empty write scope: no harness runtime can limit its writes
+    await designer(w).publish('roles', emptyScopeRole('scoped-provider-keys'));
+    for (const [rt, model] of [
+      ['codex', 'gpt-6.1-sol'],
+      ['gemini', 'gemini-2.5-pro'],
+      ['opencode', 'openai/gpt-5'],
+    ] as const) {
+      const tester = await hireWith('tester', rt, model);
+      expect(tester.status, `tester on ${rt}: ${JSON.stringify(tester.body)}`).toBe(201);
+      const res = await hireWith('scoped-provider-keys', rt, model);
+      expect(res.status, rt).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
     }
     const builder = await hireWith('builder', 'gemini', 'gemini-2.5-pro');
     expect(builder.status).toBe(201);

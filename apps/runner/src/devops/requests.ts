@@ -95,6 +95,10 @@ export const SCAN_RPC_ALLOWED: ReadonlySet<string> = new Set([
   'devops.audit',
 ]);
 
+/** T3: the answer to a verb a read-only scan may not call. */
+export const scanRpcRefusal = (method: string): string =>
+  `\`${method}\` is not available in a read-only scan`;
+
 /** The app repositories of a DevOps shift's plan for the guard (no secret); nothing when no repository is on an app. */
 function appRepoGuard(
   msg: ShiftStartMsg,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CompensationResultSchema } from './compensation.ts';
 
 /** "Decided for you" and "Handled by the team" (GW2-07 4.2, 4.3 and the glossary in section 13): words, links, text. */
 
@@ -45,6 +46,8 @@ export const DecidedEntrySchema = z.object({
   undoable: z.boolean(),
   undone: z.boolean(),
   corrected: z.boolean(),
+  /** The way back the owner took when correcting it (a revert card, the previous release, a new hire). */
+  compensation: CompensationResultSchema.nullable().optional(),
   subject: DecidedSubjectSchema.nullable(),
   change: DecidedChangeSchema.nullable(),
   /** "Do this instead": the other answers of the question (answers only). */

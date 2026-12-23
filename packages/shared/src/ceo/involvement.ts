@@ -136,20 +136,119 @@ export function askMeKindOf(
   return owns(item.subkind ? INVOLVEMENT_SUBKIND_KIND[item.subkind] : undefined);
 }
 
-const setClass = (p: CeoPolicy, cls: string, mode: CeoMode): void => {
-  if (p.classes[cls]?.mode === 'never') return;
-  p.classes[cls] = { mode };
+/** One row the level or a switch sets, with the value it sets. */
+export type GovernedRow =
+  | { kind: 'class'; key: string; mode: CeoMode }
+  | { kind: 'desk'; key: string; mode: CeoMode }
+  | { kind: 'reserved'; key: OwnerReservedKey; on: boolean };
+
+type Write =
+  | { kind: 'class' | 'desk'; key: string; value: (inv: Involvement) => CeoMode | null }
+  | { kind: 'reserved'; key: OwnerReservedKey; value: (inv: Involvement) => boolean };
+
+const modeOf = (inv: Involvement, k: InvolvementKind): CeoMode =>
+  inv.kinds[k] === 'ada' ? 'decide' : 'recommend';
+const isLoose = (inv: Involvement): boolean => inv.level !== 'hands_on';
+
+/**
+ * Every row the overlay writes, in the order it writes them (the order of `delegated` depends on it). This table is the
+ * one source of truth for both the effective policy and the rows the screen and the server treat as governed.
+ */
+const INVOLVEMENT_WRITES: readonly Write[] = [
+  // Approval steps: the action decides per step which switch governs it (design gate, sensitive code, section 3).
+  {
+    kind: 'class',
+    key: 'card.approve_step',
+    value: (inv) => (isLoose(inv) || inv.kinds.design_approval === 'ada' ? 'decide' : 'recommend'),
+  },
+  { kind: 'reserved', key: 'finalize_merge', value: (inv) => inv.kinds.finish_without === 'ada' },
+  ...Object.entries(INVOLVEMENT_CLASS_KIND).map(
+    ([key, k]): Write => ({ kind: 'class', key, value: (inv) => modeOf(inv, k) }),
+  ),
+  ...Object.entries(INVOLVEMENT_DESK_KIND).map(
+    ([key, k]): Write => ({ kind: 'desk', key, value: (inv) => modeOf(inv, k) }),
+  ),
+  { kind: 'reserved', key: 'definition_approval', value: (inv) => inv.kinds.hiring === 'ada' },
+  // GW2-07 section 3: CI and pins are never asked of the owner below Hands-on, so the operator may act on them.
+  { kind: 'class', key: 'ci.fix_card', value: (inv) => (isLoose(inv) ? 'decide' : null) },
+  { kind: 'class', key: 'delivery.pin_bump', value: (inv) => (isLoose(inv) ? 'decide' : null) },
+  // Level-only rows (GW2-07 section 6, second table).
+  { kind: 'reserved', key: 'completion_action', value: (inv) => isLoose(inv) },
+  { kind: 'reserved', key: 'outbound', value: (inv) => inv.level === 'hands_off' },
+  { kind: 'reserved', key: 'taste_rules', value: (inv) => inv.level === 'hands_off' },
+];
+
+/** Reserved keys any level or switch can set (static, whatever the current level is). */
+export const INVOLVEMENT_WRITTEN_RESERVED: readonly OwnerReservedKey[] = INVOLVEMENT_WRITES.flatMap((w) =>
+  w.kind === 'reserved' ? [w.key] : [],
+);
+
+/**
+ * The rows the level and switches set for this stored policy, with the value they set. Empty for Hands-on with every
+ * switch at the owner. An explicit `never` on a class or desk row is not lifted, so that row is not governed.
+ */
+export function involvementGovernedRows(p: CeoPolicy): GovernedRow[] {
+  const inv = involvementOf(p);
+  if (isDefaultHandsOn(inv)) return [];
+  const out: GovernedRow[] = [];
+  for (const w of INVOLVEMENT_WRITES) {
+    if (w.kind === 'reserved') {
+      if ((ALWAYS_YOURS_RESERVED as readonly string[]).includes(w.key)) continue;
+      out.push({ kind: 'reserved', key: w.key, on: w.value(inv) });
+      continue;
+    }
+    const mode = w.value(inv);
+    if (mode === null) continue;
+    const stored = w.kind === 'class' ? p.classes[w.key]?.mode : p.desk[w.key];
+    if (stored === 'never') continue;
+    out.push(w.kind === 'class' ? { kind: 'class', key: w.key, mode } : { kind: 'desk', key: w.key, mode });
+  }
+  return out;
+}
+
+const rowId = (r: GovernedRow): string => `${r.kind}:${r.key}`;
+
+const storedValue = (p: CeoPolicy, r: GovernedRow): string => {
+  if (r.kind === 'class') return p.classes[r.key]?.mode ?? 'recommend';
+  if (r.kind === 'desk') return p.desk[r.key] ?? '';
+  return p.delegated.includes(r.key) ? 'on' : 'off';
 };
-const setDesk = (p: CeoPolicy, key: string, mode: CeoMode): void => {
-  if (p.desk[key] === 'never') return;
-  p.desk[key] = mode;
-};
-const setDelegated = (p: CeoPolicy, key: OwnerReservedKey, on: boolean): void => {
-  if ((ALWAYS_YOURS_RESERVED as readonly string[]).includes(key)) return;
-  const has = p.delegated.includes(key);
-  if (on && !has) p.delegated = [...p.delegated, key];
-  if (!on && has) p.delegated = p.delegated.filter((k) => k !== key);
-};
+
+/**
+ * Governed rows whose stored value differs between two stored policies: the rows governed by the stored level or by
+ * the level the save itself sets, judged on the stored values.
+ */
+export function governedChanges(stored: CeoPolicy, next: CeoPolicy): GovernedRow[] {
+  const byId = new Map<string, GovernedRow>();
+  for (const r of involvementGovernedRows(stored)) byId.set(rowId(r), r);
+  const after = next.involvement ? { ...stored, involvement: next.involvement } : stored;
+  for (const r of involvementGovernedRows(after)) byId.set(rowId(r), r);
+  return [...byId.values()].filter((r) => storedValue(stored, r) !== storedValue(next, r));
+}
+
+/** `target` with every row governed in `source` copied from `source` (its stored value, not the level's). */
+export function keepGovernedRows(target: CeoPolicy, source: CeoPolicy): CeoPolicy {
+  const out = clonePolicy(target);
+  for (const r of involvementGovernedRows(source)) {
+    if (r.kind === 'class') {
+      const c = source.classes[r.key];
+      if (c) out.classes[r.key] = { ...c };
+      else delete out.classes[r.key];
+    } else if (r.kind === 'desk') {
+      const d = source.desk[r.key];
+      if (d === undefined) delete out.desk[r.key];
+      else out.desk[r.key] = d;
+    } else {
+      const has = source.delegated.includes(r.key);
+      out.delegated = has
+        ? out.delegated.includes(r.key)
+          ? out.delegated
+          : [...out.delegated, r.key]
+        : out.delegated.filter((k) => k !== r.key);
+    }
+  }
+  return out;
+}
 
 /**
  * The effective policy for the level and switches. Identity for Hands-on with every switch at the owner. An explicit
@@ -158,30 +257,17 @@ const setDelegated = (p: CeoPolicy, key: OwnerReservedKey, on: boolean): void =>
  * are not touched either (GW2-07 section 5 over section 6).
  */
 export function applyInvolvement(p: CeoPolicy): CeoPolicy {
-  const inv = involvementOf(p);
-  if (isDefaultHandsOn(inv)) return p;
+  if (isDefaultHandsOn(involvementOf(p))) return p;
   const e = clonePolicy(p);
-  const mode = (k: InvolvementKind): CeoMode => (inv.kinds[k] === 'ada' ? 'decide' : 'recommend');
-  const ada = (k: InvolvementKind): boolean => inv.kinds[k] === 'ada';
-  const loose = inv.level !== 'hands_on';
-
-  // Approval steps: the action decides per step which switch governs it (design gate, sensitive code, section 3).
-  setClass(e, 'card.approve_step', loose || ada('design_approval') ? 'decide' : 'recommend');
-  setDelegated(e, 'finalize_merge', ada('finish_without'));
-  for (const [cls, k] of Object.entries(INVOLVEMENT_CLASS_KIND)) setClass(e, cls, mode(k));
-  for (const [key, k] of Object.entries(INVOLVEMENT_DESK_KIND)) setDesk(e, key, mode(k));
-  setDelegated(e, 'definition_approval', ada('hiring'));
-
-  // GW2-07 section 3: CI and pins are never asked of the owner below Hands-on, so the operator may act on them.
-  if (loose) {
-    setClass(e, 'ci.fix_card', 'decide');
-    setClass(e, 'delivery.pin_bump', 'decide');
+  for (const r of involvementGovernedRows(p)) {
+    if (r.kind === 'class') e.classes[r.key] = { mode: r.mode };
+    else if (r.kind === 'desk') e.desk[r.key] = r.mode;
+    else {
+      const has = e.delegated.includes(r.key);
+      if (r.on && !has) e.delegated = [...e.delegated, r.key];
+      if (!r.on && has) e.delegated = e.delegated.filter((k) => k !== r.key);
+    }
   }
-
-  // Level-only rows (GW2-07 section 6, second table).
-  setDelegated(e, 'completion_action', inv.level !== 'hands_on');
-  setDelegated(e, 'outbound', inv.level === 'hands_off');
-  setDelegated(e, 'taste_rules', inv.level === 'hands_off');
   return e;
 }
 

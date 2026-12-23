@@ -44,6 +44,11 @@ const LOCAL_GOLDEN = readFileSync(
   'utf8',
 );
 
+const STRICT_GOLDEN = readFileSync(
+  new URL('./fixtures/setup/local-strict-companions-earlier.sh', import.meta.url),
+  'utf8',
+);
+
 describe('earlierScriptsOf', () => {
   it('reproduces, byte for byte, what the earlier generator wrote for a server that builds here with build settings', () => {
     const r = compiled(adopter((_, p) => (p.app = { ...p.app, build: BUILD })));
@@ -60,21 +65,35 @@ describe('earlierScriptsOf', () => {
     expect(earlierScriptsOf(r.setup, envOf(r.setup, 'production'))).toEqual([]);
   });
 
-  it('gives, byte for byte, the script from before companions for an environment on this computer', () => {
+  it('gives, byte for byte, the scripts from before companions and before one-time services for an environment on this computer', () => {
     const r = compiled(adopter());
     const earlier = earlierScriptsOf(r.setup, envOf(r.setup, 'uat'));
-    expect(earlier).toEqual([LOCAL_GOLDEN]);
-    expect(r.files.find((f) => f.path === 'scripts/uat.sh')?.content).not.toBe(LOCAL_GOLDEN);
+    expect(earlier).toEqual([LOCAL_GOLDEN, STRICT_GOLDEN]);
+    const now = r.files.find((f) => f.path === 'scripts/uat.sh')?.content;
+    expect(now).not.toBe(LOCAL_GOLDEN);
+    expect(now).not.toBe(STRICT_GOLDEN);
   });
 
-  it('has no earlier script for a this-computer environment that lists its companions', () => {
+  it('gives only the strict companion script for a this-computer environment that lists its companions', () => {
     const r = compiled(
       adopter((u) => {
         const up = u.steps.find((s) => s.kind === 'compose_up_local') as Record<string, unknown>;
-        up.companions = [];
+        up.companions = ['caddy', 'migrate'];
       }),
     );
-    expect(earlierScriptsOf(r.setup, envOf(r.setup, 'uat'))).toEqual([]);
+    const earlier = earlierScriptsOf(r.setup, envOf(r.setup, 'uat'));
+    expect(earlier).toHaveLength(1);
+    const now = r.files.find((f) => f.path === 'scripts/uat.sh')?.content;
+    expect(earlier[0]).not.toBe(now);
+    expect(earlier[0]).toContain("  for s in 'caddy' 'migrate'; do");
+    expect(earlier[0]).toContain('    svc_running "$s" || missing_cs+=("$s")');
+    expect(earlier[0]).not.toContain('ONE_SHOT');
+    // apart from the one-time service lines, the strict script is the one the earlier release wrote without a list
+    const withoutList = STRICT_GOLDEN.replace(
+      '  for s in $(dc config --services); do',
+      "  for s in 'caddy' 'migrate'; do",
+    );
+    expect(earlier[0]).toBe(withoutList);
   });
 
   it('is empty when the environment copies the signed runner release (that step came with the current script)', () => {
