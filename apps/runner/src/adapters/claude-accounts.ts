@@ -4,7 +4,7 @@ import { type AiPlanFacts, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/sha
 import type { ClaudeAccountConfig } from '../config.ts';
 import { displayDir, expandHome } from '../home-path.ts';
 import { ClaudeCredentialStore, claudeAccountFile } from '../integrations/claude-store.ts';
-import { ClaudeAuthMonitor, type CredentialPaths, readCredentials } from './claude-auth.ts';
+import { ClaudeAuthMonitor, type CredentialPaths, loginTokens, readCredentials } from './claude-auth.ts';
 import { ClaudeUsageMonitor, formatLimitTime } from './claude-usage-limit.ts';
 
 /**
@@ -14,7 +14,8 @@ import { ClaudeUsageMonitor, formatLimitTime } from './claude-usage-limit.ts';
  * persisted so a restart does not forget a limit, and its own canonical credentials file, lock and probe environment, so
  * a credential write-back can never reach another account.
  *
- * Nothing here logs, returns or sends a token value.
+ * Nothing here logs, returns or sends a token value, except `signInValues`, which returns them to the in-process
+ * benchmark output scan only.
  */
 
 export interface AccountCredential {
@@ -564,6 +565,38 @@ export class ClaudeAccountRegistry {
 
   infos(): ClaudeAccountInfo[] {
     return this.list().map((a) => a.info());
+  }
+
+  /**
+   * Every sign-in value of this workstation's Claude accounts right now, for the benchmark output scan only: each
+   * account's token or key, and the access and refresh token in its credentials file (main: ~/.claude/.credentials.json;
+   * a config-dir account: its own). Read fresh at each call; a missing, unreadable or malformed file adds nothing. Never
+   * throws, never logs.
+   */
+  signInValues(): string[] {
+    const out = new Set<string>();
+    let accounts: ClaudeAccount[];
+    try {
+      accounts = this.list();
+    } catch {
+      accounts = [this.main];
+    }
+    for (const a of accounts) {
+      try {
+        const c = a.credential();
+        if (c.oauthToken) out.add(c.oauthToken);
+        if (c.apiKey) out.add(c.apiKey);
+      } catch {
+        /* no configured credential readable: nothing */
+      }
+      try {
+        const f = a.canonicalFile();
+        if (f) for (const v of loginTokens(readCredentials(f))) out.add(v);
+      } catch {
+        /* no file readable: nothing */
+      }
+    }
+    return [...out];
   }
 
   onChange(fn: (a: ClaudeAccount) => void): void {

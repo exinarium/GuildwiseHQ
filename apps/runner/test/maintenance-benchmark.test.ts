@@ -14,9 +14,10 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { DevopsAuditEntrySchema, MAINTENANCE_FEATURE } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { BenchmarkService, benchEnv, copyTree } from '../src/maintenance/benchmark.ts';
 import { logMaintenance, type MaintenanceLogEvent } from '../src/maintenance/log.ts';
-import { scanOutput, WITHHELD_TEXT } from '../src/maintenance/secret-scan.ts';
+import { maskKnown, scanOutput, WITHHELD_TEXT } from '../src/maintenance/secret-scan.ts';
 import { MAINTENANCE_DEVOPS_WORDS } from '../src/maintenance/words.ts';
 import { registerSecret, unregisterSecret } from '../src/secrets/redact.ts';
 import { tmp } from './helpers.ts';
@@ -78,6 +79,7 @@ function setup(
     on?: boolean;
     workingBranch?: string | null;
     copyTree?: (from: string, to: string) => Promise<void>;
+    secretValues?: () => string[];
   } = {},
 ) {
   const root = tmp();
@@ -130,7 +132,7 @@ function setup(
     },
     verifiedBins: () => ['/opt/verified/bin'],
     pnpm: () => '/opt/verified/bin/pnpm',
-    secretValues: () => [SECRET],
+    secretValues: o.secretValues ?? (() => [SECRET]),
     home: '/home/runner',
     pidCwd: (pid) => state.cwdOf.get(pid) ?? null,
     setTimer: () => ({ unref: () => {} }),
@@ -734,6 +736,162 @@ describe('secret scan', () => {
       expect(readFileSync(join(d, 'open.txt'), 'utf8')).toBe('clean');
     },
   );
+});
+
+describe('review benchmark: the Claude sign-in tokens on disk', () => {
+  // Shaped like no secret, so a withhold proves the known-value path, not the shape rule.
+  const ACCESS = ['fix', 'acc', 'Q7m2Lx9Vw4Zp8Rt'].join('-');
+  const REFRESH = ['fix', 'ref', 'H3k8Nt5Yb1Cq6Ws'].join('-');
+  const NEW_ACCESS = ['fix', 'acc', 'N4w9Rq2Tz7Kd3Hm'].join('-');
+  const NEW_REFRESH = ['fix', 'ref', 'J6p1Vx8Gc5Bn2Lf'].join('-');
+  const forms = (v: string) => [
+    v,
+    Buffer.from(v, 'utf8').toString('base64'),
+    Buffer.from(v, 'utf8').toString('base64url'),
+  ];
+  const ALL = [ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH].flatMap(forms);
+
+  function signIn(creds: string | null) {
+    const home = tmp();
+    const file = join(home, '.claude', '.credentials.json');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    const write = (body: string) => writeFileSync(file, body);
+    if (creds !== null) write(creds);
+    const reg = new ClaudeAccountRegistry({
+      home,
+      root: tmp(),
+      accounts: () => [],
+      mainCredential: () => ({ authMode: 'default' }),
+    });
+    return { write, reg };
+  }
+  const doc = (accessToken: string, refreshToken: string) =>
+    JSON.stringify({ claudeAiOauth: { accessToken, refreshToken, expiresAt: 1 } });
+
+  const walk = (d: string): string[] =>
+    existsSync(d)
+      ? readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]))
+      : [];
+
+  /** Runs one benchmark whose child prints `stdout` and writes `sample` to samples/a/events.jsonl. */
+  async function run(o: { creds: string | null; sample: string; stdout?: string; rotate?: string }) {
+    const s = signIn(o.creds);
+    const t = setup({ secretValues: () => s.reg.signInValues() });
+    const reqDir = join(t.root, 'req');
+    mkdirSync(reqDir, { recursive: true });
+    t.state.requestDir = reqDir;
+    const res = await t.start({ model: ['sonnet'] });
+    const { out, runId } = (res as { result: { out: string; runId: string } }).result;
+    const child = t.children[0] as FakeChild;
+    if (o.stdout) child.stdout.write(o.stdout);
+    writeFileSync(join(out, 'report.md'), '# report');
+    mkdirSync(join(out, 'samples', 'a'), { recursive: true });
+    writeFileSync(join(out, 'samples', 'a', 'events.jsonl'), o.sample);
+    await new Promise((r) => setImmediate(r));
+    const liveStatus = await t.svc.status({ orgId: ORG, shiftId: SHIFT, params: { runId } });
+    if (o.rotate !== undefined) s.write(o.rotate);
+    child.emit('exit', 0, null);
+    await t.svc.idle();
+    const endStatus = await t.svc.status({ orgId: ORG, shiftId: SHIFT, params: { runId } });
+    const copy = join(reqDir, `benchmark-${runId}`);
+    /** No fixture token (or its base64 forms) in logs, notes, status, saved jobs, output or the copy. */
+    const assertNoLeak = () => {
+      const texts = [
+        JSON.stringify(t.logs),
+        JSON.stringify(t.notes),
+        JSON.stringify(liveStatus),
+        JSON.stringify(endStatus),
+        readFileSync(join(t.dataDir, 'maintenance', 'benchmark-jobs.json'), 'utf8'),
+        ...walk(out).map((f) => readFileSync(f, 'utf8')),
+        ...walk(copy).map((f) => readFileSync(f, 'utf8')),
+      ];
+      for (const text of texts) for (const v of ALL) expect(text).not.toContain(v);
+    };
+    return { t, out, copy, liveStatus, endStatus, assertNoLeak };
+  }
+
+  it('the fixture tokens match no secret shape (the test goes through the known values)', () => {
+    const d = tmp();
+    writeFileSync(join(d, 'a.txt'), `{"t":"${ACCESS}","u":"${REFRESH}"}`);
+    expect(scanOutput(d, [])).toMatchObject({ withheld: [], flagged: [] });
+  });
+
+  it('withholds a sample holding the access token and does not copy it; the tail hides it', async () => {
+    const r = await run({
+      creds: doc(ACCESS, REFRESH),
+      sample: `{"t":"${ACCESS}"}`,
+      stdout: `plan line\nleaked ${ACCESS}\n`,
+    });
+    expect(r.endStatus).toMatchObject({ ok: true, result: { state: 'completed', withheld: 2 } });
+    expect(existsSync(join(r.copy, 'samples', 'a', 'events.jsonl'))).toBe(false);
+    expect(readFileSync(join(r.copy, 'samples', 'a', 'events.jsonl.withheld.txt'), 'utf8')).toBe(
+      WITHHELD_TEXT,
+    );
+    expect(readFileSync(join(r.copy, 'report.md'), 'utf8')).toBe('# report');
+    expect((r.liveStatus as { result: { tail: string[] } }).result.tail).toEqual(['plan line', 'leaked ***']);
+    r.assertNoLeak();
+  });
+
+  it('withholds a sample holding the refresh token, or its base64 form', async () => {
+    for (const sample of [`refresh ${REFRESH}`, `b64 ${Buffer.from(REFRESH, 'utf8').toString('base64')}`]) {
+      const r = await run({ creds: doc(ACCESS, REFRESH), sample, stdout: `leaked ${REFRESH}\n` });
+      expect(r.endStatus).toMatchObject({ ok: true, result: { state: 'completed', withheld: 2 } });
+      expect(existsSync(join(r.copy, 'samples', 'a', 'events.jsonl'))).toBe(false);
+      expect(existsSync(join(r.copy, 'samples', 'a', 'events.jsonl.withheld.txt'))).toBe(true);
+      r.assertNoLeak();
+    }
+  });
+
+  it('a token rotated during the run is still withheld (the values at start are kept in memory)', async () => {
+    const r = await run({
+      creds: doc(ACCESS, REFRESH),
+      sample: `{"t":"${ACCESS}"}`,
+      stdout: `leaked ${ACCESS}\n`,
+      rotate: doc(NEW_ACCESS, NEW_REFRESH),
+    });
+    expect(r.endStatus).toMatchObject({ ok: true, result: { state: 'completed', withheld: 2 } });
+    expect(existsSync(join(r.copy, 'samples', 'a', 'events.jsonl'))).toBe(false);
+    r.assertNoLeak();
+  });
+
+  it('with no credentials file or a malformed one, the run completes and the scan is pattern-only as before', async () => {
+    for (const creds of [null, '{"claudeAiOauth":']) {
+      const sample = 'authorization: Bearer placeholder-token-value';
+      const r = await run({ creds, sample });
+      expect(r.endStatus).toMatchObject({
+        ok: true,
+        result: { state: 'completed', withheld: 0, flagged: [join('samples', 'a', 'events.jsonl')] },
+      });
+      expect(readFileSync(join(r.copy, 'samples', 'a', 'events.jsonl'), 'utf8')).toBe(sample);
+      expect(JSON.stringify(r.t.logs)).not.toContain('claudeAiOauth');
+    }
+  });
+
+  it('a sign-in reader that throws neither fails the start nor the live status', async () => {
+    const t = setup({
+      secretValues: () => {
+        throw new Error('unreadable');
+      },
+    });
+    const res = await t.start({ model: ['sonnet'] });
+    expect(res.ok).toBe(true);
+    const { runId } = (res as { result: { runId: string } }).result;
+    (t.children[0] as FakeChild).stdout.write('plan line\n');
+    await new Promise((r) => setImmediate(r));
+    const st = await t.svc.status({ orgId: ORG, shiftId: SHIFT, params: { runId } });
+    expect(st).toMatchObject({ ok: true, result: { tail: ['plan line'] } });
+  });
+});
+
+describe('maskKnown', () => {
+  it('replaces a known value and its base64 forms, and leaves values under 8 characters alone', () => {
+    const v = 'fix-acc-Q7m2Lx9Vw4Zp8Rt';
+    const b64 = Buffer.from(v, 'utf8').toString('base64');
+    const b64url = Buffer.from(v, 'utf8').toString('base64url');
+    expect(maskKnown(`a ${v} b ${b64} c ${b64url}`, [v, 'short'])).toBe('a *** b *** c ***');
+    expect(maskKnown('a short b', ['short'])).toBe('a short b');
+    expect(maskKnown('nothing here', [])).toBe('nothing here');
+  });
 });
 
 describe('logMaintenance', () => {

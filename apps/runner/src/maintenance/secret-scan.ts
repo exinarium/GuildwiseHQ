@@ -34,6 +34,13 @@ function needles(secrets: readonly string[]): string[] {
   return [...out];
 }
 
+/** `text` with every known value (and its base64 forms) replaced by `***`; for the live console tail. */
+export function maskKnown(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const n of needles(secrets).sort((a, b) => b.length - a.length)) out = out.split(n).join('***');
+  return out;
+}
+
 type Hit = 'secret' | 'pattern' | null;
 
 /** `secret`: a sign-in value or a registered secret is in the text; `pattern`: only a secret shape matched. */

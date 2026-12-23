@@ -272,9 +272,28 @@ function webDistDir(config: Config): string | null {
 const DESK_LINK_TOKEN =
   /((?:\/|%(?:25)*2F)m(?:\/|%(?:25)*2F)desk(?:\/|%(?:25)*2F)(?:undo(?:\/|%(?:25)*2F))?)(?!(?:undo|not-now)(?:[/?#&\s]|%(?:25)*2F|$))(?:[A-Za-z0-9_\-.~]|%(?!(?:25)*2F)[0-9A-Fa-f]{2})+/gi;
 
-/** An invitation link percent-encoded (at any depth) inside a `next=` value: the token, up to the next encoded `/ ? # &`. */
-const ENCODED_INVITATION_TOKEN =
-  /(%(?:25)*2F(?:api%(?:25)*2Finvitations|invite)%(?:25)*2F)(?:[^%/?#&\s]|%(?!(?:25)*(?:2F|3F|23|26))[0-9A-Fa-f]{2})+/gi;
+/**
+ * An invitation link inside a `next=` value, its `/` literal or percent-encoded (at any depth) in any mix: the token, up
+ * to the next literal or encoded `/ ? # &`.
+ */
+const INVITATION_IN_NEXT =
+  /((?:\/|%(?:25)*2F)(?:api(?:\/|%(?:25)*2F)invitations|invite)(?:\/|%(?:25)*2F))(?:[^%/?#&\s]|%(?!(?:25)*(?:2F|3F|23|26))[0-9A-Fa-f]{2})+/gi;
+
+/** A key letter as it is or percent-encoded once or twice, either case: `t` -> `(?:t|%(?:25)?[57]4)`. */
+const keyLetter = (c: string): string => {
+  const hex = c.charCodeAt(0).toString(16).toUpperCase();
+  return `(?:${c}|%(?:25)?[${Number(hex[0]) - 2}${hex[0]}]${hex[1]})`;
+};
+const keyWord = (w: string): string => [...w].map(keyLetter).join('');
+const KEY_SEP = '(?:[_-]|%(?:25)?(?:5F|2D))?';
+
+/**
+ * The separator, key and `=` of a query secret (`token`, `invite`, `code`, `pairing_code`, and the render job API's
+ * `sig` and `exp`, R16), each letter, the `_`/`-`, the `?`/`&` and the `=` as they are or percent-encoded once or twice
+ * (a link nested in a `next=`). deploy/Caddyfile holds the same text in its `request>uri` filter.
+ */
+export const QUERY_SECRET_KEY = `((?:[?&]|%(?:25)?(?:3F|26))(?:${keyWord('token')}|${keyWord('invite')}|(?:${keyWord('pairing')}${KEY_SEP})?${keyWord('code')}|${keyWord('sig')}|${keyWord('exp')})(?:=|%(?:25)?3D))`;
+const QUERY_SECRET = new RegExp(`${QUERY_SECRET_KEY}[^&#\\s]*`, 'gi');
 
 /**
  * Secrets that travel in URLs: invitation tokens (`/api/invitations/<t>`, `/invite/<t>`, also percent-encoded inside a
@@ -282,7 +301,8 @@ const ENCODED_INVITATION_TOKEN =
  * `/m/desk/<t>`, also inside a login `next=`) and their undo links (`/api/m/desk/undo/<t>`), and the secret of a
  * journey hook called in the path form (`/api/hooks/<id>/<secret>`). Password-reset and email verification links
  * (`/api/auth/password-reset/<t>`, `/reset-password/<t>`, `/verify-email/<t>`, R13) too.
- * Query secrets are also found with the key or the `?`, `&`, `=` percent-encoded (a link nested in a `next=`).
+ * Query secrets are also found with letters of the key, its `_`/`-`, or the `?`, `&`, `=` percent-encoded (a link nested
+ * in a `next=`); an invitation link in a `next=` with its `/` encoded in any mix.
  */
 export function redactUrl(url: string): string {
   return (
@@ -294,7 +314,7 @@ export function redactUrl(url: string): string {
       .replace(/(\/api\/public\/forms\/)[^/?#\s]+/gi, '$1[redacted]')
       .replace(DESK_LINK_TOKEN, '$1[redacted]')
       .replace(/(\/(?:api\/invitations|invite)\/)[^/?#\s]+/gi, '$1[redacted]')
-      .replace(ENCODED_INVITATION_TOKEN, '$1[redacted]')
+      .replace(INVITATION_IN_NEXT, '$1[redacted]')
       // reset and verification links (R13): the token segment, not the fixed `request`/`confirm` endpoints
       .replace(
         /(\/api\/auth\/password-reset\/)(?!(?:request|confirm)(?:[/?#\s]|$))[^/?#\s]+/gi,
@@ -303,17 +323,8 @@ export function redactUrl(url: string): string {
       .replace(/(\/(?:reset-password|verify-email)\/)[^/?#\s]+/gi, '$1[redacted]')
       // the terminal installer's short-lived session token (the desktop app's `/install/app/<file>` holds none)
       .replace(/(\/install\/)(?!app\/)[^/?#\s]+/gi, '$1[redacted]')
-      // the separator `?`/`&` and the `=` as they are, or percent-encoded once or twice (a link in a `next=`)
-      .replace(
-        /((?:[?&]|%(?:25)?(?:3F|26))(?:token|code|invite|pairing[_-]?code)(?:=|%(?:25)?3D))[^&#\s]*/gi,
-        '$1[redacted]',
-      )
-      // the signed links of the render job API (R16): the signature and its expiry, also with the key letters
-      // percent-encoded
-      .replace(
-        /((?:[?&]|%(?:25)?(?:3F|26))(?:(?:s|%(?:25)?[57]3)(?:i|%(?:25)?[46]9)(?:g|%(?:25)?[46]7)|(?:e|%(?:25)?[46]5)(?:x|%(?:25)?[57]8)(?:p|%(?:25)?[57]0))(?:=|%(?:25)?3D))[^&#\s]*/gi,
-        '$1[redacted]',
-      )
+      // token, invite and pairing codes, and the render job API's signature and expiry (R16)
+      .replace(QUERY_SECRET, '$1[redacted]')
       // a journey hook called as `/api/hooks/<id>/<secret>`: keep the id, hide the secret
       .replace(/(\/api\/hooks\/[^/?#\s]+\/)[^/?#\s]+/gi, '$1[redacted]')
   );
