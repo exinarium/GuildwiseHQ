@@ -20,7 +20,7 @@ process.env.DATABASE_URL = TEST_DB;
 // database from it, <run database>_w<VITEST_POOL_ID> (test/worker-database.ts), so no two workers write to the same one.
 // Most files share their worker's module graph (isolate: false: the app is imported once per worker, not once per file);
 // files that patch modules or process state get a fresh worker each (test/file-groups.ts). AOM_TEST_WORKERS sets the
-// worker count (default: a quarter of the CPUs, 1 to 4); AOM_TEST_ISOLATE=1 runs every file in a fresh worker.
+// worker count (default: half of the CPUs, 1 to 8); AOM_TEST_ISOLATE=1 runs every file in a fresh worker.
 const groups = groupTestFiles(fileURLToPath(new URL('.', import.meta.url)), {
   isolateAll: process.env.AOM_TEST_ISOLATE === '1',
 });

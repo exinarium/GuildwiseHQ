@@ -4,11 +4,12 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * AOM_TEST_WORKERS: a whole number of at least 1 (capped at the CPU count). Default: a quarter of the CPUs, 1 to 4, so a
- * workstation that runs several jobs at once does not push the tests into their timeout.
+ * AOM_TEST_WORKERS: a whole number of at least 1 (capped at the CPU count). Default: half of the CPUs, 1 to 8. The suite
+ * holds about 98 minutes of test time, so a quarter of a 16-CPU workstation (4 workers, about 25 minutes) leaves too little
+ * room under the 30-minute check; 8 workers measured 12.6 minutes. Lower it on a busy machine.
  */
 export function resolveWorkers(raw: string | undefined, cpus = availableParallelism()): number {
-  if (raw === undefined || raw.trim() === '') return Math.max(1, Math.min(4, Math.floor(cpus / 4)));
+  if (raw === undefined || raw.trim() === '') return Math.max(1, Math.min(8, Math.floor(cpus / 2)));
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1) {
     throw new Error(`AOM_TEST_WORKERS must be a whole number of at least 1, got "${raw}"`);
@@ -23,7 +24,10 @@ export const PATCHES_SHARED_STATE =
 /** Files that need their own worker though the pattern does not see it: file → why. */
 export const ISOLATED: Record<string, string> = {};
 /** Files that must run alone, after everything else: file → why. */
-export const SEQUENTIAL: Record<string, string> = {};
+export const SEQUENTIAL: Record<string, string> = {
+  'test/run-database.test.ts':
+    'creates and drops databases on the test server: next to the workers cloning theirs (CREATE DATABASE ... TEMPLATE) its own CREATE DATABASE waited past the 30 s hook and test timeouts with 8 workers',
+};
 
 export type FileGroups = { shared: string[]; isolated: string[]; sequential: string[] };
 
