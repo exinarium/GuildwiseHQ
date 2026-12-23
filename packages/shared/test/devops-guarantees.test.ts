@@ -37,9 +37,10 @@ describe('DevOps guarantees', () => {
 
   it('no DevOps guarantee text says "full workstation access" (GWP-519)', () => {
     expect(ROLE_GUARANTEE_TEXT.own_guard).not.toMatch(/full workstation access/);
-    expect(runtimeRoleRefusal('gemini', { roleKey: 'devops', permissions: perms() })?.guarantee).toBe(
-      'own_guard',
-    );
+    expect(
+      runtimeRoleRefusal('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })
+        ?.guarantee,
+    ).toBe('own_guard');
   });
 
   it('every DevOps refusal on a harness runtime names a guarantee, none is generic', () => {
@@ -93,9 +94,9 @@ describe('DevOps guarantees', () => {
       const devops = { roleKey: 'devops', isDevops: true, permissions: { ...perms(), browser: true } };
       expect(runtimeRoleProblem(fake, devops)).toBeNull();
       expect(runtimeRoleProblem(fake, devops, { harness: true })).toBeNull();
-      // in its own sandbox, not the runner's box: worktree protection and grant folders cannot be held
+      // in its own sandbox, not the runner's box: none of the three can be held (no box, no command guard)
       const own = runtimeRoleProblem(fake, devops, { harness: false });
-      expect(own).toMatch(/DevOps needs its worktree protection, grant folders/);
+      expect(own).toMatch(/DevOps needs its approval ceiling, worktree protection, grant folders/);
       expect(own).toMatch(/own sandbox/);
       // the CEO needs a shell limited to aom, which this runtime does not give (GWP-444)
       expect(runtimeRoleProblem(fake, { roleKey: 'ceo', permissions: perms() })).toMatch(
@@ -195,15 +196,56 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(devopsWorkProblem('opencode', 'qwen3', 'box', env)).toBeNull();
   });
 
-  it('Gemini and Codex (no safety box, no guard shell) refuse every kind of DevOps work, with or without the harness', () => {
-    for (const runtime of ['gemini', 'codex'])
-      for (const env of [{}, { harness: true }, { harness: false }])
-        for (const work of WORKS) {
-          const p = devopsWorkProblem(runtime, 'm', work, env);
-          expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);
-        }
-    expect(RUNTIME_GUARANTEES.gemini?.devopsGuardShell).toBeFalsy();
-    expect(RUNTIME_GUARANTEES.codex?.devopsGuardShell).toBeFalsy();
+  it('Gemini and Codex in the harness sandbox: the inner and the outer box; scan and release prep keep their named refusals', () => {
+    expect(RUNTIME_GUARANTEES.gemini?.devopsBox).toBe(true);
+    expect(RUNTIME_GUARANTEES.gemini?.devopsGuardShell).toBe(true);
+    expect(RUNTIME_GUARANTEES.codex?.devopsBox).toBe(true);
+    expect(RUNTIME_GUARANTEES.codex?.devopsGuardShell).toBe(true);
+    for (const [runtime, env] of [
+      ['gemini', {}],
+      ['gemini', { harness: true }],
+      ['codex', { harness: true }],
+    ] as const) {
+      expect(devopsRuntimeProblem(runtime, env)).toBeNull();
+      expect(devopsWorkProblem(runtime, 'm', 'box', env)).toBeNull();
+      expect(devopsWorkProblem(runtime, 'm', 'outer', env)).toBeNull();
+      const short = RUNTIME_GUARANTEES[runtime]?.short as string;
+      const scan = devopsWorkProblem(runtime, 'm', 'scan', env);
+      expect(scan).toMatch(/approval ceiling, worktree protection, grant folders.*read-only scan/);
+      expect(scan).toContain(short);
+      expect(devopsWorkProblem(runtime, 'm', 'prep', env)).toMatch(/^DevOps needs its approval ceiling.*release prep/);
+    }
+  });
+
+  it('Codex when the caller does not know the sandbox (the server): not refused; the runner decides', () => {
+    expect(devopsRuntimeProblem('codex')).toBeNull();
+    expect(devopsRuntimeProblem('codex', {})).toBeNull();
+    expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() })).toBeNull();
+  });
+
+  it('Codex in its own sandbox refuses every kind of DevOps work, naming all three, the reason and the way out', () => {
+    const own = devopsRuntimeProblem('codex', { harness: false });
+    expect(own).toBe(
+      'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: Codex runs in its own sandbox on this workstation, where the runner cannot put its safety box and command guard around it: set the runner to use its own sandbox for Codex (runtimes.codex.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer',
+    );
+    for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, { harness: false })).toBe(own);
+    expect(devopsUnboxedProblem('codex', { harness: false })).toBe(own);
+    expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })).toBe(own);
+  });
+
+  it('Gemini and Codex where the guard shell cannot run: the outer box is refused naming the reason, the inner box runs', () => {
+    const env = { harness: true, guardShellMissing: 'no bash here' };
+    for (const runtime of ['gemini', 'codex']) {
+      const p = devopsWorkProblem(runtime, 'm', 'outer', env);
+      expect(p).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: /);
+      expect(p).toContain('no bash here');
+      expect(devopsWorkProblem(runtime, 'm', 'box', env)).toBeNull();
+    }
+  });
+
+  it('an unboxed DevOps session on Gemini or Codex is still refused, naming all three', () => {
+    expect(devopsUnboxedProblem('gemini')).toMatch(/approval ceiling, worktree protection, grant folders.*Gemini CLI session would run outside/);
+    expect(devopsUnboxedProblem('codex', { harness: true })).toMatch(/approval ceiling, worktree protection, grant folders.*Codex session would run outside/);
   });
 
   it('Claude Code: a Claude model does all; a gateway and Bedrock the inner and outer box; Vertex nothing', () => {

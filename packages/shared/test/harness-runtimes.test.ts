@@ -49,7 +49,7 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
   });
 
   for (const runtime of [GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-    it(`${runtime}: builder, reviewer, architect and writer run; the tester too (the runner's browser); the CEO too; DevOps not`, () => {
+    it(`${runtime}: builder, reviewer, architect and writer run; the tester too (the runner's browser); the CEO too; DevOps in the safety box`, () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
@@ -57,13 +57,8 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
           permissions: perms({ allowedTools: ['read', 'shell'] }),
         }),
       ).toBeNull();
-      // GWP-443: opencode runs DevOps in the runner's safety box; the others still name the guarantees
-      if (runtime === 'opencode')
-        expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toBeNull();
-      else
-        expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
-          /DevOps needs its approval ceiling, worktree protection, grant folders/,
-        );
+      // GWP-443/509: opencode and the Gemini CLI run DevOps in the runner's safety box
+      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toBeNull();
       expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ browser: true }) }),
