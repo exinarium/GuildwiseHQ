@@ -187,12 +187,6 @@ export const WorkstationDtoSchema = z.object({
   /** Agent toolchains the runner reports (detected, configured, registered by the DevOps engineer). Owner only. */
   toolchains: z.object({ items: z.array(ToolchainInfoSchema), checkedAt: IsoTime.nullable() }).optional(),
   /**
-   * Shifts running now and how many this workstation takes at once (backlog #76). `limit` is what is in force (null while
-   * it is offline and nothing is set, and while it is unlimited), `setting` what the owner chose (null: the runner's own
-   * value), `unlimited` that nothing but the machine limits it, `platformCap` the platform's ceiling (null: none) and
-   * `runnerLimit` the runner's own configured value. `supported` says whether the runner applies the setting (false: update it).
-   */
-  /**
    * Low disk space (`disk-guard:1`): `paused` while the runner starts no new shift, `warning` below the warning limit,
    * `unknown` offline or for a runner that does not report it (never shown as low). `setting`: the owner's limits in GB
    * (null: not chosen); `supported` whether the runner applies them (null: never connected). Absent: an older server.
@@ -210,6 +204,12 @@ export const WorkstationDtoSchema = z.object({
       supported: z.boolean().nullable(),
     })
     .optional(),
+  /**
+   * Shifts running now and how many this workstation takes at once (backlog #76). `limit` is what is in force (null while
+   * it is offline and nothing is set, and while it is unlimited), `setting` what the owner chose (null: the runner's own
+   * value), `unlimited` that nothing but the machine limits it, `platformCap` the platform's ceiling (null: none) and
+   * `runnerLimit` the runner's own configured value. `supported` says whether the runner applies the setting (false: update it).
+   */
   shifts: z
     .object({
       running: z.number().int().nonnegative(),
