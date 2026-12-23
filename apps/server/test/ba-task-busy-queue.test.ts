@@ -226,6 +226,41 @@ describe('a BA that stops being able to work while drafts are queued', () => {
     await expectFallbackAfterWait(second.id);
   });
 
+  /**
+   * The second draft has already waited 20 minutes behind the BA's running shift when the BA stops: the wait is
+   * counted from that moment, not from when the draft was queued.
+   */
+  async function secondWaitedPastWindow() {
+    const ben = await hireBa();
+    await draft('Long first');
+    const second = await draft('Long wait');
+    await keepAlive();
+    const from = r.received.length;
+    await dispatchBa();
+    const running = (await r.waitFor('shift.start', (f) => f.kind === 'ba_task', 5000, from)) as any;
+    r.accepted(running.shiftId);
+    r.started(running.shiftId);
+    w.t.clock.advance(20 * MIN);
+    await keepAlive();
+    await dispatchBa();
+    expect(await taskOf(second.id)).toMatchObject({ status: 'queued' });
+    await reportSpecDone(running);
+    return { ben, second };
+  }
+
+  it('paused after the draft waited past the old window: the wait counts from the pause', async () => {
+    const { ben, second } = await secondWaitedPastWindow();
+    await ok(w.t.req('POST', `/api/agents/${ben.id}/pause`, { cookie: w.owner.cookie }));
+    await expectFallbackAfterWait(second.id);
+  });
+
+  it('offline after the draft waited past the old window: the wait counts from the last heartbeat', async () => {
+    const { second } = await secondWaitedPastWindow();
+    r.close();
+    await until(async () => !w.t.app.ctx.services.runners.isOnline(w.workstationId), 3000, 'offline');
+    await expectFallbackAfterWait(second.id);
+  });
+
   it('paused, then resumed before the wait ends: the draft stays queued and the BA takes it', async () => {
     const ben = await hireBa();
     const first = await draft('Done first');
