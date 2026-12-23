@@ -11,6 +11,7 @@ import {
   PR_REVIEW_SETTINGS_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PreviousRound,
+  PrRepoVisibilitySchema,
   PrReviewRunPayloadSchema,
   PrReviewRunRangeSchema,
   type PrReviewRunState,
@@ -140,8 +141,10 @@ export async function startPrReviewRound(
     tx,
     `SELECT pr.id, pr.project_repo_id, pr.change_id, pr.title, pr.base_branch, pr.review_state, pr.closed_at,
             pr.url, pr.head_branch, pr.subject_kind, pr.range_base_sha, pr.range_head_sha, r.remote_url_normalized,
-            r.pr_only, r.pr_review_settings
+            r.pr_only, r.pr_review_settings, oc.cross_repo, poll.repo_visibility
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
+       LEFT JOIN pr_open_changes oc ON oc.project_repo_id = pr.project_repo_id AND oc.change_id = pr.change_id
+       LEFT JOIN pr_review_polls poll ON poll.project_repo_id = pr.project_repo_id
       WHERE pr.id=$1 AND pr.project_id=$2 FOR UPDATE OF pr`,
     [input.prReviewId, input.projectId],
   );
@@ -247,6 +250,8 @@ export async function startPrReviewRound(
     'SELECT 1 FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
     [pick.id, PR_REVIEW_INTENT_CAPABILITY],
   );
+  // the card link needs the provider's facts (fork status, base visibility); unknown ones link nothing (GWP-517)
+  const visibility = PrRepoVisibilitySchema.safeParse(row.repo_visibility);
   const workItem =
     intent && !isRange
       ? await reviewWorkItemFor(
@@ -256,6 +261,8 @@ export async function startPrReviewRound(
             url: String(row.url ?? ''),
             title: String(row.title ?? ''),
             headBranch: String(row.head_branch ?? ''),
+            crossRepo: typeof row.cross_repo === 'boolean' ? row.cross_repo : null,
+            visibility: visibility.success ? visibility.data : null,
           },
           (m) => ctx.log.info({ prReviewId: input.prReviewId }, m),
         )

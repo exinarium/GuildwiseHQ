@@ -70,7 +70,8 @@ export async function writeOpenChangeSnapshot(
         c.id,
         c.head,
         c.base,
-        c.crossRepo ?? false,
+        // unknown fork status stays unknown (NULL): the card link treats it as a fork; the size chain reads it as false
+        c.crossRepo ?? null,
         c.headSha ?? null,
         c.changedLines ?? null,
         c.changedFiles ?? null,
