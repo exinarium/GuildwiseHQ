@@ -10,9 +10,9 @@ import {
   DIRECT_RUNTIME_ROLE_TEXT,
   devopsGuaranteeProblem,
   devopsHomeRuntimeProblem,
+  devopsPrepInBox,
   devopsRuntimeProblem,
   devopsScanInBox,
-  devopsPrepInBox,
   devopsUnboxedProblem,
   devopsWorkProblem,
   isDevopsRole,
@@ -217,7 +217,8 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
 
   it('devopsPrepInBox: only opencode runs release prep in its outer box among the guarantee runtimes', () => {
     expect(devopsPrepInBox('opencode')).toBe(true);
-    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown']) expect(devopsPrepInBox(r)).toBe(false);
+    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown'])
+      expect(devopsPrepInBox(r)).toBe(false);
   });
 
   it('opencode on a workstation where the guard shell cannot run: the outer box is refused, naming the approval ceiling and the reason', () => {

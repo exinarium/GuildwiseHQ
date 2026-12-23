@@ -596,6 +596,7 @@ export function releasePrepBoxProblem(input: ShiftStartInput): string | null {
     input.ceilingRoots?.length
   )
     return 'release prep gets no grants, no Docker, no tool folder and no network in the safety box';
-  if (resolve(input.cwd) !== resolve(prep.worktree)) return "release prep's working folder is not its release work";
+  if (resolve(input.cwd) !== resolve(prep.worktree))
+    return "release prep's working folder is not its release work";
   return null;
 }

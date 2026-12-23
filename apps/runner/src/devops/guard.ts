@@ -1446,9 +1446,12 @@ export const PUSH_THROUGH_RUNNER_TEXT =
 function noPushGit(words: string[], c: Ctx): GuardVerdict | null {
   if (!c.cfg.noPush) return null;
   const cmd = words[0] ?? '';
-  if (cmd === 'git-send-pack' || cmd === 'git-push') return refuse('push_through_runner', PUSH_THROUGH_RUNNER_TEXT);
+  if (cmd === 'git-send-pack' || cmd === 'git-push')
+    return refuse('push_through_runner', PUSH_THROUGH_RUNNER_TEXT);
   const { sub } = gitSubcommand(words, c.cwd, c.cfg.home);
-  return sub === 'push' || sub === 'send-pack' ? refuse('push_through_runner', PUSH_THROUGH_RUNNER_TEXT) : null;
+  return sub === 'push' || sub === 'send-pack'
+    ? refuse('push_through_runner', PUSH_THROUGH_RUNNER_TEXT)
+    : null;
 }
 
 /** Commands that move the branch checked out in their directory. */

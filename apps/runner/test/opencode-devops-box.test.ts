@@ -1407,7 +1407,14 @@ describe('GWP-566: release prep in the outer box, narrowed for it', () => {
     // the card worktrees stay read-only
     expect(l.sandbox.readonly).toContain(join(w.paths.root, 'worktrees'));
     // no ssh path, no Docker, no push credentials in the environment
-    for (const k of ['GIT_SSH_COMMAND', 'SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'GIT_ASKPASS', 'DOCKER_HOST'])
+    for (const k of [
+      'GIT_SSH_COMMAND',
+      'SSH_AUTH_SOCK',
+      'GH_TOKEN',
+      'GITHUB_TOKEN',
+      'GIT_ASKPASS',
+      'DOCKER_HOST',
+    ])
       expect(l.cmd.env[k]).toBeUndefined();
     // no extra hosts beyond the configured ones (no remotes, no download hosts)
     for (const h of GITHUB_ASSET_HOSTS) expect(l.extraHosts ?? []).not.toContain(h);
@@ -1501,7 +1508,8 @@ describe('GWP-566: release prep in the outer box, narrowed for it', () => {
       expect(r.code, command).toBe(2);
       expect(r.stderr, command).toContain(rule);
     }
-    for (const command of ['cat README.md', 'git status', 'git diff']) expect((await check(command)).code).toBe(0);
+    for (const command of ['cat README.md', 'git status', 'git diff'])
+      expect((await check(command)).code).toBe(0);
     expect(entries.length).toBeGreaterThanOrEqual(refused.length + 3);
     expect(entries.every((e) => e.shiftKind === 'release_prep')).toBe(true);
   });
