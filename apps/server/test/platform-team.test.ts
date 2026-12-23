@@ -352,6 +352,53 @@ describe('bug intake', () => {
     expect(bugs[0]?.scope.workstationId).toBe(w.workstationId);
   });
 
+  describe('busy refusals (a workstation at full capacity)', () => {
+    const BUSY = 'busy: 16 shifts already running (limit 16), source: platform cap; held by GWP-1 (Ken)';
+    const refusals = async (n: number, reason: string, code: string | null) => {
+      const agent = await w.hire(`Bo${reason.length}${n}`, 'builder', 'junior');
+      const card = await w.card({ title: `Storm ${reason}` });
+      for (let i = 0; i < n; i++)
+        await q(
+          `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, rejection_reason, rejection_code, runtime, model, started_at, ended_at)
+           VALUES (gen_random_uuid(), $1, $2, $3, $4, 'card', 'build', 'ended', 'rejected', $5, $6, 'mock', 'mock', now(), now())`,
+          [orgId, agent.id ?? agent.agent?.id, w.workstationId, card.id, reason, code],
+        );
+    };
+    const platformBugDesk = () => q(`SELECT 1 FROM desk_items WHERE subkind='platform_bug'`);
+
+    it('a burst of busy refusals files no bug card and no Desk item', async () => {
+      await designate();
+      await refusals(10, BUSY, 'busy');
+      await platformScan(ctx);
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(0);
+      expect(await platformBugDesk()).toHaveLength(0);
+    });
+
+    it('a burst with another structured reason still files a bug card and a Desk item', async () => {
+      await designate();
+      await refusals(8, 'worktree_failed: x', 'worktree_failed');
+      await platformScan(ctx);
+      const bugs = await bugRows();
+      expect(bugs).toHaveLength(1);
+      expect(bugs[0]).toMatchObject({ source: 'rejection_storm', severity: 'critical' });
+      expect((await platformBugDesk()).length).toBeGreaterThan(0);
+    });
+
+    it('in a mixed burst only the non-busy refusals count toward the threshold', async () => {
+      await designate();
+      await refusals(10, BUSY, 'busy');
+      await refusals(7, 'internal: e', 'internal');
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(0);
+      await refusals(1, 'internal: e', 'internal');
+      await platformScan(ctx);
+      const bugs = await bugRows();
+      expect(bugs).toHaveLength(1);
+      expect(bugs[0]?.title).toContain('internal: e');
+    });
+  });
+
   it('files a role smoke-test failure once per role and version', async () => {
     await designate();
     r.send('role.smoke', {

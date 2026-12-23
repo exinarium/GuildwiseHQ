@@ -319,34 +319,82 @@ describe('CrewHireDialog on every runtime', () => {
 });
 
 describe('HirePackDialog on every runtime', () => {
+  const HIRE = `/api/packs/${PACK}/hire`;
+  const openPicked = async (user: ReturnType<typeof userEvent.setup>) => {
+    wrap(<HirePackDialog packId={PACK} packName="sample" onClose={() => undefined} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Hire Mary, Analyst' }));
+    return screen.findByRole('combobox', { name: 'Model' });
+  };
+  const optionOf = (select: HTMLElement, rt: string) =>
+    waitFor(() => {
+      const o = within(select)
+        .getAllByRole<HTMLOptionElement>('option')
+        .find((x) => x.value.startsWith(`${rt}/`));
+      expect(o).toBeDefined();
+      return (o as HTMLOptionElement).value;
+    });
+
   it.each(RUNTIMES)(
-    '%s unsandboxed and picked: the hire carries its runtime and model, the dialog shows no sandbox warning (today)',
+    '%s unsandboxed and picked: the warning shows, the hire waits for the confirmation and then sends it',
     async (rt) => {
       stations = [station([rt])];
       const user = userEvent.setup();
-      wrap(<HirePackDialog packId={PACK} packName="sample" onClose={() => undefined} />);
-      await user.click(await screen.findByRole('checkbox', { name: 'Hire Mary, Analyst' }));
-      const select = await screen.findByRole('combobox', { name: 'Model' });
-      // the first model this runtime offers on the workstation
-      const option = await waitFor(() => {
-        const o = within(select)
-          .getAllByRole<HTMLOptionElement>('option')
-          .find((x) => x.value.startsWith(`${rt}/`));
-        expect(o).toBeDefined();
-        return o as HTMLOptionElement;
-      });
-      await user.selectOptions(select, option.value);
-      expect(select).toHaveValue(option.value);
-      expect(document.querySelector('[data-testid$="sandbox-warning"]')).toBeNull();
+      const select = await openPicked(user);
+      const value = await optionOf(select, rt);
+      await user.selectOptions(select, value);
+      expect(await screen.findByTestId('persona-hire-sandbox-warning')).toBeInTheDocument();
+      expect(screen.getByTestId('confirm-hire')).toBeDisabled();
+      await user.click(within(screen.getByTestId('persona-hire-unsandboxed')).getByRole('checkbox'));
+      expect(screen.getByTestId('confirm-hire')).toBeEnabled();
       await user.click(screen.getByTestId('confirm-hire'));
-      await waitFor(() => expect(posts(`/api/packs/${PACK}/hire`)).toHaveLength(1));
-      expect(posts(`/api/packs/${PACK}/hire`)[0]).toMatchObject({
+      await waitFor(() => expect(posts(HIRE)).toHaveLength(1));
+      expect(posts(HIRE)[0]).toMatchObject({
         items: [{ key: 'analyst', name: 'Mary, Analyst' }],
         workstationId: WS,
         runtime: rt,
-        model: option.value.slice(rt.length + 1),
+        model: value.slice(rt.length + 1),
+        acknowledgeUnsandboxed: true,
       });
-      expect(posts(`/api/packs/${PACK}/hire`)[0]).not.toHaveProperty('acknowledgeUnsandboxed');
     },
   );
+
+  it('switching to another unsandboxed runtime and back clears the confirmation', async () => {
+    stations = [station(['codex', 'gemini'])];
+    const user = userEvent.setup();
+    const select = await openPicked(user);
+    await user.selectOptions(select, await optionOf(select, 'codex'));
+    await user.click(within(await screen.findByTestId('persona-hire-unsandboxed')).getByRole('checkbox'));
+    expect(screen.getByTestId('confirm-hire')).toBeEnabled();
+    await user.selectOptions(select, await optionOf(select, 'gemini'));
+    expect(within(screen.getByTestId('persona-hire-unsandboxed')).getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByTestId('confirm-hire')).toBeDisabled();
+    await user.click(within(screen.getByTestId('persona-hire-unsandboxed')).getByRole('checkbox'));
+    await user.selectOptions(select, await optionOf(select, 'codex'));
+    expect(within(screen.getByTestId('persona-hire-unsandboxed')).getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByTestId('confirm-hire')).toBeDisabled();
+  });
+
+  it.each(RUNTIMES)('%s with its sandbox: no warning, hires without a confirmation', async (rt) => {
+    stations = [station([])];
+    const user = userEvent.setup();
+    const select = await openPicked(user);
+    await user.selectOptions(select, await optionOf(select, rt));
+    expect(document.querySelector('[data-testid$="sandbox-warning"]')).toBeNull();
+    await user.click(screen.getByTestId('confirm-hire'));
+    await waitFor(() => expect(posts(HIRE)).toHaveLength(1));
+    expect(posts(HIRE)[0]).toMatchObject({ runtime: rt });
+    expect(posts(HIRE)[0]).not.toHaveProperty('acknowledgeUnsandboxed');
+  });
+
+  it("no model picked: the role's default runtime (Claude Code) is checked", async () => {
+    stations = [station(['claude-code'])];
+    const user = userEvent.setup();
+    await openPicked(user);
+    expect(await screen.findByTestId('persona-hire-sandbox-warning')).toBeInTheDocument();
+    expect(screen.getByTestId('confirm-hire')).toBeDisabled();
+    await user.click(within(screen.getByTestId('persona-hire-unsandboxed')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('confirm-hire'));
+    await waitFor(() => expect(posts(HIRE)).toHaveLength(1));
+    expect(posts(HIRE)[0]).toMatchObject({ acknowledgeUnsandboxed: true });
+  });
 });

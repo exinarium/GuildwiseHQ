@@ -66,6 +66,7 @@ export interface AppApiFromLinkDeps {
   safetyChoose?: AppApiDeps['safetyChoose'];
   involvement?: AppApiDeps['involvement'];
   involvementChoose?: AppApiDeps['involvementChoose'];
+  devopsOfferChoose?: AppApiDeps['devopsOfferChoose'];
   log: (line: string) => void;
 }
 
@@ -91,6 +92,7 @@ export async function startAppApiFromLink(d: AppApiFromLinkDeps): Promise<Server
       ...(d.safetyChoose ? { safetyChoose: d.safetyChoose } : {}),
       ...(d.involvement ? { involvement: d.involvement } : {}),
       ...(d.involvementChoose ? { involvementChoose: d.involvementChoose } : {}),
+      ...(d.devopsOfferChoose ? { devopsOfferChoose: d.devopsOfferChoose } : {}),
       log: d.log,
     });
   } catch (err) {

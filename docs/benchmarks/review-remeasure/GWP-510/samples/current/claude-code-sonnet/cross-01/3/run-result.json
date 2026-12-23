@@ -1,0 +1,102 @@
+{
+  "outcome": "completed",
+  "headSha": "f698fb95d5941b0580e14078b10e4406556b39cd",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 18501,
+  "summary": "Catalog.findBySku now throws NotFoundError (with the SKU in the message) for unknown SKUs, so the product handler answers 404 through the existing error mapping. unitPrice is simplified and a handler test is added.",
+  "findings": [
+    {
+      "path": "src/orders/cart.ts",
+      "line": 24,
+      "severity": "high",
+      "title": "addLine no longer returns unknown_sku; it throws",
+      "body": "addLine calls catalog.findBySku and checks `if (!product) return { ok:false, reason:'unknown_sku' }`. findBySku now throws NotFoundError, so that branch is dead. Callers that expect the AddLineResult now get an exception, and an unhandled one becomes a 500. Either catch NotFoundError in addLine, or leave findBySku returning undefined and do the throwing in the handler. Add a test for the unknown_sku result.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": false
+    },
+    {
+      "path": "src/orders/cart.ts",
+      "line": 37,
+      "severity": "medium",
+      "title": "cartTotal now throws for a line whose SKU is missing from the catalogue",
+      "body": "cartTotal used to skip lines whose product was missing (`if (product)`). It now throws NotFoundError, for example when a product has been removed from the catalogue after being added to a cart. Handle the missing product explicitly, or catch the error.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": false
+    },
+    {
+      "path": "test/catalog.test.ts",
+      "line": 15,
+      "severity": "low",
+      "title": "No catalogue-level test for the new throwing behaviour",
+      "body": "Nothing in test/catalog.test.ts checks that findBySku throws NotFoundError for an unknown SKU. Nothing tests cart behaviour for unknown SKUs either.",
+      "kind": "test",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": false
+    }
+  ],
+  "changedLines": 20,
+  "usage": {
+    "inputTokens": 10,
+    "outputTokens": 1663,
+    "cacheReadTokens": 132108,
+    "cacheWriteTokens": 15707,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.09268879999999999
+  },
+  "assessment": {
+    "goal": "criteria",
+    "workItem": "card",
+    "criteria": [
+      {
+        "id": "C1",
+        "text": "GET product for an unknown SKU answers 404 with a message naming the SKU",
+        "status": "met",
+        "evidence": "src/catalog/products.ts:26 throws NotFoundError; src/api/handlers.ts:30 maps it to 404; test/handlers.test.ts:56"
+      },
+      {
+        "id": "C2",
+        "text": "Known SKUs answer 200 as before",
+        "status": "met",
+        "evidence": "Known SKUs return the product as before; the existing 'reads a product' test covers this"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/api/handlers.ts",
+        "role": "needed",
+        "reason": "drops the `?? null` fallback"
+      },
+      {
+        "path": "src/catalog/products.ts",
+        "role": "needed",
+        "reason": "findBySku now throws on a missing SKU"
+      },
+      {
+        "path": "test/handlers.test.ts",
+        "role": "supporting",
+        "reason": "adds the 404 test"
+      }
+    ],
+    "leaner": null,
+    "tests": [
+      {
+        "behaviour": "unknown SKU returns 404 with a message naming the SKU",
+        "covered": true,
+        "evidence": "test/handlers.test.ts:56"
+      },
+      {
+        "behaviour": "addLine/cartTotal with an unknown SKU",
+        "covered": false,
+        "evidence": "none"
+      }
+    ]
+  }
+}

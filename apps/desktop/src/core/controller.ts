@@ -9,7 +9,7 @@ import type {
   PasskeyStart,
   SafetyPreset,
 } from '@aom/shared';
-import { OFFICE_TEXT } from '@aom/shared';
+import { INVOLVEMENT_WORDS, OFFICE_TEXT } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
@@ -19,6 +19,7 @@ import {
   type InvolvementStepView,
   involvementFailure,
   involvementViewOf,
+  laterOfferShown,
   withInvolvement,
 } from './involvement-step.ts';
 import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pairing.ts';
@@ -113,6 +114,12 @@ export interface ControllerDeps {
       devopsRequests?: 'auto' | 'ask';
     }): Promise<
       { ok: true; devopsOffer?: 'auto' | 'ask' | 'closed' } | { ok: false; reason?: string; detail?: string }
+    >;
+    /** A later computer's row-2 answer (older runners: absent or 404); it stays on this computer. */
+    devopsOfferChoose?(
+      devopsRequests: 'auto' | 'ask',
+    ): Promise<
+      { ok: true; devopsOffer: 'auto' | 'ask' | 'closed' } | { ok: false; reason?: string; detail?: string }
     >;
   } | null;
   /**
@@ -284,7 +291,11 @@ export class Controller {
         return { involvement: { ...cur, state: 'failed', detail: '' } };
       // a failed save stays on screen with its reason while the question is still open
       if (cur.state === 'failed' && s.state === 'ask') return {};
-      return { involvement: involvementViewOf(s, cur.state === 'dismissed' ? cur.orgId : null) };
+      const next = involvementViewOf(s, cur.state === 'dismissed' ? cur.orgId : null);
+      // a later computer's failed row-2 answer keeps its reason while the offer is still open
+      if (cur.state === 'set' && cur.detail && laterOfferShown(next))
+        return { involvement: { ...next, detail: cur.detail } as InvolvementStepView };
+      return { involvement: next };
     } catch {
       return { involvement: INVOLVEMENT_UNKNOWN };
     }
@@ -312,6 +323,26 @@ export class Controller {
     }
     // an accept that came too late (passkey made, 7 days passed): the answer is saved, row 2 stays "Ask me first"
     this.set({ devopsTooLate: answer.devopsRequests === 'auto' && r.devopsOffer === 'closed' });
+    void this.refresh();
+  }
+
+  /**
+   * A later computer's answer to "Start without asking" (GWP-569): only while the offer is shown under the set line.
+   * Only the row-2 value is sent, and the runner writes it on this computer alone.
+   */
+  async answerDevopsOffer(devopsRequests: 'auto' | 'ask'): Promise<void> {
+    const api = this.d.api();
+    const cur = this.state.involvement;
+    if (!api?.devopsOfferChoose || cur.state !== 'set' || !laterOfferShown(cur)) return;
+    const r = await api.devopsOfferChoose(devopsRequests).catch(() => ({ ok: false as const }));
+    if (!r.ok) {
+      const detail =
+        involvementFailure('reason' in r ? r.reason : undefined, 'detail' in r ? r.detail : undefined) ||
+        INVOLVEMENT_WORDS.failed;
+      return this.set({ involvement: { ...cur, detail } });
+    }
+    // an accept that came too late (passkey made, 7 days passed): row 2 stays "Ask me first"
+    this.set({ devopsTooLate: devopsRequests === 'auto' && r.devopsOffer === 'closed' });
     void this.refresh();
   }
 

@@ -229,7 +229,9 @@ import { issueRotatedToken } from './rotation.ts';
 import {
   dropStaleShiftLimitCommands,
   effectiveShiftLimit,
+  recordBusyRefusal,
   recordEnforcedLimit,
+  recordReportedShifts,
   shiftLimitSettingOf,
   shiftLimitSourceFor,
 } from './shift-limit.ts';
@@ -413,6 +415,8 @@ export class RunnerHandlers {
       case 'shift.rejected': {
         const s = await one(this.ctx.pool, 'SELECT agent_id FROM shifts WHERE id=$1', [msg.shiftId]);
         if (s) this.ctx.services.dispatcher.cooldown.set(s.agent_id, this.ctx.clock.now().getTime() + 30_000);
+        // At its shift limit: no other agent of this workstation is offered a shift until a slot frees (no burst).
+        if (msg.reason === 'busy' && msg.capacity) recordBusyRefusal(conn, this.ctx.clock.now().getTime());
         await this.withInbox(conn, msg.id, (tx) => applyShiftRejected(this.ctx, tx, ws, msg));
         this.ack(conn, msg);
         // A20: a local-step notice for the cause that is now parked would be a second Desk item: drop it
@@ -1729,6 +1733,7 @@ export class RunnerHandlers {
     const now = ctx.clock.now();
     const reported = new Set(msg.activeShifts);
     recordEnforcedLimit(conn, msg.load, now);
+    recordReportedShifts(conn, msg.activeShifts, msg.load, now, (s) => UUID_RE.test(s));
     await exec(ctx.pool, 'UPDATE workstations SET last_seen_at=$2 WHERE id=$1', [conn.workstationId, now]);
     if (msg.activeShifts.length) {
       await exec(

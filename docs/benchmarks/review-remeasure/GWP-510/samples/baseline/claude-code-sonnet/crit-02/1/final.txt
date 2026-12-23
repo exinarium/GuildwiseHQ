@@ -1,0 +1,4 @@
+I found no defects in this change. `setQuantity` applies the same integer and positive-quantity check as `addLine` and returns a typed error when the line doesn't exist. The new test covers the success, invalid-quantity and missing-line cases.
+
+===REVIEW-JSON===
+{"summary":"Adds a setQuantity function for cart lines with validation matching addLine, plus a test covering success, invalid quantity and missing line.","findings":[]}

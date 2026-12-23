@@ -562,6 +562,10 @@ function wireIpc(): void {
         : {}),
     });
   });
+  // A later computer's row-2 answer: only exactly 'auto' or 'ask'; anything else is ignored
+  ipcMain.handle('devops-offer', (_e, a: unknown) =>
+    a === 'auto' || a === 'ask' ? controller.answerDevopsOffer(a) : undefined,
+  );
   ipcMain.handle('refresh', () => controller.refresh());
   ipcMain.handle('update', (_e, a: unknown) =>
     a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,

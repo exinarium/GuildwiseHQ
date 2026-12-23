@@ -228,14 +228,14 @@ describe('the gateway route in the egress proxy (a local model on this workstati
 describe('the role check of DevOps on a backend (runner)', () => {
   const devops = { roleKey: 'devops', isDevops: true };
 
-  it('allows the gateway and Bedrock and names the guarantees for Vertex, as the shared rule does', () => {
+  it('allows the gateway, Bedrock and Vertex AI, as the shared rule does', () => {
     expect(backendRoleProblem({ model: 'gateway:qwen3-coder', ...devops })).toBeNull();
     expect(
       backendRoleProblem({ model: 'bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0', ...devops }),
     ).toBeNull();
-    const p = backendRoleProblem({ model: 'vertex:m', ...devops });
-    expect(p).toBe(claudeBackendRoleProblem('vertex:m', devops));
-    expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
+    const p = backendRoleProblem({ model: 'vertex:claude-sonnet-4-6', ...devops });
+    expect(p).toBe(claudeBackendRoleProblem('vertex:claude-sonnet-4-6', devops));
+    expect(p).toBeNull();
     // the CEO runs on every backend (its restricted profile); the shared rule refuses it nowhere on Claude Code
     expect(backendRoleProblem({ model: 'gateway:m', roleKey: 'ceo' })).toBeNull();
   });

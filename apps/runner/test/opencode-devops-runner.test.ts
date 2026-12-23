@@ -32,8 +32,9 @@ const LACKS = { docker: "opencode's outer box has no Docker gatekeeper yet", too
 /** A scripted opencode adapter that builds the box; its guard shell probe answers `guardShell` (null: it runs here). */
 class BoxScripted extends ScriptedAdapter {
   guardShell: string | null = NO_GUARD;
+  box: string | null = null;
   boxMissing(): string | null {
-    return null;
+    return this.box;
   }
   guardShellMissing(): string | null {
     return this.guardShell;
@@ -47,12 +48,14 @@ async function opencodeRunner(
   script: (input: ShiftStartInput, ctl: Ctl) => Promise<unknown>,
   guardShell: string | null = NO_GUARD,
   policy: Record<string, unknown> = {},
+  more: { box?: string | null; claude?: ScriptedAdapter } = {},
 ) {
   const dir = tmp('aom-oc-policy-');
   const store = new PolicyStore(dir);
   store.write({ ...store.get(), setupDone: true, ...policy });
   const adapter = new BoxScripted(script);
   adapter.guardShell = guardShell;
+  adapter.box = more.box ?? null;
   const toolchains = tmp('aom-oc-tc-');
   h = await startHarness(
     {},
@@ -60,7 +63,10 @@ async function opencodeRunner(
       authority: new FileAuthority(store),
       policyDir: dir,
       approvalsPollMs: 50,
-      adapters: new Map([['opencode', adapter]]),
+      adapters: new Map<string, ScriptedAdapter>([
+        ['opencode', adapter],
+        ...(more.claude ? [['claude-code', more.claude] as [string, ScriptedAdapter]] : []),
+      ]),
       toolchainsRoot: toolchains,
     },
   );
@@ -266,5 +272,147 @@ describe('GWP-519: DevOps on opencode in the runner, with the guard shell', () =
     const cc = await runner.toolchainEnsure(claude, 'node');
     expect(cc.error).toContain('aom devops-outside');
     expect(cc.error).toContain('outer safety box');
+  }, 90_000);
+});
+
+describe('GWP-563: a read-only DevOps scan on opencode runs in the inner box', () => {
+  function scanMsg(agentId: string) {
+    const base = opencodeMsg(agentId, 'scan the project');
+    return {
+      ...base,
+      devops: {
+        ...base.devops,
+        scanKind: 'run_scan',
+        access: { allowInstall: true, allowDocker: true, allowedPaths: ['/srv/app'] },
+      },
+    } as Record<string, any>;
+  }
+
+  it('reaches the adapter in the inner box: request folder, guard, audit; no grants, Docker or tool write; runner verbs limited', async () => {
+    const seen: Record<string, any> = {};
+    const env = await opencodeRunner(
+      async (input, ctl) => {
+        seen.push = await ctl.post('/v1/rpc', {
+          method: 'git.push',
+          params: { repo: '/x', refspecs: ['main'] },
+        });
+        seen.add = await ctl.post('/v1/rpc', { method: 'toolchain.add', params: { tool: 'node' } });
+        seen.audit = await ctl.post('/v1/rpc', {
+          method: 'devops.audit',
+          params: {
+            entries: [
+              {
+                at: new Date().toISOString(),
+                sessionRef: input.shiftId,
+                kind: 'shift',
+                decision: 'allowed',
+                rule: 'scan',
+                command: 'ls -la',
+              },
+            ],
+          },
+        });
+        await done(ctl);
+      },
+      null,
+      { toolInstall: true },
+    );
+    const msg = scanMsg(env.agentId);
+    env.harness.server.send('shift.start', msg);
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+    expect(env.harness.server.of('shift.rejected').some((m) => m.shiftId === msg.shiftId)).toBe(false);
+    expect(env.adapter.inputs).toHaveLength(1);
+    const input = env.adapter.inputs[0] as ShiftStartInput;
+    expect(input.devopsBox).toBe(true);
+    expect(input.boxRequestId).toBe(msg.devops.requestId);
+    expect(input.devopsGuard?.readOnlyScan).toBe(true);
+    expect(typeof input.boxAudit).toBe('function');
+    // the request folder is the working folder (the guard's scratch)
+    expect(input.cwd.endsWith(join('devops', msg.devops.requestId))).toBe(true);
+    // no write grant, Docker, tool write or outer network, even with Always folders, installs and Docker allowed
+    expect(input.alwaysWriteFolders).toBeUndefined();
+    expect(input.onceWriteFolders).toBeUndefined();
+    expect(input.ceilingRoots).toBeUndefined();
+    expect(input.dockerGate).toBeUndefined();
+    expect(input.toolchainWrite ?? null).toBeNull();
+    expect(input.outerEgress).toBeUndefined();
+    // runner verbs outside the scan's set are refused
+    expect(seen.push.json.ok).toBe(false);
+    expect(seen.push.json.error).toContain('not available in a read-only scan');
+    expect(seen.add.json.ok).toBe(false);
+    expect(seen.add.json.error).toContain('not available in a read-only scan');
+    // the audit is recorded, marked untrusted (it comes from inside the box)
+    expect(seen.audit.json.ok).toBe(true);
+    const audits = env.harness.server
+      .of('devops.audit')
+      .flatMap((m) => m.entries as Array<Record<string, unknown>>);
+    expect(audits.some((e) => e.rule === 'untrusted:scan' && e.command === 'ls -la')).toBe(true);
+    // the scan note, never the box note's way out
+    expect(env.adapter.instructions[0]).toContain('This scan runs in the safety box');
+    expect(env.adapter.instructions[0]).toContain(input.cwd);
+    expect(env.adapter.instructions[0]).not.toContain(OUTSIDE_HINT);
+    expect(env.adapter.instructions[0]).not.toContain('You work inside the safety box');
+    noHolds(env);
+  }, 90_000);
+
+  it('the box cannot start here: refused with the reason before the adapter, a Desk step raised, nothing held', async () => {
+    const env = await opencodeRunner(
+      async (_input, ctl) => done(ctl),
+      null,
+      {},
+      { box: 'bubblewrap too old' },
+    );
+    const msg = scanMsg(env.agentId);
+    env.harness.server.send('shift.start', msg);
+    const rejected = await env.harness.server.waitFor(
+      'shift.rejected',
+      (m) => m.shiftId === msg.shiftId,
+      60_000,
+    );
+    expect(rejected.detail).toContain('bubblewrap too old');
+    expect(env.adapter.inputs).toHaveLength(0);
+    const runner = env.harness.runner as any;
+    const steps = runner.approvals.listSteps() as Array<{ kind: string; summary: string }>;
+    expect(steps.some((st) => st.kind === 'devops.box' && st.summary.includes('bubblewrap too old'))).toBe(
+      true,
+    );
+    noHolds(env);
+  }, 90_000);
+
+  it('the guard shell cannot run here: refused naming the approval ceiling and the reason; nothing starts', async () => {
+    const env = await opencodeRunner(async (_input, ctl) => done(ctl));
+    const msg = scanMsg(env.agentId);
+    env.harness.server.send('shift.start', msg);
+    const rejected = await env.harness.server.waitFor(
+      'shift.rejected',
+      (m) => m.shiftId === msg.shiftId,
+      60_000,
+    );
+    expect(rejected.detail).toMatch(/^runtime_role_refused: DevOps needs its approval ceiling/);
+    expect(rejected.detail).toContain(NO_GUARD);
+    expect(rejected.detail).toContain('read-only scan');
+    expect(env.adapter.inputs).toHaveLength(0);
+    noHolds(env);
+  }, 90_000);
+
+  it('Claude Code is unchanged: its scan gets no box, no box request id and no scan note', async () => {
+    const claude = new ScriptedAdapter(async (_input, ctl) => done(ctl));
+    const env = await opencodeRunner(async (_input, ctl) => done(ctl), null, {}, { claude });
+    const base = scanMsg(env.agentId);
+    const msg: Record<string, any> = {
+      ...base,
+      agent: { ...base.agent, runtime: 'claude-code', model: 'claude-sonnet-4-5' },
+    };
+    env.harness.server.send('shift.start', msg);
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+    expect(claude.inputs).toHaveLength(1);
+    const input = claude.inputs[0] as ShiftStartInput;
+    expect(input.devopsBox).toBeUndefined();
+    expect(input.boxRequestId).toBeUndefined();
+    expect(input.boxAudit).toBeUndefined();
+    expect(input.devopsGuard?.readOnlyScan).toBe(true);
+    expect(input.cwd.endsWith(join('devops', msg.devops.requestId))).toBe(false);
+    expect(claude.instructions[0]).not.toContain('This scan runs in the safety box');
+    expect(env.adapter.inputs).toHaveLength(0);
   }, 90_000);
 });

@@ -1,0 +1,4 @@
+The change is correct, but it duplicates logic that already exists.
+
+===REVIEW-JSON===
+{"summary":"Adds an optional shop address line to the receipt HTML with escaping and a test. The behaviour is correct.","findings":[{"path":"src/notify/receipt.ts","line":16,"severity":"low","title":"Duplicate of existing escapeHtml","body":"addressText reimplements src/util/html.ts escapeHtml, which is already imported in this file and escapes the same five characters. Use escapeHtml for the address fields. That way the two escapers can't drift apart and leave one with a gap."}]}

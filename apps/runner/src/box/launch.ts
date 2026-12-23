@@ -2,10 +2,19 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { HarnessLaunch } from '../adapters/harness-session.ts';
+import {
+  CLOUD_PLATFORM_SCOPE,
+  type FetchFn,
+  GoogleTokenError,
+  type GoogleTokenSource,
+  googleTokenSource,
+  parseServiceAccount,
+} from '../direct/google-sa.ts';
 import type { BackendConfig } from '../direct/store.ts';
 import { folderRefFence } from '../git/harden.ts';
-import type { EgressRoute, RouteObserver } from '../sandbox/egress-proxy.ts';
+import { type EgressRoute, RouteCredentialError, type RouteObserver } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { registerSecret, unregisterSecret } from '../secrets/redact.ts';
 import { signV4, uriEncode } from '../storage/s3-sign.ts';
 import type { BoxLevel } from './config-dir.ts';
 import {
@@ -60,6 +69,9 @@ export function isModelApiHost(host: string): boolean {
     .replace(/\.$/, '')
     .replace(/^\[|\]$/g, '');
   if (/^bedrock-runtime(-fips)?\.[a-z0-9-]+\.amazonaws\.com$/.test(h)) return true;
+  // GWP-522: Vertex AI's multi-region and regional hosts
+  if (/^aiplatform\.[a-z0-9-]+\.rep\.googleapis\.com$/.test(h)) return true;
+  if (/^[a-z0-9-]+-aiplatform\.googleapis\.com$/.test(h)) return true;
   return MODEL_API_HOSTS.some((m) => h === m || h.endsWith(`.${m}`));
 }
 
@@ -114,6 +126,23 @@ export type ModelCredential =
       /** The plain model id (after `provider/`): it names Gemini's paths. */
       model: string;
       source: 'org' | 'workstation';
+    }
+  /**
+   * GWP-522: Google Vertex AI. Project, region and an optional endpoint are fixed for the session; the runner mints the access
+   * token from the service account outside the box and refreshes it before it expires. The box gets a per-session bearer only.
+   */
+  | {
+      kind: 'vertex';
+      projectId: string;
+      /** `global`, a multi-region (`us`, `eu`) or a region (`us-east5`). */
+      region: string;
+      /** The backend's own endpoint URL, if set. */
+      baseUrl?: string;
+      /** The plain model id (`bk.model`): it limits the route's paths. */
+      model: string;
+      source: 'org' | 'workstation';
+      /** Mints and refreshes the access token outside the box; never serialised, never in the box. */
+      tokens: GoogleTokenSource;
     };
 
 /** GWP-564: the opencode providers carried by the `provider` credential kind. */
@@ -207,6 +236,57 @@ export function bedrockSigner(
   };
 }
 
+/** GWP-522: the route of a Vertex AI model. */
+export const VERTEX_MODEL_ROUTE = '/vertex';
+
+/** GWP-522: the Vertex AI endpoint of a region, as Claude Code picks it, or the backend's own endpoint. */
+export function vertexUpstream(region: string, baseUrl?: string): string {
+  if (baseUrl?.trim()) return baseUrl.trim().replace(/\/+$/, '');
+  const r = region || 'global';
+  if (r === 'global') return 'https://aiplatform.googleapis.com/v1';
+  if (r === 'us' || r === 'eu') return `https://aiplatform.${r}.rep.googleapis.com/v1`;
+  return `https://${r}-aiplatform.googleapis.com/v1`;
+}
+
+/**
+ * GWP-522: the model credential of a Vertex AI backend session, built from the credential at session start. The service account
+ * key stays in runner memory, inside the token source; every token it mints is registered for redaction (and the one it
+ * replaces unregistered). Throws, without any key text, when the key is not a service account key or the project or region
+ * is not a plain name.
+ */
+export function vertexModelCredential(
+  cfg: BackendConfig,
+  model: string,
+  fetch: FetchFn,
+  o: { now?: () => number; allowTokenUri?: boolean } = {},
+): Extract<ModelCredential, { kind: 'vertex' }> {
+  const sa = parseServiceAccount(cfg.fields.serviceAccountJson);
+  if (!sa)
+    throw new Error('the Vertex AI service account key cannot be used (it is not a service account key)');
+  const projectId = (cfg.fields.projectId ?? '').trim();
+  const region = (cfg.fields.region ?? '').trim() || 'global';
+  if (!/^[a-z0-9-]+$/.test(projectId)) throw new Error('the Vertex AI credential has no valid project');
+  if (!/^[a-z0-9-]+$/.test(region)) throw new Error('the Vertex AI credential has no valid region');
+  const baseUrl = (cfg.fields.baseUrl ?? '').trim();
+  return {
+    kind: 'vertex',
+    projectId,
+    region,
+    ...(baseUrl ? { baseUrl } : {}),
+    model,
+    source: cfg.source === 'org' ? 'org' : 'workstation',
+    tokens: googleTokenSource(sa, fetch, {
+      scope: CLOUD_PLATFORM_SCOPE,
+      ...(o.now ? { now: o.now } : {}),
+      ...(o.allowTokenUri ? { allowTokenUri: true } : {}),
+      onToken: (t, old) => {
+        registerSecret(t);
+        if (old) unregisterSecret(old);
+      },
+    }),
+  };
+}
+
 /** The route of a gateway model (a separate prefix from the Anthropic route, as the path-limited box uses). */
 export const GATEWAY_MODEL_ROUTE = '/gateway';
 
@@ -294,6 +374,7 @@ export function modelProxyPlan(
   if (cred.kind === 'gateway') return gatewayProxyPlan(cred, nonce, o);
   if (cred.kind === 'bedrock') return bedrockProxyPlan(cred, nonce, o);
   if (cred.kind === 'provider') return providerProxyPlan(cred, nonce, o);
+  if (cred.kind === 'vertex') return vertexProxyPlan(cred, nonce, o);
   const base = {
     prefix: MODEL_ROUTE,
     upstream,
@@ -508,6 +589,88 @@ function bedrockProxyPlan(
       ANTHROPIC_CUSTOM_HEADERS: `x-api-key: ${bearer}`,
     },
     baseUrlEnv: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL'],
+  };
+}
+
+/**
+ * GWP-522: the Vertex AI route. Only the two generate paths of the session's model (its id as is and %-encoded, as `@` may
+ * come either way) and the count-tokens path, in the session's project and region, under the endpoint; the Vertex dialect of
+ * the request filter; the access token added per request outside the box, minted again before it expires (an upstream 401
+ * drops it, so the next request mints). The box skips its own Google auth and gets the project, the region and its bearer.
+ */
+function vertexProxyPlan(
+  cred: Extract<ModelCredential, { kind: 'vertex' }>,
+  nonce: string,
+  o: ModelRouteOptions,
+): ModelProxyPlan {
+  if (!/^[a-z0-9-]+$/.test(cred.projectId)) throw new Error('the Vertex AI credential has no valid project');
+  if (!/^[a-z0-9-]+$/.test(cred.region)) throw new Error('the Vertex AI credential has no valid region');
+  const upstream = vertexUpstream(cred.region, cred.baseUrl);
+  let base: URL;
+  try {
+    base = new URL(upstream);
+  } catch {
+    throw new Error('the Vertex AI endpoint has no valid address');
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:')
+    throw new Error('the Vertex AI endpoint must be http or https');
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const models = `${basePath}/projects/${cred.projectId}/locations/${cred.region}/publishers/anthropic/models`;
+  const ids = [...new Set([cred.model, encodeURIComponent(cred.model)])];
+  const bearer = `sk-ant-vx-box-${nonce}`;
+  // the session's observer (a ledger instance: its methods are called on it, never copied off it)
+  const inner = o.observe;
+  const observe: RouteObserver = {
+    request: (body, path) => inner?.request?.(body, path),
+    response: (status, headers) => {
+      if (status === 401) cred.tokens.invalidate();
+      return inner?.response?.(status, headers);
+    },
+  };
+  return {
+    bearer,
+    route: {
+      prefix: VERTEX_MODEL_ROUTE,
+      upstream,
+      allowPaths: [
+        ...ids.flatMap((m) => [`${models}/${m}:rawPredict`, `${models}/${m}:streamRawPredict`]),
+        `${models}/count-tokens:rawPredict`,
+      ],
+      requestFilter: anthropicRequestFilter({
+        serverTools: o.serverTools ?? 'none',
+        dialect: 'vertex',
+        ...(o.capture ? { capture: o.capture } : {}),
+      }),
+      observe,
+      headers: {},
+      bearer,
+      dynamicHeaders: async () => {
+        try {
+          return { authorization: `Bearer ${await cred.tokens.token()}` };
+        } catch (err) {
+          throw new RouteCredentialError(
+            err instanceof GoogleTokenError
+              ? `Vertex AI access token: ${err.message}`
+              : 'Vertex AI access token could not be minted',
+          );
+        }
+      },
+      // the Google host is public https; a workstation's own endpoint may be private, an organization's may not
+      ...(cred.source === 'org' ? { orgSourced: true } : cred.baseUrl ? { allowPrivateUpstream: true } : {}),
+    },
+    env: {
+      CLAUDE_CODE_USE_VERTEX: '1',
+      CLAUDE_CODE_SKIP_VERTEX_AUTH: '1',
+      ANTHROPIC_VERTEX_PROJECT_ID: cred.projectId,
+      CLOUD_ML_REGION: cred.region,
+      // the route admits only this session's bearer; Google auth is skipped, so the box sends it as a custom header (the way
+      // proven on Bedrock) and as the gateway token
+      ANTHROPIC_AUTH_TOKEN: bearer,
+      ANTHROPIC_CUSTOM_HEADERS: `x-api-key: ${bearer}`,
+      // stay on the pinned model: another model's path is not allowed
+      CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1',
+    },
+    baseUrlEnv: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_VERTEX_BASE_URL'],
   };
 }
 

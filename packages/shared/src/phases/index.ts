@@ -334,7 +334,10 @@ export type BaTaskKind = z.infer<typeof BaTaskKind>;
 export const BaTaskStatus = z.enum(['queued', 'running', 'done', 'failed', 'fallback', 'cancelled']);
 export type BaTaskStatus = z.infer<typeof BaTaskStatus>;
 
-/** A BA task that nobody takes within this time is done by the server from a template (owner decision A12). */
+/**
+ * The wait before the server does a BA task from a template (owner decision A12), counted from when no BA could work
+ * it: none online and unpaused, or all paused or offline. A task waiting behind a busy BA is not counted.
+ */
 export const BA_TASK_STALL_MS = 15 * 60_000;
 export const BA_TASK_MAX_ATTEMPTS = 2;
 export const BA_TASK_MAX_SHIFT_MINUTES = 30;

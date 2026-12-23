@@ -399,6 +399,10 @@ Build option B in this order:
 4. The guard shell.
 5. Gemini and Codex.
 6. Claude backends in the box: gateway, then Bedrock, then Vertex. Gateway: done (GWP-443). Bedrock: done (GWP-521).
+   Vertex: done (GWP-522): route `/vertex`, the access token minted per boxed session from the service account in runner
+   memory and refreshed on demand 5 minutes before it expires (an upstream 401 drops it), `dynamicHeaders` may be async (a
+   mint failure is a 502 naming the reason, never the credential), no key file for a boxed session. With GWP-519, GWP-520,
+   GWP-521 and GWP-522 every GWP-443 follow-up is covered.
 7. Docs.
 
 The change is large: several modules, more than 200 lines, and the security-relevant box code.

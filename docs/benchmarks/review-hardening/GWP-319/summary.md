@@ -42,6 +42,9 @@ The seeded-defect benchmark (catch rate 74.5 %, false-alarm rate 6.7 %) measures
 
 ## 4. Benchmark (GWP-319)
 
+Re-measured after GWP-437 and the reviewer shell fix (set 1.1.0, which holds set 1.0.1, current and old prompt): see
+[../../review-remeasure/GWP-510/summary.md](../../review-remeasure/GWP-510/summary.md).
+
 - Run `full-20261219T055350Z` at `d14412e01` (same tree as `6db957fab`), `claude-code` / `sonnet`, 3 samples × 21 cases = 63 calls, on the owner's devbox. Smoke run `smoke-20261219T055317Z` before it: `edge-01`, one sample, caught.
 - Numbers, copied from [report.md](report.md):
 

@@ -15,7 +15,9 @@ import {
   type InvolvementStepView,
   involvementSetLine,
   involvementWords,
+  laterOfferShown,
 } from '../core/involvement-step.ts';
+import type { SafetyRowView } from '../core/safety-step.ts';
 
 export interface InvolvementAnswer {
   level: InvolvementLevel;
@@ -23,6 +25,69 @@ export interface InvolvementAnswer {
   goWithRecommendations?: boolean;
   /** Sent only when the row-2 offer was shown (GW2-07 8.1); the runner decides again whether it applies. */
   devopsRequests?: 'auto' | 'ask';
+}
+
+/**
+ * The row-2 offer (GW2-07 8.1, board inv-01): the callout and "See the 12 settings" with the "Start without asking" /
+ * "Ask me first" toggle on the DevOps row. The one version, used by the first computer's question and under a later
+ * computer's set line.
+ */
+export function DevopsOfferCallout({
+  levelTitle,
+  computer,
+  rows,
+  auto,
+  setAuto,
+  busy,
+}: {
+  levelTitle: string;
+  computer: string;
+  rows: SafetyRowView[] | undefined;
+  auto: boolean;
+  setAuto: (auto: boolean) => void;
+  busy: boolean;
+}) {
+  const [rowsOpen, setRowsOpen] = useState(false);
+  return (
+    <>
+      <div className="callout" data-testid="devops-offer">
+        <p>{auto ? W.devopsOffer.callout(levelTitle, computer) : W.devopsOffer.closed(computer)}</p>
+        <button type="button" className="link" disabled={busy} onClick={() => setRowsOpen(true)}>
+          {SAFETY_CHOICE_WORDS.seeSettings}
+        </button>
+      </div>
+      {rowsOpen && (
+        <div className="scrim">
+          <div role="dialog" aria-modal="true" aria-label={SAFETY_CHOICE_WORDS.modalTitle} className="modal">
+            <h2>{SAFETY_CHOICE_WORDS.seeSettings}</h2>
+            <ul>
+              {(rows ?? []).map((r) => (
+                <li key={r.id}>
+                  <strong>{r.label}</strong>{' '}
+                  {r.id === 'devopsRequests' ? (
+                    <>
+                      <button type="button" aria-pressed={auto} onClick={() => setAuto(true)}>
+                        {W.devopsOffer.auto}
+                      </button>
+                      <button type="button" aria-pressed={!auto} onClick={() => setAuto(false)}>
+                        {W.devopsOffer.ask}
+                      </button>{' '}
+                      <span className="note">{W.devopsOffer.because(levelTitle)}</span>
+                    </>
+                  ) : (
+                    r.value
+                  )}
+                </li>
+              ))}
+            </ul>
+            <button type="button" onClick={() => setRowsOpen(false)}>
+              {SAFETY_CHOICE_WORDS.close}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 /**
@@ -36,6 +101,7 @@ export function InvolvementChoice({
   tooLate = false,
   onChoose,
   onNotNow,
+  onDevopsOffer = () => {},
 }: {
   view: InvolvementStepView;
   os?: string;
@@ -43,13 +109,14 @@ export function InvolvementChoice({
   tooLate?: boolean;
   onChoose: (a: InvolvementAnswer) => void;
   onNotNow: () => void;
+  /** A later computer's row-2 answer (only this computer's setting; nothing about the organization). */
+  onDevopsOffer?: (a: 'auto' | 'ask') => void;
 }) {
   const [level, setLevel] = useState<InvolvementLevel>('check_ins');
   const [kinds, setKinds] = useState<Record<InvolvementKind, SwitchValue>>({
     ...involvementPreset('check_ins').kinds,
   });
   const [sheet, setSheet] = useState(false);
-  const [rowsOpen, setRowsOpen] = useState(false);
   // inv-01: the row becomes "Start without asking" unless the owner switches it back in the 12 settings
   const [devopsAuto, setDevopsAuto] = useState(true);
   const computer = computerNoun(os);
@@ -59,6 +126,30 @@ export function InvolvementChoice({
         <p className="note" data-testid="involvement-set">
           {involvementSetLine(view)}
         </p>
+        {laterOfferShown(view) && (
+          <div className="safety-choice" data-testid="devops-offer-later">
+            <DevopsOfferCallout
+              levelTitle={W.levels[view.level].title}
+              computer={computer}
+              rows={view.rows}
+              auto={devopsAuto}
+              setAuto={setDevopsAuto}
+              busy={false}
+            />
+            {view.detail && (
+              <div className="callout" role="alert">
+                <strong>{involvementWords.failedTitle}</strong> {view.detail}
+              </div>
+            )}
+            <button
+              type="button"
+              className="primary"
+              onClick={() => onDevopsOffer(devopsAuto ? 'auto' : 'ask')}
+            >
+              {W.continue}
+            </button>
+          </div>
+        )}
         {tooLate && (
           <p className="note" data-testid="devops-offer-too-late">
             {W.devopsOffer.tooLate(computer)}
@@ -118,12 +209,14 @@ export function InvolvementChoice({
         </ul>
       </div>
       {shown === 'offer' && (
-        <div className="callout" data-testid="devops-offer">
-          <p>{devopsAuto ? W.devopsOffer.callout(levelTitle, computer) : W.devopsOffer.closed(computer)}</p>
-          <button type="button" className="link" disabled={busy} onClick={() => setRowsOpen(true)}>
-            {SAFETY_CHOICE_WORDS.seeSettings}
-          </button>
-        </div>
+        <DevopsOfferCallout
+          levelTitle={levelTitle}
+          computer={computer}
+          rows={rows}
+          auto={devopsAuto}
+          setAuto={setDevopsAuto}
+          busy={busy}
+        />
       )}
       {shown === 'strict' && (
         <div className="callout" role="note" data-testid="devops-offer-strict">
@@ -160,36 +253,6 @@ export function InvolvementChoice({
       <button type="button" className="link" disabled={busy} onClick={onNotNow}>
         {W.notNow}
       </button>
-      {rowsOpen && shown === 'offer' && (
-        <div className="scrim">
-          <div role="dialog" aria-modal="true" aria-label={SAFETY_CHOICE_WORDS.modalTitle} className="modal">
-            <h2>{SAFETY_CHOICE_WORDS.seeSettings}</h2>
-            <ul>
-              {(rows ?? []).map((r) => (
-                <li key={r.id}>
-                  <strong>{r.label}</strong>{' '}
-                  {r.id === 'devopsRequests' ? (
-                    <>
-                      <button type="button" aria-pressed={devopsAuto} onClick={() => setDevopsAuto(true)}>
-                        {W.devopsOffer.auto}
-                      </button>
-                      <button type="button" aria-pressed={!devopsAuto} onClick={() => setDevopsAuto(false)}>
-                        {W.devopsOffer.ask}
-                      </button>{' '}
-                      <span className="note">{W.devopsOffer.because(levelTitle)}</span>
-                    </>
-                  ) : (
-                    r.value
-                  )}
-                </li>
-              ))}
-            </ul>
-            <button type="button" onClick={() => setRowsOpen(false)}>
-              {SAFETY_CHOICE_WORDS.close}
-            </button>
-          </div>
-        </div>
-      )}
       {sheet && (
         <div className="scrim">
           <div role="dialog" aria-modal="true" aria-label={W.change} className="modal">

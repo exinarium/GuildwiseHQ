@@ -48,7 +48,7 @@ export type InvolvementStepView =
   | ({ state: 'choose'; orgId: string; orgName: string; level: Level } & DevopsOfferView)
   | { state: 'saving'; orgId: string; orgName: string; level: Level }
   | ({ state: 'failed'; orgId: string; orgName: string; level: Level; detail: string } & DevopsOfferView)
-  | { state: 'set'; orgId: string; orgName: string; level: Level }
+  | ({ state: 'set'; orgId: string; orgName: string; level: Level; detail?: string } & DevopsOfferView)
   | { state: 'dismissed'; orgId: string };
 
 export const INVOLVEMENT_UNKNOWN: InvolvementStepView = { state: 'unknown' };
@@ -60,7 +60,15 @@ export function involvementViewOf(
 ): InvolvementStepView {
   if (!s || s.state === 'none' || !s.orgId || !s.level) return INVOLVEMENT_UNKNOWN;
   const base = { orgId: s.orgId, orgName: s.orgName ?? '', level: s.level };
-  if (s.state === 'set') return { state: 'set', ...base };
+  // a later computer (GWP-569): the row-2 offer under the set line, 'offer' only (never the Strict note there)
+  if (s.state === 'set')
+    return {
+      state: 'set',
+      ...base,
+      ...(s.devopsOffer === 'offer'
+        ? { devopsOffer: 'offer' as const, ...(s.rows ? { rows: s.rows } : {}) }
+        : {}),
+    };
   if (s.state === 'saving') return { state: 'saving', ...base };
   if (dismissedOrg === s.orgId) return { state: 'dismissed', orgId: s.orgId };
   return {
@@ -83,6 +91,14 @@ export function devopsOfferShown(
   return offer && devopsOfferApplies(level, kinds) ? offer : null;
 }
 
+/**
+ * Whether a later computer shows the row-2 offer under the set line. The runner already checked switch 7 for every
+ * organization; this keeps a Hands-on level from showing it even if a runner reports it.
+ */
+export function laterOfferShown(v: InvolvementStepView): boolean {
+  return v.state === 'set' && v.devopsOffer === 'offer' && devopsOfferApplies(v.level);
+}
+
 /** "this PC" on Windows, else "this computer" (the same rule as the "Check this PC" line). */
 export const computerNoun = (os: string): string => (os === 'win32' ? 'this PC' : 'this computer');
 
@@ -92,10 +108,10 @@ export const involvementSetLine = (v: { level: Level; orgName: string }): string
 
 /**
  * The involvement line does not gate the passkey line or the other steps; it only keeps the app from showing the
- * connected screen while the question is open.
+ * connected screen while the question (or a later computer's row-2 offer) is open.
  */
 export function withInvolvement(view: SetupView, v: InvolvementStepView): SetupView {
-  if (v.state === 'choose' || v.state === 'saving' || v.state === 'failed')
+  if (v.state === 'choose' || v.state === 'saving' || v.state === 'failed' || laterOfferShown(v))
     return { ...view, connected: false };
   return view;
 }

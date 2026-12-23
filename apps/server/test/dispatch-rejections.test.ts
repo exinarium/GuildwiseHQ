@@ -121,3 +121,41 @@ describe('a card whose worktree cannot be made', () => {
     expect(await items()).toHaveLength(0);
   });
 });
+
+// GWP-557: a busy refusal is a workstation at its shift limit, not a defect.
+describe('a shift refused as busy', () => {
+  const CAPACITY = { limit: 1, source: 'workstation_setting', running: 1, holders: [] };
+  const conn = () => w.t.app.ctx.services.runners.get(w.workstationId)!;
+
+  it('stores the structured code, never backs off, raises no Desk item, and holds the workstation as full', async () => {
+    await freshState();
+    await w.hire('Bea', 'builder', 'junior');
+    const card = await w.card({ title: 'Full workstation' });
+    for (let i = 0; i < 4; i++) {
+      delete conn().busyUntil; // the hold of the previous refusal, so the next offer is made
+      await reject('Bea', 'busy', { detail: '1 shifts already running (limit 1)', capacity: CAPACITY });
+    }
+    const rows = await q(`SELECT rejection_reason, rejection_code FROM shifts WHERE card_id=$1`, [card.id]);
+    expect(rows).toHaveLength(4);
+    for (const s of rows) {
+      expect(s.rejection_code).toBe('busy');
+      expect(s.rejection_reason).toContain('already running');
+    }
+    const c = await cardRow(card.id);
+    expect(c.retry_failures ?? 0).toBe(0);
+    expect(c.retry_after).toBeNull();
+    expect(await items()).toHaveLength(0);
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='platform_bug'`)).toHaveLength(0);
+
+    // the busy hold: the card is not offered again until a heartbeat shows a free slot
+    expect(conn().busyUntil).toBeGreaterThan(w.t.clock.now().getTime());
+    const starts = r.of('shift.start').length;
+    await dispatch();
+    expect(r.of('shift.start').length).toBe(starts);
+    r.send('heartbeat', { activeShifts: [], load: { runningShifts: 0 } });
+    await r.barrier();
+    expect(conn().busyUntil).toBeUndefined();
+    await dispatch();
+    expect(r.of('shift.start').length).toBe(starts + 1);
+  });
+});

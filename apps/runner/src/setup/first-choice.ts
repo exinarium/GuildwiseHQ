@@ -9,10 +9,11 @@ import {
   rmSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { devopsOfferApplies, type InvolvementLevel } from '@aom/shared';
 import { assertNotAgentSession } from '../policy/integrity.ts';
 import type { Policy } from '../policy/schema.ts';
 import type { PolicyStore } from '../policy/store.ts';
-import { readAllOffers } from './offers.ts';
+import { readAllOffers, type SetupOffer } from './offers.ts';
 import {
   hasOffers,
   policyForPreset,
@@ -146,18 +147,41 @@ export function chooseFirst(d: FirstChoiceDeps, body: unknown): ChooseResult {
 }
 
 /**
- * After Balanced, when an organization still asks the involvement question, the ticket becomes the row-2 offer file
- * (a rename keeps root as owner, the inode, the one link and `createdAt`). In every other case, or when the rename
- * fails, both files go: when in doubt, close.
+ * A computer that joins organizations that already chose. The row-2 offer applies only when no organization still
+ * asks the question (that is the first computer's path), and EVERY organization this computer works for has a stored
+ * level from the server that allows it (Hands-off or Check-ins with switch 7 at "Ada decides"). Row 2 is one value
+ * for the whole computer, so one organization that does not allow it closes it. A missing entry (a Member, an older
+ * server) or a missing switch 7 closes it too: when in doubt, no offer.
+ */
+export function laterDevopsOffer(
+  orgs: readonly SetupOffer[],
+): { orgId: string; orgName: string; level: InvolvementLevel } | null {
+  if (orgs.length === 0 || orgs.some((o) => o.involvement?.ask)) return null;
+  for (const o of orgs) {
+    const inv = o.involvement;
+    if (!inv?.devopsOutside || !devopsOfferApplies(inv.level, { devops_outside: inv.devopsOutside }))
+      return null;
+  }
+  const first = orgs[0]!;
+  return { orgId: first.orgId, orgName: first.orgName, level: first.involvement!.level };
+}
+
+/**
+ * After Balanced, when an organization still asks the involvement question, or on a later computer whose
+ * organizations all allow it ({@link laterDevopsOffer}), the ticket becomes the row-2 offer file (a rename keeps root
+ * as owner, the inode, the one link and `createdAt`). In every other case, or when the rename fails, both files go:
+ * when in doubt, close.
  */
 function keepTicketForDevopsOffer(d: FirstChoiceDeps, chosen: SafetyPreset): void {
   const from = ticketFile(d.root);
   const to = offerFile(d.root);
-  const asked = readAllOffers([...d.inputs().pairingDirs]).orgs.some((o) => o.involvement?.ask);
-  if (chosen === 'balanced' && asked && d.store.get().devopsRequests !== 'auto') {
+  const orgs = readAllOffers([...d.inputs().pairingDirs]).orgs;
+  const asked = orgs.some((o) => o.involvement?.ask);
+  const later = !asked && laterDevopsOffer(orgs) !== null;
+  if (chosen === 'balanced' && (asked || later) && d.store.get().devopsRequests !== 'auto') {
     try {
       renameSync(from, to);
-      d.audit?.('safety.devops_offer.open', {});
+      d.audit?.('safety.devops_offer.open', later ? { later } : {});
       return;
     } catch {
       // fall through: close

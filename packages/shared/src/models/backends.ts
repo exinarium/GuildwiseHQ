@@ -125,7 +125,7 @@ export const BACKENDS: readonly BackendDef[] = [
       { key: 'baseUrl', label: 'Vertex endpoint URL', secret: false, optional: true },
     ],
     dataNote:
-      'Requests go from this workstation straight to Google Vertex AI in your Google Cloud project with the service account you enter. Guildwise never sees the key or the traffic. Google Cloud bills the tokens.',
+      "Requests go from this workstation straight to Google Vertex AI in your Google Cloud project with the service account you enter. Guildwise never sees the key or the traffic. Google Cloud bills the tokens. A DevOps engineer's requests go through this workstation's runner, which adds a short-lived access token; the key never enters its safety box.",
     models: [
       { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'large' },
       { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', tier: 'medium' },

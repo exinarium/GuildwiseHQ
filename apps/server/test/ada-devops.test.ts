@@ -383,3 +383,43 @@ describe('an environment problem Ada answers with "Let DevOps fix it"', () => {
   });
 });
 void agentActor;
+
+describe('a request Ada filed that the DevOps runtime refuses', () => {
+  it('is closed as failed and wakes her, urgent, with the refusal; her card gets the line', async () => {
+    const why =
+      'a read-only scan runs outside the safety box and this runtime cannot hold it: use Claude Code for it';
+    // only this request may take the DevOps engineer's slot
+    await q(
+      `UPDATE devops_requests SET status='done', shift_id=NULL WHERE status IN ('queued','running','needs_approval')`,
+    );
+    await q(`UPDATE shifts SET status='ended' WHERE kind='devops' AND status <> 'ended'`);
+    w.t.app.ctx.services.dispatcher.cooldown.clear();
+    const res = await fileAda({ text: 'scan the test environment', card: cardRef, project: projectKey });
+    expect(res.result.status, JSON.stringify(res.result)).toBe('executed');
+    const id = res.result.result.requestId as string;
+    const from = r.received.length;
+    await w.t.app.ctx.services.dispatcher.run();
+    const start = await r.waitFor(
+      'shift.start',
+      (f) => f.kind === 'devops' && f.devops?.requestId === id,
+      5000,
+      from,
+    );
+    r.rejected(start.shiftId, 'internal', { detail: `Shift could not start: runtime_role_refused: ${why}` });
+    await until(async () => (await request(id)).status === 'failed', 'request failed');
+    const req = await request(id);
+    expect(req.context.runtimeRefusal).toMatchObject({ why });
+    const wake = (await until(
+      async () =>
+        (
+          await q(`SELECT * FROM ceo_wakes WHERE reason='devops_result' AND subject_id=$1`, [id])
+        )[0],
+      'refusal wake',
+    )) as any;
+    expect(wake.urgency).toBe('urgent');
+    expect(wake.untrusted).toBe(true);
+    expect(wake.detail.status).toBe('failed');
+    expect(String(wake.detail.reason)).toContain(why);
+    expect((await cardLines()).some((l) => l.includes(why))).toBe(true);
+  });
+});

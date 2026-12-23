@@ -395,7 +395,7 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     expect(existsSync(guardDir)).toBe(false);
   });
 
-  it('the inner box never gets the guard shell', async () => {
+  it('an inner box request (not a scan) never gets the guard shell', async () => {
     const w = await outerWorld();
     await w.start({ boxRequestId: 'in1', devopsBox: true });
     expect(w.launches.at(-1)?.sandbox.guardShell).toBeUndefined();
@@ -467,7 +467,7 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     expect(w.launches).toHaveLength(0);
   });
 
-  it('keeps release prep, a scan and an unboxed start refused; outer work starts, unless the guard shell cannot run here', async () => {
+  it('keeps release prep, a scan without the inner box and an unboxed start refused; outer work starts, unless the guard shell cannot run here', async () => {
     const w = await outerWorld();
     await expect(w.startOuter({ kind: 'release_prep' })).rejects.toThrow(
       /runtime_role_refused.*release prep/,
@@ -517,7 +517,36 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
           readOnlyScan: true,
         },
       } as never),
+    ).toBe('unboxed');
+    // GWP-563: a scan is a scan only in the inner box
+    expect(
+      opencodeDevopsWork({
+        kind: 'devops',
+        boxRequestId: 'r',
+        devopsBox: true,
+        devopsGuard: {
+          sessionRef: 's',
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          readOnlyScan: true,
+        },
+      } as never),
     ).toBe('scan');
+    expect(
+      opencodeDevopsWork({
+        kind: 'release_prep',
+        boxRequestId: 'r',
+        devopsBox: true,
+        devopsGuard: {
+          sessionRef: 's',
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          readOnlyScan: true,
+        },
+      } as never),
+    ).toBe('prep');
     const w = await world();
     expect(w.adapter.outerBoxLacks()).toEqual(OPENCODE_OUTER_LACKS);
     expect(OPENCODE_OUTER_LACKS.docker).toMatch(/Docker/);
@@ -717,5 +746,171 @@ describe('GWP-564: the same trusted model-proxy plan and audit as Claude Code', 
       cred: { provider: 'google', baseUrl: 'http://up', model: 'gm', source: 'org' },
       dialect: 'gemini',
     });
+  });
+});
+
+describe('GWP-563: a read-only scan in the inner box', () => {
+  const SCAN_GUARD = {
+    sessionRef: 's1',
+    protectedBranches: [],
+    approvedCommands: [],
+    frozenBranches: [],
+    readOnlyScan: true,
+    access: { allowInstall: false, allowDocker: true, allowedPaths: [] as string[] },
+  };
+
+  async function scanWorld(o: Parameters<typeof world>[0] = {}) {
+    const w = await world({ guardShell: null, ...o });
+    const clone = join(w.t, 'clones', 'app');
+    mkdirSync(clone, { recursive: true });
+    const startScan = (over: Record<string, unknown> = {}) =>
+      w.start({
+        boxRequestId: 'scan1',
+        devopsBox: true,
+        readDirs: [clone],
+        env: { PATH: '/usr/bin', HOME: w.sb.home, AOM_SHIFT_TOKEN: 'tok', [GUARDED_MARKER]: '1' },
+        devopsGuard: SCAN_GUARD,
+        ...over,
+      });
+    return { ...w, clone, startScan };
+  }
+
+  it('runs in the inner box with the guard shell holding the scan allowlist; no grant, Docker, push or extra host', async () => {
+    const w = await scanWorld();
+    const s = (await w.startScan()) as RuntimeSession & {
+      guardConfig?: GuardConfig;
+      grantContext?: unknown;
+      grantFolders?: string[];
+    };
+    expect(w.launches).toHaveLength(1);
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.devopsBox).toBe(true);
+    // the inner level, keyed by the scan's request id
+    expect(l.sandbox.home).toContain(join('config', 'inner', 'scan1'));
+    expect(l.sandbox.cwd).toBe(w.cwd);
+    // the guard shell over the box's bash, its folder read-only
+    expect(l.sandbox.guardShell?.shim).toMatch(/\.guard\/bash$/);
+    const guardDir = dirname(l.sandbox.guardShell?.shim as string);
+    expect(l.sandbox.readonly).toContain(guardDir);
+    expect(l.sandbox.writable.some((p) => p === guardDir || p.startsWith(`${guardDir}/`))).toBe(false);
+    // the guard file: the scan allowlist, its scratch the request folder, Docker off (no socket in the box)
+    const g = w.guardAtLaunch.at(-1);
+    expect(g?.cfg.readOnlyScan).toBe(true);
+    expect(g?.cfg.scratch).toBe(w.cwd);
+    expect(g?.cfg.pathGrant).toBeUndefined();
+    expect(g?.cfg.access?.allowDocker ?? false).toBe(false);
+    expect(g?.shell).toContain('devops-guard --shell-check');
+    // no write grant: nothing bound by fd, the clone read-only, never writable
+    expect(l.sandbox.fdBinds ?? []).toEqual([]);
+    expect(l.sandbox.writable.some((p) => p === w.clone || p.startsWith(`${w.clone}/`))).toBe(false);
+    // no extra hosts and no outer egress; no git over ssh; the guard named for the agent; never the nested-shell marker
+    expect(l.extraHosts).toEqual([]);
+    expect(l.publicEndpoints).toBeUndefined();
+    expect(l.cmd.env.GIT_SSH_COMMAND).toBeUndefined();
+    expect(l.cmd.env.AOM_DEVOPS_GUARD).toBe(g?.file);
+    expect(l.cmd.env[GUARDED_MARKER]).toBeUndefined();
+    // the session carries the guard (the runner re-judges refusals), no grant context or folders
+    expect(s.guardConfig?.readOnlyScan).toBe(true);
+    expect(s.grantContext).toBeUndefined();
+    expect(s.grantFolders).toBeUndefined();
+    // the guard folder is gone with the session
+    expect(existsSync(guardDir)).toBe(false);
+  });
+
+  it('the box itself: the clone bound read-only, the root remounted read-only last, no Docker socket, ssh keys or git config', async () => {
+    const w = await scanWorld();
+    await w.startScan();
+    const l = w.launches.at(-1) as HarnessLaunch;
+    const args = harnessBwrapArgs({
+      ...l.sandbox,
+      proxySocket: '/run/p.sock',
+      bridgePort: 3128,
+      hiddenFromShell: [],
+    });
+    expect(visibleMountAt(args, w.clone)?.[0]).toBe('--ro-bind');
+    const ro = args.lastIndexOf('--remount-ro');
+    expect(ro).toBeGreaterThan(-1);
+    expect(args[ro + 1]).toBe('/');
+    expect(args.slice(ro + 2)).not.toContain('--bind');
+    for (const a of args) {
+      expect(a).not.toContain('docker.sock');
+      expect(a).not.toMatch(/\/\.ssh(\/|$)/);
+      expect(a).not.toMatch(/\.gitconfig$/);
+    }
+    for (const p of guardShellPaths())
+      expect(visibleMountAt(args, p)).toEqual(['--ro-bind', l.sandbox.guardShell?.shim, p]);
+  });
+
+  it('the guard tests on the scan: writes, commits, pushes, Docker, the network and secrets refused; reads allowed; every command audited', async () => {
+    const w = await scanWorld();
+    await w.startScan();
+    const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    const entries: unknown[] = [];
+    const check = (command: string) =>
+      runGuardShellCheck({
+        command,
+        cfg,
+        cwd: w.cwd,
+        report: async (e) => {
+          entries.push(...e);
+          return true;
+        },
+        deps: { headBranch: () => null, originUrl: () => null },
+      });
+    const refused = [
+      `touch ${w.clone}/x`,
+      `echo x > ${w.clone}/f`,
+      `git -C ${w.clone} commit -m x`,
+      `git -C ${w.clone} push origin main`,
+      'docker ps',
+      'docker run alpine',
+      'curl https://example.com',
+      `cat ${w.clone}/.env`,
+      'aom toolchain add x',
+      'aom devops-done --summary-file /etc/passwd',
+    ];
+    const allowed = [
+      `ls -la ${w.clone}`,
+      `git -C ${w.clone} log --oneline -5`,
+      `cat ${w.clone}/package.json`,
+      `aom setup propose --area run --file ${w.cwd}/p.json`,
+      `aom devops-done --summary-file ${w.cwd}/s.txt`,
+    ];
+    for (const c of refused) expect({ c, code: (await check(c)).code }).toEqual({ c, code: 2 });
+    for (const c of allowed) expect({ c, code: (await check(c)).code }).toEqual({ c, code: 0 });
+    // every check, allowed or refused, gives one audit entry
+    expect(entries).toHaveLength(refused.length + allowed.length);
+  });
+
+  it('fails closed: no box or no guard shell here refuses the scan with the reason; nothing is launched', async () => {
+    const broken = await scanWorld({ probe: 'bubblewrap too old' });
+    await expect(broken.startScan()).rejects.toThrow(
+      /safety box for DevOps cannot start.*bubblewrap too old/,
+    );
+    expect(broken.launches).toHaveLength(0);
+    const noGuard = await scanWorld({
+      guardShell: 'no bash on this computer that the guard shell can cover',
+    });
+    await expect(noGuard.startScan()).rejects.toThrow(
+      /runtime_role_refused: DevOps needs its approval ceiling.*no bash on this computer.*read-only scan/,
+    );
+    expect(noGuard.launches).toHaveLength(0);
+  });
+
+  it('the backstop: a scan with a write grant, Docker, a tool write, outer egress or no inner box is refused; nothing starts', async () => {
+    const w = await scanWorld();
+    const srv = realpathSync(homeTemp('ops-srv-'));
+    chmodSync(srv, 0o755);
+    for (const over of [
+      { alwaysWriteFolders: [srv], ceilingRoots: [srv] },
+      { onceWriteFolders: [srv], ceilingRoots: [srv] },
+      { dockerGate: { upstream: '/var/run/docker.sock', instance: 'i', containerEgress: [] } },
+      { toolchainWrite: { root: '/x', dir: '/x/devops', pinned: [] } },
+      { outerEgress: { hosts: ['example.com'], endpoints: [], privateEndpoints: [] } },
+      { devopsBox: undefined },
+    ])
+      await expect(w.startScan(over)).rejects.toThrow(/runtime_role_refused/);
+    expect(w.launches).toHaveLength(0);
+    expect(grantFolders(w.paths.root)).not.toContain(srv);
   });
 });

@@ -18,6 +18,7 @@ const AGENTS = {
   subscription: { runtime: 'claude-code', model: 'claude-opus-5-5' },
   gateway: { runtime: 'claude-code', model: 'gateway:llama3.3:70b' },
   bedrock: { runtime: 'claude-code', model: 'bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0' },
+  vertex: { runtime: 'claude-code', model: 'vertex:claude-sonnet-4-6' },
   opencode: { runtime: 'opencode', model: 'openai/model-a' },
 } as const;
 
@@ -76,7 +77,24 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       );
   });
 
-  it('opencode runs the inner and the outer box (the guard shell); release prep and scans stay refused', () => {
+  it('Vertex AI (GWP-522) gets the verdicts of a gateway and Bedrock: a command above the ceiling held as on the subscription', () => {
+    for (const r of Object.keys(ROUTES)) {
+      expect(verdict('vertex', r)).toBe(verdict('gateway', r));
+      expect(verdict('vertex', r)).toBe(verdict('bedrock', r));
+    }
+    expect(verdict('vertex', 'held', 'release_prep')).toBe(verdict('gateway', 'held', 'release_prep'));
+    for (const r of ['box', 'held', 'outside']) {
+      expect(verdict('vertex', r)).toBeNull();
+      expect(verdict('vertex', r)).toBe(verdict('subscription', r));
+    }
+    for (const r of ['scan', 'prep'])
+      expect(verdict('vertex', r)).toMatch(
+        /^DevOps needs its approval ceiling, worktree protection, grant folders/,
+      );
+    expect(devopsOuterProblem({ agent: AGENTS.vertex }, 'no bash')).toBeNull();
+  });
+
+  it('opencode runs the inner and the outer box (the guard shell) and scans in the inner box; release prep stays refused', () => {
     expect(verdict('opencode', 'box')).toBeNull();
     // the tidy-up routine runs no AI session: it runs on any runtime
     expect(verdict('opencode', 'hygiene')).toBeNull();
@@ -86,9 +104,8 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('opencode', 'prep')).toMatch(
       /^DevOps needs its approval ceiling, which cannot be held here: .*release prep/,
     );
-    expect(verdict('opencode', 'scan')).toMatch(
-      /approval ceiling, worktree protection, grant folders.*read-only scan/,
-    );
+    // GWP-563: a read-only scan runs in the inner box with the guard shell
+    expect(verdict('opencode', 'scan')).toBeNull();
   });
 
   it('opencode where the guard shell cannot run on this computer: nothing outside the inner box is held (fail closed)', () => {
@@ -98,6 +115,11 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
         new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*\\(${why}\\)`),
       );
     expect(verdict('opencode', 'box', 'devops', why)).toBeNull();
+    // GWP-563: the scan's allowlist and audit sit in the guard shell: refused naming the ceiling and the reason
+    expect(verdict('opencode', 'scan', 'devops', why)).toMatch(
+      /^DevOps needs its approval ceiling, which cannot be held here: .*read-only scan needs.*/,
+    );
+    expect(verdict('opencode', 'scan', 'devops', why)).toContain(why);
     // the one outer rule the runner and the supervisor share
     expect(devopsOuterProblem({ agent: AGENTS.opencode }, null)).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.opencode }, why)).toContain(why);
@@ -108,9 +130,8 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(devopsOuterProblem({ agent: { runtime: 'gemini', model: 'g' } }, null)).toMatch(/grant folders/);
   });
 
-  it('Vertex, Gemini and Codex stay refused for every kind of work, naming the guarantees', () => {
+  it('Gemini and Codex stay refused for every kind of work, naming the guarantees', () => {
     for (const a of [
-      { runtime: 'claude-code', model: 'vertex:claude-x' },
       { runtime: 'gemini', model: 'gemini-2.5-pro' },
       { runtime: 'codex', model: 'gpt-5' },
     ])
