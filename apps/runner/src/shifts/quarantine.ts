@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 /**
  * GWP-358: a clone or worktree whose restore after a read-only shift could not be proven. It is never left as it is: the
@@ -13,6 +13,26 @@ export interface QuarantineRecord {
   cardRef: string;
   reason: string;
   at: string;
+}
+
+/** A path with its symlinks resolved; a path that is gone (or unreadable) as written, made absolute. Never throws. */
+const realOr = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+/**
+ * Whether a clone quarantine record's path (the shared git dir, or the clone itself) is the clone at `clonePath`. The
+ * record holds a resolved path and the clone is found through the repository roots as written, so both sides are
+ * compared as written and then with their symlinks resolved.
+ */
+export function sameClonePath(commonDir: string, clonePath: string): boolean {
+  if (commonDir === clonePath || commonDir === join(clonePath, '.git')) return true;
+  const c = realOr(commonDir);
+  return c === realOr(clonePath) || c === realOr(join(clonePath, '.git'));
 }
 
 export class Quarantine {

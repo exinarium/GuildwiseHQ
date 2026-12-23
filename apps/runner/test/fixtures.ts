@@ -1,8 +1,11 @@
 import { BUILTIN_ROLES, type ShiftBrief, uuidv7 } from '@aom/shared';
 
-export type Stage = 'investigate' | 'build' | 'review' | 'test' | 'finalize';
+export type Stage = 'planning' | 'investigate' | 'build' | 'review' | 'test' | 'finalize';
 
 const OUTCOMES: Record<Stage, ShiftBrief['shift']['outcomes']> = {
+  planning: [
+    { id: 'planned', label: 'Hand the planning note to the architect', kind: 'success', data: 'planning' },
+  ],
   investigate: [
     { id: 'handoff', label: 'Hand off the design to build', kind: 'success', data: 'investigation' },
   ],
@@ -18,6 +21,7 @@ const OUTCOMES: Record<Stage, ShiftBrief['shift']['outcomes']> = {
   finalize: [{ id: 'finalized', label: 'Finalized', kind: 'success', data: 'finalize' }],
 };
 const ROLE: Record<Stage, string> = {
+  planning: 'planner',
   investigate: 'architect',
   build: 'builder',
   review: 'reviewer',
