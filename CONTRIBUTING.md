@@ -63,8 +63,13 @@ The **server** needs Postgres. Give each branch its own test database so paralle
 
 ```bash
 docker exec aom-postgres createdb -U aom aom_test_mybranch
-cd apps/server && AOM_TEST_DB_URL=postgres://aom:aom@127.0.0.1:5433/aom_test_mybranch npx vitest run --maxWorkers=3
+cd apps/server && AOM_TEST_DB_URL=postgres://aom:aom@127.0.0.1:5433/aom_test_mybranch npx vitest run
 ```
+
+- Test files run in parallel, one database per vitest worker. The run database (`aom_test_mybranch` above) is migrated once and then only serves as a template: each worker process clones its own, `<run database>_w<N>p<pid>` (for example `aom_test_mybranch_w2p4711`; the process id because vitest can give one pool id to two live workers). The run drops the database of a worker process once it has ended, and the rest at the end of the run. A run that was killed leaves its worker databases behind; the next run on the same database drops them at start, and any run drops other runs' worker databases once they are two hours old and nobody is connected. Run only one suite per test database at a time; use another `AOM_TEST_DB_URL` or `AOM_TEST_RUN_ID` for a second run.
+- `AOM_TEST_WORKERS` sets the number of workers (default: half of the CPUs, at least 1 and at most 8; the suite holds about 98 minutes of test time, so 4 workers would need about 25 of the 30 minutes). `--maxWorkers=<n>` on the command line still wins. Lower it on a busy machine.
+- Files run in three vitest projects: `server` (most files; they share their worker's imported modules, so the app is loaded once per worker), `server-isolated` (files that mock modules or change process state: `vi.mock`, `vi.spyOn`, `vi.stub*`, fake timers, `process.env` writes, `…ForTests()` hooks; each gets a fresh worker; found automatically, plus the `ISOLATED` list in `test/file-groups.ts`) and `server-sequential` (the `SEQUENTIAL` list, one file at a time before the rest, while the run does not load the database server yet; today only `run-database.test.ts`, which creates and drops databases). A file that only fails next to other files goes to one of the two lists with its reason. `AOM_TEST_ISOLATE=1` runs every file in a fresh worker (slower; use it when a failure looks like a leak between files).
+- Per-file timings: add `--reporter=default --reporter=./test/reporters/file-timings.ts`; the JSON report goes to the path in `AOM_TEST_TIMINGS` (default `test-timings.json`).
 
 - The test setup creates the database when it does not exist yet, so `createdb` is optional. A run with `AOM_TEST_RUN_ID` set (the runner's handoff checks) uses its own `aom_test_<id>` database and drops it afterwards; see docs/RUNNER.md, "Test services in unit runs".
 - Without `AOM_TEST_DB_URL` and without a run id, the suite uses `aom_test_core` and creates it on first use. Only this repository's migrations ever run there.

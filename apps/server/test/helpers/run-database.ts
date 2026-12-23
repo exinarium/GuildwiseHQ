@@ -82,11 +82,14 @@ export async function sweepStaleRunDatabases(
 export async function createRunDatabase(
   c: pg.Client,
   name: string,
-  o: { replaceMarked: boolean },
+  o: { replaceMarked: boolean; template?: string },
 ): Promise<boolean> {
   if (!NAME_RE.test(name))
     throw new Error(`refusing a database name that is not a plain identifier: ${name}`);
-  const create = () => c.query(`CREATE DATABASE ${quoteIdent(name)}`);
+  if (o.template !== undefined && !NAME_RE.test(o.template))
+    throw new Error(`refusing a template name that is not a plain identifier: ${o.template}`);
+  const from = o.template === undefined ? '' : ` TEMPLATE ${quoteIdent(o.template)}`;
+  const create = () => c.query(`CREATE DATABASE ${quoteIdent(name)}${from}`);
   try {
     await create();
   } catch (err) {
@@ -106,6 +109,92 @@ export async function createRunDatabase(
   }
   await c.query(`COMMENT ON DATABASE ${quoteIdent(name)} IS '${RUN_MARK}${new Date().toISOString()}'`);
   return true;
+}
+
+/** A marked worker database this old, with nobody connected, belongs to a run that was killed. */
+export const WORKER_STALE_MS = 2 * 3600_000;
+
+/**
+ * The database of one vitest worker process: <base>_w<pool id>p<pid>. test/worker-database.ts always passes the pid: vitest
+ * 4.1 can give one pool id to two live processes (shared or isolated), so only the process id makes it private. Without a
+ * pid the name is <base>_w<pool id>.
+ */
+export function workerDatabaseName(base: string, poolId: string, pid?: number): string {
+  if (!/^\d{1,3}$/.test(poolId)) throw new Error(`not a vitest pool id: ${poolId}`);
+  if (pid !== undefined && !(Number.isInteger(pid) && pid > 0 && pid < 1e10))
+    throw new Error(`not a process id: ${pid}`);
+  const name = pid === undefined ? `${base}_w${poolId}` : `${base}_w${poolId}p${pid}`;
+  if (!NAME_RE.test(name))
+    throw new Error(`refusing a database name that is not a plain identifier: ${name}`);
+  return name;
+}
+
+/** The base test URL with the database replaced by the worker's own (host, user and options stay). */
+export function workerDatabaseUrl(baseUrl: string, poolId: string, pid?: number): string {
+  const u = new URL(baseUrl);
+  u.pathname = `/${workerDatabaseName(u.pathname.replace(/^\//, ''), poolId, pid)}`;
+  return u.toString();
+}
+
+/** Escapes a database name for a regular expression (names are plain identifiers, so only safety). */
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The worker databases of one base: <base>_w1 … <base>_w999, and the per-process ones <base>_w<N>p<pid>. */
+export const workerPattern = (base: string): RegExp =>
+  new RegExp(`^${escapeRe(base)}_w\\d{1,3}(p\\d{1,10})?$`);
+
+/** The worker databases of any base (for the sweep of other runs' leftovers). */
+export const ANY_WORKER_PATTERN = /^aom_test(_[a-z0-9]+)?_w\d{1,3}(p\d{1,10})?$/;
+
+async function databaseMarks(c: pg.Client): Promise<{ datname: string; description: string | null }[]> {
+  const r = await c.query<{ datname: string; description: string | null }>(
+    `SELECT datname, shobj_description(oid, 'pg_database') AS description FROM pg_database`,
+  );
+  return r.rows;
+}
+
+/**
+ * Drops every marked database whose name matches (any age), WITH (FORCE). An unmarked one with such a name was made by
+ * hand: this throws and drops nothing. Returns the dropped names.
+ */
+export async function dropMarkedDatabases(c: pg.Client, pattern: RegExp): Promise<string[]> {
+  const rows = (await databaseMarks(c)).filter((r) => pattern.test(r.datname));
+  const unmarked = rows.filter((r) => !r.description?.startsWith(RUN_MARK)).map((r) => r.datname);
+  if (unmarked.length) {
+    throw new Error(
+      `database ${unmarked.join(', ')} was not created by the test harness: drop it by hand or pick another test database`,
+    );
+  }
+  const out: string[] = [];
+  for (const r of rows) {
+    await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(r.datname)} WITH (FORCE)`);
+    out.push(r.datname);
+  }
+  return out;
+}
+
+/**
+ * Drops marked worker databases of other runs: name matches, not starting with keepPrefix, marker older than staleMs and
+ * no session connected (a long but live run keeps its databases). Errors ignored. Returns the names it tried to drop.
+ */
+export async function sweepStaleWorkerDatabases(
+  c: pg.Client,
+  o: { pattern: RegExp; keepPrefix: string; staleMs?: number },
+): Promise<string[]> {
+  const rows = await c.query<{ datname: string; description: string }>(
+    `SELECT d.datname, s.description FROM pg_database d JOIN pg_shdescription s ON s.objoid = d.oid
+       WHERE s.classoid = 'pg_database'::regclass AND s.description LIKE $1
+         AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)`,
+    [`${RUN_MARK}%`],
+  );
+  const names = staleRunDatabases(
+    rows.rows.filter((r) => !r.datname.startsWith(o.keepPrefix)),
+    { pattern: o.pattern, keep: '', now: Date.now(), staleMs: o.staleMs ?? WORKER_STALE_MS },
+  );
+  for (const n of names) {
+    await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(n)} WITH (FORCE)`).catch(() => undefined);
+  }
+  return names;
 }
 
 /** Teardown: DROP DATABASE IF EXISTS … WITH (FORCE); errors swallowed (a later sweep removes it). */
