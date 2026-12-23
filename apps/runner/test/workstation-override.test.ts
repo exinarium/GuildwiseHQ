@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { devopsWorkProblem } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { backendRoleProblem } from '../src/adapters/claude-backend.ts';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
+import type { BackendConfig } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -15,14 +17,14 @@ describe('backendRoleProblem with the workstation switch', () => {
   const devops = { roleKey: 'devops', isDevops: true, model: 'gateway:qwen3-coder' };
   // the box reaches Bedrock through the runner's signed route
   const devopsBedrock = { roleKey: 'devops', isDevops: true, model: 'bedrock:qwen3-coder' };
-  // the box carries no Vertex credential: the one built-in role the shared rule still refuses on a backend
+  // the box reaches Vertex AI through the runner's route too (GWP-522)
   const devopsVertex = { roleKey: 'devops', isDevops: true, model: 'vertex:qwen3-coder' };
 
-  it('without the switch, the shared role rule decides: the CEO runs on a backend, DevOps only where its box carries the backend', () => {
+  it('without the switch, the shared role rule decides: the CEO and DevOps run on every backend the box carries', () => {
     expect(backendRoleProblem(ceo)).toBeNull();
     expect(backendRoleProblem(devops)).toBeNull();
     expect(backendRoleProblem(devopsBedrock)).toBeNull();
-    expect(backendRoleProblem(devopsVertex)).toMatch(/cannot carry a vertex credential/);
+    expect(backendRoleProblem(devopsVertex)).toBeNull();
   });
 
   it('lets them run when the switch chose exactly that backend and model', () => {
@@ -37,16 +39,53 @@ describe('backendRoleProblem with the workstation switch', () => {
     ).toBeNull();
   });
 
-  it('refuses when the switch names another backend or model than the one started', () => {
-    expect(
-      backendRoleProblem({ ...devopsVertex, workstationOverride: { backend: 'vertex', model: 'other' } }),
-    ).not.toBeNull();
+  it('a switch that names another backend or model than the one started lifts nothing', () => {
+    for (const agent of [devops, devopsVertex])
+      for (const workstationOverride of [
+        { backend: 'vertex', model: 'other' },
+        { backend: 'gateway', model: 'other' },
+        { backend: 'bedrock', model: 'qwen3-coder' },
+      ])
+        expect(backendRoleProblem({ ...agent, workstationOverride })).toBe(backendRoleProblem(agent));
+  });
+
+  it('a matching switch does not lift what the DevOps box cannot carry: a Bedrock ARN, or scans and release prep on a backend', () => {
+    const arn = 'arn:aws:bedrock:us-east-1:123:application-inference-profile/abc';
+    const model = `bedrock:${arn}`;
+    const adapter = new ClaudeCodeAdapter(
+      ClaudeRuntimeConfigSchema.parse({
+        bin: '/usr/bin/true',
+        authMode: 'api_key',
+        apiKey: 'sk-ant-test-key',
+      }),
+      runnerPaths(join(tmp(), 'data')),
+      {
+        home: '/home/owner',
+        providers: {
+          getBackend: () =>
+            ({
+              id: 'bedrock',
+              source: 'workstation',
+              fields: { region: 'us-east-1', bearerToken: 'k' },
+              models: [],
+            }) as unknown as BackendConfig,
+        },
+      } as never,
+    ) as unknown as { boxModelMissing(agent: unknown): string | null };
+    // the role rule lets the switched model through, the box itself still refuses it
     expect(
       backendRoleProblem({
-        ...devopsVertex,
-        workstationOverride: { backend: 'gateway', model: 'qwen3-coder' },
+        roleKey: 'devops',
+        isDevops: true,
+        model,
+        workstationOverride: { backend: 'bedrock', model: arn },
       }),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(adapter.boxModelMissing({ model })).toMatch(/not ARNs/);
+    // work the box does not carry stays refused on every backend; no switch reaches this rule
+    for (const m of [devops.model, devopsBedrock.model, devopsVertex.model])
+      for (const work of ['scan', 'prep'] as const)
+        expect(devopsWorkProblem('claude-code', m, work)).toMatch(/outside the runner's safety box/);
   });
 
   it('other roles are unchanged', () => {
