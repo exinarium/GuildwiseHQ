@@ -26,6 +26,7 @@ import { exec, iso, one, type Row, rows } from '../../db/sql.ts';
 import { withTx } from '../../db/tx.ts';
 import { badRequest, HttpError, notFound } from '../../errors.ts';
 import { assertWebhookUrl, postSignedJson } from '../../webhooks/outbound-http.ts';
+import { replayFloorSeq } from './replay-floor.ts';
 
 /** Who manages a subscription: the key itself (API) or an Owner/Admin of the organization (web). */
 export type WebhookOwner =
@@ -182,16 +183,10 @@ export async function updateWebhook(
   } else if (req.status === 'active' && status === 'disabled') {
     if (w.disabled_reason === 'key_revoked') throw badRequest('key_not_active', 'the key is revoked');
     // A paused webhook gets nothing for what happened while paused; a failing one catches up within the window.
-    const floor =
-      (
-        await one(ctx.pool, `SELECT COALESCE(min(seq),0) AS s FROM events WHERE created_at >= $1`, [
-          new Date(now.getTime() - 7 * 86_400_000),
-        ])
-      )?.s ?? 0;
     lastSeq =
       w.disabled_reason === 'paused'
         ? String((await one(ctx.pool, 'SELECT COALESCE(max(seq),0) AS m FROM events'))?.m ?? 0)
-        : String(Math.max(Number(w.last_seq), Number(floor) - 1));
+        : String(Math.max(Number(w.last_seq), (await replayFloorSeq(ctx)) - 1));
     status = 'active';
     reason = null;
   }

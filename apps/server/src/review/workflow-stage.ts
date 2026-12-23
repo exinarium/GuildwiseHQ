@@ -3,6 +3,8 @@ import { loadWorkflowById } from '../catalogue/loader.ts';
 import { workflowView } from '../commands/cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { dispatchProjectNow } from '../commands/pr-review-runs.ts';
+import { qaEntryEvents } from '../commands/qa.ts';
+import { qaFlags } from '../commands/qa-flow.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -49,7 +51,11 @@ export async function prReviewStagePass(ctx: Ctx): Promise<number> {
         if (!wf || stage?.kind !== 'server' || stage.server?.action !== 'pr_review') return null;
         const now = ctx.clock.now();
         const complete = async (outcome: 'posted' | 'not_posted', text: string) => {
-          const toStage = resolveOutcome(wf.definition, workflowView(card), stage.id, outcome).toStage;
+          const view = { ...workflowView(card), ...(await qaFlags(tx, card)) };
+          const resolved = resolveOutcome(wf.definition, view, stage.id, outcome).toStage;
+          // into manual QA the assignee is asked here, once, as after Finalize
+          const qa = await qaEntryEvents(tx, card, resolved);
+          const toStage = qa.toStage;
           await ctx.store.append(
             [
               {
@@ -62,6 +68,7 @@ export async function prReviewStagePass(ctx: Ctx): Promise<number> {
                 scope: projectScope(card.org_id, card.project_id),
               },
               cardMessage(card, { kind: 'system' }, 'system', text),
+              ...qa.events,
             ],
             { tx },
           );

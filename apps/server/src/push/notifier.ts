@@ -13,6 +13,12 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { levelOf as deskItemLevel } from '../queries/desk.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
+import {
+  DESK_RECIPIENT_COLUMNS,
+  type DeskRecipientRow,
+  deskRecipients,
+  orgManagerIds,
+} from '../queries/desk-recipients.ts';
 import { boardTime, discoveryTime } from '../sessions/time.ts';
 import { isRoutine, loadDeskItemForPush, pushActionsFor } from './desk-actions.ts';
 import { inQuietHours, loadPreferences } from './prefs.ts';
@@ -123,14 +129,7 @@ export async function resetSubject(ctx: Ctx, category: PushCategory, subject: st
   await exec(ctx.pool, 'DELETE FROM push_deliveries WHERE category=$1 AND subject=$2', [category, subject]);
 }
 
-const orgManagers = async (ctx: Ctx, orgId: string): Promise<string[]> =>
-  (
-    await rows<{ user_id: string }>(
-      ctx.pool,
-      `SELECT user_id FROM org_members WHERE org_id=$1 AND status='active' AND role IN ('owner','admin')`,
-      [orgId],
-    )
-  ).map((r) => r.user_id);
+const orgManagers = (ctx: Ctx, orgId: string): Promise<string[]> => orgManagerIds(ctx.pool, orgId);
 
 const RUNNER_SUBKINDS = new Set([
   'claude_auth_expired',
@@ -157,7 +156,7 @@ const NOT_A_DECISION = new Set<string>([
 
 const DECISION_SQL = `SELECT d.id, d.org_id, d.project_id, d.kind, d.subkind, d.blocking, d.title, d.body,
             d.addressee_user_id, d.subject_key, d.status, d.triage, d.data, d.routed_to, c.ref AS card_ref,
-            c.owner_user_id AS card_owner, ${DESK_WAITING_SQL} AS waiting
+            c.owner_user_id AS card_owner, ${DESK_WAITING_SQL} AS waiting, ${DESK_RECIPIENT_COLUMNS}
        FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id`;
 
 /**
@@ -232,19 +231,8 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
   if (d.kind === 'question' && d.routed_to !== 'manager') return;
   // A decision for me: only an item Waiting on you.
   if (!d.waiting) return;
-  let who: string[] = [];
-  if (d.addressee_user_id) who = [d.addressee_user_id];
-  else if (d.card_owner) who = [d.card_owner];
-  else if (d.project_id) {
-    who = (
-      await rows<{ user_id: string }>(
-        ctx.pool,
-        `SELECT user_id FROM project_members WHERE project_id=$1 AND status='active' AND role='owner'`,
-        [d.project_id],
-      )
-    ).map((r) => r.user_id);
-  }
-  if (who.length === 0) who = await orgManagers(ctx, d.org_id);
+  const who = await deskRecipients(ctx.pool, d as DeskRecipientRow, ctx.log);
+  if (who.length === 0) return;
   const level = deskItemLevel(d).level;
   const leveled = await loadDeskItemForPush(ctx, d.id);
   await notifyUsers(ctx, who, {

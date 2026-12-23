@@ -339,7 +339,14 @@ import {
 import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
-import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import {
+  recoverActiveClones,
+  rekeyWorktreeRecords,
+  seedOnce,
+  setTipStore,
+  TipStore,
+  tipStore,
+} from './git/pushable-tips.ts';
 import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
@@ -465,6 +472,7 @@ import {
   wipeAgent,
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
+import { scratchGitStepKey } from './sandbox/scratch-git.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
@@ -1478,7 +1486,8 @@ export class Runner {
           shiftId,
         }),
       onScratchGitContent: (agentId, path, summary) =>
-        this.approvals.needStep({ key: `scratch.git:${agentId}:${path}`, kind: 'scratch.git', summary }),
+        this.approvals.needStep({ key: scratchGitStepKey(agentId, path), kind: 'scratch.git', summary }),
+      onScratchGitGone: (agentId, path) => this.approvals.clearStep(scratchGitStepKey(agentId, path)),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();
@@ -2428,6 +2437,8 @@ export class Runner {
         await recoverActiveClones(store, (m) => this.log.warn(m)).catch((err) =>
           this.log.warn(`push records: recovery failed: ${String(err)}`),
         );
+        // GWP-498: records an earlier version keyed by a worktree path of a clone without an origin move to the clone
+        await rekeyWorktreeRecords(store, (m) => this.log.info(m));
         await seedOnce(
           store,
           this.catalog.map((r) => r.localPath),

@@ -59,7 +59,10 @@ const HOWS: readonly TipHow[] = [
 ];
 
 export interface TipRecord {
-  /** `ledgerRepoKey` of the clone (normalized origin URL): a sha means the same content in every clone of it. */
+  /**
+   * `ledgerRepoKey` of the clone (normalized origin URL: a sha means the same content in every clone of it), or the
+   * real path of the clone's main folder without an origin (the same from every worktree of it).
+   */
   repo: string;
   /** A full ref name: `refs/heads/<b>`, `refs/tags/<t>`, `refs/guildwise/<...>`. */
   ref: string;
@@ -195,6 +198,25 @@ export class TipStore {
     });
   }
 
+  /** Records keyed `from` move to `to`; where both have a record of one ref, the newer one (by `at`) stays. */
+  merge(from: string, to: string): void {
+    if (from === to) return;
+    this.update((d) => {
+      const newest = new Map<string, TipRecord>();
+      const rest: TipRecord[] = [];
+      for (const r of d.records) {
+        if (r.repo !== from && r.repo !== to) {
+          rest.push(r);
+          continue;
+        }
+        const moved = { ...r, repo: to };
+        const had = newest.get(r.ref);
+        if (!had || had.at < moved.at) newest.set(r.ref, moved);
+      }
+      d.records = [...rest, ...newest.values()];
+    });
+  }
+
   clone(key: string): CloneTips | undefined {
     return this.load().clones[key];
   }
@@ -271,8 +293,41 @@ export type Ancestry = (a: string, b: string) => Promise<boolean>;
 const isAncestor = async (cwd: string, a: string, b: string): Promise<boolean> =>
   (await git(cwd, ['merge-base', '--is-ancestor', a, b])).exitCode === 0;
 
-/** The record key of a clone (its origin), or null. */
+/** The record key of a clone: its origin, or its main folder without one (the same from every worktree of it). */
 const repoKeyOf = (path: string): Promise<string> => ledgerRepoKey(path);
+
+/**
+ * GWP-498: before, a clone without an origin had its records keyed by whichever path the caller passed, so tips recorded
+ * through a card worktree sit under the worktree's path. Moves them to the clone's key. Only keys that are an existing
+ * linked worktree of a clone without an origin move; anything else (an origin key, a gone worktree) stays. Never throws.
+ */
+export async function rekeyWorktreeRecords(store: TipStore, log?: (m: string) => void): Promise<void> {
+  try {
+    const keys = [...new Set(store.load().records.map((r) => r.repo))];
+    let moved = 0;
+    for (const k of keys) {
+      if (!isAbsolute(k) || !existsSync(k)) continue;
+      const dirs = await git(k, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-dir',
+        '--git-common-dir',
+      ]).catch(() => null);
+      if (!dirs || dirs.exitCode !== 0) continue;
+      const [gitDir, commonDir] = dirs.stdout.trim().split('\n');
+      if (!gitDir || !commonDir || gitDir === commonDir) continue;
+      const origin = await git(k, ['remote', 'get-url', 'origin']).catch(() => null);
+      if (!origin || origin.stdout.trim()) continue;
+      const to = await ledgerRepoKey(k);
+      if (!isAbsolute(to) || to === k) continue;
+      store.merge(k, to);
+      moved++;
+    }
+    if (moved) log?.(`push records: moved the records of ${moved} worktree(s) to their clone`);
+  } catch (err) {
+    log?.(`push records: worktree records not moved: ${String(err)}`);
+  }
+}
 
 /**
  * Records every local tip of a clone the store does not know yet as `seed` and sets its `idleTips` (D3; also for a clone

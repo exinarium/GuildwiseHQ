@@ -274,6 +274,8 @@ export async function completeDocumentUpload(
       url: documentUrl(ctx, out.id),
       cardRef: out.cardRef,
       result: out.result,
+      ...(out.previousVersion ? { previousVersion: out.previousVersion } : {}),
+      ...(out.version ? { version: out.version } : {}),
     };
   }
   if ('adopted' in out) {

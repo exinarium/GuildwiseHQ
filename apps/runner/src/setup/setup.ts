@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { INVOLVEMENT_WORDS } from '@aom/shared';
+import { devopsOfferApplies, INVOLVEMENT_WORDS } from '@aom/shared';
 import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
@@ -12,7 +12,7 @@ import { auditMaintenance, MAINTENANCE_WORDS, maintenanceOnFor } from '../policy
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
-import { applyChoices, initialChoices, presetChoices, replacedGrants } from './choices.ts';
+import { applyChoices, applyEdit, initialChoices, presetChoices, replacedGrants } from './choices.ts';
 import { saveInvolvementAnswer } from './involvement-choice.ts';
 import { readAllOffers } from './offers.ts';
 import {
@@ -270,6 +270,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       `${level === 'balanced' ? 'Balanced' : 'Strict'}: see the 12 settings behind this choice: ${localCli({ username: deps.username, home: deps.home })} setup`,
     );
     // GW2-07 1.1: right after the safety choice, once per organization nobody has answered for; the runner sends it
+    let devopsOffered = false;
     for (const o of readAllOffers(dirs).orgs) {
       if (!o.involvement?.ask) continue;
       const lvl = await askInvolvementLevel(deps.prompter, say, o.orgName);
@@ -278,6 +279,17 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
         say(
           `Involvement: ${INVOLVEMENT_WORDS.levels[lvl].title} for ${o.orgName}. Change what comes to you in Settings > Ada.`,
         );
+        // GW2-07 8.1: row 2 on this computer, once per run (it belongs to the computer, not the organization)
+        if (!devopsOffered && devopsOfferApplies(lvl)) {
+          devopsOffered = true;
+          const words = INVOLVEMENT_WORDS.devopsOffer;
+          if (level === 'strict') say(words.strictNote);
+          else {
+            say(words.callout(INVOLVEMENT_WORDS.levels[lvl].title, 'this computer'));
+            const a = await deps.prompter.choose(words.terminalChoice, ['1', '2'] as const, '1');
+            if (a === '1') choices = applyEdit(choices, '2', 'auto');
+          }
+        }
       } catch {
         say('Involvement: not saved here. You can choose it in Settings > Ada.');
       }

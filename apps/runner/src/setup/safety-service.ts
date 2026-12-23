@@ -2,10 +2,18 @@ import { maintenanceOnFor } from '../policy/maintenance.ts';
 import type { Policy } from '../policy/schema.ts';
 import type { PolicyStore } from '../policy/store.ts';
 import { LocalPasskeyStore } from '../window/local-passkeys.ts';
-import { chooseFirst, type FirstChoiceDeps, firstChoiceOpen, presetOf } from './first-choice.ts';
+import {
+  answerDevopsOffer,
+  chooseFirst,
+  type DevopsOfferResult,
+  devopsOfferOpen,
+  type FirstChoiceDeps,
+  firstChoiceOpen,
+  presetOf,
+} from './first-choice.ts';
 import { readAllOffers } from './offers.ts';
 import { hasOffers, type SafetyInputs } from './safety-apply.ts';
-import { presetPreview, safetyRows } from './safety-rows.ts';
+import { presetPreview, type SafetyRow, safetyRows } from './safety-rows.ts';
 
 /** One organization's maintenance permission as the app shows it: read only, switched only in Settings. */
 export interface MaintenanceView {
@@ -27,17 +35,44 @@ export interface SafetyServiceDeps {
   store: PolicyStore;
   inputs: () => SafetyInputs;
   log?: (line: string) => void;
+  /** The uid the first-choice tickets must belong to: root, always, outside tests. */
+  ticketOwner?: number;
+}
+
+/** What the involvement step needs of the row-2 offer (GW2-07 8.1): its state, the 12 rows, and the one answer. */
+export interface DevopsOfferService {
+  /** 'offer' while the one row-2 answer is open, 'strict' when this computer is Strict, null otherwise. */
+  state(): 'offer' | 'strict' | null;
+  rows(): SafetyRow[];
+  answer(accept: boolean): DevopsOfferResult;
+}
+
+const firstDeps = (d: SafetyServiceDeps): FirstChoiceDeps => ({
+  root: d.root,
+  store: d.store,
+  inputs: d.inputs,
+  localPasskeys: () => new LocalPasskeyStore(d.store.dir).list().length,
+  audit: (event, detail) => d.log?.(`audit ${event} ${JSON.stringify(detail)}`),
+  ...(d.ticketOwner === undefined ? {} : { ticketOwner: d.ticketOwner }),
+});
+
+export function devopsOfferService(d: SafetyServiceDeps): DevopsOfferService {
+  return {
+    state: () => {
+      const deps = firstDeps(d);
+      const policy = d.store.get();
+      if (firstChoiceOpen(deps, policy)) return null;
+      if (devopsOfferOpen(deps, policy)) return 'offer';
+      return presetOf(policy) === 'strict' ? 'strict' : null;
+    },
+    rows: () => safetyRows(d.store.get(), d.inputs()),
+    answer: (accept) => answerDevopsOffer(firstDeps(d), accept),
+  };
 }
 
 /** The two things the app API needs: the safety view (read only) and the first choice. */
 export function safetyService(d: SafetyServiceDeps) {
-  const first = (): FirstChoiceDeps => ({
-    root: d.root,
-    store: d.store,
-    inputs: d.inputs,
-    localPasskeys: () => new LocalPasskeyStore(d.store.dir).list().length,
-    audit: (event, detail) => d.log?.(`audit ${event} ${JSON.stringify(detail)}`),
-  });
+  const first = (): FirstChoiceDeps => firstDeps(d);
   return {
     safety: () => {
       const policy = d.store.get();

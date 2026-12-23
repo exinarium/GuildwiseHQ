@@ -102,4 +102,42 @@ describe('what the regression runs (project settings)', () => {
     expect(screen.getByTestId('scope-units')).toBeDisabled();
     expect(screen.getByTestId('scope-save')).toBeDisabled();
   });
+
+  it('after a save shows the scope the server stored and clears the unsaved state', async () => {
+    const stored = { ...REGRESSION_SCOPE_DEFAULT, e2eAreasOff: ['auth', 'billing'] };
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).endsWith('/regression-scope')
+        ? json({ project: project({ regressionScope: stored }), regressionCatalogs: [catalog] })
+        : json({}),
+    );
+    renderPanel(project(), [catalog]);
+    await userEvent.click(screen.getByTestId('scope-area-billing'));
+    await userEvent.click(screen.getByTestId('scope-area-auth'));
+    expect(screen.getByTestId('scope-save')).toBeEnabled();
+    await userEvent.click(screen.getByTestId('scope-save'));
+    await waitFor(() => expect(screen.getByTestId('scope-save')).toBeDisabled());
+    expect(screen.getByTestId('scope-area-auth')).not.toBeChecked();
+    expect(screen.getByTestId('scope-area-billing')).not.toBeChecked();
+    expect(screen.getByTestId('scope-area-cards')).toBeChecked();
+  });
+
+  it('after a failed save keeps the edits and shows the error', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).endsWith('/regression-scope')
+        ? new Response(
+            JSON.stringify({ error: { code: 'unknown_area', message: 'unknown area "billing"' } }),
+            {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+            },
+          )
+        : json({}),
+    );
+    renderPanel(project(), [catalog]);
+    await userEvent.click(screen.getByTestId('scope-area-billing'));
+    await userEvent.click(screen.getByTestId('scope-save'));
+    await screen.findByText(/unknown area/);
+    expect(screen.getByTestId('scope-area-billing')).not.toBeChecked();
+    expect(screen.getByTestId('scope-save')).toBeEnabled();
+  });
 });

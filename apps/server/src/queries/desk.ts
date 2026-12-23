@@ -612,6 +612,7 @@ export function toDeskDto(
                   text: r.data.correction.text ?? '',
                   at: r.data.correction.at ?? iso(r.updated_at),
                   applied: r.data.correction.applied ?? null,
+                  compensation: r.data.correction.compensation ?? null,
                   review: (r.data.correction.review ?? 'pending') as
                     | 'pending'
                     | 'analysed'

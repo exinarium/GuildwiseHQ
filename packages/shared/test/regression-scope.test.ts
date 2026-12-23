@@ -4,7 +4,9 @@ import {
   excludedUnitSuites,
   IntegrationTestsSchema,
   planRegression,
+  REGRESSION_CATALOG_LIMITS,
   REGRESSION_SCOPE_DEFAULT,
+  RegressionCatalogSchema,
   type RegressionScope,
   RegressionScopeSchema,
   regressionScopeOf,
@@ -14,7 +16,7 @@ import {
   validateRegressionScope,
 } from '../src/index.ts';
 import { planSuiteBatches } from '../src/testing/suite-batches.ts';
-import { SuiteJobSummarySchema, suiteJobVerdict } from '../src/testing/suite-job.ts';
+import { nothingCouldRunReason, SuiteJobSummarySchema, suiteJobVerdict } from '../src/testing/suite-job.ts';
 
 const repoId = '11111111-1111-4111-8111-111111111111';
 const listing = {
@@ -219,5 +221,103 @@ describe('regression scope', () => {
     const r = SuiteJobSummarySchema.parse({ ...base, scopeReport: plan.report, catalog });
     expect(r.scopeReport?.ran.length).toBeGreaterThan(0);
     expect(r.catalog?.areas.length).toBe(catalog.areas.length);
+  });
+
+  it('a job in which every selected part was unavailable is incomplete, with a reason naming the parts', () => {
+    const plan = planRegression(sc({ e2e: false, docker: false, hosted: true }), catalog, {
+      docker: { ok: true },
+      areas: { 'hosted-x': { ok: false, detail: 'curl not installed on this computer' } },
+    });
+    expect(plan.projects).toEqual([]);
+    const counts = { passed: 0, failed: 0, skipped: 0, notRun: 0, timedOut: 0, total: 0 };
+    const job = { status: 'done' as const, counts, batches: [], scopeReport: plan.report };
+    expect(suiteJobVerdict(job)).toBe('incomplete');
+    const reason = nothingCouldRunReason(job);
+    expect(reason).toMatch(/nothing could run/);
+    expect(reason).toMatch(/hosted-x/);
+    // nothing selected at all stays passed
+    expect(
+      nothingCouldRunReason({
+        ...job,
+        scopeReport: planRegression(sc({ e2e: false }), catalog, okAv).report,
+      }),
+    ).toBeNull();
+  });
+
+  it('a job in which a test ran keeps its verdict even when another part was unavailable', () => {
+    const plan = planRegression(sc({ hosted: true }), catalog, {
+      docker: { ok: true },
+      areas: { 'hosted-x': { ok: false, detail: 'down' } },
+    });
+    const ran = (passed: number, failed: number) => ({
+      status: 'done' as const,
+      counts: { passed, failed, skipped: 0, notRun: 0, timedOut: 0, total: passed + failed },
+      batches: [],
+      scopeReport: plan.report,
+    });
+    expect(nothingCouldRunReason(ran(3, 0))).toBeNull();
+    expect(suiteJobVerdict(ran(3, 0))).toBe('passed');
+    expect(suiteJobVerdict(ran(2, 1))).toBe('failed');
+  });
+
+  it('cuts an over-long catalog to the limits so that the schema accepts it', () => {
+    const L = REGRESSION_CATALOG_LIMITS;
+    const projects = Array.from({ length: 520 }, (_, i) => ({
+      name: i === 0 ? 'n'.repeat(200) : `p${i}`,
+      dependencies: i === 0 ? Array.from({ length: 60 }, (_, d) => `d${d}`.padEnd(150, 'x')) : [],
+      ...(i === 0
+        ? {
+            regression: {
+              part: 'hosted',
+              requires: ['x'.repeat(80)],
+              healthUrl: `http://127.0.0.1/${'h'.repeat(400)}`,
+            },
+          }
+        : i < 30
+          ? { regression: { part: 'nope' } }
+          : {}),
+    }));
+    const c = catalogFromListing(
+      { projects, tests: [] },
+      { repoId, commit: 'c'.repeat(100), listedAt: 'l'.repeat(100) },
+    );
+    expect(RegressionCatalogSchema.safeParse(c).success).toBe(true);
+    expect(c.areas.length).toBe(L.areas);
+    expect(c.areas[0]?.name.length).toBe(L.name);
+    expect(c.areas[0]?.dependencies.length).toBe(L.dependencies);
+    expect(c.areas[0]?.healthUrl?.length).toBe(L.healthUrl);
+    expect(c.areas[0]?.requires?.[0]?.length).toBe(L.require);
+    expect(c.warnings?.length).toBe(L.warnings);
+    expect(validateRegressionScope(sc({ e2eAreasOff: ['p100'] }), REGRESSION_SCOPE_DEFAULT, [c])).toEqual([]);
+    const plan = planRegression(
+      sc({ hosted: false }),
+      {
+        areas: Array.from({ length: 9 }, (_, i) => ({
+          name: `h${i}`.padEnd(100, 'x'),
+          part: 'hosted' as const,
+          dependencies: [],
+        })),
+      },
+      okAv,
+    );
+    expect(plan.report.excluded[0]?.detail?.length).toBeLessThanOrEqual(300);
+  });
+
+  it('produces a catalog within the limits unchanged', () => {
+    expect(catalog).toEqual({
+      repoId,
+      commit: 'abc',
+      listedAt: '2026-12-20T10:00:00Z',
+      source: 'playwright',
+      areas: [
+        { name: 'auth', part: 'e2e', dependencies: [], tests: 1 },
+        { name: 'cards', part: 'e2e', dependencies: ['auth'], tests: 2 },
+        { name: 'billing', part: 'e2e', dependencies: ['auth'], tests: 1 },
+        { name: 'journey', part: 'docker', dependencies: ['auth'], tests: 1 },
+        { name: 'hosted-x', part: 'hosted', dependencies: [], tests: 1, requires: ['curl'] },
+        { name: 'bad', part: 'e2e', dependencies: [], tests: 1 },
+      ],
+      warnings: ['project bad: invalid metadata.regression, treated as an end-to-end area'],
+    });
   });
 });

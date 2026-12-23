@@ -34,6 +34,7 @@ import { wsServesOrgSql } from '../simulation/fit.ts';
 import { requestCiInspect } from './ci-checks.ts';
 import { RELEASES_PAUSED_REASON, RELEASES_RESUMED_REASON, releasesPaused } from './mode.ts';
 import { closeDeskNotice, raiseDeskNotice } from './notices.ts';
+import { recipeFloorWorld, recipeOwnerOnly } from './recipe-floor.ts';
 
 /**
  * Delivery recipes, server side (docs/design/ceo-front-door.md sections 9.1 and 9.4). The recipe lives in the project vault;
@@ -369,7 +370,14 @@ export async function observeRecipe(
         ? 'approved'
         : 'observed';
   // A recipe waiting for the Owner's approval is a desk notice (an alert: the approval itself is a button on the Delivery page).
-  if (inspected.present && status !== 'approved' && recipe)
+  if (inspected.present && status !== 'approved' && recipe) {
+    // The owner-only floor, decided on the server: Ada may hold the notice only when the change touches neither production,
+    // nor who may release, nor gates, nor secrets (GW2-07 section 5). The routing reads `data.ownerOnly`.
+    const fresh = await loadRecipeRow(ctx.pool, projectId);
+    const floor = fresh ? recipeOwnerOnly(fresh, await recipeFloorWorld(ctx.pool, projectId)) : ['unknown'];
+    // A notice held for Ada keeps the flags of the version it was raised for: when the recipe changed again, close it so a
+    // fresh one (with fresh flags) is raised.
+    await closeStaleHeldRecipeNotice(ctx, projectId, inspected.hash);
     await raiseDeskNotice(ctx, {
       orgId: project.org_id,
       projectId,
@@ -379,9 +387,21 @@ export async function observeRecipe(
         ? `${project.key}: the delivery recipe changed and needs your approval`
         : `${project.key}: a delivery recipe is waiting for your approval`,
       body: `Open Project settings, Delivery, to see the environments, who releases each, and the changes since the last approved version. Until you approve this exact version, nothing is deployed from the recipe. ${lintHasErrors(lint) ? 'The lint found errors: they must be fixed first.' : ''}`.trim(),
-      data: { recipeId, projectId, hash: inspected.hash },
+      data: { recipeId, projectId, hash: inspected.hash, ownerOnly: floor.length > 0, floor },
     });
+  }
   return { recorded: true, status };
+}
+
+/** An open recipe notice that is held for Ada and was raised for an older version is closed, so a fresh one is raised. */
+async function closeStaleHeldRecipeNotice(ctx: Ctx, projectId: string, hash: string): Promise<void> {
+  const held = await one(
+    ctx.pool,
+    `SELECT data FROM desk_items WHERE subject_key=$1 AND status='open' AND held_for IS NOT NULL`,
+    [`recipe_approval:${projectId}`],
+  ).catch(() => undefined);
+  if (held && (held.data as { hash?: string } | null)?.hash !== hash)
+    await closeDeskNotice(ctx, `recipe_approval:${projectId}`, undefined, 'the recipe changed again');
 }
 
 /** `command.result` of `recipe.inspect`. */
@@ -413,6 +433,23 @@ export async function approveRecipe(
 ): Promise<void> {
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
   await ownerOrThrow(ctx, user, project.org_id);
+  await approveRecipeCore(ctx, project, projectId, hash, { userId: user.id });
+}
+
+/**
+ * Approves exactly the observed hash. The owner's button calls it as the owner; Ada's `approve-recipe` calls it with her
+ * agent id, and then the owner-only floor (production, who may release, gates, secrets) is checked again here, inside the
+ * transaction, whatever the action decided.
+ */
+export async function approveRecipeCore(
+  ctx: Ctx,
+  project: Row,
+  projectId: string,
+  hash: string,
+  by: { userId: string; ceoAgentId?: string },
+): Promise<void> {
+  const user = { id: by.userId };
+  const byAgent = by.ceoAgentId ? { byAgentId: by.ceoAgentId } : {};
   await withAppendTx(ctx.pool, async (tx) => {
     const row = await one(tx, 'SELECT * FROM delivery_recipes WHERE project_id=$1 FOR UPDATE', [projectId]);
     if (!row || !row.present || !row.observed_hash)
@@ -423,6 +460,10 @@ export async function approveRecipe(
         'the recipe changed since you looked at it: reload and review it again',
       );
     if (row.status === 'approved' && row.approved_hash === hash) return;
+    if (by.ceoAgentId && recipeOwnerOnly(row, await recipeFloorWorld(tx, projectId)).length > 0)
+      throw forbidden(
+        "this recipe change stays the owner's to approve (production, who may release, gates or secrets)",
+      );
     if (lintHasErrors((row.lint ?? []) as LintItem[]))
       throw unprocessable('recipe_lint_errors', 'the recipe has lint errors: fix them before approving');
     // A guided setup is tried without changing anything before it is approved (design decision 11): every guided
@@ -464,6 +505,7 @@ export async function approveRecipe(
               hash,
               vaultCommit: row.observed_commit ?? null,
               by: user.id,
+              ...byAgent,
             },
           },
           actor: userActor(user.id),
@@ -555,9 +597,25 @@ export async function rejectRecipe(
 ): Promise<void> {
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
   await ownerOrThrow(ctx, user, project.org_id);
+  await rejectRecipeCore(ctx, projectId, hash, { userId: user.id }, reason);
+}
+
+/** Rejects exactly the observed hash; as Ada, the owner-only floor is checked again here (see `approveRecipeCore`). */
+export async function rejectRecipeCore(
+  ctx: Ctx,
+  projectId: string,
+  hash: string,
+  by: { userId: string; ceoAgentId?: string },
+  reason?: string,
+): Promise<void> {
+  const user = { id: by.userId };
   const row = await loadRecipeRow(ctx.pool, projectId);
   if (!row || row.observed_hash !== hash)
     throw conflict('recipe_changed', 'the recipe changed: reload and review it again');
+  if (by.ceoAgentId && recipeOwnerOnly(row, await recipeFloorWorld(ctx.pool, projectId)).length > 0)
+    throw forbidden(
+      "this recipe change stays the owner's to decide (production, who may release, gates or secrets)",
+    );
   await ctx.store.append([
     {
       streamId: streamId.project(projectId),
@@ -569,6 +627,7 @@ export async function rejectRecipe(
           projectId,
           hash,
           by: user.id,
+          ...(by.ceoAgentId ? { byAgentId: by.ceoAgentId } : {}),
           ...(reason ? { reason } : {}),
         },
       },

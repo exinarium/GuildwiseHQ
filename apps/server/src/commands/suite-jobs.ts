@@ -4,6 +4,7 @@ import {
   excludedUnitSuites,
   isSuiteCard,
   LocalTestServicesSchema,
+  nothingCouldRunReason,
   REGRESSION_PART_LABEL,
   type RegressionScopeReport,
   RegressionScopeReportSchema,
@@ -484,12 +485,23 @@ export async function applySuiteJobResult(
             { noSuite: summary.verdict === 'no_suite' },
           )
         : 'incomplete';
+  // a runner that did not say why: nothing could run because every selected part was unavailable
+  const nothingRan =
+    r.status === 'done' && summary
+      ? nothingCouldRunReason({
+          status: 'done',
+          counts: summary.counts,
+          batches: summary.batches,
+          docker: summary.docker,
+          scopeReport: summary.scopeReport,
+        })
+      : null;
   await withAppendTx(ctx.pool, async (tx) => {
     await appendFinished(ctx, tx, job, {
       status: r.reasonKind === 'cancelled' ? 'cancelled' : r.status,
       verdict,
       commit: r.commit,
-      reason: r.reason,
+      reason: r.reason ?? nothingRan,
       reasonKind: r.reasonKind,
       summary,
       failures: r.tests,

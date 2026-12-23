@@ -1,10 +1,16 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { sandboxMissing } from '../adapters/claude-policy.ts';
 import { probeDevopsBox, probeHarnessSandbox } from '../adapters/harness-session.ts';
-import type { ShiftStartInput } from '../adapters/types.ts';
-import { classifyCommand, type GuardConfig, grantFolder, realBase } from '../devops/guard.ts';
+import type { DevopsGuardInput, ShiftStartInput, ToolchainWrite } from '../adapters/types.ts';
+import { classifyCommand, deleteRootsFor, type GuardConfig, grantFolder, realBase } from '../devops/guard.ts';
+import { guardGitHubLimit } from '../forge/repo-limit.ts';
+import type { RunnerPaths } from '../paths.ts';
+import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { selfCommand } from '../shims.ts';
+import { detectionRoots } from '../toolchain/registry.ts';
 import { accountHome } from '../toolchain/user-install.ts';
 import { probeBwrap } from './bwrap.ts';
 import { type GrantContext, type OpenedFolder, openGrantFolder } from './folder-check.ts';
@@ -157,6 +163,139 @@ export function openBoxGrants(
     });
   }
   return out;
+}
+
+/** The folder of the per-session DevOps guard files inside an agent's config dir. */
+export const GUARD_DIR = 'devops-guard';
+/** Guard files older than this are removed when a new one is written (a running session has a fresh file). */
+const GUARD_FILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The guard file of one session: no two sessions of an agent share one (`kind` is 'shift' or 'chat'). */
+export function guardFileFor(configDir: string, kind: 'shift' | 'chat', sessionRef: string): string {
+  const safe = /^[A-Za-z0-9-]{1,80}$/.test(sessionRef)
+    ? sessionRef
+    : createHash('sha256').update(sessionRef).digest('hex').slice(0, 32);
+  return join(configDir, GUARD_DIR, `${kind}-${safe}.json`);
+}
+
+/** Removes guard files (and the legacy shared `devops-guard.json`) that are over a day old. Never throws. */
+export function pruneGuardFiles(configDir: string, now: number = Date.now()): void {
+  const old = (f: string): boolean => {
+    try {
+      return now - statSync(f).mtimeMs > GUARD_FILE_MAX_AGE_MS;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    const legacy = join(configDir, 'devops-guard.json');
+    if (old(legacy)) rmSync(legacy, { force: true });
+    const folder = join(configDir, GUARD_DIR);
+    for (const name of readdirSync(folder)) {
+      const f = join(folder, name);
+      if (name.endsWith('.json') && old(f)) rmSync(f, { force: true });
+    }
+  } catch {
+    // a prune that fails must not stop a start
+  }
+}
+
+/** Writes a session's guard configuration into its config dir (pruning old files) and returns the file's path. */
+export function writeDevopsGuardFile(configDir: string, cfg: GuardConfig, kind: 'shift' | 'chat'): string {
+  const file = guardFileFor(configDir, kind, cfg.sessionRef);
+  pruneGuardFiles(configDir);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+  return file;
+}
+
+/** The DevOps guard's configuration for one session, the same for every runtime (pure: nothing is written). */
+export function devopsGuardConfig(o: {
+  paths: Pick<RunnerPaths, 'root' | 'worktrees' | 'logs'> | undefined;
+  realHome: string;
+  guard: DevopsGuardInput | undefined;
+  kind: 'shift' | 'chat';
+  sandbox?: { home: string; scratch: string; tmp: string };
+  /**
+   * gate-fixes-1 F3: how this session reaches Docker. `outer`: the runner-built outer box, where Docker exists only as the
+   * gatekeeper's socket (`docker`: it starts) and only the switch opens it. `none`: a DevOps request session outside any
+   * box (the backend-model fallback), which never gets Docker. Absent: as before.
+   */
+  dockerRoute?: { kind: 'outer'; docker: boolean } | { kind: 'none' };
+  /** gate-fixes-3 (c): the toolchain write the outer box really got (its fds opened), else absent. */
+  toolchainWrite?: ToolchainWrite | null;
+  /** gate-fixes-5: the outer box's write grants (opened Always folders join `writeRoots`) and the guard's `pathGrant`. */
+  grants?: { dirs: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> };
+}): GuardConfig | undefined {
+  const { paths, guard, sandbox, dockerRoute, toolchainWrite, grants, kind } = o;
+  if (!guard || !paths) return undefined;
+  const spellings = (p: string) => pathSpellings(p, o.realHome);
+  // the guard's Docker bit can only lower the access: it is on only where a socket will be there
+  const access = guard.access
+    ? {
+        ...guard.access,
+        allowDocker:
+          guard.access.allowDocker &&
+          (dockerRoute === undefined || (dockerRoute.kind === 'outer' && dockerRoute.docker)),
+      }
+    : undefined;
+  // T10: where the session writes without the paths switch; with installs on, also the toolchain folders
+  const writeRoots = [
+    ...(sandbox ? [sandbox.home, sandbox.scratch, sandbox.tmp] : []),
+    tmpdir(),
+    '/tmp',
+    '/var/tmp',
+    // gate-fixes-3 (N3): the outer box never binds the detection roots writable, so its guard does not offer them
+    ...(guard.access?.allowInstall && dockerRoute?.kind !== 'outer' ? detectionRoots(o.realHome) : []),
+    ...(toolchainWrite ? spellings(toolchainWrite.dir) : []),
+    // gate-fixes-6: every folder the box opened read-write, once or Always (the fds of the bind plan, nothing else)
+    ...(grants?.dirs ?? []).flatMap((g) => spellings(g)),
+  ];
+  const githubLimit = guardGitHubLimit();
+  const cfg: GuardConfig = {
+    sessionRef: guard.sessionRef,
+    kind,
+    deleteRoots: deleteRootsFor(paths.root),
+    home: o.realHome,
+    protectedBranches: guard.protectedBranches ?? [],
+    approvedCommands: guard.approvedCommands ?? [],
+    ...(guard.readOnlyScan ? { readOnlyScan: true } : {}),
+    ...(guard.readOnlyScan && sandbox ? { scratch: sandbox.scratch } : {}),
+    ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
+    frozenBranches: guard.frozenBranches ?? [],
+    ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
+    ...(guard.identityEmail ? { identityEmail: guard.identityEmail } : {}),
+    // GWP-247: the hook runs in its own process, so it gets where the team may work on GitHub from here
+    ...(githubLimit ? { githubLimit } : {}),
+    // uat-runner-fixes-3 finding 2: never a write or commit in a card worktree (runner configuration, not the prompt)
+    cardWorktreesRoot: paths.worktrees,
+    ...(guard.installScriptsOff ? { installScriptsOff: true } : {}),
+    // T2: the shell never touches the local approval settings, and runs only the read-only runner CLI verbs
+    policyRoot: localPolicyDir(),
+    ...(access ? { access, writeRoots } : {}),
+    ...(dockerRoute?.kind === 'outer' ? { dockerSwitchOnly: true } : {}),
+    ...(guard.dockerUnavailable ? { dockerUnavailable: guard.dockerUnavailable } : {}),
+    ...(toolchainWrite
+      ? {
+          toolchainWrite: {
+            roots: spellings(toolchainWrite.root),
+            dirs: spellings(toolchainWrite.dir),
+            pinned: toolchainWrite.pinned.flatMap((p) => spellings(p)),
+          },
+        }
+      : {}),
+    secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(paths.root ?? '', d)),
+    auditFile: join(paths.logs, 'devops-audit.jsonl'),
+    ...(grants
+      ? {
+          pathGrant: {
+            ...grants.pathGrant,
+            ...(grants.dirs.length ? { granted: grants.dirs.flatMap((g) => spellings(g)) } : {}),
+          },
+        }
+      : {}),
+  };
+  return cfg;
 }
 
 /** gate-fixes-5: the runner's lines on the write grants, added to the session's instructions. */

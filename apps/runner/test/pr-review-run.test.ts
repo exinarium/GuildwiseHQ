@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type PrReviewRunPayload, PrReviewRunPayloadSchema, ReviewerRunSpecSchema } from '@aom/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatStartInput, RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { BASELINE_PROMPT } from '../src/review/benchmark/baseline-prompt.ts';
@@ -14,6 +14,8 @@ import { anchoredLines, parseReviewerOutput, runPrReview } from '../src/review/r
 import { cleanupTmp, tmp } from './helpers.ts';
 import { FIXTURE } from './review-diff-fixture.ts';
 
+/** The real timer, for a real delay while the time-limit cases run on a fake clock. */
+const realSetTimeout = globalThis.setTimeout;
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
 const RUN = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
@@ -346,12 +348,63 @@ describe('AC1: a completed run hands its findings back (and never posts)', () =>
 });
 
 describe('AC2: a run that hits its time limit posts nothing and reports a timeout', () => {
+  /** Resolves once the reviewer session was started: the run is past its checkout and setup steps. */
+  let started: Promise<void>;
+  beforeEach(() => {
+    // no git process before the reviewer starts: the setup steps answer at once
+    fx.deps.numstat = async () => '1\t1\tsrc/a.ts\n2\t0\tsrc/new.ts\n';
+    fx.deps.guide = async () => ({ file: null, reason: 'missing' });
+    fx.deps.houseRules = async () => null;
+    fx.deps.changedPaths = async () => ['src/a.ts', 'src/new.ts'];
+    const adapter = fx.deps.adapter;
+    const startChat = adapter.startChat?.bind(adapter);
+    started = new Promise<void>((resolve) => {
+      adapter.startChat = async (input) => {
+        const session = await (startChat as NonNullable<typeof startChat>)(input);
+        resolve();
+        return session;
+      };
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * Runs `runPrReview` on a fake clock that moves only once the reviewer started, so however long the checkout and
+   * setup take, the whole limit is left for the reviewer. Asserts the run is not stopped one millisecond before the
+   * limit and is stopped at the limit.
+   */
+  const runToLimit = async (timeoutMs: number) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = runPrReview(fx.deps, payload({ timeoutMs }));
+    await started;
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+    expect(fx.stops).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    return p;
+  };
+
   it('a session that never ends is stopped and the run answers timeout (review phase)', async () => {
     fx.setScript(async function* () {
       yield { kind: 'delta', text: 'working' } as RuntimeEvent;
       await new Promise(() => undefined);
     });
-    const out = await runPrReview(fx.deps, payload({ timeoutMs: 50 }));
+    const out = await runToLimit(50);
+    expect(out).toMatchObject({ outcome: 'timeout', phase: 'review' });
+    expect(fx.stops).toEqual(['pr_review.timeout']);
+    expect(fx.disposed).toHaveLength(1);
+  });
+
+  it('a slow checkout does not use up the time limit of the reviewer in this test', async () => {
+    const original = fx.deps.prepare;
+    fx.setPrepare(async (spec, ctx) => {
+      await new Promise((r) => realSetTimeout(r, 500));
+      return original(spec, ctx);
+    });
+    fx.setScript(async function* () {
+      yield { kind: 'delta', text: 'working' } as RuntimeEvent;
+      await new Promise(() => undefined);
+    });
+    const out = await runToLimit(50);
     expect(out).toMatchObject({ outcome: 'timeout', phase: 'review' });
     expect(fx.stops).toEqual(['pr_review.timeout']);
     expect(fx.disposed).toHaveLength(1);
@@ -382,7 +435,7 @@ describe('AC2: a run that hits its time limit posts nothing and reports a timeou
       yield { kind: 'final', text: answer([f('src/a.ts', 2)]) } as RuntimeEvent;
       yield { kind: 'exit', code: 0 } as RuntimeEvent;
     });
-    const out = await runPrReview(fx.deps, payload({ timeoutMs: 40 }));
+    const out = await runToLimit(40);
     expect(out.outcome).toBe('timeout');
     expect('findings' in out).toBe(false);
   });

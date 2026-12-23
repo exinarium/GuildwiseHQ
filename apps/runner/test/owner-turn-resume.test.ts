@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -47,7 +48,11 @@ class TranscriptAdapter extends FakeChatAdapter {
       const f = transcriptFile(join(keep, 'config'), join(keep, 'work'), sid);
       mkdirSync(join(f, '..'), { recursive: true });
       writeFileSync(f, `{"turn":"${input.chatId}"}\n`, { flag: 'a' });
+      // Claude writes with its own (umask) modes, not private ones
+      chmodSync(join(f, '..'), 0o755);
+      chmodSync(f, 0o644);
     }
+    const cacheReadTokens = input.resumeSessionId ? 900 : 0;
     async function* gen(): AsyncGenerator<RuntimeEvent> {
       yield { kind: 'session', runtimeSessionId: sid };
       if (fail) {
@@ -63,7 +68,8 @@ class TranscriptAdapter extends FakeChatAdapter {
       yield { kind: 'final', text: 'owner reply' };
       yield { kind: 'exit', code: 0 };
     }
-    const usage = () => ({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 });
+    // a resumed session reads its earlier prefix from the prompt cache
+    const usage = () => ({ inputTokens: 1, outputTokens: 2, cacheReadTokens, cacheWriteTokens: 0 });
     return { events: () => gen(), stop: async () => {}, usage };
   }
 }
@@ -113,6 +119,22 @@ function filesUnder(dir: string): string[] {
   return out;
 }
 
+function dirsUnder(dir: string): string[] {
+  const out = [dir];
+  for (const e of readdirSync(dir, { withFileTypes: true }))
+    if (e.isDirectory()) out.push(...dirsUnder(join(dir, e.name)));
+  return out;
+}
+
+/** Every folder of the kept dir is 0700 and every file 0600 (POSIX). */
+function expectPrivate(dir: string) {
+  if (process.platform === 'win32') return;
+  for (const d of dirsUnder(dir)) expect({ d, mode: statSync(d).mode & 0o777 }).toEqual({ d, mode: 0o700 });
+  const files = filesUnder(dir);
+  expect(files.length).toBeGreaterThan(0);
+  for (const f of files) expect({ f, mode: statSync(f).mode & 0o777 }).toEqual({ f, mode: 0o600 });
+}
+
 describe('a full-power owner conversation resumes its session', () => {
   it('turn 2 resumes turn 1 session in the same kept conversation dir', async () => {
     const { adapter, logs } = await runner();
@@ -125,8 +147,10 @@ describe('a full-power owner conversation resumes its session', () => {
     expect(existsSync(convDir())).toBe(true);
     expect(existsSync(join(h!.dataDir, 'ceo-turns', one.msg.chatId))).toBe(false);
     expect(statSync(convDir()).mode & 0o777).toBe(0o700);
+    expectPrivate(convDir());
 
     const two = await turn('what was the code word?', { resumeSessionId: 'sess-1' });
+    expectPrivate(convDir());
     const t2 = adapter.ownerTurns[1]!;
     expect(t2.resumeSessionId).toBe('sess-1');
     expect(t2.conversationDir).toBe(convDir());
@@ -134,6 +158,50 @@ describe('a full-power owner conversation resumes its session', () => {
     expect(two.done.runtimeSessionId).toBe('sess-1');
     expect(two.done.resumed).toBeUndefined();
     expect(logs.info.some((m) => m.includes('resumes session sess-1'))).toBe(true);
+  });
+
+  it('the resumed turn reports the cache reads of its session; a fresh first turn has none', async () => {
+    await runner();
+    const one = await turn('remember the code word HERON');
+    const two = await turn('what was the code word?', { resumeSessionId: 'sess-1' });
+    expect(one.done.usage?.cacheReadTokens ?? 0).toBe(0);
+    expect(two.done.usage?.cacheReadTokens).toBe(900);
+  });
+
+  it('restricted to full power: the restricted session is never restored into the kept dir', async () => {
+    const { adapter } = await runner(false);
+    const one = await turn('restricted turn');
+    expect(one.done.degraded).toBe('full_power_off');
+    expect(adapter.ownerTurns).toHaveLength(0);
+    const r = adapter.chats[0]!;
+    // the restricted session's transcript in its own sandbox (a distinct id and a marker)
+    const marker = 'RESTRICTED-MARKER-7731';
+    const rf = transcriptFile(r.sandbox.configDir, r.cwd, 'r-1');
+    mkdirSync(join(rf, '..'), { recursive: true });
+    writeFileSync(rf, `{"text":"${marker}"}\n`);
+
+    setFullPower(true);
+    const two = await turn('full power turn', { resumeSessionId: 'r-1' });
+    const t = adapter.ownerTurns[0]!;
+    expect(t.resumeSessionId).toBeUndefined();
+    expect(t.message).toContain('<conversation-history>');
+    expect(two.done.resumed).toBe(false);
+    const kept = filesUnder(convDir());
+    expect(kept.map((f) => f.split('/').pop())).not.toContain('r-1.jsonl');
+    for (const f of kept) expect(readFileSync(f, 'utf8')).not.toContain(marker);
+  });
+
+  it('a CEO turn on a direct-model runtime with full power off removes the kept dir too', async () => {
+    await runner();
+    await turn('first');
+    expect(existsSync(convDir())).toBe(true);
+    setFullPower(false);
+    const direct = Object.assign(new FakeChatAdapter(), { instructionStyle: 'tools' as const });
+    h!.runner.chat.deps.adapters.set('mock', direct);
+    await turn('second', { resumeSessionId: 'sess-1' });
+    expect(direct.chats).toHaveLength(1);
+    expect(direct.ownerTurns).toHaveLength(0);
+    expect(existsSync(convDir())).toBe(false);
   });
 
   it('two conversations never share a dir or resume each other', async () => {
@@ -174,6 +242,14 @@ describe('a full-power owner conversation resumes its session', () => {
     expect(adapter.chats).toHaveLength(1);
     expect(two.done.degraded).toBe('full_power_off');
     expect(existsSync(convDir())).toBe(false);
+    // the full-power session is not in the restricted sandbox: nothing is resumed or copied there
+    const r = adapter.chats[0]!;
+    expect(r.resumeSessionId).toBeUndefined();
+    expect(r.message).toContain('<conversation-history>');
+    const names = existsSync(r.sandbox.configDir)
+      ? filesUnder(r.sandbox.configDir).map((f) => f.split('/').pop())
+      : [];
+    expect(names).not.toContain('sess-1.jsonl');
   });
 
   it('every turn gets a new credential; the earlier one is revoked and never lands in the kept dir', async () => {

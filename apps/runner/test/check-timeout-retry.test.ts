@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { IntegrationSuiteSchema } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { type CheckLaunch, reapGroup, runHandoffChecks, type TimeoutRetryStart } from '../src/checks/run.ts';
@@ -40,6 +40,10 @@ const run = (
   mkdirSync(join(worktree, 'src'), { recursive: true });
   writeFileSync(join(worktree, 'src', 'a.ts'), 'x\n');
   writeFileSync(join(worktree, 'a.ts'), 'x\n');
+  for (const p of o.changedPaths ?? []) {
+    mkdirSync(dirname(join(worktree, p)), { recursive: true });
+    writeFileSync(join(worktree, p), 'x\n');
+  }
   const onRetry = vi.fn<(r: TimeoutRetryStart) => void>();
   const launches: string[] = [];
   const result = runHandoffChecks({
@@ -224,6 +228,123 @@ describe('handoff check timeout retry (GWP-454)', () => {
     expect(r.evidence[0]?.timeoutRetry).toMatchObject({ firstLimitMin: 5 });
     expect(r.evidence[0]?.timeoutRetry?.retryLimitMin).toBeUndefined();
     expect(r.refusal).toContain('Longest run (minutes)');
+  });
+});
+
+describe('unit runs in parallel share the timeout retry allowance', () => {
+  const TIMES_OUT = `printf ' ✓ test/a.test.ts (2 tests) 5ms\\n'; sleep 30`;
+  const PASSES = `printf ' ✓ test/a.test.ts (2 tests) 5ms\\n'; exit 0`;
+  /**
+   * One unit per package folder (`p-<name>`, one changed file each), so each is its own run, all at once. Retry
+   * launches wait a moment, so every run that timed out decides on its retry before any retry has started; a retry of
+   * a run whose command holds `throwFor` cannot start.
+   */
+  const parallel = (
+    specs: { name: string; script: string; limitMin?: number }[],
+    allowanceMs: number,
+    throwFor?: string,
+  ) => {
+    const launches: string[] = [];
+    const out = run(
+      {
+        suites: [],
+        units: specs.map((u) =>
+          IntegrationSuiteSchema.parse({
+            name: u.name,
+            repoId: REPO,
+            kind: 'unit',
+            cwd: `p-${u.name}`,
+            cmd: ['sh', '-c', 'exit 0'],
+            handoffCmd: ['sh', '-c', `${u.script} #`, '{files}'],
+            handoffTimeoutMin: u.limitMin ?? 5,
+          }),
+        ),
+        changedPaths: specs.map((u) => `p-${u.name}/a.ts`),
+        concurrency: specs.length,
+        launch: async (argv, key) => {
+          launches.push(key);
+          if (/r-/.test(key)) {
+            if (throwFor && argv.join(' ').includes(throwFor)) throw new Error('no sandbox here');
+            await new Promise((r) => setTimeout(r, 400));
+          }
+          return plain(argv);
+        },
+      },
+      allowanceMs,
+    );
+    return { ...out, launches };
+  };
+
+  it('three units that time out together get retries only within the allowance; the one left out says "not retried"', async () => {
+    // limit 5 minutes = 1 s, retry 10 minutes = 2 s; the allowance holds one full retry and one of 5 minutes
+    const { result, onRetry, launches } = parallel(
+      ['u1', 'u2', 'u3'].map((name) => ({ name, script: TIMES_OUT })),
+      3000,
+    );
+    const r = await result;
+    expect(launches.filter((k) => !/r-/.test(k))).toHaveLength(3);
+    const granted = onRetry.mock.calls.map((c) => c[0].retryMs);
+    expect(granted.sort((a, b) => b - a)).toEqual([2000, 1000]);
+    expect(granted.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3000);
+    // no retry started without a share: one retry launch per granted share
+    expect(launches.filter((k) => /r-/.test(k))).toHaveLength(onRetry.mock.calls.length);
+
+    const retried = new Set(onRetry.mock.calls.map((c) => c[0].name));
+    const units = r.evidence.filter((e) => e.kind === 'unit');
+    expect(units).toHaveLength(3);
+    const left = units.filter((e) => !retried.has(e.name));
+    expect(left).toHaveLength(1);
+    const denied = left[0];
+    expect(denied?.status).toBe('timeout');
+    expect(denied?.timeoutRetry).toMatchObject({ firstLimitMin: 5 });
+    expect(denied?.timeoutRetry?.retryLimitMin).toBeUndefined();
+    expect(denied?.summary).toContain('not retried: the timeout retries of this handoff already added');
+    expect(denied?.summary).not.toContain('retried with');
+    for (const e of units.filter((x) => retried.has(x.name))) {
+      expect(e.timeoutRetry?.retryLimitMin).toBeGreaterThanOrEqual(5);
+      expect(e.summary).toContain('retried with');
+    }
+    // the handoff text mentions a retry only where one ran
+    expect(r.summary).toContain(`unit tests "${denied?.name}" timed out (no failures), not retried`);
+    expect(r.summary.match(/not retried/g)).toHaveLength(1);
+    for (const n of retried) expect(r.summary).toContain(`unit tests "${n}" not finished (no failures)`);
+    expect(r.summary).toContain('Timeout retries added up to 1 min');
+  });
+
+  it('a single unit that times out among parallel runs still gets its one retry', async () => {
+    const { result, onRetry, launches } = parallel(
+      [
+        { name: 'u1', script: TIMES_OUT },
+        { name: 'u2', script: PASSES },
+        { name: 'u3', script: PASSES },
+      ],
+      3000,
+    );
+    const r = await result;
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetry.mock.calls[0]?.[0]).toMatchObject({ name: 'u1', retryLimitMin: 10, retryMs: 2000 });
+    expect(launches.filter((k) => /r-/.test(k))).toHaveLength(1);
+    expect(r.evidence.find((e) => e.name === 'u1')?.timeoutRetry).toMatchObject({
+      firstLimitMin: 5,
+      retryLimitMin: 10,
+    });
+    expect(r.summary).not.toContain('not retried');
+  });
+
+  it('a retry that cannot start gives its share back to the runs after it', async () => {
+    // u1 times out first (1 s) and claims the whole allowance, but its retry cannot start; u2 times out later (1.6 s)
+    const { result, onRetry } = parallel(
+      [
+        { name: 'u1', script: `: FIRST; ${TIMES_OUT}` },
+        { name: 'u2', script: TIMES_OUT, limitMin: 8 },
+      ],
+      2000,
+      'FIRST',
+    );
+    const r = await result;
+    expect(r.evidence.find((e) => e.name === 'u1')).toMatchObject({ status: 'error' });
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetry.mock.calls[0]?.[0]).toMatchObject({ name: 'u2', retryMs: 2000 });
   });
 });
 

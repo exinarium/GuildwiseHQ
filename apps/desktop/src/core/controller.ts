@@ -69,6 +69,8 @@ export interface ControllerState {
   safety: SafetyStepView;
   /** The involvement question: an app-only line after the safety choice (unknown on an older runner or server). */
   involvement: InvolvementStepView;
+  /** GW2-07 8.1: the accepted "Start without asking" came too late, so DevOps on this computer still asks first. */
+  devopsTooLate: boolean;
   /** Windows setup in the app (fr-04, fr-05, fr-09, fr-10): null on Linux and macOS and when it is not running. */
   windows: WinSetupView | null;
   /** Office work only is installing from the Windows problem screens (the waiting line instead of the prompt note). */
@@ -108,7 +110,10 @@ export interface ControllerDeps {
       level: string;
       kinds?: Record<string, string>;
       goWithRecommendations?: boolean;
-    }): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }>;
+      devopsRequests?: 'auto' | 'ask';
+    }): Promise<
+      { ok: true; devopsOffer?: 'auto' | 'ask' | 'closed' } | { ok: false; reason?: string; detail?: string }
+    >;
   } | null;
   /**
    * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
@@ -180,6 +185,7 @@ export class Controller {
       passkey: PASSKEY_EMPTY,
       safety: SAFETY_UNKNOWN,
       involvement: INVOLVEMENT_UNKNOWN,
+      devopsTooLate: false,
       windows: null,
     };
   }
@@ -289,6 +295,7 @@ export class Controller {
     level: string;
     kinds?: Record<string, string>;
     goWithRecommendations?: boolean;
+    devopsRequests?: 'auto' | 'ask';
   }): Promise<void> {
     const api = this.d.api();
     const cur = this.state.involvement;
@@ -303,6 +310,8 @@ export class Controller {
       );
       return this.set({ involvement: { state: 'failed', orgId, orgName, level, detail } });
     }
+    // an accept that came too late (passkey made, 7 days passed): the answer is saved, row 2 stays "Ask me first"
+    this.set({ devopsTooLate: answer.devopsRequests === 'auto' && r.devopsOffer === 'closed' });
     void this.refresh();
   }
 

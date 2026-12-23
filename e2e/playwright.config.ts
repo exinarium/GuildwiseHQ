@@ -108,6 +108,7 @@ const config = defineConfig({
     { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
     { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
+    { name: 'correct-compensation', testMatch: 'correct-compensation.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
@@ -188,6 +189,7 @@ const config = defineConfig({
     { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
     // The 2.0 project page: four tabs with their own addresses, Where it runs before going live, More menu.
     { name: 'project-page', testMatch: 'project-page.spec.ts', dependencies: ['pairing'] },
+    { name: 'web-csp-console', testMatch: 'web-csp-console.spec.ts', dependencies: ['pairing'] },
     // The deploy-setup journey: a stack outside /opt with a literal tag on a throwaway sshd + fake docker, a real registry container,
     // every update method, a second environment, merge of a DevOps proposal, removal. Own runner and project.
     {

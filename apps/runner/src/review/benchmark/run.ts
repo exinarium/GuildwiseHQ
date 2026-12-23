@@ -46,6 +46,7 @@ import {
   type FindingClass,
   intentOf,
   isSeeded,
+  kindOf,
   SEEDED_CATEGORIES,
 } from './set.ts';
 import { type StagedCase, stageCase, stageRoot } from './stage.ts';
@@ -343,7 +344,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
 }
 
 /** The findings of a scored sample at or above blocking that match no seeded location. */
-function falseAlarmFindingsOf(
+export function falseAlarmFindingsOf(
   entry: BenchmarkCase,
   result: PrReviewRunResult,
   classes: readonly FindingClass[],
@@ -355,7 +356,7 @@ function falseAlarmFindingsOf(
   return result.findings
     .map((f, i) => ({ f, cls: isSeeded(entry) ? classes[i] : 'elsewhere' }))
     .filter(({ f, cls }) => cls === 'elsewhere' && atOrAbove(f.severity))
-    .map(({ f }) => ({ path: f.path, line: f.line, severity: f.severity, title: f.title }));
+    .map(({ f }) => ({ path: f.path, line: f.line, severity: f.severity, title: f.title, kind: kindOf(f) }));
 }
 
 /**

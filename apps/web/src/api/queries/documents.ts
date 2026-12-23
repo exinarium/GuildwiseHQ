@@ -81,6 +81,10 @@ export function useUploadDocument() {
 export const documentFileUrl = (id: string, download = false): string =>
   `/api/documents/${encodeURIComponent(id)}/file${download ? '?download=1' : ''}`;
 
+/** Where the file of one earlier version of a document is served. */
+export const documentVersionFileUrl = (id: string, version: number, download = false): string =>
+  `/api/documents/${encodeURIComponent(id)}/versions/${version}/file${download ? '?download=1' : ''}`;
+
 export function useDocument(id: string | undefined) {
   return useQuery({
     queryKey: ['documents', id],

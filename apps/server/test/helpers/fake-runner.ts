@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  isVerdictRole,
   LOCAL_VAULT_CAPABILITY,
   makeEnvelope,
   RUNNER_SUBPROTOCOL,
@@ -71,6 +72,10 @@ export class FakeRunner {
     asked: [],
     silent: false,
   };
+  /** The role of each shift this runner was sent (`shift.start`). */
+  private readonly shiftRoles = new Map<string, string>();
+  /** The worktree head each shift started at (`shift.started`). */
+  private readonly startedHeads = new Map<string, string>();
 
   private constructor(readonly ws: WebSocket) {
     ws.on('message', (data) => {
@@ -80,6 +85,7 @@ export class FakeRunner {
       if (!parsed.success) return;
       const f = parsed.data;
       this.received.push(f);
+      if (f.type === 'shift.start') this.shiftRoles.set(f.shiftId, f.agent.roleKey);
       if (f.type === 'shift.stop') this.send('ack', { ackOf: f.id });
       if (f.type === 'repo.commit.probe') this.answerProbe(f);
       for (const w of [...this.waiters]) {
@@ -193,11 +199,24 @@ export class FakeRunner {
     return this.send('shift.rejected', { shiftId, reason, ...extra });
   }
   started(shiftId: string, worktree?: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+    if (typeof worktree?.headSha === 'string') this.startedHeads.set(shiftId, worktree.headSha);
     return this.send('shift.started', { shiftId, ...(worktree ? { worktree } : {}), ...extra });
   }
+  /**
+   * Like the real runner, an outcome of a verdict role (pre-reviewer, reviewer, tester) carries the head it is for: the
+   * head the shift started at (`abc1234`, the `startShift` default, when it started without one). A test that needs a
+   * verdict without a head passes `{ headSha: undefined }`; its own `headSha` always wins.
+   */
   report(shiftId: string, report: Record<string, unknown>, extra: Record<string, unknown> = {}) {
     const reportId = randomUUID();
-    const id = this.send('shift.report', { shiftId, reportId, report, ...extra });
+    const role = this.shiftRoles.get(shiftId);
+    const bindHead =
+      report.kind === 'outcome' &&
+      role !== undefined &&
+      isVerdictRole(role) &&
+      !Object.hasOwn(extra, 'headSha');
+    const head = bindHead ? { headSha: this.startedHeads.get(shiftId) ?? 'abc1234' } : {};
+    const id = this.send('shift.report', { shiftId, reportId, report, ...head, ...extra });
     return { id, reportId };
   }
   ended(shiftId: string, outcome = 'reported', extra: Record<string, unknown> = {}) {

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -9,7 +8,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -31,9 +29,12 @@ import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from
 import {
   boxGrantLines,
   devopsGrantExtraDeny,
+  devopsGuardConfig,
+  guardFileFor,
   type OpenedGrants,
   openBoxGrants,
   pathSpellings,
+  writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
@@ -63,9 +64,8 @@ import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
-import { alwaysPathRefusal, deleteRootsFor, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
+import { alwaysPathRefusal, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
-import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
@@ -752,40 +752,7 @@ export function accountClaudeConfig(base: ClaudeConfig, credential: AccountCrede
 /** `RuntimeInfoSchema.accounts` allows 20. */
 const MAX_REPORTED_ACCOUNTS = 20;
 
-/** The folder of the per-session DevOps guard files inside an agent's config dir. */
-export const GUARD_DIR = 'devops-guard';
-/** Guard files older than this are removed when a new one is written (a running session has a fresh file). */
-const GUARD_FILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-/** The guard file of one session: no two sessions of an agent share one (`kind` is 'shift' or 'chat'). */
-export function guardFileFor(configDir: string, kind: 'shift' | 'chat', sessionRef: string): string {
-  const safe = /^[A-Za-z0-9-]{1,80}$/.test(sessionRef)
-    ? sessionRef
-    : createHash('sha256').update(sessionRef).digest('hex').slice(0, 32);
-  return join(configDir, GUARD_DIR, `${kind}-${safe}.json`);
-}
-
-/** Removes guard files (and the legacy shared `devops-guard.json`) that are over a day old. Never throws. */
-function pruneGuardFiles(configDir: string, now: number = Date.now()): void {
-  const old = (f: string): boolean => {
-    try {
-      return now - statSync(f).mtimeMs > GUARD_FILE_MAX_AGE_MS;
-    } catch {
-      return false;
-    }
-  };
-  try {
-    const legacy = join(configDir, 'devops-guard.json');
-    if (old(legacy)) rmSync(legacy, { force: true });
-    const folder = join(configDir, GUARD_DIR);
-    for (const name of readdirSync(folder)) {
-      const f = join(folder, name);
-      if (name.endsWith('.json') && old(f)) rmSync(f, { force: true });
-    }
-  } catch {
-    // a prune that fails must not stop a start
-  }
-}
+export { GUARD_DIR, guardFileFor } from '../box/devops-launch.ts';
 
 export class ClaudeCodeAdapter implements RuntimeAdapter {
   readonly id = 'claude-code';
@@ -1110,10 +1077,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   ): { command: string; file: string; cfg: GuardConfig } | undefined {
     const cfg = this.guardConfigFor(guard, kind, sandbox, dockerRoute, toolchainWrite, grants);
     if (!cfg) return undefined;
-    const file = guardFileFor(configDir, kind, cfg.sessionRef);
-    pruneGuardFiles(configDir);
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+    const file = writeDevopsGuardFile(configDir, cfg, kind);
     return { command: this.guardCommand(), file, cfg };
   }
 
@@ -1132,73 +1096,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     toolchainWrite?: ToolchainWrite | null,
     grants?: { dirs: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
   ): GuardConfig | undefined {
-    if (!guard || !this.paths) return undefined;
-    // the guard's Docker bit can only lower the access: it is on only where a socket will be there
-    const access = guard.access
-      ? {
-          ...guard.access,
-          allowDocker:
-            guard.access.allowDocker &&
-            (dockerRoute === undefined || (dockerRoute.kind === 'outer' && dockerRoute.docker)),
-        }
-      : undefined;
-    // T10: where the session writes without the paths switch; with installs on, also the toolchain folders
-    const writeRoots = [
-      ...(sandbox ? [sandbox.home, sandbox.scratch, sandbox.tmp] : []),
-      tmpdir(),
-      '/tmp',
-      '/var/tmp',
-      // gate-fixes-3 (N3): the outer box never binds the detection roots writable, so its guard does not offer them
-      ...(guard.access?.allowInstall && dockerRoute?.kind !== 'outer' ? detectionRoots(this.realHome()) : []),
-      ...(toolchainWrite ? this.spellings(toolchainWrite.dir) : []),
-      // gate-fixes-6: every folder the box opened read-write, once or Always (the fds of the bind plan, nothing else)
-      ...(grants?.dirs ?? []).flatMap((g) => this.spellings(g)),
-    ];
-    const githubLimit = guardGitHubLimit();
-    const cfg: GuardConfig = {
-      sessionRef: guard.sessionRef,
+    return devopsGuardConfig({
+      paths: this.paths,
+      realHome: this.realHome(),
+      guard,
       kind,
-      deleteRoots: deleteRootsFor(this.paths.root),
-      home: this.realHome(),
-      protectedBranches: guard.protectedBranches ?? [],
-      approvedCommands: guard.approvedCommands ?? [],
-      ...(guard.readOnlyScan ? { readOnlyScan: true } : {}),
-      ...(guard.readOnlyScan && sandbox ? { scratch: sandbox.scratch } : {}),
-      ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
-      frozenBranches: guard.frozenBranches ?? [],
-      ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
-      ...(guard.identityEmail ? { identityEmail: guard.identityEmail } : {}),
-      // GWP-247: the hook runs in its own process, so it gets where the team may work on GitHub from here
-      ...(githubLimit ? { githubLimit } : {}),
-      // uat-runner-fixes-3 finding 2: never a write or commit in a card worktree (runner configuration, not the prompt)
-      cardWorktreesRoot: this.paths.worktrees,
-      ...(guard.installScriptsOff ? { installScriptsOff: true } : {}),
-      // T2: the shell never touches the local approval settings, and runs only the read-only runner CLI verbs
-      policyRoot: localPolicyDir(),
-      ...(access ? { access, writeRoots } : {}),
-      ...(dockerRoute?.kind === 'outer' ? { dockerSwitchOnly: true } : {}),
-      ...(guard.dockerUnavailable ? { dockerUnavailable: guard.dockerUnavailable } : {}),
-      ...(toolchainWrite
-        ? {
-            toolchainWrite: {
-              roots: this.spellings(toolchainWrite.root),
-              dirs: this.spellings(toolchainWrite.dir),
-              pinned: toolchainWrite.pinned.flatMap((p) => this.spellings(p)),
-            },
-          }
-        : {}),
-      secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(this.paths?.root ?? '', d)),
-      auditFile: join(this.paths.logs, 'devops-audit.jsonl'),
-      ...(grants
-        ? {
-            pathGrant: {
-              ...grants.pathGrant,
-              ...(grants.dirs.length ? { granted: grants.dirs.flatMap((g) => this.spellings(g)) } : {}),
-            },
-          }
-        : {}),
-    };
-    return cfg;
+      ...(sandbox ? { sandbox } : {}),
+      ...(dockerRoute ? { dockerRoute } : {}),
+      ...(toolchainWrite !== undefined ? { toolchainWrite } : {}),
+      ...(grants ? { grants } : {}),
+    });
   }
 
   /**

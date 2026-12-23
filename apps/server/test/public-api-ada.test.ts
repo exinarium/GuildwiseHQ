@@ -90,7 +90,7 @@ describe('POST /api/v1/ada/messages', () => {
     // The Owner sees the chat, marked as the key's, and its messages.
     const list = await w.t.req('GET', '/api/chats', { cookie: w.owner.cookie });
     const chat = (list.body as any).chats.find((c: any) => c.threadId === body.threadId);
-    expect(chat?.apiKey).toEqual({ name: 'ops-bot' });
+    expect(chat?.apiKey).toEqual({ id: key.id, name: 'ops-bot', status: 'active' });
     const msgs = await w.t.req('GET', `/api/threads/${body.threadId}/messages`, { cookie: w.owner.cookie });
     expect(msgs.status).toBe(200);
 

@@ -164,6 +164,12 @@ export const documentProjectors: Record<string, Projector> = {
         WHERE id = $1`,
       [p.docId, p.version, p.title ?? null, p.sourceThreadIds ?? null, e.createdAt],
     );
+    if (p.file)
+      await exec(tx, `UPDATE documents SET file_size = $2, file_sha256 = $3 WHERE id = $1`, [
+        p.docId,
+        p.file.size,
+        p.file.sha256,
+      ]);
   },
   DocumentStatusChanged: async (tx, e) => {
     const p = ev<'DocumentStatusChanged'>(e).payload;

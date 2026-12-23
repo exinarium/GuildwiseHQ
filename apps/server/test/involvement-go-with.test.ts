@@ -98,4 +98,20 @@ describe('go with your recommendations', () => {
     // cited: Ada followed the rule, the switch may lift
     expect((await reprioritise({ evidence: [`memory:${rule!.id}`] })).result.status).toBe('executed');
   });
+
+  it('a decision the owner took by accepting a recommendation is not listed under Decided for you', async () => {
+    // a row written for an action the owner accepted (as before the fix) is left out; an Ada-taken one stays
+    const d = (
+      await q(`SELECT id, action_id FROM involvement_decisions WHERE basis='go_with_recommendations' LIMIT 1`)
+    )[0]!;
+    await q(`UPDATE involvement_decisions SET reported_in=NULL WHERE id=$1`, [d.id]);
+    expect((await decidedForYou(w.t.app.ctx.pool, w.owner.id)).decided.map((x) => x.decisionId)).toContain(
+      d.id,
+    );
+    await q(`UPDATE ceo_actions SET accepted_from=id WHERE id=$1`, [d.action_id]);
+    expect(
+      (await decidedForYou(w.t.app.ctx.pool, w.owner.id)).decided.map((x) => x.decisionId),
+    ).not.toContain(d.id);
+    await q(`UPDATE ceo_actions SET accepted_from=NULL WHERE id=$1`, [d.action_id]);
+  });
 });

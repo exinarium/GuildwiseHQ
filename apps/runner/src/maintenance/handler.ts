@@ -20,6 +20,8 @@ export interface MaintenanceShift {
   remoteNormalized: string;
   /** The shift's request folder, where the benchmark output is copied at its end (null: none). */
   requestDir?: string | null;
+  /** The working branch of the request card's repository (null: the server sent none; the benchmark is refused). */
+  workingBranch?: string | null;
 }
 
 export interface MaintenanceServiceDeps {
@@ -66,6 +68,7 @@ export class MaintenanceService {
           requestId: s.requestId,
           remoteNormalized: s.remoteNormalized,
           requestDir: s.requestDir ?? null,
+          workingBranch: s.workingBranch ?? null,
           params,
         });
       case MAINTENANCE_RPC.benchmarkStatus:

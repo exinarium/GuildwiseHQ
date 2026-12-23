@@ -1,10 +1,5 @@
 import { PassThrough } from 'node:stream';
-import {
-  CreateWebhookRequestSchema,
-  DeliveryListQuerySchema,
-  PUBLIC_WEBHOOK_RETENTION_DAYS,
-  UpdateWebhookRequestSchema,
-} from '@aom/shared';
+import { CreateWebhookRequestSchema, DeliveryListQuerySchema, UpdateWebhookRequestSchema } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
@@ -13,6 +8,7 @@ import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
 import { type FeedFilter, visiblePublicEvents } from '../public-api/events/feed.ts';
+import { assertInReplayWindow } from '../public-api/events/replay-floor.ts';
 import {
   createWebhook,
   deleteWebhook,
@@ -42,17 +38,6 @@ const STREAM_MAX_PER_KEY = 2;
 const STREAM_MAX_MS = 3_600_000;
 const HEARTBEAT_MS = 25_000;
 
-async function replayFloor(ctx: Ctx, after: number): Promise<void> {
-  const cutoff = new Date(ctx.clock.now().getTime() - PUBLIC_WEBHOOK_RETENTION_DAYS * 86_400_000);
-  const oldest = Number(
-    (await one(ctx.pool, 'SELECT min(seq) AS s FROM events WHERE created_at >= $1', [cutoff]))?.s ?? 0,
-  );
-  if (after > 0 && oldest > 0 && after < oldest - 1)
-    throw new HttpError(410, 'replay_window_passed', 'that event is older than the replay window', {
-      oldestSeq: oldest,
-    });
-}
-
 const feedKey = (k: OrgKeyAuth) => ({
   orgId: k.orgId,
   projectIds: k.projectIds,
@@ -74,7 +59,7 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   app.get('/api/v1/events', { schema: { querystring: FeedQuery } }, async (req, reply) => {
     const key = await auth(req, reply, 'events.list', 'read');
     const after = Number(req.query.after ?? 0);
-    await replayFloor(ctx, after);
+    await assertInReplayWindow(ctx, after);
     const limit = req.query.limit ?? 100;
     const page = await visiblePublicEvents(ctx.pool, feedKey(key), after, limit, filterOf(req.query));
     return { data: page.events, nextCursor: page.more || page.events.length ? String(page.scannedTo) : null };
@@ -84,7 +69,7 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
     const key = await auth(req, reply, 'events.stream', 'read');
     const header = req.headers['last-event-id'];
     let last = Number(req.query.after ?? (typeof header === 'string' && /^\d+$/.test(header) ? header : 0));
-    await replayFloor(ctx, last);
+    await assertInReplayWindow(ctx, last);
     if ((openStreams.get(key.keyId) ?? 0) >= STREAM_MAX_PER_KEY)
       throw new HttpError(429, 'too_many_streams', 'this key already has the maximum number of open streams');
     openStreams.set(key.keyId, (openStreams.get(key.keyId) ?? 0) + 1);

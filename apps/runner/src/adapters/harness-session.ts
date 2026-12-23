@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { GUARDED_MARKER } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import {
@@ -153,6 +154,12 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
   };
   const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
   if (shimDir) env.SHELL = join(shimDir, 'bash');
+  if (l.sandbox.guardShell) {
+    // the CLI starts `$SHELL -c <command>`: that is the guard shell bound over the box's bash. The marker that lets a nested
+    // shell skip the check is set by the guard shell only after a check; the CLI itself never has it.
+    env.SHELL = '/bin/bash';
+    delete env[GUARDED_MARKER];
+  }
   const command = wrapInHarnessSandbox(input, { ...l.cmd, env });
   let done = false;
   return {
