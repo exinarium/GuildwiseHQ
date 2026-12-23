@@ -75,9 +75,9 @@ describe('a backend session’s --model (GWP-560)', () => {
         }),
       ),
     ).toBe('us.anthropic.claude-haiku-4-5-20251001-v1:0');
-    expect(modelOf(withBackendModel(withModel('vertex:claude-sonnet-4-6'), { model: 'claude-sonnet-4-6' }))).toBe(
-      'claude-sonnet-4-6',
-    );
+    expect(
+      modelOf(withBackendModel(withModel('vertex:claude-sonnet-4-6'), { model: 'claude-sonnet-4-6' })),
+    ).toBe('claude-sonnet-4-6');
   });
 
   it('without a backend session the input is returned as it is', () => {

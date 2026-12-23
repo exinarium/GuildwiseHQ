@@ -84,6 +84,10 @@ async function startBox(o: {
   fields: Record<string, string>;
   pathVar?: string;
   bedrockAuth?: BedrockBoxAuth;
+  /** Each refusal of the box's proxy as it happens (host, or host and path). */
+  onDeny?: (host: string) => void;
+  /** The session once started (the caller may stop it early). */
+  onSession?: (session: { stop(reason: string): Promise<void> }) => void;
 }) {
   const s = await setup();
   const config = {
@@ -99,7 +103,7 @@ async function startBox(o: {
       home: s.home,
       ...(o.pathVar ? { pathVar: o.pathVar } : {}),
       providers: { getBackend: (id: string) => (id === 'bedrock' ? config : undefined), endpoints: () => [] },
-      proxyTest: { allowPrivate: true },
+      proxyTest: { allowPrivate: true, ...(o.onDeny ? { onDeny: o.onDeny } : {}) },
       ...(o.bedrockAuth ? { bedrockAuth: o.bedrockAuth } : {}),
     } as never,
   );
@@ -153,6 +157,7 @@ async function startBox(o: {
             },
           }),
     } as never);
+    o.onSession?.(session);
     let out = '';
     for await (const e of session.events()) out += `${JSON.stringify(e)}\n`;
     return { ...s, events: out };
@@ -262,11 +267,20 @@ const ANSWER = (text: string) =>
 
 type Seen = Array<{ url: string; headers: IncomingHttpHeaders; keys: string[] }>;
 
+type RealRun = { seen: Seen; events: string; deny: string[]; refused: string[]; stopped: string | undefined };
+
+/**
+ * A refusal that ends the run: a model call refused at the route (its path), never a startup lookup such as
+ * `/inference-profiles` (refused on purpose; Claude Code does without it) or another host.
+ */
+const modelPathRefused = (host: string) => /\/model\//.test(host);
+
 /**
  * GWP-560: one run of the real binary in the inner box with the route in the given mode. The proxy's deny line (header names
- * and the auth scheme only) is collected from stderr, so a refused bearer says which header did arrive.
+ * and the auth scheme only) is collected from stderr, so a refused bearer says which header did arrive. A refused bearer or
+ * model path stops the session at once (Claude Code would retry until the test's time limit otherwise).
  */
-async function realRun(mode: BedrockBoxAuth): Promise<{ seen: Seen; events: string; deny: string[] }> {
+async function realRun(mode: BedrockBoxAuth): Promise<RealRun> {
   const seen: Seen = [];
   const up = createServer((req, res) => {
     const parts: Buffer[] = [];
@@ -301,10 +315,21 @@ async function realRun(mode: BedrockBoxAuth): Promise<{ seen: Seen; events: stri
   await new Promise<void>((r) => up.listen(0, '127.0.0.1', () => r()));
   const baseUrl = `http://127.0.0.1:${(up.address() as { port: number }).port}`;
   const deny: string[] = [];
+  const refused: string[] = [];
+  let stopped: string | undefined;
+  let stopSession: (() => void) | undefined;
+  const stop = (why: string) => {
+    stopped ??= why;
+    stopSession?.();
+  };
   const write = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((c: string | Uint8Array, ...rest: never[]) => {
     const text = String(c);
-    for (const l of text.split('\n')) if (l.includes('bearer expected in')) deny.push(l);
+    for (const l of text.split('\n'))
+      if (l.includes('bearer expected in')) {
+        deny.push(l);
+        stop('bearer refused');
+      }
     return write(c, ...rest);
   }) as typeof process.stderr.write;
   try {
@@ -318,8 +343,16 @@ async function realRun(mode: BedrockBoxAuth): Promise<{ seen: Seen; events: stri
         accessKeyId: SENTINEL.accessKeyId,
         secretAccessKey: SENTINEL.secretAccessKey,
       },
+      onDeny: (host) => {
+        refused.push(host);
+        if (modelPathRefused(host)) stop(`model path refused: ${host}`);
+      },
+      onSession: (session) => {
+        stopSession = () => void session.stop(stopped ?? 'refused');
+        if (stopped) stopSession();
+      },
     });
-    return { seen, events: r.events, deny };
+    return { seen, events: r.events, deny, refused, stopped };
   } finally {
     process.stderr.write = write;
   }
@@ -338,10 +371,10 @@ function expectSignedOnly(seen: Seen): void {
   }
 }
 
-const finding = (version: string, mode: BedrockBoxAuth, r: { seen: Seen; events: string; deny: string[] }) =>
+const finding = (version: string, mode: BedrockBoxAuth, r: RealRun) =>
   `GWP-560 finding: claude ${version}; mode ${mode}; reply ${r.events.includes('BEDROCK-BOX-OK') ? 'yes' : 'no'}; route saw ${
     r.deny.length ? r.deny.map((l) => l.slice(l.indexOf('present:'))).join(' | ') : 'admitted'
-  }\n`;
+  }; refused ${r.refused.length ? r.refused.join(', ') : 'nothing'}${r.stopped ? `; stopped early (${r.stopped})` : ''}\n`;
 
 describe.skipIf(!realOk)(
   'opt-in: the real Claude Code in the inner box on Bedrock (design test 9, GWP-560)',
@@ -360,6 +393,8 @@ describe.skipIf(!realOk)(
       );
       // the strict route admitted the box's bearer: any other header (or both) would be a 401 and the fake would see nothing
       expect(r.deny, r.events).toEqual([]);
+      // every model call took an allowed path (the --model is the Bedrock id); a startup lookup may be refused, nothing more
+      expect(r.refused.filter(modelPathRefused), r.events).toEqual([]);
       expect(r.seen.length, r.events).toBeGreaterThan(0);
       expectSignedOnly(r.seen);
       for (const s of r.seen) {

@@ -571,7 +571,10 @@ export function instructionArgs(
  * A backend session's `--model` (GWP-560): the backend's own model id (`bedrock:<id>` and `vertex:<id>` give `<id>`), never
  * the prefixed name, which Bedrock and Vertex AI do not know. Unchanged without a backend session.
  */
-export function withBackendModel<T extends { agent: { model: string } }>(input: T, bk?: { model: string }): T {
+export function withBackendModel<T extends { agent: { model: string } }>(
+  input: T,
+  bk?: { model: string },
+): T {
   return bk ? { ...input, agent: { ...input.agent, model: bk.model } } : input;
 }
 
@@ -862,8 +865,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       providers?: ProviderStore;
       /** Test hook (runner-bare-bin [A11]): the model upstream of the boxes' route (a fake API on 127.0.0.1). */
       modelUpstream?: string;
-      /** Test hook: the boxes' egress proxy may reach loopback (the fake API). Never passed by registry.ts. */
-      proxyTest?: { allowPrivate: true; resolve?: (host: string) => Promise<string> };
+      /**
+       * Test hook: the boxes' egress proxy may reach loopback (the fake API), and `onDeny` sees each refusal as it happens.
+       * Never passed by registry.ts.
+       */
+      proxyTest?: {
+        allowPrivate: true;
+        resolve?: (host: string) => Promise<string>;
+        onDeny?: (host: string) => void;
+      };
       /** Test hook (B6): what each boxed model request used, refused or stripped; it never changes the verdict. */
       modelCapture?: ModelCapture;
       /** Test hook (gate-fixes-3 B-1): runs right after the outer box's writer entry is added, before the pins are read. */
