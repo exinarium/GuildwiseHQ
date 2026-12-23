@@ -343,7 +343,9 @@ describe('the offer reports switch 7 read only, for a later computer', () => {
     await freshOrg();
     await ok(owner('POST', '/api/ceo/involvement/first', { level: 'hands_off' }));
     expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false, devopsOutside: 'ada' });
-    await ok(owner('PUT', '/api/ceo/policy', { policy: setSwitch(await current(), 'devops_outside', 'owner') }));
+    await ok(
+      owner('PUT', '/api/ceo/policy', { policy: setSwitch(await current(), 'devops_outside', 'owner') }),
+    );
     expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false, devopsOutside: 'owner' });
   });
 });

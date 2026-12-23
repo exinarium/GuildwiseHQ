@@ -212,7 +212,10 @@ describe('setup offers: switch 7 next to the involvement level (read only)', () 
       ask: false,
       devopsOutside: 'ada',
     });
-    expect(parse({ level: 'check_ins', ask: false })?.involvement).toEqual({ level: 'check_ins', ask: false });
+    expect(parse({ level: 'check_ins', ask: false })?.involvement).toEqual({
+      level: 'check_ins',
+      ask: false,
+    });
     const bad = parse({ level: 'check_ins', ask: false, devopsOutside: 'yes' });
     expect(bad).toMatchObject(org);
     expect(bad?.involvement).toBeUndefined();

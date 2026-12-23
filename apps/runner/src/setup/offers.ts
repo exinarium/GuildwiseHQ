@@ -1,6 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { InvolvementLevel, PlainNameSchema, type SetupOffersWire, SwitchValue, urlHasPassword } from '@aom/shared';
+import {
+  InvolvementLevel,
+  PlainNameSchema,
+  type SetupOffersWire,
+  SwitchValue,
+  urlHasPassword,
+} from '@aom/shared';
 import { z } from 'zod';
 import { writeFileAtomic } from '../policy/store.ts';
 

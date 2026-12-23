@@ -159,7 +159,8 @@ export function laterDevopsOffer(
   if (orgs.length === 0 || orgs.some((o) => o.involvement?.ask)) return null;
   for (const o of orgs) {
     const inv = o.involvement;
-    if (!inv?.devopsOutside || !devopsOfferApplies(inv.level, { devops_outside: inv.devopsOutside })) return null;
+    if (!inv?.devopsOutside || !devopsOfferApplies(inv.level, { devops_outside: inv.devopsOutside }))
+      return null;
   }
   const first = orgs[0]!;
   return { orgId: first.orgId, orgName: first.orgName, level: first.involvement!.level };

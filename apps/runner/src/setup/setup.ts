@@ -13,8 +13,8 @@ import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
 import { applyChoices, applyEdit, initialChoices, presetChoices, replacedGrants } from './choices.ts';
-import { saveInvolvementAnswer } from './involvement-choice.ts';
 import { laterDevopsOffer } from './first-choice.ts';
+import { saveInvolvementAnswer } from './involvement-choice.ts';
 import { readAllOffers } from './offers.ts';
 import {
   DESKTOP_SOCKET_RE,

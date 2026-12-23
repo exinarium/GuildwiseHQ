@@ -118,7 +118,12 @@ describe('laterDevopsOffer', () => {
   });
 
   it('is closed when any organization does not allow it or reports no level (a Member)', () => {
-    expect(laterDevopsOffer([offer(ORG_A, HANDS_OFF), offer(ORG_B, { level: 'hands_on', ask: false, devopsOutside: 'owner' })])).toBeNull();
+    expect(
+      laterDevopsOffer([
+        offer(ORG_A, HANDS_OFF),
+        offer(ORG_B, { level: 'hands_on', ask: false, devopsOutside: 'owner' }),
+      ]),
+    ).toBeNull();
     expect(laterDevopsOffer([offer(ORG_A, HANDS_OFF), offer(ORG_B)])).toBeNull();
     expect(laterDevopsOffer([offer(ORG_A)])).toBeNull();
     expect(laterDevopsOffer([])).toBeNull();
@@ -126,7 +131,10 @@ describe('laterDevopsOffer', () => {
 
   it('is closed while an organization still asks the question (the first computer path)', () => {
     expect(
-      laterDevopsOffer([offer(ORG_A, { level: 'check_ins', ask: true, devopsOutside: 'ada' }), offer(ORG_B, HANDS_OFF)]),
+      laterDevopsOffer([
+        offer(ORG_A, { level: 'check_ins', ask: true, devopsOutside: 'ada' }),
+        offer(ORG_B, HANDS_OFF),
+      ]),
     ).toBeNull();
   });
 });
@@ -201,7 +209,9 @@ describe('the involvement app API on a later computer', () => {
     expect(after.devopsRequests).toBe('auto');
     expect(existsSync(f.offerPath)).toBe(false);
     expect(existsSync(f.recordPath)).toBe(false);
-    expect(f.logs.some((l) => l.includes('involvement.devops_offer') && l.includes('"later":true'))).toBe(true);
+    expect(f.logs.some((l) => l.includes('involvement.devops_offer') && l.includes('"later":true'))).toBe(
+      true,
+    );
     expect(f.svc.devopsOfferChoose({ devopsRequests: 'auto' })).toEqual({
       status: 200,
       body: { devopsOffer: 'closed' },
