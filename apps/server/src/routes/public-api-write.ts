@@ -20,8 +20,7 @@ import {
   idempotencyKeyOf,
   requestHash,
 } from '../api-keys/idempotency.ts';
-import type { AuthSession } from '../auth/sessions.ts';
-import { operatorOf } from '../commands/org-key-actions.ts';
+import { type KeyOperator, operatorOf } from '../commands/org-key-actions.ts';
 import {
   authenticateOrgKey,
   logOrgApiRequest,
@@ -65,7 +64,7 @@ export interface WriteResult {
   location?: string;
 }
 
-export type WriteHandler = (args: WriteArgs & { operator: AuthSession['user'] }) => Promise<WriteResult>;
+export type WriteHandler = (args: WriteArgs & { operator: KeyOperator }) => Promise<WriteResult>;
 
 export interface RegisterWriteOpts {
   classify?: Classifier;

@@ -9,11 +9,22 @@ import {
   encodeCursor,
   isQuietFailing,
   keyMayChangeCard,
+  OPERATOR_DISPLAY_SUFFIX,
   operatorName,
   PAGE_DEFAULT_LIMIT,
   PAGE_MAX_LIMIT,
   pageLimit,
+  publicOperatorName,
 } from '../src/index.ts';
+
+describe('the public operator name', () => {
+  it('is api-key:<key name>, from the key name or the stored display name', () => {
+    expect(operatorName('ci bot')).toBe('api-key:ci bot');
+    expect(publicOperatorName(`ci bot${OPERATOR_DISPLAY_SUFFIX}`)).toBe('api-key:ci bot');
+    expect(publicOperatorName('api-key:ci bot')).toBe('api-key:ci bot');
+    expect(publicOperatorName('ci bot')).toBe('api-key:ci bot');
+  });
+});
 
 const P = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const base = { name: 'Ops bot', scopes: ['board:read'], projectIds: [P] };

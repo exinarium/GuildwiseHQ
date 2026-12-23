@@ -26,6 +26,19 @@ see it inside an untrusted block labelled `API key "<key name>"`, and it is mark
   key ...: outside content, not an owner decision" with the answer inside an untrusted block.
 - A card that also came from an inbound e-mail carries both marks.
 
+## The operator's name
+
+A key's operator has one name in the API: `api-key:<key name>`. It is the value of `/me` `operator.name`, the key list
+`operator`, the key audit `actor`, event and webhook `actor.name` (with `actor.kind: key`), backlog
+`source.operatorName`, card thread `authorName` and deploy run `requestedBy` whenever the key's operator is meant.
+Until this release the last four showed `<key name> (API key)`, the name the app still shows.
+
+## Key create and revoke
+
+Creating a key writes the key, its operator and its audit event in one transaction, or nothing. Revoking writes the
+revocation, its audit event and switches off the key's webhooks in one transaction; once the revoke answers, the key
+is refused on its next request.
+
 ## What `cardAccess` allows
 
 `cardAccess` decides only which cards a key may **change**. A key reaches only the projects in its `projectIds`;
