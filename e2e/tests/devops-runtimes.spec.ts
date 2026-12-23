@@ -5,7 +5,7 @@ import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
 import { pairRunner } from '../support/runner.ts';
 
 // DevOps on every runtime and backend: the DevOps engineer moves onto opencode and onto Claude Code through a gateway (a local
-// model behind one included); where the runner's safety box cannot run it yet (Gemini CLI, Codex) the
+// model behind one included); where the runner's safety box cannot run it (Codex in its own sandbox) the
 // refusal names the guarantees it cannot hold. Its own owner and a paired mock workstation (no runner process): the
 // workstation's reported runtimes are written by the spec.
 test.describe.configure({ mode: 'serial' });
@@ -90,15 +90,11 @@ for (const [runtime, model, short] of [
   ['gemini', 'gemini-2.5-pro', 'Gemini CLI'],
   ['codex', 'gpt-5-codex', 'Codex'],
 ] as const) {
-  test(`DevOps on ${short} is refused, naming the three guarantees`, async () => {
-    const before = await devopsRow();
+  // the runner's safety box runs both now; Codex in its own sandbox is refused by the runner (it knows the sandbox), not here
+  test(`DevOps moves onto ${short} without a role refusal`, async () => {
     const res = await patch({ runtime, model });
-    expect(res.status()).toBe(400);
-    const text = await res.text();
-    expect(text).toContain('runtime_not_for_role');
-    expect(text).toContain(`DevOps needs its ${GUARANTEES}, which cannot be held here`);
-    expect(text).toContain(`the runner's safety box does not run ${short} yet`);
-    expect(await devopsRow()).toEqual(before);
+    expect(res.status(), await res.text()).toBeLessThan(300);
+    await expect.poll(devopsRow).toMatchObject({ runtime, model });
   });
 }
 
@@ -164,23 +160,16 @@ test("the help article and the what's-new entry describe DevOps on every runtime
   await page.goto('/help/devops-and-hygiene');
   await expect(page.getByText('Runtimes and the three guarantees.', { exact: false }).first()).toBeVisible();
   await expect(
-    page
-      .getByText(
-        'Claude Code through a gateway (including a local model behind one), and opencode on Linux',
-        {
-          exact: false,
-        },
-      )
-      .first(),
+    page.getByText('the Gemini CLI and Codex in the runner', { exact: false }).first(),
   ).toBeVisible();
   await expect(page.getByText('Claude Code through **Amazon Bedrock**', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Google Vertex AI', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('The Gemini CLI and Codex:', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Codex in its own sandbox', { exact: false }).first()).toBeVisible();
   await page.goto('/help');
   await page.getByTestId('help-open-whats-new').click();
   const list = page.getByTestId('whats-new-list');
   await expect(list).toContainText('DevOps on opencode and on a Claude Code gateway');
-  await expect(list).toContainText('Gemini CLI and Codex:');
+  await expect(list).toContainText('DevOps on the Gemini CLI and Codex');
   await expect(list).toContainText('DevOps on Claude Code with Amazon Bedrock');
   await expect(list).toContainText('DevOps on Vertex AI');
 });

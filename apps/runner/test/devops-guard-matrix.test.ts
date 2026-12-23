@@ -20,6 +20,8 @@ const AGENTS = {
   bedrock: { runtime: 'claude-code', model: 'bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0' },
   vertex: { runtime: 'claude-code', model: 'vertex:claude-sonnet-4-6' },
   opencode: { runtime: 'opencode', model: 'openai/model-a' },
+  gemini: { runtime: 'gemini', model: 'gemini-2.5-pro' },
+  codex: { runtime: 'codex', model: 'gpt-5' },
 } as const;
 
 const HELD = { route: 'hold', decision: { action: 'hold' } } as unknown as DevopsRoute;
@@ -37,11 +39,13 @@ const verdict = (
   route: string,
   kind = 'devops',
   guardShellMissing: string | null = null,
+  env: { harness?: boolean } = agent === 'codex' ? { harness: true } : {},
 ) =>
   devopsRouteProblem(
     ROUTES[route] as DevopsRoute,
     { kind: kind as never, agent: AGENTS[agent] },
     guardShellMissing,
+    env,
   );
 
 describe('DevOps guard matrix: what each runtime and backend may start', () => {
@@ -127,18 +131,45 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(devopsOuterProblem({ agent: AGENTS.subscription }, why)).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.gateway }, why)).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.bedrock }, why)).toBeNull();
-    expect(devopsOuterProblem({ agent: { runtime: 'gemini', model: 'g' } }, null)).toMatch(/grant folders/);
+    // GWP-509: Codex in its own sandbox has no outer box at all
+    expect(devopsOuterProblem({ agent: AGENTS.codex }, null, { harness: false })).toMatch(/own sandbox/);
   });
 
-  it('Gemini and Codex stay refused for every kind of work, naming the guarantees', () => {
-    for (const a of [
-      { runtime: 'gemini', model: 'gemini-2.5-pro' },
-      { runtime: 'codex', model: 'gpt-5' },
-    ])
-      for (const r of ['box', 'outside', 'scan', 'prep'])
-        expect(devopsRouteProblem(ROUTES[r] as DevopsRoute, { kind: 'devops', agent: a })).toMatch(
-          /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: /,
+  it('GWP-509: Gemini and Codex in the harness sandbox get the verdicts of opencode on every route', () => {
+    for (const a of ['gemini', 'codex'] as const) {
+      // opencode runs its read-only scans in the inner box (GWP-563); Gemini and Codex do not, so a scan stays refused
+      for (const r of Object.keys(ROUTES).filter((k) => k !== 'scan')) {
+        const mine = verdict(a, r);
+        const ref = verdict('opencode', r);
+        expect(mine === null).toBe(ref === null);
+      }
+      expect(verdict(a, 'held', 'release_prep') === null).toBe(
+        verdict('opencode', 'held', 'release_prep') === null,
+      );
+      expect(verdict(a, 'scan')).toContain(a === 'gemini' ? 'Gemini CLI' : 'Codex');
+      // where the guard shell cannot run: outer refused naming the reason, the inner box runs
+      const why = 'no bash here';
+      for (const r of ['outside', 'held'])
+        expect(verdict(a, r, 'devops', why)).toMatch(
+          new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*\\(${why}\\)`),
         );
+      expect(verdict(a, 'box', 'devops', why)).toBeNull();
+      expect(
+        devopsOuterProblem({ agent: AGENTS[a] }, null, a === 'codex' ? { harness: true } : {}),
+      ).toBeNull();
+    }
+  });
+
+  it('GWP-509: Codex in its own sandbox is refused on every route, naming all three, the reason and the way out', () => {
+    for (const r of ['box', 'outside', 'held', 'scan', 'prep']) {
+      const p = verdict('codex', r, 'devops', null, { harness: false });
+      expect(p).toMatch(
+        /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: /,
+      );
+      expect(p).toContain('own sandbox');
+      expect(p).toContain('runtimes.codex.sandbox "harness"');
+      expect(p).toContain('another runtime');
+    }
   });
 
   it('maps each route to the work it starts', () => {
@@ -154,6 +185,7 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
   it('the shared rule gives the runner and the adapters the same verdict (mock and other runtimes: none)', () => {
     expect(devopsWorkProblem('mock', 'x', 'scan')).toBeNull();
     expect(devopsWorkProblem('opencode', '', 'box')).toBeNull();
-    expect(devopsWorkProblem('codex', '', 'box', { harness: true })).toMatch(/approval ceiling/);
+    expect(devopsWorkProblem('codex', '', 'box', { harness: true })).toBeNull();
+    expect(devopsWorkProblem('codex', '', 'box', { harness: false })).toMatch(/approval ceiling/);
   });
 });

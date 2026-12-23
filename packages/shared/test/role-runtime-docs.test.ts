@@ -68,8 +68,23 @@ describe('the one role x runtime table', () => {
     expect(opencode.includes('release prep refused')).toBe(
       devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep') !== null,
     );
-    // Gemini and Codex in the runner box: "no:" exactly when the runtime refuses DevOps
+    // Gemini and Codex in the runner box: "no:" exactly when the runtime refuses DevOps (GWP-509: they do not)
     expect(cells[4]?.startsWith('no:')).toBe(devopsRuntimeProblem(GEMINI_RUNTIME) !== null);
     expect(cells[2]?.startsWith('no:')).toBe(devopsRuntimeProblem(CODEX_RUNTIME, { harness: true }) !== null);
+    for (const [cell, runtime, env] of [
+      [cells[2] ?? '', CODEX_RUNTIME, { harness: true }],
+      [cells[4] ?? '', GEMINI_RUNTIME, {}],
+    ] as const) {
+      expect(cell.includes('outer box with')).toBe(devopsWorkProblem(runtime, '', 'outer', env) === null);
+      expect(cell.includes('scans refused')).toBe(devopsWorkProblem(runtime, '', 'scan', env) !== null);
+      expect(cell.includes('release prep refused')).toBe(
+        devopsWorkProblem(runtime, '', 'prep', env) !== null,
+      );
+    }
+    // Codex in its own sandbox: refused, naming all three
+    expect(cells[3]).toBe('no: approval ceiling, worktree protection, grant folders');
+    expect(devopsRuntimeProblem(CODEX_RUNTIME, { harness: false })).toMatch(
+      /approval ceiling, worktree protection, grant folders/,
+    );
   });
 });
