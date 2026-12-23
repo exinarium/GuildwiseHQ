@@ -106,7 +106,7 @@ export class MaintenanceService {
     return no(reason);
   }
 
-  private restore(s: MaintenanceShift, params: Record<string, unknown>): Answer {
+  private async restore(s: MaintenanceShift, params: Record<string, unknown>): Promise<Answer> {
     const folder = typeof params.folder === 'string' ? params.folder : '';
     const pointId = typeof params.point === 'string' ? params.point : undefined;
     if (!folder.startsWith('/') || folder.length > 4000)
@@ -127,12 +127,18 @@ export class MaintenanceService {
     const busy = this.d.busy();
     if (busy) return this.refuseRestore(s, folder, busy);
     const point: RestorePoint = found;
-    const done = this.d.withNoWriter(() => this.d.points.restore(point, this.d.excludeOf(point.folder)));
+    // the copies are checked and the tree is built without any lock; only the swap holds the writer lock, and an
+    // outside run that started meanwhile is checked for again right before it
+    let busyAtSwap: string | null = null;
+    const done = await this.d.points.restore(point, this.d.excludeOf(point.folder), (fn) => {
+      busyAtSwap = this.d.busy();
+      return busyAtSwap ? null : this.d.withNoWriter(fn);
+    });
     if (!done)
       return this.refuseRestore(
         s,
         folder,
-        'a tool install is writing the tool folders now; try again when it ends',
+        busyAtSwap ?? 'a tool install is writing the tool folders now; try again when it ends',
       );
     const head = `Tool folder put back under the maintenance permission: ${point.folder}, tree hash before ${h12(done.before ?? '') || '(unknown)'}, after ${h12(done.after ?? '') || '(unknown)'}, recorded ${h12(point.hash)} (${point.at})`;
     if (!done.ok) {
@@ -171,12 +177,12 @@ export class MaintenanceService {
   }
 
   /** Before an approved outside run starts: restore points of the tool folders it can write (only with the permission on). */
-  recordOutsideRun(run: OutsideRunWrites): void {
+  async recordOutsideRun(run: OutsideRunWrites): Promise<void> {
     if (!this.d.allowed(run.orgId, RESTORE)) return;
     for (const folder of [...new Set(run.folders)]) {
-      let r: ReturnType<RestorePoints['record']>;
+      let r: Awaited<ReturnType<RestorePoints['record']>>;
       try {
-        r = this.d.points.record(folder, run, this.d.excludeOf(folder));
+        r = await this.d.points.record(folder, run, this.d.excludeOf(folder));
       } catch (err) {
         r = { kind: 'not_recorded', reason: err instanceof Error ? err.message : String(err) };
       }
@@ -194,9 +200,9 @@ export class MaintenanceService {
   }
 
   /** At the end of an outside run: unchanged points are dropped, changed ones kept for a restore. */
-  endOutsideRun(shiftId: string): void {
+  async endOutsideRun(shiftId: string): Promise<void> {
     try {
-      this.d.points.markEnd(shiftId, this.d.excludeOf);
+      await this.d.points.markEnd(shiftId, this.d.excludeOf);
     } catch {
       // the index stays as it was; nothing is restorable from an unmarked point
     }

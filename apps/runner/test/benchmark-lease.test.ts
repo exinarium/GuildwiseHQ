@@ -28,6 +28,7 @@ import {
   liveBenchmarkLeases,
   parseLease,
   sweepBenchmarkLeases,
+  sweepDeadLeaseAgents,
 } from '../src/review/benchmark-lease.ts';
 import { sweepPrReviewAgents } from '../src/review/pr-review-commands.ts';
 import { sweepReviewRuns } from '../src/review/reviewer-sandbox.ts';
@@ -323,6 +324,63 @@ describe('sweepCheckoutRoots (the card-review checkout roots)', () => {
 
   it('a root the lease names is created only by name; a bad name is refused', () => {
     expect(() => createCheckoutRoot(join(base, 'runner'), '../escape000')).toThrow(/checkout root/);
+  });
+});
+
+describe('sweepDeadLeaseAgents: the agent folders of a killed card-review benchmark', () => {
+  const id = (n: string) => `019e3f6a-7b1c-7a2d-8c3e-0123456789${n}`;
+  const [A, B, C, D, E, P] = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].map(id) as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  it('removes only the ids a dead card-review lease names; live, persisted, pr-review and other folders stay', async () => {
+    const paths = runnerPaths(join(base, 'runner'));
+    for (const x of [A, B, C, D, E, P]) mkdirSync(join(paths.agentDir(x), 'home'), { recursive: true });
+    // a symlink inside a removed folder pointing outside: the target stays
+    const outside = join(base, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'keep.txt'), 'x');
+    symlinkSync(outside, join(paths.agentDir(A), 'home', 'link'));
+    writeLease(
+      paths.root,
+      { pid: deadPid(), startTime: '1', target: 'card-review', agentIds: [A, B, D] },
+      '11-aaaaaaaa.json',
+    );
+    writeLease(
+      paths.root,
+      { pid: await sleeper(), target: 'card-review', agentIds: [C] },
+      '12-bbbbbbbb.json',
+    );
+    writeLease(
+      paths.root,
+      { pid: deadPid(), startTime: '1', target: 'pr-review', agentIds: [P] },
+      '13-cccccccc.json',
+    );
+
+    const n = await sweepDeadLeaseAgents(paths, () => new Set([D, ...liveBenchmarkLeases(paths).agentIds]));
+    expect(n).toBe(2);
+    expect(existsSync(paths.agentDir(A))).toBe(false);
+    expect(existsSync(paths.agentDir(B))).toBe(false);
+    for (const x of [C, D, E, P]) expect(existsSync(paths.agentDir(x))).toBe(true);
+    expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('x');
+    // the lease files themselves are left to sweepBenchmarkLeases
+    expect(readdirSync(leasesDir(paths)).sort()).toEqual([
+      '11-aaaaaaaa.json',
+      '12-bbbbbbbb.json',
+      '13-cccccccc.json',
+    ]);
+  });
+
+  it('no leases, or no folder at all, is no error', async () => {
+    const paths = runnerPaths(join(base, 'runner2'));
+    expect(await sweepDeadLeaseAgents(paths, () => new Set())).toBe(0);
+    writeLease(paths.root, { pid: deadPid(), startTime: '1', target: 'card-review', agentIds: [A] });
+    expect(await sweepDeadLeaseAgents(paths, () => new Set())).toBe(0);
   });
 });
 

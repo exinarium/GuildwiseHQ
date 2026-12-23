@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { IpcServer } from '../src/ipc/server.ts';
-import { runnerPaths } from '../src/paths.ts';
+import { type RunnerPaths, runnerPaths } from '../src/paths.ts';
 import type { ParsedCard } from '../src/review/benchmark/card-brief.ts';
 import { runCardReviewSample } from '../src/review/benchmark/card-run.ts';
 import {
@@ -84,11 +85,12 @@ describe('runCardReviewSample with a scripted reviewer', () => {
     script: (input: Parameters<ScriptedAdapter['start']>[0], ctl: Ctl) => Promise<unknown>,
     timeoutMs?: number,
     signal?: AbortSignal,
+    more: { paths?: RunnerPaths; log?: (line: string) => void; adapter?: ScriptedAdapter } = {},
   ) => {
-    const paths = runnerPaths(tmp('aom-card-data-'));
+    const paths = more.paths ?? runnerPaths(tmp('aom-card-data-'));
     const checkoutRoot = createCheckoutRoot(paths.root);
     const dir = tmp('aom-card-out-');
-    const adapter = new ScriptedAdapter(script);
+    const adapter = more.adapter ?? new ScriptedAdapter(script);
     const out = await runCardReviewSample({
       adapter,
       ipc,
@@ -103,7 +105,7 @@ describe('runCardReviewSample with a scripted reviewer', () => {
       ...(signal ? { signal } : {}),
       ...(timeoutMs ? { timeoutMs } : {}),
       now: () => new Date('2026-12-20T10:00:00Z'),
-      log: () => {},
+      log: more.log ?? (() => {}),
     });
     return { out, adapter, dir, paths, checkoutRoot };
   };
@@ -190,6 +192,134 @@ describe('runCardReviewSample with a scripted reviewer', () => {
     expect(out.decision).toBe('approve');
     const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')) as { refused: unknown[] };
     expect(report.refused).toHaveLength(1);
+  });
+
+  describe("the sample's own agent folder goes however the sample ends", () => {
+    const agentsOf = (paths: RunnerPaths) =>
+      existsSync(paths.agents) ? readdirSync(paths.agents).sort() : [];
+    const withSibling = () => {
+      const paths = runnerPaths(tmp('aom-card-data-'));
+      const sibling = randomUUID();
+      mkdirSync(join(paths.agentDir(sibling), 'home'), { recursive: true });
+      writeFileSync(join(paths.agentDir(sibling), 'home', 'keep.txt'), 'other sample');
+      return { paths, sibling };
+    };
+
+    it('an agent killed with SIGKILL: its folder is gone, the next sample and other folders stay, records are written', async () => {
+      const { paths, sibling } = withSibling();
+      const seen: {
+        first?: string;
+        second?: string;
+        firstGoneDuringSecond?: boolean;
+        secondThere?: boolean;
+      } = {};
+      const killed = await sample(
+        async (input) => {
+          seen.first = dirname(input.sandbox.home);
+          // the agent process dies at once, the way a SIGKILL ends it
+          throw new Error('killed by SIGKILL');
+        },
+        undefined,
+        undefined,
+        { paths },
+      );
+      expect(killed.out.result.outcome).toBe('failed');
+      const second = await sample(
+        async (input) => {
+          seen.second = dirname(input.sandbox.home);
+          seen.secondThere = existsSync(seen.second);
+          seen.firstGoneDuringSecond = !existsSync(seen.first as string);
+          return { finalText: 'done' };
+        },
+        undefined,
+        undefined,
+        { paths },
+      );
+      expect(dirname(seen.first as string)).toBe(paths.agents);
+      expect(seen.secondThere).toBe(true);
+      expect(seen.firstGoneDuringSecond).toBe(true);
+      expect(existsSync(seen.first as string)).toBe(false);
+      expect(existsSync(seen.second as string)).toBe(false);
+      expect(agentsOf(paths)).toEqual([sibling]);
+      expect(readFileSync(join(paths.agentDir(sibling), 'home', 'keep.txt'), 'utf8')).toBe('other sample');
+      for (const d of [killed.dir, second.dir]) {
+        expect(existsSync(join(d, 'run-result.json'))).toBe(true);
+        expect(existsSync(join(d, 'report.json'))).toBe(true);
+      }
+    });
+
+    it('a sample stopped at the time limit leaves no agent folder', async () => {
+      const { paths, sibling } = withSibling();
+      const { out } = await sample(
+        (_input, ctl) => new Promise((resolve) => ctl.signal.addEventListener('abort', () => resolve({}))),
+        200,
+        undefined,
+        { paths },
+      );
+      expect(out.result.outcome).toBe('timeout');
+      expect(agentsOf(paths)).toEqual([sibling]);
+    });
+
+    it('a setup that throws before the shift starts leaves no agent folder', async () => {
+      const { paths, sibling } = withSibling();
+      const adapter = new ScriptedAdapter(async () => ({}));
+      adapter.writeInstructions = async () => {
+        throw new Error('cannot write the instructions');
+      };
+      const { out } = await sample(async () => ({}), undefined, undefined, { paths, adapter });
+      expect(adapter.inputs).toHaveLength(0);
+      expect(out.noVerdict).toBe('error');
+      expect(agentsOf(paths)).toEqual([sibling]);
+    });
+
+    it('a process exit during the sample removes the folder; the exit hook is gone after the sample', async () => {
+      const before = process.listenerCount('exit');
+      const seen: { during?: number; goneOnExit?: boolean } = {};
+      const { paths } = withSibling();
+      await sample(
+        async (input) => {
+          seen.during = process.listenerCount('exit');
+          const hook = process.listeners('exit').at(-1) as (code: number) => void;
+          hook(130);
+          seen.goneOnExit = !existsSync(dirname(input.sandbox.home));
+          return {};
+        },
+        undefined,
+        undefined,
+        { paths },
+      );
+      expect(seen.during).toBe(before + 1);
+      expect(seen.goneOnExit).toBe(true);
+      expect(process.listenerCount('exit')).toBe(before);
+    });
+
+    it.skipIf(process.getuid?.() === 0)(
+      'a removal failure is logged and does not change the outcome',
+      async () => {
+        const { paths } = withSibling();
+        const lines: string[] = [];
+        const seen: { agentDir?: string } = {};
+        const { out } = await sample(
+          async (input) => {
+            seen.agentDir = dirname(input.sandbox.home);
+            // the folder cannot be removed: its parent refuses writes
+            chmodSync(paths.agents, 0o500);
+            return { finalText: 'I looked at it.' };
+          },
+          undefined,
+          undefined,
+          { paths, log: (l) => lines.push(l) },
+        );
+        try {
+          expect(out.noVerdict).toBe('no_verdict');
+          expect(out.result.outcome).toBe('failed');
+          expect(lines.some((l) => l.includes(seen.agentDir as string))).toBe(true);
+        } finally {
+          chmodSync(paths.agents, 0o700);
+          rmSync(seen.agentDir as string, { recursive: true, force: true });
+        }
+      },
+    );
   });
 
   it('records a shift that ends without a verdict as no_verdict, never as a miss', async () => {

@@ -132,6 +132,23 @@ export function bedrockLists(L: FilterLists = LISTS): FilterLists {
   };
 }
 
+/** GWP-522: the Vertex body format's version (`anthropic_version`), the only one the Vertex route forwards. */
+export const VERTEX_ANTHROPIC_VERSION = 'vertex-2023-10-16';
+
+/**
+ * GWP-522: how a Vertex body differs from the Anthropic one: Claude Code's Vertex client moves `model` into the path of a
+ * message request and adds `anthropic_version`; `model` stays allowed (the count-tokens body keeps it), `stream` stays in the
+ * body and the betas stay in the `anthropic-beta` header. Everything else is `LISTS`.
+ */
+export const VERTEX_DIFF = {
+  addKeys: ['anthropic_version'] as readonly string[],
+} as const;
+
+/** The lists of the Vertex dialect: `LISTS` (or a test list) with `VERTEX_DIFF` applied. */
+export function vertexLists(L: FilterLists = LISTS): FilterLists {
+  return { ...L, topKeys: [...L.topKeys, ...VERTEX_DIFF.addKeys] };
+}
+
 // ------------------------------------------------------------------------------------------------ the capture (test hook)
 
 /** What one request used, and why it was refused or what was stripped. Reported only through a constructor test hook. */
@@ -181,11 +198,21 @@ export function anthropicRequestFilter(o: {
   capture?: ModelCapture;
   /** Test only: a different list, still checked against `NEVER` first. */
   testLists?: FilterLists;
-  /** GWP-521: the body format; `'bedrock'` is Claude Code's Bedrock client's (`BEDROCK_DIFF`). Default `'anthropic'`. */
-  dialect?: 'anthropic' | 'bedrock';
+  /**
+   * GWP-521: the body format; `'bedrock'` is Claude Code's Bedrock client's (`BEDROCK_DIFF`), GWP-522 `'vertex'` its Vertex
+   * client's (`VERTEX_DIFF`). Default `'anthropic'`.
+   */
+  dialect?: 'anthropic' | 'bedrock' | 'vertex';
 }): (value: JsonValue, headers: IncomingHttpHeaders, path?: string) => FilterResult {
   const bedrock = o.dialect === 'bedrock';
-  const L = bedrock ? bedrockLists(o.testLists ?? LISTS) : (o.testLists ?? LISTS);
+  const vertex = o.dialect === 'vertex';
+  const L = bedrock
+    ? bedrockLists(o.testLists ?? LISTS)
+    : vertex
+      ? vertexLists(o.testLists ?? LISTS)
+      : (o.testLists ?? LISTS);
+  // the one body version a dialect that lists `anthropic_version` accepts
+  const version = bedrock ? BEDROCK_ANTHROPIC_VERSION : VERTEX_ANTHROPIC_VERSION;
   const web = o.serverTools === 'web_search';
   return (value, headers, path = '') => {
     const ev: ModelCaptureEvent = {
@@ -202,7 +229,7 @@ export function anthropicRequestFilter(o: {
     };
     try {
       const out = filterHeaders(headers, L, web, ev, note, bedrock);
-      checkBody(value, L, web, ev, note);
+      checkBody(value, L, web, ev, note, version);
       const body = bedrock ? bedrockBody(value as Obj, L, web, ev, note) : value;
       o.capture?.(ev);
       return { body, headers: out };
@@ -270,6 +297,7 @@ function checkBody(
   web: boolean,
   ev: ModelCaptureEvent,
   note: (l: string[], v: string) => void,
+  version: string = BEDROCK_ANTHROPIC_VERSION,
 ): void {
   if (!isObj(v)) refuse('the request body is not an object');
   const body = v as Obj;
@@ -298,8 +326,8 @@ function checkBody(
         if (typeof x !== 'boolean') refuse('"stream" must be a boolean');
         break;
       case 'anthropic_version':
-        if (x !== BEDROCK_ANTHROPIC_VERSION)
-          refuse(`"anthropic_version" must be ${BEDROCK_ANTHROPIC_VERSION}`);
+        // only a dialect that lists the key gets here (the Anthropic dialect refuses it as unknown)
+        if (x !== version) refuse(`"anthropic_version" must be ${version}`);
         break;
       case 'anthropic_beta':
         if (!Array.isArray(x) || !x.every(isStr)) refuse('"anthropic_beta" must be strings');
@@ -568,5 +596,6 @@ export function listsAgainstNever(L: FilterLists = LISTS): string[] {
   for (const b of [...L.betas, ...L.webSearchBetas]) if (NEVER.beta.test(b)) hits.push(`beta ${b}`);
   for (const e of Object.keys(L.contextEdits)) if (NEVER.beta.test(e)) hits.push(`edit ${e}`);
   for (const k of BEDROCK_DIFF.addKeys) if (NEVER.keys.includes(k)) hits.push(`bedrock key ${k}`);
+  for (const k of VERTEX_DIFF.addKeys) if (NEVER.keys.includes(k)) hits.push(`vertex key ${k}`);
   return hits;
 }

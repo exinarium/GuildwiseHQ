@@ -454,20 +454,19 @@ describe('the adapter on Bedrock (box credential and box probe)', () => {
     expect(c.keys()).toEqual({ accessKeyId: 'AKID_B', secretAccessKey: 'b', sessionToken: 't' });
   });
 
-  it('Vertex in a box is still refused, naming the guarantees', () => {
+  it('a backend the box does not carry is still refused, naming the guarantees', () => {
     const a = adapterWith(() => undefined);
     expect(() =>
-      a.boxCredential({}, { backend: 'vertex', model: 'm', source: 'workstation', env: {}, config: {} }),
+      a.boxCredential({}, { backend: 'other', model: 'm', source: 'workstation', env: {}, config: {} }),
     ).toThrow(/runtime_role_refused: DevOps needs its approval ceiling/);
   });
 
-  it('the box probe takes Bedrock when it is set up, refuses an ARN model and Vertex', () => {
+  it('the box probe takes Bedrock when it is set up and refuses an ARN model', () => {
     const a = adapterWith(() => bedrockConfig({ region: 'us-east-1', bearerToken: 'k' }));
     expect(a.boxModelMissing({ model: `bedrock:${MODEL}` })).toBeNull();
     expect(
       a.boxModelMissing({ model: 'bedrock:arn:aws:bedrock:us-east-1:123:application-inference-profile/abc' }),
     ).toMatch(/not ARNs/);
-    expect(a.boxModelMissing({ model: 'vertex:m' })).toMatch(/cannot carry a vertex credential/);
     expect(adapterWith(() => undefined).boxModelMissing({ model: `bedrock:${MODEL}` })).toMatch(/not set up/);
   });
 });
