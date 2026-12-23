@@ -94,6 +94,7 @@ export function Step({
   involvement,
   onInvolvement = () => {},
   onInvolvementNotNow = () => {},
+  devopsTooLate = false,
 }: {
   step: StepLine;
   onFix: (id: string) => void;
@@ -104,6 +105,7 @@ export function Step({
   involvement?: InvolvementStepView;
   onInvolvement?: (a: InvolvementAnswer) => void;
   onInvolvementNotNow?: () => void;
+  devopsTooLate?: boolean;
 }) {
   return (
     <li className={`step line-${step.state}`}>
@@ -130,7 +132,13 @@ export function Step({
       {step.step === 'safety' && safety && <MaintenanceNote view={safety} />}
       {/* after the safety choice: an app-only line, not a step of the shared list */}
       {step.step === 'safety' && involvement && safety?.state !== 'choose' && (
-        <InvolvementChoice view={involvement} onChoose={onInvolvement} onNotNow={onInvolvementNotNow} />
+        <InvolvementChoice
+          view={involvement}
+          os={os}
+          tooLate={devopsTooLate}
+          onChoose={onInvolvement}
+          onNotNow={onInvolvementNotNow}
+        />
       )}
       {(step.button === 'create-passkey' || (step.step === 'passkey' && step.button === 'try-again')) && (
         <button type="button" className="primary" onClick={onPasskey}>
@@ -492,6 +500,7 @@ export function SetupWindow({
                 involvement={state.involvement}
                 onInvolvement={(a) => void bridge.involvement?.(a)}
                 onInvolvementNotNow={() => void bridge.involvement?.('dismiss')}
+                devopsTooLate={state.devopsTooLate}
               />
             ))}
           </ul>

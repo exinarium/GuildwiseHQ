@@ -94,12 +94,13 @@ export async function mergeGate(
   const sw = ownerApprovalSwitchesOf(p ?? {});
   // The owner's involvement level (GW2-07): Ada and the team merge reviewed work without asking. A high-risk merge is
   // waived by the sensitive-code switch, a large one by the level (Hands-off and Check-ins); both need an active CEO.
-  if (high && sw.highRisk)
-    return (await involvementSwitch(db, card.org_id, 'sensitive_code')) === 'ada'
-      ? 'waived_involvement'
-      : 'approval';
-  if (large && sw.large)
-    return (await involvementLevelOf(db, card.org_id)) === 'hands_on' ? 'approval' : 'waived_involvement';
+  // Each approval the project asks for is handed over by its own rule: a card both large and high-risk needs both, and at
+  // Hands-on the large-merge approval stays the owner's whatever the sensitive-code switch says.
+  const needHigh = high && sw.highRisk;
+  const needLarge = large && sw.large;
+  if (needHigh && (await involvementSwitch(db, card.org_id, 'sensitive_code')) !== 'ada') return 'approval';
+  if (needLarge && (await involvementLevelOf(db, card.org_id)) === 'hands_on') return 'approval';
+  if (needHigh || needLarge) return 'waived_involvement';
   return high ? 'waived_high_risk' : 'waived';
 }
 

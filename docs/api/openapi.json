@@ -5572,6 +5572,14 @@
           },
           "outside": {
             "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "answered",
+              "failed"
+            ]
           }
         },
         "required": [

@@ -1,5 +1,13 @@
-import { INVOLVEMENT_WORDS, InvolvementLevel, type InvolvementLevel as Level } from '@aom/shared';
+import {
+  devopsOfferApplies,
+  INVOLVEMENT_WORDS,
+  type InvolvementKind,
+  InvolvementLevel,
+  type InvolvementLevel as Level,
+  type SwitchValue,
+} from '@aom/shared';
 import { z } from 'zod';
+import { RowSchema, type SafetyRowView } from './safety-step.ts';
 import type { SetupView } from './setup-steps.ts';
 
 /**
@@ -12,6 +20,9 @@ export const AppInvolvementSchema = z.object({
   orgId: z.string().max(64).optional(),
   orgName: z.string().max(200).optional(),
   level: InvolvementLevel.optional(),
+  /** GW2-07 8.1: the row-2 offer on this computer (older runners: absent). `rows` come with `offer` only. */
+  devopsOffer: z.enum(['offer', 'strict']).optional(),
+  rows: z.array(RowSchema).max(12).optional(),
 });
 export type AppInvolvement = z.infer<typeof AppInvolvementSchema>;
 
@@ -25,12 +36,18 @@ export const involvementWords = {
   tryAgain: 'Try again',
 } as const;
 
+/** The row-2 offer the runner reports with the question (GW2-07 8.1). */
+export interface DevopsOfferView {
+  devopsOffer?: 'offer' | 'strict';
+  rows?: SafetyRowView[];
+}
+
 /** What the line shows: nothing (an older runner or nothing to ask), a choice to make, saving, failed, set, or hidden. */
 export type InvolvementStepView =
   | { state: 'unknown' }
-  | { state: 'choose'; orgId: string; orgName: string; level: Level }
+  | ({ state: 'choose'; orgId: string; orgName: string; level: Level } & DevopsOfferView)
   | { state: 'saving'; orgId: string; orgName: string; level: Level }
-  | { state: 'failed'; orgId: string; orgName: string; level: Level; detail: string }
+  | ({ state: 'failed'; orgId: string; orgName: string; level: Level; detail: string } & DevopsOfferView)
   | { state: 'set'; orgId: string; orgName: string; level: Level }
   | { state: 'dismissed'; orgId: string };
 
@@ -46,8 +63,28 @@ export function involvementViewOf(
   if (s.state === 'set') return { state: 'set', ...base };
   if (s.state === 'saving') return { state: 'saving', ...base };
   if (dismissedOrg === s.orgId) return { state: 'dismissed', orgId: s.orgId };
-  return { state: 'choose', ...base };
+  return {
+    state: 'choose',
+    ...base,
+    ...(s.devopsOffer ? { devopsOffer: s.devopsOffer } : {}),
+    ...(s.devopsOffer === 'offer' && s.rows ? { rows: s.rows } : {}),
+  };
 }
+
+/**
+ * What the DevOps row shows for the level and switches picked now: the offer callout, the Strict note (board inv-01s),
+ * or nothing (Hands-on, or switch 7 at "Ask me").
+ */
+export function devopsOfferShown(
+  offer: 'offer' | 'strict' | undefined,
+  level: Level,
+  kinds?: Partial<Record<InvolvementKind, SwitchValue>>,
+): 'offer' | 'strict' | null {
+  return offer && devopsOfferApplies(level, kinds) ? offer : null;
+}
+
+/** "this PC" on Windows, else "this computer" (the same rule as the "Check this PC" line). */
+export const computerNoun = (os: string): string => (os === 'win32' ? 'this PC' : 'this computer');
 
 /** The one line shown once a level is stored. */
 export const involvementSetLine = (v: { level: Level; orgName: string }): string =>
@@ -65,6 +102,7 @@ export function withInvolvement(view: SetupView, v: InvolvementStepView): SetupV
 
 /** Why a choice was not saved, in words (the runner's reason codes). */
 export function involvementFailure(reason: string | undefined, detail?: string): string {
+  if (reason === 'devops_offer_not_for_level') return 'DevOps cannot start without asking at this level.';
   if (reason === 'closed') return 'This question was already answered. Change it in Settings > Ada.';
   if (reason === 'release_production_owner_only') return 'Release to production stays with you.';
   return detail ?? '';

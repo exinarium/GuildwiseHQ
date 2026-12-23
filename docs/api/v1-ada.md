@@ -61,13 +61,19 @@ the key's chat, oldest first:
 {
   "data": [
     { "id": "…", "threadId": "…", "createdAt": "…", "author": { "kind": "key", "name": "ops-bot" },
-      "text": "What is blocked?", "intent": "chat", "outside": true },
+      "text": "What is blocked?", "intent": "chat", "outside": true, "status": "answered" },
     { "id": "…", "threadId": "…", "createdAt": "…", "author": { "kind": "ada", "name": "Ada" },
       "text": "Nothing is blocked right now.", "replyTo": ["…"], "outside": false }
   ],
   "nextCursor": null
 }
 ```
+
+| Field | On | Meaning |
+| --- | --- | --- |
+| `intent` | key messages | `chat` or `act`, as sent |
+| `replyTo` | Ada's messages | the ids of the key messages this reply answers |
+| `status` | key messages | `answered`: a reply of Ada names it. `pending`: Ada has not answered it yet. `failed`: Ada gave up on it after the last attempt and will not take it again (send it again to retry). Added later: clients must accept a message without it. |
 
 No chat yet (or Ada off): `{ "data": [], "nextCursor": null }`. A cursor this API did not make answers 400
 `validation_error`.
@@ -80,9 +86,13 @@ No chat yet (or Ada off): `{ "data": [], "nextCursor": null }`. A cursor this AP
 3. Poll `GET /ada/messages` for a message with `author.kind = "ada"`. Its `replyTo` lists the ids of the messages it
    answers. A message sent while Ada is already working on earlier ones is not in that reply: she takes it in the next
    shift, and a later reply names it.
+4. One shift takes at most 20 unanswered messages, oldest first. The rest waits for the next shift; none is dropped.
+5. When Ada's shift fails, the messages stay `pending` and are tried again, also in a later shift. After 4 failed
+   attempts a message is `failed`: Ada never takes it again, and the key can send it again.
 
-The organization Owner sees the key's chat in the web app's chat list, marked with the key's name, and can read it but
-not write in it.
+The organization Owner sees the key's chat in the web app's chat list, marked with the key's name. In the chat a banner
+names the key (and says when it is revoked or expired), there is no message box, and messages Ada gave up on are
+marked as not answered. The Owner can read the chat but not write in it.
 
 ## What a key can never do through Ada
 

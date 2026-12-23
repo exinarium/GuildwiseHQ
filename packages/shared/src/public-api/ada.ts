@@ -76,6 +76,12 @@ export const AdaMessagesQuerySchema = z
   .object({ cursor: z.string().min(1).max(500).optional(), limit: z.string().max(5).optional() })
   .strict();
 
+/** Where Ada is with a key message: answered (a reply of hers names it), pending, or failed (she gave up on it). */
+export const ADA_MESSAGE_STATUSES = ['pending', 'answered', 'failed'] as const;
+export type AdaMessageStatus = (typeof ADA_MESSAGE_STATUSES)[number];
+export const isAdaMessageStatus = (v: unknown): v is AdaMessageStatus =>
+  typeof v === 'string' && (ADA_MESSAGE_STATUSES as readonly string[]).includes(v);
+
 /** One message of a key's Ada thread, as the public API shows it (never the stored `data` as such). */
 export interface PublicThreadMessage {
   id: string;
@@ -87,6 +93,11 @@ export interface PublicThreadMessage {
   replyTo?: string[];
   /** The text came from outside (a key), not from Ada. */
   outside: boolean;
+  /**
+   * Key messages only: `answered` (a reply names it), `pending` (Ada has not answered it yet) or `failed` (Ada gave up
+   * after the last attempt and will not take it again).
+   */
+  status?: AdaMessageStatus;
 }
 
 export interface AdaMessagesPage {

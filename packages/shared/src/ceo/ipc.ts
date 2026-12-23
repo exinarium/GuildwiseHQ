@@ -68,6 +68,12 @@ export const CEO_ACTIONS = [
   'approve-step',
   /** `aom ceo act approve-devops --item <id> --decision approve|reject --note "..."`: decide a non-destructive DevOps approval the owner handed to Ada. */
   'approve-devops',
+  /** `aom ceo act approve-recipe --project <KEY> --hash <sha256> --decision approve|reject --note "..."`: decide a delivery recipe change the owner handed to Ada (never production, who may release, gates or secrets). */
+  'approve-recipe',
+  /** `aom ceo act release-test --item <id> --note "..."`: release a waiting deploy to a test environment the owner handed to Ada (never production). */
+  'release-test',
+  /** `aom ceo act approve-definition --item <id> --decision approve|reject --note "..."`: decide a new role the owner handed to Ada (never a workflow or a wide role). */
+  'approve-definition',
   /** `aom ceo act ci-fix-card`: file the one fix card of a failing CI streak on the working branch. */
   'ci-fix-card',
   /** `aom ceo act pin-bump`: ask for a deploy repository's submodule pin to move to the latest merge. */
@@ -374,3 +380,33 @@ export const ApproveDevopsParamsSchema = z
   })
   .strict();
 export type ApproveDevopsParams = z.infer<typeof ApproveDevopsParamsSchema>;
+
+/** `approve-recipe` params: the project key, the observed hash Ada judged, her decision and the note. */
+export const ApproveRecipeParamsSchema = z
+  .object({
+    project: z.string().trim().min(2).max(10),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    decision: z.enum(['approve', 'reject']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveRecipeParams = z.infer<typeof ApproveRecipeParamsSchema>;
+
+/** `release-test` params: the waiting `deploy_release` Desk item and the note. */
+export const ReleaseTestParamsSchema = z
+  .object({
+    item: z.uuid(),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ReleaseTestParams = z.infer<typeof ReleaseTestParamsSchema>;
+
+/** `approve-definition` params: the new-role approval item, Ada's decision and the note. */
+export const ApproveDefinitionParamsSchema = z
+  .object({
+    item: z.uuid(),
+    decision: z.enum(['approve', 'reject']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveDefinitionParams = z.infer<typeof ApproveDefinitionParamsSchema>;

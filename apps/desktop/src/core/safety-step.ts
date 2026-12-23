@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { type SetupView, STATE_LABELS, type StepLine } from './setup-steps.ts';
 
 /** One of the twelve rows as the runner's app API reports them (`GET /app/v1/safety`). */
-const RowSchema = z.object({
+export const RowSchema = z.object({
   id: z.string().max(40),
   n: z.string().max(4),
   label: z.string().max(200),

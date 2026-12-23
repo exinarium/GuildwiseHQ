@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { PostAdaMessageResponse, PublicThreadMessage } from './ada.ts';
+import { ADA_MESSAGE_STATUSES, type PostAdaMessageResponse, type PublicThreadMessage } from './ada.ts';
 import type {
   PublicAdaReport,
   PublicBacklogItem,
@@ -321,6 +321,7 @@ export const PublicThreadMessageSchema = z.object({
   intent: z.string().optional(),
   replyTo: z.array(z.string()).optional(),
   outside: z.boolean(),
+  status: z.enum(ADA_MESSAGE_STATUSES).optional(),
 });
 // `intent` is a closed set of strings in the interface; the document shows it as a string.
 same<Same<Omit<z.output<typeof PublicThreadMessageSchema>, 'intent'>, Omit<PublicThreadMessage, 'intent'>>>();

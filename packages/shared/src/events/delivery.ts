@@ -123,6 +123,8 @@ export const deliveryEvents = [
       hash: z.string().length(64),
       vaultCommit: z.string().max(64).nullable().default(null),
       by: Id,
+      /** Set when Ada decided it under the owner's "recipe approval" switch. */
+      byAgentId: Id.optional(),
     }),
   ),
   defineEvent(
@@ -133,6 +135,7 @@ export const deliveryEvents = [
       projectId: Id,
       hash: z.string().length(64),
       by: Id,
+      byAgentId: Id.optional(),
       reason: z.string().max(500).optional(),
     }),
   ),
