@@ -362,7 +362,8 @@ async function realRun(mode: BedrockBoxAuth): Promise<RealRun> {
 function expectSignedOnly(seen: Seen): void {
   for (const s of seen) {
     expect(s.url).toMatch(
-      /^\/model\/us\.anthropic\.claude-haiku-4-5-20251001-v1%3A0\/invoke(-with-response-stream)?$/,
+      // the model id as Claude Code sends it: the colon as is (2.1.332) or %-encoded
+      /^\/model\/us\.anthropic\.claude-haiku-4-5-20251001-v1(:|%3A)0\/invoke(-with-response-stream)?$/,
     );
     expect(String(s.headers.authorization)).toMatch(
       new RegExp(`^AWS4-HMAC-SHA256 Credential=${SENTINEL.accessKeyId}/`),

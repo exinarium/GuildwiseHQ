@@ -541,7 +541,8 @@ function providerProxyPlan(
 }
 
 /**
- * GWP-521: the Bedrock route. Only the two invoke paths of the session's model under the endpoint (count-tokens is not
+ * GWP-521: the Bedrock route. Only the two invoke paths of the session's model (its id as is and %-encoded) under the
+ * endpoint (count-tokens is not
  * forwarded: its body wraps the request in a string the filter would have to unwrap, and Claude Code estimates locally), the
  * Bedrock dialect of the request filter, and the signer added last. The box skips its own Bedrock auth (in both modes) and
  * sends the session's bearer in the one header `BEDROCK_BOX_AUTH` names (GWP-560: `x-api-key` through
@@ -567,8 +568,9 @@ function bedrockProxyPlan(
   if (base.protocol !== 'http:' && base.protocol !== 'https:')
     throw new Error('the Bedrock endpoint must be http or https');
   const basePath = base.pathname.replace(/\/+$/, '');
-  // exactly what Claude Code's Bedrock client puts in the path (':' -> %3A)
-  const id = encodeURIComponent(cred.model);
+  // the session's model id as is and %-encoded (':' -> %3A): Claude Code 2.1.332 sends the colon as is (seen on devbox,
+  // GWP-560); the signer encodes whichever form goes upstream, so both sign right
+  const ids = [...new Set([cred.model, encodeURIComponent(cred.model)])];
   const bearer = `sk-ant-br-box-${nonce}`;
   const auth = o.bedrockAuth ?? BEDROCK_BOX_AUTH;
   return {
@@ -576,7 +578,10 @@ function bedrockProxyPlan(
     route: {
       prefix: BEDROCK_MODEL_ROUTE,
       upstream,
-      allowPaths: [`${basePath}/model/${id}/invoke`, `${basePath}/model/${id}/invoke-with-response-stream`],
+      allowPaths: ids.flatMap((m) => [
+        `${basePath}/model/${m}/invoke`,
+        `${basePath}/model/${m}/invoke-with-response-stream`,
+      ]),
       requestFilter: anthropicRequestFilter({
         serverTools: o.serverTools ?? 'none',
         dialect: 'bedrock',

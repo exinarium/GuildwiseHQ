@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -30,6 +31,7 @@ import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import type { BackendConfig } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { startEgressProxy } from '../src/sandbox/egress-proxy.ts';
+import { signV4 } from '../src/storage/s3-sign.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -47,6 +49,8 @@ afterAll(() => {
 
 const MODEL = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 const WIRE = '/model/us.anthropic.claude-haiku-4-5-20251001-v1%3A0';
+/** GWP-560: the path as Claude Code 2.1.332 sends it (seen on devbox): the colon as is. */
+const RAW = `/model/${MODEL}`;
 const BODY =
   '{"anthropic_version":"bedrock-2023-05-31","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}';
 const parse = (s: string) => strictParse(Buffer.from(s), { maxDepth: 64, maxNodes: 100_000 });
@@ -88,6 +92,37 @@ describe('the Bedrock signer (AWS SigV4, known answer)', () => {
       'x-amz-date': '20150830T123600Z',
       'x-amz-content-sha256': 'b656fa06254d7d3fb2f9a2995f5faaf841ad5f5b5d64bd8365758def3c70eee5',
     });
+  });
+
+  it('GWP-560: signs the raw-colon path (as Claude Code sends it) over that path encoded once, as AWS computes it', () => {
+    const at = (path: string) =>
+      bedrockSigner(
+        cred(() => PAIR),
+        () => AT,
+      )({
+        method: 'POST',
+        url: new URL(`https://bedrock-runtime.us-east-1.amazonaws.com${path}`),
+        body: Buffer.from(BODY),
+        headers: {},
+      });
+    const expected = (canonicalPath: string) =>
+      signV4({
+        method: 'POST',
+        host: 'bedrock-runtime.us-east-1.amazonaws.com',
+        path: canonicalPath,
+        payloadHash: createHash('sha256').update(BODY).digest('hex'),
+        region: 'us-east-1',
+        service: 'bedrock',
+        ...PAIR,
+        now: AT,
+      }).authorization;
+    const raw = at(`${RAW}/invoke`);
+    expect(raw?.authorization).toBe(expected(`${WIRE}/invoke`));
+    expect(at(`${WIRE}/invoke`)?.authorization).toBe(
+      expected('/model/us.anthropic.claude-haiku-4-5-20251001-v1%253A0/invoke'),
+    );
+    // the two wire forms are different requests to AWS, so their signatures differ
+    expect(raw?.authorization).not.toBe(signAt(() => PAIR)?.authorization);
   });
 
   it('adds and signs the session token of temporary credentials', () => {
@@ -152,7 +187,12 @@ describe('the Bedrock route plan', () => {
     const plan = modelProxyPlan(cred(() => ({ ...PAIR })));
     expect(plan.route.prefix).toBe(BEDROCK_MODEL_ROUTE);
     expect(plan.route.upstream).toBe('https://bedrock-runtime.us-east-1.amazonaws.com');
-    expect(plan.route.allowPaths).toEqual([`${WIRE}/invoke`, `${WIRE}/invoke-with-response-stream`]);
+    expect(plan.route.allowPaths).toEqual([
+      `${RAW}/invoke`,
+      `${RAW}/invoke-with-response-stream`,
+      `${WIRE}/invoke`,
+      `${WIRE}/invoke-with-response-stream`,
+    ]);
     expect(plan.route.headers).toEqual({});
     expect(plan.route.signRequest).toBeTypeOf('function');
     expect(plan.route.requestFilter).toBeTypeOf('function');
@@ -208,7 +248,8 @@ describe('the Bedrock route plan', () => {
   it("a workstation's own endpoint may be private; an organization's is checked as an org endpoint", () => {
     const own = modelProxyPlan(cred(() => null, { baseUrl: 'http://10.0.0.5:8080/br/' }));
     expect(own.route.upstream).toBe('http://10.0.0.5:8080/br');
-    expect(own.route.allowPaths?.[0]).toBe(`/br${WIRE}/invoke`);
+    expect(own.route.allowPaths).toContain(`/br${WIRE}/invoke`);
+    expect(own.route.allowPaths).toContain(`/br${RAW}/invoke`);
     expect(own.route.allowPrivateUpstream).toBe(true);
     const org = modelProxyPlan(cred(() => null, { source: 'org' }));
     expect(org.route.orgSourced).toBe(true);
@@ -612,9 +653,21 @@ describe('the Bedrock route in the egress proxy (a fake Bedrock on this workstat
       expect(up.seen[0]?.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\//);
       expect(up.seen[0]?.headers['x-api-key']).toBeUndefined();
       expect(up.seen[0]?.body).toBe(BODY);
-      // not this session's bearer, another path, a refused body: nothing forwarded
+      // GWP-560: the raw colon, as Claude Code sends it, is the same model's path; forwarded as is and signed
+      expect((await call(`${BEDROCK_MODEL_ROUTE}${RAW}/invoke`, plan.bearer)).status).toBe(200);
+      expect(up.seen).toHaveLength(2);
+      expect(up.seen[1]?.url).toBe(`${RAW}/invoke`);
+      expect(up.seen[1]?.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\//);
+      expect(up.seen[1]?.headers['x-api-key']).toBeUndefined();
+      up.seen.pop();
+      // not this session's bearer, another path, another model's raw id, a refused body: nothing forwarded
       expect((await call(`${BEDROCK_MODEL_ROUTE}${WIRE}/invoke`, 'guess')).status).toBe(401);
       expect((await call(`${BEDROCK_MODEL_ROUTE}/model/other/invoke`, plan.bearer)).status).toBe(403);
+      expect(
+        (await call(`${BEDROCK_MODEL_ROUTE}/model/us.anthropic.claude-opus-4-1-v1:0/invoke`, plan.bearer))
+          .status,
+      ).toBe(403);
+      expect((await call(`${BEDROCK_MODEL_ROUTE}${RAW}/converse`, plan.bearer)).status).toBe(403);
       expect((await call(`${BEDROCK_MODEL_ROUTE}${WIRE}/converse`, plan.bearer)).status).toBe(403);
       const mcp = `{"anthropic_version":"${BEDROCK_ANTHROPIC_VERSION}","mcp_servers":[],"messages":[]}`;
       expect((await call(`${BEDROCK_MODEL_ROUTE}${WIRE}/invoke`, plan.bearer, mcp)).status).toBe(403);
