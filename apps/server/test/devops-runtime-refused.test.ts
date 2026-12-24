@@ -1,4 +1,10 @@
-import { devopsWorkProblem, isKnownChoice, RUNTIME_GUARANTEES, streamId } from '@aom/shared';
+import {
+  CODEX_DEVOPS_TOOL_FORM_REFUSED,
+  devopsWorkProblem,
+  isKnownChoice,
+  RUNTIME_GUARANTEES,
+  streamId,
+} from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { alignDevopsRuntime, runtimeReopenEvents } from '../src/commands/devops.ts';
 import { refusedWorkKind, runtimeReopenText } from '../src/commands/devops-refusal.ts';
@@ -141,6 +147,11 @@ describe('a DevOps request refused for the runtime', () => {
       "DevOps needs its approval ceiling, which cannot be held here: Codex starts commands with this computer's login shell (/usr/bin/zsh), which the runner's guard shell does not cover: make bash the runner user's login shell",
     ],
     [
+      'codex',
+      'codex_role_refused',
+      `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${CODEX_DEVOPS_TOOL_FORM_REFUSED}`,
+    ],
+    [
       'gemini',
       'runtime_role_refused',
       'the runner could not set up the audited model route for google (no Google Gemini key on this workstation), and DevOps never runs without it',
@@ -234,11 +245,23 @@ describe('the DevOps engineer moves to a runtime that can do the work', () => {
         (requestId === undefined || m.data?.devopsRequestId === requestId),
     );
   // A runtime that does work in the safety box but no read-only scan, and one that does both. Since GWP-576 every boxed
-  // runtime runs scans, so the Codex row stands in for a box-only runtime here (its scan flag off for this file only).
+  // runtime runs scans and Codex is refused for its tool form, so the Codex row stands in for a box-only runtime here (its
+  // tool-form refusal lifted and its scan flag off for this block only, both put back after it).
   const ids = Object.keys(RUNTIME_GUARANTEES);
-  const codexRow = RUNTIME_GUARANTEES.codex as { devopsScanInBox?: boolean } | undefined;
-  if (codexRow && !ids.some((id) => !devopsWorkProblem(id, '', 'box') && devopsWorkProblem(id, '', 'scan')))
+  const codexRow = RUNTIME_GUARANTEES.codex as
+    | { devopsScanInBox?: boolean; devopsBoxRefused?: string }
+    | undefined;
+  const savedCodex = codexRow ? { ...codexRow } : undefined;
+  if (codexRow && !ids.some((id) => !devopsWorkProblem(id, '', 'box') && devopsWorkProblem(id, '', 'scan'))) {
+    delete codexRow.devopsBoxRefused;
     codexRow.devopsScanInBox = false;
+  }
+  afterAll(() => {
+    if (codexRow && savedCodex) {
+      codexRow.devopsScanInBox = savedCodex.devopsScanInBox;
+      if (savedCodex.devopsBoxRefused !== undefined) codexRow.devopsBoxRefused = savedCodex.devopsBoxRefused;
+    }
+  });
   const boxOnly = ids.find((id) => !devopsWorkProblem(id, '', 'box') && devopsWorkProblem(id, '', 'scan'));
   const both = ids.find(
     (id) => id !== 'mock' && !devopsWorkProblem(id, '', 'box') && !devopsWorkProblem(id, '', 'scan'),

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CODEX_SHELL_TOOLS, codexLedgerCommand } from '../src/adapters/codex.ts';
+import { CODEX_BOX_OVERRIDES, CODEX_SHELL_TOOLS, codexLedgerCommand } from '../src/adapters/codex.ts';
 import { GEMINI_SHELL_TOOLS } from '../src/adapters/gemini.ts';
-import { type ProviderDialect, providerRequestFilter } from '../src/box/model-filter.ts';
+import {
+  PROVIDER_DROPPED,
+  PROVIDER_LISTS,
+  type ProviderDialect,
+  providerRequestFilter,
+} from '../src/box/model-filter.ts';
 import { type LedgerCommandOf, type LedgerDialect, ModelLedger } from '../src/box/model-ledger.ts';
 import { strictParse } from '../src/box/strict-json.ts';
 
@@ -80,6 +85,14 @@ describe('codexLedgerCommand', () => {
     expect(codexLedgerCommand({ path: '/etc/passwd' })).toBeUndefined();
     expect(codexLedgerCommand({ command: ['ls', 3] })).toBeUndefined();
     expect(codexLedgerCommand({ command: 42 })).toBeUndefined();
+  });
+
+  it('the box overrides hold only keys Codex 0.163 knows (strict-config stops on local_shell and include_apply_patch_tool)', () => {
+    expect(CODEX_BOX_OVERRIDES.map(([k]) => k)).toEqual([
+      'features.code_mode',
+      'features.apply_patch_freeform',
+    ]);
+    expect(CODEX_BOX_OVERRIDES.every(([, v]) => v === false)).toBe(true);
   });
 
   it('the Codex shell tools are the three shell function names', () => {
@@ -207,6 +220,36 @@ describe('Codex on the Responses route', () => {
       SHAPE('proxy:requested c4', 'ls /opt/tools'),
       SHAPE('proxy:result-seen c1', ''),
     ]);
+  });
+});
+
+describe('client_metadata on the Responses route (Codex sends it on every request)', () => {
+  it('is checked as an object and dropped before the request goes upstream; the rest is unchanged', () => {
+    expect(PROVIDER_DROPPED['openai-responses']).toEqual(['client_metadata']);
+    const r = run(
+      'openai-responses',
+      '{"model":"m","client_metadata":{"x-codex-installation-id":"abc","n":1},"input":[{"role":"user","content":"hi"}]}',
+    );
+    expect('body' in r).toBe(true);
+    const body = (r as { body: Record<string, unknown> }).body;
+    expect(Object.keys(body)).toEqual(['model', 'input']);
+    expect(JSON.stringify(body)).not.toContain('installation');
+  });
+
+  it('a request without it passes as the same value', () => {
+    const v = parse('{"model":"m","input":[]}');
+    const r = providerRequestFilter({ dialect: 'openai-responses' })(v, {}, '/x');
+    expect((r as { body: unknown }).body).toBe(v);
+  });
+
+  it('a client_metadata that is not an object is refused; the other keys and dialects stay strict', () => {
+    expect(refusal('openai-responses', '{"client_metadata":"x"}')).toMatch(/must be an object/);
+    expect(refusal('openai-responses', '{"client_metadata":{},"other":1}')).toMatch(
+      /unknown request key "other"/,
+    );
+    expect(refusal('openai-chat', '{"messages":[],"client_metadata":{}}')).toMatch(/unknown request key/);
+    expect(refusal('gemini', '{"contents":[],"client_metadata":{}}')).toMatch(/unknown request key/);
+    expect(PROVIDER_LISTS['openai-responses'].topKeys).not.toContain('client_metadata');
   });
 });
 

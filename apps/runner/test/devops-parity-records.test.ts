@@ -13,6 +13,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -186,6 +187,7 @@ function recorder() {
 describe.each(['gemini', 'codex'] as const)(
   'GWP-576 (T5): %s DevOps in the outer box asks and audits as Claude Code does',
   (runtime) => {
+    if (runtime === 'codex') liftCodexToolFormRefusal();
     it('the guard configuration equals Claude Code’s for the same request: Docker through the gatekeeper and the tool write', async () => {
       const r = await outerLaunch(runtime);
       expect(r.launched).toBeDefined();

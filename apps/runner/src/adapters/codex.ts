@@ -512,10 +512,9 @@ export interface CodexHarnessCommandInput {
  * fails closed).
  */
 export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  // Codex 0.163 knows these two; `features.local_shell` and `include_apply_patch_tool` stop it under --strict-config
   ['features.code_mode', false],
   ['features.apply_patch_freeform', false],
-  ['features.local_shell', false],
-  ['include_apply_patch_tool', false],
 ];
 
 /** GWP-576: the shell tools a Codex request offers in the DevOps box (the ledger records each call as `proxy:requested`). */

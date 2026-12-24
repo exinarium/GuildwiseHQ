@@ -11,6 +11,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { homeTemp } from './bin-home.ts';
+import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { sealWs } from './seal-helpers.ts';
 
 /**
@@ -24,6 +25,11 @@ import { sealWs } from './seal-helpers.ts';
  * every kind: plain, chained, a subshell, an argv call that names no shell, and commands the guard refuses (alone, chained
  * after an allowed one and inside a subshell). It passes only when every command Codex ran left a guard audit record and no
  * refused command had any effect. Any start failure (an unknown `-c` key under --strict-config included) fails the proof.
+ *
+ * Known result (devbox, Codex 0.163.0, the gpt-6-sol model): Codex sends no top-level `tools`; its tools come in an
+ * `additional_tools` input item and every command is a `custom_tool_call` to `exec` (JavaScript). The audited route refuses
+ * that request, so this proof cannot pass until the route and the ledger read that form, and DevOps on Codex stays refused
+ * (`CODEX_DEVOPS_TOOL_FORM_REFUSED`). The fake answers in the function form until then.
  */
 
 const BIN = process.env.AOM_CODEX_REAL_BIN;
@@ -174,6 +180,8 @@ function fakeApi(script: Call[]) {
 describe.skipIf(!!skipWhy)(
   'GWP-576 (R4): the real Codex as DevOps in the outer box goes through the guard shell',
   () => {
+    // the guard-shell layer under the tool-form refusal: this proof is for the day the audited route reads Codex's exec form
+    liftCodexToolFormRefusal();
     it('every shell command Codex runs reaches the guard shell and a refused command has no effect', async () => {
       const home = realpathSync(homeTemp('aom-cx-guard-'));
       const paths = runnerPaths(join(home, '.aom-runner'));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLI_HARNESS_RUNTIMES,
+  CODEX_DEVOPS_TOOL_FORM_REFUSED,
   CODEX_RUNTIME,
   claudeBackendRoleProblem,
   codexRoleProblem,
@@ -50,8 +51,9 @@ describe('DevOps guarantees', () => {
   it('devopsHomeRuntimeProblem: the model-only runtime never, any other runtime as devopsRuntimeProblem says', () => {
     expect(devopsHomeRuntimeProblem(DIRECT_RUNTIME)).toBe(DIRECT_RUNTIME_ROLE_TEXT);
     expect(devopsHomeRuntimeProblem(DIRECT_RUNTIME, { harness: true })).toBe(DIRECT_RUNTIME_ROLE_TEXT);
-    for (const runtime of ['claude-code', 'mock', 'gemini', 'opencode', 'codex', 'unknown-cli'])
+    for (const runtime of ['claude-code', 'mock', 'gemini', 'opencode', 'unknown-cli'])
       expect(devopsHomeRuntimeProblem(runtime)).toBeNull();
+    expect(devopsHomeRuntimeProblem(CODEX_RUNTIME)).toBe(devopsRuntimeProblem(CODEX_RUNTIME));
     const codexOwnSandbox = devopsRuntimeProblem(CODEX_RUNTIME, { harness: false });
     expect(codexOwnSandbox).not.toBeNull();
     expect(devopsHomeRuntimeProblem(CODEX_RUNTIME, { harness: false })).toBe(codexOwnSandbox);
@@ -245,7 +247,7 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     for (const r of ['claude-code', 'mock', 'unknown']) expect(devopsScanInBox(r)).toBe(false);
   });
 
-  it('GWP-576: Gemini and Codex in the harness sandbox: the inner and the outer box, scans and release prep; refused only where the guard shell is missing', () => {
+  it('GWP-576: Gemini in the harness sandbox: the inner and the outer box, scans and release prep; refused only where the guard shell is missing', () => {
     expect(RUNTIME_GUARANTEES.gemini?.devopsBox).toBe(true);
     expect(RUNTIME_GUARANTEES.gemini?.devopsGuardShell).toBe(true);
     expect(RUNTIME_GUARANTEES.codex?.devopsBox).toBe(true);
@@ -253,7 +255,6 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     for (const [runtime, env] of [
       ['gemini', {}],
       ['gemini', { harness: true }],
-      ['codex', { harness: true }],
     ] as const) {
       expect(devopsRuntimeProblem(runtime, env)).toBeNull();
       expect(devopsWorkProblem(runtime, 'm', 'box', env)).toBeNull();
@@ -271,10 +272,20 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     }
   });
 
-  it('Codex when the caller does not know the sandbox (the server): not refused; the runner decides', () => {
-    expect(devopsRuntimeProblem('codex')).toBeNull();
-    expect(devopsRuntimeProblem('codex', {})).toBeNull();
-    expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() })).toBeNull();
+  it('GWP-576: Codex in the harness sandbox, or where the sandbox is not known: every DevOps session refused with the tool-form reason', () => {
+    const why = `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${CODEX_DEVOPS_TOOL_FORM_REFUSED}`;
+    expect(RUNTIME_GUARANTEES.codex?.devopsBoxRefused).toBe(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).toMatch(
+      /JavaScript to its own exec tool.*audited model route cannot read/,
+    );
+    for (const env of [{}, { harness: true }]) {
+      expect(devopsRuntimeProblem('codex', env)).toBe(why);
+      for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, env)).toBe(why);
+      expect(devopsUnboxedProblem('codex', env)).toBe(why);
+      expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() }, env)).toBe(why);
+    }
+    // the other runtimes have no such reason
+    for (const r of ['gemini', 'opencode']) expect(RUNTIME_GUARANTEES[r]?.devopsBoxRefused).toBeUndefined();
   });
 
   it('Codex in its own sandbox refuses every kind of DevOps work, naming all three, the reason and the way out', () => {
@@ -289,9 +300,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     );
   });
 
-  it('Gemini and Codex where the guard shell cannot run: the outer box is refused naming the reason, the inner box runs', () => {
+  it('Gemini where the guard shell cannot run: the outer box is refused naming the reason, the inner box runs', () => {
     const env = { harness: true, guardShellMissing: 'no bash here' };
-    for (const runtime of ['gemini', 'codex']) {
+    for (const runtime of ['gemini']) {
       const p = devopsWorkProblem(runtime, 'm', 'outer', env);
       expect(p).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: /);
       expect(p).toContain('no bash here');
@@ -299,12 +310,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     }
   });
 
-  it('an unboxed DevOps session on Gemini or Codex is still refused, naming all three', () => {
+  it('an unboxed DevOps session on Gemini is still refused, naming all three', () => {
     expect(devopsUnboxedProblem('gemini')).toMatch(
       /approval ceiling, worktree protection, grant folders.*Gemini CLI session would run outside/,
-    );
-    expect(devopsUnboxedProblem('codex', { harness: true })).toMatch(
-      /approval ceiling, worktree protection, grant folders.*Codex session would run outside/,
     );
   });
 

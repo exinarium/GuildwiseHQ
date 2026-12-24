@@ -641,6 +641,17 @@ export const PROVIDER_NEVER = {
     ),
 } as const;
 
+/**
+ * GWP-576: request keys a CLI always sends that the vendor does not need: each must be an object, and it is removed before
+ * the request goes upstream (never forwarded, so the lists stay as they are). Codex sends `client_metadata` on every
+ * Responses request.
+ */
+export const PROVIDER_DROPPED: Readonly<Record<ProviderDialect, readonly string[]>> = {
+  'openai-responses': ['client_metadata'],
+  'openai-chat': [],
+  gemini: [],
+};
+
 export interface ProviderLists {
   topKeys: readonly string[];
   roles: readonly string[];
@@ -773,10 +784,20 @@ export function providerRequestFilter(o: {
         note(ev.headers.forwarded, k);
       }
       if (!isObj(value)) refuse('the request body is not an object');
-      const body = value as Obj;
-      const keys = Object.keys(body);
-      for (const k of keys)
+      let body = value as Obj;
+      for (const k of Object.keys(body))
         if (PROVIDER_NEVER.keys[o.dialect].includes(k)) refuse(`"${k}" is never allowed from a box`);
+      const dropped = PROVIDER_DROPPED[o.dialect].filter((k) => k in body);
+      if (dropped.length) {
+        const rest: Obj = {};
+        for (const [k, v] of Object.entries(body)) {
+          if (!dropped.includes(k)) rest[k] = v;
+          else if (!isObj(v)) refuse(`"${k}" must be an object`);
+          else note(ev.headers.dropped, `body:${k}`);
+        }
+        body = rest;
+      }
+      const keys = Object.keys(body);
       for (const k of keys) {
         if (!L.topKeys.includes(k)) refuse(`unknown request key "${k.slice(0, 60)}"`);
         note(ev.keys, k);
@@ -786,7 +807,7 @@ export function providerRequestFilter(o: {
       else if (o.dialect === 'openai-chat') checkChat(body, c);
       else checkGemini(body, c);
       o.capture?.(ev);
-      return { body: value, headers: out };
+      return { body: dropped.length ? (body as JsonValue) : value, headers: out };
     } catch (err) {
       const why = err instanceof Refuse ? err.message : 'the request could not be checked';
       ev.refused = why;

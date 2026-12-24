@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { CODEX_DEVOPS_TOOL_FORM_REFUSED, RUNTIME_GUARANTEES } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CODEX_GUARD_SHELL_PROVEN,
@@ -19,6 +20,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { guardShellPaths, realShellPath } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -167,6 +169,7 @@ const SHORT = { gemini: 'Gemini CLI', codex: 'Codex' } as const;
 describe.each(['gemini', 'codex'] as const)(
   'GWP-509: DevOps on %s in the runner-built safety box',
   (runtime) => {
+    if (runtime === 'codex') liftCodexToolFormRefusal();
     it('starts a DevOps request in the inner box: no key, login or guard shell in the box; the model through the route', async () => {
       const w = await world(runtime);
       await w.start({ boxRequestId: 'req1', devopsBox: true });
@@ -411,7 +414,24 @@ describe.each(['gemini', 'codex'] as const)(
   },
 );
 
+describe('GWP-576: DevOps on Codex refused for its tool form', () => {
+  it('a request, approved outer work, a scan and release prep are refused with the reason before any launch; a chat too', async () => {
+    const w = await world('codex');
+    expect(RUNTIME_GUARANTEES.codex?.devopsBoxRefused).toBe(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+    await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(
+      CODEX_DEVOPS_TOOL_FORM_REFUSED,
+    );
+    await expect(w.start({ boxRequestId: 'req2' })).rejects.toThrow(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+    await expect(w.start({ kind: 'release_prep', boxRequestId: 'r' })).rejects.toThrow(
+      CODEX_DEVOPS_TOOL_FORM_REFUSED,
+    );
+    await expect(w.chat()).rejects.toThrow(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+    expect(w.launches).toHaveLength(0);
+  });
+});
+
 describe('GWP-509: Codex in its own sandbox and its login shell', () => {
+  liftCodexToolFormRefusal();
   it('Codex in its own sandbox: refused before anything starts, naming the reason and the way out', async () => {
     const w = await world('codex', { sandbox: 'native' });
     expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({ harness: false });

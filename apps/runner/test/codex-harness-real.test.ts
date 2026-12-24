@@ -170,11 +170,10 @@ async function setup(name: string, mode: 'key' | 'login', script: string) {
   servers.push(ipc as unknown as Server);
   const nodeBin = dirname(process.execPath);
   const run = async (perms: object = PERMS, resume?: string) => {
-    await adapter.writeInstructions(sb, '# Instructions\nBe brief. INSTRUCTIONS-MARKER\n');
     const s = await adapter.start({
       shiftId: 's1',
       prompt: 'do the work',
-      instructionsMarkdown: '',
+      instructionsMarkdown: '# Instructions\nBe brief. INSTRUCTIONS-MARKER\n',
       cwd: wt,
       sandbox: sb,
       orgId: ORG,
