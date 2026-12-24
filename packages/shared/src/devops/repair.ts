@@ -134,6 +134,9 @@ export const RepairAuditSchema = z.object({
   after: RepairStateSummarySchema.optional(),
   backupId: z.string().regex(REPAIR_ID).optional(),
   undoOf: z.string().regex(REPAIR_ID).optional(),
+  /** Who ran it: DevOps (absent) or Ada through the server's `repair.run`, with the ground the server measured. */
+  by: z.object({ kind: z.enum(['devops', 'ceo']), name: z.string().max(200).optional() }).optional(),
+  ground: z.enum(['stuck', 'offline', 'devops_problem']).optional(),
 });
 export type RepairAudit = z.infer<typeof RepairAuditSchema>;
 

@@ -19,6 +19,8 @@ export const MAINTENANCE_KINDS = [
   'ci.rerun',
   'review.benchmark.main_signin',
   'tool.folder.restore',
+  /** Ada runs a named repair of a card branch or worktree when DevOps is stuck, offline or the problem (Card 71). */
+  'repair.ada',
 ] as const;
 export type MaintenanceKind = (typeof MAINTENANCE_KINDS)[number];
 
@@ -29,7 +31,7 @@ export const isMaintenanceKind = (k: string): k is MaintenanceKind =>
 export const MAINTENANCE_WORDS = {
   title: 'Maintenance permission',
   line: (org: string) =>
-    `Lets DevOps do routine upkeep for ${org} on this computer without asking you each time: save documents to the vault and delivery files, clean up leftover test containers, re-run CI, run the review benchmark with your main sign-in, and put back a tool folder it changed.`,
+    `Lets DevOps do routine upkeep for ${org} on this computer without asking you each time: save documents to the vault and delivery files, clean up leftover test containers, re-run CI, run the review benchmark with your main sign-in, and put back a tool folder it changed. It also lets Ada run a named repair of a card branch or worktree (restore the branch, reattach the worktree, remove a stale lock, or undo a repair of hers), with a backup, only when DevOps is stuck, offline or itself the problem.`,
   bounds: (org: string) =>
     `Only for ${org}, only on this computer. It never removes your data, reads your secrets or changes your live sites. Every action is written to the DevOps log.`,
   off: 'You can switch it off at any time. It stops at once.',
@@ -62,6 +64,8 @@ export const MAINTENANCE_DESCRIPTION: Readonly<Record<MaintenanceKind, string>> 
   'ci.rerun': 'Re-run CI',
   'review.benchmark.main_signin': 'Run the review benchmark with your main sign-in',
   'tool.folder.restore': 'Put back a tool folder it changed',
+  'repair.ada':
+    'Ada runs a named repair of a card branch or worktree when DevOps is stuck, offline or itself the problem',
 };
 
 /** Pure: is the permission on for exactly this organization in this policy. */

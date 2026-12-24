@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { DEVOPS_CLOSE_OUTCOMES, REPAIR_GROUNDS } from '../ceo/devops-follow.ts';
 import { ConflictMoveSchema } from '../devops/conflict-move.ts';
-import { RepairRequestSchema } from '../devops/repair.ts';
+import { REPAIR_DECISIONS, RepairRequestSchema } from '../devops/repair.ts';
 import { DevOpsRuntimeRefusalSchema } from '../devops/runtime-refusal.ts';
 import { HygieneSpecSchema } from '../hygiene/index.ts';
 import { defineEvent, Id } from './define.ts';
@@ -95,7 +96,15 @@ export const isDevopsRequestTerminal = (s: unknown): boolean =>
 export const DEVOPS_REQUEST_OPEN = ['queued', 'running', 'needs_approval'] as const;
 
 /** Where a cancel or retry came from (`workstation` is the terminal deny, `devops` is the engineer itself). */
-export const DevOpsCancelSource = z.enum(['card', 'desk', 'list', 'approvals', 'workstation', 'devops']);
+export const DevOpsCancelSource = z.enum([
+  'card',
+  'desk',
+  'list',
+  'approvals',
+  'workstation',
+  'devops',
+  'ceo',
+]);
 export type DevOpsCancelSource = z.infer<typeof DevOpsCancelSource>;
 
 /** DevOps events (docs/ARCHITECTURE.md section 5.2, M3). Audience `org` of the workstation's owner. */
@@ -291,6 +300,44 @@ export const devopsEvents = [
       fromRuntime: z.string().min(1).max(60),
       /** The engineer's runtime now. */
       toRuntime: z.string().min(1).max(60),
+    }),
+  ),
+  /** Ada closed a DevOps request she filed, with its outcome (owner's Card 71). */
+  defineEvent(
+    'DevOpsRequestClosed',
+    z.object({
+      requestId: Id,
+      by: z.object({ kind: z.literal('agent'), id: Id, name: z.string().max(200) }),
+      outcome: z.enum(DEVOPS_CLOSE_OUTCOMES),
+      note: z.string().max(1000),
+      supersededBy: Id.optional(),
+    }),
+  ),
+  /** Ada asked the workstation to run a repair herself, on a ground the server measured (owner's Card 71). */
+  defineEvent(
+    'CeoRepairRequested',
+    z.object({
+      repairRef: Id,
+      requestId: Id.optional(),
+      cardId: Id,
+      workstationId: Id,
+      action: z.string().max(60),
+      params: z.record(z.string(), z.unknown()),
+      ground: z.enum(REPAIR_GROUNDS),
+      why: z.string().max(500),
+      by: z.object({ kind: z.literal('agent'), id: Id, name: z.string().max(200) }),
+    }),
+  ),
+  /** The workstation's answer to one of Ada's repairs. */
+  defineEvent(
+    'CeoRepairFinished',
+    z.object({
+      repairRef: Id,
+      requestId: Id.optional(),
+      cardId: Id,
+      repairId: z.string().max(80).optional(),
+      decision: z.enum(REPAIR_DECISIONS),
+      report: z.string().max(4000),
     }),
   ),
   defineEvent(
