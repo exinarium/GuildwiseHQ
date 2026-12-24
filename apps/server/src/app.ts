@@ -115,6 +115,7 @@ import { designerRoutes } from './routes/designer.ts';
 import { deskRoutes } from './routes/desk.ts';
 import { deviceRoutes } from './routes/devices.ts';
 import { devopsRoutes } from './routes/devops.ts';
+import { consultationRoutes } from './routes/consultations.ts';
 import { devopsAuditRoutes } from './routes/devops-audit.ts';
 import { digestRoutes } from './routes/digests.ts';
 import { discoveryRoutes } from './routes/discovery.ts';
@@ -677,6 +678,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(twoFactorRecoveryRoutes(ctx));
   await app.register(ownershipTransferRoutes(ctx));
   await app.register(devopsAuditRoutes(ctx));
+  await app.register(consultationRoutes(ctx));
   await app.register(workstationRoutes(ctx));
   await app.register(passkeyRoutes(ctx));
   await app.register(workstationServingRoutes(ctx));

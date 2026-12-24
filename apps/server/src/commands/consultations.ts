@@ -368,6 +368,7 @@ export async function endConsultation(
   reason: ConsultationEndReason,
   detail?: string,
   roundsUsed?: number,
+  opts: { shared?: boolean } = {},
 ): Promise<{ ended: boolean; runningShiftIds: string[] }> {
   const c = await lockRow(tx, id);
   if (c.status === 'ended') return { ended: false, runningShiftIds: [] };
@@ -383,6 +384,7 @@ export async function endConsultation(
           reason,
           ...(detail ? { detail: redactSecretShapes(detail).slice(0, 2000) } : {}),
           ...(roundsUsed !== undefined ? { roundsUsed } : {}),
+          ...(opts.shared ? { shared: true } : {}),
           at,
         },
         SYSTEM_ACTOR,
@@ -406,7 +408,7 @@ export async function endConsultation(
     running.push(...r.runningShiftIds);
   }
   // GWP-615: the chain goes on (a linked card question is answered or escalated; an agreed order is applied).
-  await afterConsultationEnded(ctx, tx, id, { outcome, reason, detail });
+  await afterConsultationEnded(ctx, tx, id, { outcome, reason, detail, shared: !!opts.shared });
   return { ended: true, runningShiftIds: running };
 }
 
@@ -455,6 +457,8 @@ export async function recordAnswererReport(
     op: 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree';
     parts: ConsultationPart[];
     order?: { first: string; after: string };
+    /** `--share`: the outcome goes to the ledger when this report ends the consultation. */
+    share?: boolean;
   },
 ): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
   const c = await lockRow(tx, input.consultationId);
@@ -494,7 +498,7 @@ export async function recordAnswererReport(
     { tx },
   );
   if (t.status === 'ended') {
-    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail, t.roundsUsed);
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail, t.roundsUsed, { shared: !!input.share });
     return { status: 'ended', outcome: t.outcome, reason: t.reason };
   }
   return { status: t.status };
@@ -526,6 +530,7 @@ async function recordGroupTurn(
     op: 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree';
     parts: ConsultationPart[];
     order?: { first: string; after: string };
+    share?: boolean;
   },
 ): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
   if (input.op === 'clarify')
@@ -603,7 +608,7 @@ async function recordGroupTurn(
   );
   if (t.status === 'ended') {
     const detail = t.detail ?? (t.outcome !== 'no_answer' && t.proposal ? t.proposal.text : undefined);
-    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, detail, t.roundsUsed);
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, detail, t.roundsUsed, { shared: !!input.share });
     return { status: 'ended', outcome: t.outcome, reason: t.reason };
   }
   return { status: 'open' };
@@ -643,6 +648,7 @@ export async function applyConsultReport(
       op,
       parts: [{ kind: 'text', text: String(report.text ?? '') }],
       ...(order ? { order } : {}),
+      ...(report.share === true ? { share: true } : {}),
     });
   } catch (err) {
     return { accepted: false, error: err instanceof Error ? err.message : String(err) };

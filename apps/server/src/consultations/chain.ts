@@ -19,6 +19,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
+import { shareConsultationOutcomeIn } from './share.ts';
 
 /**
  * The escalation chain colleague → Ada → owner after a consultation ends (docs/investigations/GWP-615-*.md 4.4, 4.7).
@@ -31,14 +32,25 @@ export async function afterConsultationEnded(
   ctx: Ctx,
   tx: Tx,
   id: string,
-  end: { outcome: ConsultationOutcome; reason: ConsultationEndReason; detail?: string | undefined },
+  end: {
+    outcome: ConsultationOutcome;
+    reason: ConsultationEndReason;
+    detail?: string | undefined;
+    shared?: boolean;
+  },
 ): Promise<void> {
   const c = await one(tx, 'SELECT * FROM consultations WHERE id=$1', [id]);
   if (!c) return;
   if (c.kind === 'question' && c.desk_item_id) await carryQuestion(ctx, tx, c, end);
-  else if (c.kind === 'order' && end.outcome === 'decision') await applyAgreedOrder(ctx, tx, c);
-  else if (end.outcome === 'no_answer' && end.reason !== 'asker_ended' && adviceForAda(c))
+  else if (c.kind === 'order' && end.outcome === 'decision') {
+    await applyAgreedOrder(ctx, tx, c);
+    // An agreed file order is always recorded in the ledger (it touches one project).
+    await shareConsultationOutcomeIn(ctx, tx, id, SYSTEM_ACTOR, 'end');
+    return;
+  } else if (end.outcome === 'no_answer' && end.reason !== 'asker_ended' && adviceForAda(c))
     await askAdaAfterNoAnswer(ctx, tx, c, end);
+  // Flagged shared by the one who ended it: the outcome goes to the ledger (never a no-answer).
+  if (end.shared && end.outcome !== 'no_answer') await shareConsultationOutcomeIn(ctx, tx, id, SYSTEM_ACTOR, 'end');
 }
 
 /** An agent's own consultation (advice or a group it opened, not a nested one): Ada is the next step on no answer. */

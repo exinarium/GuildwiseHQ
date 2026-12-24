@@ -644,6 +644,17 @@ export function capacityOf(
  * by GWP-94 (Ada), devops (Anvil)". It starts with the text older runners sent ("4 shifts already running (limit 4)"), so readers that
  * match that prefix keep working.
  */
+/**
+ * `consult.ask` and `consult.reply` leave the runner with registered secrets masked in the question or reply text (the
+ * server only knows secret shapes; a consult answer gets the same pass in `submit`).
+ */
+export function redactConsultParams(req: IpcRpcRequest): IpcRpcRequest {
+  const params = { ...(req.params ?? {}) } as Record<string, unknown>;
+  for (const key of ['question', 'text'] as const)
+    if (typeof params[key] === 'string') params[key] = redactSecrets(params[key] as string);
+  return { ...req, params };
+}
+
 export function busyDetail(capacity: ShiftCapacity): string {
   const label = SHIFT_LIMIT_SOURCE_LABEL[capacity.source as ShiftLimitSource] ?? capacity.source;
   const limit = capacity.limit >= UNLIMITED_SHIFTS ? 'none' : String(capacity.limit);
@@ -4665,6 +4676,8 @@ export class ShiftSupervisor {
         // A consult shift is read-only (GWP-614): only the consultation allowlist is served, before anything else; a
         // refused verb is recorded on the consultation by the server.
         if (s.msg.kind === 'consult' && !isConsultRpc(req.method)) return this.refuseInConsult(s, req.method);
+        // A consultation question or reply leaves with registered secrets masked, like the consult answers.
+        if (req.method === 'consult.ask' || req.method === 'consult.reply') req = redactConsultParams(req);
         // a read-only scan never changes the machine under the maintenance permission: its change verbs (benchmark start,
         // tool folder restore) are refused here, before the permission is looked up, so no grant can open them. The read
         // verbs (benchmark status, restore points) take the path below as today.

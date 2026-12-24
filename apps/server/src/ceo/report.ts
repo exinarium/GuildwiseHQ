@@ -25,6 +25,7 @@ import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoReportMail, decidedForMail } from '../mail/ceo.ts';
 import { backlogNoticeLines, unreportedSuggestions } from './backlog-report.ts';
+import { consultationReportLines, unreportedConsultations } from './consultation-report.ts';
 import { ensureCeoThread } from './chat.ts';
 import { decidedForYou } from './decided-for-you.ts';
 import { buildFloorDigest } from './digest.ts';
@@ -184,6 +185,9 @@ export async function postCeoReport(
   // Agent suggestions added to project backlogs since the last report: a notice section, left out when there are none.
   const suggestions = await unreportedSuggestions(db, orgId);
   const backlogText = backlogNoticeLines(suggestions.rows, suggestions.more).join('\n');
+  // Team consultations that ended since the last report: the outcomes only, never the conversation.
+  const consultations = await unreportedConsultations(db, orgId);
+  const consultationText = consultationReportLines(consultations.entries, consultations.more).join('\n');
   // "What I did": the server writes it from the operator log, so Ada cannot leave it out (and the fallback has it too).
   // A fallback report already carries the section.
   const operatorEntries = await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
@@ -196,7 +200,7 @@ export async function postCeoReport(
   const withServerSections = (report: string): string =>
     placeGapSection(placeOperatorSection(report, operatorSection), gapSection);
   const reportText = input.fallback ? input.report.trim() : withServerSections(input.report.trim());
-  const body = `${reportText}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
+  const body = `${reportText}${topicsText ? `\n${topicsText}` : ''}${backlogText}${consultationText}\n\n---\n${facts}${spendLine}`;
   const open = digest.signals.filter((s) => s.status === 'open');
   const events: AppendInput[] = [
     ...thread.events,
@@ -247,6 +251,7 @@ export async function postCeoReport(
               orderTurns,
               operator: operatorEntries,
               gapFinishes,
+              ...(consultations.entries.length ? { consultations } : {}),
               scores,
               totals: sumScores(scores),
             },
@@ -304,6 +309,24 @@ export async function postCeoReport(
           } satisfies AppendInput,
         ]
       : []),
+    ...(consultations.entries.length
+      ? [
+          {
+            streamId: streamId.ceo(orgId),
+            event: {
+              type: 'ConsultationsReported',
+              payload: {
+                orgId,
+                deskItemId,
+                consultationIds: consultations.entries.map((e) => e.consultationId),
+                at: now.toISOString(),
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: orgScope(orgId),
+          } satisfies AppendInput,
+        ]
+      : []),
     ...open.map(
       (s): AppendInput => ({
         streamId: streamId.baSignal(s.id),
@@ -318,7 +341,7 @@ export async function postCeoReport(
   void sendReportMail(
     ctx,
     orgId,
-    `${input.fallback ? input.report : withServerSections(input.report)}${backlogText ? `\n${backlogText}` : ''}`,
+    `${input.fallback ? input.report : withServerSections(input.report)}${backlogText ? `\n${backlogText}` : ''}${consultationText ? `\n${consultationText}` : ''}`,
     input.localDate,
     input.fallback,
     decidedSection,

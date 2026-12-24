@@ -171,6 +171,7 @@ const BOOLEAN_FLAGS = new Set([
   'shell-check',
   'no-wait',
   'group',
+  'share',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -3066,7 +3067,7 @@ const VERBS: Record<string, Verb> = {
   consult: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
+      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] [--share] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--force] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
     const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree'> = {
       answer: 'answer',
       decide: 'decision',
@@ -3086,6 +3087,8 @@ const VERBS: Record<string, Verb> = {
         op,
         text: textFlag(ctx, p, 'text', op !== 'agree') ?? 'Agreed.',
         ...(order ? { order } : {}),
+        // `--share`: an outcome others need goes to the ledger with a link to the consultation.
+        ...(has(p, 'share') ? { share: true } : {}),
       });
     }
     if (sub === 'reply') {
@@ -3111,6 +3114,8 @@ const VERBS: Record<string, Verb> = {
         if (v?.trim()) params[key] = v.trim();
       }
       if (proposeOrder) params.proposeOrder = proposeOrder;
+      // `--force`: ask even when the ledger already has an entry that is practically the same question.
+      if (has(p, 'force')) params.force = true;
       const asked = await rpc(ctx, 'consult.ask', params);
       const wait = one(p, 'wait');
       if (wait === undefined) return print(asked);

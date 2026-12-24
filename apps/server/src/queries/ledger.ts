@@ -12,7 +12,7 @@ import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 
 export type LedgerScopeFilter = 'all' | 'feature' | 'decision' | 'standing_order';
 
-const COLS = 'e.id, e.scope, e.title, e.body, e.outside';
+const COLS = 'e.id, e.scope, e.title, e.body, e.outside, e.source_consultation_id';
 
 /** Words of at least 3 characters (the english config drops stop words), joined into an OR tsquery. */
 export function looseTsQuery(text: string): string | null {
@@ -68,6 +68,7 @@ const toMatch = (r: Row): LedgerMatch => ({
   body: r.body,
   rank: Number(r.rank),
   ...(r.outside ? { untrusted: true } : {}),
+  ...(r.source_consultation_id ? { consultationId: r.source_consultation_id } : {}),
 });
 
 /**
@@ -206,6 +207,7 @@ export const toLedgerDto = (r: Row, today: string, rank?: number): LedgerEntryDt
   body: r.body,
   tags: r.tags,
   sourceDeskItemId: r.source_desk_item_id,
+  consultationId: r.source_consultation_id ?? null,
   vaultPath: r.vault_path,
   createdByKind: r.created_by_kind,
   createdByName: r.created_by_name,
