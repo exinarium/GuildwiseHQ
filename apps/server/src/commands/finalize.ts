@@ -813,7 +813,10 @@ export async function resolveLargeMergeIn(
   if (resolution === 'approved') {
     const held = await orderGateRefusal(tx, card);
     if (held) {
-      await ctx.store.append(orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope), { tx });
+      await ctx.store.append(
+        orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope),
+        { tx },
+      );
       return null;
     }
     // The approval waited, so the verdicts are checked again (lean and classic); a classic landing is bound to their commit.
@@ -960,7 +963,9 @@ export async function resolveRequirementGapIn(
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const held = await orderGateRefusal(tx, card);
   if (held) {
-    await ctx.store.append(orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope), { tx });
+    await ctx.store.append(orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope), {
+      tx,
+    });
     return null;
   }
   const created: {

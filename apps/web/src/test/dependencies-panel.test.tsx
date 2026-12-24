@@ -73,7 +73,9 @@ describe('dependencies on the card page', () => {
   it('keeps the kind and who set the order on the same line', () => {
     render(
       <DependenciesPanel
-        card={card([dep({ kind: 'order', addedBy: { kind: 'user', name: 'Pat' }, addedAt: '2026-12-24T08:00:00.000Z' })])}
+        card={card([
+          dep({ kind: 'order', addedBy: { kind: 'user', name: 'Pat' }, addedAt: '2026-12-24T08:00:00.000Z' }),
+        ])}
       />,
     );
     const line = screen.getByTestId('dependency-line');

@@ -32,7 +32,9 @@ async function setup(answer: (method: string, params: Record<string, unknown>) =
 
 describe('aom block --on dependency --kind', () => {
   it('sends the kind when it is given', async () => {
-    const { run, rpcs, out } = await setup(() => ({ message: 'GWP-2 now depends on GWP-1 (only the order).' }));
+    const { run, rpcs, out } = await setup(() => ({
+      message: 'GWP-2 now depends on GWP-1 (only the order).',
+    }));
     expect(await run('block', '--on', 'dependency', 'GWP-1', '--kind', 'order')).toBe(0);
     expect(rpcs).toEqual([{ method: 'card.depend', params: { on: 'GWP-1', kind: 'order' } }]);
     expect(out.join('')).toContain('only the order');

@@ -1,7 +1,7 @@
 import {
   DEFAULT_CARD_PRIORITY,
-  type DependencyKind,
   DESIGN_GATE_STAGE,
+  type DependencyKind,
   dependencyKindOf,
   type EventOf,
   type EventType,
@@ -343,7 +343,8 @@ export const cardProjectors: Record<string, Projector> = {
         p.mergeMainFirst ?? null,
       ],
     );
-    for (const dep of p.dependencies) await insertOrder(tx, p.cardId, dep, e, dependencyKindOf(p.dependencyKinds?.[dep]));
+    for (const dep of p.dependencies)
+      await insertOrder(tx, p.cardId, dep, e, dependencyKindOf(p.dependencyKinds?.[dep]));
     await exec(tx, 'UPDATE projects SET next_card_number = GREATEST(next_card_number, $2) WHERE id=$1', [
       p.projectId,
       p.number + 1,

@@ -122,7 +122,12 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     // An 'only the order' prerequisite holds only at Finalize: the card is built, reviewed and tested ahead of it.
     const hasFinalize = !!wf && getStage(wf.definition, 'finalize') !== undefined;
     const holdingDeps = (waits.get(c.id) ?? []).filter((w) =>
-      dependencyHoldsStage(w.kind, c as Parameters<typeof dependencyHoldsStage>[1], stage.claimRole, hasFinalize),
+      dependencyHoldsStage(
+        w.kind,
+        c as Parameters<typeof dependencyHoldsStage>[1],
+        stage.claimRole,
+        hasFinalize,
+      ),
     );
     if (holdingDeps.length) {
       const holding = holdingDeps.map((w) => w.ref);

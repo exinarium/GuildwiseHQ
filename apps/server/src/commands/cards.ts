@@ -412,7 +412,10 @@ export async function loadManageable(tx: Tx, user: AuthSession['user'], idOrRef:
 function assertKindsWithin(kinds: Record<string, unknown>, dependencies: string[]): void {
   const stray = Object.keys(kinds).filter((id) => !dependencies.includes(id));
   if (stray.length)
-    throw badRequest('invalid_dependency', 'dependencyKinds names a card that is not a dependency of this card');
+    throw badRequest(
+      'invalid_dependency',
+      'dependencyKinds names a card that is not a dependency of this card',
+    );
 }
 
 /**

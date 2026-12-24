@@ -297,12 +297,27 @@ export async function changeOrderKindIn(
     [
       {
         streamId: streamId.card(card.id),
-        event: { type: 'CardUpdated', payload: { cardId: card.id, changes: { dependencyKinds: { [dep.id]: kind } } } },
+        event: {
+          type: 'CardUpdated',
+          payload: { cardId: card.id, changes: { dependencyKinds: { [dep.id]: kind } } },
+        },
         actor: author.kind === 'agent' ? agentActor(author.agentId) : userActor(author.userId),
         scope: projectScope(card.org_id, card.project_id),
       },
-      cardMessage(card, msgAuthor, 'comment', noteOn(author, `${card.ref} on ${dep.ref} is now '${label}'.`), meta),
-      cardMessage(dep, msgAuthor, 'comment', noteOn(author, `${card.ref} on this card is now '${label}'.`), meta),
+      cardMessage(
+        card,
+        msgAuthor,
+        'comment',
+        noteOn(author, `${card.ref} on ${dep.ref} is now '${label}'.`),
+        meta,
+      ),
+      cardMessage(
+        dep,
+        msgAuthor,
+        'comment',
+        noteOn(author, `${card.ref} on this card is now '${label}'.`),
+        meta,
+      ),
     ],
     { tx },
   );

@@ -95,9 +95,13 @@ export async function cardFactsRpc(
   const unlandedCode = deps.filter((d) => !d.landed && d.kind === 'code').map((d) => d.ref);
   const unlandedOrder = deps.filter((d) => !d.landed && d.kind === 'order').map((d) => d.ref);
   const waitingFor = [
-    ...(unlandedCode.length ? [`${unlandedCode.join(', ')} to merge: only the design may run until then`] : []),
+    ...(unlandedCode.length
+      ? [`${unlandedCode.join(', ')} to merge: only the design may run until then`]
+      : []),
     ...(unlandedOrder.length
-      ? [`${unlandedOrder.join(', ')} to merge before this card's Finalize; design, build, review and test run now`]
+      ? [
+          `${unlandedOrder.join(', ')} to merge before this card's Finalize; design, build, review and test run now`,
+        ]
       : []),
   ].join('; ');
   // The card's own ticket (a bug child keeps its own work reference, not its worktree card's).
@@ -196,7 +200,8 @@ export async function cardDependRpc(
   if (dep.id === card.id) return [false, undefined, 'a card cannot depend on itself'];
   if (card.status === 'done' || card.status === 'cancelled')
     return [false, undefined, `${card.ref} is ${card.status}: dependencies are recorded on open cards`];
-  const kindParam = params.kind === undefined || params.kind === null ? undefined : DependencyKind.safeParse(params.kind);
+  const kindParam =
+    params.kind === undefined || params.kind === null ? undefined : DependencyKind.safeParse(params.kind);
   if (kindParam && !kindParam.success) return [false, undefined, '--kind is code or order'];
   const kind = kindParam?.data;
   try {

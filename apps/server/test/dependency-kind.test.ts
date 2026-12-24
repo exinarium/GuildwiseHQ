@@ -26,8 +26,9 @@ const cardRow = async (id: string) => (await q('SELECT * FROM cards WHERE id=$1'
 const viewOf = async (agentId: string) =>
   agentView((await q('SELECT * FROM agents WHERE id=$1', [agentId]))[0]!, []);
 const kindOf = async (cardId: string, depId: string) =>
-  (await q('SELECT kind FROM card_dependencies WHERE card_id=$1 AND depends_on_card_id=$2', [cardId, depId]))[0]
-    ?.kind as string | undefined;
+  (
+    await q('SELECT kind FROM card_dependencies WHERE card_id=$1 AND depends_on_card_id=$2', [cardId, depId])
+  )[0]?.kind as string | undefined;
 
 async function reset() {
   await q(
@@ -68,9 +69,10 @@ const at = (id: string, stage: string) =>
   );
 /** The card lands (merged with its code) at `when` (the projection's stamp is tested on its own). */
 const land = (id: string, when = "now() - interval '1 minute'") =>
-  q(`UPDATE cards SET stage='done', status='done', merged_into_working_at=${when}, landed_at=${when} WHERE id=$1`, [
-    id,
-  ]);
+  q(
+    `UPDATE cards SET stage='done', status='done', merged_into_working_at=${when}, landed_at=${when} WHERE id=$1`,
+    [id],
+  );
 /** A handoff of `stage` with `outcome` on the card, `ago` before now. */
 const handoffAt = (cardId: string, stage: string, outcome: string, ago: string) =>
   q(
@@ -179,7 +181,7 @@ describe('dependency kinds', () => {
     expect(await orderGateRefusal(ctx().pool, await cardRow(b.id))).toBeNull();
   });
 
-  it("A lands after B was reviewed: B goes back to Build for free, and merges after the re-check (AC7)", async () => {
+  it('A lands after B was reviewed: B goes back to Build for free, and merges after the re-check (AC7)', async () => {
     await reset();
     const t = await team();
     const { a, b } = await pair('order');
@@ -195,7 +197,9 @@ describe('dependency kinds', () => {
     const moved = await cardRow(b.id);
     expect(moved).toMatchObject({ stage: 'build', status: 'queued', rework_round: 0 });
     expect(moved.affinity_agent_id).toBe(t.builder.id);
-    const tr = await q(`SELECT reason FROM card_transitions WHERE card_id=$1 ORDER BY at DESC LIMIT 1`, [b.id]);
+    const tr = await q(`SELECT reason FROM card_transitions WHERE card_id=$1 ORDER BY at DESC LIMIT 1`, [
+      b.id,
+    ]);
     expect(tr[0]!.reason).toBe('DependencyRecheckDue');
     const note = await q(
       `SELECT m.body FROM thread_messages m JOIN threads th ON th.id = m.thread_id WHERE th.card_id=$1 AND m.body LIKE '%goes back to Build%'`,
@@ -228,7 +232,9 @@ describe('dependency kinds', () => {
     const mayLand = async (id: string) => isCandidate(ctx().pool, await viewOf(t.ba.id), id);
     expect([await mayLand(b.id), await mayLand(c.id)]).toEqual([false, false]);
     // every landing path asserts the gate
-    await expect(queueExecute(ctx().pool as never, await cardRow(b.id), 'merge')).rejects.toThrow(/waits for/);
+    await expect(queueExecute(ctx().pool as never, await cardRow(b.id), 'merge')).rejects.toThrow(
+      /waits for/,
+    );
     const order: string[] = [];
     await land(a.id, "now() - interval '2 hours'"); // after B's and C's reviews
     order.push('A');
