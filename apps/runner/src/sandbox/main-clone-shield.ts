@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { type BinLookup, lookupBin } from '../adapters/bin-lookup.ts';
-import { branchRefFence } from '../git/harden.ts';
+import { branchRefFence, ownBranchDirs } from '../git/harden.ts';
 
 /**
  * The main-clone shield. Claude Code enforces a `denyWrite` path by binding something over it inside bubblewrap; a path that
@@ -39,6 +39,10 @@ import { branchRefFence } from '../git/harden.ts';
  * one-shot `--ro-bind-try` creates nothing: a path missing at start is skipped, and a bind whose target is deleted on the
  * host later is detached by the kernel. Claude Code's nested binds are recursive, so these read-only submounts stay
  * read-only inside every Bash call.
+ *
+ * Mount points cannot be renamed, but a folder that holds mount points can, and they move with it. So the folders on the
+ * way to the session's own branch (`refs/heads`, each namespace folder) are bound onto themselves (writable, so the own
+ * branch's lock file and rename keep working) before the read-only branch binds (GWP-584).
  */
 
 export interface ShieldInput {
@@ -74,6 +78,9 @@ export function mainCloneShieldArgs(i: ShieldInput): string[] | undefined {
     const info = join(c, 'objects', 'info');
     if (existsSync(info)) args.push('--overlay-src', info, '--tmp-overlay', info);
   }
+  // GWP-584: the folders on the way to the own branch are mount points too (a writable bind onto themselves, parents first):
+  // a folder that holds the read-only branch binds below could otherwise be renamed aside with them, and a new `main` written
+  if (i.cwd) for (const p of ownBranchDirs(i.cwd)) args.push('--bind-try', p, p);
   // after the `refs` binds above, so these read-only binds sit on top of them; `-try`: never a mount point on the host
   if (i.cwd) for (const p of branchRefFence(i.cwd)) args.push('--ro-bind-try', p, p);
   args.push('--die-with-parent');

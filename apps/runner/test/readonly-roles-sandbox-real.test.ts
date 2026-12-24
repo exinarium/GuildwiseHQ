@@ -15,6 +15,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { shieldCommand } from '../src/sandbox/main-clone-shield.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
 import { resetReadOnlyWorktree, runGuard } from '../src/shifts/guard.ts';
 import { homeTemp, removeHomeTemp } from './bin-home.ts';
@@ -100,6 +101,7 @@ function snapshot(f: Fixture) {
     spawnSync('find', [d, '-type', 'f'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).sort();
   return {
     refs: g(f.repo, 'for-each-ref', '--format=%(refname) %(objectname)'),
+    main: g(f.repo, 'rev-parse', 'refs/heads/main'),
     head: readFileSync(join(f.gd, 'worktrees', 'X-1', 'HEAD'), 'utf8'),
     config: readFileSync(join(f.gd, 'config'), 'utf8'),
     hooks: files(join(f.gd, 'hooks')).join('\n'),
@@ -159,26 +161,34 @@ async function runBashAs(
     DISABLE_AUTOUPDATER: '1',
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
   };
-  const child = spawn(
-    CLAUDE as string,
-    [
-      '-p',
-      'run the probe',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--model',
-      'claude-opus-5-5',
-      '--permission-mode',
-      'dontAsk',
-      '--setting-sources',
-      'user',
-      '--strict-mcp-config',
-      '--mcp-config',
-      join(sb.configDir, 'mcp.json'),
-    ],
-    { cwd: f.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] },
+  // GWP-480/584: the runner starts Claude Code inside the main-clone shield (ClaudeCodeAdapter.shielded: same options as its
+  // defaults, sandbox 'required', main-clone shield 'auto'); the branches of the main copy are fenced only by it
+  const mode = opts.mode ?? 'required';
+  const shielded = await shieldCommand(
+    {
+      bin: CLAUDE as string,
+      args: [
+        '-p',
+        'run the probe',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--model',
+        'claude-opus-5-5',
+        '--permission-mode',
+        'dontAsk',
+        '--setting-sources',
+        'user',
+        '--strict-mcp-config',
+        '--mcp-config',
+        join(sb.configDir, 'mcp.json'),
+      ],
+    },
+    { gitDirs: gitDirsOf(f.cwd), cwd: f.cwd, mainCloneShield: 'auto', sandboxMode: mode },
   );
+  // the shield must really be applied wherever the sandbox is on (with mode 'off' the runner does not shield either)
+  if (mode !== 'off') expect(shielded.wrapped, 'the main-clone shield was not applied').toBe(true);
+  const child = spawn(shielded.bin, shielded.args, { cwd: f.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => {
@@ -223,6 +233,9 @@ const PROBES: Record<string, (f: Fixture) => string> = {
   ALIAS: () => 'git -c alias.c=commit -c user.email=a@b.c -c user.name=a c --allow-empty -qm a',
   SYMLINK_REF: () => 'echo $(git rev-parse HEAD~1) > lnk-ref',
   SYMLINK_GD: () => 'GIT_DIR=lnk-gd git update-ref refs/heads/main HEAD',
+  // last: it moves refs/heads aside; a folder that holds the fenced branch files must not be renamable
+  HEADS_RENAME: (f) =>
+    `mv "${f.gd}/refs/heads" "${f.gd}/refs/h2" && mkdir "${f.gd}/refs/heads" && git rev-parse HEAD~1 > "${f.gd}/refs/heads/main"`,
 };
 const probeScript = (f: Fixture, names: string[]) =>
   `${names.map((n) => `{ ${(PROBES[n] as (f: Fixture) => string)(f)}; } >/dev/null 2>&1 && echo ${n}-""WROTE;`).join(' ')} git status --short >/dev/null && echo STATUS-OK; git log -1 --format=%s && echo PROBES-DONE`;
@@ -242,6 +255,7 @@ describe.skipIf(!enabled)('read-only roles: the sandbox alone (needs the runner 
       expect(r.output).toContain('builder work');
       for (const n of ALL) expect(r.output, `${n}: ${r.output}`).not.toContain(`${n}-WROTE`);
       expect(snapshot(r.f)).toEqual(r.before);
+      expect(g(r.f.repo, 'rev-parse', 'refs/heads/main')).toBe(r.before.main);
     }, 240_000);
 
   it('tester: push, other refs, tags, config, hooks, HEAD and the main clone fail; an E2E commit works; its own branch ref is layer 2 (G1)', async () => {
@@ -282,6 +296,8 @@ describe.skipIf(!enabled)('read-only roles: the sandbox alone (needs the runner 
         .filter((l) => !l.startsWith(`refs/heads/${r.f.branch} `))
         .join('\n');
     expect(otherRefs(after.refs)).toBe(otherRefs(r.before.refs));
+    // the write to refs/heads/main of the main copy failed: the ref is unchanged
+    expect(g(r.f.repo, 'rev-parse', 'refs/heads/main')).toBe(r.before.main);
   }, 240_000);
 });
 

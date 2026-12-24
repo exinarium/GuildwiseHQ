@@ -3232,7 +3232,9 @@ export class ShiftSupervisor {
     // GWP-563: a read-only scan in the inner box (opencode): boxed, with the scan's guard and no write grant
     const scanBox = this.scanInBox(msg);
     const boxed = inBox || s.devopsMode === 'outside' || scanBox;
-    if (boxed) s.boxed = true;
+    // GWP-584: the release-prep box (GWP-566) is a box the runner built too: nothing it reports is trusted. Only the mark: its
+    // start input is the prep box's own (below), never the request box's extras (`boxed` picks readDirs and alwaysWrite)
+    if (boxed || s.prepBox) s.boxed = true;
     // the box ignores `addDirs`: a scan's checkouts join the clones it reads
     const boxReadDirs = scanBox
       ? [...new Set([...(await this.devopsCloneDirs(msg)), ...scanDirs])]
@@ -7643,7 +7645,11 @@ export class ShiftSupervisor {
   private runnerRefusals(s: ActiveShift, params: Record<string, unknown>): void {
     const cfg = s.session?.guardConfig;
     const cwd =
-      s.sandbox && s.msg.devops ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId) : undefined;
+      s.prepBox && s.prepTask
+        ? s.prepTask.path
+        : s.sandbox && s.msg.devops
+          ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId)
+          : undefined;
     if (!cfg || !cwd || !Array.isArray(params.entries)) return;
     const out: DevopsAuditEntry[] = [];
     for (const e of (params.entries as unknown[]).slice(0, 50)) {
