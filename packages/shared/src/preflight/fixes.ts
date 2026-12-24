@@ -37,6 +37,7 @@ export const PREFLIGHT_FIXES: Readonly<Record<string, PreflightFix>> = {
   'install-yt-dlp': { id: 'install-yt-dlp', runAs: 'runner', platforms: ['linux', 'darwin', 'wsl'] },
   'userns-bwrap': { id: 'userns-bwrap', runAs: 'admin', platforms: ['linux'] },
   'set-up-docker': { id: 'set-up-docker', runAs: 'admin', platforms: ['linux', 'darwin'] },
+  'merge-check-unit': { id: 'merge-check-unit', runAs: 'admin', platforms: ['linux'] },
   'turn-on-windows-feature': { id: 'turn-on-windows-feature', runAs: 'admin', platforms: ['win32'] },
   'install-wsl2': { id: 'install-wsl2', runAs: 'admin', platforms: ['win32'] },
   'free-disk-space': manual('free-disk-space'),

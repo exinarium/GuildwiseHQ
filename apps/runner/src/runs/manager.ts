@@ -73,6 +73,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { agentTmpRoot, cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { CHECK_BRIDGE_SCRIPT } from '../shims.ts';
 import { checkEnvVar } from '../toolchain/registry.ts';
+import { checkEnv } from './check-env.ts';
 import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from './discovery.ts';
 import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
@@ -96,7 +97,6 @@ import {
   sandboxHostEnv,
   scopeCommand,
   scrubEnv,
-  TEST_ROOT_ENV,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
@@ -1669,13 +1669,13 @@ export class RunManager {
       }
     }
     // unsandboxed: still without the runner's credentials (scrubEnv), plus the registered toolchains on PATH
-    const env: Record<string, string> = kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv();
-    Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
-    env.NO_COLOR = '1';
-    env.FORCE_COLOR = '0';
-    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
-    if (testRoot) env[TEST_ROOT_ENV] = testRoot.inside;
-    else delete env[TEST_ROOT_ENV];
+    const env = checkEnv({
+      base: kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv(),
+      realHome: this.deps.realHome ?? homedir(),
+      ...(o.extraEnv ? { extra: o.extraEnv } : {}),
+      ...(o.runId ? { runId: o.runId } : {}),
+      ...(testRoot ? { testRoot: testRoot.inside } : {}),
+    });
     const testRootOut = testRoot ? { testRoot: testRoot.inside } : {};
     if (kind === 'sandboxed') {
       let fdArgs: string[];
