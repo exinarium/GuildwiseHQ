@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { reportingOf } from '../ceo/prefs.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
@@ -278,6 +279,20 @@ export async function raiseQuestion(
   } else {
     await ctx.store.append([raised, thread, ...merged, ...loop], { tx });
   }
+  // GWP-615: a question for a colleague is asked as a read-only consultation linked to the item; when it cannot be one,
+  // today's question shift carries the step. The consultation's end answers the item or sends it on to Ada / the owner.
+  if (!duplicate && !envPlan && route.level === 'peer' && route.routedTo === 'agent' && route.routedAgentId)
+    await startColleagueStep(ctx, tx, {
+      orgId: card.org_id,
+      projectId: card.project_id,
+      cardId: card.id,
+      deskItemId,
+      askerAgentId: agent.id,
+      colleagueAgentId: route.routedAgentId,
+      question: questionText,
+      options: options.map((o) => o.label),
+      routing: route.reason ?? null,
+    });
   const seen = matches.length
     ? `\nThe ledger has similar entries; the manager sees them next to your question:\n${formatLedgerMatches(matches)}`
     : '';

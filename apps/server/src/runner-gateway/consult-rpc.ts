@@ -1,19 +1,28 @@
+import { randomUUID } from 'node:crypto';
 import {
   CONSULT_CHAIN,
   type ConsultationPart,
   consultRefusalText,
   isConsultRpc,
   OWNER_ONLY_LABEL,
+  type OwnerOnly,
   ownerOnlyOfQuestion,
   type RoutingReason,
   routingLine,
   splitUntrustedParts,
+  streamId,
 } from '@aom/shared';
-import { isOpenRefused, openConsultation, recordConsultationRefusal } from '../commands/consultations.ts';
+import { agentActor, orgScope, projectScope } from '../commands/common.ts';
+import {
+  isOpenRefused,
+  openConsultation,
+  recordAskerReply,
+  recordConsultationRefusal,
+} from '../commands/consultations.ts';
 import { routeConsultation } from '../consultations/routing.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import { ledgerSearchRpc } from './ledger-rpc.ts';
 
 type RpcResult = [boolean, unknown?, string?];
@@ -50,12 +59,18 @@ export async function consultAskRpc(
     return [false, undefined, 'consultations are asked from a work shift; Ada uses `aom ceo act consult`'];
   const topic = str(params.topic);
   const owner = ownerOnlyOfQuestion({ topic: topic ?? null, text });
-  if (owner)
+  if (owner) {
+    // No consultation: the owner's Desk gets a non-blocking question in the same call.
+    const deskItemId = await withAppendTx(ctx.pool, (tx) => raiseOwnerOnlyQuestion(ctx, tx, shift, text, owner));
     return [
-      false,
-      undefined,
-      `This is the owner's decision (${OWNER_ONLY_LABEL[owner]}); colleagues cannot settle it. Ask the owner with \`aom question --topic owner\`.`,
+      true,
+      {
+        deskItemId,
+        status: 'owner',
+        message: `This is the owner's decision (${OWNER_ONLY_LABEL[owner]}); colleagues cannot settle it. It went to the owner's Desk. Carry on with the work that does not depend on it.`,
+      },
     ];
+  }
   const order =
     params.proposeOrder && typeof params.proposeOrder === 'object'
       ? (params.proposeOrder as { first?: unknown; after?: unknown })
@@ -168,6 +183,80 @@ export async function consultAskRpc(
         ...(routing ? { routing: routingLine(answererName, routing) } : {}),
       },
     ];
+  } catch (err) {
+    return [false, undefined, errorOf(err)];
+  }
+}
+
+/**
+ * An owner-only `consult.ask` (approval, budget, rights...): a non-blocking question on the owner's Desk, asked by the
+ * agent, about its card or project. No agent is routed and none may answer it (`isOwnerOnlyItem`).
+ */
+export async function raiseOwnerOnlyQuestion(
+  ctx: Ctx,
+  tx: Tx,
+  shift: Row,
+  text: string,
+  category: OwnerOnly,
+): Promise<string> {
+  const card = shift.card_id
+    ? await one(tx, 'SELECT id, project_id FROM cards WHERE id=$1', [shift.card_id])
+    : undefined;
+  const agent = await one(tx, 'SELECT id, role_key FROM agents WHERE id=$1', [shift.agent_id]);
+  const projectId = (card?.project_id ?? shift.project_id) as string | undefined;
+  const deskItemId = randomUUID();
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'QuestionRaised',
+          payload: {
+            deskItemId,
+            ...(card ? { cardId: card.id, affectedCardIds: [card.id] } : {}),
+            ...(projectId ? { projectId } : {}),
+            shiftId: shift.id,
+            askedBy: { kind: 'agent', agentId: shift.agent_id, role: agent?.role_key ?? null },
+            doing: 'asked a colleague (aom consult ask)',
+            question: text.trim(),
+            blocking: false,
+            routedTo: 'manager',
+            chainLevel: 'desk',
+            topic: 'owner',
+            data: { ownerOnly: { category }, routeReason: 'owner_only' },
+          },
+        } as never,
+        actor: agentActor(shift.agent_id),
+        scope: projectId ? projectScope(shift.org_id, projectId) : orgScope(shift.org_id),
+      },
+    ],
+    { tx },
+  );
+  return deskItemId;
+}
+
+/** `consult.reply`: an agent asker answers a colleague's clarifying question, or ends its consultation. */
+export async function consultReplyRpc(
+  ctx: Ctx,
+  shift: Row,
+  params: Record<string, unknown>,
+): Promise<RpcResult> {
+  const id = typeof params.id === 'string' ? params.id : '';
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return [false, undefined, 'give the consultation id (--id)'];
+  const text = typeof params.text === 'string' ? params.text : '';
+  const end = typeof params.end === 'string' ? params.end : undefined;
+  if (!text.trim() && end === undefined) return [false, undefined, 'give the reply (--text)'];
+  const c = await one(ctx.pool, 'SELECT id FROM consultations WHERE id=$1 AND org_id=$2', [id, shift.org_id]);
+  if (!c) return [false, undefined, 'consultation not found'];
+  try {
+    const r = await withAppendTx(ctx.pool, (tx) =>
+      recordAskerReply(ctx, tx, {
+        consultationId: id,
+        agentId: shift.agent_id,
+        ...(end !== undefined ? { end } : { parts: splitUntrustedParts(text, 'Reply') }),
+      }),
+    );
+    return [true, { consultationId: id, status: r.status }];
   } catch (err) {
     return [false, undefined, errorOf(err)];
   }

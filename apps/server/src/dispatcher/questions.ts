@@ -56,6 +56,8 @@ export async function questionPass(
       WHERE d.status = 'open' AND d.routed_to = 'agent'
         AND (ws.id IS NULL OR ${wsServesOrgSql('ws', 'd.org_id')})
         AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.desk_item_id = d.id AND s.status <> 'ended')
+        -- GWP-615: an item carried by an open colleague consultation has no question shift; its deadline moves it on.
+        AND NOT EXISTS (SELECT 1 FROM consultations c WHERE c.desk_item_id = d.id AND c.status <> 'ended')
         -- A question of a paused project waits (and is not escalated as stalled): its answer is stored, the agent goes on at resume.
         AND NOT EXISTS (SELECT 1 FROM projects dp WHERE dp.id = d.project_id AND ${projectPausedSql('dp')})
       -- an asker that is waiting inside its shift (aom question --wait) goes first, then blocking questions
@@ -183,6 +185,8 @@ export async function blockedQuestionPass(ctx: Ctx): Promise<number> {
        JOIN organizations po ON po.id = d.org_id AND po.status IN ('trial','active')
       WHERE d.status = 'open' AND d.routed_to = 'agent' AND d.blocking
         AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.desk_item_id = d.id AND s.status <> 'ended')
+        -- GWP-615: an item carried by an open colleague consultation has no question shift; its deadline moves it on.
+        AND NOT EXISTS (SELECT 1 FROM consultations c WHERE c.desk_item_id = d.id AND c.status <> 'ended')
       ORDER BY d.created_at, d.id`,
     [cutoff],
   );
@@ -215,6 +219,13 @@ export async function escalateStalled(
       [deskItemId],
     );
     if (!item) return false;
+    // GWP-615: a colleague consultation carries the item; its own end moves the question on.
+    const carried = await one(
+      tx,
+      `SELECT 1 FROM consultations WHERE desk_item_id=$1 AND status <> 'ended' LIMIT 1`,
+      [deskItemId],
+    );
+    if (carried) return false;
     const to = (await one(tx, 'SELECT name, role_key FROM agents WHERE id=$1', [item.routed_agent_id])) as
       | Row
       | undefined;

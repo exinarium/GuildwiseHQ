@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { type ChainLevel, DESK_SUBKIND, type DeskActor, ownerOnlyOf, streamId } from '@aom/shared';
+import {
+  type ChainLevel,
+  DESK_SUBKIND,
+  type DeskActor,
+  ownerOnlyOf,
+  type RoutingReason,
+  streamId,
+} from '@aom/shared';
 import { ceoDecisionItemEvents } from '../ceo/decisions.ts';
 import { ceoActive, ceoReachable } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
@@ -29,6 +36,8 @@ export interface Route {
   /** For messages: who it went to. */
   agentName?: string;
   agentRole?: string;
+  /** GWP-615: why this colleague was picked (stored on the colleague-step consultation). */
+  reason?: RoutingReason;
 }
 
 export interface RouteInput {
@@ -198,7 +207,17 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
   if (i.from === 'ba' || i.askerRole === 'ba') return ceo ?? desk;
   if (i.from === 'raise') {
     const topic = await topicRoute(db, i, agents, !!ceo || !!unreachable);
-    if (topic) return topic;
+    if (topic)
+      return topic.level === 'peer'
+        ? {
+            ...topic,
+            reason: {
+              code: topic.agentRole === 'architect' ? 'subject_architect' : 'subject_builder',
+              text: `${topic.agentName} fits the ${i.topic} question about the asking card`,
+              ...(topic.agentRole ? { role: topic.agentRole } : {}),
+            },
+          }
+        : topic;
   }
   if (i.from === 'raise' && i.via !== 'ba') {
     // The card's previous holder (someone else's last handoff), then seniors of the asker's role.
@@ -211,9 +230,21 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
         )
       : undefined;
     const holder = agents.find((a) => a.id === prev?.agent_id && a.role_key !== 'ba');
-    if (holder) return asRoute(holder, 'peer');
+    if (holder)
+      return {
+        ...asRoute(holder, 'peer'),
+        reason: { code: 'previous_holder', text: `${holder.name} held the asking card before`, role: holder.role_key },
+      };
     const senior = agents.find((a) => a.seniority === 'senior' && a.role_key === i.askerRole);
-    if (senior) return asRoute(senior, 'peer');
+    if (senior)
+      return {
+        ...asRoute(senior, 'peer'),
+        reason: {
+          code: 'senior_of_role',
+          text: `${senior.name} is a senior ${senior.role_key}, the asker's role`,
+          role: senior.role_key,
+        },
+      };
   }
   // With an active CEO the BA is skipped: the CEO decides what the BA used to answer from the ledger.
   if (ceo) return ceo;

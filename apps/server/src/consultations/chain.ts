@@ -1,10 +1,19 @@
-import type { ConsultationEndReason, ConsultationOutcome } from '@aom/shared';
-import { streamId } from '@aom/shared';
+import {
+  CONSULT_CHAIN,
+  CONSULT_CHAIN_CAPABILITY,
+  CONSULT_READ_ONLY_RUNTIMES,
+  type ConsultationEndReason,
+  type ConsultationOutcome,
+  type RoutingReason,
+  splitUntrustedParts,
+  streamId,
+} from '@aom/shared';
 import { changeCardOrderIn, currentPrerequisites, lockCard } from '../commands/card-order.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { isOpenRefused, openConsultation } from '../commands/consultations.ts';
 import { answerQuestionEvents, escalateEvents } from '../commands/escalation.ts';
 import type { Ctx } from '../context.ts';
-import { one, type Row } from '../db/sql.ts';
+import { one, type Queryable, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 
@@ -25,6 +34,68 @@ export async function afterConsultationEnded(
   if (!c) return;
   if (c.kind === 'question' && c.desk_item_id) await carryQuestion(ctx, tx, c, end);
   else if (c.kind === 'order' && end.outcome === 'decision') await applyAgreedOrder(ctx, tx, c);
+}
+
+/**
+ * Whether the colleague can take a question as a read-only consultation: its runtime runs consult shifts read-only and
+ * its runner knows the consultation chain (`consult-chain:1`). Otherwise the question keeps today's question shift.
+ */
+export async function canConsult(db: Queryable, agentId: string): Promise<boolean> {
+  const a = await one(
+    db,
+    `SELECT a.runtime, wc.capabilities FROM agents a
+       LEFT JOIN workstation_capabilities wc ON wc.workstation_id = a.workstation_id
+      WHERE a.id=$1`,
+    [agentId],
+  );
+  if (!a || !CONSULT_READ_ONLY_RUNTIMES.has(a.runtime as string)) return false;
+  return ((a.capabilities ?? []) as string[]).includes(CONSULT_CHAIN_CAPABILITY);
+}
+
+/**
+ * The colleague step of a card question (4.4 A): a one-round consultation linked to the desk item, so the question
+ * shift is not needed. Returns the consultation id, or null when it cannot be one (the item keeps its question shift).
+ * Called in the transaction that appended the item's `QuestionRaised` / `QuestionEscalated`.
+ */
+export async function startColleagueStep(
+  ctx: Ctx,
+  tx: Tx,
+  input: {
+    orgId: string;
+    projectId: string | null;
+    cardId: string | null;
+    deskItemId: string;
+    askerAgentId: string;
+    colleagueAgentId: string;
+    question: string;
+    options?: string[];
+    routing?: RoutingReason | null;
+  },
+): Promise<string | null> {
+  if (input.colleagueAgentId === input.askerAgentId) return null;
+  if (!(await canConsult(tx, input.colleagueAgentId))) return null;
+  const options = input.options?.length ? `\n\nOptions: ${input.options.join(' / ')}` : '';
+  try {
+    const r = await openConsultation(ctx, tx, {
+      orgId: input.orgId,
+      askerKind: 'agent',
+      askerAgentId: input.askerAgentId,
+      answererAgentIds: [input.colleagueAgentId],
+      question: splitUntrustedParts(`${input.question}${options}`, 'Question'),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.cardId ? { cardId: input.cardId, askerCardId: input.cardId } : {}),
+      kind: 'question',
+      deskItemId: input.deskItemId,
+      rounds: 1,
+      minutes: CONSULT_CHAIN.colleagueMinutes,
+      routing: [input.routing ?? null],
+    });
+    return isOpenRefused(r) ? null : r.consultationId;
+  } catch (err) {
+    // A check refused it before writing (visibility, inactive agent): today's question shift carries the step.
+    if (err instanceof HttpError) return null;
+    throw err;
+  }
 }
 
 /** The colleague step of a card question ended: an answer answers the item; anything else sends it up the chain. */

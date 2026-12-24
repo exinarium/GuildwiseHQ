@@ -479,6 +479,8 @@ export const RpcMethodSchema = z.enum([
   /** `aom consult ask|show`: a read-only question to a colleague (nested from a consult shift, or from a card shift). */
   'consult.ask',
   'consult.show',
+  /** `aom consult reply`: an agent asker answers a colleague's clarifying question (not from a consult shift). */
+  'consult.reply',
   'consult.refusal',
   /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
   'devops.repair',
