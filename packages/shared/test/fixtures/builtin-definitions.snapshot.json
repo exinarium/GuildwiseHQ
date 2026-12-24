@@ -8,8 +8,8 @@
   {
     "kind": "role",
     "key": "architect",
-    "version": 8,
-    "sha256": "37df53f7818e0e779be276216134b42a52bc6151b06d3ce4393f75b7659dfc5e"
+    "version": 9,
+    "sha256": "870ff6874283eb3e240148a8f46b62ba4f661d3064ba4f8d3ed78bf56e563247"
   },
   {
     "kind": "role",
@@ -26,8 +26,8 @@
   {
     "kind": "role",
     "key": "builder",
-    "version": 13,
-    "sha256": "a7f404f73e21a6e8d4503cd5bd89d35e24e6e630372a11128c44d3b250bcad1e"
+    "version": 14,
+    "sha256": "9aeef81ba01826888e936f7ce5180a446811d6c5b252959d2a24f7a0b28ea82e"
   },
   {
     "kind": "role",

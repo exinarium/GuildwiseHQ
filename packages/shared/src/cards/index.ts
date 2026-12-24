@@ -1,3 +1,4 @@
+export * from './card-facts.ts';
 export * from './columns.ts';
 export * from './design-approval.ts';
 export * from './e2e-changes.ts';
