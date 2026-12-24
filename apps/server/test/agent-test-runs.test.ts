@@ -4,6 +4,7 @@ import {
   agentTestRunsOf,
   applyAgentTestRunProgress,
   applyAgentTestRunResult,
+  finalizeGapTestProblems,
 } from '../src/commands/agent-test-runs.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -159,6 +160,20 @@ describe('test.files (aom test run)', () => {
     const other = await rpc(sid, 'test.files.status', { runId: '018f0000-0000-7000-8000-000000000001' });
     expect(other).toMatchObject({ ok: false, error: 'unknown run' });
     expect(await q('SELECT 1 FROM card_test_runs')).toHaveLength(0);
+  });
+
+  it('finalize: an unmet item naming a runnable test asks for the run; an e2e spec or no service keeps the Desk gap', async () => {
+    const { card } = await setup();
+    await q('UPDATE cards SET home_workstation_id=$2 WHERE id=$1', [card.id, w.workstationId]);
+    const row = (await q('SELECT * FROM cards WHERE id=$1', [card.id]))[0];
+    const item = (text: string) => ({ text, reason: 'never ran' });
+    expect(
+      (await finalizeGapTestProblems(ctx().pool, row, [item('apps/runner/test/box.test.ts refuses a symlink')]))[0],
+    ).toContain('aom test run apps/runner/test/box.test.ts');
+    expect(await finalizeGapTestProblems(ctx().pool, row, [item('e2e/login.spec.ts passes')])).toEqual([]);
+    await q('UPDATE cards SET home_workstation_id=NULL WHERE id=$1', [card.id]);
+    const noWs = (await q('SELECT * FROM cards WHERE id=$1', [card.id]))[0];
+    expect(await finalizeGapTestProblems(ctx().pool, noWs, [item('apps/runner/test/box.test.ts')])).toEqual([]);
   });
 
   it('refuses when the workstation has no test service', async () => {
