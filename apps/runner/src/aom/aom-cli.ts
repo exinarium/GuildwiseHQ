@@ -7,6 +7,7 @@ import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   type BaTaskShift,
+  ConsultationPart,
   cleanReasons,
   type DesignApprovalReviewData,
   DesignApprovalReviewSchema,
@@ -41,7 +42,9 @@ import {
   RISK_ANALYSIS_MAX,
   type RpcMethod,
   renderBaTaskPrompt,
+  renderConsultationParts,
   renderDevopsPrompt,
+  renderOrgText,
   renderQuestionPrompt,
   renderShiftPrompt,
   type ShiftBrief,
@@ -481,6 +484,67 @@ interface QuestionStatusReply {
   keepBlockedUntil?: string;
 }
 
+/** One consultation turn as the server sends it (`consult.show`). */
+interface ConsultTurnWire {
+  round?: number;
+  role?: string;
+  kind?: string;
+  parts?: unknown;
+}
+
+/** One consultation as the server sends it (`consult.show`). */
+interface ConsultShowWire {
+  id?: string;
+  status?: string;
+  outcome?: string | null;
+  end_reason?: string | null;
+  end_detail?: string | null;
+  rounds_used?: number;
+  max_rounds?: number;
+  deadline_at?: string;
+  turns?: ConsultTurnWire[];
+}
+
+/**
+ * A turn's parts with the shared renderer, so outside text stays in its UNTRUSTED fence on this hop too. A part that is
+ * not a valid consultation part is shown as untrusted (fail closed), never as plain text.
+ */
+export function renderConsultTurn(parts: unknown, label: string): string {
+  const list: ConsultationPart[] = (Array.isArray(parts) ? parts : []).map((p: unknown) => {
+    const ok = ConsultationPart.safeParse(p);
+    if (ok.success) return ok.data;
+    const text = (p as { text?: unknown } | null)?.text;
+    return {
+      kind: 'untrusted',
+      label: 'Unreadable part',
+      text: typeof text === 'string' ? text : JSON.stringify(p),
+    };
+  });
+  return renderConsultationParts(list, label);
+}
+
+/** `aom consult show <id>`: the status, outcome and limits as plain fields, then every turn rendered part by part. */
+export function renderConsultShow(s: ConsultShowWire): string {
+  const fields = [
+    `Consultation ${s.id ?? ''}`.trim(),
+    `Status: ${s.status ?? 'unknown'}`,
+    ...(s.outcome ? [`Outcome: ${s.outcome}`] : []),
+    ...(s.end_reason ? [`End reason: ${s.end_reason}`] : []),
+    `Rounds: ${s.rounds_used ?? 0} of ${s.max_rounds ?? '?'}`,
+    ...(s.deadline_at ? [`Deadline: ${s.deadline_at}`] : []),
+  ];
+  const blocks = [fields.join('\n')];
+  if (s.end_detail) blocks.push(renderOrgText('End detail', s.end_detail));
+  for (const t of s.turns ?? []) {
+    const who = t.role === 'answerer' ? 'Answer' : t.role === 'asker' ? 'Asker' : (t.role ?? 'Turn');
+    const label = `${who}, round ${t.round ?? '?'}${t.kind ? ` (${t.kind})` : ''}`;
+    const body = renderConsultTurn(t.parts, label);
+    if (body) blocks.push(body);
+  }
+  blocks.push('This is advice, not an approval.');
+  return `${blocks.join('\n\n')}\n`;
+}
+
 /**
  * `aom consult ask ... --wait <d>`: follows the consultation until it ends or the wait is over. A consultation that is not
  * answered in time prints `pending`: the shift carries on with what does not depend on it (it never parks the card).
@@ -500,17 +564,10 @@ export async function consultWait(
   const now = ctx.now ?? Date.now;
   const started = now();
   for (;;) {
-    const s = (await rpc(ctx, 'consult.show', { id })) as {
-      status?: string;
-      outcome?: string;
-      end_reason?: string;
-      turns?: Array<{ role?: string; parts?: Array<{ kind?: string; text?: string }> }>;
-    };
+    const s = (await rpc(ctx, 'consult.show', { id })) as ConsultShowWire;
     if (s.status === 'ended') {
       const last = [...(s.turns ?? [])].reverse().find((t) => t.role === 'answerer');
-      const text = (last?.parts ?? [])
-        .map((p) => (p.kind === 'untrusted' ? `[quoted outside text] ${p.text ?? ''}` : (p.text ?? '')))
-        .join('\n');
+      const text = last ? renderConsultTurn(last.parts, 'Answer') : '';
       ctx.io.out(
         `Consultation ${id} ended: ${s.outcome ?? 'no_answer'}${s.end_reason ? ` (${s.end_reason})` : ''}.\n${text ? `${text}\n` : ''}This is advice, not an approval. Continue with your work.\n`,
       );
@@ -2878,7 +2935,8 @@ const VERBS: Record<string, Verb> = {
     if (sub === 'show') {
       const id = p.positionals[1];
       if (!id) throw new UsageError(usage);
-      return print(await rpc(ctx, 'consult.show', { id }));
+      ctx.io.out(renderConsultShow((await rpc(ctx, 'consult.show', { id })) as ConsultShowWire));
+      return 0;
     }
     throw new UsageError(usage);
   },
