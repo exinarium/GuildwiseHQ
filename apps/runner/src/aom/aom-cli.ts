@@ -187,8 +187,8 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
         (key !== 'text' || argv[1 + i] === undefined || argv[1 + i]?.startsWith('--'))
       )
         value = 'true';
-      // `aom question --wait [10m]`: the duration is optional.
-      else if ((verb === 'question' || verb === 'ceo') && key === 'wait') {
+      // `aom question --wait [10m]` and `aom consult ask --wait [5m]`: the duration is optional.
+      else if ((verb === 'question' || verb === 'ceo' || verb === 'consult') && key === 'wait') {
         const next = argv[i + 1];
         if (next !== undefined && parseWaitDuration(next) !== null) {
           value = next;
@@ -467,12 +467,6 @@ interface QuestionStatusReply {
 }
 
 /**
- * `aom question --wait [10m]` (Lean Team v3, design 6.2): raise the question without ending the shift, poll the server
- * every ~15 s and print the answer so the agent continues in the same session. When nobody answers in time (or only the
- * manager's desk could), the question becomes a blocking one: the card is parked on it, the claim is released, and the
- * card stays with this agent, which resumes it when the answer arrives. The wait never outlasts the shift.
- */
-/**
  * `aom consult ask ... --wait <d>`: follows the consultation until it ends or the wait is over. A consultation that is not
  * answered in time prints `pending`: the shift carries on with what does not depend on it (it never parks the card).
  */
@@ -518,6 +512,12 @@ export async function consultWait(
   }
 }
 
+/**
+ * `aom question --wait [10m]` (Lean Team v3, design 6.2): raise the question without ending the shift, poll the server
+ * every ~15 s and print the answer so the agent continues in the same session. When nobody answers in time (or only the
+ * manager's desk could), the question becomes a blocking one: the card is parked on it, the claim is released, and the
+ * card stays with this agent, which resumes it when the answer arrives. The wait never outlasts the shift.
+ */
 async function questionWait(
   ctx: AomContext,
   base: Extract<ShiftReport, { kind: 'question' }>,

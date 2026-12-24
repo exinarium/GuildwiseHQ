@@ -1,9 +1,12 @@
 import { BUILTIN_ROLES, hasUntrustedBlock } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildChatSettings, consultShiftSettings } from '../src/adapters/claude-policy.ts';
 import { shiftTexts } from '../src/devops/requests.ts';
+import { CONSULT_READ_ONLY_RUNTIMES } from '../src/shifts/supervisor.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp } from './helpers.ts';
+import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
 import { ScriptedAdapter } from './scripted-adapter.ts';
 
 cleanupTmp();
@@ -147,6 +150,31 @@ describe('consult shifts on the runner', () => {
     expect(sent).toMatchObject({ kind: 'consult', op: 'answer' });
     expect(sent.text).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
   }, 60_000);
+
+  it('refuses a consult shift on a runtime without an enforced read-only profile (fails closed)', async () => {
+    let ran = false;
+    const adapter = new ScriptedAdapter(async () => {
+      ran = true;
+    });
+    h = await startHarness({}, { adapters: new Map([['codex', adapter]]) });
+    const c = consultShift(h);
+    c.agent = { ...c.agent, runtime: 'codex' };
+    h.server.send('shift.start', c as never);
+    const refused = await h.server.waitFor('shift.rejected', (m) => m.shiftId === c.shiftId);
+    expect(refused.detail).toContain('no enforced read-only profile');
+    expect(ran).toBe(false);
+    expect(CONSULT_READ_ONLY_RUNTIMES.has('claude-code')).toBe(true);
+  }, 60_000);
+
+  it('a consult shift gets the read-only chat policy: no edit of the checkout, git denied, `aom` the only shell', () => {
+    const ctx = policyCtx({ cwd: '/data/worktrees/consult-0190b2d4' });
+    const s = consultShiftSettings(ctx, POLICY_PATHS);
+    expect(s).toEqual(buildChatSettings(true, [], ctx, POLICY_PATHS));
+    expect(s.permissions.deny).toContain('Edit(//data/worktrees/consult-0190b2d4/**)');
+    expect(s.permissions.allow).toContain('Edit(//data/agents/a1/scratch/**)');
+    const bashAllowed = s.permissions.allow.filter((r) => r.startsWith('Bash('));
+    expect(bashAllowed.every((r) => r.startsWith('Bash(aom'))).toBe(true);
+  });
 
   it('renders the consultation with the untrusted part still marked', () => {
     const msg = consultShift({ repo: { remoteNormalized: 'github.com/acme/toy' } } as any);
