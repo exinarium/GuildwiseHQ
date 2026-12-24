@@ -4,6 +4,7 @@ import type { FakeRunner } from './helpers/fake-runner.ts';
 import { approveWith, bounce, diffWithTests, handoff } from './helpers/hr.ts';
 import { cardRow, pipeline, testFail, testPass } from './helpers/pipeline.ts';
 import { createWorld, fullFields, ok, until, type World } from './helpers/world.ts';
+import { twoOptions } from './helpers/questions.ts';
 
 // Manager dashboard metrics against a seeded event fixture with hand-computed values.
 let w: World;
@@ -52,7 +53,7 @@ beforeAll(async () => {
   await p.report(r, e.shiftId, {
     kind: 'question',
     text: 'Which port?',
-    options: [],
+    ...twoOptions(),
     doing: 'x',
     blocking: true,
   });

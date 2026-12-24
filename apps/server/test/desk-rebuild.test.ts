@@ -4,6 +4,7 @@ import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { shiftHelpers } from './helpers/shifts.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
+import { twoOptions } from './helpers/questions.ts';
 
 let w: World;
 beforeAll(async () => {
@@ -75,7 +76,7 @@ describe('projections:rebuild with the decision desk', () => {
     await h.report(r, second.shiftId, {
       kind: 'question',
       text: 'What colour is the bike shed?',
-      options: [],
+      ...twoOptions(),
       doing: '',
       blocking: true,
     });

@@ -5,6 +5,7 @@ import { PROJECTION_TABLES } from '../src/projections/index.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { addMember, type Member } from './helpers/members.ts';
 import { seed } from './helpers/seed.ts';
@@ -88,6 +89,7 @@ describe('archiving a project', () => {
             projectId: w.projectId,
             askedBy: { kind: 'agent', role: 'builder' },
             question: 'Which colour?',
+            ...twoStoredOptions(),
             blocking: false,
             pinned: false,
             affectedCardIds: [],

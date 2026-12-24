@@ -5,6 +5,7 @@ import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { designer, roleInput } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
@@ -153,7 +154,7 @@ const raise = async (
           subkind,
           title: `Item ${subkind}`,
           body: '',
-          options: [],
+          ...twoStoredOptions(),
           blocking: true,
           pinned: true,
           affectedCardIds: [],

@@ -7,6 +7,7 @@ import type { FakeRunner } from './helpers/fake-runner.ts';
 import { approve, DIFF_SMALL, handoff, pipeline } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
+import { twoOptions } from './helpers/questions.ts';
 
 // Lean Team v3 (S1b), section 9 and section 11 "Measurement": an accepted report is never labelled stopped, a crashed
 // shift's usage is recorded when the runner sends it, the rejection reason is on the shift, cost by cause.
@@ -126,7 +127,7 @@ describe('cost by cause', () => {
     await p.report(r, q1.shiftId, {
       kind: 'question',
       text: 'Which database?',
-      options: [],
+      ...twoOptions(),
       doing: 'x',
       blocking: true,
     });

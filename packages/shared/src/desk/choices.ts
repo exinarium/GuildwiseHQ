@@ -587,7 +587,8 @@ const SPECS: DeskChoiceSpec[] = [
   optionEscalation('backlog_triage', 'first_option', 'The first option is the triage suggestion.'),
   optionEscalation('environment_problem', 'first_option', 'The first option is the usual fix.'),
   optionEscalation('working_branch', 'first_option', 'The usual working branch of this repository.'),
-  optionEscalation('unmapped_ticket', 'first_option', 'Closest match by name.', false),
+  // with "Not needed any more", so an organization with one project still has two choices
+  optionEscalation('unmapped_ticket', 'first_option', 'Closest match by name.'),
   {
     key: 'batch_question',
     min: 2,

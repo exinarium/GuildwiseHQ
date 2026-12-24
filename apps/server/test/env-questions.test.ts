@@ -9,6 +9,7 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
+import { twoOptions } from './helpers/questions.ts';
 
 /**
  * An environment question is one Desk question per problem and never files a DevOps request by itself: the owner picks
@@ -73,7 +74,7 @@ const ask = (shiftId: string, over: Record<string, unknown> = {}) =>
   p.report(r, shiftId, {
     kind: 'question',
     text: TEXT_A,
-    options: [],
+    ...twoOptions(),
     doing: 'running the tests',
     blocking: true,
     ...over,
