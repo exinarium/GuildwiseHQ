@@ -109,8 +109,9 @@ describe('reads of a woken CEO', () => {
   });
 
   it('lists the shift logs of its organization from the server, without asking the runner', async () => {
-    const before = (await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='runner.diagnostics'`))[0]!
-      .n;
+    const before = (
+      await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='runner.diagnostics'`)
+    )[0]!.n;
     const list = text(
       await ceo(r, shiftId, { op: 'diag', target: 'workstation', kind: 'shifts', ref: wsName }),
     );

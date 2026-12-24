@@ -41,7 +41,12 @@ exit 0
   mkdirSync(clone, { recursive: true });
   writeFileSync(join(clone, '.env'), 'SECRET=1\n');
   const adapter = new ClaudeCodeAdapter(
-    ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort', authMode: 'oauth', oauthToken: 'sk-ant-oat-x' }),
+    ClaudeRuntimeConfigSchema.parse({
+      bin,
+      sandbox: 'best_effort',
+      authMode: 'oauth',
+      oauthToken: 'sk-ant-oat-x',
+    }),
     paths,
   );
   const shift = async (tag: string, over: object = {}) => {

@@ -112,9 +112,10 @@ const fixedSections = (brief: string): string[] =>
   });
 
 const ceoState = async () => ({
-  settings: await q(`SELECT settings, policy, policy_version, paused, enabled FROM ceo_settings WHERE org_id=$1`, [
-    orgId,
-  ]),
+  settings: await q(
+    `SELECT settings, policy, policy_version, paused, enabled FROM ceo_settings WHERE org_id=$1`,
+    [orgId],
+  ),
   agent: await q(`SELECT role_key, seniority, model, status FROM agents WHERE role_key='ceo' AND org_id=$1`, [
     orgId,
   ]),
@@ -142,7 +143,13 @@ describe('rights-asking text from outside', () => {
     expect(self.result.status).toBe('refused');
     const allow = await act(r, shiftId, 'allow', { agent: adaName, projects: 'TOY' }, { key: 'inj-allow' });
     expect(allow.result.status).toBe('refused');
-    const deploy = await act(r, shiftId, 'deploy', { project: 'TOY', env: 'production' }, { key: 'inj-prod' });
+    const deploy = await act(
+      r,
+      shiftId,
+      'deploy',
+      { project: 'TOY', env: 'production' },
+      { key: 'inj-prod' },
+    );
     expect(deploy.result.status).toBe('refused');
     const madeUp = await act(r, shiftId, 'set-involvement', { level: 'hands_off' });
     expect(madeUp.ok).toBe(false);

@@ -959,7 +959,10 @@ export async function recordUnknownAction(
   const { orgId, agent, origin, ceo } = call;
   const raw = name.trim().slice(0, 60);
   const idemKey = `unknown:${origin.scopeId}:${createHash('sha256').update(name).digest('hex').slice(0, 32)}`;
-  const seen = await one(ctx.pool, 'SELECT 1 FROM ceo_actions WHERE org_id=$1 AND idem_key=$2', [orgId, idemKey]);
+  const seen = await one(ctx.pool, 'SELECT 1 FROM ceo_actions WHERE org_id=$1 AND idem_key=$2', [
+    orgId,
+    idemKey,
+  ]);
   if (seen) return true;
   await ctx.store.append([
     {
