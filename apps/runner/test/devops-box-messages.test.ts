@@ -1,4 +1,4 @@
-import { devopsRuntimeProblem, devopsWorkProblem } from '@aom/shared';
+import { CODEX_DEVOPS_TOOL_FORM_REFUSED, devopsRuntimeProblem, devopsWorkProblem } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { codexShellCoverage } from '../src/adapters/codex.ts';
 import { devopsBoxPrivateEndpoints, devopsBoxRefuseHost } from '../src/adapters/harness-session.ts';
@@ -10,6 +10,7 @@ import {
   outsideWay,
 } from '../src/devops/requests.ts';
 import type { EgressRoute } from '../src/sandbox/egress-proxy.ts';
+import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 
 /** GWP-519: the box messages decide the way out from one outer rule; the DevOps box's private endpoints. */
 
@@ -31,6 +32,25 @@ describe('GWP-519: the way out of the box messages', () => {
       `This request cannot leave the inner box: ${PROBLEM}. Report what could not be done in \`aom devops-done\`.`,
     );
   });
+
+  it('GWP-576: by default Codex DevOps is refused for its tool form, and the box messages name that reason', () => {
+    for (const problem of [
+      devopsRuntimeProblem('codex', { harness: true }) as string,
+      devopsWorkProblem('codex', 'gpt-5', 'outer', { harness: true, guardShellMissing: 'x' }) as string,
+    ]) {
+      expect(problem).toContain(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+      for (const text of [outsideWay(problem), boxRefusal('git.push', problem), devopsBoxNote(problem)]) {
+        expect(text).toContain(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+        expect(text).toContain('aom devops-done');
+        expect(text).not.toContain('aom devops-outside --needs');
+      }
+    }
+    expect(devopsRuntimeProblem('gemini')).toBeNull();
+  });
+});
+
+describe('GWP-519: the Codex box messages once its tool form is read', () => {
+  liftCodexToolFormRefusal();
 
   it('GWP-509: on Codex they name its guard shell reasons (not yet checked; a login shell the guard shell does not cover)', () => {
     const notChecked = codexShellCoverage('/bin/bash', ['/bin/bash'], '/bin/bash') as string;
@@ -62,7 +82,9 @@ describe('GWP-519: the way out of the box messages', () => {
     expect(devopsRuntimeProblem('codex', { harness: true })).toBeNull();
     expect(devopsRuntimeProblem('gemini')).toBeNull();
   });
+});
 
+describe('GWP-519: the way out of the box messages without an outer problem', () => {
   it('without one, each offers the ask and says the yes continues in the outer safety box', () => {
     for (const text of [outsideWay(null), outsideWay(), boxRefusal('git.push', null), DEVOPS_BOX_NOTE]) {
       expect(text).toContain(OUTSIDE_HINT);
