@@ -184,6 +184,23 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
   }
 }
 
+/** The environment the CLI of a harness launch starts with (before the box adds the shim folder to PATH). */
+export function harnessCliEnv(l: HarnessLaunch, shimDir?: string): Record<string, string> {
+  const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
+  if (shimDir) env.SHELL = join(shimDir, 'bash');
+  // GWP-638: the CLI of an aom-only session, and every shell it starts, gets no variable that makes bash run a startup file or an
+  // imported function. Only then: the tester's BASH_ENV bridges (GWP-102) live in sessions with a full shell.
+  if (l.aomOnlyShell) stripShellStartupEnv(env);
+  if (l.sandbox.guardShell) {
+    // the CLI starts `$SHELL -c <command>`: that is the guard shell bound over the box's bash. The marker that lets a nested
+    // shell skip the check is set by the guard shell only after a check; the CLI itself never has it.
+    env.SHELL = '/bin/bash';
+    delete env[GUARDED_MARKER];
+    stripShellStartupEnv(env);
+  }
+  return env;
+}
+
 /** The shell shims and the wrapped command of a launch whose proxy runs (see `launchInHarnessSandbox`). */
 function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): LaunchedHarness {
   const socketPath = join(dir, 'p.sock');
@@ -198,6 +215,9 @@ function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): Launched
             : l.sandbox.readonly.filter((p) => /[\\/]bin$/.test(p)),
       }
     : undefined;
+  // GWP-638: the aom-only shim and its launcher rely on bash's -p; without a bash the session does not start unprotected
+  if (aomOnly && !/bash$/.test(realShellPath()))
+    throw new Error('the aom-only shell needs bash on this computer');
   if (hidden.length || unset.length || aomOnly) {
     shimDir = join(dir, 'shim');
     mkdirSync(shimDir, { recursive: true });
@@ -228,16 +248,9 @@ function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): Launched
     ...(shimDir && l.replaceShell
       ? { shellOverride: { shim: join(shimDir, 'bash'), real: realShellPath() } }
       : {}),
+    ...(aomOnly ? { aomOnlyShell: true } : {}),
   };
-  const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
-  if (shimDir) env.SHELL = join(shimDir, 'bash');
-  if (l.sandbox.guardShell) {
-    // the CLI starts `$SHELL -c <command>`: that is the guard shell bound over the box's bash. The marker that lets a nested
-    // shell skip the check is set by the guard shell only after a check; the CLI itself never has it.
-    env.SHELL = '/bin/bash';
-    delete env[GUARDED_MARKER];
-    stripShellStartupEnv(env);
-  }
+  const env = harnessCliEnv(l, shimDir);
   const command = wrapInHarnessSandbox(input, { ...l.cmd, env });
   let done = false;
   return {

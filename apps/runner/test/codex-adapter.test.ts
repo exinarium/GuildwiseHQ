@@ -32,7 +32,7 @@ import {
   codexUsageLimit,
   isCodexAuthFailureText,
 } from '../src/adapters/codex-stream-parser.ts';
-import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
@@ -1386,6 +1386,48 @@ describe('codex in the runner harness sandbox: the adapter', () => {
       await r.adapter.start(shiftInput(r, { roleKey: 'tester', permissions: { ...PERMS, browser: true } })),
     );
     expect(r.launches).toHaveLength(3);
+  });
+
+  it('GWP-638: an aom-only session gives Codex and its shells no startup variable; a role with a shell keeps BASH_ENV', async () => {
+    const hostile = {
+      BASH_ENV: '/h/bashenv.sh',
+      ENV: '/h/env.sh',
+      SHELLOPTS: 'xtrace',
+      BASHOPTS: 'extglob',
+      'BASH_FUNC_aom%%': '() { :; }',
+    };
+    const policyOf = (l: HarnessLaunch) =>
+      l.cmd.args.find((x) => x.startsWith('shell_environment_policy')) ?? '';
+    const r = harnessRig();
+    const base = shiftInput(r);
+    // a role without a shell, and a chat
+    await drain(
+      await r.adapter.start(
+        shiftInput(r, {
+          roleKey: 'analyst',
+          permissions: { ...PERMS, allowedTools: ['read'] },
+          env: { ...base.env, ...hostile },
+        }),
+      ),
+    );
+    const chatBase = chatInput(r);
+    await drain(await r.adapter.startChat(chatInput(r, { env: { ...chatBase.env, ...hostile } })));
+    for (const l of r.launches) {
+      expect(l.aomOnlyShell).toBe(true);
+      // Codex sets shell_environment_policy on every command it starts, past the launch's own strip
+      const policy = policyOf(l);
+      expect(policy).toContain('HTTPS_PROXY');
+      for (const k of ['BASH_ENV', '"ENV"', 'SHELLOPTS', 'BASHOPTS', 'BASH_FUNC_'])
+        expect(policy, k).not.toContain(k);
+      const env = harnessCliEnv(l);
+      for (const k of Object.keys(hostile)) expect(env[k], k).toBeUndefined();
+    }
+    // a role with a shell (the tester's service bridges live in BASH_ENV): untouched
+    await drain(await r.adapter.start(shiftInput(r, { env: { ...base.env, ...hostile } })));
+    const full = r.launches.at(-1) as HarnessLaunch;
+    expect(full.aomOnlyShell).toBeUndefined();
+    for (const k of ['BASH_ENV', '"ENV"', 'SHELLOPTS', 'BASH_FUNC_']) expect(policyOf(full), k).toContain(k);
+    expect(harnessCliEnv(full).BASH_ENV).toBe('/h/bashenv.sh');
   });
 
   it('GWP-444: runs a CEO shift in the harness box with the aom-only shim, in its scratch, no extra host', async () => {
