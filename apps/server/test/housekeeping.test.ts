@@ -342,6 +342,59 @@ describe('what was left alone (AC3) and the audit record (AC4)', () => {
     }
   });
 
+  it('one conflict request while it is open, and one working-branch conflict Desk item per repository', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='conflict'`);
+    await q(`DELETE FROM desk_items WHERE subject_key=$1`, [`housekeeping_conflict:${w.repoId}`]);
+    const payload = await specNow();
+    const again = () =>
+      applyHousekeepingResult(ctx(), w.workstationId, payload, true, {
+        ...conflictResult(payload),
+        runId: randomUUID(),
+      });
+    const openItems = async () => (await conflictDesk()).filter((d) => d.status === 'open');
+    // first detection: one request, one alert
+    await again();
+    expect(await conflictRequests()).toHaveLength(1);
+    expect(await openItems()).toHaveLength(1);
+    // the same conflict again while the request is still queued: nothing new
+    await again();
+    expect(await conflictRequests()).toHaveLength(1);
+    expect(await conflictDesk()).toHaveLength(1);
+    // the first attempt failed: attempt 2 updates the one open alert instead of adding one
+    await q(`UPDATE devops_requests SET status='failed' WHERE origin='conflict' AND workstation_id=$1`, [
+      w.workstationId,
+    ]);
+    await again();
+    expect(await conflictRequests()).toHaveLength(2);
+    let items = await conflictDesk();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ status: 'open', subkind: 'conflict_attempt' });
+    expect(items[0]?.body).toContain('attempt 2 of 2');
+    // both attempts failed: the alert is closed and one pinned escalation takes its place
+    await q(`UPDATE devops_requests SET status='failed' WHERE origin='conflict' AND workstation_id=$1`, [
+      w.workstationId,
+    ]);
+    await again();
+    expect(await conflictRequests()).toHaveLength(2);
+    items = await openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ pinned: true, subkind: 'conflict_unresolved' });
+    const escalation = items[0]?.id;
+    // a fourth detection: no request, no new item, the escalation is the one open item
+    await again();
+    expect(await conflictRequests()).toHaveLength(2);
+    items = await openItems();
+    expect(items.map((d) => d.id)).toEqual([escalation]);
+    // a day later the escalation still holds: DevOps does not start again while a person decides
+    await q(
+      `UPDATE devops_requests SET created_at = now() - interval '25 hours' WHERE origin='conflict' AND workstation_id=$1`,
+      [w.workstationId],
+    );
+    await again();
+    expect(await conflictRequests()).toHaveLength(2);
+    expect((await openItems()).map((d) => d.id)).toEqual([escalation]);
+  });
+
   it('a result the server cannot apply is still recorded as a failed run, so the next tick waits for the cadence', async () => {
     await q(
       `UPDATE workstations SET housekeeping_last_at = now() - interval '48 hours', hygiene_interval_hours=24 WHERE id=$1`,
