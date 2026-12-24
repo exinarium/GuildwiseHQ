@@ -8,6 +8,7 @@ import {
   type DeskDecisionInput,
   DeskItemDecisionSchema,
   DeskItemKind,
+  deskChoiceMin,
   deskChoiceSpecOf,
   deskDecisionFor,
   deskStoredChoices,
@@ -230,6 +231,13 @@ describe('deskDecisionFor', () => {
     );
     expect(docker?.choices.map((c) => c.label)).toEqual(['Turn on Docker', 'Reject']);
     expect(docker?.recommended.choiceId).toBe('always');
+  });
+
+  it('a DevOps request with nothing to allow still has two choices: Reject (recommended) and Not needed', () => {
+    const none = deskDecisionFor(input('approval', 'devops', { data: { allowOnce: false } }));
+    expect(none?.choices.map((c) => c.id)).toEqual(['rejected', 'dismiss']);
+    expect(none?.recommended).toMatchObject({ choiceId: 'rejected', by: 'rule' });
+    expect(none?.choices.length).toBeGreaterThanOrEqual(deskChoiceMin('approval', 'devops'));
   });
 
   it('recommends a tool on the trusted list and declines one off it', () => {

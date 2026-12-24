@@ -357,12 +357,16 @@ const SPECS: DeskChoiceSpec[] = [
             ]
           : []),
         rejected('Reject'),
+        // nothing can be allowed from the Desk (no exact command, no folder to open for good): close it instead
+        ...(once || always ? [] : [dismiss()]),
       ];
       return {
         choices,
         recommended: once
           ? rec('once', 'Runs this one command; nothing else changes.')
-          : rec('always', 'Only the switch lets this request go on.'),
+          : always
+            ? rec('always', 'Only the switch lets this request go on.')
+            : rec('rejected', 'Nothing in this request can be allowed from the Desk.'),
       };
     },
   },
