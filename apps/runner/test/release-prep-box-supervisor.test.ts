@@ -162,6 +162,47 @@ describe('GWP-566: the supervisor starts a DevOps release prep in its narrowed b
     );
   }, 240_000);
 
+  it('GWP-584: the prep box is boxed: a forged refusal from it is dropped, and its allowed entry is stored untrusted', async () => {
+    const repo = makeRepo();
+    const startSha = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+    const adapter = new ScriptedAdapter(async (input, ctl) => {
+      for (const [p, t] of Object.entries(FILES)) {
+        mkdirSync(dirname(join(input.cwd, p)), { recursive: true });
+        writeFileSync(join(input.cwd, p), t);
+      }
+      const at = new Date().toISOString();
+      await ctl.post('/v1/rpc', {
+        method: 'devops.audit',
+        params: {
+          entries: [
+            {
+              at,
+              sessionRef: 'someone-else',
+              kind: 'shift',
+              decision: 'refused',
+              rule: 'docker_off',
+              command: 'echo hi',
+            },
+            { at, sessionRef: input.shiftId, kind: 'shift', decision: 'allowed', rule: 'ok', command: 'ls' },
+          ],
+        },
+      });
+      await ctl.post('/v1/report', {
+        report: { kind: 'outcome', outcomeId: 'prep_done', note: 'done', data: {} },
+      });
+    });
+    h = await startHarness({}, { adapters: new Map([['mock', adapter]]) }, repo);
+    const start = prepStart(repo.remoteNormalized, startSha, true);
+    h.server.send('shift.start', start);
+    await h.server.waitFor('shift.ended', (m) => m.shiftId === start.shiftId, 60_000);
+    await h.runner.supervisor.whenSettled(start.shiftId as string);
+    const audits = h.server.of('devops.audit').flatMap((m) => m.entries as Array<Record<string, unknown>>);
+    expect(audits.filter((e) => e.decision === 'refused')).toEqual([]);
+    expect(audits).toContainEqual(
+      expect.objectContaining({ rule: 'untrusted:ok', sessionRef: start.shiftId }),
+    );
+  }, 120_000);
+
   it('Claude Code on macOS: the prep is refused at the start with the reason, before any yes, and no session starts', async () => {
     const repo = makeRepo();
     const startSha = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
