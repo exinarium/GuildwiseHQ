@@ -399,7 +399,7 @@ export const ceoProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO ceo_delegations (id, org_id, task_id, attempt, route, who, why, reason, target_kind, target_id,
               action_id, status, deadline_at, thread_id, started_at, ended_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $16::boolean THEN $15 END)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::timestamptz, CASE WHEN $16::boolean THEN $15::timestamptz END)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.delegationId,
@@ -427,7 +427,7 @@ export const ceoProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE ceo_delegations SET status=$2, cause=$3, result=COALESCE($4, result),
-              result_untrusted = result_untrusted OR $5, ended_at = CASE WHEN $6::boolean THEN NULL ELSE $7 END
+              result_untrusted = result_untrusted OR $5, ended_at = CASE WHEN $6::boolean THEN NULL ELSE $7::timestamptz END
         WHERE id=$1`,
       [p.delegationId, p.status, p.cause, p.result ?? null, p.untrusted === true, open, e.createdAt],
     );

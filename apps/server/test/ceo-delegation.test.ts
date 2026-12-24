@@ -83,14 +83,14 @@ describe('aom ceo delegate', () => {
       params: { result: 'The site was slow during the nightly build; it is fine now.' },
       ...base,
     });
-    expect(res.error ?? res.result?.message).toBeUndefined();
+    expect(res.error).toBeUndefined();
     expect(res.result.status).toBe('executed');
     expect(res.result.message).toMatch(/^→ I do it myself: the board shows the cause already/);
     const d = (await q('SELECT * FROM ceo_delegations WHERE task_id=$1', [taskId]))[0]!;
     expect(d).toMatchObject({ attempt: 1, route: 'self', status: 'done', cause: 'self' });
     expect(d.result).toMatch(/nightly build/);
     const mem = await q(
-      `SELECT text FROM ceo_memories WHERE kind='decision' AND cls='delegation' AND source_ref=$1`,
+      `SELECT id FROM ceo_memories WHERE kind='decision' AND class='delegation' AND source_ref=$1`,
       [`delegation:${d.id}`],
     );
     expect(mem).toHaveLength(1);
