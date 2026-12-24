@@ -58,6 +58,8 @@ import {
   verdictKindOf,
   type WorktreeSpec,
   workReference,
+  RepairRequestSchema,
+  type RepairRequest,
 } from '@aom/shared';
 import { effectiveAgentSkills } from '../capabilities/agent-skills.ts';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
@@ -1496,6 +1498,13 @@ async function mergeWaiver(ctx: Ctx, cardId: string | null): Promise<{ mergeAppr
   return projectWaivesMergeApproval(p) ? { mergeApprovalWaived: true } : {};
 }
 
+/** GWP-597: the repair action the requester named (stored valid; anything that no longer parses is dropped). */
+function repairOf(req: Row): { repair?: RepairRequest } {
+  if (!req.repair || !req.card_id) return {};
+  const r = RepairRequestSchema.safeParse(req.repair);
+  return r.success ? { repair: r.data } : {};
+}
+
 /**
  * GWP-596: a request for the platform project (its card's project, or the project it names) carries the platform guard,
  * whoever asked, so the DevOps prompt lists it.
@@ -1771,6 +1780,7 @@ export async function buildDevopsShiftStart(
       access: DevOpsAccessSchema.parse(ws.devops_access ?? {}),
       ...(await mergeWaiver(ctx, req.card_id)),
       ...(await platformGuardOf(ctx, req)),
+      ...repairOf(req),
       ...(await conflictCardOf(ctx, req)),
       ...(recheck ? { recheck } : {}),
       hygiene: req.hygiene ?? undefined,

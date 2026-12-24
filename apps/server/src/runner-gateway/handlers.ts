@@ -29,6 +29,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
   TOOL_POLICY_FEATURE,
+  REPAIR_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
@@ -56,6 +57,7 @@ import {
   alignDevopsRuntime,
   applyLocalInstallChoice,
   createDevOpsRequestIn,
+  parseRequestedRepair,
   endDevopsShift,
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
@@ -1510,6 +1512,7 @@ export class RunnerHandlers {
         SAFETY_STATE_FEATURE,
         INVOLVEMENT_CHOICE_FEATURE,
         MAINTENANCE_FEATURE,
+        REPAIR_FEATURE,
         RUN_USAGE_FEATURE,
         RUN_STATUS_ACK_FEATURE,
         DELEGATE_GRANTS_FEATURE,
@@ -2080,6 +2083,10 @@ export class RunnerHandlers {
       : undefined;
     const guard = await platformDevopsGuard(this.ctx.pool, { projectId: card?.project_id }, text);
     if (guard) return [false, undefined, guard.message];
+    // GWP-597: the requester may name a repair action for its card (`aom devops --repair <action> ...`)
+    const repair = parseRequestedRepair(params.repair);
+    if (repair && 'error' in repair) return [false, undefined, repair.error];
+    if (repair && !shift.card_id) return [false, undefined, 'a repair is named only for a card'];
     // An environment problem with an open or recently answered question for the owner is not filed again here.
     const problem = problemOfText(text, conn.workstationId);
     const gate = problem
@@ -2100,6 +2107,7 @@ export class RunnerHandlers {
           orgId: agent.org_id,
           strictOrg: true,
           ...(problem ? { problemKey: problem.key } : {}),
+          ...(repair ? { repair: repair.request } : {}),
         }),
       );
     } catch (err) {

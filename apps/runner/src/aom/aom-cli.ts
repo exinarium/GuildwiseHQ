@@ -83,6 +83,18 @@ import {
   type ShiftEnvAttempt,
 } from '../session/shift-credential.ts';
 
+/** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
+function repairParamsOf(p: Parsed): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  for (const k of ['to', 'lock', 'ref', 'id']) {
+    const v = p.flags.get(k)?.[0];
+    if (v !== undefined) params[k] = v;
+  }
+  const paths = p.flags.get('path');
+  if (paths?.length) params.paths = paths;
+  return params;
+}
+
 const REPAIR_USAGE =
   'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id>  [--dry-run]';
 
@@ -2455,8 +2467,16 @@ const VERBS: Record<string, Verb> = {
       return 0;
     }
     const text = p.positionals[0] ?? one(p, 'text');
-    if (!text?.trim()) throw new UsageError('usage: aom devops "<what you need from the DevOps engineer>"');
-    const r = (await rpc(ctx, 'devops.request', { text })) as { requestId?: string; message?: string };
+    if (!text?.trim())
+      throw new UsageError(
+        'usage: aom devops "<what you need from the DevOps engineer>" [--repair <action> [--to <sha>] [--path <p>]... [--lock <name>] [--ref <ref>]]',
+      );
+    // GWP-597: a card agent may name the repair it wants for its card (DevOps decides and runs it with `aom repair`)
+    const repairAction = one(p, 'repair');
+    const r = (await rpc(ctx, 'devops.request', {
+      text,
+      ...(repairAction ? { repair: { action: repairAction, params: repairParamsOf(p) } } : {}),
+    })) as { requestId?: string; message?: string };
     ctx.io.out(
       `${r.message ?? 'Request sent to the DevOps engineer.'}${r.requestId ? ` (request ${r.requestId})` : ''}\n`,
     );
@@ -3092,16 +3112,9 @@ const VERBS: Record<string, Verb> = {
   repair: async (ctx, p) => {
     const action = p.positionals[0];
     if (!action) throw new UsageError(REPAIR_USAGE);
-    const params: Record<string, unknown> = {};
-    for (const k of ['to', 'lock', 'ref', 'id']) {
-      const v = one(p, k);
-      if (v !== undefined) params[k] = v;
-    }
-    const paths = p.flags.get('path');
-    if (paths?.length) params.paths = paths;
     const r = (await rpc(ctx, 'devops.repair', {
       action,
-      params,
+      params: repairParamsOf(p),
       ...(has(p, 'dry-run') ? { dryRun: true } : {}),
     })) as { id?: string; decision?: string; report?: string };
     ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
