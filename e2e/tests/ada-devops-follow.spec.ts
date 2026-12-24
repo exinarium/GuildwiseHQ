@@ -104,24 +104,17 @@ const fileRequest = async (
     `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind, requested_by_id,
        requested_by_name, card_id, summary, status, result_summary, origin, created_at, updated_at)
      VALUES ($1,$2,$3,$4,$5,'agent',$6,'Ada',$7,$8,$9,$10,'ceo',$11,$11)`,
-    [
-      id,
-      orgId,
-      workstationId,
-      devopsAgentId,
-      threadId,
-      adaId,
-      cardId,
-      summary,
-      status,
-      resultSummary,
-      at,
-    ],
+    [id, orgId, workstationId, devopsAgentId, threadId, adaId, cardId, summary, status, resultSummary, at],
   );
   return id;
 };
 const requestRow = async (id: string) =>
-  (await q<Record<string, any>>('SELECT * FROM devops_requests WHERE id=$1', [id]))[0]!;
+  (
+    await q<{ ada_closed_at: Date | null; ada_close_outcome: string | null; ada_close_note: string | null }>(
+      'SELECT * FROM devops_requests WHERE id=$1',
+      [id],
+    )
+  )[0]!;
 const cardNotes = async (cardId: string) =>
   (
     await q<{ body: string }>(
@@ -299,7 +292,7 @@ test('AC2: a request open on an offline workstation wakes Ada once with the grou
     90_000,
   );
   expect(rows.filter((x) => x.key === `devops:${id}:offline`)).toHaveLength(1);
-  const wake = await q<{ detail: any; untrusted: boolean }>(
+  const wake = await q<{ detail: { ground?: string; next?: string }; untrusted: boolean }>(
     `SELECT detail, untrusted FROM ceo_wakes WHERE org_id=$1 AND detail->>'request'=$2`,
     [orgId, id],
   );
