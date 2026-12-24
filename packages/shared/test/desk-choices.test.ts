@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DESK_CHOICE_SPECS,
+  DESK_CHOICE_SUBKINDS,
+  type DeskDecisionInput,
+  DeskItemDecisionSchema,
+  DeskItemKind,
+  deskChoiceSpecOf,
+  deskDecisionFor,
+  PHASE_DESK_SUBKIND,
+  PLATFORM_DESK_SUBKIND,
+  RELEASE_SIGNATURE_SUBKIND,
+  SIZE_EXCEPTION_SUBKIND,
+  WORKING_BRANCH_SUBKIND,
+} from '../src/index.ts';
+
+/** The decision subkinds the server classifies as "Waiting on you" (apps/server queries/desk-attention.ts). */
+const SERVER_DECISION_SUBKINDS = [
+  'approval_step',
+  'large_merge',
+  'requirement_gap',
+  'manual_qa',
+  'journey_gate',
+  'workstation_hold',
+  'workstation_local_step',
+  'devops',
+  RELEASE_SIGNATURE_SUBKIND,
+  'ship_release',
+  PLATFORM_DESK_SUBKIND.deployApproval,
+  PLATFORM_DESK_SUBKIND.downtimeApproval,
+  'ceo_permission',
+  'ci_blocked',
+];
+
+/** The approval subkinds the Desk draws its own buttons for. */
+const RENDERED_SUBKINDS = [
+  'ceo_recommendation',
+  'taste_rule',
+  'standing_order',
+  'repo_create',
+  'pack_assignment',
+  'playbook_workstation',
+  SIZE_EXCEPTION_SUBKIND,
+  'outbound',
+  PHASE_DESK_SUBKIND.proposal,
+  PHASE_DESK_SUBKIND.done,
+  PHASE_DESK_SUBKIND.results,
+  'journey_wait_escalated',
+  'journey_wait_link',
+  WORKING_BRANCH_SUBKIND,
+  'unmapped_ticket',
+  'loop_parked',
+  'repeat_question',
+  'repeat_loop',
+  'conflict_unresolved',
+  'stop_loss',
+  'tester_loop',
+  'needs_split',
+  'needs_split_question',
+  'batch_question',
+];
+
+const KIND_OF: Record<string, DeskItemKind> = {
+  manual_qa: 'approval',
+  phase_results: 'alert',
+  workstation_local_step: 'alert',
+  vault_conflict: 'escalation',
+  budget_paused: 'alert',
+  repo_create_failed: 'alert',
+  release_failed: 'alert',
+};
+
+function input(kind: DeskItemKind, subkind: string | null, over: Partial<DeskDecisionInput> = {}): DeskDecisionInput {
+  return {
+    kind,
+    subkind,
+    status: 'open',
+    blocking: true,
+    isDecision: kind === 'approval',
+    options: [
+      { id: 'o1', label: 'First' },
+      { id: 'o2', label: 'Second' },
+    ],
+    recommendation: null,
+    ...over,
+  };
+}
+
+function check(kind: DeskItemKind, subkind: string | null) {
+  const spec = deskChoiceSpecOf(kind, subkind);
+  expect(spec, `${kind}/${subkind} has a registry entry`).not.toBeNull();
+  const d = deskDecisionFor(input(kind, subkind));
+  expect(d, `${kind}/${subkind} has a decision`).not.toBeNull();
+  const decision = DeskItemDecisionSchema.parse(d);
+  expect(decision.choices.length, `${kind}/${subkind} choices`).toBeGreaterThanOrEqual(spec?.min ?? 2);
+  const ids = decision.choices.map((ch) => ch.id);
+  expect(new Set(ids).size, `${kind}/${subkind} unique ids`).toBe(ids.length);
+  expect(ids).toContain(decision.recommended.choiceId);
+  expect(decision.recommended.reason.length).toBeGreaterThan(0);
+  expect(decision.recommended.reason.length).toBeLessThanOrEqual(200);
+  expect(decision.recommended.reason).not.toMatch(/\n/);
+  for (const ch of decision.choices) expect(['optional', 'none']).toContain(ch.note);
+}
+
+describe('desk choice registry', () => {
+  it.each(DESK_CHOICE_SUBKINDS.map((s) => [s]))('%s has complete choices and a recommendation', (subkind) => {
+    check(KIND_OF[subkind] ?? 'approval', subkind);
+  });
+
+  it.each(DeskItemKind.options.filter((k) => k !== 'rating').map((k) => [k]))(
+    'kind %s (no subkind) falls back to complete choices',
+    (kind) => check(kind, null),
+  );
+
+  it('covers every decision subkind the server waits on and every subkind the Desk draws', () => {
+    for (const s of [...SERVER_DECISION_SUBKINDS, ...RENDERED_SUBKINDS]) {
+      expect(DESK_CHOICE_SUBKINDS, s).toContain(s);
+    }
+  });
+
+  it('has one entry per key', () => {
+    const keys = DESK_CHOICE_SPECS.map((s) => s.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('no choice requires a note', () => {
+    for (const s of DESK_CHOICE_SUBKINDS) {
+      const d = deskDecisionFor(input(KIND_OF[s] ?? 'approval', s));
+      for (const ch of d?.choices ?? []) expect(ch.note).not.toBe('required');
+    }
+  });
+});
+
+describe('deskDecisionFor', () => {
+  it('is null for closed items, ratings and plain notices', () => {
+    expect(deskDecisionFor(input('approval', 'large_merge', { status: 'resolved' }))).toBeNull();
+    expect(deskDecisionFor(input('rating', null))).toBeNull();
+    expect(deskDecisionFor(input('alert', 'platform_bug', { blocking: false }))).toBeNull();
+  });
+
+  it('uses the rule default when nobody recommends', () => {
+    const d = deskDecisionFor(input('approval', 'requirement_gap'));
+    expect(d?.recommended).toMatchObject({ choiceId: 'rejected', by: 'rule' });
+  });
+
+  it("prefers Ada's recommendation over the asker's and the rule", () => {
+    const d = deskDecisionFor(
+      input('approval', 'requirement_gap', {
+        recommendation: 'rejected',
+        ada: { option: null, text: 'Finish anyway', reason: 'Only a doc link is missing.\nMore text.' },
+      }),
+    );
+    expect(d?.recommended).toEqual({ choiceId: 'approved', reason: 'Only a doc link is missing.', by: 'ada' });
+  });
+
+  it("uses the asker's recommendation with its reason", () => {
+    const d = deskDecisionFor(
+      input('question', null, { recommendation: 'o2', recommendationReason: 'Cheaper.', askerName: 'Barbara' }),
+    );
+    expect(d?.recommended).toEqual({ choiceId: 'o2', reason: 'Cheaper.', by: 'asker' });
+    const plain = deskDecisionFor(input('question', null, { recommendation: 'o1', askerName: 'Barbara' }));
+    expect(plain?.recommended.reason).toBe('Barbara recommends this option.');
+  });
+
+  it('ignores a recommendation that maps to no choice', () => {
+    const d = deskDecisionFor(input('approval', 'large_merge', { ada: { text: 'maybe merge it later' } }));
+    expect(d?.recommended.by).toBe('rule');
+  });
+
+  it('gives a question without options complete choices (no free text needed)', () => {
+    const d = deskDecisionFor(input('question', null, { options: [] }));
+    expect(d?.choices.map((ch) => ch.id)).toEqual(['own_judgement', 'dismiss']);
+    expect(d?.recommended.choiceId).toBe('own_judgement');
+  });
+
+  it('gives a legacy parked loop without options its card choices', () => {
+    const d = deskDecisionFor(input('escalation', 'loop_parked', { options: [] }));
+    expect(d?.choices.map((ch) => ch.id)).toEqual(['to_ba', 'retry', 'cancel_card']);
+    expect(d?.recommended.choiceId).toBe('to_ba');
+  });
+
+  it('reports the passkey only from the input, never on its own', () => {
+    const without = deskDecisionFor(input('approval', 'large_merge'));
+    const withKey = deskDecisionFor(input('approval', 'large_merge', { passkey: true }));
+    expect(without?.choices.find((c) => c.id === 'approved')?.passkey).toBe(false);
+    expect(withKey?.choices.find((c) => c.id === 'approved')?.passkey).toBe(true);
+  });
+
+  it('offers a CI fix card only when the environment offers it', () => {
+    const repos = [{ repoName: 'web', commit: 'abc', state: 'failed', link: '' }];
+    const off = deskDecisionFor(input('alert', 'ci_blocked', { isDecision: true, data: { repos } }));
+    expect(off?.choices.map((c) => c.id)).toEqual(['run_ci', 'acknowledged']);
+    expect(off?.recommended.reason).toContain('web');
+    const on = deskDecisionFor(input('alert', 'ci_blocked', { isDecision: true, ciFixCard: true }));
+    expect(on?.recommended.choiceId).toBe('fix_card');
+  });
+
+  it('recommends a tool on the trusted list and declines one off it', () => {
+    expect(deskDecisionFor(input('tool', null, { data: { onList: true } }))?.recommended.choiceId).toBe('approved');
+    expect(deskDecisionFor(input('tool', null, { data: { onList: false } }))?.recommended.choiceId).toBe('rejected');
+  });
+});
