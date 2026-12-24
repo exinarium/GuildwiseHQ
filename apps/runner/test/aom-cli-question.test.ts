@@ -98,7 +98,9 @@ describe('aom question: topic and keep-blocked-until', () => {
       recommend: 1,
       recommendWhy: 'The repository already uses spaces.',
     });
-    expect(await t.run('question', '--text', 'x', '--option', 'a', '--option', 'b', '--recommend', '0')).toBe(0);
+    expect(await t.run('question', '--text', 'x', '--option', 'a', '--option', 'b', '--recommend', '0')).toBe(
+      0,
+    );
     expect(t.reports[1]).not.toHaveProperty('recommendWhy');
   });
 

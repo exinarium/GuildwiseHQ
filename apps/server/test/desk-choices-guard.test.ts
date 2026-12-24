@@ -66,15 +66,13 @@ describe('desk choices guard', () => {
     expect(missingChoices(question({ options: universal, recommendation: 'own_judgement' }))).toBe(
       QUESTION_CHOICES_REQUIRED,
     );
-    expect(
-      missingChoices(question({ options: [two[0], ...universal], recommendation: 'o0' })),
-    ).toBe(QUESTION_CHOICES_REQUIRED);
-    expect(
-      missingChoices(question({ options: [...two, ...universal], recommendation: 'dismiss' })),
-    ).toBe(QUESTION_CHOICES_REQUIRED);
-    expect(
-      missingChoices(question({ options: [...two, ...universal], recommendation: 'o1' })),
-    ).toBeNull();
+    expect(missingChoices(question({ options: [two[0], ...universal], recommendation: 'o0' }))).toBe(
+      QUESTION_CHOICES_REQUIRED,
+    );
+    expect(missingChoices(question({ options: [...two, ...universal], recommendation: 'dismiss' }))).toBe(
+      QUESTION_CHOICES_REQUIRED,
+    );
+    expect(missingChoices(question({ options: [...two, ...universal], recommendation: 'o1' }))).toBeNull();
   });
 
   it('(d) accepts two options and a recommendation, also a non-blocking one', () => {

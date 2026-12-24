@@ -547,16 +547,24 @@ const SPECS: DeskChoiceSpec[] = [
     min: 2,
     // A repository conflict (no card) stores its own subset (no "Cancel the card"); its stored options are its buttons.
     build: (i) => ({
-      choices: i.options.length > 0 ? storedOptions(i) : [
-        c(
-          'resolved',
-          'I resolved it: carry on',
-          { via: 'answer', optionId: 'resolved' },
-          { note: 'optional' },
-        ),
-        c('retry', 'Let DevOps try again', { via: 'answer', optionId: 'retry' }, { note: 'optional' }),
-        c('cancel_card', 'Cancel the card', { via: 'answer', optionId: 'cancel_card' }, { note: 'optional' }),
-      ],
+      choices:
+        i.options.length > 0
+          ? storedOptions(i)
+          : [
+              c(
+                'resolved',
+                'I resolved it: carry on',
+                { via: 'answer', optionId: 'resolved' },
+                { note: 'optional' },
+              ),
+              c('retry', 'Let DevOps try again', { via: 'answer', optionId: 'retry' }, { note: 'optional' }),
+              c(
+                'cancel_card',
+                'Cancel the card',
+                { via: 'answer', optionId: 'cancel_card' },
+                { note: 'optional' },
+              ),
+            ],
       recommended: rec('retry', 'DevOps tries once more on the latest branch.'),
     }),
   },

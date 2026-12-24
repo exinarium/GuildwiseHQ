@@ -1,11 +1,6 @@
 import { handlesNote, packAgentSection } from '../capabilities/pack-team.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
-import {
-  AOM_NO_PIPES_NOTE,
-  commandForOutcome,
-  QUESTION_CHOICES_NOTE,
-  QUESTION_COMMAND,
-} from './commands.ts';
+import { AOM_NO_PIPES_NOTE, commandForOutcome, QUESTION_CHOICES_NOTE, QUESTION_COMMAND } from './commands.ts';
 
 /** The boundaries of a card that works in a repository. */
 const BOUNDARIES = [

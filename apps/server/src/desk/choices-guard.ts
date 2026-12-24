@@ -32,8 +32,7 @@ export function missingChoices(input: AppendInput): string | null {
   if (kind === 'question' && p.askedBy?.kind === 'agent' && !subkind) {
     const own = options.filter((o) => !UNIVERSAL_CHOICE_IDS.has(o.id));
     if (own.length < 2) return QUESTION_CHOICES_REQUIRED;
-    if (!p.recommendation || !own.some((o) => o.id === p.recommendation))
-      return QUESTION_CHOICES_REQUIRED;
+    if (!p.recommendation || !own.some((o) => o.id === p.recommendation)) return QUESTION_CHOICES_REQUIRED;
   }
   const decision = deskDecisionFor({
     kind,
