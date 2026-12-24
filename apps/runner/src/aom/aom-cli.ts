@@ -2352,7 +2352,7 @@ const VERBS: Record<string, Verb> = {
     );
   },
   block: async (ctx, p) => {
-    const usage = 'usage: aom block --on dependency <card-ref> [--card <REF>]';
+    const usage = 'usage: aom block --on dependency <card-ref> [--kind code|order] [--card <REF>]';
     const on = one(p, 'on');
     if (on === undefined) throw new UsageError(usage);
     if (on !== 'dependency')
@@ -2361,8 +2361,12 @@ const VERBS: Record<string, Verb> = {
       );
     const ref = p.positionals[0];
     if (!ref) throw new UsageError(usage);
+    const kind = one(p, 'kind');
+    if (kind !== undefined && kind !== 'code' && kind !== 'order')
+      throw new UsageError(`--kind is code or order (got: ${kind}). ${usage}`);
     const r = (await rpc(ctx, 'card.depend', {
       on: ref,
+      ...(kind ? { kind } : {}),
       ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
     })) as { message?: string } | undefined;
     ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
@@ -3812,7 +3816,7 @@ export const USAGE = `usage: aom <verb> [options]
   comment --note "<text>"                    post a note without ending the shift
   question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
-  block --on dependency <REF> [--card <REF>]   architect/planner/BA: this card waits for another card (only its design may run until that one has merged)
+  block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note
   group set <id> [--card <REF>] | group clear [--card <REF>]   planner/architect/BA: put an open card in a group (one builder works a group in order) or take it out

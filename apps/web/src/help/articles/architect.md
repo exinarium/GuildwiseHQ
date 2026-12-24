@@ -47,6 +47,10 @@ When a repository has a main branch and a different working branch, the runner m
 - It **never pushes** itself: the runner publishes the card branch for it.
 - It may design a card before the cards it depends on have *landed* (merged into the working branch, even while they wait in Manual QA): it works in a read-only copy of the working branch, writes down its assumptions, and reviews them in a short follow-up shift once the dependencies have landed. Only then does the card go to build.
 
+### Waits between cards {#dependency-kinds}
+
+Every dependency has a kind, shown on the card's **Depends on** panel. **Needs the code** (the default, and every dependency recorded before kinds existed): the card needs the other card's code, so only planning and design run until that card has landed. **Only the order**: the card only has to land after the other one, so it is planned, designed, built, reviewed and tested at once and waits in Finalize until the other card has landed; it then continues on its own. If the other card landed with code after this card was reviewed, this card first goes back to Build to take the working branch, and its checks, review and tests run again before it merges, so nothing lands untested. The BA, planner or architect sets the kind with `aom block --on dependency <card> --kind code|order` and changes it by running the command again with the other kind. A card with a pull request counts as landed once it is done, even if its pull request is not merged yet on the code host.
+
 ## Organisation source folder {#source-folder}
 
 Open **Workstations**, expand your workstation and find the row **Organisation source folder** (only the workstation's owner sees it; it is set per organization, for the one you are working in). The architect may read every repository in the folder, read-only; secret files stay blocked.
