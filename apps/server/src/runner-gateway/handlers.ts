@@ -230,7 +230,7 @@ import {
   failCommandFinal,
   requeueSentCommands,
 } from './commands-queue.ts';
-import { consultAskRpc, consultRpc, consultShowRpc } from './consult-rpc.ts';
+import { consultAskRpc, consultReplyRpc, consultRpc, consultShowRpc } from './consult-rpc.ts';
 import { diskLimitsWire } from './disk-limits.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
@@ -2196,6 +2196,8 @@ export class RunnerHandlers {
         return reply(...(await consultAskRpc(ctx, shift, (msg.params ?? {}) as Record<string, unknown>)));
       if (msg.method === 'consult.show')
         return reply(...(await consultShowRpc(ctx, shift, (msg.params ?? {}) as Record<string, unknown>)));
+      if (msg.method === 'consult.reply')
+        return reply(...(await consultReplyRpc(ctx, shift, (msg.params ?? {}) as Record<string, unknown>)));
       if (msg.method === 'ledger.search') return reply(true, await ledgerSearchRpc(ctx, shift, msg.params));
       // `aom playbook run`: a guided session for the agent's manager, only for a playbook the agent was granted.
       if (msg.method === 'playbook.run')

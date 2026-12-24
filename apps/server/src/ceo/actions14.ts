@@ -23,6 +23,7 @@ import { userActor } from '../commands/common.ts';
 import {
   consultAllowanceProblem,
   consultRecommendKey,
+  endConsultation,
   isOpenRefused,
   openConsultation,
   recordAskerReply,
@@ -68,8 +69,13 @@ const ConsultP = z
     branch: z.string().trim().min(1).max(200).optional(),
     rounds: z.coerce.number().int().min(1).max(10).optional(),
     minutes: z.coerce.number().int().min(1).max(120).optional(),
+    /** A group conversation (2 to 5 agents): shared turns, one outcome, the limits counted for the whole group. */
+    group: z.coerce.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((p) => !p.group || p.agent.length >= 2, {
+    message: 'a group consultation needs at least two agents (--agent a --agent b)',
+  });
 type ConsultP = z.infer<typeof ConsultP>;
 
 const consult: ActionDef<ConsultP> = {
@@ -142,11 +148,22 @@ const consult: ActionDef<ConsultP> = {
         ...(p.branch ? { branch: p.branch } : {}),
         ...(p.rounds ? { rounds: p.rounds } : {}),
         ...(p.minutes ? { minutes: p.minutes } : {}),
+        ...(p.group ? { kind: 'group' as const } : {}),
       }),
     );
     if (isOpenRefused(r))
       return { message: `Not opened: ${r.detail}`, result: { refused: r.refused, code: r.code } };
     env.ctx.services.dispatcher.trigger();
+    if (p.group)
+      return {
+        message: `Opened a group consultation with ${pr.subjectLabel}: they take turns, propose, agree or vote no answer, and it ends with one outcome (by ${r.deadlineAt.toISOString()} at the latest, ${r.maxRounds} round(s) of every participant). You moderate it: \`consult-close\` ends it with your own outcome.`,
+        result: {
+          consultationId: r.consultationId,
+          deadlineAt: r.deadlineAt.toISOString(),
+          maxRounds: r.maxRounds,
+          group: true,
+        },
+      };
     return {
       message: `Asked ${pr.subjectLabel}. The answer comes back as a consultation_result wake (by ${r.deadlineAt.toISOString()} at the latest, ${r.maxRounds} round(s)).`,
       result: {
@@ -215,6 +232,62 @@ const consultReply: ActionDef<ConsultReplyP> = {
       message:
         r.status === 'ended' ? 'The consultation is ended.' : 'Replied; the colleague takes the next round.',
       result: { consultationId: id, status: r.status },
+    };
+  },
+};
+
+const ConsultCloseP = z
+  .object({
+    id: z.uuid(),
+    outcome: z.enum(['answer', 'decision', 'no_answer']),
+    text: z.string().trim().min(3).max(2000),
+  })
+  .strict();
+type ConsultCloseP = z.infer<typeof ConsultCloseP>;
+
+/**
+ * Ada closes a group consultation she moderates with one outcome of her own (the group's last proposal, a decision, or no
+ * answer). It changes nothing else: the outcome is advice, like every consultation outcome.
+ */
+const consultClose: ActionDef<ConsultCloseP> = {
+  cls: 'consult.agent',
+  schema: ConsultCloseP,
+  undoable: false,
+  describe: (p, pr) => `Close ${pr.subjectLabel} (${p.outcome})`,
+  async prepare(env, p) {
+    const c = await one(env.ctx.pool, 'SELECT * FROM consultations WHERE id=$1 AND org_id=$2', [
+      p.id,
+      env.orgId,
+    ]);
+    if (!c) return refuse(`consultation ${p.id} not found`);
+    const base = {
+      subjectKind: 'consultation',
+      subjectId: c.id as string,
+      subjectLabel: 'the group consultation',
+      boundedBySubject: true,
+    };
+    if (c.kind !== 'group') return { ...base, refuse: 'only a group consultation is closed this way' };
+    if (c.asker_agent_id !== env.agentId)
+      return { ...base, refuse: 'only the one who opened the group closes it' };
+    if (c.status === 'ended') return { ...base, refuse: `the consultation already ended (${c.outcome})` };
+    return { ...base, data: { consultation: c } };
+  },
+  async execute(env, p, pr) {
+    const id = pr.subjectId;
+    const r = await withAppendTx(env.ctx.pool, (tx) =>
+      endConsultation(
+        env.ctx,
+        tx,
+        id,
+        p.outcome,
+        p.outcome === 'no_answer' ? 'asker_ended' : 'answered',
+        `Closed by the moderator: ${p.text}`,
+      ),
+    );
+    env.ctx.services.dispatcher.trigger();
+    return {
+      message: r.ended ? `The group consultation is closed (${p.outcome}).` : 'It had already ended.',
+      result: { consultationId: id, outcome: p.outcome, ended: r.ended },
     };
   },
 };
@@ -366,5 +439,6 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
 export const ACTIONS14: Partial<Record<CeoActionName, ActionDef>> = {
   consult,
   'consult-reply': consultReply,
+  'consult-close': consultClose,
   'finish-with-gap': finishWithGap,
 };
