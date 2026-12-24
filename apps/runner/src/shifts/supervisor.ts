@@ -3330,7 +3330,9 @@ export class ShiftSupervisor {
           : {}),
         ...(s.scratchClone ? { boxReadOnly: s.scratchClone.protectedPaths } : {}),
         ...(s.browserMcp ? { browserMcp: true as const } : {}),
-        ...(ceoProfile.kind === 'read_box' ? { ceoReadBox: true } : {}),
+        ...(ceoProfile.kind === 'read_box'
+          ? { ceoReadBox: true, ceoReadClones: registeredFolders.map((f) => f.path) }
+          : {}),
         ...(s.devopsMode === 'outside'
           ? {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),

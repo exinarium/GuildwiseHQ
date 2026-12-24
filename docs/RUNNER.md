@@ -407,9 +407,11 @@ through the server's CEO actions and policy.
 - **The box:** the outer box without the git sign-in (`~/.ssh`, `~/.gitconfig`), without the tool folder and without the card
   worktrees folder. The project clones are bound read-only with secret files (`.env`, keys, certificates) masked, the vaults are
   read-only, the working folder is the shift's scratch, and the only way out is the model route (no web search) and the `aom`
-  socket. Claude Code runs in `dontAsk` with `aom`, read-only `git` and shell verbs, and secret reads denied.
+  socket. Claude Code runs in `dontAsk` with `aom`, read-only `git` and shell verbs, and secret reads denied. On macOS the Seatbelt
+  profile denies reading the same secret files and folders the Linux box masks (taken from the same mount plan), so a shell
+  command cannot print them either.
 - **Fail closed:** if the box cannot start (a missing sandbox, a binary in a writable folder, a backend model), the shift starts in
-  today's restricted profile and the clones are dropped. The runner log says `CEO read box: ...; the shift runs restricted`.
+  today's restricted profile and only the clones are dropped: the organization vaults stay readable as before. The runner log says `CEO read box: ...; the shift runs restricted`.
 - **Logs:** `aom ceo diag workstation <name> --kind shifts` lists the organization's shifts from the server; `--name
   <shiftId>.jsonl` reads one, only if that shift belongs to the organization. Runner, service, env, audit and server logs stay with
   the owner's full-power chat; asking for them from a wake is refused and recorded.

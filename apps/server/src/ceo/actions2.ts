@@ -818,7 +818,14 @@ const applyRec: ActionDef<z.infer<typeof RecP>> = {
     const listed = (await listRecommendations(env.ctx, who(env))).find((l) => l.rec.id === p.id);
     if (!listed) return refuse('that recommendation no longer applies');
     const rec = listed.rec;
-    const base = { subjectKind: 'hr', subjectId: rec.id, subjectLabel: truncate(rec.title, 120) };
+    // GWP-600: a recommendation about the CEO's own agent is a change to its own rights (the owner-only floor records it)
+    const target = (rec.action as { agentId?: string }).agentId;
+    const base = {
+      subjectKind: 'hr',
+      subjectId: rec.id,
+      subjectLabel: truncate(rec.title, 120),
+      ...(target ? { targetAgentId: target } : {}),
+    };
     if (rec.action.type === 'none' || !rec.canApply)
       return { ...base, refuse: 'this recommendation is advice only' };
     return { ...base, classOverride: REC_CLASS[rec.action.type] ?? 'hr.apply_recommendation', data: { rec } };

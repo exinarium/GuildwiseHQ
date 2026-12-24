@@ -711,8 +711,14 @@ function shiftPrepare(): (env: ActionEnv, p: z.infer<typeof ShiftP>) => Promise<
       subjectLabel: `${s.agent_name}${s.card_ref ? ` on ${s.card_ref}` : ` (${s.kind})`}`,
     };
     if (s.status === 'ended') return { ...base, refuse: 'the shift has already ended' };
+    // GWP-600: targetsSelf, so a woken CEO's attempt on its own shift is recorded by the owner-only floor
     if (s.kind === 'ceo' || s.agent_id === env.agentId)
-      return { ...base, refuse: 'the CEO does not stop its own shifts' };
+      return {
+        ...base,
+        targetAgentId: s.agent_id as string,
+        targetsSelf: true,
+        refuse: 'the CEO does not stop its own shifts',
+      };
     return { ...base, data: { shift: s } };
   };
 }

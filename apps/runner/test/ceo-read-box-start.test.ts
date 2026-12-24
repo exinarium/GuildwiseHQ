@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
-import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
+import { ClaudeCodeAdapter, ceoReadBoxFallback } from '../src/adapters/claude-code.ts';
 import type { RuntimeSession } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -40,6 +40,8 @@ exit 0
   const clone = join(t, 'repos', 'toy');
   mkdirSync(clone, { recursive: true });
   writeFileSync(join(clone, '.env'), 'SECRET=1\n');
+  const vault = join(t, 'vaults', 'org');
+  mkdirSync(vault, { recursive: true });
   const adapter = new ClaudeCodeAdapter(
     ClaudeRuntimeConfigSchema.parse({
       bin,
@@ -78,7 +80,7 @@ exit 0
     for await (const _ of s.events());
     return JSON.parse(readFileSync(join(t, `own-${tag}`, 'settings.json'), 'utf8'));
   };
-  return { shift, clone, adapter };
+  return { shift, clone, vault, adapter };
 }
 
 describe('a woken CEO shift whose read box cannot start (GWP-600 fail closed)', () => {
@@ -106,5 +108,38 @@ describe('a woken CEO shift whose read box cannot start (GWP-600 fail closed)', 
     } finally {
       delete process.env.AOM_CLAUDE_SMOKE;
     }
+  });
+});
+
+describe('the read-box fallback keeps the organization vaults (GWP-600 regression)', () => {
+  it("with a vault folder in readDirs the fallback settings equal the plain shift's and still list the vault", async () => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await setup();
+      const plain = await s.shift('vplain', { readDirs: [s.vault] });
+      const asked = await s.shift('vasked', {
+        ceoReadBox: true,
+        ceoReadClones: [s.clone],
+        readDirs: [s.clone, s.vault],
+      });
+      expect(asked.permissions).toEqual(plain.permissions);
+      expect(JSON.stringify(plain)).toContain(s.vault);
+      expect(JSON.stringify(asked)).toContain(s.vault);
+      expect(JSON.stringify(asked)).not.toContain(s.clone);
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  });
+
+  it('drops only the clones; without the clone list it drops every read folder (fail closed)', () => {
+    const out = ceoReadBoxFallback({
+      ceoReadBox: true,
+      ceoReadClones: ['/r/p'],
+      readDirs: ['/r/p', '/v/org', '/v/project'],
+    });
+    expect(out.readDirs).toEqual(['/v/org', '/v/project']);
+    expect(out.ceoReadBox).toBe(false);
+    expect('ceoReadClones' in out).toBe(false);
+    expect(ceoReadBoxFallback({ readDirs: ['/r/p', '/v/org'] }).readDirs).toEqual([]);
   });
 });

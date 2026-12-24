@@ -715,7 +715,22 @@ export async function showCi(ctx: Ctx, orgId: string, ref: string): Promise<stri
  */
 async function wakeDiag(ctx: Ctx, call: CeoCall, rpc: Extract<CeoRpc, { op: 'diag' }>): Promise<Reply> {
   const { orgId, agent, origin } = call;
-  if (rpc.target !== 'workstation' || rpc.kind !== 'shifts' || origin.fromKey) {
+  // the answer of an earlier request (`aom ceo diag` polls with the request id alone): only a shift-log request for a shift of
+  // this organization, never another diagnostics answer
+  if (rpc.target === 'workstation' && rpc.requestId && !origin.fromKey) {
+    const req = await one<{ kind: unknown; name: unknown }>(
+      ctx.pool,
+      `SELECT payload->>'kind' AS kind, payload->>'name' AS name FROM runner_commands
+        WHERE id=$1 AND type='runner.diagnostics'`,
+      [rpc.requestId],
+    );
+    const shiftId = req?.kind === 'shifts' && typeof req.name === 'string' ? shiftLogId(req.name) : undefined;
+    if (shiftId && (await orgShift(ctx, orgId, shiftId)))
+      return [true, await collectWorkstationDiagnostics(ctx, orgId, rpc.requestId)];
+    await recordOwnerOnlyRead(ctx, orgId, agent.id as string, origin, rpc);
+    return [false, undefined, "in a wake you collect only this organization's shift-log requests"];
+  }
+  if (rpc.target !== 'workstation' || rpc.kind !== 'shifts' || rpc.requestId || origin.fromKey) {
     await recordOwnerOnlyRead(ctx, orgId, agent.id as string, origin, rpc);
     return [
       false,
@@ -723,16 +738,11 @@ async function wakeDiag(ctx: Ctx, call: CeoCall, rpc: Extract<CeoRpc, { op: 'dia
       "in a wake you read only this organization's shift logs (`aom ceo diag workstation <name> --kind shifts [--name <shiftId>.jsonl]`); other diagnostics belong to the owner's full-power chat",
     ];
   }
-  if (rpc.requestId) return [true, await collectWorkstationDiagnostics(ctx, orgId, rpc.requestId)];
   if (!rpc.name) return [true, { text: await orgShiftList(ctx, orgId) }];
-  const m = /^([0-9a-f-]{36})\.jsonl$/.exec(rpc.name);
-  if (!m) return [false, undefined, 'give the log as <shiftId>.jsonl'];
-  const own = await one(
-    ctx.pool,
-    `SELECT s.id FROM shifts s JOIN agents a ON a.id = s.agent_id WHERE s.id::text=$1 AND a.org_id=$2`,
-    [m[1], orgId],
-  );
-  if (!own) return [false, undefined, 'that log is not a shift of this organization'];
+  const id = shiftLogId(rpc.name);
+  if (!id) return [false, undefined, 'give the log as <shiftId>.jsonl'];
+  if (!(await orgShift(ctx, orgId, id)))
+    return [false, undefined, 'that log is not a shift of this organization'];
   if (!rpc.ref) return [false, undefined, 'give the workstation: aom ceo diag workstation <name>'];
   return [
     true,
@@ -743,6 +753,18 @@ async function wakeDiag(ctx: Ctx, call: CeoCall, rpc: Extract<CeoRpc, { op: 'dia
       ...(rpc.grep ? { grep: rpc.grep } : {}),
     }),
   ];
+}
+
+/** The shift id of a shift log name (`<uuid>.jsonl`), or undefined. */
+const shiftLogId = (name: string): string | undefined => /^([0-9a-f-]{36})\.jsonl$/.exec(name)?.[1];
+
+/** Is the shift one of this organization's (joined through its agent)? */
+async function orgShift(ctx: Ctx, orgId: string, shiftId: string): Promise<boolean> {
+  return !!(await one(
+    ctx.pool,
+    `SELECT s.id FROM shifts s JOIN agents a ON a.id = s.agent_id WHERE s.id::text=$1 AND a.org_id=$2`,
+    [shiftId, orgId],
+  ));
 }
 
 /** The organization's recent shifts, from the server's own table (never the runner's folder, which holds every organization). */

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildCeoReadBoxSettings, buildCeoSettings } from '../src/adapters/claude-policy.ts';
 import { type BoxPlanInput, boxSandbox, boxWorkDirs } from '../src/box/launch.ts';
-import { macDevopsProfile } from '../src/box/macos-profile.ts';
+import { macCeoReadBoxReads } from '../src/box/macos-launch.ts';
+import { lit, macDevopsProfile } from '../src/box/macos-profile.ts';
 import {
   CEO_READ_REPOS_MAX,
   ceoReadRepos,
@@ -247,5 +248,40 @@ describe('macOS profile of the read box (GWP-600 AC4)', () => {
   it('the outer profile without the flag reads it as before', () => {
     expect(macDevopsProfile(base)).toContain('/Users/o/.ssh');
     expect(macDevopsProfile(base)).not.toMatch(/\(deny file-read\*[^\n]*\/Users\/o\/\.ssh/);
+    expect(macDevopsProfile(base)).not.toMatch(/\(deny file-read\* file-write\*/);
+  });
+
+  it("denies reading the fixture clone's .env, config/server.key and config/cert.pem after the clone's read allow", () => {
+    const root = tmp();
+    const clone = fixtureClone(root);
+    const reads = macCeoReadBoxReads(boxSandbox(readBoxPlan(root, clone)));
+    expect(reads.readPaths).toContain(clone);
+    const p = macDevopsProfile({ ...base, ...reads, gitCredentials: false });
+    const lines = p.split('\n');
+    const allowAt = lines.findIndex((l) => l.startsWith('(allow file-read*') && l.includes(lit(clone)));
+    const denyAt = lines.findIndex((l) => l.startsWith('(deny file-read* file-write*'));
+    expect(allowAt).toBeGreaterThan(-1);
+    expect(denyAt).toBeGreaterThan(allowAt);
+    for (const f of [
+      '.env',
+      'config/.env',
+      'config/prod.env',
+      'config/server.key',
+      'config/cert.pem',
+      'config/id_ed25519',
+    ])
+      expect(lines[denyAt]).toContain(`(literal ${lit(join(clone, f))})`);
+    // the code and the designs stay readable: not denied
+    expect(lines[denyAt]).not.toContain(lit(join(clone, 'README.md')));
+    expect(lines[denyAt]).not.toContain(lit(join(clone, 'docs')));
+  });
+
+  it('opens on macOS only the clones the plan opens (as the Linux box)', () => {
+    const sb = {
+      ...boxSandbox(readBoxPlan(tmp(), fixtureClone(tmp()))),
+    };
+    const missing = join(tmp(), 'gone');
+    const reads = macCeoReadBoxReads({ ...sb, readDirs: [...sb.readDirs, missing] });
+    expect(reads.readPaths).not.toContain(missing);
   });
 });

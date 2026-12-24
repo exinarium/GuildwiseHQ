@@ -70,6 +70,7 @@ import {
   launchMacBox,
   launchMacScopedBox,
   macBoxMissing,
+  macCeoReadBoxReads,
   macGitPointers,
   macHiddenReads,
   probeMacScopedBox,
@@ -191,6 +192,23 @@ export const devopsBackendUnboxed = (what: string): string =>
     ['approval', 'worktrees', 'grants'],
     `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
   );
+
+/**
+ * GWP-600: the restricted shift a woken CEO gets when its read box cannot start: the project clones only the box opens are
+ * dropped, every other read folder (the organization vaults) stays as a restricted CEO shift has it today. Without the list of
+ * clones nothing can be told apart, so every read folder is dropped (fail closed). Pure.
+ */
+export function ceoReadBoxFallback<T extends Pick<ShiftStartInput, 'readDirs' | 'ceoReadClones'>>(
+  input: T,
+): T & { ceoReadBox: false } {
+  const { ceoReadClones: clones, ...rest } = input;
+  const drop = new Set(clones ?? []);
+  return {
+    ...(rest as T),
+    ceoReadBox: false,
+    readDirs: clones ? (input.readDirs ?? []).filter((d) => !drop.has(d)) : [],
+  };
+}
 
 /** The agent a box is judged for (its model picks the credential the proxy carries). */
 type BoxAgent = { model: string; orgId?: string; account?: string };
@@ -1781,7 +1799,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           process.stderr.write(
             `WARN CEO read box: ${err instanceof Error ? err.message : String(err)}; the shift runs restricted\n`,
           );
-          input = { ...input, ceoReadBox: false, readDirs: [] };
+          input = ceoReadBoxFallback(input);
         }
       }
       return await this.startShiftSession(input, account, bk, scope ?? undefined);
@@ -3233,7 +3251,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         profile: {
           level: 'outer',
           home: this.realHome(),
-          readPaths: [...sb.readonly, ...sb.readDirs],
+          // the clones' secret files are denied as the Linux box masks them (Bash reads them, not only the built-in tools)
+          ...macCeoReadBoxReads(sb),
           writePaths: [sb.cwd, home, tmp, ...sb.writable],
           gitCredentials: false,
           ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),

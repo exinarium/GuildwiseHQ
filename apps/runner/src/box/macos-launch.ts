@@ -100,6 +100,27 @@ export async function launchMacBox(o: {
   };
 }
 
+/**
+ * GWP-600: what the CEO read box's macOS profile reads, from the same mount plan as the Linux box (`harnessMounts`): the
+ * plan's read-only folders, the clones the plan opens (a clone too big to check is not opened, as on Linux), and the secret
+ * files and folders the plan masks as `readMasks`, each as given and as Seatbelt resolves it.
+ */
+export function macCeoReadBoxReads(
+  sb: Parameters<typeof harnessMounts>[0],
+  realpath: (p: string) => string = realpathSync,
+): Pick<MacProfileInput, 'readPaths' | 'readMasks'> {
+  const mounts = harnessMounts(sb);
+  const opened = new Set(mounts.filter((m) => m.kind === 'ro-bind').map((m) => m.dest));
+  const both = (ps: string[]): string[] => [...new Set(ps.flatMap((p) => [p, realOrSelf(p, realpath)]))];
+  return {
+    readPaths: [...sb.readonly, ...sb.readDirs.filter((d) => opened.has(d))],
+    readMasks: {
+      files: both(mounts.filter((m) => m.kind === 'ro-null').map((m) => m.dest)),
+      dirs: both(mounts.filter((m) => m.kind === 'tmpfs').map((m) => m.dest)),
+    },
+  };
+}
+
 // ------------------------------------------------------------------------------------------------ path-limited edit (GWP-487)
 
 /** The path as Seatbelt sees it (`/tmp`, `/var`, `/etc` are links to `/private/...` on macOS); as given when it does not exist. */

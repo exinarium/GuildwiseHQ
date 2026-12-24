@@ -135,6 +135,51 @@ describe('reads of a woken CEO', () => {
     expect(cmd[0]!.payload).toMatchObject({ kind: 'shifts', name: `${shiftId}.jsonl` });
   });
 
+  it('collects the answer of its own shift-log request only; another diagnostics answer is refused and recorded', async () => {
+    const asked = await ceo(r, shiftId, {
+      op: 'diag',
+      target: 'workstation',
+      kind: 'shifts',
+      ref: wsName,
+      name: `${shiftId}.jsonl`,
+    });
+    // as `aom ceo diag` polls: the request id alone
+    const own = await ceo(r, shiftId, {
+      op: 'diag',
+      target: 'workstation',
+      requestId: asked.result.requestId,
+    });
+    expect(own.ok, JSON.stringify(own)).toBe(true);
+    expect(own.result.status).toBe('pending');
+    const before = (await refusedRows('diag', 'owner_only')).length;
+    const runnerLog = (
+      await q(
+        `INSERT INTO runner_commands (workstation_id, type, payload) VALUES ($1,'runner.diagnostics',$2) RETURNING id`,
+        [w.workstationId, JSON.stringify({ kind: 'runner' })],
+      )
+    )[0]!.id;
+    const otherShift = (
+      await q(
+        `INSERT INTO runner_commands (workstation_id, type, payload) VALUES ($1,'runner.diagnostics',$2) RETURNING id`,
+        [w.workstationId, JSON.stringify({ kind: 'shifts', name: `${randomUUID()}.jsonl` })],
+      )
+    )[0]!.id;
+    for (const requestId of [runnerLog, otherShift, randomUUID()]) {
+      const resp = await ceo(r, shiftId, { op: 'diag', target: 'workstation', kind: 'shifts', requestId });
+      expect(resp.ok, requestId).toBe(false);
+    }
+    expect((await refusedRows('diag', 'owner_only')).length - before).toBe(3);
+  });
+
+  it('records an attempt to stop its own shift as a change to its own rights', async () => {
+    const before = (await refusedRows('stop-shift', 'owner_only')).length;
+    const resp = await act(r, shiftId, 'stop-shift', { shift: shiftId });
+    expect(resp.result.status).toBe('refused');
+    const rows = await refusedRows('stop-shift', 'owner_only');
+    expect(rows.length - before).toBe(1);
+    expect(rows.at(-1)!.result).toMatchObject({ ownerOnly: 'own_rights' });
+  });
+
   it('refuses a shift log that is not a shift of its organization, or a name that is not a shift log', async () => {
     const other = await ceo(r, shiftId, {
       op: 'diag',

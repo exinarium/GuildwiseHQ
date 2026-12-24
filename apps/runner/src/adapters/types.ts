@@ -201,6 +201,11 @@ export interface ShiftStartInput {
    */
   ceoReadBox?: boolean;
   /**
+   * GWP-600: the project clones among `readDirs` that only the read box opens. A read box that cannot start drops these (and
+   * only these): the organization vault folders a restricted CEO shift reads stay in `readDirs`.
+   */
+  ceoReadClones?: string[];
+  /**
    * Serve the typed browser tool (`mcp__aom_browser__browser`, docs/RUNNER.md "Typed tool") in this shift. Set by the
    * supervisor only for a browser shift whose `aom browser` is available, on an adapter with `browserMcp`, when switched on.
    */

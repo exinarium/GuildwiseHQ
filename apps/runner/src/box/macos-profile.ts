@@ -30,6 +30,11 @@ export interface MacProfileInput {
   releasePrep?: { gitPointers: readonly string[] };
   /** GWP-600: the outer profile reads the git sign-in (`~/.ssh`, `~/.gitconfig`); false for the CEO read box. Default true. */
   gitCredentials?: boolean;
+  /**
+   * GWP-600: paths never readable or writable whatever the read list holds (the CEO read box: the secret files and folders
+   * the Linux box masks in the project clones, `harnessMounts` ro-null and tmpfs). Denied after every allow (the last rule wins).
+   */
+  readMasks?: { files: readonly string[]; dirs: readonly string[] };
 }
 
 /** GWP-584: the git sign-ins in the owner's home, never readable from a release prep's box (Seatbelt: the last rule wins). */
@@ -120,6 +125,12 @@ export function macDevopsProfile(i: MacProfileInput): string {
     // GWP-584, GWP-600: no git sign-in is readable in a release prep or the CEO read box, whatever the read list holds
     ...(i.releasePrep || i.gitCredentials === false
       ? [`(deny file-read* ${subpaths(MAC_GIT_SIGN_IN_ENTRIES.map((e) => `${i.home}/${e}`))})`]
+      : []),
+    // GWP-600: the masked secret files of the CEO read box's clones (the bubblewrap masks of the same plan)
+    ...(i.readMasks && (i.readMasks.files.length || i.readMasks.dirs.length)
+      ? [
+          `(deny file-read* file-write* ${[literals(i.readMasks.files), subpaths(i.readMasks.dirs)].filter(Boolean).join(' ')})`,
+        ]
       : []),
     `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,
     `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
