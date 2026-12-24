@@ -23,6 +23,7 @@ import { DUPLICATE_SIMILARITY, questionSimilarity } from './escalation.ts';
 import { rejectionBackoffEvents } from './loop-breaker.ts';
 import { releaseClaimEvents } from './shifts.ts';
 import { environmentNotReadyEvents } from './testing.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 
 type QuestionReport = Extract<ShiftReport, { kind: 'question' }>;
 
@@ -115,7 +116,7 @@ export async function repeatGuard(
           subkind: DESK_SUBKIND.repeatQuestion,
           title: `${card.ref} asks the same question again: "${text.slice(0, 120)}"`,
           body: `${agent.name} asked "${text}" a second time in the ${card.stage} stage, and nothing on the card changed since the first time (${same.id}). Answering it again would not help, so the card is parked with a back-off instead of going round again.\n\nSay what is missing (a decision, a dependency, an environment) on the card or in an answer, then resolve this item and the card returns to the queue.`,
-          options: [],
+          ...cardEscalationChoices(DESK_SUBKIND.repeatQuestion),
           blocking: true,
           pinned: true,
           cardId: card.id,
@@ -222,7 +223,7 @@ async function serialRepeat(
           subkind: DESK_SUBKIND.repeatLoop,
           title: `${card.ref} keeps asking the same question (${count} times): "${text.slice(0, 120)}"`,
           body: `${agent.name} asked "${text}" ${count} times in the ${card.stage} stage. Each time it was answered and nothing on the card changed, so the answers are not what the agent needs. The card is parked instead of going round again.\n\nPrevious answers:\n${quoted}\n\nSay what is missing (a decision, a dependency, an environment), move the card, or tell the agent how to proceed, then resolve this item: the card returns to the queue and the repeat count starts again.`,
-          options: [],
+          ...cardEscalationChoices(DESK_SUBKIND.repeatLoop),
           blocking: true,
           pinned: true,
           cardId: card.id,

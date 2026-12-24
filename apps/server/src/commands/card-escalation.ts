@@ -1,4 +1,4 @@
-import { CARD_ESCALATION_OPTIONS } from '@aom/shared';
+import { CARD_ESCALATION_OPTIONS, type DeskStoredChoices, deskStoredChoices } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
@@ -17,6 +17,16 @@ export const CARD_ESCALATION_SUBKINDS: ReadonlySet<string> = new Set([
   'conflict_unresolved',
   'stop_loss',
 ]);
+
+/**
+ * What a card escalation's creator stores: its answer choices as options (the same ids as its Desk buttons), the
+ * recommended one and the one-line reason, so the item never waits with `options: []`.
+ */
+export function cardEscalationChoices(subkind: string): DeskStoredChoices {
+  const stored = deskStoredChoices('escalation', subkind);
+  if (!stored) throw new Error(`no answer choices for ${subkind}`);
+  return stored;
+}
 
 /**
  * The answer of a card escalation performs its action, in the answer's transaction (after `QuestionAnswered`, which

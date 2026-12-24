@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ApprovalSendBackRequestSchema,
+  BatchAskDataSchema,
   DESK_CHOICE_SPECS,
   DESK_CHOICE_SUBKINDS,
   DESK_DEFAULT_NOTE,
@@ -9,6 +10,7 @@ import {
   DeskItemKind,
   deskChoiceSpecOf,
   deskDecisionFor,
+  deskStoredChoices,
   PHASE_DESK_SUBKIND,
   PLATFORM_DESK_SUBKIND,
   QaSendBackRequestSchema,
@@ -249,5 +251,52 @@ describe('optional notes', () => {
     expect(ApprovalSendBackRequestSchema.parse({ comment: 'Missing X' })).toEqual({ comment: 'Missing X' });
     expect(QaSendBackRequestSchema.parse({})).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
     expect(ReopenPhaseRequestSchema.parse({})).toEqual({ reason: DESK_DEFAULT_NOTE.reopen });
+  });
+});
+
+describe('choices a creator stores', () => {
+  it.each(['loop_parked', 'repeat_question', 'repeat_loop', 'conflict_unresolved'])(
+    '%s: the registry buttons as options, a recommended one and a one-line reason',
+    (subkind) => {
+      const stored = deskStoredChoices('escalation', subkind);
+      expect(stored).not.toBeNull();
+      const s = stored as NonNullable<typeof stored>;
+      expect(s.options.length).toBeGreaterThanOrEqual(2);
+      expect(s.options.map((o) => o.id)).toContain(s.recommendation);
+      expect(s.recommendationReason.length).toBeGreaterThan(0);
+      expect(s.recommendationReason).not.toContain('\n');
+      // the stored item reads back with the same buttons, now recommended by the asker
+      const d = deskDecisionFor(
+        input('escalation', subkind, {
+          options: s.options,
+          recommendation: s.recommendation,
+          recommendationReason: s.recommendationReason,
+        }),
+      );
+      expect(d?.choices.map((c) => c.id)).toEqual(s.options.map((o) => o.id));
+      expect(d?.recommended).toEqual({
+        choiceId: s.recommendation,
+        reason: s.recommendationReason,
+        by: 'asker',
+      });
+    },
+  );
+
+  it('a parked loop stores to_ba / retry / cancel_card and recommends to_ba', () => {
+    expect(deskStoredChoices('escalation', 'loop_parked')).toMatchObject({
+      options: [{ id: 'to_ba' }, { id: 'retry' }, { id: 'cancel_card' }],
+      recommendation: 'to_ba',
+    });
+  });
+
+  it('no stored choices for an entry whose choices are not answers', () => {
+    expect(deskStoredChoices('approval', 'large_merge')).toBeNull();
+  });
+
+  it('a batch question can carry a one-line reason for its recommendation', () => {
+    expect(
+      BatchAskDataSchema.parse({ question: 'Which?', options: ['a', 'b'], recommend: 1, why: 'Matches the ticket.' }),
+    ).toMatchObject({ why: 'Matches the ticket.' });
+    expect(BatchAskDataSchema.safeParse({ question: 'Which?', why: 'x'.repeat(201) }).success).toBe(false);
   });
 });

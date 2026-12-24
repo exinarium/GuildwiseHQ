@@ -13,6 +13,7 @@ import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 
 /** Shift end outcomes that count as a failed shift when no report was written. */
 const FAILED_OUTCOMES = ['no_report', 'crashed', 'timeout', 'lost'];
@@ -178,7 +179,7 @@ async function parkPlan(
         subkind: DESK_SUBKIND.loopParked,
         title: `${card.ref} is parked: ${p.failures} failed shifts in a row`,
         body: `The shifts on ${card.ref} (${card.title}) ended without a report ${p.failures} times, so the card is parked and the dispatcher no longer claims it.\n\nLast error${p.outcome ? ` (${p.outcome})` : ''}:\n${lastError}\n\nFix the cause (a denied tool, a missing repository or environment, a crashing runtime), then answer this item or move the card back to the queue: the failure count starts again from zero.`,
-        options: [],
+        ...cardEscalationChoices(DESK_SUBKIND.loopParked),
         blocking: true,
         pinned: true,
         cardId: card.id,

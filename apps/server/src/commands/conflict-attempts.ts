@@ -8,6 +8,7 @@ import { HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 
 /** G-Q2: how many times DevOps tries before the conflict goes to the desk. */
 export const MAX_CONFLICT_ATTEMPTS = 2;
@@ -92,7 +93,7 @@ export async function cardConflictAttemptEvents(
             subkind: DESK_SUBKIND.conflictUnresolved,
             title: `${card.ref} has a conflict DevOps could not resolve`,
             body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine the card's branch with ${baseBranch || 'the working branch'} and the conflict is still there.\n\nConflicted files:\n${list(files)}\n\nThe card is back in Rework. Decide who should combine the changes.`,
-            options: [],
+            ...cardEscalationChoices(DESK_SUBKIND.conflictUnresolved),
             blocking: false,
             pinned: true,
             cardId: card.id,

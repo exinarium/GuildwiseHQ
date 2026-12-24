@@ -774,3 +774,38 @@ export function deskDecisionFor(input: DeskDecisionInput): DeskItemDecision | nu
     },
   };
 }
+
+/** What a creator stores on a new item: the registry's answer choices as options, and its recommendation with the reason. */
+export interface DeskStoredChoices {
+  options: DeskOption[];
+  recommendation: string;
+  recommendationReason: string;
+}
+
+/**
+ * The options, recommendation and one-line reason a creator stores for a kind/subkind whose choices are answers
+ * (a parked loop, a repeated question, an unresolved conflict): the same ids and labels as the registry's buttons, so
+ * the stored item, the Desk API and the answer path agree. Null when the entry has no answer choices.
+ */
+export function deskStoredChoices(kind: DeskItemKind, subkind: string): DeskStoredChoices | null {
+  const spec = deskChoiceSpecOf(kind, subkind);
+  if (!spec) return null;
+  const built = spec.build({
+    kind,
+    subkind,
+    status: 'open',
+    blocking: true,
+    isDecision: false,
+    options: [],
+    recommendation: null,
+  });
+  const options = built.choices.flatMap((ch) =>
+    ch.effect.via === 'answer' && ch.effect.optionId ? [{ id: ch.effect.optionId, label: ch.label }] : [],
+  );
+  if (!options.some((o) => o.id === built.recommended.choiceId)) return null;
+  return {
+    options,
+    recommendation: built.recommended.choiceId,
+    recommendationReason: oneLine(built.recommended.reason),
+  };
+}
