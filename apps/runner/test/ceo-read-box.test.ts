@@ -68,7 +68,9 @@ describe('selectShiftProfile (GWP-600 AC1, AC3)', () => {
 describe('owner chat profile is unchanged (GWP-600 AC5)', () => {
   it('an owner turn with the opt-in and a local action still gets full power; without them it degrades', () => {
     const agent = { roleKey: 'ceo', runtime: 'claude-code' };
-    expect(selectChatProfile({ ceoMode: 'owner', agent }, { fullPower: true, takeLocalTurn: () => true })).toEqual({
+    expect(
+      selectChatProfile({ ceoMode: 'owner', agent }, { fullPower: true, takeLocalTurn: () => true }),
+    ).toEqual({
       kind: 'full',
       mode: 'owner',
     });
@@ -99,7 +101,14 @@ function readBoxPlan(root: string, clone: string): BoxPlanInput {
   const configDir = join(root, 'agents/ceo/config/outer/ceo-s1');
   const scratch = join(root, 'agents/ceo/scratch');
   const t = join(root, 'agents/ceo/tmp/ceo-s1');
-  for (const d of [configDir, scratch, t, join(root, 'worktrees'), join(root, 'devops-tools'), join(root, 'home/.ssh')])
+  for (const d of [
+    configDir,
+    scratch,
+    t,
+    join(root, 'worktrees'),
+    join(root, 'devops-tools'),
+    join(root, 'home/.ssh'),
+  ])
     mkdirSync(d, { recursive: true });
   writeFileSync(join(root, 'home/.gitconfig'), '[user]\n');
   return {
@@ -173,7 +182,14 @@ describe('the CEO read box plan (GWP-600 AC1, AC4)', () => {
     const clone = fixtureClone(root);
     const mounts = harnessMounts(boxSandbox(readBoxPlan(root, clone)));
     const masked = mounts.filter((m) => m.kind === 'ro-null').map((m) => m.dest);
-    for (const f of ['.env', 'config/.env', 'config/prod.env', 'config/id_ed25519', 'config/server.key', 'config/cert.pem'])
+    for (const f of [
+      '.env',
+      'config/.env',
+      'config/prod.env',
+      'config/id_ed25519',
+      'config/server.key',
+      'config/cert.pem',
+    ])
       expect(masked).toContain(join(clone, f));
     expect(mounts.some((m) => m.kind === 'ro-bind' && m.dest === clone)).toBe(true);
     expect(mounts.some((m) => m.kind === 'bind' && m.dest === clone)).toBe(false);
@@ -182,7 +198,12 @@ describe('the CEO read box plan (GWP-600 AC1, AC4)', () => {
 });
 
 describe('buildCeoReadBoxSettings (GWP-600 AC1, AC4)', () => {
-  const paths = { home: '/data/agents/ceo/home', configDir: '/data/c', scratch: '/data/agents/ceo/scratch', tmp: '/t' };
+  const paths = {
+    home: '/data/agents/ceo/home',
+    configDir: '/data/c',
+    scratch: '/data/agents/ceo/scratch',
+    tmp: '/t',
+  };
   const clone = '/data/repos/project-p';
   const s = buildCeoReadBoxSettings(policyCtx({ cwd: paths.scratch }), paths, [clone]);
 
@@ -192,7 +213,14 @@ describe('buildCeoReadBoxSettings (GWP-600 AC1, AC4)', () => {
     for (const a of ['Read', 'Bash(aom:*)', 'Bash(git show:*)', 'Bash(git log:*)', 'Bash(rg:*)'])
       expect(s.permissions.allow).toContain(a);
     expect(s.permissions.allow.some((a) => a.startsWith('Bash(git push') || a === 'Bash')).toBe(false);
-    for (const d of ['WebFetch', 'WebSearch', 'mcp__*', 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(*/git push *)'])
+    for (const d of [
+      'WebFetch',
+      'WebSearch',
+      'mcp__*',
+      'Bash(git push:*)',
+      'Bash(git checkout:*)',
+      'Bash(*/git push *)',
+    ])
       expect(s.permissions.deny).toContain(d);
     expect(s.permissions.allow.some((a) => a.startsWith('Bash(git commit'))).toBe(false);
     expect(s.permissions.allow.filter((a) => a.startsWith('Edit('))).toEqual([`Edit(/${paths.scratch}/**)`]);

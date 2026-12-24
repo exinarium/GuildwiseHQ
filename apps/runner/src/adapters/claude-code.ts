@@ -3208,7 +3208,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const mr = this.modelRoute('none', this.auditOf(input));
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const cmd = buildClaudeCommand(
-      { ...input, cwd: input.sandbox.scratch, sandbox: { ...input.sandbox, configDir, home, tmp }, addDirs: [], readDirs: [] },
+      {
+        ...input,
+        cwd: input.sandbox.scratch,
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
       this.noClaudeToken(this.liveFor(account)),
       {},
     );

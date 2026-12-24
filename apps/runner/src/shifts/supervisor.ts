@@ -137,6 +137,7 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
+import { ceoReadRepos, type ShiftProfile, selectShiftProfile } from '../ceo/profile.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
@@ -373,7 +374,6 @@ import { MAINTENANCE_WORDS, type MaintenanceKind } from '../policy/maintenance.t
 import { maintenanceActionEntry } from '../policy/maintenance-log.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
-import { type ShiftProfile, ceoReadRepos, selectShiftProfile } from '../ceo/profile.ts';
 import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
 import type { RunManager } from '../runs/manager.ts';
@@ -2893,7 +2893,8 @@ export class ShiftSupervisor {
       msg.kind === 'ceo'
         ? selectShiftProfile(msg, {
             readBoxAvailable: () =>
-              adapter.ceoReadBoxMissing?.() ?? (adapter.ceoReadBoxMissing ? null : 'this runtime has no read box'),
+              adapter.ceoReadBoxMissing?.() ??
+              (adapter.ceoReadBoxMissing ? null : 'this runtime has no read box'),
           })
         : { kind: 'restricted' };
     if (msg.kind === 'ceo' && msg.ceo?.readBox)

@@ -88,7 +88,8 @@ export function selectShiftProfile(
   msg: { kind: string; agent: { roleKey: string; runtime?: string }; ceo?: { readBox?: boolean } | null },
   local: { readBoxAvailable: (runtime: string) => string | null },
 ): ShiftProfile {
-  if (msg.kind !== 'ceo' || msg.agent.roleKey !== 'ceo' || msg.ceo?.readBox !== true) return { kind: 'restricted' };
+  if (msg.kind !== 'ceo' || msg.agent.roleKey !== 'ceo' || msg.ceo?.readBox !== true)
+    return { kind: 'restricted' };
   let why: string | null;
   try {
     why = local.readBoxAvailable(msg.agent.runtime ?? 'claude-code');
@@ -105,7 +106,9 @@ export const CEO_READ_REPOS_MAX = 8;
  * GWP-600: the repositories a CEO read box may open: project repositories only (never a reference repository or the
  * organization's source folder, whatever the server sends), deduplicated, at most `CEO_READ_REPOS_MAX`.
  */
-export function ceoReadRepos<T extends { kind: string; repoId: string }>(repos: readonly T[] | undefined): T[] {
+export function ceoReadRepos<T extends { kind: string; repoId: string }>(
+  repos: readonly T[] | undefined,
+): T[] {
   const seen = new Set<string>();
   const out: T[] = [];
   for (const r of repos ?? []) {

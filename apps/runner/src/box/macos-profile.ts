@@ -96,7 +96,9 @@ export function macDevopsProfile(i: MacProfileInput): string {
   const read = [
     ...sys,
     ...i.readPaths,
-    ...(i.level === 'outer' && !i.releasePrep && i.gitCredentials !== false ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : []),
+    ...(i.level === 'outer' && !i.releasePrep && i.gitCredentials !== false
+      ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`]
+      : []),
   ];
   const lines = [
     '(version 1)',
