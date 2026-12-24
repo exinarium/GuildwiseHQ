@@ -34,6 +34,7 @@ const job = (n: number): MergeCheckJob => ({
         kind: 'unit',
         timeoutMin: 20,
         destructive: false,
+        confirmed: true,
       },
     },
   ],

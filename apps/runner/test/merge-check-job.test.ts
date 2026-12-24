@@ -137,6 +137,7 @@ describe('testArgv', () => {
     kind: 'unit' as const,
     timeoutMin: 20,
     destructive: false,
+    confirmed: true,
   };
   it('runs the whole suite without files and the handoff command with them', () => {
     expect(testArgv({ suite })).toEqual({ argv: ['vitest', 'run'] });
@@ -180,6 +181,7 @@ describe('runJob', () => {
           kind: 'unit',
           timeoutMin: 1,
           destructive: false,
+          confirmed: true,
         },
       },
     ],
