@@ -808,6 +808,8 @@ export interface BoxPlanInput {
     devopsTools: string;
     cardWorktrees: string;
     realHome: string;
+    /** GWP-566: release prep: no devops-tools write, no ~/.ssh or ~/.gitconfig (no git credentials in the box). */
+    releasePrep?: true;
   };
   fdBinds?: Array<{ fdIndex: number; real: string; writable: boolean }>;
 }
@@ -843,10 +845,7 @@ export function boxSandbox(i: BoxPlanInput): HarnessLaunch['sandbox'] {
   ];
   if (i.outer) {
     ro.push(i.outer.cardWorktrees);
-    for (const f of ['.ssh', '.gitconfig']) {
-      const p = join(i.outer.realHome, f);
-      if (existsSync(p)) ro.push(p);
-    }
+    for (const f of outerCredentials(i.outer)) if (existsSync(f)) ro.push(f);
   }
   return {
     cwd: i.requestDir,
@@ -854,7 +853,7 @@ export function boxSandbox(i: BoxPlanInput): HarnessLaunch['sandbox'] {
     home: join(i.configDir, 'home'),
     scratch: i.requestDir,
     tmp: i.tmp,
-    writable: [i.configDir, ...(i.outer ? [i.outer.devopsTools] : [])],
+    writable: [i.configDir, ...outerToolsWrite(i.outer)],
     readonly: [...new Set(ro)],
     readDirs: i.cloneDirs,
     gitDirs: [],
@@ -868,6 +867,13 @@ export function boxSandbox(i: BoxPlanInput): HarnessLaunch['sandbox'] {
 }
 
 type BoxPlan = HarnessLaunch['sandbox'];
+
+/** The outer box's git credentials (`~/.ssh`, `~/.gitconfig`), bound read-only for git itself; none for release prep. */
+const outerCredentials = (o: BoxPlanInput['outer']): string[] =>
+  o && !o.releasePrep ? ['.ssh', '.gitconfig'].map((f) => join(o.realHome, f)) : [];
+
+/** The outer box's writable devops-tools folder; none for release prep. */
+const outerToolsWrite = (o: BoxPlanInput['outer']): string[] => (o && !o.releasePrep ? [o.devopsTools] : []);
 
 const insideDir = (parent: string, child: string): boolean => {
   const p = resolve(parent);
@@ -916,7 +922,7 @@ export function boxWorkDirs(
   const writableIn = [
     join(i.configDir, 'home'),
     i.tmp,
-    ...(i.outer ? [i.outer.devopsTools] : []),
+    ...outerToolsWrite(i.outer),
     ...(i.fdBinds ?? []).filter((f) => f.writable).map((f) => f.real),
   ];
   const readOnlyIn = [
@@ -933,10 +939,9 @@ export function boxWorkDirs(
   const readOnly = keep(readOnlyIn).filter((p) => !writable.includes(p));
   // every folder any box process may write: an Edit deny must never cover one of them
   const allWritable = [i.requestDir, i.configDir, ...writable];
-  const o = i.outer;
   return {
     dirs: [...new Set([...writable, ...readOnly])],
     readOnly: readOnly.filter((p) => !allWritable.some((w) => insideDir(p, w))),
-    credentials: o ? ['.ssh', '.gitconfig'].map((f) => join(o.realHome, f)) : [],
+    credentials: outerCredentials(i.outer),
   };
 }

@@ -10,6 +10,7 @@ import {
   DIRECT_RUNTIME_ROLE_TEXT,
   devopsGuaranteeProblem,
   devopsHomeRuntimeProblem,
+  devopsPrepInBox,
   devopsRuntimeProblem,
   devopsScanInBox,
   devopsUnboxedProblem,
@@ -165,13 +166,13 @@ describe('DevOps on a Claude Code backend', () => {
     expect(claudeBackendRoleProblem('vertex:claude-haiku-4-5@20251001', { roleKey: 'devops' })).toBeNull();
   });
 
-  it('on Bedrock and Vertex AI: the inner and the outer box run, scans and release prep stay refused (as on a gateway)', () => {
-    for (const work of ['box', 'outer'] as const) {
+  it('on Bedrock and Vertex AI: the inner and the outer box and release prep run, scans stay refused (as on a gateway)', () => {
+    for (const work of ['box', 'outer', 'prep'] as const) {
       expect(devopsWorkProblem('claude-code', 'bedrock:m', work)).toBeNull();
       expect(devopsWorkProblem('claude-code', 'gateway:m', work)).toBeNull();
       expect(devopsWorkProblem('claude-code', 'vertex:m', work)).toBeNull();
     }
-    for (const work of ['scan', 'prep'] as const) {
+    for (const work of ['scan'] as const) {
       const p = devopsWorkProblem('claude-code', 'bedrock:m', work);
       expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
       expect(p).toBe(devopsWorkProblem('claude-code', 'gateway:m', work));
@@ -188,16 +189,36 @@ describe('DevOps on a Claude Code backend', () => {
 describe('GWP-519: DevOps work per runtime and backend', () => {
   const WORKS = ['box', 'outer', 'scan', 'prep'] as const;
 
-  it('opencode: the inner and the outer box (the guard shell) and a scan in the inner box; release prep keeps its named refusal', () => {
+  it('opencode: the inner and the outer box (the guard shell), a scan in the inner box and release prep in the outer box', () => {
     expect(RUNTIME_GUARANTEES.opencode?.devopsGuardShell).toBe(true);
     expect(devopsWorkProblem('opencode', 'qwen3', 'box')).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'outer')).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'outer', { harness: true })).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'scan')).toBeNull();
     expect(devopsWorkProblem('opencode', 'qwen3', 'scan', { harness: true })).toBeNull();
-    expect(devopsWorkProblem('opencode', 'qwen3', 'prep')).toMatch(
-      /^DevOps needs its approval ceiling.*release prep/,
+    expect(devopsWorkProblem('opencode', 'qwen3', 'prep')).toBeNull();
+    expect(devopsWorkProblem('opencode', 'qwen3', 'prep', { harness: true })).toBeNull();
+  });
+
+  it('opencode release prep where the guard shell cannot run: refused naming the approval ceiling, release prep and the reason', () => {
+    const env = { guardShellMissing: 'no bash on this computer that the guard shell can cover' };
+    const p = devopsWorkProblem('opencode', 'qwen3', 'prep', env);
+    expect(p).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: /);
+    expect(p).toContain('release prep needs');
+    expect(p).toContain('no bash on this computer that the guard shell can cover');
+  });
+
+  it('the outer-box texts are unchanged by release prep', () => {
+    const env = { guardShellMissing: 'no bash here' };
+    expect(devopsWorkProblem('opencode', 'qwen3', 'outer', env)).toBe(
+      "DevOps needs its approval ceiling, which cannot be held here: the runner's command guard cannot be put in front of opencode's shell on this workstation (no bash here), which work outside the inner safety box needs",
     );
+  });
+
+  it('devopsPrepInBox: only opencode runs release prep in its outer box among the guarantee runtimes', () => {
+    expect(devopsPrepInBox('opencode')).toBe(true);
+    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown'])
+      expect(devopsPrepInBox(r)).toBe(false);
   });
 
   it('opencode on a workstation where the guard shell cannot run: the outer box is refused, naming the approval ceiling and the reason', () => {
@@ -216,8 +237,8 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(p).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: /);
     expect(p).toContain('a read-only scan needs');
     expect(p).toContain('no bash on this computer that the guard shell can cover');
-    // release prep keeps its own refusal
-    expect(devopsWorkProblem('opencode', 'qwen3', 'prep', env)).toMatch(/release prep/);
+    // release prep is refused the same way (it needs the guard shell too)
+    expect(devopsWorkProblem('opencode', 'qwen3', 'prep', env)).toMatch(/release prep needs/);
   });
 
   it('devopsScanInBox: only opencode runs its scans in the inner box', () => {
@@ -243,8 +264,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
       const scan = devopsWorkProblem(runtime, 'm', 'scan', env);
       expect(scan).toMatch(/approval ceiling, worktree protection, grant folders.*read-only scan/);
       expect(scan).toContain(short);
-      expect(devopsWorkProblem(runtime, 'm', 'prep', env)).toMatch(
-        /^DevOps needs its approval ceiling.*release prep/,
+      const prep = devopsWorkProblem(runtime, 'm', 'prep', env);
+      expect(prep).toBe(
+        `DevOps needs its approval ceiling, which cannot be held here: ${short}'s safety box cannot narrow itself for release prep yet (no git credentials, the release work as its only writable folder): use Claude Code or opencode for the DevOps engineer that prepares releases`,
       );
     }
   });
@@ -286,13 +308,13 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     );
   });
 
-  it('Claude Code: a Claude model does all; a gateway, Bedrock and Vertex AI the inner and outer box', () => {
+  it('Claude Code: a Claude model does all; a gateway, Bedrock and Vertex AI the inner and outer box and release prep', () => {
     for (const work of WORKS) expect(devopsWorkProblem('claude-code', 'sonnet', work)).toBeNull();
     for (const m of ['gateway:qwen3', 'bedrock:x', 'vertex:x']) {
       expect(devopsWorkProblem('claude-code', m, 'box')).toBeNull();
       expect(devopsWorkProblem('claude-code', m, 'outer')).toBeNull();
       expect(devopsWorkProblem('claude-code', m, 'scan')).toMatch(/grant folders/);
-      expect(devopsWorkProblem('claude-code', m, 'prep')).toMatch(/grant folders/);
+      expect(devopsWorkProblem('claude-code', m, 'prep')).toBeNull();
     }
   });
 });

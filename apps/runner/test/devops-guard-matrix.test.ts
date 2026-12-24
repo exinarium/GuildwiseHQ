@@ -54,20 +54,21 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('subscription', 'held', 'release_prep')).toBeNull();
   });
 
-  it('a gateway (a local model too) runs the inner and the outer box; work outside any box is refused, all three named', () => {
+  it('a gateway (a local model too) runs the inner and the outer box and release prep (GWP-566); a scan outside any box is refused, all three named', () => {
     expect(verdict('gateway', 'box')).toBeNull();
     expect(verdict('gateway', 'outside')).toBeNull();
     // above the ceiling: held, then run in the outer box after the yes
     expect(verdict('gateway', 'held')).toBeNull();
     expect(verdict('gateway', 'hygiene')).toBeNull();
-    for (const r of ['scan', 'prep'])
-      expect(verdict('gateway', r)).toMatch(
-        /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: .*outside the runner's safety box/,
-      );
-    expect(verdict('gateway', 'held', 'release_prep')).toMatch(/release prep on a backend model/);
+    expect(verdict('gateway', 'scan')).toMatch(
+      /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: .*outside the runner's safety box/,
+    );
+    // GWP-566: release prep runs in the outer box narrowed for it
+    expect(verdict('gateway', 'prep')).toBeNull();
+    expect(verdict('gateway', 'held', 'release_prep')).toBeNull();
   });
 
-  it('Bedrock (GWP-521) gets the verdicts of a gateway: inner and outer box, a command above the ceiling held; scan and prep refused', () => {
+  it('Bedrock (GWP-521) gets the verdicts of a gateway: inner and outer box, a command above the ceiling held, release prep; scan refused', () => {
     for (const r of Object.keys(ROUTES)) expect(verdict('bedrock', r)).toBe(verdict('gateway', r));
     expect(verdict('bedrock', 'held', 'release_prep')).toBe(verdict('gateway', 'held', 'release_prep'));
     // the same as on the subscription for the box and for a command held above the ceiling
@@ -75,10 +76,10 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       expect(verdict('bedrock', r)).toBeNull();
       expect(verdict('bedrock', r)).toBe(verdict('subscription', r));
     }
-    for (const r of ['scan', 'prep'])
-      expect(verdict('bedrock', r)).toMatch(
-        /^DevOps needs its approval ceiling, worktree protection, grant folders/,
-      );
+    expect(verdict('bedrock', 'scan')).toMatch(
+      /^DevOps needs its approval ceiling, worktree protection, grant folders/,
+    );
+    expect(verdict('bedrock', 'prep')).toBeNull();
   });
 
   it('Vertex AI (GWP-522) gets the verdicts of a gateway and Bedrock: a command above the ceiling held as on the subscription', () => {
@@ -91,23 +92,23 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       expect(verdict('vertex', r)).toBeNull();
       expect(verdict('vertex', r)).toBe(verdict('subscription', r));
     }
-    for (const r of ['scan', 'prep'])
-      expect(verdict('vertex', r)).toMatch(
-        /^DevOps needs its approval ceiling, worktree protection, grant folders/,
-      );
+    expect(verdict('vertex', 'scan')).toMatch(
+      /^DevOps needs its approval ceiling, worktree protection, grant folders/,
+    );
+    expect(verdict('vertex', 'prep')).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.vertex }, 'no bash')).toBeNull();
   });
 
-  it('opencode runs the inner and the outer box (the guard shell) and scans in the inner box; release prep stays refused', () => {
+  it('opencode runs the inner and the outer box (the guard shell), scans in the inner box and release prep in the outer box', () => {
     expect(verdict('opencode', 'box')).toBeNull();
     // the tidy-up routine runs no AI session: it runs on any runtime
     expect(verdict('opencode', 'hygiene')).toBeNull();
     // GWP-519: an approved job and an outside ask run in the outer box with the guard shell
     expect(verdict('opencode', 'outside')).toBeNull();
     expect(verdict('opencode', 'held')).toBeNull();
-    expect(verdict('opencode', 'prep')).toMatch(
-      /^DevOps needs its approval ceiling, which cannot be held here: .*release prep/,
-    );
+    // GWP-566: release prep in the outer box narrowed for it, with the guard shell
+    expect(verdict('opencode', 'prep')).toBeNull();
+    expect(verdict('opencode', 'held', 'release_prep')).toBeNull();
     // GWP-563: a read-only scan runs in the inner box with the guard shell
     expect(verdict('opencode', 'scan')).toBeNull();
   });
@@ -124,6 +125,11 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       /^DevOps needs its approval ceiling, which cannot be held here: .*read-only scan needs.*/,
     );
     expect(verdict('opencode', 'scan', 'devops', why)).toContain(why);
+    // GWP-566: release prep needs the guard shell too
+    expect(verdict('opencode', 'held', 'release_prep', why)).toMatch(
+      /^DevOps needs its approval ceiling, which cannot be held here: .*release prep needs/,
+    );
+    expect(verdict('opencode', 'held', 'release_prep', why)).toContain(why);
     // the one outer rule the runner and the supervisor share
     expect(devopsOuterProblem({ agent: AGENTS.opencode }, null)).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.opencode }, why)).toContain(why);
@@ -138,14 +144,14 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
   it('GWP-509: Gemini and Codex in the harness sandbox get the verdicts of opencode on every route', () => {
     for (const a of ['gemini', 'codex'] as const) {
       // opencode runs its read-only scans in the inner box (GWP-563); Gemini and Codex do not, so a scan stays refused
-      for (const r of Object.keys(ROUTES).filter((k) => k !== 'scan')) {
+      // GWP-566: neither does release prep (their box has no prep narrowing yet)
+      for (const r of Object.keys(ROUTES).filter((k) => k !== 'scan' && k !== 'prep')) {
         const mine = verdict(a, r);
         const ref = verdict('opencode', r);
         expect(mine === null).toBe(ref === null);
       }
-      expect(verdict(a, 'held', 'release_prep') === null).toBe(
-        verdict('opencode', 'held', 'release_prep') === null,
-      );
+      for (const p of [verdict(a, 'prep'), verdict(a, 'held', 'release_prep')])
+        expect(p).toMatch(/safety box cannot narrow itself for release prep yet/);
       expect(verdict(a, 'scan')).toContain(a === 'gemini' ? 'Gemini CLI' : 'Codex');
       // where the guard shell cannot run: outer refused naming the reason, the inner box runs
       const why = 'no bash here';

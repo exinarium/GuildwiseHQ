@@ -4,6 +4,7 @@ import { DevopsShiftSchema, PROTOCOL_VERSION, ShiftBriefSchema, ShiftStartSchema
 import { describe, expect, it, vi } from 'vitest';
 import { sessionEnv } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings } from '../src/adapters/claude-policy.ts';
+import { PREP_MAC_TEXT } from '../src/box/devops-launch.ts';
 import { DEVOPS_INSTALL_RPC } from '../src/devops/dependency-install.ts';
 import { hygieneRepo, insideRepoRoots } from '../src/devops/hygiene.ts';
 import { boxRefusal, INSIDE_BOX_RPC, insideBoxRpc } from '../src/devops/requests.ts';
@@ -16,7 +17,7 @@ import {
 } from '../src/policy/approved-requests.ts';
 import { approve, type PolicyCliDeps } from '../src/policy/cli.ts';
 import { canonicalJson } from '../src/policy/deploy-pin.ts';
-import { routeDevopsShift } from '../src/policy/devops-route.ts';
+import { prepBoxNarrowText, routeDevopsShift } from '../src/policy/devops-route.ts';
 import { gateCommand, gateEnvEnsure, gateHygiene } from '../src/policy/gate.ts';
 import {
   BOOKKEEPING,
@@ -473,6 +474,71 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
     expect(
       routeDevopsShift(policyOf(), scan, deps({ scanInBox: false, boxMissing: 'x', boxBroken: true })).route,
     ).toBe('scan');
+  });
+
+  it('GWP-566: a DevOps release prep is refused when the box cannot start (cause box, never held); otherwise as before', () => {
+    const prep = { ...devopsMsg(), kind: 'release_prep' };
+    const r = routeDevopsShift(policyOf(), prep, deps({ prepInBox: true, boxMissing: 'bubblewrap too old' }));
+    expect(r.route).toBe('refuse');
+    if (r.route !== 'refuse') throw new Error('unreachable');
+    expect(r.reason).toBe(
+      "Release prep runs only in the runner's safety box, which cannot start on this computer: bubblewrap too old. Nothing was run. Fix it, then run `guildwise-runner setup` again.",
+    );
+    expect(r.blocked?.cause).toBe('box');
+    expect(r.blocked?.missing).toBe('bubblewrap too old');
+    // auto: refused as well, never run without the box
+    expect(
+      routeDevopsShift(policyOf({ devopsRequests: 'auto' }), prep, deps({ prepInBox: true, boxMissing: 'x' }))
+        .route,
+    ).toBe('refuse');
+    // the box starts: held for the local yes, or as before with auto
+    expect(routeDevopsShift(policyOf(), prep, deps({ prepInBox: true })).route).toBe('hold');
+    expect(
+      routeDevopsShift(policyOf({ devopsRequests: 'auto' }), prep, deps({ prepInBox: true })).route,
+    ).toBe('asBefore');
+  });
+
+  it('GWP-566: a release prep whose box cannot be narrowed here (Claude Code on macOS) is refused before any yes, with the reason', () => {
+    const prep = { ...devopsMsg(), kind: 'release_prep' };
+    for (const devopsRequests of ['ask', 'auto'] as const) {
+      const r = routeDevopsShift(
+        policyOf({ devopsRequests }),
+        prep,
+        deps({ prepInBox: true, prepBoxMissing: PREP_MAC_TEXT }),
+      );
+      expect(r.route).toBe('refuse');
+      if (r.route !== 'refuse') throw new Error('unreachable');
+      expect(r.reason).toBe(prepBoxNarrowText(PREP_MAC_TEXT));
+      expect(r.reason).toContain('macOS box cannot narrow itself');
+      expect(r.reason).toContain('Nothing was run');
+      // `setup` cannot fix it: no box step, no setup command
+      expect(r.blocked).toBeUndefined();
+    }
+    // another DevOps shift on the same computer is routed as before
+    expect(routeDevopsShift(policyOf(), devopsMsg(), deps({ prepBoxMissing: PREP_MAC_TEXT })).route).toBe(
+      'box',
+    );
+    // a release prep of another agent is not narrowed (as before)
+    const other = { ...prep, agent: { ...prep.agent, isDevops: false } };
+    expect(
+      routeDevopsShift(policyOf(), other, deps({ prepInBox: true, prepBoxMissing: PREP_MAC_TEXT })).route,
+    ).not.toBe('refuse');
+  });
+
+  it('GWP-566: the Claude Code adapter names the macOS prep gap; on Linux it has none', async () => {
+    const { ClaudeCodeAdapter } = await import('../src/adapters/claude-code.ts');
+    const { ClaudeRuntimeConfigSchema } = await import('../src/config.ts');
+    const { runnerPaths } = await import('../src/paths.ts');
+    const on = (platform: NodeJS.Platform) =>
+      new ClaudeCodeAdapter(
+        ClaudeRuntimeConfigSchema.parse({ bin: '/usr/bin/true' }),
+        runnerPaths(join(tmp('aom-prep-mac-'), 'data')),
+        { home: '/home/owner', platform } as never,
+      );
+    const mac = on('darwin');
+    const linux = on('linux');
+    expect(mac.prepBoxMissing()).toBe(PREP_MAC_TEXT);
+    expect(linux.prepBoxMissing()).toBeNull();
   });
 
   it('a scan keeps its read-only sandbox (no hold); conflict work runs in the box (S7); release prep is as before', () => {

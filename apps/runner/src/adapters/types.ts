@@ -73,6 +73,8 @@ export interface DevopsGuardInput {
   shiftKind?: 'devops' | 'release_prep';
   /** Branches the session may not change at all (release prep: the release branch). */
   frozenBranches?: string[];
+  /** GWP-566: release prep never pushes (the guard's `push_through_runner` rule): the runner pushes the release work. */
+  noPush?: boolean;
   /** Repositories of the plan that post as an app (the guard's `app_repo` rule); absent without an app. */
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment. */
@@ -233,6 +235,12 @@ export interface ShiftStartInput {
    * item. The box opens each one as an Allow once folder through the same `openGrantFolder` (ceiling, deny lists, avoid).
    */
   onceWriteFolders?: string[];
+  /**
+   * GWP-566: a release-prep shift in the outer box. `worktree` (= cwd) is the box's only writable work folder, for this shift
+   * only (never recorded or remembered); `clone` is the project's main clone, read-only (git reads the worktree's objects and
+   * admin dir there). With it the box gets no credentials, no tool folder, no grants, no Docker and no egress besides the model.
+   */
+  releasePrepBox?: { worktree: string; clone: string };
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**
@@ -455,6 +463,11 @@ export interface RuntimeAdapter {
    * start here, or null. A runtime without it never runs a DevOps request inside the box (it is held: fail closed).
    */
   boxMissing?(agent?: { model: string; orgId?: string; account?: string }): string | null;
+  /**
+   * GWP-566: why a DevOps release prep cannot get the outer box narrowed for it on this computer though the box starts
+   * (Claude Code on macOS), or null. Absent: null. The route refuses the prep with it, before any yes.
+   */
+  prepBoxMissing?(): string | null;
   /**
    * GWP-519: a runtime whose outer DevOps box is guarded by the runner's guard shell (opencode) implements this: why the guard
    * shell cannot run on this computer, or null. Claude Code (its own hook) does not. Fail closed: a reason refuses outer work.

@@ -252,6 +252,7 @@ import {
   NO_OUTSIDE_REPORT,
   OUTSIDE_HINT,
   outsideWay,
+  prepBoxId,
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
   scanBoxNote,
@@ -1001,6 +1002,11 @@ interface ActiveShift {
   repoRestored?: boolean;
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
+  /**
+   * GWP-566: a DevOps agent's release prep runs in the outer box narrowed for it (the worktree its only writable folder, the
+   * clone read-only, no credentials, grants, tool folder, Docker or egress). Set at every start, never from the server.
+   */
+  prepBox?: true;
   startSha?: string;
   /** The card branch tip this shift's own tester report recorded (a report the server refused may be sent again). */
   verdictTip?: string;
@@ -2478,6 +2484,7 @@ export class ShiftSupervisor {
         return;
       }
       cwd = s.prepTask.path;
+      if (msg.agent.isDevops) s.prepBox = true;
     } else if (msg.worktree?.mode === 'readonly') {
       const repo = await this.deps.findRepo(msg.worktree.remoteUrlNormalized);
       if (!repo) {
@@ -3264,6 +3271,14 @@ export class ShiftSupervisor {
         this.log.warn(`shift ${msg.shiftId}: tool folder states not recorded: ${String(err)}`);
       }
     }
+    if (s.prepBox && !s.prepTask) {
+      this.reject(
+        msg.shiftId,
+        'internal',
+        'the release work is not checked out: the safety box has no folder to write',
+      );
+      return;
+    }
     try {
       // path-limited edit: the box's write scope comes from the same globs the guard judges by
       const scopeGlobs = this.scopeGlobsOf(msg);
@@ -3284,6 +3299,14 @@ export class ShiftSupervisor {
         // runner-bare-bin (S7): the trusted audit of a boxed session comes from the model proxy outside the box
         ...(boxed && msg.devops
           ? { boxAudit: (entries: DevopsAuditEntry[]) => this.boxAudit(s, entries) }
+          : {}),
+        // GWP-566: a DevOps release prep in the outer box narrowed for it, with the trusted audit; never the outer extras
+        ...(s.prepBox && s.prepTask
+          ? {
+              boxRequestId: prepBoxId(msg.shiftId),
+              releasePrepBox: { worktree: s.prepTask.path, clone: s.prepTask.repoPath },
+              boxAudit: (entries: DevopsAuditEntry[]) => this.boxAudit(s, entries),
+            }
           : {}),
         ...(s.scratchClone ? { boxReadOnly: s.scratchClone.protectedPaths } : {}),
         ...(s.browserMcp ? { browserMcp: true as const } : {}),

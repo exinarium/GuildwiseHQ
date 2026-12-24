@@ -764,3 +764,80 @@ describe('the DevOps chat and backend box shift (Claude Code’s own sandbox): R
     );
   });
 });
+
+describe('GWP-566: the outer box narrowed for release prep', () => {
+  it('drops the git credentials and the devops-tools write; every other outer bind stays', () => {
+    const f = fixture();
+    const outer = planInput(f, 'outer');
+    const prep: BoxPlanInput = { ...outer, outer: { ...f.outer, releasePrep: true } };
+    delete prep.fdBinds;
+    const a = boxSandbox(outer);
+    const b = boxSandbox(prep);
+    const creds = [join(f.outer.realHome, '.ssh'), join(f.outer.realHome, '.gitconfig')];
+    for (const c of creds) {
+      expect(a.readonly).toContain(c);
+      expect(b.readonly).not.toContain(c);
+    }
+    expect(a.writable).toContain(f.outer.devopsTools);
+    expect(b.writable).toEqual([f.configDir]);
+    // the card worktrees stay read-only; the request folder (the release work) is the writable cwd
+    expect(b.readonly).toContain(f.outer.cardWorktrees);
+    expect(b.cwd).toBe(f.requestDir);
+    expect(b.readOnlyCwd).toBe(false);
+    expect(b.readDirs).toEqual(outer.cloneDirs);
+    // the rest of the plan is the outer box's
+    expect(b.readonly.filter((p) => !creds.includes(p))).toEqual(
+      a.readonly.filter((p) => !creds.includes(p)),
+    );
+    // Claude Code's working folders: no credentials, no devops-tools
+    const bound = new Set(boundDirsOf(b));
+    const dirs = boxWorkDirs(prep, (p) => bound.has(p), systemRoBinds());
+    expect(dirs.credentials).toEqual([]);
+    expect(dirs.dirs).not.toContain(f.outer.devopsTools);
+    // the bubblewrap argv never binds a credential
+    const argv = argvOf(b, f.root);
+    for (const c of creds) expect(argv).not.toContain(c);
+  });
+
+  it('the plan Claude Code builds for a prep: the clone read-only, the release worktree the only writable work folder', () => {
+    const f = fixture();
+    mkdirSync(join(f.root, 'eg'));
+    // as the supervisor makes it: a detached worktree under the card worktrees, from the repository clone
+    const worktree = join(f.outer.cardWorktrees, 'release-prep-0123abcd');
+    const clone = f.clones[0] as string;
+    mkdirSync(worktree, { recursive: true });
+    // as startBoxedSession builds it for `releasePrepBox` (no fd binds: no grant folders, no tool folder)
+    const prep: BoxPlanInput = {
+      level: 'outer',
+      requestDir: worktree,
+      configDir: f.configDir,
+      tmp: f.tmp,
+      aomReadPaths: f.aom,
+      plumbingReadPaths: [`${f.configDir}.guard`],
+      claudeBin: f.claudeBin,
+      toolchainReadDirs: f.toolchains,
+      cloneDirs: [clone],
+      ipcSocket: f.ipcSocket,
+      outer: { ...f.outer, releasePrep: true },
+    };
+    const argv = argvOf(boxSandbox(prep), f.root);
+    const binds = (flag: string): string[] =>
+      argv.flatMap((a, i) => (a === flag && argv[i + 1] !== '/dev/null' ? [argv[i + 2] as string] : []));
+    const writable = binds('--bind');
+    const readonly = binds('--ro-bind');
+    // the clone (its objects and the worktree's admin dir) is read-only, never writable
+    expect(readonly).toContain(clone);
+    expect(writable).not.toContain(clone);
+    // the worktree is writable, bound after the read-only card worktrees (parents first)
+    expect(writable).toContain(worktree);
+    expect(argv.lastIndexOf(f.outer.cardWorktrees)).toBeLessThan(argv.lastIndexOf(worktree));
+    // the only writable folders: the worktree and the box's own config dir, its home and its temp folder
+    const ownWork = writable.filter((p) => p.startsWith(f.root));
+    expect(ownWork.sort()).toEqual([worktree, f.configDir, join(f.configDir, 'home'), f.tmp].sort());
+    expect(argv).not.toContain('--bind-fd');
+    // no tool folder write and no git credentials
+    expect(writable).not.toContain(f.outer.devopsTools);
+    for (const c of [join(f.outer.realHome, '.ssh'), join(f.outer.realHome, '.gitconfig')])
+      expect(boundInArgv(argv).has(c)).toBe(false);
+  });
+});

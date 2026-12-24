@@ -122,6 +122,12 @@ export interface RuntimeGuarantees {
    */
   devopsScanInBox?: boolean;
   /**
+   * The runner runs this runtime's DevOps release prep in its outer box, narrowed for release prep (no credentials, no grants,
+   * no tool folder, no Docker, the release work as the only writable folder), with the guard shell (needs `devopsGuardShell`).
+   * Without it release prep is refused here.
+   */
+  devopsPrepInBox?: boolean;
+  /**
    * `pathScopedWrites` holds only in the runner's own sandbox (the harness box on Linux, the Seatbelt box on macOS:
    * `RuntimeEnvironment.osWriteLimit`); the CLI's own sandbox (Codex's permission profile on macOS or with `sandbox: 'native'`)
    * has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
@@ -236,6 +242,8 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     devopsGuardShell: true,
     // a read-only scan runs in the inner box with the guard shell
     devopsScanInBox: true,
+    // release prep runs in the outer box, narrowed for it, with the guard shell
+    devopsPrepInBox: true,
   },
 };
 
@@ -244,6 +252,16 @@ export const devopsScanInBox = (runtime: string): boolean => {
   const g = RUNTIME_GUARANTEES[runtime];
   return g?.devopsScanInBox === true && g.devopsGuardShell === true;
 };
+
+/** Does the runner run this runtime's DevOps release prep in its outer box (opencode)? False for Claude Code. */
+export const devopsPrepInBox = (runtime: string): boolean => {
+  const g = RUNTIME_GUARANTEES[runtime];
+  return g?.devopsPrepInBox === true && g.devopsGuardShell === true;
+};
+
+/** Why release prep cannot run on a runtime whose safety box cannot narrow itself for it yet (`devopsPrepInBox` absent). */
+export const devopsPrepUnavailable = (short: string): string =>
+  `${short}'s safety box cannot narrow itself for release prep yet (no git credentials, the release work as its only writable folder): use Claude Code or opencode for the DevOps engineer that prepares releases`;
 
 /** Where a runtime runs, for the guarantees that depend on it. */
 export interface RuntimeEnvironment {
@@ -410,8 +428,8 @@ export function devopsUnboxedProblem(runtime: string, env: RuntimeEnvironment = 
  * GWP-443: DevOps work by where it runs. `box`: a request in the runner's inner safety box. `outer`: work outside the inner
  * box after a yes (an approved job, a resume of one, work whose box cannot start), which relies on a command guard checking
  * each command against the approvals. `scan`: a read-only scan, outside any box on Claude Code, in the inner box with the guard
- * shell on a runtime with `devopsScanInBox`. `prep`: release prep, outside any box under
- * the command guard. (The tidy-up routine runs no AI session and is not judged here.)
+ * shell on a runtime with `devopsScanInBox`. `prep`: release prep, in the outer box narrowed for it (no credentials, the
+ * release work as its only writable folder), with the command guard. (The tidy-up routine runs no AI session and is not judged here.)
  */
 export type DevopsWork = 'box' | 'outer' | 'scan' | 'prep';
 
@@ -431,10 +449,10 @@ const DEVOPS_WORK_TEXT: Record<Exclude<DevopsWork, 'box'>, string> = {
  * work at start. Claude Code on a Claude model: every kind, as before. A runtime the safety box runs (opencode): the inner box,
  * and the outer box where the runner's guard shell checks each command (`devopsGuardShell`, and the guard shell can run on this
  * workstation: `env.guardShellMissing`); a read-only scan in the inner box with the guard shell holding its allowlist and audit
- * (`devopsScanInBox`, and the guard shell can run here); release prep runs outside any box, under Claude Code's command guard only.
- * Claude Code on a backend the box carries (a gateway, Bedrock or Vertex AI): the inner and the outer box (its command guard runs in the
- * outer box), not the work that runs
- * outside any box.
+ * (`devopsScanInBox`, and the guard shell can run here); release prep in the outer box narrowed for it, with the guard shell
+ * (`devopsPrepInBox`, and the guard shell can run here). Claude Code on a backend the box carries (a gateway, Bedrock or Vertex
+ * AI): the inner and the outer box (its command guard runs in the outer box) and release prep (in the outer box), not a scan,
+ * which runs outside any box.
  */
 export function devopsWorkProblem(
   runtime: string,
@@ -461,21 +479,18 @@ export function devopsWorkProblem(
         );
       return null;
     }
-    if (work === 'prep')
-      return devopsGuaranteeProblem(
-        ['approval'],
-        "release prep runs outside the safety box under Claude Code's command guard: use Claude Code for the DevOps engineer that prepares releases",
-      );
-    // work === 'outer': the runner's guard shell checks each command (GWP-518), where it can run on this workstation
+    if (work === 'prep' && !(g.devopsPrepInBox && g.devopsGuardShell))
+      return devopsGuaranteeProblem(['approval'], devopsPrepUnavailable(g.short));
+    // work === 'outer' | 'prep': the outer box, where the runner's guard shell checks each command (GWP-518)
     if (!g.devopsGuardShell)
       return devopsGuaranteeProblem(
         ['approval'],
-        `${g.short} starts its shell where the runner cannot check each command against the approvals yet, which ${DEVOPS_WORK_TEXT.outer} needs: use Claude Code for it`,
+        `${g.short} starts its shell where the runner cannot check each command against the approvals yet, which ${DEVOPS_WORK_TEXT[work]} needs: use Claude Code for it`,
       );
     if (env.guardShellMissing)
       return devopsGuaranteeProblem(
         ['approval'],
-        `the runner's command guard cannot be put in front of ${g.short}'s shell on this workstation (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT.outer} needs`,
+        `the runner's command guard cannot be put in front of ${g.short}'s shell on this workstation (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT[work]} needs`,
       );
     return null;
   }
@@ -484,7 +499,7 @@ export function devopsWorkProblem(
   if (b === null) return null;
   const backend = claudeBackendRoleProblem(model, DEVOPS_ROLE);
   if (backend) return backend;
-  if (work === 'box' || work === 'outer') return null;
+  if (work === 'box' || work === 'outer' || work === 'prep') return null;
   return devopsGuaranteeProblem(
     ALL_DEVOPS_GUARANTEES,
     `${DEVOPS_WORK_TEXT[work]} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,

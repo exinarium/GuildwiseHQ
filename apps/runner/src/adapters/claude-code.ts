@@ -34,11 +34,15 @@ import {
   devopsGrantExtraDeny,
   devopsGuardConfig,
   guardFileFor,
+  isDevopsPrep,
   type OpenedGrants,
   type OpenedToolchainWrite,
   openBoxGrants,
   openOuterToolchainWrite,
+  PREP_MAC_TEXT,
+  PREP_WRITE_TEXT,
   pathSpellings,
+  releasePrepBoxProblem,
   startBoxDockerGate,
   writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
@@ -1040,6 +1044,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return this.boxModelMissing(agent);
   }
 
+  /** GWP-566: why a release prep cannot get its narrowed box here though the box starts (macOS: no Seatbelt narrowing). */
+  prepBoxMissing(): string | null {
+    return this.host.platform === 'darwin' ? PREP_MAC_TEXT : null;
+  }
+
   /**
    * GWP-443: the model the box's proxy can carry for this agent: a backend model needs that backend set up here (a gateway
    * today; the others name the guarantees), any other model this computer's Claude credential.
@@ -1874,6 +1883,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return file && existsSync(file) ? { kind: 'login', credentialsFile: file } : null;
   }
 
+  /** GWP-566: throws when a DevOps release prep cannot get the outer box narrowed for it (never runs it elsewhere). */
+  private refusePrepOutsideBox(input: ShiftStartInput): void {
+    const problem = releasePrepBoxProblem(input);
+    if (problem) throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], problem)}`);
+  }
+
   /**
    * quiet-approvals phase B (D7 (b)): a DevOps session in a box the runner builds (inner: the builder-like profile; outer:
    * the DevOps profile), Claude Code's own sandbox off, a fresh config dir per level and request (S9), the model through
@@ -1886,9 +1901,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     bk?: BackendSession,
   ): Promise<RuntimeSession> {
     const level: BoxLevel = input.devopsBox ? 'inner' : 'outer';
+    // GWP-566: a release prep: the outer box without credentials, grants, tool folder or Docker; backstop before anything opens
+    const prep = isDevopsPrep(input) ? input.releasePrepBox : undefined;
+    if (isDevopsPrep(input)) this.refusePrepOutsideBox(input);
     // runner-bare-bin: the binary first, before any config dir, guard, Docker proxy or launch
     const bin = this.boxedBin();
-    if (this.host.platform === 'darwin') return this.startMacBoxedSession(input, account, level, bin, bk);
+    if (this.host.platform === 'darwin') {
+      // the Seatbelt box has no release-prep narrowing yet (the route refuses it before any yes; this is the backstop)
+      if (prep)
+        throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], PREP_MAC_TEXT)}`);
+      return this.startMacBoxedSession(input, account, level, bin, bk);
+    }
     const bw = probeBwrap();
     if (!bw.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${bw.reason}`);
     const hs = probeHarnessSandbox(this.host.platform);
@@ -1918,7 +1941,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // gate-fixes-3 (B1, REVIEW B-1): the writer entry FIRST, then the pinned subroots read fresh. Under the writer lock,
     // `toolchain approve` either sees this entry and refuses, or pinned before it and that pin is read here (read-only).
     const tcw: OpenedToolchainWrite | null =
-      level === 'outer'
+      level === 'outer' && !prep
         ? openOuterToolchainWrite(input.toolchainWrite, {
             platform: this.host.platform ?? process.platform,
             shiftId: input.shiftId,
@@ -1942,7 +1965,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     let policyCtx: ReturnType<ClaudeCodeAdapter['policy']>;
     try {
       let pathGrant: NonNullable<GuardConfig['pathGrant']> | undefined;
-      if (level === 'outer') {
+      if (prep) {
+        // GWP-566: no grant folder; the release work (the cwd) is the box's only writable work folder, never recorded
+        pathGrant = { roots: [], boxHome, deny: this.grantExtraDeny(), unavailable: PREP_WRITE_TEXT };
+      } else if (level === 'outer') {
         const extraDeny = this.grantExtraDeny();
         pathGrant = {
           roots: (input.ceilingRoots ?? []).flatMap((r) => this.spellings(r)),
@@ -2022,7 +2048,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (level === 'outer' || grants)
         input = {
           ...input,
-          instructionsMarkdown: `${input.instructionsMarkdown}${this.grantLines(grants, boxHome)}`,
+          instructionsMarkdown: `${input.instructionsMarkdown}${this.grantLines(grants, boxHome, prep ? PREP_WRITE_TEXT : undefined)}`,
         };
     } catch (err) {
       for (const f of opened.splice(0)) f.close();
@@ -2102,7 +2128,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ],
         claudeBin: bin.real,
         toolchainReadDirs: policyCtx.toolchainReadPaths ?? [],
-        cloneDirs: input.readDirs ?? [],
+        // GWP-566: release prep reads its clone (the worktree's objects and admin dir) read-only
+        cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prep ? [prep.clone] : [])])],
         ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
         ...(level === 'outer'
           ? {
@@ -2110,6 +2137,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
                 devopsTools: join(root, 'devops-tools'),
                 cardWorktrees: join(root, 'worktrees'),
                 realHome: this.realHome(),
+                ...(prep ? { releasePrep: true as const } : {}),
               },
             }
           : {}),
@@ -2133,7 +2161,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
       const env = boxedModelEnv(cmd.env, plan, BRIDGE_PORT, bk, docker ? docker.env : {});
       // REVIEW S3: git over ssh goes through the egress proxy too (only to the project's own remotes and deploy targets)
-      if (level === 'outer') env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
+      // GWP-566: release prep never pushes and has no ssh path at all
+      if (level === 'outer' && !prep) env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
       launch = await launchInHarnessSandbox({
         routes: [plan.route],
         // S5: no direct line to any model service; the model only through the route
@@ -2431,6 +2460,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // quiet-approvals phase B: a DevOps request session runs in the box the runner builds (fail closed)
     // GWP-443: a backend DevOps session goes into the same box (its model calls through the box's route); a backend the box
     // cannot carry is refused there, naming the guarantees, never run outside the box
+    // GWP-566: a DevOps release prep runs only in the outer box narrowed for it; one that cannot get it is refused
+    if (isDevopsPrep(input)) this.refusePrepOutsideBox(input);
     if (input.boxRequestId && input.agent.isDevops) return this.startBoxedSession(input, account, bk);
     // path-limited edit: the box gets a config dir of its own, never the agent's shared one (other sessions' transcripts and
     // settings, a chat's private login copy); only its own transcript goes back to the agent's dir when the session ends

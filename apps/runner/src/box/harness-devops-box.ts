@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import {
   type DevopsWork,
   devopsGuaranteeProblem,
+  devopsPrepUnavailable,
   devopsUnboxedProblem,
   devopsWorkProblem,
   type RuntimeEnvironment,
@@ -144,6 +145,15 @@ export async function launchHarnessDevopsBox(
   const shift = chat ? undefined : (input as ShiftStartInput);
   const outer = shift !== undefined && !shift.devopsBox;
   const lacks = harnessOuterLacks(cli.short);
+  // GWP-566 backstop: this box has no release-prep narrowing (credentials, remotes and ssh stay in its outer box), so a
+  // release prep never reaches it, whatever the shared table says
+  if (
+    shift &&
+    (shift.kind === 'release_prep' || shift.releasePrepBox || shift.devopsGuard?.shiftKind === 'release_prep')
+  )
+    throw new Error(
+      `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], devopsPrepUnavailable(cli.short))}`,
+    );
   if (shift && outer) {
     // the supervisor sends neither (outerBoxLacks); this is the backstop
     if (shift.dockerGate || shift.toolchainWrite)

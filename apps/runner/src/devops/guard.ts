@@ -53,6 +53,8 @@ export interface GuardConfig {
   shiftKind?: 'devops' | 'release_prep';
   /** Branches this session may not change at all (release prep: the release branch). Empty for devops shifts and chats. */
   frozenBranches?: string[];
+  /** GWP-566: release prep never pushes: every `git push` and `git send-pack` is refused (`push_through_runner`). */
+  noPush?: boolean;
   /**
    * Repositories of the shift's plan that post as an app (normalized remote, app label, bot e-mail; no secret). Raw
    * network git, `gh` writes and commits not made as the bot are refused there (`app_repo`). Absent or empty (projects
@@ -1436,6 +1438,22 @@ const frozenRefusal = (b: string, shiftKind?: GuardConfig['shiftKind']): GuardVe
       : `Branch "${b}" may not be pushed, reset, moved, checked out or deleted in this request. Resolve on your conflict/ branch in a scratch worktree and finish with \`aom devops-done --summary "Resolved: ..."\`: the runner then moves ${b} forward itself.`,
   );
 
+/** GWP-566: the refusal of any push in a release prep: the runner commits the files and pushes the release work itself. */
+export const PUSH_THROUGH_RUNNER_TEXT =
+  'Release prep never pushes: the runner commits your files after `aom prep done` and pushes the release work itself.';
+
+/** GWP-566: with `noPush`, every `git push` and `git send-pack` (any `-C`, any remote or refspec) is refused. */
+function noPushGit(words: string[], c: Ctx): GuardVerdict | null {
+  if (!c.cfg.noPush) return null;
+  const cmd = words[0] ?? '';
+  if (cmd === 'git-send-pack' || cmd === 'git-push')
+    return refuse('push_through_runner', PUSH_THROUGH_RUNNER_TEXT);
+  const { sub } = gitSubcommand(words, c.cwd, c.cfg.home);
+  return sub === 'push' || sub === 'send-pack'
+    ? refuse('push_through_runner', PUSH_THROUGH_RUNNER_TEXT)
+    : null;
+}
+
 /** Commands that move the branch checked out in their directory. */
 const HEAD_MOVING = new Set(['commit', 'merge', 'rebase', 'pull', 'cherry-pick', 'revert', 'am']);
 
@@ -1953,7 +1971,13 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
         );
     return ok('delete_inside');
   }
+  if (cmd === 'git-send-pack' || cmd === 'git-push') {
+    const noPush = noPushGit(words, c);
+    if (noPush) return noPush;
+  }
   if (cmd === 'git') {
+    const noPush = noPushGit(words, c);
+    if (noPush) return noPush;
     const limited = limitGit('git', words, c);
     if (limited) return limited;
     const app = appRepoGit(words, c);
@@ -3006,6 +3030,7 @@ export const GUARD_RULE_GUARANTEE: Readonly<Record<string, DevopsGuarantee>> = {
   path_unavailable: 'grants',
   path_spelling: 'grants',
   toolchain_fixed: 'grants',
+  push_through_runner: 'approval',
 };
 
 /** The guard shell's refusal text: the hook's, with the guarantee the rule protects named after the rule. */

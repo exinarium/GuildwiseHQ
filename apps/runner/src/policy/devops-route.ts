@@ -69,6 +69,13 @@ export interface RouteDeps {
    * box to start here. Absent or false (Claude Code): the scan runs in its own sandbox, as before.
    */
   scanInBox?: boolean;
+  /** GWP-566: this runtime runs a DevOps release prep in the runner's outer box (Claude Code, opencode). */
+  prepInBox?: boolean;
+  /**
+   * GWP-566: why the box, though it starts here, cannot be narrowed for a release prep (Claude Code on macOS), or null.
+   * `guildwise-runner setup` does not change it, so the refusal names no fix command.
+   */
+  prepBoxMissing?: string | null;
 }
 
 /**
@@ -117,7 +124,21 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
   const input = devopsShiftInput(msg);
   const base = gateDevopsShift(policy, input, deps.granted);
   if (base.action === 'refuse') return refuse(base);
-  // only DevOps request shifts are boxed; release prep keeps its own guard and local yes
+  // GWP-566: a DevOps release prep runs only in the runner's box: refused when the box cannot start here, before any yes
+  if (msg.kind === 'release_prep' && msg.agent.isDevops && deps.prepInBox) {
+    if (deps.boxMissing)
+      return {
+        route: 'refuse',
+        reason: prepBoxBrokenText(deps.boxMissing),
+        blocked: {
+          cause: 'box',
+          missing: deps.boxMissing,
+          command: localCommand(runnerCli(policy), 'setup'),
+        },
+      };
+    if (deps.prepBoxMissing) return { route: 'refuse', reason: prepBoxNarrowText(deps.prepBoxMissing) };
+  }
+  // the other shifts keep their own guard and local yes; release prep after it (in the box, the adapter narrows it)
   if (msg.kind !== 'devops')
     return base.action === 'hold' ? { route: 'hold', decision: base } : { route: 'asBefore' };
   if (isReadOnlyScan(msg)) {
@@ -252,6 +273,16 @@ export function devopsOuterProblem(
     ...env,
     ...(guardShellMissing ? { guardShellMissing } : {}),
   });
+}
+
+/** GWP-566: why a release prep is refused where the runner's box cannot start (it never runs outside the box). */
+export function prepBoxBrokenText(reason: string): string {
+  return `Release prep runs only in the runner's safety box, which cannot start on this computer: ${reason}. Nothing was run. Fix it, then run \`guildwise-runner setup\` again.`;
+}
+
+/** GWP-566: why a release prep is refused where the box starts but cannot be narrowed for it (macOS, for now). */
+export function prepBoxNarrowText(reason: string): string {
+  return `Release prep cannot run on this computer: ${reason}. Nothing was run. Run it from a Linux or WSL2 workstation.`;
 }
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */
