@@ -35,6 +35,7 @@ import {
   landingRoute,
   laneCap,
   laneStep,
+  MERGE_CHECK_NOT_RUN_MAX,
   nextBatch,
   type SuiteFailing,
 } from './merge-check-verdict.ts';
@@ -104,7 +105,7 @@ export async function mergeCheckRoute(
   db: Queryable,
   card: Row,
   action: CompletionAction,
-): Promise<LandingRoute & { lane: Lane | null }> {
+): Promise<LandingRoute & { lane: Lane | null; arm: { lane: Lane; workstationId: string } | null }> {
   const lane = await laneOf(db, card);
   const project = await one(db, 'SELECT * FROM projects WHERE id=$1', [card.project_id]);
   const ws = card.home_workstation_id as string | null;
@@ -126,7 +127,17 @@ export async function mergeCheckRoute(
     workstationCapable: capable,
     laneArmed: laneRow?.armed === true,
   });
-  return { ...route, lane };
+  // a capable lane that never ran green alone: the card lands as today and the lane's first job is queued with it
+  const arm =
+    route.mode === 'direct' &&
+    !!lane &&
+    !!ws &&
+    action === 'merge' &&
+    project?.merge_check_enabled !== false &&
+    capable &&
+    suitesOf(project, lane.repoId).length > 0 &&
+    laneRow?.armed !== true;
+  return { ...route, lane, arm: arm && lane && ws ? { lane, workstationId: ws } : null };
 }
 
 /** The events that put a card in the queue (the caller appends them, then calls `advanceLanes` after the commit). */
@@ -421,19 +432,22 @@ async function untestableEvents(tx: Tx, lane: Lane, entries: Row[]): Promise<App
   return out;
 }
 
+interface BatchJob {
+  kind: 'cards' | 'base' | 'confirm';
+  entries: Row[];
+  workstationId: string;
+  tests: MergeCheckTest[];
+  baseCommit: string | null;
+}
+
 /** A job for the lane's service: the cards of a batch, the working branch alone, or a confirm run of one candidate. */
-export async function dispatchBatch(
-  ctx: Ctx,
-  tx: Tx,
-  lane: Lane,
-  b: {
-    kind: 'cards' | 'base' | 'confirm';
-    entries: Row[];
-    workstationId: string;
-    tests: MergeCheckTest[];
-    baseCommit: string | null;
-  },
-): Promise<string> {
+export async function dispatchBatch(ctx: Ctx, tx: Tx, lane: Lane, b: BatchJob): Promise<string> {
+  await ctx.store.append(await dispatchBatchEvents(tx, lane, b, ctx.clock.now()), { tx });
+  return b.workstationId;
+}
+
+/** Queues the `mergecheck.run` command and returns the event that records the job (the caller appends it). */
+async function dispatchBatchEvents(tx: Tx, lane: Lane, b: BatchJob, now: Date): Promise<AppendInput[]> {
   const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [lane.projectId])) as Row;
   const repo = (await one(
     tx,
@@ -464,7 +478,6 @@ export async function dispatchBatch(
       ...(repo.project_path ? { projectPath: repo.project_path as string } : {}),
     },
   };
-  const now = ctx.clock.now();
   const commandId = await enqueueRunnerCommand(
     tx,
     b.workstationId,
@@ -475,66 +488,86 @@ export async function dispatchBatch(
   const deadlineAt = new Date(
     now.getTime() + MERGE_CHECK_DELIVERY_MS + MERGE_CHECK_QUEUE_MS + MERGE_CHECK_JOB_LIMIT_MS,
   );
-  await ctx.store.append(
-    [
-      {
-        streamId: streamId.project(lane.projectId),
-        event: {
-          type: 'MergeCheckBatchDispatched',
-          payload: {
-            batchId,
-            orgId: lane.orgId,
-            projectId: lane.projectId,
-            repoId: lane.repoId,
-            branch: lane.branch,
-            kind: b.kind,
-            entryIds: b.entries.map((e) => e.id),
-            cardIds: b.entries.map((e) => e.card_id),
-            workstationId: b.workstationId,
-            commandId,
-            baseSha: b.baseCommit,
-            deadlineAt: deadlineAt.toISOString(),
-            at: now.toISOString(),
-          },
+  return [
+    {
+      streamId: streamId.project(lane.projectId),
+      event: {
+        type: 'MergeCheckBatchDispatched',
+        payload: {
+          batchId,
+          orgId: lane.orgId,
+          projectId: lane.projectId,
+          repoId: lane.repoId,
+          branch: lane.branch,
+          kind: b.kind,
+          entryIds: b.entries.map((e) => e.id),
+          cardIds: b.entries.map((e) => e.card_id),
+          workstationId: b.workstationId,
+          commandId,
+          baseSha: b.baseCommit,
+          deadlineAt: deadlineAt.toISOString(),
+          at: now.toISOString(),
         },
-        actor: SYSTEM_ACTOR,
-        scope: projectScope(lane.orgId, lane.projectId),
       },
-    ],
-    { tx },
-  );
-  return b.workstationId;
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(lane.orgId, lane.projectId),
+    },
+  ];
 }
 
-/** Arms a lane that never ran: one job on the working branch alone; green arms it (cards land as today until then). */
+/** A lane whose arming job did not run waits this long before the next card tries again. */
+export const MERGE_CHECK_ARM_RETRY_MS = 60 * 60_000;
+
+/**
+ * Arms a lane that never ran: one job on the working branch alone, queued in the caller's transaction; green arms it
+ * (cards land as today until then). Nothing when the lane is armed, a job runs, or an arming job did not run lately.
+ */
+export async function armLaneEvents(
+  tx: Tx,
+  lane: Lane,
+  workstationId: string,
+  now: Date,
+): Promise<AppendInput[]> {
+  await lockLane(tx, lane.repoId, lane.branch);
+  const key = [lane.projectId, lane.repoId, lane.branch];
+  const l = await one(
+    tx,
+    'SELECT armed FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2 AND branch=$3',
+    key,
+  );
+  if (l?.armed) return [];
+  const busy = await one(
+    tx,
+    `SELECT 1 FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='running'`,
+    key,
+  );
+  if (busy) return [];
+  const failedLately = await one(
+    tx,
+    `SELECT 1 FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND kind='base'
+        AND status<>'done' AND finished_at > $4`,
+    [...key, new Date(now.getTime() - MERGE_CHECK_ARM_RETRY_MS).toISOString()],
+  );
+  if (failedLately) return [];
+  const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [lane.projectId]);
+  const suites = suitesOf(project, lane.repoId);
+  if (suites.length === 0) return [];
+  return dispatchBatchEvents(
+    tx,
+    lane,
+    { kind: 'base', entries: [], workstationId, tests: suites.map((suite) => ({ suite })), baseCommit: null },
+    now,
+  );
+}
+
+/** `armLaneEvents` in its own transaction, delivered at once. */
 export async function armLane(ctx: Ctx, lane: Lane, workstationId: string): Promise<void> {
   const sent = await withAppendTx(ctx.pool, async (tx) => {
-    await lockLane(tx, lane.repoId, lane.branch);
-    const key = [lane.projectId, lane.repoId, lane.branch];
-    const l = await one(
-      tx,
-      'SELECT armed FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2 AND branch=$3',
-      key,
-    );
-    if (l?.armed) return null;
-    const busy = await one(
-      tx,
-      `SELECT 1 FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='running'`,
-      key,
-    );
-    if (busy) return null;
-    const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [lane.projectId]);
-    const suites = suitesOf(project, lane.repoId);
-    if (suites.length === 0) return null;
-    return dispatchBatch(ctx, tx, lane, {
-      kind: 'base',
-      entries: [],
-      workstationId,
-      tests: suites.map((suite) => ({ suite })),
-      baseCommit: null,
-    });
+    const events = await armLaneEvents(tx, lane, workstationId, ctx.clock.now());
+    if (events.length) await ctx.store.append(events, { tx });
+    return events.length > 0;
   });
-  if (sent) deliver(ctx, [sent]);
+  if (sent) deliver(ctx, [workstationId]);
 }
 
 // ------------------------------------------------------------------------------------------------ results
@@ -692,6 +725,34 @@ async function onBatchResult(
           branch: lane.branch,
         }),
       );
+    // a baseline job of an armed lane that did not run: counted like a job of cards, so the lane cannot loop for ever
+    if (laneRow?.armed && (judged.verdict === 'not_run' || judged.verdict === 'limit')) {
+      const before = await rows<{ status: string }>(
+        tx,
+        `SELECT status FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND kind='base'
+            AND status<>'running' ORDER BY finished_at DESC LIMIT $4`,
+        [lane.projectId, lane.repoId, lane.branch, MERGE_CHECK_NOT_RUN_MAX - 1],
+      );
+      const lastIdx = before.findIndex((b) => b.status === 'done');
+      const notRunInARow = 1 + (lastIdx === -1 ? before.length : lastIdx);
+      if (judged.verdict === 'limit' || notRunInARow >= MERGE_CHECK_NOT_RUN_MAX) {
+        const note =
+          judged.verdict === 'limit'
+            ? 'the merge-check limit is too small for these suites; not a fault of the card'
+            : `the merge check of the working branch alone did not run ${notRunInARow} times: ${result.reason ?? 'no reason given'}`;
+        events.push(
+          event(lane, 'MergeCheckLanePaused', {
+            projectId: lane.projectId,
+            repoId: lane.repoId,
+            branch: lane.branch,
+            reason: note.slice(0, 500),
+          }),
+          ...pausedDeskItem(lane, note),
+        );
+        await ctx.store.append(events, { tx });
+        return null;
+      }
+    }
     await ctx.store.append(events, { tx });
     return 'advance';
   }
@@ -837,6 +898,28 @@ async function onBatchResult(
   return next;
 }
 
+export const MERGE_CHECK_PAUSED_SUBKIND = 'merge_check_paused';
+
+/** The answer to a paused lane's Desk item: the lane goes on (nothing when it is not paused). */
+export async function laneResumedEvents(tx: Tx, item: Row): Promise<AppendInput[]> {
+  const mc = (item.data as { mergeCheck?: { repoId?: string; branch?: string } } | null)?.mergeCheck;
+  if (!mc?.repoId || !mc.branch || !item.project_id) return [];
+  const l = await one(
+    tx,
+    'SELECT paused FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2 AND branch=$3',
+    [item.project_id, mc.repoId, mc.branch],
+  );
+  if (!l?.paused) return [];
+  const lane: Lane = { orgId: item.org_id, projectId: item.project_id, repoId: mc.repoId, branch: mc.branch };
+  return [
+    event(lane, 'MergeCheckLaneResumed', {
+      projectId: lane.projectId,
+      repoId: lane.repoId,
+      branch: lane.branch,
+    }),
+  ];
+}
+
 /** One Desk item per lane when the lane pauses (DevOps fixes the service or raises the limit; the answer resumes it). */
 function pausedDeskItem(lane: Lane, why: string): AppendInput[] {
   const deskItemId = randomUUID();
@@ -848,7 +931,7 @@ function pausedDeskItem(lane: Lane, why: string): AppendInput[] {
         payload: {
           deskItemId,
           kind: 'escalation',
-          subkind: 'merge_check_paused',
+          subkind: MERGE_CHECK_PAUSED_SUBKIND,
           subjectKey: `merge_check_paused:${lane.projectId}:${lane.repoId}:${lane.branch}`,
           title: `The merge check of ${lane.branch} is paused`,
           body: `${why}. The waiting cards stay in the queue; nothing lands untested. Fix the merge-check service on the workstation (or raise its limit), then resume.`,
@@ -1238,6 +1321,9 @@ export async function applyMergeCheckLandResult(
   await advanceLanes(ctx);
 }
 
+/** An answered landing still not applied after this long was interrupted on the server and is asked again. */
+export const MERGE_CHECK_LANDING_GRACE_MS = 2 * 60_000;
+
 /** The service started the job: the deadline counts from here with the service's own job limit. */
 export async function applyMergeCheckProgress(
   ctx: Ctx,
@@ -1273,7 +1359,8 @@ export async function applyMergeCheckProgress(
 
 /**
  * Restart and stuck jobs: a running batch past its deadline did not run (its entries go back with their places); a
- * landing whose command failed or expired is sent again with the same payload. Then every lane advances.
+ * landing whose command failed or expired, or whose answer was not applied, is sent again with the same payload. Then
+ * every lane advances.
  */
 export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
   const now = ctx.clock.now();
@@ -1296,15 +1383,20 @@ export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
   }
   const landings = await rows(
     ctx.pool,
-    `SELECT DISTINCT ON (e.landing_id) e.landing_id, c.id AS command_id, c.workstation_id, c.payload, c.status
+    `SELECT DISTINCT ON (e.landing_id) e.landing_id, c.id AS command_id, c.workstation_id, c.payload, c.status,
+            c.done_at
        FROM merge_check_entries e
        JOIN runner_commands c ON c.type='mergecheck.land' AND c.payload->>'landingId' = e.landing_id::text
       WHERE e.status='landing'
       ORDER BY e.landing_id, c.created_at DESC`,
   );
   const sent: string[] = [];
+  const answeredBefore = now.getTime() - MERGE_CHECK_LANDING_GRACE_MS;
   for (const l of landings) {
-    if (l.status !== 'failed' && l.status !== 'expired') continue;
+    // an answered landing whose entries are still landing: the server stopped while applying it; the runner answers
+    // the same landing again from origin (nothing is pushed twice) and finalizing a card twice is a no-op
+    const unapplied = l.status === 'done' && !!l.done_at && new Date(l.done_at).getTime() < answeredBefore;
+    if (l.status !== 'failed' && l.status !== 'expired' && !unapplied) continue;
     await enqueueRunnerCommand(ctx.pool, l.workstation_id, 'mergecheck.land', l.payload);
     sent.push(l.workstation_id);
   }

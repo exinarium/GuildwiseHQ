@@ -52,7 +52,7 @@ import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { assertNotLocalProject } from './local-repo.ts';
-import { advanceLanes, mergeCheckRoute, queuedEvents } from './merge-check-queue.ts';
+import { advanceLanes, armLaneEvents, mergeCheckRoute, queuedEvents } from './merge-check-queue.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
@@ -630,6 +630,10 @@ export async function finalizeTail(
     };
   const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, opts);
   const routeNote = route.mode === 'direct' ? route.note : null;
+  // the lane's first job on the working branch alone goes to the same workstation; once green, cards wait for the check
+  const arming = route.arm
+    ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, new Date())
+    : [];
   return {
     state: 'running',
     deskItemId: null,
@@ -652,6 +656,7 @@ export async function finalizeTail(
       cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
       ...(routeNote ? [cardMessage(card, { kind: 'system' }, 'system', `${card.ref}: ${routeNote}.`)] : []),
       ...involvement,
+      ...arming,
     ],
   };
 }
@@ -879,6 +884,9 @@ export async function resolveLargeMergeIn(
       return null;
     }
     const ws = await queueExecute(tx, card, action, { expectedSha });
+    const arming = route.arm
+      ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, ctx.clock.now())
+      : [];
     await ctx.store.append(
       [
         {
@@ -888,6 +896,7 @@ export async function resolveLargeMergeIn(
           scope,
         },
         cardMessage(card, { kind: 'system' }, 'system', 'Merge approved on the desk; the runner is merging.'),
+        ...arming,
       ],
       { tx },
     );

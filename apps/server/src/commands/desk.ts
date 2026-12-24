@@ -71,7 +71,7 @@ import { continueIntake, mappingAnsweredEvents } from './intake.ts';
 import { batchAnsweredEvents, batchDismissedEvents } from './intake-batch.ts';
 import { editLedgerEntry } from './ledger.ts';
 import { findNearDuplicate } from './ledger-checks.ts';
-import { advanceLanes } from './merge-check-queue.ts';
+import { advanceLanes, laneResumedEvents, MERGE_CHECK_PAUSED_SUBKIND } from './merge-check-queue.ts';
 import { needsSplitAnswered } from './needs-split.ts';
 import { resolveOutboundIn } from './outbox.ts';
 import { relayAuthoredBundles } from './pack-authoring.ts';
@@ -652,6 +652,13 @@ async function closeLockedItemIn(
     // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
     // request must still be failed; the same request goes to the owner's workstation again.
     after.workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
+  } else if (
+    item.kind === 'escalation' &&
+    item.subkind === MERGE_CHECK_PAUSED_SUBKIND &&
+    (resolution === 'approved' || resolution === 'acknowledged')
+  ) {
+    // "It is fixed: test again": the lane goes on; the waiting cards are tested (advanceLanes below)
+    await ctx.store.append(await laneResumedEvents(tx, item), { tx });
   } else if (item.kind === 'escalation' && item.subkind === 'vault_conflict' && resolution !== 'dismissed') {
     if (resolution !== 'acknowledged')
       throw badRequest('wrong_resolution', 'a vault conflict is acknowledged once you have resolved it');

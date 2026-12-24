@@ -781,8 +781,13 @@ export interface ChainResult {
   baseNow?: string;
   /** The composed tree differed from the tested one: nothing was pushed. */
   treeMismatch?: boolean;
-  /** Per card, in order; a card that failed its preparation ends the list (nothing was pushed). */
+  /** Per card, in order, starting at card `firstIndex`; a card that failed its preparation ends the list. */
   cards: FinalizeResult[];
+  /**
+   * The index of the card `cards[0]` belongs to (default 0). A card that stops in its preparation is the only result:
+   * the cards before it were prepared but nothing was pushed, so they have no result and are tested again.
+   */
+  firstIndex?: number;
 }
 
 /**
@@ -824,17 +829,13 @@ export async function landChain(chain: ChainLanding): Promise<ChainResult> {
 
   // 2. every card prepared in order (no rebase); one that stops ends the chain and nothing is pushed
   const prepared: { card: ChainCard; wt: string; sha: string }[] = [];
-  const results: FinalizeResult[] = [];
-  for (const card of chain.cards) {
+  for (const [i, card] of chain.cards.entries()) {
     const r = await hold(card, () =>
       prepareCard({ ...card.input, payload: { ...card.input.payload } }, 'queue'),
     );
-    if ('done' in r) {
-      results.push(r.done);
-      return { cards: results };
-    }
+    // nothing was pushed: only the card that stopped has a result, the ones before it did not land
+    if ('done' in r) return { cards: [r.done], firstIndex: i };
     prepared.push({ card, ...r });
-    results.push({ ok: true, action: 'merge' });
   }
 
   // 3. the merges and the single push

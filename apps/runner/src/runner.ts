@@ -5879,7 +5879,7 @@ export class Runner {
       ...(r.baseMoved ? { baseMoved: true } : {}),
       ...(r.baseNow ? { baseNow: r.baseNow } : {}),
       ...(r.treeMismatch ? { treeMismatch: true } : {}),
-      cards: r.cards.map((c, i) => ({ ...c, cardId: p.cards[i]!.finalize.cardId })),
+      cards: r.cards.map((c, i) => ({ ...c, cardId: p.cards[(r.firstIndex ?? 0) + i]!.finalize.cardId })),
     };
   }
 

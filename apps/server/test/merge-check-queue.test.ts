@@ -5,8 +5,10 @@ import {
   advanceLanes,
   applyMergeCheckLandResult,
   applyMergeCheckResult,
+  dispatchBatch,
   sweepMergeCheck,
 } from '../src/commands/merge-check-queue.ts';
+import { withAppendTx } from '../src/db/tx.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { approve, cardRow, DIFF_SMALL, handoff, hireTeam, pipeline, testPass } from './helpers/pipeline.ts';
@@ -152,10 +154,195 @@ const result = (jobId: string, refs: Array<{ ref: string; commit: string }>, fai
 });
 
 describe('merge check queue', () => {
-  it('a card without an armed lane lands as today', async () => {
+  it('a card without an armed lane lands as today and arms the lane: the next card waits for the check', async () => {
     const { from } = await finalize('Direct landing');
     await r.waitFor('command', (f) => f.command === 'finalize.execute', 5000, from);
     expect(await q('SELECT * FROM merge_check_entries')).toHaveLength(0);
+    // the lane's first job: the working branch alone, on the same workstation, queued with the landing
+    const base = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    expect(base.payload.job).toMatchObject({ purpose: 'baseline', merges: [] });
+    expect(base.payload.job.tests.map((t: any) => t.suite.name)).toEqual(['server']);
+    const [batch] = await q(`SELECT kind, status FROM merge_check_batches`);
+    expect(batch).toMatchObject({ kind: 'base', status: 'running' });
+
+    // a second card while the arming job runs lands as today too and sends no second arming job
+    const second = await finalize('Direct while arming', HEAD, false);
+    await r.waitFor('command', (f) => f.command === 'finalize.execute', 5000, second.from);
+    expect(await q(`SELECT 1 FROM merge_check_batches`)).toHaveLength(1);
+
+    // green on the working branch alone: the lane is armed
+    await applyMergeCheckResult(
+      ctx(),
+      w.workstationId,
+      base.commandId,
+      base.payload,
+      true,
+      result(base.payload.job.jobId, []),
+    );
+    const [lane] = await q('SELECT armed FROM merge_check_lanes');
+    expect(lane.armed).toBe(true);
+
+    // the next card goes through requestFinalize into the queue and is tested before it lands
+    const third = await finalize('Checked after arming', HEAD, false);
+    expect(third.out.state).toBe('checking');
+    const run = (await r.waitFor(
+      'command',
+      (f) => f.command === 'mergecheck.run' && f.commandId !== base.commandId,
+      5000,
+      third.from,
+    )) as any;
+    expect(run.payload.job.merges.map((m: any) => m.ref)).toEqual([third.card.ref]);
+    expect(r.received.slice(third.from).some((f: any) => f.command === 'finalize.execute')).toBe(false);
+  });
+
+  it('an arming job that did not run is not sent again by the next card for a while', async () => {
+    const first = await finalize('Arming not run');
+    const base = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, first.from)) as any;
+    await applyMergeCheckResult(
+      ctx(),
+      w.workstationId,
+      base.commandId,
+      base.payload,
+      false,
+      null,
+      'service down',
+    );
+    expect((await q('SELECT armed FROM merge_check_lanes'))[0]?.armed ?? false).toBe(false);
+    const second = await finalize('Arming retry later', HEAD, false);
+    await r.waitFor('command', (f) => f.command === 'finalize.execute', 5000, second.from);
+    expect(await q(`SELECT 1 FROM merge_check_batches`)).toHaveLength(1);
+  });
+
+  it('a paused lane resumes when its Desk item is answered: the waiting card is tested', async () => {
+    await armLane();
+    const { card, from } = await finalize('Paused lane');
+    const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
+      ...result(run.payload.job.jobId, []),
+      status: 'timed_out',
+      reasonKind: 'limit',
+      reason: 'job limit',
+      tested: null,
+      suites: [],
+    });
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(true);
+    const [entry] = await q('SELECT status FROM merge_check_entries WHERE card_id=$1', [card.id]);
+    expect(entry.status).toBe('queued');
+    await advanceLanes(ctx());
+    const before = await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`);
+    expect(before).toHaveLength(1);
+
+    const [item] = await q(`SELECT id FROM desk_items WHERE subkind='merge_check_paused' AND status='open'`);
+    expect(item).toBeTruthy();
+    await ok(
+      w.t.req('POST', `/api/desk/${item.id}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'acknowledged' },
+      }),
+    );
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(false);
+    const again = (await r.waitFor(
+      'command',
+      (f) => f.command === 'mergecheck.run' && f.commandId !== run.commandId,
+      5000,
+      from,
+    )) as any;
+    expect(again.payload.job.merges.map((m: any) => m.ref)).toEqual([card.ref]);
+  });
+
+  it('baseline jobs of an armed lane that keep not running pause the lane', async () => {
+    const branch = await armLane();
+    const [project] = await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]);
+    const lane = { orgId: project.org_id, projectId: w.projectId, repoId: w.repoId, branch };
+    for (let i = 0; i < 2; i++)
+      await q(
+        `INSERT INTO merge_check_batches (id, org_id, project_id, repo_id, branch, kind, entry_ids, card_ids, workstation_id,
+            status, requested_at, finished_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'base', '{}', '{}', $5, 'not_run', now(), now() - ($6 || ' minutes')::interval)`,
+        [project.org_id, w.projectId, w.repoId, branch, w.workstationId, String(10 - i)],
+      );
+    await withAppendTx(ctx().pool, (tx) =>
+      dispatchBatch(ctx(), tx, lane, {
+        kind: 'base',
+        entries: [],
+        workstationId: w.workstationId,
+        tests: suites.map((s) => ({ suite: { ...s, repoId: w.repoId } })) as any,
+        baseCommit: BASE,
+      }),
+    );
+    const [cmd] = await q(`SELECT id, payload FROM runner_commands WHERE type='mergecheck.run'`);
+    await applyMergeCheckResult(ctx(), w.workstationId, cmd.id, cmd.payload, false, null, 'service down');
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(true);
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='merge_check_paused'`)).toHaveLength(1);
+  });
+
+  it('an answered landing that was not applied (server stopped) is asked again by the sweep', async () => {
+    await armLane();
+    const { card, from } = await finalize('Landing interrupted');
+    const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    await applyMergeCheckResult(
+      ctx(),
+      w.workstationId,
+      run.commandId,
+      run.payload,
+      true,
+      result(run.payload.job.jobId, [{ ref: card.ref, commit: run.payload.job.merges[0].commit }]),
+    );
+    const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
+    // the runner answered, the server stopped before applying it
+    await q(`UPDATE runner_commands SET status='done', done_at=now() - interval '5 minutes' WHERE id=$1`, [
+      land.commandId,
+    ]);
+    await sweepMergeCheck(ctx());
+    const again = (await r.waitFor(
+      'command',
+      (f) => f.command === 'mergecheck.land' && f.commandId !== land.commandId,
+      5000,
+      from,
+    )) as any;
+    expect(again.payload).toEqual(land.payload);
+    // the answer to the second ask lands the card once
+    await applyMergeCheckLandResult(ctx(), w.workstationId, again.commandId, again.payload, true, {
+      landingId: land.payload.landingId,
+      cards: [{ cardId: card.id, ok: true, action: 'merge', mergeCommit: 'a1b2c3d4e5' }],
+    });
+    await until(async () => (await cardRow(card.id)).status === 'done', 3000, 'finalized');
+    expect(await q(`SELECT 1 FROM merge_check_entries WHERE status='landed'`)).toHaveLength(1);
+    await sweepMergeCheck(ctx());
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.land'`)).toHaveLength(2);
+  });
+
+  it('a landing where the second card stopped in its preparation lands neither: both are tested again', async () => {
+    await armLane();
+    await q('UPDATE merge_check_lanes SET paused=true');
+    await hireTeam(w);
+    const a = (await finalize('Prepared first', sha('head:prep:a'), false)).card;
+    const b = (await finalize('Stopped second', sha('head:prep:b'), false)).card;
+    await q('UPDATE merge_check_lanes SET paused=false');
+    await advanceLanes(ctx());
+    const [cmd] = await q(`SELECT id, payload FROM runner_commands WHERE type='mergecheck.run'`);
+    await applyMergeCheckResult(
+      ctx(),
+      w.workstationId,
+      cmd.id,
+      cmd.payload,
+      true,
+      result(
+        cmd.payload.job.jobId,
+        cmd.payload.job.merges.map((m: any) => ({ ref: m.ref, commit: m.commit })),
+      ),
+    );
+    const [land] = await q(`SELECT id, payload FROM runner_commands WHERE type='mergecheck.land'`);
+    expect(land.payload.cards).toHaveLength(2);
+    // the runner reports only the card that stopped; the one before it has no result
+    await applyMergeCheckLandResult(ctx(), w.workstationId, land.id, land.payload, true, {
+      landingId: land.payload.landingId,
+      cards: [{ cardId: b.id, ok: false, action: 'merge', error: 'the card head moved', headMoved: true }],
+    });
+    expect((await cardRow(a.id)).status).not.toBe('done');
+    const entries = await q('SELECT card_id, status FROM merge_check_entries');
+    expect(entries.find((e) => e.card_id === a.id)?.status).not.toBe('landed');
+    expect(await q(`SELECT 1 FROM merge_check_entries WHERE status='landed'`)).toHaveLength(0);
   });
 
   it('(a) one green card waits for the check and lands exactly the tested result', async () => {

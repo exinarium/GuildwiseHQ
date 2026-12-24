@@ -214,6 +214,12 @@ export const mergeCheckProjectors: Record<string, Projector> = {
       `UPDATE merge_check_lanes SET paused=false, reason=NULL, event_seq=$4 WHERE project_id=$1 AND repo_id=$2 AND branch=$3`,
       [p.projectId, p.repoId, p.branch, e.seq.toString()],
     );
+    // the waiting cards get their tries again: the cause was fixed outside the queue
+    await exec(
+      tx,
+      `UPDATE merge_check_entries SET attempts=0 WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='queued'`,
+      [p.projectId, p.repoId, p.branch],
+    );
   },
   MergeCheckLaneArmed: async (tx, e) => {
     const p = ev<'MergeCheckLaneArmed'>(e).payload;

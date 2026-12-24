@@ -158,9 +158,11 @@ describe('landChain (mergecheck.land)', () => {
       input: { ...b.input, payload: { ...b.input.payload, expectedSha: a.sha } },
     };
     const r = await landChain({ baseSha: base, tree, cards: [a, moved] });
-    expect(r.cards).toHaveLength(2);
-    expect(r.cards[0]?.ok).toBe(true);
-    expect(r.cards[1]).toMatchObject({ ok: false, headMoved: true });
+    // the card before it was prepared but did not land: it has no result, only the card that stopped has one
+    expect(r.firstIndex).toBe(1);
+    expect(r.cards).toHaveLength(1);
+    expect(r.cards[0]).toMatchObject({ ok: false, headMoved: true });
+    expect(r.cards.some((c) => c.ok)).toBe(false);
     expect(originMain(repo)).toBe(base);
   });
 
