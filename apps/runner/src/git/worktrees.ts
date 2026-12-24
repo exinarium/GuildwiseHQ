@@ -405,7 +405,11 @@ export async function removeWorktree(input: {
   return withWorktreeHeld(path, 'remove', async () => {
     const clone = await repoOf();
     // Serialized with the other changes to that clone (worktree add, branch create).
-    const locked = async (): Promise<{ removed: boolean; branchDeleted: boolean; refused?: WorktreeRefusal }> => {
+    const locked = async (): Promise<{
+      removed: boolean;
+      branchDeleted: boolean;
+      refused?: WorktreeRefusal;
+    }> => {
       if (input.guard) {
         const refused = await worktreeRemovalRefusal({ ...input.guard, path, roots: input.roots });
         if (refused) return { removed: false, branchDeleted: false, refused };

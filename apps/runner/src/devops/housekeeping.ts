@@ -93,7 +93,13 @@ export function housekeepingAuditRecord(r: HousekeepingResult, spec?: Housekeepi
       ...(x.problem ? { problem: x.problem } : {}),
     })),
     ...(r.sweep
-      ? { sweep: { removed: r.sweep.removed, refused: r.sweep.refused ?? [], dirty: r.sweep.dirty.map((d) => d.path) } }
+      ? {
+          sweep: {
+            removed: r.sweep.removed,
+            refused: r.sweep.refused ?? [],
+            dirty: r.sweep.dirty.map((d) => d.path),
+          },
+        }
       : {}),
     ...(r.error ? { error: r.error } : {}),
   };
@@ -114,10 +120,12 @@ export class Housekeeping {
     if (this.queued && this.queued.p.trigger === p.trigger && this.queued.p.cardId === p.cardId)
       return this.queued.promise.then((r) => ({ ...r, runId: p.runId }));
     const prev = this.running;
-    const promise = prev.catch(() => null).then(() => {
-      if (this.queued?.promise === promise) this.queued = null;
-      return this.start(p);
-    });
+    const promise = prev
+      .catch(() => null)
+      .then(() => {
+        if (this.queued?.promise === promise) this.queued = null;
+        return this.start(p);
+      });
     this.queued = { p, promise };
     return promise;
   }
@@ -143,7 +151,9 @@ export class Housekeeping {
         repoRoots: this.deps.repoRoots(),
         worktreeRoots: this.deps.worktreeRoots(),
         ...(this.deps.changeState ? { changeState: this.deps.changeState } : {}),
-        ...(this.deps.signOff ? { signOff: (url: string) => this.deps.signOff?.(p.postAs, url) ?? false } : {}),
+        ...(this.deps.signOff
+          ? { signOff: (url: string) => this.deps.signOff?.(p.postAs, url) ?? false }
+          : {}),
         ...(identity ? { identity } : {}),
       });
       report = run.report;

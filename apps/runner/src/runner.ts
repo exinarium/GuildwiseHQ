@@ -61,7 +61,6 @@ import {
   DIRECT_MODEL_CAPABILITY,
   DISK_GUARD_CAPABILITY,
   DISK_GUARD_FEATURE,
-  HOUSEKEEPING_CAPABILITY,
   type DiskLimitsWire,
   defaultHost,
   devopsPrepInBox,
@@ -71,6 +70,7 @@ import {
   EnvEnsurePayloadSchema,
   GIB,
   HELD_DENY_CAPABILITY,
+  HOUSEKEEPING_CAPABILITY,
   INTEGRATIONS_VERSION,
   INVOLVEMENT_CHOICE_FEATURE,
   type InstallableRuntime,
@@ -290,6 +290,7 @@ import {
   type ToolGate,
 } from './devops/dependency-install.ts';
 import { redactCommand } from './devops/guard.ts';
+import { Housekeeping } from './devops/housekeeping.ts';
 import {
   describeCacheRemovals,
   type JobCacheResult,
@@ -383,7 +384,6 @@ import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
-import { Housekeeping } from './devops/housekeeping.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
 import {

@@ -214,7 +214,12 @@ export async function cleanFinishedCards(
       const name = localSha ? b : ob;
       const refusal = tidyUpRefusal(name, ctx);
       notes.push(`${name} kept: ${refusal ?? 'this runner did not create or push it'}`);
-      skip(card, name, refusal ? 'protected' : 'not_runner_branch', refusal ?? 'this runner did not create or push it');
+      skip(
+        card,
+        name,
+        refusal ? 'protected' : 'not_runner_branch',
+        refusal ?? 'this runner did not create or push it',
+      );
       continue;
     }
 

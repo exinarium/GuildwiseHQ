@@ -1,8 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, sep } from 'node:path';
 import {
-  HYGIENE_PROBLEM_LABEL,
   type HousekeepingSkip,
+  HYGIENE_PROBLEM_LABEL,
   type HygieneProblemKind,
   type HygieneRepoResult,
   type HygieneReport,
@@ -830,7 +830,7 @@ export async function hygieneRepo(
         log: (c) => repo.commands.push(c),
       });
       res.cleaned = swept.cleaned;
-      (res.skipped ??= []).push(...swept.skipped);
+      res.skipped = [...(res.skipped ?? []), ...swept.skipped];
       for (const c of swept.cleaned) res.removedBranches.push(c.branch);
       if (swept.cleaned.length)
         res.actions.push(

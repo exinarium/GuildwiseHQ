@@ -390,7 +390,13 @@ export const HygieneReportSchema = z.object({
 export type HygieneReport = z.infer<typeof HygieneReportSchema>;
 
 /** What started a routine housekeeping run. */
-export const HousekeepingTrigger = z.enum(['schedule', 'card_finalized', 'manual', 'local_sweep', 'local_sync']);
+export const HousekeepingTrigger = z.enum([
+  'schedule',
+  'card_finalized',
+  'manual',
+  'local_sweep',
+  'local_sync',
+]);
 export type HousekeepingTrigger = z.infer<typeof HousekeepingTrigger>;
 
 /** The answer to `housekeeping.run`, and the audit record of one run. */

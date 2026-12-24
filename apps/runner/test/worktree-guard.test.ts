@@ -105,6 +105,14 @@ describe('worktree removal guard', () => {
     expect(await refusal(path, worktrees)).toBeNull();
   });
 
+  it('a run environment checkout (detached) may go when a local branch holds its commits; a card worktree may not', async () => {
+    const { path, worktrees } = setup();
+    commit(path, 'work.txt', 'on the local card branch only');
+    sh(path, 'git', ['checkout', '--detach']);
+    expect(await refusal(path, worktrees)).toMatchObject({ rule: 'unpushed' });
+    expect(await refusal(path, worktrees, { localBranchesKeep: true })).toBeNull();
+  });
+
   it('fails closed when origin cannot be read', async () => {
     const { path, worktrees, repo } = setup();
     commit(path, 'work.txt', 'x');
@@ -150,7 +158,11 @@ describe('every removal path uses the guard', () => {
   it('the stale sweep reports a refused worktree with unpushed commits and keeps it', async () => {
     const { path, worktrees, repo } = setup();
     commit(path, 'work.txt', 'only here');
-    const r = await sweepWorktrees({ worktreesDir: worktrees, liveOf: async () => new Set(), repoPaths: [repo.clone] });
+    const r = await sweepWorktrees({
+      worktreesDir: worktrees,
+      liveOf: async () => new Set(),
+      repoPaths: [repo.clone],
+    });
     expect(r.removed).toEqual([]);
     expect(r.refused?.[0]).toMatchObject({ kind: 'worktree', path, rule: 'unpushed', needsPerson: true });
     expect(existsSync(path)).toBe(true);

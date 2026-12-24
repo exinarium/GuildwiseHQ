@@ -28,6 +28,11 @@ export interface WorktreeGuardInput {
   wb?: string | null;
   mainBranch?: string | null;
   originHead?: string | null;
+  /**
+   * A run environment's detached checkout: commits that a local branch of the clone holds are safe too (removing the
+   * checkout loses nothing). Never for a card worktree, whose own branch may be the only copy.
+   */
+  localBranchesKeep?: boolean;
 }
 
 export interface WorktreeRefusal {
@@ -49,8 +54,21 @@ const real = (p: string): string => {
 };
 
 /** Commits of `head` that are on none of `tips` ("<sha> <subject>"), at most `limit`; null when git cannot tell. */
-async function commitsNotOn(cwd: string, head: string, tips: string[], limit = 200): Promise<string[] | null> {
-  const r = await git(cwd, ['rev-list', '--format=oneline', `--max-count=${limit}`, head, '--not', ...tips, '--']);
+async function commitsNotOn(
+  cwd: string,
+  head: string,
+  tips: string[],
+  limit = 200,
+): Promise<string[] | null> {
+  const r = await git(cwd, [
+    'rev-list',
+    '--format=oneline',
+    `--max-count=${limit}`,
+    head,
+    '--not',
+    ...tips,
+    '--',
+  ]);
   if (r.exitCode !== 0) return null;
   return r.stdout
     .split('\n')
@@ -88,10 +106,24 @@ async function patchesNotIn(cwd: string, upstream: string, tip: string): Promise
 async function unpushedRefusal(input: WorktreeGuardInput, path: string): Promise<WorktreeRefusal | null> {
   const head = await revParse(path, 'HEAD');
   if (!head) return null; // no commit at all: nothing to lose
+  if (input.localBranchesKeep) {
+    const onBranch = await git(path, [
+      'for-each-ref',
+      '--count=1',
+      '--contains',
+      head,
+      '--format=%(refname)',
+      'refs/heads/',
+    ]);
+    if (onBranch.exitCode === 0 && onBranch.stdout.trim()) return null;
+  }
   const listed = (shas: string[]) =>
     shas
       .slice(0, 10)
-      .map((l) => `${l.slice(0, 10)}${l.length > 41 ? ` ${l.slice(l.indexOf(' ') + 1, l.indexOf(' ') + 60)}` : ''}`)
+      .map(
+        (l) =>
+          `${l.slice(0, 10)}${l.length > 41 ? ` ${l.slice(l.indexOf(' ') + 1, l.indexOf(' ') + 60)}` : ''}`,
+      )
       .join(', ');
   if (!(await hasRemote(path))) {
     const bases = [input.wb, input.mainBranch].filter((b): b is string => !!b);
@@ -128,7 +160,11 @@ async function unpushedRefusal(input: WorktreeGuardInput, path: string): Promise
   const present = await presentCommits(path, shas);
   const missing = await commitsNotOn(path, head, present);
   if (missing === null)
-    return { rule: 'origin_unreadable', detail: 'the commits could not be compared with origin', needsPerson: false };
+    return {
+      rule: 'origin_unreadable',
+      detail: 'the commits could not be compared with origin',
+      needsPerson: false,
+    };
   if (missing.length === 0) return null;
   // (b) rebased, cherry-picked or squashed per commit into origin's working branch or main
   const presentSet = new Set(present);
@@ -159,7 +195,11 @@ export async function worktreeRemovalRefusal(input: WorktreeGuardInput): Promise
   try {
     path = confineAny(input.roots, input.path);
   } catch {
-    return { rule: 'outside_roots', detail: 'the folder is outside the runner\'s worktree folders', needsPerson: false };
+    return {
+      rule: 'outside_roots',
+      detail: "the folder is outside the runner's worktree folders",
+      needsPerson: false,
+    };
   }
   if (!existsSync(path)) return null; // nothing left to lose
   const commonDir = await git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']);

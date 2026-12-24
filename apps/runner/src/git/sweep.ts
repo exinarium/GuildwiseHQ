@@ -31,17 +31,27 @@ export interface SweepInput {
  * the guard still refuses a folder a shift holds, one with uncommitted files, commits not on origin or an unreadable
  * status. A refusal is reported (`refused`, and `dirty` for uncommitted files), never forced.
  */
-async function guardedRemove(path: string, input: SweepInput, result: WorktreeSweepResult): Promise<boolean> {
+async function guardedRemove(
+  path: string,
+  input: SweepInput,
+  result: WorktreeSweepResult,
+  runEnv = false,
+): Promise<boolean> {
   try {
     const r = await removeWorktree({
       path,
       deleteBranch: false,
       roots: [input.worktreesDir],
-      guard: { cardFinished: true, busyPaths: input.busyPaths ?? [] },
+      guard: {
+        cardFinished: true,
+        busyPaths: input.busyPaths ?? [],
+        ...(runEnv ? { localBranchesKeep: true } : {}),
+      },
     });
     if (r.refused) {
       const branch = await currentBranch(path);
-      (result.refused ??= []).push({
+      result.refused = result.refused ?? [];
+      result.refused.push({
         kind: 'worktree',
         path,
         ...(branch ? { branch } : {}),
@@ -49,7 +59,8 @@ async function guardedRemove(path: string, input: SweepInput, result: WorktreeSw
         detail: r.refused.detail,
         needsPerson: r.refused.needsPerson,
       });
-      if (r.refused.rule === 'uncommitted') result.dirty.push({ path, branch, files: await changedFiles(path) });
+      if (r.refused.rule === 'uncommitted')
+        result.dirty.push({ path, branch, files: await changedFiles(path) });
       else result.kept++;
       return false;
     }
@@ -121,7 +132,7 @@ async function sweepRunDir(
       dirty = true;
       continue;
     }
-    if (!(await guardedRemove(c, input, result))) dirty = true;
+    if (!(await guardedRemove(c, input, result, true))) dirty = true;
   }
   if (!dirty) {
     await rmdir(dir).then(

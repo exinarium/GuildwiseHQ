@@ -5633,25 +5633,25 @@ export class ShiftSupervisor {
         ? {
             report: { repos: [] },
             commands: [],
-            summary: 'Repository hygiene: the git work runs as the runner\'s routine housekeeping.',
+            summary: "Repository hygiene: the git work runs as the runner's routine housekeeping.",
           }
         : await runHygiene(spec, this.worktreePaths(), {
-        ledger: this.ledger,
-        repoRoots: this.deps.config.repoRoots ?? [],
-        changeState: async (q) => {
-          try {
-            const r = await this.deps.rpc(msg.shiftId, 'hygiene.change_state', q);
-            return r.ok
-              ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null)
-              : null;
-          } catch {
-            return null;
-          }
-        },
-        ...this.devopsAppAuth(msg.postAs),
-        signOff: (url: string) => signOffFor(msg.postAs, url),
-        ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
-      });
+            ledger: this.ledger,
+            repoRoots: this.deps.config.repoRoots ?? [],
+            changeState: async (q) => {
+              try {
+                const r = await this.deps.rpc(msg.shiftId, 'hygiene.change_state', q);
+                return r.ok
+                  ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null)
+                  : null;
+              } catch {
+                return null;
+              }
+            },
+            ...this.devopsAppAuth(msg.postAs),
+            signOff: (url: string) => signOffFor(msg.postAs, url),
+            ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
+          });
       const routine = await this.hygieneContainers(msg.shiftId);
       // the maintenance permission (grant on for this shift's organization): the leftover test containers too
       let containers = routine;

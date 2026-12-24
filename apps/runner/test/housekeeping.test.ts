@@ -50,7 +50,10 @@ const repoSpec = (repo: TestRepo, over: Partial<HygieneRepoSpec> = {}): HygieneR
   ...over,
 });
 
-const payload = (spec: HygieneRepoSpec, over: Partial<HousekeepingRunPayload> = {}): HousekeepingRunPayload => ({
+const payload = (
+  spec: HygieneRepoSpec,
+  over: Partial<HousekeepingRunPayload> = {},
+): HousekeepingRunPayload => ({
   runId: RUN,
   trigger: 'schedule',
   spec: { trigger: 'schedule', repos: [spec] },
@@ -118,11 +121,21 @@ describe('routine housekeeping (no DevOps shift)', () => {
     const worktrees = join(tmp(), 'worktrees');
     const path = finishedCardWorktree(repo, worktrees);
     const { hk, audit } = housekeeping(repo, worktrees);
-    const spec = repoSpec(repo, { finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }] });
+    const spec = repoSpec(repo, {
+      finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }],
+    });
     const r = await hk.run(
-      payload(spec, { trigger: 'card_finalized', cardId: CARD, spec: { trigger: 'card_finalized', repos: [spec] } }),
+      payload(spec, {
+        trigger: 'card_finalized',
+        cardId: CARD,
+        spec: { trigger: 'card_finalized', repos: [spec] },
+      }),
     );
-    expect(r.report.repos[0]?.cleaned[0]).toMatchObject({ branch: 'guildwise/toy-1', worktree: true, local: true });
+    expect(r.report.repos[0]?.cleaned[0]).toMatchObject({
+      branch: 'guildwise/toy-1',
+      worktree: true,
+      local: true,
+    });
     expect(existsSync(path)).toBe(false);
     const line = audit()[0] as { cardId: string; repos: { removed: { branch: string }[] }[] };
     expect(line.cardId).toBe(CARD);
@@ -134,11 +147,15 @@ describe('routine housekeeping (no DevOps shift)', () => {
     const worktrees = join(tmp(), 'worktrees');
     const path = finishedCardWorktree(repo, worktrees);
     const { hk, audit } = housekeeping(repo, worktrees, [path]);
-    const spec = repoSpec(repo, { finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }] });
+    const spec = repoSpec(repo, {
+      finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }],
+    });
     const r = await hk.run(payload(spec));
     expect(existsSync(path)).toBe(true);
     expect(r.report.repos[0]?.skipped).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: 'worktree', rule: 'held_by_shift', cardId: CARD })]),
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'worktree', rule: 'held_by_shift', cardId: CARD }),
+      ]),
     );
     const line = audit()[0] as { repos: { skipped: { rule: string }[] }[] };
     expect(line.repos[0]?.skipped.map((s) => s.rule)).toContain('held_by_shift');
@@ -150,7 +167,9 @@ describe('routine housekeeping (no DevOps shift)', () => {
     const path = finishedCardWorktree(repo, worktrees);
     writeFileSync(join(path, 'unsaved.txt'), 'not committed');
     const { hk } = housekeeping(repo, worktrees);
-    const spec = repoSpec(repo, { finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }] });
+    const spec = repoSpec(repo, {
+      finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }],
+    });
     const r = await hk.run(payload(spec));
     expect(existsSync(join(path, 'unsaved.txt'))).toBe(true);
     expect(r.report.repos[0]?.skipped).toEqual(
@@ -170,7 +189,9 @@ describe('routine housekeeping (no DevOps shift)', () => {
     const r = await hk.run(payload(repoSpec(repo)));
     expect(r.report.repos[0]?.problem?.kind).toBe('conflict');
     expect(r.report.repos[0]?.skipped).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: 'sync', rule: 'sync_conflict', needsPerson: true })]),
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'sync', rule: 'sync_conflict', needsPerson: true }),
+      ]),
     );
     expect(sh(repo.clone, 'git', ['rev-parse', 'main'])).toBe(before);
   });
