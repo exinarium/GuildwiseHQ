@@ -28,6 +28,8 @@ export interface MacProfileInput {
    * (`protectedGitPaths` inside the working folder, at least `<worktree>/.git`) are never writable.
    */
   releasePrep?: { gitPointers: readonly string[] };
+  /** GWP-600: the outer profile reads the git sign-in (`~/.ssh`, `~/.gitconfig`); false for the CEO read box. Default true. */
+  gitCredentials?: boolean;
 }
 
 /** GWP-584: the git sign-ins in the owner's home, never readable from a release prep's box (Seatbelt: the last rule wins). */
@@ -94,7 +96,7 @@ export function macDevopsProfile(i: MacProfileInput): string {
   const read = [
     ...sys,
     ...i.readPaths,
-    ...(i.level === 'outer' && !i.releasePrep ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : []),
+    ...(i.level === 'outer' && !i.releasePrep && i.gitCredentials !== false ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : []),
   ];
   const lines = [
     '(version 1)',
@@ -113,8 +115,8 @@ export function macDevopsProfile(i: MacProfileInput): string {
       ? [`(deny file-write* ${subpaths(i.releasePrep.gitPointers)})`]
       : []),
     `(deny file-read* (subpath ${lit(`${i.home}/.claude`)}) (literal ${lit(`${i.home}/.claude.json`)}) (subpath ${lit(`${i.home}/Library/Keychains`)}))`,
-    // GWP-584: no git sign-in is readable in a release prep, whatever the read list holds
-    ...(i.releasePrep
+    // GWP-584, GWP-600: no git sign-in is readable in a release prep or the CEO read box, whatever the read list holds
+    ...(i.releasePrep || i.gitCredentials === false
       ? [`(deny file-read* ${subpaths(MAC_GIT_SIGN_IN_ENTRIES.map((e) => `${i.home}/${e}`))})`]
       : []),
     `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,

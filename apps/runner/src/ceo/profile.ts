@@ -75,3 +75,44 @@ export function selectChatProfile(
 
 /** A shift (a wake, any kind) never gets the owner builder, whatever its payload says. */
 export const shiftProfile = (): ChatProfile => ({ kind: 'restricted' });
+
+/**
+ * GWP-600: the profile of a shift. A woken CEO shift (`kind: 'ceo'`, the CEO agent, the server's `ceo.readBox` from the
+ * workstation's capability) reads in the runner's read box when this runtime can hold it here; every other shift, and a CEO
+ * shift whose box cannot start, is `restricted` (today's profile, never wider). Pure: it never reads the brief or any text of
+ * the batch, so a card, ticket, mail or agent message cannot change the result.
+ */
+export type ShiftProfile = { kind: 'restricted'; why?: string } | { kind: 'read_box' };
+
+export function selectShiftProfile(
+  msg: { kind: string; agent: { roleKey: string; runtime?: string }; ceo?: { readBox?: boolean } | null },
+  local: { readBoxAvailable: (runtime: string) => string | null },
+): ShiftProfile {
+  if (msg.kind !== 'ceo' || msg.agent.roleKey !== 'ceo' || msg.ceo?.readBox !== true) return { kind: 'restricted' };
+  let why: string | null;
+  try {
+    why = local.readBoxAvailable(msg.agent.runtime ?? 'claude-code');
+  } catch (err) {
+    why = `the read box check failed: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  return why ? { kind: 'restricted', why } : { kind: 'read_box' };
+}
+
+/** GWP-600: at most this many project repositories are read in one CEO read box. */
+export const CEO_READ_REPOS_MAX = 8;
+
+/**
+ * GWP-600: the repositories a CEO read box may open: project repositories only (never a reference repository or the
+ * organization's source folder, whatever the server sends), deduplicated, at most `CEO_READ_REPOS_MAX`.
+ */
+export function ceoReadRepos<T extends { kind: string; repoId: string }>(repos: readonly T[] | undefined): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const r of repos ?? []) {
+    if (r.kind !== 'project' || seen.has(r.repoId)) continue;
+    seen.add(r.repoId);
+    out.push(r);
+    if (out.length >= CEO_READ_REPOS_MAX) break;
+  }
+  return out;
+}
