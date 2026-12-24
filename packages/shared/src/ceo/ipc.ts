@@ -86,6 +86,10 @@ export const CEO_ACTIONS = [
   'ci-fix-card',
   /** `aom ceo act pin-bump`: ask for a deploy repository's submodule pin to move to the latest merge. */
   'pin-bump',
+  /** `aom ceo act devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed --note "..."`: close a DevOps request you filed, with its outcome on the card. */
+  'devops-close',
+  /** `aom ceo act repair --request <id> --action <name> [--params '<json>']`: run a repair yourself, only when DevOps is stuck, offline or the problem (the server measures it). */
+  'repair',
   /** `aom ceo act consult --agent <name|id> [--agent ...] --question "<text>" [--quote "<outside text>"] [--project KEY] [--card REF] [--branch NAME] [--rounds N] [--minutes N] [--group]`: ask agents a read-only question without a card (advice only); `--group` makes it one shared conversation of 2 to 5 agents with one outcome. */
   'consult',
   /** `aom ceo act consult-reply --id <consultation id> (--text "<reply>" | --end "<why>")`: answer a colleague's clarifying question, or end the consultation. */

@@ -21,6 +21,19 @@ const LABEL = {
   cancelled: 'cancelled',
 } as const;
 
+const CLOSED = {
+  fixed: 'fixed',
+  not_fixed: 'not fixed',
+  superseded: 'replaced by a new request',
+  not_needed: 'no longer needed',
+} as const;
+
+const GROUND = {
+  stuck: 'was stuck',
+  offline: 'was offline',
+  devops_problem: 'was itself the problem',
+} as const;
+
 /** The DevOps requests of one card, with Cancel and Retry. Nothing renders when the card has none. */
 export function CardDevOpsRequests({ cardId }: { cardId: string }) {
   const q = useDevOpsRequests({ cardId });
@@ -47,6 +60,18 @@ export function CardDevOpsRequests({ cardId }: { cardId: string }) {
                     {r.resultSummary}
                   </span>
                 )}
+              </p>
+            )}
+            {r.repairs?.map((x) => (
+              <p key={x.ref} className="text-xs text-subtle" data-testid={`devops-repair-${x.ref}`}>
+                {`${r.closedByAda?.byName ?? 'Ada'} ran ${x.action} (DevOps ${GROUND[x.ground]}: ${x.why})`}
+                {x.decision ? `: ${x.decision.replaceAll('_', ' ')}` : ''}
+                {x.report ? `. ${x.report}` : ''}
+              </p>
+            ))}
+            {r.closedByAda && (
+              <p className="text-xs text-subtle" data-testid={`devops-closed-${r.id}`}>
+                {`Closed by ${r.closedByAda.byName}: ${CLOSED[r.closedByAda.outcome]}. ${r.closedByAda.note}`}
               </p>
             )}
             <DevOpsRequestActions request={r} source="card" />

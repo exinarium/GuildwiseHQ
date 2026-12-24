@@ -452,6 +452,8 @@ export const ShiftBriefSchema = z.object({
         status: z.string(),
         /** The dependency's work is in the working branch (merged at Finalize, or done): it counts as satisfied. */
         landed: z.boolean().optional(),
+        /** 'code' (needs the code) or 'order' (only the order: the card is built now and merges after it). */
+        kind: z.enum(['code', 'order']).optional(),
       }),
     ),
     /** Files attached to the card: the runner copies them into a read-only folder next to the shift. */
@@ -1408,6 +1410,30 @@ export const RepoBumpSubmodulePayloadSchema = z.object({
 });
 export type RepoBumpSubmodulePayload = z.infer<typeof RepoBumpSubmodulePayloadSchema>;
 
+/**
+ * Ada runs a repair herself (owner's Card 71): only when the server measured that DevOps is stuck, offline or the problem.
+ * The card is built by the server from its card row, never from Ada's params. At most once: never run twice on a retry.
+ */
+export const RepairRunPayloadSchema = z.object({
+  repairRef: z.uuid(),
+  orgId: z.uuid(),
+  requestId: z.uuid().optional(),
+  action: z.string().min(1).max(60),
+  params: z.record(z.string(), z.unknown()),
+  card: z.object({
+    ref: z.string().min(1).max(60),
+    projectKey: z.string().min(1).max(40),
+    branch: z.string().min(1).max(250),
+    worktreePath: z.string().min(1).max(1000),
+    remoteUrlNormalized: z.string().min(1).max(1000),
+    workingBranch: z.string().max(250).optional(),
+  }),
+  by: z.object({ kind: z.literal('ceo'), agentId: z.uuid(), name: z.string().max(200) }),
+  ground: z.enum(['stuck', 'offline', 'devops_problem']),
+  why: z.string().max(500),
+});
+export type RepairRunPayload = z.infer<typeof RepairRunPayloadSchema>;
+
 export const RepoBumpSubmoduleResultSchema = z.object({
   ok: z.boolean(),
   /** D's head after the bump (the new pin commit, or the current head when nothing had to change). */
@@ -1701,6 +1727,8 @@ export const RunnerCommandNameSchema = z.enum([
   'release.docs_prep',
   'release.publish',
   'repo.bump_submodule',
+  /** Ada runs a named repair of a card branch or worktree (owner's Card 71). */
+  'repair.run',
   'org.folder',
   'toolchain.remove',
   'tool.install',
@@ -1880,6 +1908,7 @@ export const CommandPayloadSchemas = {
   'release.docs_prep': ReleaseDocsPrepPayloadSchema,
   'release.publish': ReleasePublishPayloadSchema,
   'repo.bump_submodule': RepoBumpSubmodulePayloadSchema,
+  'repair.run': RepairRunPayloadSchema,
   'org.folder': OrgFolderCommandSchema,
   'toolchain.remove': z.object({ name: z.string().min(1).max(80) }),
   'tool.install': z.object({ requestId: z.uuid() }),

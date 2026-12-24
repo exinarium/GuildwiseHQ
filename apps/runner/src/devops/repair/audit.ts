@@ -69,6 +69,12 @@ export function writeRepairAudit(
       ...(line.after ? { after: line.after } : {}),
       ...(r.backupPath ? { backupId: r.id } : {}),
       ...(undoOf ? { undoOf } : {}),
+      ...(deps.by.kind === 'ceo'
+        ? {
+            by: { kind: 'ceo' as const, ...(deps.by.name ? { name: deps.by.name } : {}) },
+            ...(deps.by.ground ? { ground: deps.by.ground } : {}),
+          }
+        : {}),
     };
     deps.sendAudit({
       kind: 'repair',

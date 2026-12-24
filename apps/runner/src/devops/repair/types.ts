@@ -83,10 +83,27 @@ export interface RepairDeps {
   /** Where the runner makes card worktrees (`paths.worktrees`). */
   worktreesRoot: string;
   card: RepairCard | null;
-  by: { shiftId: string; agentId?: string; requestId?: string };
+  by: {
+    shiftId: string;
+    agentId?: string;
+    requestId?: string;
+    /** `ceo`: Ada ran it through the server's `repair.run`; absent: a DevOps shift. */
+    kind?: 'devops' | 'ceo';
+    name?: string;
+    /** Why Ada could run it: the ground the server measured. */
+    ground?: 'stuck' | 'offline' | 'devops_problem';
+  };
   orgId?: string;
   /** The caller is a DevOps shift. */
   isDevops: boolean;
+  /**
+   * Who calls: a DevOps shift (`aom repair`, default) or Ada through the server's `repair.run` command. A `ceo` caller may
+   * run only the runner's own `CEO_ALLOWED` list, only with the per-computer permission, and never while any shift of
+   * the card runs.
+   */
+  caller?: 'devops' | 'ceo';
+  /** For a `ceo` caller: is the per-computer permission (maintenance kind `repair.ada`) on? Read on every call. */
+  adaAllowed?: () => boolean;
   /** A read-only "Scan with DevOps": only `list` and dry-runs. */
   readOnlyScan?: boolean;
   /** The DevOps shift's own guard settings (credential folders). */

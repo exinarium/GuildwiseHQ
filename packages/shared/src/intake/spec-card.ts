@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { handlesNote, type PackAgentBrief, packAgentSection } from '../capabilities/pack-team.ts';
+import { DEFAULT_DEPENDENCY_KIND, DependencyKind, dependencyKindOf } from '../cards/dependency-kind.ts';
 import { type StoredNeedsSplitProposal, StoredNeedsSplitProposalSchema } from '../cards/needs-split.ts';
 import {
   describePriorityScale,
@@ -68,6 +69,31 @@ const FieldValueSchema = z.union([
 ]);
 const FieldsSchema = z.record(z.string().min(1).max(60), FieldValueSchema);
 
+const SplitChildIndex = z.number().int().min(1).max(SPEC_CARD_MAX_SPLIT);
+
+/** One order of a split child: the child's number (needs its code), or the number with the kind of the order. */
+export const SpecCardDependsOnSchema = z.union([
+  SplitChildIndex,
+  z.object({ child: SplitChildIndex, kind: DependencyKind.default(DEFAULT_DEPENDENCY_KIND) }),
+]);
+export type SpecCardDependsOn = z.infer<typeof SpecCardDependsOnSchema>;
+
+/**
+ * A split child's orders as `{ child, kind }`, one per child (a number is 'code'; a child named twice keeps the stricter
+ * kind, 'code').
+ */
+export function splitDependsOn(child: {
+  dependsOn?: SpecCardDependsOn[] | undefined;
+}): Array<{ child: number; kind: DependencyKind }> {
+  const out = new Map<number, DependencyKind>();
+  for (const d of child.dependsOn ?? []) {
+    const n = typeof d === 'number' ? d : d.child;
+    const kind = typeof d === 'number' ? DEFAULT_DEPENDENCY_KIND : dependencyKindOf(d.kind);
+    out.set(n, out.get(n) === 'code' ? 'code' : kind);
+  }
+  return [...out].map(([n, kind]) => ({ child: n, kind }));
+}
+
 /** One card of a split: its own repository and the fields that make it specifiable. */
 export const SpecCardSplitChildSchema = z.object({
   /** A leading "TITLE:" is removed; a title that is empty after that is refused. */
@@ -78,8 +104,11 @@ export const SpecCardSplitChildSchema = z.object({
   repo: z.string().trim().min(1).max(200),
   /** Merged over the parent's fields: write every field the card was missing, for this child. */
   fields: FieldsSchema.default({}),
-  /** The children (1 = the first) that must land before this one; only earlier ones. */
-  dependsOn: z.array(z.number().int().min(1).max(SPEC_CARD_MAX_SPLIT)).max(SPEC_CARD_MAX_SPLIT).optional(),
+  /**
+   * The children (1 = the first) that must land before this one; only earlier ones. A number needs that child's code;
+   * `{ "child": 1, "kind": "order" }` only lands after it (built now, merged after it).
+   */
+  dependsOn: z.array(SpecCardDependsOnSchema).max(SPEC_CARD_MAX_SPLIT).optional(),
   /** Only when this child differs from the parent: absent, it inherits the parent's Docs needed. */
   docsNeeded: z.boolean().optional(),
   /** Only when this child differs from the parent: a label of the board's scale or 1-9; absent, the parent's priority. */

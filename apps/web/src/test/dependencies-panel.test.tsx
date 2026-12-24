@@ -39,6 +39,50 @@ describe('dependencies on the card page', () => {
     expect(lines[1]).toContain('P5-20 landed (in manual QA)');
   });
 
+  it('shows the kind of each order; a missing kind reads as needs the code', () => {
+    render(
+      <DependenciesPanel
+        card={card([
+          dep({ kind: 'code' }),
+          dep({ cardId: ID(2), ref: 'P5-20', kind: 'order' }),
+          dep({ cardId: ID(3), ref: 'P5-30' }),
+        ])}
+      />,
+    );
+    const kinds = screen.getAllByTestId('dependency-kind').map((k) => k.textContent);
+    expect(kinds).toEqual(['needs the code', 'only the order', 'needs the code']);
+    const lines = screen.getAllByTestId('dependency-line').map((l) => l.textContent);
+    expect(lines[0]).toContain('Waiting');
+    expect(lines[1]).toContain('Order only');
+    expect(lines[1]).toContain('builds now; merges after P5-20 lands');
+    expect(lines[2]).toContain('waiting for P5-30 to land');
+  });
+
+  it('an order-only dependency that landed reads as landed', () => {
+    expect(dependencyLine(dep({ kind: 'order', status: 'done', landed: true }))).toEqual({
+      text: 'P5-14 landed',
+      landed: true,
+    });
+    expect(dependencyLine(dep({ kind: 'order' }))).toEqual({
+      text: 'builds now; merges after P5-14 lands',
+      landed: false,
+      orderOnly: true,
+    });
+  });
+
+  it('keeps the kind and who set the order on the same line', () => {
+    render(
+      <DependenciesPanel
+        card={card([
+          dep({ kind: 'order', addedBy: { kind: 'user', name: 'Pat' }, addedAt: '2026-12-24T08:00:00.000Z' }),
+        ])}
+      />,
+    );
+    const line = screen.getByTestId('dependency-line');
+    expect(line).toHaveTextContent('only the order');
+    expect(line).toHaveTextContent('set by Pat · 24 Dec');
+  });
+
   it('shows who set an order, and when', () => {
     render(
       <DependenciesPanel

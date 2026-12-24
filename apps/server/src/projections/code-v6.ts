@@ -211,6 +211,24 @@ export const codeV6Projectors: Record<string, Projector> = {
     );
   },
 
+  // An 'only the order' dependency landed after the card was verified: back to Build to take the working branch and run
+  // its checks, review and tests again. No rework round: nothing was wrong with the card.
+  DependencyRecheckDue: async (tx, e) => {
+    const p = ev<'DependencyRecheckDue'>(e).payload;
+    await mutateCard(tx, e, p.cardId, () =>
+      exec(
+        tx,
+        `UPDATE cards SET stage='build', status='queued', queued_at=$2, updated_at=$2,
+                excluded_agent_ids='{}', review_approvals=0, build_evidence=NULL,
+                finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
+                claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                claimed_at=NULL, lease_expires_at=NULL
+          WHERE id=$1`,
+        [p.cardId, e.createdAt],
+      ),
+    );
+  },
+
   // The approval was for another commit: the card returns to the approval step; the approval is asked again for this commit.
   OwnerApprovalLapsed: async (tx, e) => {
     const p = ev<'OwnerApprovalLapsed'>(e).payload;
