@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { type MergeCheckJob, MergeCheckJobSchema, type MergeCheckResult } from '@aom/shared';
 import { suiteLogName } from '../checks/suite-run.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { type MergeCheckProbes, type ProgramHealth, probesLine } from './probe.ts';
 import { JobStore } from './store.ts';
 
 /**
@@ -29,6 +30,10 @@ export interface MergeCheckHealth {
   limits: Record<string, number>;
   capabilities: Record<string, unknown>;
   queue: number;
+  /** Each approved program: available in the box, or left out with the reason. */
+  programs?: ProgramHealth[];
+  /** The start-up probes (`probedAt` null while they run). */
+  probes?: MergeCheckProbes;
 }
 
 export interface MergeCheckServiceDeps {
@@ -48,6 +53,8 @@ export interface MergeCheckServiceDeps {
   /** Why jobs cannot run here (no delegated cgroup, not Linux); null: they can. */
   unavailable(): string | null;
   health(): Omit<MergeCheckHealth, 'version' | 'packageDir' | 'unavailable' | 'queue'>;
+  /** The start-up probes (programs, versions, bubblewrap, job limits); `health()` shows their latest result. */
+  probe?(): Promise<MergeCheckProbes>;
   log?: Logger;
   now?: () => number;
   /** Called when the service decides to exit (update); default process.exit. */
@@ -63,6 +70,7 @@ export class MergeCheckService {
   private stopped = false;
   private watch: NodeJS.Timeout | undefined;
   private readonly waiters = new Set<() => void>();
+  private probing: Promise<void> | undefined;
 
   constructor(private readonly deps: MergeCheckServiceDeps) {
     this.log = deps.log ?? nullLogger;
@@ -218,6 +226,22 @@ export class MergeCheckService {
       void this.stop().then(() => (this.deps.exit ?? process.exit)(0));
     }, everyMs);
     this.watch.unref?.();
+  }
+
+  /**
+   * Runs the start-up probes once (a second call returns the same promise), after the socket listens: health shows the
+   * program states at once and the versions and bubblewrap when they are done. Logs one line; never throws.
+   */
+  runProbes(): Promise<void> {
+    this.probing ??= (async () => {
+      if (!this.deps.probe) return;
+      try {
+        this.log.info(probesLine(await this.deps.probe()));
+      } catch (err) {
+        this.log.warn(`merge-check probes failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    })();
+    return this.probing;
   }
 
   healthView(): MergeCheckHealth {
