@@ -4,6 +4,7 @@ import { ArrowDown, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { type ChatSegment, parseSegments } from '../../lib/chatSegments.ts';
 import { AgentTurn, UserBubble } from './AgentTurn.tsx';
+import { type DelegationData, delegationOf, RouteLine } from './RouteLine.tsx';
 import { useStickToBottom } from './useStickToBottom.ts';
 
 /** The model that answered, from the message data (a name, or a `{runtime, model, effort}` choice). */
@@ -12,6 +13,15 @@ export function answeredWith(data: Record<string, unknown>): string | null {
   if (typeof m === 'string') return m;
   if (m && typeof m === 'object' && 'model' in m && 'runtime' in m) return modelChoiceLabel(m as ModelChoice);
   return null;
+}
+
+/**
+ * A route or result line the server posted for a delegated request. Ada's closing note on it (`final`) is her own words
+ * and stays a normal turn.
+ */
+function delegationLine(m: ThreadMessageDto): DelegationData | null {
+  const d = delegationOf(m.data);
+  return d && !d.final ? d : null;
 }
 
 /** The turn being streamed right now. */
@@ -143,6 +153,14 @@ export function MessageList({
                 >
                   {m.body}
                 </li>
+              ) : delegationLine(m) ? (
+                <RouteLine
+                  key={m.id}
+                  body={m.body}
+                  delegation={delegationLine(m) as DelegationData}
+                  result={typeof m.data.result === 'string' ? m.data.result : undefined}
+                  untrusted={m.data.untrusted === true}
+                />
               ) : (
                 <AgentTurn
                   key={m.id}
