@@ -33,10 +33,10 @@ import {
   previousBuilderSql,
 } from './candidates.ts';
 import { type ClaimResult, claim } from './claim.ts';
+import { consultationPass } from './consultations.ts';
 import { devopsPass } from './devops.ts';
 import { EndpointLoad } from './endpoint-load.ts';
 import { phasePass } from './phases.ts';
-import { consultationPass } from './consultations.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';
 

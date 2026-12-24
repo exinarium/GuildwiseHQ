@@ -221,9 +221,9 @@ import {
   failCommandFinal,
   requeueSentCommands,
 } from './commands-queue.ts';
+import { consultAskRpc, consultRpc, consultShowRpc } from './consult-rpc.ts';
 import { diskLimitsWire } from './disk-limits.ts';
 import { recordHeldItems } from './held-items.ts';
-import { consultAskRpc, consultRpc, consultShowRpc } from './consult-rpc.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
 import { syncLocalHolds } from './local-holds.ts';
 import type { RunnerConn } from './registry.ts';

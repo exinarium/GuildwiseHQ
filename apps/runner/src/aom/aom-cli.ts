@@ -2775,6 +2775,39 @@ const VERBS: Record<string, Verb> = {
       ...(keep?.trim() ? { keepBlockedUntil: keep.trim() } : {}),
     });
   },
+  /**
+   * GWP-614: `aom consult answer|decide|no-answer|clarify --text "..."` ends a consult shift (advice only);
+   * `aom consult ask --agent <name> --question "..."` and `aom consult show <id>` ask a colleague or follow up.
+   */
+  consult: async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom consult answer|decide|no-answer|clarify --text "<text>" | ask --agent <name> --question "<question>" | show <id>';
+    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify'> = {
+      answer: 'answer',
+      decide: 'decision',
+      'no-answer': 'no_answer',
+      clarify: 'clarify',
+    };
+    const print = (r: unknown): number => {
+      ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      return 0;
+    };
+    const op = sub ? ops[sub] : undefined;
+    if (op) return report(ctx, { kind: 'consult', op, text: textFlag(ctx, p, 'text', true) as string });
+    if (sub === 'ask') {
+      const agent = one(p, 'agent');
+      const question = textFlag(ctx, p, 'question', true) as string;
+      if (!agent || !question.trim()) throw new UsageError(usage);
+      return print(await rpc(ctx, 'consult.ask', { agent, question: question.trim() }));
+    }
+    if (sub === 'show') {
+      const id = p.positionals[1];
+      if (!id) throw new UsageError(usage);
+      return print(await rpc(ctx, 'consult.show', { id }));
+    }
+    throw new UsageError(usage);
+  },
   escalate: async (ctx, p) => {
     const itemId = one(p, 'item');
     if (!itemId)

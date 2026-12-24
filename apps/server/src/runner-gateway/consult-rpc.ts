@@ -1,9 +1,5 @@
 import { type ConsultationPart, consultRefusalText, isConsultRpc, splitUntrustedParts } from '@aom/shared';
-import {
-  isOpenRefused,
-  openConsultation,
-  recordConsultationRefusal,
-} from '../commands/consultations.ts';
+import { isOpenRefused, openConsultation, recordConsultationRefusal } from '../commands/consultations.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -28,10 +24,15 @@ async function agentOf(ctx: Ctx, orgId: string, ref: string): Promise<Row | unde
  * `consult.ask`: an agent asks a colleague from its shift. From a consult shift it is a nested consultation (it inherits
  * the parent's remaining budget under the depth cap); from a card shift it never parks the card or opens a desk item.
  */
-export async function consultAskRpc(ctx: Ctx, shift: Row, params: Record<string, unknown>): Promise<RpcResult> {
+export async function consultAskRpc(
+  ctx: Ctx,
+  shift: Row,
+  params: Record<string, unknown>,
+): Promise<RpcResult> {
   const to = typeof params.agent === 'string' ? params.agent : '';
   const text = typeof params.question === 'string' ? params.question : '';
-  if (!to || !text.trim()) return [false, undefined, 'name the agent (--agent) and the question (--question)'];
+  if (!to || !text.trim())
+    return [false, undefined, 'name the agent (--agent) and the question (--question)'];
   const target = await agentOf(ctx, shift.org_id, to);
   if (!target) return [false, undefined, `no active agent "${to}" in this organization`];
   const card = shift.card_id
@@ -60,14 +61,21 @@ export async function consultAskRpc(ctx: Ctx, shift: Row, params: Record<string,
       }),
     );
     if (isOpenRefused(r)) return [false, undefined, `refused: ${r.detail}`];
-    return [true, { consultationId: r.consultationId, status: 'open', deadlineAt: r.deadlineAt.toISOString() }];
+    return [
+      true,
+      { consultationId: r.consultationId, status: 'open', deadlineAt: r.deadlineAt.toISOString() },
+    ];
   } catch (err) {
     return [false, undefined, errorOf(err)];
   }
 }
 
 /** `consult.show`: one consultation the asking shift's agent asked or answers (status, outcome, turns). */
-export async function consultShowRpc(ctx: Ctx, shift: Row, params: Record<string, unknown>): Promise<RpcResult> {
+export async function consultShowRpc(
+  ctx: Ctx,
+  shift: Row,
+  params: Record<string, unknown>,
+): Promise<RpcResult> {
   const id = typeof params.id === 'string' ? params.id : '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) return [false, undefined, 'give the consultation id'];
   const c = await one(
@@ -104,7 +112,12 @@ export async function consultRpc(
     if (method === 'consult.ask') return consultAskRpc(ctx, shift, p);
     if (method === 'consult.show') return consultShowRpc(ctx, shift, p);
     if (method === 'consult.refusal') {
-      await recordRefusal(ctx, shift, p.rule === 'tool' || p.rule === 'guard' ? p.rule : 'rpc', String(p.detail ?? ''));
+      await recordRefusal(
+        ctx,
+        shift,
+        p.rule === 'tool' || p.rule === 'guard' ? p.rule : 'rpc',
+        String(p.detail ?? ''),
+      );
       return [true, { recorded: true }];
     }
   }
@@ -113,7 +126,12 @@ export async function consultRpc(
   return [false, undefined, why];
 }
 
-async function recordRefusal(ctx: Ctx, shift: Row, rule: 'rpc' | 'tool' | 'guard', detail: string): Promise<void> {
+async function recordRefusal(
+  ctx: Ctx,
+  shift: Row,
+  rule: 'rpc' | 'tool' | 'guard',
+  detail: string,
+): Promise<void> {
   if (!shift.consultation_id) return;
   await withAppendTx(ctx.pool, (tx) =>
     recordConsultationRefusal(ctx, tx, {

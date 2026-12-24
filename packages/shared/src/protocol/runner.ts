@@ -49,6 +49,7 @@ import {
   ClaudeAccountEnsurePayloadSchema,
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
+import { ConsultShiftSchema } from '../consultations/index.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
 import { CI_LOG_FETCH_MAX_BYTES, CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
@@ -101,7 +102,6 @@ import {
 } from '../graph/index.ts';
 import { SWEEP_QUERY_MAX_PATHS, WorktreesSweepPayloadSchema } from '../hygiene/index.ts';
 import { PROTOCOL_VERSION, uuidv7 } from '../ids.ts';
-import { ConsultShiftSchema } from '../consultations/index.ts';
 import { IntakeContextSchema, QuestionShiftSchema } from '../intake/index.ts';
 import {
   IntegrationBeginPayloadSchema,

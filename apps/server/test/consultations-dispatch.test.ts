@@ -110,7 +110,9 @@ describe('reserved consultation capacity', () => {
     const first = await consultationPass(ctx());
     expect(first).toHaveLength(1);
     expect(await consultationPass(ctx())).toHaveLength(0);
-    await q(`UPDATE organizations SET consultation_limits='{"slotsPerWorkstation":2}'::jsonb WHERE id=$1`, [orgId]);
+    await q(`UPDATE organizations SET consultation_limits='{"slotsPerWorkstation":2}'::jsonb WHERE id=$1`, [
+      orgId,
+    ]);
     expect(await consultationPass(ctx())).toHaveLength(1);
   });
 });
@@ -136,11 +138,19 @@ describe('the consult shift is read-only', () => {
     r.accepted(start.shiftId);
     r.started(start.shiftId);
     await until(
-      async () => (await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0]?.status === 'running',
+      async () =>
+        (await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0]?.status === 'running',
       3000,
       'shift running',
     );
-    for (const method of ['card.update', 'ledger.retire', 'doc.file.begin', 'backlog.suggest', 'devops.request', 'delegate.begin']) {
+    for (const method of [
+      'card.update',
+      'ledger.retire',
+      'doc.file.begin',
+      'backlog.suggest',
+      'devops.request',
+      'delegate.begin',
+    ]) {
       const res = await rpc(start.shiftId, method, {});
       expect(res.ok).toBe(false);
       expect(res.error).toContain('not available in a consultation');
@@ -173,7 +183,9 @@ describe('the consult shift is read-only', () => {
     const ended = await row(c.consultationId);
     expect(ended).toMatchObject({ status: 'ended', outcome: 'decision', end_reason: 'answered' });
     const turn = (
-      await q(`SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND role='answerer'`, [c.consultationId])
+      await q(`SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND role='answerer'`, [
+        c.consultationId,
+      ])
     )[0]!;
     expect(JSON.stringify(turn.parts)).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
     expect(await q('SELECT id, status, stage, updated_at FROM cards ORDER BY id')).toEqual(before);
@@ -228,7 +240,12 @@ describe('a card shift that asks', () => {
     const res = await rpc(shiftId, 'consult.ask', { agent: 'Kim', question: 'Who goes first on brief.ts?' });
     expect(res.ok).toBe(true);
     const c = await row(res.result.consultationId);
-    expect(c).toMatchObject({ card_id: card.id, asker_kind: 'agent', asker_agent_id: tester, status: 'open' });
+    expect(c).toMatchObject({
+      card_id: card.id,
+      asker_kind: 'agent',
+      asker_agent_id: tester,
+      status: 'open',
+    });
     expect(await q('SELECT 1 FROM desk_items')).toHaveLength(0);
     expect((await q('SELECT status, stage FROM cards WHERE id=$1', [card.id]))[0]).toEqual(before);
     const shown = await rpc(shiftId, 'consult.show', { id: res.result.consultationId });

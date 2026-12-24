@@ -9,6 +9,7 @@ import {
 } from '../commands/consultations.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import type { Ctx } from '../context.ts';
+import { budgetPausedSql } from '../costs/index.ts';
 import { one, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -19,7 +20,6 @@ import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
-import { budgetPausedSql } from '../costs/index.ts';
 import { projectPausedSql } from './project-hold.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
@@ -54,7 +54,12 @@ export const tellConsultStops = (
   stops: ReadonlyArray<{ workstationId: string; shiftId: string }>,
 ): void => {
   for (const s of stops)
-    ctx.services.runners.send(s.workstationId, 'shift.stop', { shiftId: s.shiftId, reason: 'timeout' }, ctx.clock.now());
+    ctx.services.runners.send(
+      s.workstationId,
+      'shift.stop',
+      { shiftId: s.shiftId, reason: 'timeout' },
+      ctx.clock.now(),
+    );
 };
 
 /**
@@ -125,7 +130,12 @@ export async function consultationPass(
       new Date(r.last_seen_at) > onlineSince &&
       account !== null;
     if (!reachable || busy.has(r.agent_id) || skipAgent(r.agent_id)) continue;
-    const ident = { runtime: agent.runtime, model: agent.model, accountKey: account?.key ?? null, orgId: r.org_id };
+    const ident = {
+      runtime: agent.runtime,
+      model: agent.model,
+      accountKey: account?.key ?? null,
+      orgId: r.org_id,
+    };
     if (endpoints.held(r.ws_id, ident)) continue;
     if (await agentCapBlocked(ctx.pool, agent, now, capCache, account?.key)) continue;
     const conn = ctx.services.runners.get(r.ws_id);
@@ -161,7 +171,8 @@ export async function consultationPass(
     started.push({ consultationId: r.id, shiftId, agentId: r.agent_id, workstationId: r.ws_id });
     endpoints.add(r.ws_id, ident);
     const built = await buildConsultShiftStart(ctx, r.id, shiftId);
-    if (built) await sendShiftStartMessage(ctx, r.ws_id, await withCommitAs(ctx, built, r.ws_id), ctx.clock.now());
+    if (built)
+      await sendShiftStartMessage(ctx, r.ws_id, await withCommitAs(ctx, built, r.ws_id), ctx.clock.now());
   }
   return started;
 }
@@ -176,7 +187,9 @@ async function endStaleConsultShifts(ctx: Ctx, now: Date): Promise<void> {
   );
   for (const s of stale)
     await withAppendTx(ctx.pool, async (tx) => {
-      const shift = await one(tx, `SELECT * FROM shifts WHERE id=$1 AND status <> 'ended' FOR UPDATE`, [s.id]);
+      const shift = await one(tx, `SELECT * FROM shifts WHERE id=$1 AND status <> 'ended' FOR UPDATE`, [
+        s.id,
+      ]);
       if (!shift) return;
       await ctx.store.append(endQuestionShift(shift, 'lost'), { tx });
       if (shift.consultation_id) await recordConsultShiftMissed(ctx, tx, shift.consultation_id, shift.id);

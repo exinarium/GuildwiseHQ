@@ -79,6 +79,7 @@ import { cardView, workflowView } from './cards.ts';
 import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { applyConsultReport, recordConsultationRefusal, recordConsultShiftMissed } from './consultations.ts';
 import {
   applyDesignReview,
   designHandoffEvents,
@@ -102,11 +103,6 @@ import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
 import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
-import {
-  applyConsultReport,
-  recordConsultationRefusal,
-  recordConsultShiftMissed,
-} from './consultations.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import {

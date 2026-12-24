@@ -27,7 +27,11 @@ type ShiftStartPayload = Omit<ServerToRunnerOf<'shift.start'>, 'v' | 'id' | 'typ
  * only when the role has it (the architect). The spec is only ever narrowed from the role, never widened.
  */
 export function consultAgentSpec(spec: AgentRuntimeSpec): AgentRuntimeSpec {
-  const { mcpServers: _mcp, delegation: _delegation, ...rest } = spec as AgentRuntimeSpec & {
+  const {
+    mcpServers: _mcp,
+    delegation: _delegation,
+    ...rest
+  } = spec as AgentRuntimeSpec & {
     mcpServers?: unknown;
     delegation?: unknown;
   };
