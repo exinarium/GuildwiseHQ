@@ -5,6 +5,9 @@ import {
   RepairAuditSchema,
   RepairRequestSchema,
 } from '../src/devops/repair.ts';
+import { devopsEvents } from '../src/events/devops.ts';
+import { renderRepairSection } from '../src/prompt/devops.ts';
+import { DevopsAuditEntrySchema } from '../src/protocol/runner.ts';
 
 describe('RepairRequestSchema', () => {
   it('accepts every action by name with its own params', () => {
@@ -59,5 +62,54 @@ describe('RepairAuditSchema', () => {
       backupId: 'rp-20261224-7f3a9c1e',
     });
     expect(v.success).toBe(true);
+  });
+});
+
+describe('repair in the DevOps messages', () => {
+  const repair = {
+    id: 'rp-20261224-0123abcd',
+    action: 'worktree-reattach',
+    params: {},
+    decision: 'done' as const,
+    card: { ref: 'GWP-1', projectKey: 'GWP' },
+  };
+  const entry = {
+    at: '2026-12-24T09:00:00.000Z',
+    sessionRef: 'shift-1',
+    kind: 'repair' as const,
+    decision: 'allowed' as const,
+    rule: 'repair.worktree-reattach',
+    command: 'GWP-1: put back on the branch',
+  };
+
+  it('a repair audit entry names its organization and carries its record', () => {
+    const orgId = '00000000-0000-4000-8000-000000000001';
+    expect(DevopsAuditEntrySchema.safeParse({ ...entry, orgId, repair }).success).toBe(true);
+    expect(DevopsAuditEntrySchema.safeParse({ ...entry, repair }).success).toBe(false);
+    expect(DevopsAuditEntrySchema.safeParse({ ...entry, orgId }).success).toBe(false);
+  });
+
+  it('a DevOps request names a repair through the request event; an unknown action is refused', () => {
+    const base = {
+      requestId: '00000000-0000-4000-8000-000000000002',
+      workstationId: '00000000-0000-4000-8000-000000000003',
+      devopsAgentId: '00000000-0000-4000-8000-000000000004',
+      threadId: '00000000-0000-4000-8000-000000000002',
+      requestedBy: { kind: 'agent', id: '00000000-0000-4000-8000-000000000005', name: 'B' },
+      summary: 'my worktree is detached',
+    };
+    const schema = devopsEvents[0];
+    const ev = (payload: unknown) => schema.safeParse({ type: 'DevOpsRequested', payload }).success;
+    expect(ev(base)).toBe(true);
+    expect(ev({ ...base, repair: { action: 'worktree-reattach', params: {} } })).toBe(true);
+    expect(ev({ ...base, repair: { action: 'rm', params: { command: 'rm -rf /' } } })).toBe(false);
+  });
+
+  it('the DevOps prompt lists the repair actions and the one the requester named', () => {
+    const text = renderRepairSection({ action: 'branch-restore', params: { to: 'abc1234' } });
+    for (const n of REPAIR_ACTION_NAMES.filter((n) => n !== 'list')) expect(text).toContain(`aom repair ${n}`);
+    expect(text).toContain('`aom repair branch-restore --to abc1234`');
+    expect(text).not.toMatch(/not available to the platform team/);
+    expect(renderRepairSection()).not.toContain('The requester named');
   });
 });

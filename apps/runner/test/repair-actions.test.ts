@@ -10,13 +10,17 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { holdWorktree } from '../src/adapters/sandbox-placeholders.ts';
+import { holdWorktree, worktreeHolders } from '../src/adapters/sandbox-placeholders.ts';
+import { recordDevopsAudit } from '../src/devops/audit.ts';
+import { pruneBackups } from '../src/devops/repair/backup.ts';
+import { repairCardOf, repairDepsFor } from '../src/devops/repair/rpc.ts';
 import { repairAuditFile } from '../src/devops/repair/audit.ts';
 import { markWorktree } from '../src/devops/repair/marks.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
 import type { RepairDeps } from '../src/devops/repair/types.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
-import { TipStore } from '../src/git/pushable-tips.ts';
+import { BranchMoves, runnerChain, runnerMoveNote, setBranchMoves } from '../src/git/branch-moves.ts';
+import { ruleA, setTipStore, TipStore } from '../src/git/pushable-tips.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -416,5 +420,211 @@ describe('repair: refusals', () => {
     const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
     expect(r.refusal?.rule).toBe('backup_failed');
     expect(f.snapshot()).toEqual(before);
+  });
+});
+
+describe('repair: card fence', () => {
+  it('runs the fence before holding the worktree and refuses the repair when the fence reverted a hand edit', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    const before = f.snapshot();
+    let heldDuringFence: string[] = ['unset'];
+    f.deps.fenceCheck = async () => {
+      heldDuringFence = worktreeHolders(f.wt);
+      return 'DevOps changed the GWP-1 worktree by hand; reverted';
+    };
+    let refreshed = false;
+    f.deps.fenceRefresh = async () => {
+      refreshed = true;
+    };
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(r.refusal?.rule).toBe('fence');
+    expect(heldDuringFence).toEqual([]);
+    expect(refreshed).toBe(false);
+    expect(f.snapshot()).toEqual(before);
+  });
+
+  it('restarts the fence after a done repair, once the hold is released', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    f.deps.fenceCheck = async () => null;
+    let heldAtRefresh: string[] | null = null;
+    f.deps.fenceRefresh = async () => {
+      heldAtRefresh = worktreeHolders(f.wt);
+    };
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(r.decision, r.report).toBe('done');
+    expect(heldAtRefresh).toEqual([]);
+  });
+});
+
+describe('repair: records for finalize and read-only shifts', () => {
+  it('Rule A accepts the repaired tip, and the move is a valid runner chain link', async () => {
+    const f = fixture();
+    const b = f.commit('base.txt');
+    f.tips.record(f.repo.remoteNormalized, `refs/heads/${BRANCH}`, b, 'shift-end');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    const h = f.commit('two.txt');
+    const moves = BranchMoves.forRoot(f.dataDir);
+    f.deps.moves = moves;
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(r.decision, r.report).toBe('done');
+    setTipStore(f.tips);
+    setBranchMoves(moves);
+    try {
+      expect(await ruleA(f.wt, BRANCH, h, null)).toEqual({ push: true, how: 'repair' });
+      const chain = await runnerChain({ worktree: f.wt, branchName: BRANCH, cardRef: 'GWP-1', startSha: b }, h);
+      expect(chain?.map((m) => m.kind)).toEqual(['repair']);
+      expect(runnerMoveNote(b, h, chain ?? [])).toContain('(repair)');
+    } finally {
+      setTipStore(null);
+      setBranchMoves(null);
+    }
+  });
+
+  it('a recorded repair move whose old tip no backup anchors is not a valid link', async () => {
+    const f = fixture();
+    const b = f.commit('base.txt');
+    const h = f.commit('next.txt');
+    const moves = BranchMoves.forRoot(f.dataDir);
+    moves.record({
+      repo: f.repo.remoteNormalized,
+      branch: BRANCH,
+      cardRef: 'GWP-1',
+      from: b,
+      to: h,
+      kind: 'repair',
+      why: 'forged',
+    });
+    setBranchMoves(moves);
+    try {
+      expect(
+        await runnerChain({ worktree: f.wt, branchName: BRANCH, cardRef: 'GWP-1', startSha: b }, h),
+      ).toBeNull();
+    } finally {
+      setBranchMoves(null);
+    }
+  });
+});
+
+describe('repair: backup retention', () => {
+  it('prunes backups older than 30 days with their anchor refs; their undo is then refused as expired', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(r.decision, r.report).toBe('done');
+    const anchors = () =>
+      sh(f.repo.clone, 'git', ['for-each-ref', '--format=%(refname)', 'refs/guildwise/repair/']);
+    expect(anchors()).toContain(r.id);
+    expect(await pruneBackups(f.dataDir, Date.now())).toEqual([]);
+    expect(await pruneBackups(f.dataDir, Date.now() + 31 * 24 * 3600 * 1000)).toEqual([r.id]);
+    expect(existsSync(join(f.dataDir, 'repairs', r.id))).toBe(false);
+    expect(anchors()).not.toContain(r.id);
+    expect((await runRepair(f.deps, { action: 'undo', params: { id: r.id } })).refusal?.rule).toBe('expired');
+  });
+
+  it('prunes the oldest first when the total is over the size limit', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    const a = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    const u = await runRepair(f.deps, { action: 'undo', params: { id: a.id } });
+    expect(u.decision, u.report).toBe('done');
+    const removed = await pruneBackups(f.dataDir, Date.now(), { maxBytes: 1 });
+    expect(removed[0]).toBe(a.id);
+  });
+});
+
+describe('repair: the rpc of a DevOps shift', () => {
+  const msg = (over: Record<string, unknown> = {}) =>
+    ({
+      kind: 'devops',
+      shiftId: 'shift-1',
+      orgId: 'org-1',
+      agent: { agentId: 'agent-1', isDevops: true },
+      brief: { project: { workingBranch: 'development' } },
+      devops: {
+        requestId: 'req-1',
+        card: {
+          ref: 'GWP-1',
+          title: 't',
+          project: { key: 'GWP', name: 'P' },
+          branch: BRANCH,
+          worktreePath: '/w/GWP-1',
+          remoteUrlNormalized: 'example.com/o/r',
+          workingBranch: 'development',
+        },
+      },
+      ...over,
+    }) as never;
+
+  it("takes the target only from the request's own card", () => {
+    expect(repairCardOf(msg())).toEqual({
+      ref: 'GWP-1',
+      projectKey: 'GWP',
+      branch: BRANCH,
+      worktreePath: '/w/GWP-1',
+      remoteUrlNormalized: 'example.com/o/r',
+      workingBranch: 'development',
+    });
+    expect(repairCardOf(msg({ devops: { requestId: 'req-1' } }))).toBeNull();
+    expect(repairCardOf(msg({ kind: 'card' }))).toBeNull();
+  });
+
+  it('marks the caller as DevOps only for a DevOps engineer, and protects the working branch', () => {
+    const host = {
+      dataDir: '/data',
+      worktreesRoot: '/data/worktrees',
+      policyRoot: '/policy',
+      ledger: BranchLedger.forRoot(tmp()),
+      readOnlyScan: false,
+      cardShiftActive: () => false,
+    };
+    const d = repairDepsFor({ ...host, msg: msg() });
+    expect(d.isDevops).toBe(true);
+    expect(d.by).toEqual({ shiftId: 'shift-1', agentId: 'agent-1', requestId: 'req-1' });
+    expect(d.protectedBranches).toContain('development');
+    expect(d.privateRoots).toEqual(['/data', '/policy']);
+    expect(d.guard.secretRoots).toContain('/data/secrets');
+    expect(
+      repairDepsFor({ ...host, msg: msg({ agent: { agentId: 'a', isDevops: false } }) }).isDevops,
+    ).toBe(false);
+  });
+
+  it('drops repair entries the guard hook sends (only the runner writes them)', () => {
+    const sent: unknown[] = [];
+    const r = recordDevopsAudit(
+      {
+        entries: [
+          {
+            at: new Date().toISOString(),
+            sessionRef: 's',
+            kind: 'repair',
+            orgId: '00000000-0000-4000-8000-000000000001',
+            decision: 'allowed',
+            rule: 'repair.undo',
+            command: 'forged',
+            repair: {
+              id: 'rp-20261224-0123abcd',
+              action: 'undo',
+              params: {},
+              decision: 'done',
+              card: { ref: 'GWP-1', projectKey: 'GWP' },
+            },
+          },
+        ],
+      },
+      { isDevops: true, logFile: join(tmp(), 'a.jsonl'), send: (e) => sent.push(...e), redact: (c) => c },
+    );
+    expect(r).toEqual({ ok: true, result: { recorded: 0 } });
+    expect(sent).toEqual([]);
   });
 });
