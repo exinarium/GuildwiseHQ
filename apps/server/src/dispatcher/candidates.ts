@@ -12,6 +12,19 @@ import { projectHeldSql } from './project-hold.ts';
 /** A runner that has not been heard from for this long counts as offline. */
 export const ONLINE_WINDOW_MS = 45_000;
 
+/**
+ * A free group holder whose workstation has not been heard from for longer than this no longer holds the group's queued
+ * build cards. Measured from `workstations.last_seen_at`: more than this releases, exactly this still holds.
+ */
+export const GROUP_HOLD_OFFLINE_GRACE_MS = 10 * 60_000;
+
+/**
+ * When a free holder's hold ends because its workstation `ws` is offline: last seen + the grace. NULL when the
+ * workstation was never seen (then the hold never applies to a free holder).
+ */
+export const holdReleaseAtSql = (ws: string): string =>
+  `(${ws}.last_seen_at + make_interval(secs => ${GROUP_HOLD_OFFLINE_GRACE_MS / 1000}))`;
+
 /** What the candidate query needs to know about an agent (docs/ARCHITECTURE.md section 9.3). */
 export interface AgentView {
   id: string;
@@ -195,20 +208,22 @@ export const affinityInForceSql = (now: string): string =>
 
 /**
  * The group reservation that holds build card `c` (stage `st`) for its holder at `now`: a `FROM`/`WHERE` body naming the
- * reservation `g` and its holder `ga`. It holds while it is valid, the holder is active, unpaused and may take the card,
- * and the holder is free (no open claim) or building a card of the same group. A holder busy outside the group does not
- * hold it. Shared by the candidate query, the claim's hand-over guard and the board's reservation notice, so the three
- * never disagree.
+ * reservation `g`, its holder `ga` and the holder's workstation `gws`. It holds while it is valid, the holder is active,
+ * unpaused and may take the card, and the holder is either building a card of the same group (whatever its workstation's
+ * state) or free (no open claim) with its workstation seen within `GROUP_HOLD_OFFLINE_GRACE_MS`. A holder busy outside
+ * the group, or free on a workstation not seen for longer than the grace (or never), does not hold it. Shared by the
+ * candidate query, the claim's hand-over guard, the cloud tick and the board's reservation notice, so they never disagree.
  */
 export const groupHoldSql = (now: string): string => `card_groups g
   JOIN agents ga ON ga.id = g.builder_agent_id AND ga.status = 'active' AND ga.paused_at IS NULL
+  LEFT JOIN workstations gws ON gws.id = ga.workstation_id
  WHERE g.project_id = c.project_id AND g.group_id = c.group_id AND g.until > ${now}
    AND ${reserveHolderCanTake('ga')}
-   AND (NOT EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
-                     AND hc.id <> c.id
-                     AND (hc.project_id <> c.project_id OR hc.group_id IS DISTINCT FROM c.group_id))
-        OR EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
-                     AND hc.id <> c.id AND hc.project_id = c.project_id AND hc.group_id = c.group_id))`;
+   AND (EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
+                 AND hc.id <> c.id AND hc.project_id = c.project_id AND hc.group_id = c.group_id)
+        OR (NOT EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
+                         AND hc.id <> c.id)
+            AND ${holdReleaseAtSql('gws')} >= ${now}))`;
 
 /**
  * The builder who most recently worked card `c` at a build stage (its card shifts; a shift the runner turned away does
@@ -256,8 +271,8 @@ WHERE c.status = 'queued'
                        AND aa.paused_at IS NULL AND ${reserveHolderCanTake('aa')}))
   -- Group reservation (lean team): the group's builder (the last one to claim one of its cards at a build stage) keeps its
   -- queued build cards, a hard clause, while the reservation is valid, the builder is active, unpaused and may take the
-  -- card, and the builder is free or building a card of the same group (groupHoldSql). A builder busy outside the group
-  -- holds nothing: any builder the other clauses allow may claim the card, and that claim moves the reservation (claim.ts).
+  -- card, and the builder is building a card of the same group, or is free with its workstation seen within the last
+  -- 10 minutes (groupHoldSql). A builder busy outside the group, or free and offline longer, holds nothing: any builder the other clauses allow may claim the card, and that claim moves the reservation (claim.ts).
   -- A card affinity in force decides alone. Review, test and the other roles are not held back.
   AND (c.group_id IS NULL OR ${stageRoleSql('c', 'st')} IS DISTINCT FROM 'builder'
        OR ${affinityInForceSql('$9::timestamptz')}

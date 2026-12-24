@@ -37,9 +37,14 @@ export const GroupReservationSchema = z.object({
   name: z.string(),
   /** The card of the same group the builder is building; null when the builder is free (it is offered the card next). */
   workingOn: z.object({ id: z.uuid(), ref: z.string() }).nullable(),
-  /** Free but its workstation is offline: the card waits until it is back or the reservation ends at `until`. */
+  /** Free but its workstation is offline: the card waits until it is back, at most until `waitsUntil`. */
   online: z.boolean(),
   until: IsoTime,
+  /**
+   * The latest time the card waits for this holder: set while the holder is free and its workstation is offline (the
+   * offline grace ends then, or the reservation if that is sooner); null or absent otherwise.
+   */
+  waitsUntil: IsoTime.nullable().optional(),
 });
 export type GroupReservation = z.infer<typeof GroupReservationSchema>;
 

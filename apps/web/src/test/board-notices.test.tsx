@@ -80,6 +80,26 @@ describe('board card notices', () => {
     );
   });
 
+  it('says until when a card waits for a free builder whose workstation is offline', () => {
+    const waitsUntil = new Date(Date.now() + 5 * 60_000).toISOString();
+    const time = new Date(waitsUntil).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    renderTile(
+      tile({
+        groupReservation: {
+          agentId: '0192f3a0-0000-7000-8000-000000000201',
+          name: 'Niklaus',
+          workingOn: null,
+          online: false,
+          until: new Date(Date.now() + 3_600_000).toISOString(),
+          waitsUntil,
+        },
+      }),
+    );
+    expect(screen.getByTestId('group-reservation-text').textContent).toBe(
+      `Reserved for Niklaus, who is offline. Waits until ${time}, then any builder may take it.`,
+    );
+  });
+
   it('shows the hygiene problem with a link to the repository settings', () => {
     renderTile(tile({ hygiene: [{ kind: 'conflict', repoName: 'toy', detail: 'conflict in a.ts' }] }));
     expect(screen.getByTestId('hygiene-warning-text').textContent).toBe('toy: Conflict while updating');

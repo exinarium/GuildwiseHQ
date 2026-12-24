@@ -446,6 +446,8 @@ Prints a `devcontainer.json` for the repository at `path` (default `.`), with de
 
 Handled by the server (`docs/ARCHITECTURE.md` 11.4): a Codespace is stopped after 30 minutes (configurable) with no open shift and woken when a card is queued for an agent on it. The runner reconnects by itself when the machine wakes (the data directory, including `config.json`, survives stop and start; a rebuild of the codespace wipes the home folder and enrolls again). GitHub also stops a codespace after at most four hours without user activity, headless runner or not; a shift running then is recovered by the lease and reaper (`runner_lost_shift`). Keep-alive tricks are deliberately not shipped.
 
+A group's cards wait for a stopped Codespace that holds the group for at most 10 minutes after it was last heard from: during that time the held card counts as queued work for it, so it is woken; after that any builder who may take the card can claim it.
+
 ## Several pairings (one runner, several accounts or organizations)
 
 One runner process on a machine can be paired with more than one workstation: for example your own organization on one server and a client's account on another, or a second account on the same server. Each pairing is a separate workstation on the server side (a workstation belongs to one user; the same machine simply appears once per pairing), and on the machine each pairing is **fully isolated**.
