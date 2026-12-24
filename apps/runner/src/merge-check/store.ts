@@ -63,6 +63,18 @@ const readJson = (file: string): unknown => {
   }
 };
 
+/**
+ * The queue order: merge and baseline jobs (class 0) start before an agent's request job (class 1), so a request never
+ * jumps the merge queue; inside a class, order of acceptance.
+ */
+export function queueOrder(
+  a: { job: Pick<MergeCheckJob, 'purpose'>; seq: number },
+  b: { job: Pick<MergeCheckJob, 'purpose'>; seq: number },
+): number {
+  const cls = (s: { job: Pick<MergeCheckJob, 'purpose'> }) => (s.job.purpose === 'request' ? 1 : 0);
+  return cls(a) - cls(b) || a.seq - b.seq;
+}
+
 /** Same job content (the job id repeats a submit). */
 const sameJob = (a: MergeCheckJob, b: MergeCheckJob) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -170,11 +182,11 @@ export class JobStore {
     return { view: this.view(job.jobId) as MergeCheckJobView };
   }
 
-  /** Queued jobs in order of acceptance. */
+  /** Queued jobs in the order they start (`queueOrder`). */
   queued(): MergeCheckJob[] {
     return [...this.jobs.values()]
       .filter((s) => s.state === 'queued')
-      .sort((a, b) => a.seq - b.seq)
+      .sort(queueOrder)
       .map((s) => s.job);
   }
 
