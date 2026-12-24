@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { isSecretFileName } from '../adapters/read-only-dirs.ts';
 import type { CheckLaunch } from '../checks/run.ts';
@@ -140,6 +140,52 @@ export function boundPaths(spec: BoxSpec): string[] {
 }
 
 /**
+ * Why the box may not bind this host path (a credential folder of the real home or a folder holding one, the real home or
+ * a folder holding it, an extra forbidden folder, the runner data dir outside the allowed folders); null when it may.
+ */
+export function boxBindRefusal(path: string, f: BoxForbidden): string | null {
+  const p = resolve(path);
+  if (p === '/') return 'the box would show the whole file system';
+  const home = resolve(f.realHome);
+  const data = resolve(f.dataDir);
+  for (const e of HOME_SECRET_ENTRIES) {
+    const s = resolve(f.realHome, e);
+    if (inside(p, s) || inside(s, p)) return `the box would show the credential folder ${s}`;
+  }
+  if (inside(home, p)) return `the box would show the home folder ${home}`;
+  for (const x of f.extra.map((q) => resolve(q)))
+    if (inside(p, x) || inside(x, p)) return `the box would show ${x}`;
+  if (inside(data, p)) return `the box would show the runner data folder ${data}`;
+  if (inside(p, data) && !f.allowedInData.some((ok) => inside(p, resolve(ok))))
+    return `the box would show ${p} in the runner data folder`;
+  return null;
+}
+
+/**
+ * The toolchains as the box sees them: their bin and read folders bound read-only at the same path (only the existing
+ * folders `boxBindRefusal` allows; a refused one is named in `refused`), the bin folders in front of PATH, their variables.
+ */
+export function boxToolchains(
+  tc: { pathDirs: string[]; readDirs: string[]; env: Record<string, string> },
+  f: BoxForbidden,
+  exists: (p: string) => boolean = existsSync,
+): { toolchainDirs: string[]; pathDirs: string[]; env: Record<string, string>; refused: string[] } {
+  const refused: string[] = [];
+  const ok = (d: string) => {
+    if (!d || !exists(d)) return false;
+    const why = boxBindRefusal(d, f);
+    if (why && !refused.includes(d)) refused.push(d);
+    return !why;
+  };
+  const toolchainDirs = [...tc.pathDirs, ...tc.readDirs]
+    .map((d) => resolve(d))
+    .filter((d, i, a) => a.indexOf(d) === i)
+    .filter(ok);
+  const pathDirs = tc.pathDirs.map((d) => resolve(d)).filter((d) => toolchainDirs.includes(d));
+  return { toolchainDirs, pathDirs, env: { ...tc.env }, refused };
+}
+
+/**
  * Refuses a box that would show a secret: a bound path equal to, inside or holding a credential folder of the real home,
  * the real home itself, the runner data dir (except the allowed folders), or an extra forbidden folder; a bound program
  * folder holding a secret-looking file. Throws with the reason.
@@ -149,20 +195,9 @@ export function assertBoxSafe(
   f: BoxForbidden,
   readdir: (p: string) => string[] = (p) => readdirSync(p),
 ): void {
-  const secrets = HOME_SECRET_ENTRIES.map((e) => resolve(f.realHome, e));
-  const home = resolve(f.realHome);
-  const data = resolve(f.dataDir);
-  const allowed = f.allowedInData.map((p) => resolve(p));
-  const extra = f.extra.map((p) => resolve(p));
   for (const p of boundPaths(spec)) {
-    if (p === '/') throw new Error('the box would show the whole file system');
-    for (const s of secrets)
-      if (inside(p, s) || inside(s, p)) throw new Error(`the box would show the credential folder ${s}`);
-    if (inside(home, p)) throw new Error(`the box would show the home folder ${home}`);
-    for (const x of extra) if (inside(p, x) || inside(x, p)) throw new Error(`the box would show ${x}`);
-    if (inside(data, p)) throw new Error(`the box would show the runner data folder ${data}`);
-    if (inside(p, data) && !allowed.some((ok) => inside(p, ok)))
-      throw new Error(`the box would show ${p} in the runner data folder`);
+    const why = boxBindRefusal(p, f);
+    if (why) throw new Error(why);
   }
   for (const p of spec.programs)
     for (const d of p.dirs) {
@@ -180,6 +215,8 @@ export function assertBoxSafe(
 /** The environment inside the box (goes in over fd 3; never on the command line). */
 export function boxEnv(o: {
   pathDirs: string[];
+  /** The toolchains' variables (DOTNET_ROOT, ...); the cache, offline and box variables win over them. */
+  toolchainEnv?: Record<string, string>;
   cacheEnv: Record<string, string>;
   offline: Record<string, string>;
   host: Record<string, string>;
@@ -190,6 +227,7 @@ export function boxEnv(o: {
     .join(':');
   return {
     ...o.host,
+    ...(o.toolchainEnv ?? {}),
     ...o.cacheEnv,
     ...o.offline,
     PATH: path,

@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { MergeCheckJob, MergeCheckResult } from '@aom/shared';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { scanCloneEntries } from '../adapters/read-only-dirs.ts';
+import { underRoot } from '../box/folder-check.ts';
 import { OFFLINE_ENV } from '../checks/offline-env.ts';
 import { prepareAdapter } from '../checks/prepare-adapter.ts';
 import type { RunnerConfig } from '../config.ts';
@@ -12,9 +13,12 @@ import { detachedCheckout } from '../delivery/checkout.ts';
 import { scanAllRepos, withRemote } from '../git/repo-scan.ts';
 import type { Logger } from '../log.ts';
 import { runnerPaths } from '../paths.ts';
+import { sealMarkerFor } from '../policy/integrity.ts';
+import { PolicyStore, policyDir } from '../policy/store.ts';
 import { cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { allowedServices, decidePostMergeServices } from '../sandbox/test-services.ts';
-import { type BoxForbidden, type BoxSpec, boxEnv, boxLaunch, prepareBoxDir } from './box.ts';
+import { ToolchainRegistry } from '../toolchain/registry.ts';
+import { type BoxForbidden, type BoxSpec, boxEnv, boxLaunch, boxToolchains, prepareBoxDir } from './box.ts';
 import { runJob } from './job.ts';
 import { CgroupTree, defaultTotals, jobMinutesFor, resolveLimits } from './limits.ts';
 import type { GitRun } from './merge.ts';
@@ -43,6 +47,42 @@ export function mergeCheckUnavailable(o: { platform: NodeJS.Platform; tree: () =
     };
   }
   return { reason: null, tree };
+}
+
+/**
+ * The toolchains the box gets: the same registry the runner gives the agents (config `toolchainPaths` and `dotnetRoot`,
+ * the detected toolchains, the DevOps-registered ones), with the same gates: a DevOps entry reaches the box only once the
+ * owner pinned it in policy.json, and the box-writable DevOps tool prefix never does.
+ */
+export function mergeCheckToolchains(o: {
+  dataDir: string;
+  config: Pick<RunnerConfig, 'runtimes' | 'dotnetRoot'>;
+  home: string;
+  policy?: () => { toolchainPins: string[] };
+  platform?: NodeJS.Platform;
+}): ToolchainRegistry {
+  const paths = runnerPaths(o.dataDir);
+  const reg = new ToolchainRegistry(
+    paths.toolchains,
+    paths.root,
+    () => ({
+      toolchainPaths: o.config.runtimes['claude-code'].toolchainPaths,
+      ...(o.config.dotnetRoot ? { dotnetRoot: o.config.dotnetRoot } : {}),
+    }),
+    o.home,
+    o.platform ?? process.platform,
+  );
+  const policy =
+    o.policy ?? (() => new PolicyStore(policyDir(), { sealMarker: sealMarkerFor(paths.root) }).get());
+  reg.pinned = (h) => {
+    try {
+      return policy().toolchainPins.includes(h);
+    } catch {
+      return false;
+    }
+  };
+  reg.treeOk = (d) => !underRoot(resolve(d), join(paths.root, 'devops-tools'));
+  return reg;
 }
 
 export const realGit: GitRun = (cwd, args, o) =>
@@ -87,9 +127,10 @@ export function createMergeCheckService(o: {
   const paths = runnerPaths(o.dataDir);
   const cacheRoot = sharedCacheRoot(paths);
   const totals = defaultTotals();
-  const limits = resolveLimits((o.config as { mergeCheck?: unknown }).mergeCheck, totals);
+  const limits = resolveLimits(o.config.mergeCheck, totals);
   const avail = mergeCheckUnavailable({ platform, tree: () => CgroupTree.detect() });
   const programs: ApprovedProgram[] = approvedPrograms({ pathVar: process.env.PATH ?? '', home });
+  const toolchains = mergeCheckToolchains({ dataDir: o.dataDir, config: o.config, home, platform });
   const findRepo = async (n: string) => {
     const all = withRemote(await scanAllRepos(o.config.repoRoots));
     return all.find((r) => normalizeRemoteUrl(r.remoteUrl) === n);
@@ -138,11 +179,17 @@ export function createMergeCheckService(o: {
         jobMinutes: jobMinutesFor(limits, job.jobMinutes),
         launch: async (l) => {
           if (!existsSync(join(boxDir, 'tmp'))) prepareBoxDir(boxDir, programs);
+          const fb = forbidden(jobDir, l.clonePath);
+          const tc = boxToolchains(toolchains.resolve(), fb);
+          if (tc.refused.length)
+            o.log.warn(
+              `merge check ${job.jobId}: toolchain folders left out of the box: ${tc.refused.join(', ')}`,
+            );
           const spec: BoxSpec = {
             boxDir,
             checkout: l.checkout,
             gitEntries: scanCloneEntries(join(l.clonePath, '.git')),
-            toolchainDirs: [],
+            toolchainDirs: tc.toolchainDirs,
             cacheRoot,
             mode: l.mode,
             programs,
@@ -151,9 +198,10 @@ export function createMergeCheckService(o: {
           };
           return boxLaunch({
             spec,
-            forbidden: forbidden(jobDir, l.clonePath),
+            forbidden: fb,
             env: boxEnv({
-              pathDirs: [],
+              pathDirs: tc.pathDirs,
+              toolchainEnv: tc.env,
               cacheEnv: cacheEnv(cacheRoot),
               offline: { ...OFFLINE_ENV },
               host,

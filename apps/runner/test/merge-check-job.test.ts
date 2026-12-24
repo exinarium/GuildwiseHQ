@@ -293,7 +293,7 @@ describe('runJob', () => {
 
   it('kills a hanging suite at the job time limit and answers timed_out / limit, never green', async () => {
     const r = repo();
-    const { d, cg } = deps(r, { jobMinutes: 1 / 300 }); // 200 ms
+    const { d, cg } = deps(r, { jobMinutes: 1 / 20 }); // 3 s: room for the checkout and merge on a busy machine
     const res = await runJob(mkJob(r, ['sleep', '600'], []), d as never);
     expect(res.status).toBe('timed_out');
     expect(res.reasonKind).toBe('limit');

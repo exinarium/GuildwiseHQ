@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { MergeCheckConfig } from '../config.ts';
 
 /**
  * Limits of the merge-check service. The totals live in the root-owned systemd unit (`CPUQuota`, `MemoryMax`), which the
@@ -49,8 +50,8 @@ const posInt = (v: unknown): number | undefined =>
  * The per-job limits from the runner config `mergeCheck` block, clamped to the totals: a value above a total becomes the
  * total, a missing or bad value the default (the total for CPU and memory, 120 minutes for time).
  */
-export function resolveLimits(raw: unknown, totals: MergeCheckTotals): MergeCheckLimits {
-  const c = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+export function resolveLimits(raw: MergeCheckConfig | undefined, totals: MergeCheckTotals): MergeCheckLimits {
+  const c: Record<string, unknown> = raw && typeof raw === 'object' ? { ...raw } : {};
   const clamp = (v: number | undefined, def: number, max: number) => Math.min(v ?? def, max);
   return {
     cpus: clamp(posInt(c.cpus), totals.cpus, totals.cpus),
