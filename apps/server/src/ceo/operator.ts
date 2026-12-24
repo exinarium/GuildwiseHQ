@@ -52,6 +52,7 @@ import {
   touchRow,
   updateRow,
 } from './operator-log.ts';
+import { followDevopsRequests } from './operator-devops.ts';
 import { detectQueueConditions } from './operator-queues.ts';
 import { type CeoState, ceoActive } from './state.ts';
 import { countWake, pruneWakeCounts } from './wake-counts.ts';
@@ -71,7 +72,7 @@ export interface Found {
   projectId?: string | undefined;
   saw: string;
   /** What the report links to. */
-  subject: { kind: 'card' | 'desk' | 'project'; id: string; label: string };
+  subject: { kind: 'card' | 'desk' | 'project' | 'devops'; id: string; label: string };
   cls: ActionClass;
   needsJudgment?: boolean;
   switchKind?: InvolvementKind | undefined;
@@ -590,6 +591,8 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
 
   // Every queue keeps moving (GWP-602): blocked cards, designs, conflicts, the merge check, BA spec tasks, the board.
   out.push(...(await detectQueueConditions(ctx, ceo, now)));
+  // Owner's Card 71: every DevOps request Ada filed is followed until she closes it.
+  out.push(...(await followDevopsRequests(ctx, ceo, now)));
   return out;
 }
 
