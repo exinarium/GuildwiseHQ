@@ -16,12 +16,7 @@ import {
   workspaceGeminiDir,
 } from '../src/adapters/gemini.ts';
 import { opencodeBoxKeepState, opencodeBoxPins } from '../src/adapters/opencode.ts';
-import {
-  boxConfigEntries,
-  KEEP_NOTHING,
-  resetBoxConfigDir,
-  resetBoxDir,
-} from '../src/box/config-dir.ts';
+import { boxConfigEntries, KEEP_NOTHING, resetBoxConfigDir, resetBoxDir } from '../src/box/config-dir.ts';
 import { harnessBwrapArgs, harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 

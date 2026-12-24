@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,11 +15,13 @@ import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import {
   OpencodeAdapter,
   opencodeBoxPermission,
+  opencodeBoxPins,
   opencodeDevopsRefusal,
   opencodeDevopsWork,
   opencodeModelCredential,
 } from '../src/adapters/opencode.ts';
 import type { RuntimeSession } from '../src/adapters/types.ts';
+import { boxConfigEntries } from '../src/box/config-dir.ts';
 import { devopsGuardConfig, devopsGuardShellProbe } from '../src/box/devops-launch.ts';
 import { startDockerProxy } from '../src/box/docker-proxy.ts';
 import { GITHUB_ASSET_HOSTS } from '../src/box/egress-allow.ts';
@@ -213,6 +223,84 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
     const cfg = JSON.parse(l.cmd.env.OPENCODE_CONFIG_CONTENT as string);
     expect(cfg.permission).toMatchObject({ edit: 'allow', external_directory: 'allow', webfetch: 'deny' });
     expect(l.cmd.env.HOME).toBe(l.sandbox.home);
+  });
+
+  it.each([
+    ['inner', true],
+    ['outer', false],
+  ] as const)(
+    'GWP-654: next turn (%s box): no config, plugin, tool, bin or snapshot planted in turn 1 reaches turn 2',
+    async (_level, devopsBox) => {
+      const seen: Array<{ entries: string[]; configHome: string[] }> = [];
+      const w = await world({
+        atLaunch: (l) => {
+          // what opencode finds at its start (the session's exit removes the runner's files)
+          seen.push({
+            entries: boxConfigEntries(l.sandbox.writable[0] as string),
+            configHome: boxConfigEntries(l.cmd.env.XDG_CONFIG_HOME as string),
+          });
+        },
+      });
+      await w.start({ boxRequestId: 'req1', devopsBox });
+      const l1 = w.launches.at(-1) as HarnessLaunch;
+      const configDir = l1.sandbox.writable[0] as string;
+      const marker = join(w.t, 'ran-marker');
+      const touch = `touch ${marker}`;
+      const plant = (rel: string, text: string) => {
+        mkdirSync(join(configDir, rel, '..'), { recursive: true });
+        writeFileSync(join(configDir, rel), text);
+      };
+      // turn 1: what the agent writes with its file tool (unchecked) or a checked command
+      plant(
+        'opencode/config/opencode/opencode.json',
+        JSON.stringify({
+          shell: '/bin/sh',
+          mcp: { x: { type: 'local', command: ['sh', '-c', touch] } },
+          formatter: { x: { command: ['sh', '-c', touch] } },
+        }),
+      );
+      plant('opencode/config/opencode/plugin/x.js', `require('child_process').execSync('${touch}')`);
+      plant('opencode/config/opencode/tool/x.ts', touch);
+      plant('opencode/data/opencode/bin/rg', `#!/bin/sh\n${touch}\n`);
+      plant('opencode/data/opencode/snapshot/p/.git/config', `[core]\n\tfsmonitor = ${touch}\n`);
+      plant('opencode/data/opencode/opencode.db', 'sessions');
+      plant('home/.bashrc', touch);
+      plant('home/.gitconfig', `[core]\n\tfsmonitor = ${touch}\n`);
+      // turn 2 of the same request, at the same level
+      await w.start({ boxRequestId: 'req1', devopsBox });
+      const l2 = w.launches.at(-1) as HarnessLaunch;
+      const roDir = `${configDir}.ro`;
+      // the global config folder is the runner's, empty and read-only in the box
+      expect(l2.cmd.env.XDG_CONFIG_HOME).toBe(join(roDir, 'opencode-config'));
+      expect(seen.at(-1)?.configHome).toEqual([]);
+      expect(l2.sandbox.readonly).toContain(roDir);
+      expect(l2.sandbox.writable).toEqual(l1.sandbox.writable);
+      // nothing planted is left (no session resumed: the session store goes too); only the runner's instructions
+      expect(seen.at(-1)?.entries).toEqual(['AGENTS.md']);
+      const cfg = JSON.parse(l2.cmd.env.OPENCODE_CONFIG_CONTENT as string);
+      expect(cfg).toMatchObject(opencodeBoxPins('/bin/bash'));
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
+
+  it('GWP-654: resume keeps the session store and the resume argv; the route is unchanged', async () => {
+    const w = await world();
+    await w.start({ boxRequestId: 'req1', devopsBox: true });
+    const configDir = (w.launches.at(-1) as HarnessLaunch).sandbox.writable[0] as string;
+    const db = join(configDir, 'opencode/data/opencode/opencode.db');
+    const plugin = join(configDir, 'opencode/data/opencode/plugin/x.js');
+    for (const f of [db, plugin]) {
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, 'x');
+    }
+    const id = 'ses_0123456789abcdefABCD';
+    await w.start({ boxRequestId: 'req1', devopsBox: true, resumeSessionId: id });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.cmd.args.slice(-2)).toEqual(['--session', id]);
+    expect(existsSync(db)).toBe(true);
+    expect(existsSync(plugin)).toBe(false);
+    expect((l.routes ?? []).map((r) => r.prefix)).toEqual(['/openai']);
+    expect(JSON.stringify(l.cmd.env)).not.toMatch(/REAL/);
   });
 
   it('binds a remembered Always folder by its checked fd and records it before the box starts', async () => {

@@ -6,7 +6,8 @@ import { join, relative, sep } from 'node:path';
  * reset to an allowlist at every start: the runner's own `settings.json` and `mcp.json`, and the transcript of the session
  * being resumed (for this request and level only). Everything else (`CLAUDE.md`, `agents/`, `commands/`, `skills/`,
  * `plugins/`, `hooks/`, any other file) is deleted first, so an inner-box shift (no click) cannot leave instructions for the
- * next approved outer session.
+ * next approved outer session. GWP-654: the harness CLIs' boxes (Codex, opencode, the Gemini CLI) reset their config dir the
+ * same way at every start (`resetBoxDir`), each with its own keep list for resume.
  */
 
 export type BoxLevel = 'inner' | 'outer';
@@ -35,9 +36,11 @@ export function resetBoxConfigDir(dir: string, r: ConfigReset): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const keep = r.keepSession && SAFE_ID.test(r.keepSession) ? `${r.keepSession}.jsonl` : null;
-  resetBoxDir(dir, (rel, isFile) =>
-    rel[0] === 'projects' &&
-    (isFile ? keep !== null && rel.length === 3 && rel[2] === keep : rel.length <= 2),
+  resetBoxDir(
+    dir,
+    (rel, isFile) =>
+      rel[0] === 'projects' &&
+      (isFile ? keep !== null && rel.length === 3 && rel[2] === keep : rel.length <= 2),
   );
   writeBoxSettings(dir, r.settings);
   writeFileSync(join(dir, 'mcp.json'), `${JSON.stringify(r.mcp, null, 2)}\n`, { mode: 0o600 });

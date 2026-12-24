@@ -418,7 +418,8 @@ export function opencodeBoxKeepState(resume?: string): KeepRule {
   if (!resume || !OPENCODE_SESSION_ID.test(resume)) return KEEP_NOTHING;
   const underData = (rel: readonly string[]) => OPENCODE_DATA.every((x, n) => rel[n] === x);
   return (rel, isFile) => {
-    if (rel.length <= OPENCODE_DATA.length) return !isFile && OPENCODE_DATA.slice(0, rel.length).every((x, n) => rel[n] === x);
+    if (rel.length <= OPENCODE_DATA.length)
+      return !isFile && OPENCODE_DATA.slice(0, rel.length).every((x, n) => rel[n] === x);
     if (!underData(rel)) return false;
     const name = rel[OPENCODE_DATA.length] as string;
     if (name === 'storage') return isFile ? rel.length > OPENCODE_DATA.length + 1 : true;

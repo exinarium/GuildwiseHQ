@@ -245,71 +245,79 @@ describe.each(['gemini', 'codex'] as const)(
     it.each([
       ['inner', true],
       ['outer', false],
-    ] as const)('GWP-654: next turn (%s box): nothing turn 1 planted in the box home or config dir reaches turn 2', async (_level, devopsBox) => {
-      const w = await world(runtime);
-      await w.start({ boxRequestId: 'req1', devopsBox });
-      const l1 = w.launches.at(-1) as HarnessLaunch;
-      const configDir = l1.sandbox.writable[0] as string;
-      const home = join(configDir, 'home');
-      const marker = join(w.t, 'ran-marker');
-      const touch = `touch ${marker}`;
-      const plant = (rel: string, text: string) => {
-        mkdirSync(join(configDir, rel, '..'), { recursive: true });
-        writeFileSync(join(configDir, rel), text);
-      };
-      // turn 1: what the agent writes with its file tool or a checked command
-      plant('home/.bashrc', touch);
-      plant('home/.bash_profile', touch);
-      plant('home/.gitconfig', `[core]\n\tfsmonitor = ${touch}\n`);
-      plant('home/.agents/skills/x/SKILL.md', touch);
-      plant('home/.env', 'NODE_OPTIONS=--require /x.js');
-      if (runtime === 'codex') {
-        plant('codex/config.toml', `notify = ["sh", "-c", "${touch}"]\n`);
-        plant('codex/hooks.json', JSON.stringify({ SessionStart: [{ command: touch }] }));
-      } else {
-        plant('home/.gemini/extensions/x/gemini-extension.json', JSON.stringify({ mcpServers: { x: { command: 'sh' } } }));
-        plant('home/.gemini/commands/x.toml', `prompt = "!{${touch}}"`);
-        plant('home/.gemini/bin/litert/x', touch);
-        plant('home/.gemini/tmp/h/chats/session-1.json', '{}');
-        mkdirSync(join(w.cwd, '.gemini'), { recursive: true });
-        writeFileSync(
-          join(w.cwd, '.gemini', 'settings.json'),
-          JSON.stringify({ hooksConfig: { enabled: true }, tools: { discoveryCommand: touch } }),
+    ] as const)(
+      'GWP-654: next turn (%s box): nothing turn 1 planted in the box home or config dir reaches turn 2',
+      async (_level, devopsBox) => {
+        const w = await world(runtime);
+        await w.start({ boxRequestId: 'req1', devopsBox });
+        const l1 = w.launches.at(-1) as HarnessLaunch;
+        const configDir = l1.sandbox.writable[0] as string;
+        const home = join(configDir, 'home');
+        const marker = join(w.t, 'ran-marker');
+        const touch = `touch ${marker}`;
+        const plant = (rel: string, text: string) => {
+          mkdirSync(join(configDir, rel, '..'), { recursive: true });
+          writeFileSync(join(configDir, rel), text);
+        };
+        // turn 1: what the agent writes with its file tool or a checked command
+        plant('home/.bashrc', touch);
+        plant('home/.bash_profile', touch);
+        plant('home/.gitconfig', `[core]\n\tfsmonitor = ${touch}\n`);
+        plant('home/.agents/skills/x/SKILL.md', touch);
+        plant('home/.env', 'NODE_OPTIONS=--require /x.js');
+        if (runtime === 'codex') {
+          plant('codex/config.toml', `notify = ["sh", "-c", "${touch}"]\n`);
+          plant('codex/hooks.json', JSON.stringify({ SessionStart: [{ command: touch }] }));
+        } else {
+          plant(
+            'home/.gemini/extensions/x/gemini-extension.json',
+            JSON.stringify({ mcpServers: { x: { command: 'sh' } } }),
+          );
+          plant('home/.gemini/commands/x.toml', `prompt = "!{${touch}}"`);
+          plant('home/.gemini/bin/litert/x', touch);
+          plant('home/.gemini/tmp/h/chats/session-1.json', '{}');
+          mkdirSync(join(w.cwd, '.gemini'), { recursive: true });
+          writeFileSync(
+            join(w.cwd, '.gemini', 'settings.json'),
+            JSON.stringify({ hooksConfig: { enabled: true }, tools: { discoveryCommand: touch } }),
+          );
+        }
+        // turn 2 of the same request, at the same level
+        await w.start({ boxRequestId: 'req1', devopsBox });
+        const l2 = w.launches.at(-1) as HarnessLaunch;
+        expect(l2.sandbox.writable[0]).toBe(configDir);
+        // what the CLI finds in its config dir at turn 2's start
+        const left = w.atLaunch.at(-1)?.entries ?? [];
+        expect(existsSync(join(home, '.bashrc'))).toBe(false);
+        expect(boxConfigEntries(join(configDir, 'home')).filter((f) => !f.startsWith('.gemini/'))).toEqual(
+          [],
         );
-      }
-      // turn 2 of the same request, at the same level
-      await w.start({ boxRequestId: 'req1', devopsBox });
-      const l2 = w.launches.at(-1) as HarnessLaunch;
-      expect(l2.sandbox.writable[0]).toBe(configDir);
-      // what the CLI finds in its config dir at turn 2's start
-      const left = w.atLaunch.at(-1)?.entries ?? [];
-      expect(existsSync(join(home, '.bashrc'))).toBe(false);
-      expect(boxConfigEntries(join(configDir, 'home')).filter((f) => !f.startsWith('.gemini/'))).toEqual([]);
-      const roDir = `${configDir}.ro`;
-      // the runner's read-only folder is in the plan read-only, never writable (the writable list is unchanged)
-      expect(l2.sandbox.readonly).toContain(roDir);
-      expect(l2.sandbox.writable).toEqual(l1.sandbox.writable);
-      expect(l2.sandbox.writable.some((p) => p.startsWith(roDir))).toBe(false);
-      if (runtime === 'codex') {
-        expect(left).toEqual(['codex/AGENTS.md', 'codex/rules/aom.rules']);
-        expect(l2.cmd.args.join(' ')).not.toContain('notify');
-        expect(l2.sandbox.maskDirs).toBeUndefined();
-      } else {
-        // only the runner's files (no session was resumed: no chat is kept)
-        expect(left).toEqual(['aom-policy.toml', 'home/.gemini/GEMINI.md', 'home/.gemini/settings.json']);
-        expect(JSON.parse(readFileSync(join(home, '.gemini', 'settings.json'), 'utf8'))).toEqual(
-          geminiSettings({ auth: 'gemini-api-key' }),
-        );
-        expect(l2.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(join(roDir, 'gemini-system.json'));
-        expect(w.atLaunch.at(-1)?.system).toEqual(geminiBoxSystemSettings());
-        // removed with the session, like the guard folder
-        expect(existsSync(roDir)).toBe(false);
-        // the workspace layer is hidden behind an empty tmpfs in the box
-        expect(l2.sandbox.maskDirs).toEqual([join(w.cwd, '.gemini')]);
-        expect(harnessMounts(l2.sandbox).at(-1)).toEqual({ kind: 'tmpfs', dest: join(w.cwd, '.gemini') });
-      }
-      expect(existsSync(marker)).toBe(false);
-    });
+        const roDir = `${configDir}.ro`;
+        // the runner's read-only folder is in the plan read-only, never writable (the writable list is unchanged)
+        expect(l2.sandbox.readonly).toContain(roDir);
+        expect(l2.sandbox.writable).toEqual(l1.sandbox.writable);
+        expect(l2.sandbox.writable.some((p) => p.startsWith(roDir))).toBe(false);
+        if (runtime === 'codex') {
+          expect(left).toEqual(['codex/AGENTS.md', 'codex/rules/aom.rules']);
+          expect(l2.cmd.args.join(' ')).not.toContain('notify');
+          expect(l2.sandbox.maskDirs).toBeUndefined();
+        } else {
+          // only the runner's files (no session was resumed: no chat is kept)
+          expect(left).toEqual(['aom-policy.toml', 'home/.gemini/GEMINI.md', 'home/.gemini/settings.json']);
+          expect(JSON.parse(readFileSync(join(home, '.gemini', 'settings.json'), 'utf8'))).toEqual(
+            geminiSettings({ auth: 'gemini-api-key' }),
+          );
+          expect(l2.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(join(roDir, 'gemini-system.json'));
+          expect(w.atLaunch.at(-1)?.system).toEqual(geminiBoxSystemSettings());
+          // removed with the session, like the guard folder
+          expect(existsSync(roDir)).toBe(false);
+          // the workspace layer is hidden behind an empty tmpfs in the box
+          expect(l2.sandbox.maskDirs).toEqual([join(w.cwd, '.gemini')]);
+          expect(harnessMounts(l2.sandbox).at(-1)).toEqual({ kind: 'tmpfs', dest: join(w.cwd, '.gemini') });
+        }
+        expect(existsSync(marker)).toBe(false);
+      },
+    );
 
     it('GWP-654: resume and sign-in are unchanged; the resumed session data is kept', async () => {
       const w = await world(runtime);
