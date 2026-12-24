@@ -89,6 +89,7 @@ import type { ClaimResult } from '../dispatcher/claim.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { isGated } from '../governance/gates.ts';
 import { isPlatformProject } from '../platform-team/settings.ts';
+import { cardConsultations } from '../queries/consultations.ts';
 import { cardLedgerEntries, standingOrdersFor } from '../queries/ledger.ts';
 import { reviewSettingsOf } from '../queries/misc.ts';
 import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
@@ -593,6 +594,7 @@ export async function buildBrief(
     ledger: cardLedger.entries,
     ...(cardLedger.total > cardLedger.entries.length ? { ledgerTotal: cardLedger.total } : {}),
     ...(await testerEnvironment(ctx, card, agent, shift)),
+    ...(await consultationsOf(ctx, card.id)),
     ...(await testGapsOf(ctx, card, agent)),
     ...(project.test_without_environment && agent.role_key === 'builder' && !agent.is_devops
       ? { builderTestsNonBlocking: true }
@@ -619,6 +621,15 @@ export async function buildBrief(
         }
       : {}),
   };
+}
+
+/** The consultations about the card: pending advice is listed with its note, never a blocker. */
+async function consultationsOf(
+  ctx: Ctx,
+  cardId: string,
+): Promise<{ consultations?: ShiftBrief['consultations'] }> {
+  const list = await cardConsultations(ctx.pool, cardId);
+  return list.length ? { consultations: list } : {};
 }
 
 /**

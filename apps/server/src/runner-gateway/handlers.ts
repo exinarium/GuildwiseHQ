@@ -231,6 +231,7 @@ import {
   failCommandFinal,
   requeueSentCommands,
 } from './commands-queue.ts';
+import { consultAskRpc, consultRpc, consultShowRpc } from './consult-rpc.ts';
 import { diskLimitsWire } from './disk-limits.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
@@ -2168,6 +2169,16 @@ export class RunnerHandlers {
       this.send(conn, 'rpc.response', { rpcId: msg.rpcId, ok, result, error });
     };
     try {
+      // A consult shift is read-only: only its allowlist is answered, before every other branch (delegation included).
+      const consultShift = await one(
+        ctx.pool,
+        `SELECT * FROM shifts WHERE id=$1 AND workstation_id=$2 AND kind='consult'`,
+        [msg.shiftId, conn.workstationId],
+      );
+      if (consultShift)
+        return reply(
+          ...(await consultRpc(ctx, consultShift, msg.method, msg.params as Record<string, unknown>)),
+        );
       // `aom delegate` asks the server before it starts and reports its usage after (the caller may have just ended).
       if (isDelegateServerRpc(msg.method))
         return reply(...(await delegateRpc(ctx, conn.workstationId, msg.shiftId, msg.method, msg.params)));
@@ -2185,6 +2196,11 @@ export class RunnerHandlers {
         conn.workstationId,
       ]);
       if (!shift) return reply(false, undefined, 'unknown shift');
+      // `aom consult ask|show` from any other shift: advice only, never a desk item and never a blocked card.
+      if (msg.method === 'consult.ask')
+        return reply(...(await consultAskRpc(ctx, shift, (msg.params ?? {}) as Record<string, unknown>)));
+      if (msg.method === 'consult.show')
+        return reply(...(await consultShowRpc(ctx, shift, (msg.params ?? {}) as Record<string, unknown>)));
       if (msg.method === 'ledger.search') return reply(true, await ledgerSearchRpc(ctx, shift, msg.params));
       // `aom playbook run`: a guided session for the agent's manager, only for a playbook the agent was granted.
       if (msg.method === 'playbook.run')

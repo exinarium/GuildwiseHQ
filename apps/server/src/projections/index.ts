@@ -16,6 +16,7 @@ import { ceoTopicProjectors } from './ceo-topics.ts';
 import { chatProjectors } from './chats.ts';
 import { codeV6Projectors } from './code-v6.ts';
 import { commitAsProjectors } from './commit-as.ts';
+import { consultationProjectors } from './consultations.ts';
 import { costProjectors } from './costs.ts';
 import { deliveryProjectors } from './delivery.ts';
 import { designApprovalProjectors } from './design-approval.ts';
@@ -102,6 +103,7 @@ const domains: Array<Record<string, Projector>> = [
   prReviewRunProjectors,
   prSizeCheckProjectors,
   sizeExceptionProjectors,
+  consultationProjectors,
   prReplayProjectors,
   projectWorkflowProjectors,
   agentProjectors,
@@ -429,4 +431,8 @@ export const PROJECTION_TABLES = [
   'agent_action_gates',
   'gated_actions',
   'offboarding_purges',
+  'consultations',
+  'consultation_answerers',
+  'consultation_turns',
+  'consultation_refusals',
 ];
