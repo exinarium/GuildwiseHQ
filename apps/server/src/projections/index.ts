@@ -262,6 +262,8 @@ export const PROJECTION_TABLES = [
   'ceo_settings',
   'ceo_actions',
   'involvement_decisions',
+  // the daily report's "Finished with a gap" (migration 3070): written by RequirementGapAccepted
+  'card_gap_finishes',
   'ceo_tasks',
   'ceo_memories',
   'ceo_turns',

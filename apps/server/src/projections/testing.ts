@@ -290,6 +290,36 @@ export const testingProjectors: Record<string, Projector> = {
               finalize_state=NULL, finalize_desk_item_id=NULL WHERE id=$1`,
       [p.cardId, JSON.stringify(agreed)],
     );
+    // The daily report's "Finished with a gap": one row per item (older events carry no gapId and add nothing).
+    for (const i of p.items) {
+      if (!i.gapId) continue;
+      await exec(
+        tx,
+        `INSERT INTO card_gap_finishes (id, org_id, project_id, card_id, desk_item_id, item_kind, item_text, reason_class,
+                reason, security, never_ran, check_run_id, check_run_status, decided_by, decided_by_agent_id,
+                backlog_item_id, created_at)
+         SELECT $1, c.org_id, c.project_id, c.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+           FROM cards c WHERE c.id = $2
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          i.gapId,
+          p.cardId,
+          p.deskItemId,
+          i.kind,
+          i.text,
+          i.reasonClass ?? null,
+          i.reasonText ?? i.reason,
+          i.security === true,
+          i.neverRan === true,
+          i.checkRun?.id ?? null,
+          i.checkRun?.status ?? null,
+          p.decidedBy?.kind ?? 'owner',
+          p.decidedBy?.agentId ?? null,
+          i.backlogItemId,
+          e.createdAt,
+        ],
+      );
+    }
   },
 
   // Also handled by the card projector (status waiting); this adds the finalize bookkeeping.

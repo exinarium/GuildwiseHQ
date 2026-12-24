@@ -245,6 +245,8 @@ export const ReviewerCriterionSchema = z.object({
   id: z.string().min(1).max(8),
   status: z.enum(['met', 'not_met', 'unclear']),
   evidence: z.string().max(500).default(''),
+  /** Nothing ran or checked the criterion (status `unclear`): told apart from a check that failed. */
+  neverRan: z.boolean().optional(),
 });
 export const ReviewerFileSchema = z.object({
   path: z.string().min(1).max(500),
