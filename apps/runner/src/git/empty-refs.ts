@@ -119,7 +119,15 @@ export function findEmptyLooseRefs(dir: string, opts: { gitDir?: string } = {}):
         }
         if (!st.isFile() || st.size !== 0) continue;
         const ref = relative(common, p).split(sep).join('/');
-        found.push({ repo, ref, path: p, mode: st.mode & 0o7777, mtimeMs: st.mtimeMs, ino: st.ino, dev: st.dev });
+        found.push({
+          repo,
+          ref,
+          path: p,
+          mode: Number(st.mode) & 0o7777,
+          mtimeMs: Number(st.mtimeMs),
+          ino: Number(st.ino),
+          dev: Number(st.dev),
+        });
       }
     };
     walk(refs, 0);
@@ -130,7 +138,9 @@ export function findEmptyLooseRefs(dir: string, opts: { gitDir?: string } = {}):
 }
 
 /** Unlinks `f` only when it is still the same empty regular file (a git that just wrote it renamed a new inode in). */
-export function unlinkIfStillEmpty(f: Pick<EmptyRefFound, 'path' | 'ino' | 'dev'>): 'removed' | 'changed' | Error {
+export function unlinkIfStillEmpty(
+  f: Pick<EmptyRefFound, 'path' | 'ino' | 'dev'>,
+): 'removed' | 'changed' | Error {
   const again = lst(f.path);
   if (!again?.isFile() || again.size !== 0 || again.ino !== f.ino || again.dev !== f.dev) return 'changed';
   try {

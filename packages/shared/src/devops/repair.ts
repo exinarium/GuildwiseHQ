@@ -33,13 +33,24 @@ export const isConfinedRelativePath = (p: string): boolean =>
 export const REPAIR_ID = /^rp-\d{8}-[0-9a-f]{8}$/;
 
 export const BranchRestoreParamsSchema = z
-  .object({ to: z.string().regex(/^[0-9a-f]{7,64}$/).optional() })
+  .object({
+    to: z
+      .string()
+      .regex(/^[0-9a-f]{7,64}$/)
+      .optional(),
+  })
   .strict();
 export const NoParamsSchema = z.object({}).strict();
 export const CleanStrayParamsSchema = z
   .object({
     paths: z
-      .array(z.string().min(1).max(4000).refine(isConfinedRelativePath, { message: 'not a path inside the worktree' }))
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(4000)
+          .refine(isConfinedRelativePath, { message: 'not a path inside the worktree' }),
+      )
       .max(200)
       .optional(),
   })

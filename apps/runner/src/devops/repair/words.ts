@@ -1,0 +1,46 @@
+import type { Refusal } from './types.ts';
+
+/** Plain texts of the repair refusals: what the guard is and who can do it instead. */
+const TEXTS: Record<string, string> = {
+  unknown_action: 'There is no repair action with that name. Run `aom repair list` for the catalogue.',
+  bad_params: 'The parameters of this repair action are not valid.',
+  not_devops:
+    'Repair actions are run only for a DevOps shift; a read-only scan may only list and plan (--dry-run).',
+  no_card:
+    'This DevOps request names no card with a worktree, branch and repository; there is nothing to repair.',
+  shift_holds_worktree:
+    'A shift is working in this worktree now. Repair actions wait until it ends; ask again after the shift.',
+  other_project:
+    "The target is not this card's own worktree, branch or repository; repairs never touch another project.",
+  secret_path:
+    'The target is a credential or secret path; repairs never touch those. The owner handles them.',
+  sign_in:
+    "The target is in the runner's private data, sign-in or installation folders; only the owner changes those.",
+  protected_branch:
+    'The target is a protected branch; repairs move only the card branch. The owner handles protected branches.',
+  unsafe_ref: 'The branch or ref name is not a safe git ref name.',
+  backup_failed: 'The backup could not be written or checked, so the repair did not run. Nothing changed.',
+  not_card_commit: 'That commit does not belong to this card.',
+  no_record: 'The runner has no recorded tip for this card branch; name the commit with --to.',
+  diverged: 'The detached HEAD and the card branch have diverged; nothing was changed.',
+  dirty:
+    'The worktree has uncommitted changes; run `aom repair clean-stray-files` first or ask the card owner.',
+  in_progress: 'A rebase, merge, cherry-pick or bisect is in progress in this worktree.',
+  not_stray: 'A named path was left by an agent session; nothing was removed.',
+  too_large: 'There are too many stray files to back up (5,000 files or 200 MB at most).',
+  nested_repo: 'A stray path is a nested repository; repairs never remove those.',
+  changed_since: 'The repository changed after that repair; undoing it would throw away later work.',
+  expired: 'That backup is unknown or expired.',
+  already_undone: 'That repair was already undone.',
+  not_undoable: 'That record changed nothing, so there is nothing to undo.',
+  fence:
+    'DevOps changed a card worktree by hand in this shift; the runner reverted it and refuses the repair.',
+  not_found: 'There is nothing of that kind to repair.',
+};
+
+export function refusal(rule: string, detail?: string): Refusal {
+  const base = TEXTS[rule] ?? rule;
+  return { rule, text: detail ? `${base} (${detail})` : base };
+}
+
+export const undoHint = (id: string): string => `Undo: aom repair undo --id ${id}`;
