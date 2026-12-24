@@ -83,7 +83,7 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
     // A security item or a check that never ran: the recorded check run must exist, never skipped.
     const runs = new Map<string, CheckRunRecord>();
     // A run must finish after the list was last set: a rewrite raises the gap again.
-    let raisedAt: Date | null = null;
+    const raisedAt = await gapListedAt(env.ctx.pool, item);
     for (const g of p.gaps) {
       const m = missing[g.item - 1] as ChecklistItem;
       if (!gapNeedsCheckRun(m, g)) continue;
@@ -94,7 +94,7 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       const bad = checkRunRefusal(run, {
         runId,
         cardId: card.id as string,
-        raisedAt: (raisedAt ??= await gapListedAt(env.ctx.pool, item)),
+        raisedAt,
         headSha: (card.head_sha as string | null) ?? null,
       });
       if (bad) return { ...base, refuse: `item ${g.item}: ${bad}` };

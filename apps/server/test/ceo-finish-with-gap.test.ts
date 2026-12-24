@@ -496,14 +496,20 @@ describe('finish-with-gap: the owner accepting the recommendation decides as the
       `SELECT decided_by, decided_by_agent_id, reason_class FROM card_gap_finishes WHERE card_id=$1`,
       [card.id],
     );
-    expect(row).toMatchObject({ decided_by: 'owner', decided_by_agent_id: null, reason_class: 'real_device' });
+    expect(row).toMatchObject({
+      decided_by: 'owner',
+      decided_by_agent_id: null,
+      reason_class: 'real_device',
+    });
     const [resolved] = await q(
       `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
       [deskItemId],
     );
     expect(resolved!.payload.by).toMatchObject({ kind: 'user', userId: w.owner.id });
 
-    const name = String((await q(`SELECT display_name FROM users WHERE id=$1`, [w.owner.id]))[0]!.display_name);
+    const name = String(
+      (await q(`SELECT display_name FROM users WHERE id=$1`, [w.owner.id]))[0]!.display_name,
+    );
     const note = (
       await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE '%with a gap%'`, [card.id])
     )[0]!.body as string;
@@ -529,7 +535,12 @@ describe('finish-with-gap: a check run must finish after the gap list was last s
         streamId: streamId.desk(deskItemId),
         event: {
           type: 'DeskItemUpdated',
-          payload: { deskItemId, title: 'rewritten', body: '', data: { missing: [gapItem({ security: true })] } },
+          payload: {
+            deskItemId,
+            title: 'rewritten',
+            body: '',
+            data: { missing: [gapItem({ security: true })] },
+          },
         },
         actor: { kind: 'system', id: null },
         scope: { orgId, projectId: w.projectId, audience: 'project' },
@@ -544,7 +555,9 @@ describe('finish-with-gap: a check run must finish after the gap list was last s
       fileAda({
         item: deskItemId,
         decision: 'finish',
-        gaps: [{ item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the keychain', checkRun }],
+        gaps: [
+          { item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the keychain', checkRun },
+        ],
         note: 'device only',
       });
 
@@ -560,13 +573,23 @@ describe('finish-with-gap: a check run must finish after the gap list was last s
 
 describe('daily report: Finished with a gap in a report the CEO wrote', () => {
   const post = async (report: string) => {
-    await postCeoReport(w.t.app.ctx, w.t.app.ctx.pool, orgId, { report, localDate: '2026-12-24', fallback: false });
-    return (await q(`SELECT body FROM desk_items WHERE subkind='ceo_report' ORDER BY created_at DESC LIMIT 1`))[0]!
-      .body as string;
+    await postCeoReport(w.t.app.ctx, w.t.app.ctx.pool, orgId, {
+      report,
+      localDate: '2026-12-24',
+      fallback: false,
+    });
+    return (
+      await q(`SELECT body FROM desk_items WHERE subkind='ceo_report' ORDER BY created_at DESC LIMIT 1`)
+    )[0]!.body as string;
   };
   const adaFinishes = async () => {
     const { card, deskItemId } = await heldCard([gapItem()]);
-    const res = await fileAda({ item: deskItemId, decision: 'finish', gaps: finishGaps, note: 'device only' });
+    const res = await fileAda({
+      item: deskItemId,
+      decision: 'finish',
+      gaps: finishGaps,
+      note: 'device only',
+    });
     expect(executed(res), refusal(res)).toBe(true);
     return card;
   };
