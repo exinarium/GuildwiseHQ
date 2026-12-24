@@ -237,7 +237,14 @@ export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string 
   // the service merges a card by its full commit id: an entry without one cannot be tested, so it never lands
   const untestable = open.filter((e) => e.status === 'queued' && !FULL_SHA.test(String(e.card_sha ?? '')));
   if (untestable.length) await ctx.store.append(await untestableEvents(tx, lane, untestable), { tx });
-  const queued = open.filter((e) => e.status === 'queued' && !untestable.includes(e));
+  // a card moved out of the merge check (back to Build, blocked, by hand) leaves the queue before it is tested
+  const left = await movedAwayEvents(
+    tx,
+    lane,
+    open.filter((e) => e.status === 'queued' && !untestable.includes(e)),
+  );
+  if (left.events.length) await ctx.store.append(left.events, { tx });
+  const queued = open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id));
   const first = queued[0];
   if (!first) return null;
   if (
@@ -278,6 +285,40 @@ export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string 
 }
 
 const FULL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/** Queued entries whose card is no longer waiting for its merge check: they leave the queue, the card is not touched. */
+async function movedAwayEvents(
+  tx: Tx,
+  lane: Lane,
+  entries: Row[],
+): Promise<{ ids: Set<string>; events: AppendInput[] }> {
+  const ids = new Set<string>();
+  const events: AppendInput[] = [];
+  if (!entries.length) return { ids, events };
+  const checking = new Set(
+    (
+      await rows<{ id: string }>(
+        tx,
+        `SELECT id FROM cards WHERE id = ANY($1::uuid[]) AND finalize_state='checking'`,
+        [entries.map((e) => e.card_id)],
+      )
+    ).map((r) => r.id),
+  );
+  const at = new Date().toISOString();
+  for (const e of entries) {
+    if (checking.has(e.card_id)) continue;
+    ids.add(e.id);
+    events.push(
+      event(lane, 'MergeCheckEntryWithdrawn', {
+        entryId: e.id,
+        projectId: lane.projectId,
+        reason: 'the card left the merge check',
+        at,
+      }),
+    );
+  }
+  return { ids, events };
+}
 
 /** Entries whose head is not a full commit id leave the queue; the card stays in Finalize with the reason. */
 async function untestableEvents(tx: Tx, lane: Lane, entries: Row[]): Promise<AppendInput[]> {
