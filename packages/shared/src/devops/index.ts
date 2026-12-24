@@ -298,6 +298,8 @@ export const DevopsShiftSchema = z.object({
     .optional(),
   /** The card's project does not require the owner's approval for merges: merge conflicts in the card worktree are yours. */
   mergeApprovalWaived: z.boolean().optional(),
+  /** GWP-596: the request is for the platform project: the prompt lists the platform guard. Absent: not a platform request. */
+  platformGuard: z.boolean().optional(),
   /**
    * Set by the server only for a conflict request it filed itself (G-Q2, `origin = 'conflict'`), never from request text.
    * runner-authority-fixes T7: DevOps resolves on `conflict/<ref>-a<n>`; after "Resolved:" the RUNNER moves this card

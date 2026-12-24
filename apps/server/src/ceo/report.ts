@@ -11,6 +11,7 @@ import {
   type RunnerToServerOf,
   renderDecidedMarkdown,
   renderFloorReportFallback,
+  renderGapSection,
   renderOperatorSection,
   streamId,
   sumScores,
@@ -27,6 +28,7 @@ import { backlogNoticeLines, unreportedSuggestions } from './backlog-report.ts';
 import { ensureCeoThread } from './chat.ts';
 import { decidedForYou } from './decided-for-you.ts';
 import { buildFloorDigest } from './digest.ts';
+import { gapFinishesOfPeriod } from './gap-report.ts';
 import { listOpenRepeats } from './jobs.ts';
 import { keyBatchMessages, rewakeUnanswered } from './key-chat.ts';
 import { operatorEntriesOfPeriod } from './operator-log.ts';
@@ -62,6 +64,20 @@ async function actionsOfDay(db: Queryable, orgId: string, now: Date) {
 /** Puts the "What I did" section before the first later section of the report (Decided for you), else at the end. */
 export function placeOperatorSection(report: string, section: string): string {
   if (/^## What I did\b/m.test(report)) return report;
+  return insertBeforeDecided(report, section);
+}
+
+/**
+ * Puts the "Finished with a gap" section after "What I did" (before Decided for you), else at the end. A report that
+ * already carries it is left alone.
+ */
+export function placeGapSection(report: string, section: string): string {
+  if (/^## Finished with a gap\b/m.test(report)) return report;
+  return insertBeforeDecided(report, section);
+}
+
+/** Inserts a server-written section before "Decided for you" (or "Handled by the team"), else at the end. */
+function insertBeforeDecided(report: string, section: string): string {
   const at = report.search(/^## (Decided for you|Handled by the team)\b/m);
   return at < 0 ? `${report}\n\n${section}` : `${report.slice(0, at)}${section}\n\n${report.slice(at)}`;
 }
@@ -88,6 +104,8 @@ export async function renderCeoReportFallback(
     pending.length ? pending.map((p) => `- ${p.title}`).join('\n') : '- none',
     '',
     renderOperatorSection(await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000))),
+    '',
+    renderGapSection(await gapFinishesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000))),
     '',
     ...renderDecidedMarkdown(await decidedForYou(db, orgId), await ceoNameOf(db, orgId), origin),
     '',
@@ -164,10 +182,14 @@ export async function postCeoReport(
   // A fallback report already carries the section.
   const operatorEntries = await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
   const operatorSection = renderOperatorSection(operatorEntries);
-  // Order: Needs you, What I did, Decided for you, Handled by the team: before the decided section when the report has one.
-  const reportText = input.fallback
-    ? input.report.trim()
-    : placeOperatorSection(input.report.trim(), operatorSection);
+  // "Finished with a gap": every item a card was finished without in the last 24 hours, also written by the server.
+  const gapFinishes = await gapFinishesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
+  const gapSection = renderGapSection(gapFinishes);
+  // Order: Needs you, What I did, Finished with a gap, Decided for you, Handled by the team: before the decided section
+  // when the report has one.
+  const withServerSections = (report: string): string =>
+    placeGapSection(placeOperatorSection(report, operatorSection), gapSection);
+  const reportText = input.fallback ? input.report.trim() : withServerSections(input.report.trim());
   const body = `${reportText}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
   const open = digest.signals.filter((s) => s.status === 'open');
   const events: AppendInput[] = [
@@ -218,6 +240,7 @@ export async function postCeoReport(
               repeats,
               orderTurns,
               operator: operatorEntries,
+              gapFinishes,
               scores,
               totals: sumScores(scores),
             },
@@ -289,7 +312,7 @@ export async function postCeoReport(
   void sendReportMail(
     ctx,
     orgId,
-    `${input.fallback ? input.report : placeOperatorSection(input.report, operatorSection)}${backlogText ? `\n${backlogText}` : ''}`,
+    `${input.fallback ? input.report : withServerSections(input.report)}${backlogText ? `\n${backlogText}` : ''}`,
     input.localDate,
     input.fallback,
     decidedSection,

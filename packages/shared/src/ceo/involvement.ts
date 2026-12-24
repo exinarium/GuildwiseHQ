@@ -100,6 +100,7 @@ export const INVOLVEMENT_CLASS_KIND: Readonly<Record<string, InvolvementKind>> =
   'delivery.approve_recipe': 'recipe_approval',
   'deploy.release_test': 'release_test',
   'definition.approve': 'hiring',
+  'card.finish_with_gap': 'finish_without',
 };
 /** Desk keys the overlay sets from one switch. */
 export const INVOLVEMENT_DESK_KIND: Readonly<Record<string, InvolvementKind>> = {

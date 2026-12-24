@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ShiftRejectReasonSchema } from '../protocol/runner.ts';
 import { globToRegExp, type HighRiskCategory, highRiskCategoriesOf } from '../workflows/high-risk.ts';
 
+export * from './devops-guard.ts';
 export * from './sanitize.ts';
 
 /**
