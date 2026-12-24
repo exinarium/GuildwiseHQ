@@ -74,6 +74,8 @@ const config = defineConfig({
     { name: 'operator-floor', testMatch: 'operator-floor.spec.ts', dependencies: ['auth'] },
     // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
+    // Ada sends DevOps and follows it: her request is closed with the outcome on the card; offline DevOps wakes her once
+    { name: 'ada-devops-follow', testMatch: 'ada-devops-follow.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
