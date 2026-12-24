@@ -6,9 +6,12 @@ import {
   agentTestPlan,
   agentTestRunStatusOf,
   agentTestRunText,
+  annotateGapTests,
   BUILTIN_ROLES,
   ENVIRONMENT_HELP_SECTION,
   extractTestPaths,
+  GAP_LAST_RUN_UNAVAILABLE,
+  GAP_RUNNABLE_NOT_RUN,
   gapTestProblems,
   type IntegrationSuite,
   isTestFilePath,
@@ -212,6 +215,75 @@ describe('gapTestProblems', () => {
   });
 });
 
+describe('annotateGapTests (the owner sees no runnable test nobody ran)', () => {
+  const cannotRun = (f: string) =>
+    f.startsWith('apps/runner/') ? null : 'no confirmed unit suite runs this file';
+  const item = (text: string, reason = 'not run', tests?: string[]) => ({
+    kind: 'acceptance' as const,
+    text,
+    reason,
+    ...(tests ? { tests } : {}),
+  });
+  const RUN = '0192f3a0-0000-7000-8000-0000000000aa';
+
+  it('does not name a runnable test that was not run', () => {
+    const [out] = annotateGapTests([item('apps/runner/test/box.test.ts passes.')], cannotRun, []);
+    expect(out?.text).not.toContain('apps/runner/test/box.test.ts');
+    expect(out?.text).toBe(`${GAP_RUNNABLE_NOT_RUN} passes.`);
+    expect(out?.kind).toBe('acceptance');
+  });
+
+  it('shows the run of a runnable test that ran as proof', () => {
+    const runs = [{ runId: RUN, files: ['apps/runner/test/box.test.ts'], status: 'failed' as const }];
+    const [out] = annotateGapTests([item('`apps/runner/test/box.test.ts` passes')], cannotRun, runs);
+    expect(out?.text).toBe('`apps/runner/test/box.test.ts (T-000000aa: FAILED in the test service)` passes');
+  });
+
+  it('marks a test the service cannot run with the reason, and leaves other text alone', () => {
+    const [out] = annotateGapTests(
+      [item('e2e/login.spec.ts passes', 'the tester owns ./e2e/login.spec.ts')],
+      cannotRun,
+      [],
+    );
+    expect(out?.text).toBe(
+      'e2e/login.spec.ts (the test service cannot run this: no confirmed unit suite runs this file) passes',
+    );
+    expect(out?.reason).toContain('e2e/login.spec.ts (the test service cannot run this:');
+    const plain = item('a manual check on the devbox');
+    expect(annotateGapTests([plain], cannotRun, [])[0]).toBe(plain);
+  });
+
+  it('treats a last run that found the service unavailable as cannot run', () => {
+    const runs = [
+      { runId: RUN, files: ['apps/runner/test/a.test.ts'], status: 'no_verdict' as const, unavailable: true },
+    ];
+    const [out] = annotateGapTests([item('apps/runner/test/a.test.ts')], cannotRun, runs);
+    expect(out?.text).toBe(
+      `apps/runner/test/a.test.ts (the test service cannot run this: ${GAP_LAST_RUN_UNAVAILABLE})`,
+    );
+  });
+
+  it('lists the item tests its text does not mention after the reason', () => {
+    const runs = [{ runId: RUN, files: ['apps/runner/test/b.test.ts'], status: 'passed' as const }];
+    const [out] = annotateGapTests(
+      [
+        item('the box refuses a symlink', 'no proof', [
+          'apps/runner/test/a.test.ts',
+          'apps/runner/test/b.test.ts',
+          'e2e/x.spec.ts',
+        ]),
+      ],
+      cannotRun,
+      runs,
+    );
+    expect(out?.text).toBe('the box refuses a symlink');
+    expect(out?.reason).toBe(
+      `no proof (tests: ${GAP_RUNNABLE_NOT_RUN}; apps/runner/test/b.test.ts (T-000000aa: PASSED in the test service); e2e/x.spec.ts (the test service cannot run this: no confirmed unit suite runs this file))`,
+    );
+    expect(out?.reason).not.toContain('apps/runner/test/a.test.ts');
+  });
+});
+
 describe('the agent instructions', () => {
   it('tell agents to run tests with aom test run instead of asking the owner', () => {
     expect(AGENT_TEST_RUN_INSTRUCTION).toContain('aom test run <test file>');
@@ -225,5 +297,14 @@ describe('the agent instructions', () => {
       const role = BUILTIN_ROLES.find((r) => r.key === key);
       expect(role?.instructions, key).toContain('aom test run');
     }
+  });
+
+  it("the reviewer's core rule allows the aom test run exception its instructions name", () => {
+    const reviewer = BUILTIN_ROLES.find((r) => r.key === 'reviewer');
+    const rule = reviewer?.coreRules.find((r) => /never run its tests/i.test(r));
+    expect(rule).toContain('you may run a named test file of the card with `aom test run <test file>`');
+    expect(reviewer?.instructions).toContain(
+      'you may run one named test file of the card with `aom test run',
+    );
   });
 });

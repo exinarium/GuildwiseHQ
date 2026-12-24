@@ -234,6 +234,12 @@ describe('test.files (aom test run)', () => {
     });
     const thread = await q('SELECT body FROM thread_messages WHERE thread_id=$1', [card.id]);
     expect(thread.some((m) => /Test run T-.*: ERROR, no answer/.test(m.body))).toBe(true);
+    // the workstation is told to stop the job, should it still hold it
+    const cancels = await q(
+      `SELECT workstation_id, payload FROM runner_commands WHERE type='testrun.cancel' AND payload->>'runId'=$1`,
+      [runId],
+    );
+    expect(cancels).toEqual([{ workstation_id: w.workstationId, payload: { runId } }]);
 
     const again = await rpc(sid, 'test.files', { files: ['apps/runner/test/a.test.ts'], headSha: HEAD });
     expect(again.ok).toBe(true);

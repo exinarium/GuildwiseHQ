@@ -289,6 +289,75 @@ export interface GapRun {
   status: AgentTestRunStatus;
   /** The service could not run it (its result was not_run / unavailable): the file counts as not runnable. */
   unavailable?: boolean;
+  /** The run's id, shown as proof (T-xxxxxxxx) where a gap names the file. */
+  runId?: string;
+}
+
+/** Why the test service cannot run a file, or null when it can. */
+export type GapTestCheck = (path: string) => string | null;
+
+export const GAP_LAST_RUN_UNAVAILABLE = 'the test service was not available for its last run';
+
+/** Where one named test of a gap stands: the single rule behind the finalize refusal and the owner's Desk text. */
+export type GapTestState =
+  | { kind: 'cannot_run'; reason: string }
+  | { kind: 'not_run' }
+  | { kind: 'passed' | 'failed'; run: GapRun };
+
+export function gapTestState(path: string, cannotRun: GapTestCheck, runs: readonly GapRun[]): GapTestState {
+  const reason = cannotRun(path);
+  if (reason !== null) return { kind: 'cannot_run', reason };
+  const run = runs.find((r) => r.files.includes(path));
+  if (run?.unavailable) return { kind: 'cannot_run', reason: GAP_LAST_RUN_UNAVAILABLE };
+  if (!run || ['queued', 'running', 'cancelled', 'error'].includes(run.status)) return { kind: 'not_run' };
+  return { kind: run.status === 'passed' ? 'passed' : 'failed', run };
+}
+
+/** Stands for a runnable test nobody ran yet: the owner's Desk text never names it. */
+export const GAP_RUNNABLE_NOT_RUN = 'a test file the test service can run (not run at this commit)';
+
+function gapTestNote(path: string, state: GapTestState): string {
+  if (state.kind === 'cannot_run') return `${path} (the test service cannot run this: ${state.reason})`;
+  if (state.kind === 'not_run') return GAP_RUNNABLE_NOT_RUN;
+  const id = state.run.runId ? `T-${state.run.runId.slice(-8)}` : 'test run';
+  return `${path} (${id}: ${STATUS_WORD[state.run.status]} in the test service)`;
+}
+
+/**
+ * The owner's view of unmet items ("would finish without"): every test path in an item's text and reason is marked.
+ * A test the service cannot run keeps its name with "(the test service cannot run this: <reason>)"; a runnable test that
+ * ran shows its run as proof; a runnable test nobody ran is not named. The item's `tests` that its text does not mention
+ * are listed after the reason the same way. Only the text changes: the items themselves stay as they are.
+ */
+export function annotateGapTests<T extends { text: string; reason: string; tests?: string[] | undefined }>(
+  items: readonly T[],
+  cannotRun: GapTestCheck,
+  runs: readonly GapRun[],
+): T[] {
+  const mark = (text: string): { text: string; seen: string[] } => {
+    const seen: string[] = [];
+    const out = text.replace(/[^\s`'"(),;<>]+/g, (tok) => {
+      const lead = tok.startsWith('./') ? 2 : 0;
+      const core = tok.slice(lead).replace(/[.:]+$/, '');
+      if (!core || agentTestPathProblem(core) !== null) return tok;
+      seen.push(core);
+      return `${gapTestNote(core, gapTestState(core, cannotRun, runs))}${tok.slice(lead + core.length)}`;
+    });
+    return { text: out, seen };
+  };
+  return items.map((item) => {
+    const t = mark(item.text);
+    const r = mark(item.reason);
+    const rest = (item.tests ?? []).filter((f) => !t.seen.includes(f) && !r.seen.includes(f));
+    if (t.seen.length === 0 && r.seen.length === 0 && rest.length === 0) return item;
+    const notes = rest.map((f) => gapTestNote(f, gapTestState(f, cannotRun, runs)));
+    const listed = [...new Set(notes)];
+    return {
+      ...item,
+      text: t.text,
+      reason: listed.length > 0 ? `${r.text} (tests: ${listed.join('; ')})` : r.text,
+    };
+  });
 }
 
 /**
@@ -305,20 +374,13 @@ export function gapTestProblems(
   for (const item of items) {
     const label = item.text.length > 80 ? `${item.text.slice(0, 77)}...` : item.text;
     for (const f of itemTestPaths(item)) {
-      if (!runnable(f)) continue;
-      const run = runs.find((r) => r.files.includes(f));
-      if (run?.unavailable) continue;
-      if (
-        !run ||
-        run.status === 'queued' ||
-        run.status === 'running' ||
-        run.status === 'cancelled' ||
-        run.status === 'error'
-      )
+      const state = gapTestState(f, (p) => (runnable(p) ? null : 'not runnable'), runs);
+      if (state.kind === 'cannot_run') continue;
+      if (state.kind === 'not_run')
         problems.push(
           `"${label}" names ${f}, which the test service can run: run \`aom test run ${f}\` first`,
         );
-      else if (run.status === 'passed')
+      else if (state.kind === 'passed')
         problems.push(`"${label}": ${f} passed in the test service: mark the item met`);
       else
         problems.push(

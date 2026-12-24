@@ -12,7 +12,9 @@ import {
   agentTestPlan,
   agentTestRunStatusOf,
   agentTestRunText,
+  annotateGapTests,
   type GapRun,
+  type GapTestCheck,
   gapTestProblems,
   LocalTestServicesSchema,
   type MergeCheckResult,
@@ -78,11 +80,21 @@ export async function closeStaleAgentTestRuns(ctx: Ctx, tx: Tx, card: Row): Prom
   const now = ctx.clock.now();
   const stale = await rows(
     tx,
-    `SELECT id FROM card_test_runs WHERE card_id=$1 AND status IN ('queued','running') AND requested_at < $2
+    `SELECT id, workstation_id FROM card_test_runs WHERE card_id=$1 AND status IN ('queued','running') AND requested_at < $2
       ORDER BY requested_at FOR UPDATE`,
     [card.id, new Date(now.getTime() - AGENT_TEST_RUN_STALE_MS)],
   );
   if (stale.length === 0) return 0;
+  // The workstation may still hold the job (back online after the window): it stops it, so it no longer takes the box.
+  for (const s of stale)
+    if (s.workstation_id)
+      await enqueueRunnerCommand(
+        tx,
+        s.workstation_id as string,
+        'testrun.cancel',
+        { runId: s.id as string },
+        new Date(now.getTime() + DELIVERY_MS),
+      );
   const minutes = Math.round(AGENT_TEST_RUN_STALE_MS / 60_000);
   const reason = `no answer from the workstation within ${minutes} minutes (it was offline or the runner stopped); run it again`;
   await ctx.store.append(
@@ -449,24 +461,52 @@ export async function finalizeGapTestProblems(
   card: Row,
   missing: readonly { text: string; reason: string; tests?: string[] | undefined }[],
 ): Promise<string[]> {
-  if (missing.length === 0 || !card.repo_id) return [];
+  if (missing.length === 0) return [];
+  const view = await gapTestView(db, card);
+  return gapTestProblems(missing, (f) => view.cannotRun(f) === null, view.runs);
+}
+
+/**
+ * The owner's Desk text of a requirement gap (`requirementGapEvents`): the same rule as `finalizeGapTestProblems`, but
+ * nothing is refused. A test the service cannot run is marked with its reason, a test that ran shows its run, a runnable
+ * test nobody ran is not named.
+ */
+export async function annotatedGapItems<
+  T extends { text: string; reason: string; tests?: string[] | undefined },
+>(db: Queryable, card: Row, missing: readonly T[]): Promise<T[]> {
+  if (missing.length === 0) return [];
+  const view = await gapTestView(db, card);
+  return annotateGapTests(missing, view.cannotRun, view.runs);
+}
+
+const NO_UNIT_SUITE =
+  'no confirmed unit suite runs this file; end-to-end specs and integration suites need the test environment';
+
+/** Which named tests of a card the test service can run, and the card's runs at its current head (newest first). */
+async function gapTestView(db: Queryable, card: Row): Promise<{ cannotRun: GapTestCheck; runs: GapRun[] }> {
+  if (!card.repo_id) return { cannotRun: () => 'the card has no repository', runs: [] };
   const svc = await testServiceOn(db, card.project_id, card.home_workstation_id);
-  if (!svc.on) return [];
+  if (!svc.on) {
+    const reason = svc.reason;
+    return { cannotRun: () => reason, runs: [] };
+  }
   const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
   const suites = unitSuites(integrationTestsOf(project), card.repo_id);
-  const runnable = (f: string) => !('problem' in suiteForTestFile(suites, card.repo_id, f));
+  const cannotRun: GapTestCheck = (f) =>
+    'problem' in suiteForTestFile(suites, card.repo_id, f) ? NO_UNIT_SUITE : null;
   const list = await rows(
     db,
-    `SELECT files, status, result FROM card_test_runs WHERE card_id=$1 ${card.head_sha ? 'AND head_sha=$2' : ''}
+    `SELECT id, files, status, result FROM card_test_runs WHERE card_id=$1 ${card.head_sha ? 'AND head_sha=$2' : ''}
       ORDER BY requested_at DESC LIMIT 50`,
     card.head_sha ? [card.id, card.head_sha] : [card.id],
   );
   const runs: GapRun[] = list.map((r) => ({
+    runId: r.id as string,
     files: (r.files as string[]) ?? [],
     status: r.status,
     unavailable:
       (r.result as { status?: string; reasonKind?: string } | null)?.status === 'not_run' &&
       (r.result as { reasonKind?: string } | null)?.reasonKind === 'unavailable',
   }));
-  return gapTestProblems(missing, runnable, runs);
+  return { cannotRun, runs };
 }

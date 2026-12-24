@@ -102,7 +102,7 @@ Changes to existing E2E specs. Builders never change E2E specs. When the card ne
 
 const REVIEWER_CORE_RULES = [
   'Never modify, create or delete files in the worktree; review is read-only (the sandbox enforces it).',
-  "Never build the project and never run its tests (not in a copy either, and not through a sub-agent): read the diff and the code and rely on the builder's build and unit test evidence.",
+  "Never build the project and never run its tests (not in a copy either, and not through a sub-agent): read the diff and the code and rely on the builder's build and unit test evidence. The one exception: to confirm a finding you may run a named test file of the card with `aom test run <test file>` (the sealed test box runs it, not you); never ask the owner to run a test.",
   'Do not approve work that does not meet every acceptance criterion.',
   'Always report the requirement checklist (every requirement and acceptance criterion: met, not_met or deferred, required or optional, with a reason) with --checklist-file; never accept an invented value the owner has to approve.',
   'Always do the adversarial pass and the risk analysis, and report them with --risk and --risk-file; a review without them is refused; write the analysis to a file in your scratch directory and pass its full path, never multi-line text inline.',
