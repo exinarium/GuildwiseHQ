@@ -4,7 +4,6 @@ import { DevopsShiftSchema, PROTOCOL_VERSION, ShiftBriefSchema, ShiftStartSchema
 import { describe, expect, it, vi } from 'vitest';
 import { sessionEnv } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings } from '../src/adapters/claude-policy.ts';
-import { PREP_MAC_TEXT } from '../src/box/devops-launch.ts';
 import { DEVOPS_INSTALL_RPC } from '../src/devops/dependency-install.ts';
 import { hygieneRepo, insideRepoRoots } from '../src/devops/hygiene.ts';
 import { boxRefusal, INSIDE_BOX_RPC, insideBoxRpc } from '../src/devops/requests.ts';
@@ -498,34 +497,36 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
     ).toBe('asBefore');
   });
 
-  it('GWP-566: a release prep whose box cannot be narrowed here (Claude Code on macOS) is refused before any yes, with the reason', () => {
+  it('GWP-566: a release prep whose box cannot be narrowed here is refused before any yes, with the reason', () => {
+    // a sample reason for a runtime whose box cannot narrow itself (the routing hook stays for such a runtime)
+    const NO_NARROWING = 'this box cannot narrow itself for release prep here';
     const prep = { ...devopsMsg(), kind: 'release_prep' };
     for (const devopsRequests of ['ask', 'auto'] as const) {
       const r = routeDevopsShift(
         policyOf({ devopsRequests }),
         prep,
-        deps({ prepInBox: true, prepBoxMissing: PREP_MAC_TEXT }),
+        deps({ prepInBox: true, prepBoxMissing: NO_NARROWING }),
       );
       expect(r.route).toBe('refuse');
       if (r.route !== 'refuse') throw new Error('unreachable');
-      expect(r.reason).toBe(prepBoxNarrowText(PREP_MAC_TEXT));
-      expect(r.reason).toContain('macOS box cannot narrow itself');
+      expect(r.reason).toBe(prepBoxNarrowText(NO_NARROWING));
+      expect(r.reason).toContain(NO_NARROWING);
       expect(r.reason).toContain('Nothing was run');
       // `setup` cannot fix it: no box step, no setup command
       expect(r.blocked).toBeUndefined();
     }
     // another DevOps shift on the same computer is routed as before
-    expect(routeDevopsShift(policyOf(), devopsMsg(), deps({ prepBoxMissing: PREP_MAC_TEXT })).route).toBe(
+    expect(routeDevopsShift(policyOf(), devopsMsg(), deps({ prepBoxMissing: NO_NARROWING })).route).toBe(
       'box',
     );
     // a release prep of another agent is not narrowed (as before)
     const other = { ...prep, agent: { ...prep.agent, isDevops: false } };
     expect(
-      routeDevopsShift(policyOf(), other, deps({ prepInBox: true, prepBoxMissing: PREP_MAC_TEXT })).route,
+      routeDevopsShift(policyOf(), other, deps({ prepInBox: true, prepBoxMissing: NO_NARROWING })).route,
     ).not.toBe('refuse');
   });
 
-  it('GWP-566: the Claude Code adapter names the macOS prep gap; on Linux it has none', async () => {
+  it('GWP-584: the Claude Code adapter has no release prep gap on macOS or Linux', async () => {
     const { ClaudeCodeAdapter } = await import('../src/adapters/claude-code.ts');
     const { ClaudeRuntimeConfigSchema } = await import('../src/config.ts');
     const { runnerPaths } = await import('../src/paths.ts');
@@ -537,8 +538,8 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
       );
     const mac = on('darwin');
     const linux = on('linux');
-    expect(mac.prepBoxMissing()).toBe(PREP_MAC_TEXT);
-    expect(linux.prepBoxMissing()).toBeNull();
+    for (const a of [mac, linux])
+      expect((a as { prepBoxMissing?: () => string | null }).prepBoxMissing?.() ?? null).toBeNull();
   });
 
   it('a scan keeps its read-only sandbox (no hold); conflict work runs in the box (S7); release prep is as before', () => {

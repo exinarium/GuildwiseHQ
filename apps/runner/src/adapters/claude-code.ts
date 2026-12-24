@@ -39,7 +39,6 @@ import {
   type OpenedToolchainWrite,
   openBoxGrants,
   openOuterToolchainWrite,
-  PREP_MAC_TEXT,
   PREP_WRITE_TEXT,
   pathSpellings,
   releasePrepBoxProblem,
@@ -71,6 +70,7 @@ import {
   launchMacBox,
   launchMacScopedBox,
   macBoxMissing,
+  macGitPointers,
   macHiddenReads,
   probeMacScopedBox,
 } from '../box/macos-launch.ts';
@@ -1044,11 +1044,6 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return this.boxModelMissing(agent);
   }
 
-  /** GWP-566: why a release prep cannot get its narrowed box here though the box starts (macOS: no Seatbelt narrowing). */
-  prepBoxMissing(): string | null {
-    return this.host.platform === 'darwin' ? PREP_MAC_TEXT : null;
-  }
-
   /**
    * GWP-443: the model the box's proxy can carry for this agent: a backend model needs that backend set up here (a gateway
    * today; the others name the guarantees), any other model this computer's Claude credential.
@@ -1907,10 +1902,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // runner-bare-bin: the binary first, before any config dir, guard, Docker proxy or launch
     const bin = this.boxedBin();
     if (this.host.platform === 'darwin') {
-      // the Seatbelt box has no release-prep narrowing yet (the route refuses it before any yes; this is the backstop)
-      if (prep)
-        throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], PREP_MAC_TEXT)}`);
-      return this.startMacBoxedSession(input, account, level, bin, bk);
+      // GWP-584: a release prep gets the Seatbelt profile narrowed for it (no git sign-in, no write to the `.git` pointer)
+      return this.startMacBoxedSession(input, account, level, bin, bk, prep);
     }
     const bw = probeBwrap();
     if (!bw.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${bw.reason}`);
@@ -2267,6 +2260,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     level: BoxLevel,
     bin: { path: string; real: string },
     bk?: BackendSession,
+    /** GWP-584: a DevOps release prep: its worktree and the clone it reads (outer level only). */
+    prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
     const missing = macBoxMissing();
     if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
@@ -2283,7 +2278,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const launchDir = `${configDir}.launch`;
     rmSync(launchDir, { recursive: true, force: true });
     // gate-fixes-5: no write grant on macOS yet: the guard refuses such a write clearly (never a silent ghost)
-    const unavailable = 'writing outside the box is not available on macOS yet';
+    const unavailable = prep ? PREP_WRITE_TEXT : 'writing outside the box is not available on macOS yet';
     const guard =
       level === 'outer'
         ? this.devopsGuard(
@@ -2354,13 +2349,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       plumbingReadPaths: [...(guard ? [guardDir] : []), ...(launchFile ? [launchDir] : [])],
       claudeBin: bin.real,
       toolchainReadDirs: policyCtx.toolchainReadPaths ?? [],
-      cloneDirs: input.readDirs ?? [],
+      cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prep ? [prep.clone] : [])])],
       ...(level === 'outer'
         ? {
             outer: {
               devopsTools: join(root, 'devops-tools'),
               cardWorktrees: join(root, 'worktrees'),
               realHome: this.realHome(),
+              ...(prep ? { releasePrep: true as const } : {}),
             },
           }
         : {}),
@@ -2407,6 +2403,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         home: this.realHome(),
         readPaths: [...sb.readonly, ...sb.readDirs],
         writePaths: [sb.cwd, sb.home, sb.tmp, ...sb.writable],
+        ...(prep ? { releasePrep: { gitPointers: macGitPointers(input.cwd) } } : {}),
         ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
       },
       routes: [plan.route],

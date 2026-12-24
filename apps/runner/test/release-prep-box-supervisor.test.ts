@@ -3,7 +3,6 @@ import { dirname, join } from 'node:path';
 import { releasePrepBriefOutcomes, uuidv7 } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShiftStartInput } from '../src/adapters/types.ts';
-import { PREP_MAC_TEXT } from '../src/box/devops-launch.ts';
 import { prepBoxNarrowText } from '../src/policy/devops-route.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, makeRepo, sh } from './helpers.ts';
@@ -203,19 +202,20 @@ describe('GWP-566: the supervisor starts a DevOps release prep in its narrowed b
     );
   }, 120_000);
 
-  it('Claude Code on macOS: the prep is refused at the start with the reason, before any yes, and no session starts', async () => {
+  it('a runtime whose box cannot narrow: the prep is refused at the start with the reason, before any yes, and no session starts', async () => {
+    const NO_NARROWING = 'this box cannot narrow itself for release prep here';
     const repo = makeRepo();
     const startSha = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
     const adapter = new ScriptedAdapter(async () => {
       throw new Error('never started');
     }, 'claude-code');
-    Object.assign(adapter, { boxMissing: () => null, prepBoxMissing: () => PREP_MAC_TEXT });
+    Object.assign(adapter, { boxMissing: () => null, prepBoxMissing: () => NO_NARROWING });
     h = await startHarness({}, { adapters: new Map([['claude-code', adapter]]) }, repo);
     const start = prepStart(repo.remoteNormalized, startSha, true);
     start.agent = { ...(start.agent as Record<string, unknown>), runtime: 'claude-code' };
     h.server.send('shift.start', start);
     const msg = await h.server.waitFor('shift.rejected', (m) => m.shiftId === start.shiftId, 30_000);
-    expect(msg.detail ?? '').toContain(prepBoxNarrowText(PREP_MAC_TEXT));
+    expect(msg.detail ?? '').toContain(prepBoxNarrowText(NO_NARROWING));
     expect(adapter.inputs).toEqual([]);
     // nothing held for a yes
     expect(h.server.of('approvals.held').flatMap((m) => (m as { items?: unknown[] }).items ?? [])).toEqual(
