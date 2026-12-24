@@ -136,6 +136,7 @@ export async function answerDeskItem(
     batchQueued?: boolean;
     item?: Row;
     backlogTriage?: Awaited<ReturnType<typeof backlogTriageAnswered>>;
+    laneResumed?: boolean;
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
@@ -296,6 +297,12 @@ export async function answerDeskItem(
       events.push(...b.events);
       if (b.hygieneForRepo) after.hygieneRepo = b.hygieneForRepo;
     }
+    // A paused merge check ("It is fixed: test again"): the lane goes on; the waiting cards are tested after the commit.
+    if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) {
+      const resumed = await laneResumedEvents(tx, item);
+      events.push(...resumed);
+      after.laneResumed = resumed.length > 0;
+    }
     await ctx.store.append(events, { tx });
     // The tester loop: each option of that question performs its action (bug card, back to the tester, cancel).
     await testerLoopAnswered(ctx, tx, item, req.optionId, req.answer, {
@@ -341,6 +348,8 @@ export async function answerDeskItem(
   if (after.mapped) continueIntake(ctx, after.mapped.intake, after.mapped.projectKey);
   if (after.batchQueued) ctx.services.dispatcher.trigger();
   if (after.hygieneRepo) await runHygieneForConfirmedRepo(ctx, after.hygieneRepo);
+  if (after.laneResumed)
+    await advanceLanes(ctx).catch((err) => ctx.log.warn({ err }, 'merge-check lanes not advanced'));
   // The CEO learns from the owner's own answers (training observation, pattern candidates) and keeps a rule on request.
   const ans = after.item;
   if (ans && (await orgRoleOf(ctx.pool, user.id, ans.org_id)) === 'owner') {

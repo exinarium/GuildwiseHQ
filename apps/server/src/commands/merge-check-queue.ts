@@ -900,7 +900,21 @@ async function onBatchResult(
 
 export const MERGE_CHECK_PAUSED_SUBKIND = 'merge_check_paused';
 
-/** The answer to a paused lane's Desk item: the lane goes on (nothing when it is not paused). */
+/** The subject of a paused lane's Desk item (one open item per lane). */
+const pausedSubjectKey = (lane: Pick<Lane, 'projectId' | 'repoId' | 'branch'>) =>
+  `merge_check_paused:${lane.projectId}:${lane.repoId}:${lane.branch}`;
+
+const laneResumed = (lane: Lane): AppendInput =>
+  event(lane, 'MergeCheckLaneResumed', {
+    projectId: lane.projectId,
+    repoId: lane.repoId,
+    branch: lane.branch,
+  });
+
+/**
+ * The answer to a paused lane's Desk item (answered, decided or resolved): the lane goes on (nothing when it is not
+ * paused). The caller appends the events in its transaction and advances the lanes after the commit.
+ */
 export async function laneResumedEvents(tx: Tx, item: Row): Promise<AppendInput[]> {
   const mc = (item.data as { mergeCheck?: { repoId?: string; branch?: string } } | null)?.mergeCheck;
   if (!mc?.repoId || !mc.branch || !item.project_id) return [];
@@ -910,14 +924,39 @@ export async function laneResumedEvents(tx: Tx, item: Row): Promise<AppendInput[
     [item.project_id, mc.repoId, mc.branch],
   );
   if (!l?.paused) return [];
-  const lane: Lane = { orgId: item.org_id, projectId: item.project_id, repoId: mc.repoId, branch: mc.branch };
   return [
-    event(lane, 'MergeCheckLaneResumed', {
-      projectId: lane.projectId,
-      repoId: lane.repoId,
-      branch: lane.branch,
-    }),
+    laneResumed({ orgId: item.org_id, projectId: item.project_id, repoId: mc.repoId, branch: mc.branch }),
   ];
+}
+
+/** The status of a lane's newest pause item (null: the lane has none). */
+const LATEST_PAUSE_ITEM = `(SELECT d.status FROM desk_items d
+   WHERE d.subject_key = 'merge_check_paused:' || l.project_id || ':' || l.repo_id || ':' || l.branch
+   ORDER BY d.created_at DESC LIMIT 1)`;
+
+/**
+ * A paused lane whose Desk item was closed in a way that did not resume it (a dismissal, a superseded item) would hold
+ * its cards for good: it goes on. When the cause is still there, the next job pauses it again with a new item.
+ */
+async function resumeOrphanedPauses(ctx: Ctx): Promise<void> {
+  const paused = await rows(
+    ctx.pool,
+    `SELECT l.project_id, l.repo_id, l.branch, p.org_id FROM merge_check_lanes l JOIN projects p ON p.id = l.project_id
+      WHERE l.paused AND ${LATEST_PAUSE_ITEM} <> 'open'`,
+  );
+  for (const p of paused) {
+    const lane: Lane = { orgId: p.org_id, projectId: p.project_id, repoId: p.repo_id, branch: p.branch };
+    await withAppendTx(ctx.pool, async (tx) => {
+      await lockLane(tx, lane.repoId, lane.branch);
+      const cur = await one(
+        tx,
+        `SELECT l.paused, ${LATEST_PAUSE_ITEM} AS item FROM merge_check_lanes l
+          WHERE l.project_id=$1 AND l.repo_id=$2 AND l.branch=$3`,
+        [lane.projectId, lane.repoId, lane.branch],
+      );
+      if (cur?.paused && cur.item && cur.item !== 'open') await ctx.store.append([laneResumed(lane)], { tx });
+    });
+  }
 }
 
 /** One Desk item per lane when the lane pauses (DevOps fixes the service or raises the limit; the answer resumes it). */
@@ -932,7 +971,7 @@ function pausedDeskItem(lane: Lane, why: string): AppendInput[] {
           deskItemId,
           kind: 'escalation',
           subkind: MERGE_CHECK_PAUSED_SUBKIND,
-          subjectKey: `merge_check_paused:${lane.projectId}:${lane.repoId}:${lane.branch}`,
+          subjectKey: pausedSubjectKey(lane),
           title: `The merge check of ${lane.branch} is paused`,
           body: `${why}. The waiting cards stay in the queue; nothing lands untested. Fix the merge-check service on the workstation (or raise its limit), then resume.`,
           options: [{ id: 'fixed', label: 'It is fixed: test again' }],
@@ -1401,5 +1440,6 @@ export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
     sent.push(l.workstation_id);
   }
   deliver(ctx, sent);
+  await resumeOrphanedPauses(ctx);
   await advanceLanes(ctx);
 }

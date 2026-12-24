@@ -29,6 +29,11 @@ import {
 } from '../commands/env-questions.ts';
 import { mergedAnswerNotes } from '../commands/escalation.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from '../commands/hygiene.ts';
+import {
+  advanceLanes,
+  laneResumedEvents,
+  MERGE_CHECK_PAUSED_SUBKIND,
+} from '../commands/merge-check-queue.ts';
 import { ceoArbitrationRefusal } from '../commands/stop-loss.ts';
 import { testerLoopAnswered } from '../commands/tester-loop.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
@@ -128,7 +133,11 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
   // An answer that performs its action (tester loop, needs-split question) returns no inverse: never lifted.
   undoable: (_p, pr) => {
     const sub = (pr.data?.item as { subkind?: string } | undefined)?.subkind;
-    return sub !== DESK_SUBKIND.testerLoop && sub !== NEEDS_SPLIT_QUESTION_SUBKIND;
+    return (
+      sub !== DESK_SUBKIND.testerLoop &&
+      sub !== NEEDS_SPLIT_QUESTION_SUBKIND &&
+      sub !== MERGE_CHECK_PAUSED_SUBKIND
+    );
   },
   schema: AnswerP,
   describe: (p, pr) =>
@@ -231,7 +240,8 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     const performsAction =
       item.subkind === DESK_SUBKIND.testerLoop ||
       item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND ||
-      item.subkind === DESK_SUBKIND.environmentProblem;
+      item.subkind === DESK_SUBKIND.environmentProblem ||
+      item.subkind === MERGE_CHECK_PAUSED_SUBKIND;
     const by = ceoBy(env);
     const events: AppendInput[] = [
       {
@@ -348,6 +358,20 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           name: `${env.agentName} (CEO)`,
         });
       });
+    } else if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) {
+      // A paused merge check ("It is fixed: test again"): the lane goes on, exactly as the owner's own answer would.
+      const resumed = await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        const lane = await laneResumedEvents(tx, item);
+        await env.ctx.store.append([...events, ...lane], { tx });
+        return lane.length > 0;
+      });
+      if (resumed)
+        await advanceLanes(env.ctx).catch((err) =>
+          env.ctx.log.warn({ err }, 'merge-check lanes not advanced'),
+        );
     } else await appendLocked(env, events, item.id);
     env.ctx.services.dispatcher.trigger();
     return {

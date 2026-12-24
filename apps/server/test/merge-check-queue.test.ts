@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ACTIONS } from '../src/ceo/actions.ts';
 import {
   advanceLanes,
   applyMergeCheckLandResult,
@@ -213,9 +214,10 @@ describe('merge check queue', () => {
     expect(await q(`SELECT 1 FROM merge_check_batches`)).toHaveLength(1);
   });
 
-  it('a paused lane resumes when its Desk item is answered: the waiting card is tested', async () => {
+  /** A card waits in an armed lane whose job ended on the service's limit: the lane pauses with one Desk item. */
+  async function pausedLane(title: string) {
     await armLane();
-    const { card, from } = await finalize('Paused lane');
+    const { card, from } = await finalize(title);
     const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
     await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
       ...result(run.payload.job.jobId, []),
@@ -228,26 +230,101 @@ describe('merge check queue', () => {
     expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(true);
     const [entry] = await q('SELECT status FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(entry.status).toBe('queued');
+    // paused: advancing sends nothing
     await advanceLanes(ctx());
-    const before = await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`);
-    expect(before).toHaveLength(1);
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`)).toHaveLength(1);
+    const items = await q(
+      `SELECT id, kind, options FROM desk_items WHERE subkind='merge_check_paused' AND status='open'`,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('escalation');
+    return { card, from, run, item: items[0] };
+  }
 
-    const [item] = await q(`SELECT id FROM desk_items WHERE subkind='merge_check_paused' AND status='open'`);
-    expect(item).toBeTruthy();
+  async function expectRetested(p: Awaited<ReturnType<typeof pausedLane>>) {
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(false);
+    const again = (await r.waitFor(
+      'command',
+      (f) => f.command === 'mergecheck.run' && f.commandId !== p.run.commandId,
+      5000,
+      p.from,
+    )) as any;
+    expect(again.payload.job.merges.map((m: any) => m.ref)).toEqual([p.card.ref]);
+  }
+
+  it('a paused lane resumes when its Desk item is answered "It is fixed": the waiting card is tested', async () => {
+    const paused = await pausedLane('Paused lane answered');
+    expect(paused.item.options).toEqual([{ id: 'fixed', label: 'It is fixed: test again' }]);
+    // the Desk's answer form (the web Desk renders an escalation with it)
     await ok(
-      w.t.req('POST', `/api/desk/${item.id}/resolve`, {
+      w.t.req('POST', `/api/desk/${paused.item.id}/answer`, {
+        cookie: w.owner.cookie,
+        body: { answer: 'It is fixed: test again', optionId: 'fixed' },
+      }),
+    );
+    expect((await q('SELECT status FROM desk_items WHERE id=$1', [paused.item.id]))[0].status).toBe(
+      'answered',
+    );
+    await expectRetested(paused);
+  });
+
+  it('a paused lane resumes when its "It is fixed" choice is decided (the decide route Ada and the Desk use)', async () => {
+    const paused = await pausedLane('Paused lane decided');
+    await ok(
+      w.t.req('POST', `/api/desk/${paused.item.id}/decide`, {
+        cookie: w.owner.cookie,
+        body: { choiceId: 'fixed' },
+      }),
+    );
+    await expectRetested(paused);
+  });
+
+  it('a paused lane resumes when Ada answers "It is fixed" (her answer action)', async () => {
+    const paused = await pausedLane('Paused lane answered by Ada');
+    const [item] = await q('SELECT * FROM desk_items WHERE id=$1', [paused.item.id]);
+    const [agent] = await q(`SELECT id FROM agents LIMIT 1`);
+    const env = {
+      ctx: ctx(),
+      owner: { id: w.owner.id },
+      agentId: agent.id,
+      agentName: 'Ada',
+    } as unknown as Parameters<NonNullable<typeof ACTIONS.answer>['execute']>[0];
+    const out = await ACTIONS.answer!.execute(env, { item: item.id, option: 'fixed' }, {
+      subjectKind: 'desk',
+      subjectId: item.id,
+      subjectLabel: item.title,
+      data: { item },
+    } as never);
+    // resuming the lane is not undone by re-opening the question
+    expect(out.inverse).toBeUndefined();
+    expect((await q('SELECT status FROM desk_items WHERE id=$1', [item.id]))[0].status).toBe('answered');
+    await expectRetested(paused);
+  });
+
+  it('a paused lane resumes when its Desk item is resolved', async () => {
+    const paused = await pausedLane('Paused lane resolved');
+    await ok(
+      w.t.req('POST', `/api/desk/${paused.item.id}/resolve`, {
         cookie: w.owner.cookie,
         body: { resolution: 'acknowledged' },
       }),
     );
-    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(false);
-    const again = (await r.waitFor(
-      'command',
-      (f) => f.command === 'mergecheck.run' && f.commandId !== run.commandId,
-      5000,
-      from,
-    )) as any;
-    expect(again.payload.job.merges.map((m: any) => m.ref)).toEqual([card.ref]);
+    await expectRetested(paused);
+  });
+
+  it('a paused lane whose Desk item was closed without resuming it goes on at the next sweep', async () => {
+    const paused = await pausedLane('Paused lane dismissed');
+    await ok(w.t.req('POST', `/api/desk/${paused.item.id}/dismiss`, { cookie: w.owner.cookie, body: {} }));
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(true);
+    await sweepMergeCheck(ctx());
+    await expectRetested(paused);
+  });
+
+  it('the sweep keeps a paused lane paused while its Desk item is open', async () => {
+    await pausedLane('Paused lane still asked');
+    await sweepMergeCheck(ctx());
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(true);
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`)).toHaveLength(1);
   });
 
   it('baseline jobs of an armed lane that keep not running pause the lane', async () => {
