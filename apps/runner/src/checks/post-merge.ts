@@ -1,13 +1,11 @@
-import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
+import type { spawn as nodeSpawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { rm as fsRm } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { RunDockerOff } from '@aom/shared';
 import {
   type IntegrationSuite,
   type LocalTestService,
-  POST_MERGE_MESSAGE_MAX,
-  POST_MERGE_OUTPUT_TAIL,
   type PostMergeImageResult,
   type PostMergeRunPayload,
   type PostMergeRunResult,
@@ -15,11 +13,11 @@ import {
 } from '@aom/shared';
 import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts';
 import { type Logger, nullLogger } from '../log.ts';
-import { redactSecrets } from '../secrets/redact.ts';
-import { stripAnsi } from './attribute.ts';
+import { removeLeftCheckout, UUID_RE } from './left-checkouts.ts';
 import { type DockerCli, runImageBuilds } from './post-merge-images.ts';
-import { type CheckLaunch, capture, environmentProblem, judgeUnit } from './run.ts';
-import { failingTestFiles, failingTests, postMergeRunId, unitCounts } from './units.ts';
+import type { CheckLaunch } from './run.ts';
+import { runUnitSuite } from './suite-run.ts';
+import { postMergeRunId } from './units.ts';
 
 /**
  * `postmerge.run`: every confirmed unit suite of one repository, run whole after a merge (`suite.cmd`, never `handoffCmd`,
@@ -34,8 +32,6 @@ import { failingTestFiles, failingTests, postMergeRunId, unitCounts } from './un
 
 /** How long the `interrupted` answer waits for the left checkout to be removed; the removal goes on after it. */
 export const POST_MERGE_CLEANUP_WAIT_MS = 10_000;
-const CLEANUP_GIT_TIMEOUT_MS = 60_000;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const KEEP_LOG_RUNS = 20;
 export const POST_MERGE_IDLE_POLL_MS = 15_000;
@@ -115,7 +111,6 @@ export function gitChangedPaths(checkout: string, since: string | null, head: st
   if (r.status !== 0) return null;
   return r.stdout.split('\n').filter(Boolean);
 }
-const isSafeRelativeDir = (p: string) => !p.startsWith('/') && !p.split(/[\\/]/).includes('..');
 
 export class PostMergeRuns {
   private readonly log: Logger;
@@ -199,41 +194,15 @@ export class PostMergeRuns {
     return job;
   }
 
-  private async doRemoveLeftCheckout(runId: string, remote: string | null): Promise<void> {
-    const base = resolve(this.deps.root, 'post-merge');
-    const dest = resolve(base, runId, 'checkout');
+  private doRemoveLeftCheckout(runId: string, remote: string | null): Promise<void> {
     // exactly <root>/post-merge/<runId>/checkout, runId one plain segment
-    if (
-      !UUID_RE.test(runId) ||
-      dest !== resolve(this.dir(runId), 'checkout') ||
-      dirname(dirname(dest)) !== base
-    ) {
-      this.log.warn(`post-merge ${runId}: refused to remove ${dest}`);
-      return;
-    }
-    const git = this.deps.git ?? (await import('../git/git.ts')).git;
-    const rmDir = this.deps.rm ?? ((path: string) => fsRm(path, { recursive: true, force: true }));
-    const repo = remote ? await this.deps.findRepo(remote).catch(() => undefined) : undefined;
-    let removed = false;
-    // a folder already gone needs no remove (git refuses a path it does not list); the prune below drops its entry
-    if (repo && existsSync(dest)) {
-      const r = await git(repo.localPath, ['worktree', 'remove', '--force', dest], {
-        timeoutMs: CLEANUP_GIT_TIMEOUT_MS,
-      }).catch((err) => ({ exitCode: -1, stderr: errText(err) }));
-      removed = r.exitCode === 0;
-      if (!removed)
-        this.log.warn(`post-merge ${runId}: git worktree remove failed: ${r.stderr.trim().slice(0, 200)}`);
-    }
-    // async: a node_modules tree must not block the event loop; force: a missing folder is fine
-    await rmDir(dest);
-    if (repo && !removed) {
-      const pr = await git(repo.localPath, ['worktree', 'prune'], {
-        timeoutMs: CLEANUP_GIT_TIMEOUT_MS,
-      }).catch((err) => ({ exitCode: -1, stderr: errText(err) }));
-      if (pr.exitCode !== 0)
-        this.log.warn(`post-merge ${runId}: git worktree prune failed: ${pr.stderr.trim().slice(0, 200)}`);
-    }
-    this.log.info(`post-merge ${runId}: removed the checkout a restart left behind`);
+    return removeLeftCheckout(resolve(this.deps.root, 'post-merge'), runId, remote, {
+      findRepo: this.deps.findRepo,
+      ...(this.deps.git ? { git: this.deps.git } : {}),
+      ...(this.deps.rm ? { rm: this.deps.rm } : {}),
+      log: this.log,
+      label: 'post-merge',
+    });
   }
 
   /** At runner start: removes the checkouts of runs a restart cut (started.json, no result.json), never an active one. */
@@ -409,91 +378,29 @@ export class PostMergeRuns {
     logDir: string,
     prepNote: string,
   ): Promise<PostMergeSuiteResult> {
-    const now = this.deps.now ?? Date.now;
-    const t0 = now();
-    const base = { name: suite.name, passed: 0, failed: 0, skipped: 0, failing: [], outputTail: null };
-    const couldNot = (reason: string): PostMergeSuiteResult => ({
-      ...base,
-      outcome: 'could_not_run',
-      reason: `${prepNote}${reason}`.slice(0, 500),
-      durationMs: Math.max(0, now() - t0),
+    const { timedOut: _timedOut, ...result } = await runUnitSuite({
+      launch: () =>
+        this.deps.checkLaunch({
+          key: `pm-${p.runId.slice(0, 8)}-${ix}`,
+          worktree: co.path,
+          // the whole suite: never handoffCmd, never a related selection
+          argv: [...suite.cmd],
+          network: 'none',
+          minimalHostEnv: true,
+          services: this.deps.services(p.testServices ?? []),
+          runId: postMergeRunId(p.runId, co.commit),
+          testRoot: true,
+        }),
+      checkoutPath: co.path,
+      suite,
+      timeoutMs: suite.timeoutMin * 60_000,
+      logDir,
+      prepNote,
+      ...(this.deps.signal ? { signal: this.deps.signal } : {}),
+      ...(this.deps.spawnImpl ? { spawnImpl: this.deps.spawnImpl } : {}),
+      ...(this.deps.now ? { now: this.deps.now } : {}),
     });
-    if (!isSafeRelativeDir(suite.cwd)) return couldNot('the folder must stay inside the repository');
-    let l: CheckLaunch;
-    try {
-      l = await this.deps.checkLaunch({
-        key: `pm-${p.runId.slice(0, 8)}-${ix}`,
-        worktree: co.path,
-        // the whole suite: never handoffCmd, never a related selection
-        argv: [...suite.cmd],
-        network: 'none',
-        minimalHostEnv: true,
-        services: this.deps.services(p.testServices ?? []),
-        runId: postMergeRunId(p.runId, co.commit),
-        testRoot: true,
-      });
-    } catch (err) {
-      return couldNot(`the suite could not start: ${errText(err)}`);
-    }
-    try {
-      const cap = await capture(
-        l,
-        resolve(co.path, suite.cwd),
-        suite.timeoutMin * 60_000,
-        this.deps.signal,
-        this.deps.spawnImpl ?? nodeSpawn,
-        { lowPriority: true },
-      );
-      const out = stripAnsi(cap.output);
-      try {
-        writeFileSync(
-          join(logDir, `unit-${suite.name.replace(/[^A-Za-z0-9._-]+/g, '-')}.log`),
-          redactSecrets(out),
-        );
-      } catch {
-        // the log is a convenience
-      }
-      const files = failingTestFiles(out);
-      const env = environmentProblem(cap, files, l);
-      const v = judgeUnit(suite.timeoutMin, cap, files);
-      const counts = unitCounts(out).tests;
-      const passed = counts?.passed ?? 0;
-      const failed = counts?.failed ?? 0;
-      const skipped = counts ? Math.max(0, counts.total - passed - failed) : 0;
-      const prefix = suite.cwd && suite.cwd !== '.' ? `${suite.cwd.replace(/\/+$/, '')}/` : '';
-      const tail = redactSecrets(out).slice(-POST_MERGE_OUTPUT_TAIL);
-      const durationMs = Math.max(0, now() - t0);
-      if (env || v.noRun || v.unfinished || (v.status !== 'passed' && v.status !== 'failed'))
-        return {
-          ...couldNot(env?.text ?? v.summary),
-          environment: env?.environment ? env.environment.slice(0, 100) : null,
-          passed,
-          failed,
-          skipped,
-          outputTail: tail || null,
-          durationMs,
-        };
-      if (v.status === 'passed')
-        return { ...base, outcome: 'passed', reason: null, passed, failed, skipped, durationMs };
-      return {
-        ...base,
-        outcome: 'failed',
-        reason: v.summary.slice(0, 500),
-        passed,
-        failed,
-        skipped,
-        failing: failingTests(out).map((t) => ({
-          file: `${prefix}${t.file}`.slice(0, 300),
-          name: t.name,
-          ...(t.message ? { message: redactSecrets(t.message).slice(0, POST_MERGE_MESSAGE_MAX) } : {}),
-        })),
-        outputTail: tail || null,
-        durationMs,
-      };
-    } finally {
-      l.forwards?.close();
-      if (l.tmp) rmSync(l.tmp, { recursive: true, force: true });
-    }
+    return result;
   }
 
   private pruneLogs(): void {
