@@ -86,17 +86,25 @@ test('DevOps moves onto Claude Code through a gateway with a local model without
   await expect.poll(devopsRow).toMatchObject({ model: 'gateway:llama-3.3-70b' });
 });
 
-for (const [runtime, model, short] of [
-  ['gemini', 'gemini-2.5-pro', 'Gemini CLI'],
-  ['codex', 'gpt-5-codex', 'Codex'],
-] as const) {
-  // the runner's safety box runs both now; Codex in its own sandbox is refused by the runner (it knows the sandbox), not here
-  test(`DevOps moves onto ${short} without a role refusal`, async () => {
-    const res = await patch({ runtime, model });
-    expect(res.status(), await res.text()).toBeLessThan(300);
-    await expect.poll(devopsRow).toMatchObject({ runtime, model });
-  });
-}
+// the runner's safety box runs the Gemini CLI; Codex in its own sandbox is refused by the runner (it knows the sandbox), not here
+test('DevOps moves onto Gemini CLI without a role refusal', async () => {
+  const res = await patch({ runtime: 'gemini', model: 'gemini-2.5-pro' });
+  expect(res.status(), await res.text()).toBeLessThan(300);
+  await expect.poll(devopsRow).toMatchObject({ runtime: 'gemini', model: 'gemini-2.5-pro' });
+});
+
+// Codex sends its commands as JavaScript to its own `exec` tool: DevOps on Codex is refused everywhere until the runner's
+// model route is proven to record and check that form on a real Codex (the runner side: devops-codex-refused.spec.ts)
+test('DevOps onto Codex is refused naming the exec tool form and the guarantees; the engineer stays where it was', async () => {
+  const res = await patch({ runtime: 'codex', model: 'gpt-5-codex' });
+  const body = await res.text();
+  expect(res.status(), body).toBe(400);
+  const err = JSON.parse(body).error as { code: string; message: string };
+  expect(err.code).toBe('runtime_not_for_role');
+  expect(err.message).toContain('Codex sends its commands as JavaScript to its own exec tool');
+  expect(err.message).toContain(GUARANTEES);
+  await expect.poll(devopsRow).toMatchObject({ runtime: 'gemini', model: 'gemini-2.5-pro' });
+});
 
 test('DevOps moves onto Claude Code with a Bedrock model: no refusal, the runner signs for the box', async () => {
   await expect(patch({ runtime: 'claude-code', model: 'gateway:qwen3-coder' })).resolves.toBeTruthy();

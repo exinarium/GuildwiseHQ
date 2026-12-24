@@ -82,6 +82,8 @@ const config = defineConfig({
     // DevOps on every runtime and backend: its own Owner and a paired mock workstation (no runner process) whose runtimes the
     // spec writes; opencode and a gateway are accepted, the rest refused naming the guarantees.
     { name: 'devops-runtimes', testMatch: 'devops-runtimes.spec.ts', dependencies: ['auth'] },
+    // DevOps on Codex stays refused (the exec tool form): its own Owner and a paired mock workstation with a runner process.
+    { name: 'devops-codex-refused', testMatch: 'devops-codex-refused.spec.ts', dependencies: ['auth'] },
     { name: 'sharing', testMatch: 'sharing.spec.ts', dependencies: ['devops'] },
     { name: 'test-loop', testMatch: 'test-loop.spec.ts', dependencies: ['sharing'] },
     { name: 'research', testMatch: 'research.spec.ts', dependencies: ['sharing'] },

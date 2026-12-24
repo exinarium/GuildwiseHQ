@@ -25,10 +25,13 @@ import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked } from '../provider-keys/caps.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
-import { type AgentView, agentView, isCandidate } from './candidates.ts';
+import { type AgentView, agentView, groupHoldSql, isCandidate } from './candidates.ts';
 import { dependencyStates } from './dependencies.ts';
 
-/** How long the first builder of a group keeps the rest of it after its last build claim (hard clause, renewed on every claim). */
+/**
+ * How long a group's builder keeps the rest of it after its last build claim (hard clause, renewed on every claim; it only
+ * holds while that builder is free or building in the group: candidates.ts groupHoldSql).
+ */
 export const GROUP_BUILDER_HOURS = 24;
 
 export interface WorktreeClaim {
@@ -265,6 +268,21 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         };
     }
 
+    // A build claim of a group card makes the claimer the group's builder (the first claim, a renewal, or a hand-over when
+    // the holder was busy outside the group, paused or expired), except when the reservation still holds for another
+    // builder: then the claim came through card affinity (a rework back to its builder) and the group stays put, so it
+    // never alternates between builders while its holder is available.
+    const groupBuild = !!card.group_id && stage?.claimRole === 'builder' && a.role_key === 'builder';
+    const keepsHolder =
+      groupBuild &&
+      !!(await one(
+        tx,
+        `SELECT 1 AS held FROM cards c
+           JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+          WHERE c.id = $1 AND EXISTS (SELECT 1 FROM ${groupHoldSql('$2::timestamptz')} AND g.builder_agent_id <> $3)`,
+        [card.id, now, a.id],
+      ));
+
     await ctx.store.append(
       [
         {
@@ -296,9 +314,9 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
           actor: SYSTEM_ACTOR,
           scope: projectScope(card.org_id, card.project_id),
         },
-        // lean team: the first builder of a group keeps the rest of the group (each build claim of a group card renews it).
-        // A tester working a tests-only card's build stage (`aom design --tests-only`) never becomes the group builder.
-        ...(card.group_id && stage?.claimRole === 'builder' && a.role_key === 'builder'
+        // lean team: the group's builder keeps the rest of the group (each build claim of a group card renews it, see
+        // keepsHolder). A tester working a tests-only card's build stage (`aom design --tests-only`) never becomes it.
+        ...(groupBuild && !keepsHolder
           ? [
               {
                 streamId: streamId.project(card.project_id),

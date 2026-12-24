@@ -204,6 +204,13 @@ export const CEO_LIMIT_FIELDS = {
     hint: 'A subject is one card, agent, project, desk item, backlog item, role, workstation, standing order, HR recommendation, shift or pull request. Actions you ask for in your own chat message do not count.',
   },
   maxWakesPerHour: { label: 'Wakes per hour', min: 1, max: 60, default: 12 },
+  maxReroutesPerTask: {
+    label: 'Re-routes per request',
+    min: 0,
+    max: 5,
+    default: 2,
+    hint: 'How many other ways Ada tries after the first one fails, before she reports to you.',
+  },
   budgetHeadroom: {
     label: 'Budget headroom for hires (0.1 to 1)',
     min: 0.1,
@@ -247,6 +254,7 @@ export const CeoLimitsSchema = z.object({
   maxMessagesPerAgentPerDay: intLimit('maxMessagesPerAgentPerDay'),
   maxActionsPerSubjectPerDay: intLimit('maxActionsPerSubjectPerDay'),
   maxWakesPerHour: intLimit('maxWakesPerHour'),
+  maxReroutesPerTask: intLimit('maxReroutesPerTask'),
   /** A hire or model-up is allowed only while the forecast month spend stays under this share of the budget. */
   budgetHeadroom: z
     .number({ error: rangeError('budgetHeadroom') })

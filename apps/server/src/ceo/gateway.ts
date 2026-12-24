@@ -21,6 +21,7 @@ import { HttpError } from '../errors.ts';
 import { backlogLine, findBacklogItems } from './actions5.ts';
 import { recordCorrection } from './corrections.ts';
 import { showDecision } from './decision-memory.ts';
+import { delegate } from './delegation.ts';
 import {
   collectWorkstationDiagnostics,
   fullPowerRefusal,
@@ -57,6 +58,7 @@ const WRITE_OPS = new Set([
   'recommend',
   'notify',
   'task',
+  'delegate',
   'memory',
   'review_reply',
   'correction',
@@ -421,6 +423,10 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
         const r = await runAction(env, rpc, origin);
         return [true, r];
       }
+      case 'delegate':
+        // Who does an owner's request: every route still acts through runAction (policy, limits, audit).
+        if (kind === 'order') return [false, undefined, 'an order turn does not delegate owner requests'];
+        return [true, await delegate(env, origin, rpc)];
       case 'file_doc_begin':
         return [true, await ceoFileDocBegin(ctx, shift, orgId, rpc)];
       case 'recommend': {

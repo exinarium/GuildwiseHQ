@@ -3,6 +3,7 @@ import { BacklogPriority, BacklogSort, BacklogStatus } from '../backlog/index.ts
 import { TOPIC_AREAS, TOPIC_AUDIENCES } from '../blog/topic.ts';
 import { GapFinishSchema } from '../cards/requirement-checklist.ts';
 import { DOCUMENT_MAX_TAGS } from '../documents/index.ts';
+import { DELEGATION_ROUTES } from './delegation.ts';
 import { DIAGNOSTICS_DEFAULT_LINES, DIAGNOSTICS_MAX_LINES } from './diagnostics.ts';
 
 /**
@@ -208,8 +209,36 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
     note: z.string().max(4000).optional(),
     due: z.iso.datetime().optional(),
     watch: z
-      .array(z.object({ kind: z.enum(['card', 'devops', 'desk', 'agent']), id: z.string().min(1) }))
+      .array(
+        z.object({
+          kind: z.enum(['card', 'devops', 'desk', 'agent', 'consultation']),
+          id: z.string().min(1),
+        }),
+      )
       .optional(),
+  }),
+  /**
+   * `aom ceo delegate`: Ada picks who does an owner's request. The server opens (or continues) the task, runs the route's
+   * action through the policy, follows its target and posts the one-line route and result. Not `route`: that op is the
+   * organization graph's project routing.
+   */
+  z.object({
+    op: z.literal('delegate'),
+    /** An open task; absent: a new task (owner turn only), titled `title`, with the owner's words in `request`. */
+    task: z.uuid().optional(),
+    title: z.string().trim().min(1).max(300).optional(),
+    request: z.string().max(4000).optional(),
+    route: z.enum(DELEGATION_ROUTES),
+    who: z.string().trim().max(120).optional(),
+    /** The one line the owner reads: why this route. */
+    why: z.string().trim().min(3).max(200),
+    /**
+     * Route params: devops = the `devops` action's params; consult = the `consult` action's params (agent, question, ...);
+     * card = the `intake` action's params; repair {action, params}; owner {matter, key?, question}; self {result}.
+     */
+    params: z.record(z.string(), z.unknown()).default({}),
+    ...Reasoned,
+    dryRun: z.boolean().default(false),
   }),
   /** The CEO's turn in the discussion after the owner corrected one of its decisions (`aom ceo review-reply`). */
   z.object({
