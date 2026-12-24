@@ -1286,6 +1286,61 @@ export function buildCeoSettings(
   return s;
 }
 
+/** GWP-600: the read-only shell verbs a woken CEO may run in its read box (the box is the boundary; these keep it from asking). */
+export const CEO_READ_BOX_SHELL_ALLOW = [
+  'Bash(git log:*)',
+  'Bash(git show:*)',
+  'Bash(git diff:*)',
+  'Bash(git grep:*)',
+  'Bash(git blame:*)',
+  'Bash(git branch:*)',
+  'Bash(git status:*)',
+  'Bash(ls:*)',
+  'Bash(cat:*)',
+  'Bash(head:*)',
+  'Bash(tail:*)',
+  'Bash(wc:*)',
+  'Bash(rg:*)',
+  'Bash(grep:*)',
+  'Bash(find:*)',
+  'Bash(jq:*)',
+] as const;
+
+/**
+ * GWP-600: a woken CEO shift in the runner's read box. It reads (its scratch, the vaults, the batch's project clones),
+ * writes only its scratch, runs `aom` and the read-only shell verbs above; never a git write verb, never the web, never an
+ * MCP server, never a secret file of a clone (`secretReadDenies`). Claude Code's own sandbox is off: the box is the boundary
+ * (read-only binds, secret masks, the model route as the only way out).
+ */
+export function buildCeoReadBoxSettings(
+  ctx: ClaudePolicyContext,
+  paths: { home: string; configDir: string; scratch: string; tmp: string },
+  readDirs: readonly string[],
+): ClaudeSettings {
+  const s = buildCeoSettings({ ...ctx, readDirs: [...readDirs] }, paths);
+  const { sandbox: _sandbox, ...rest } = s;
+  return {
+    ...rest,
+    permissions: {
+      ...s.permissions,
+      allow: [...new Set([...s.permissions.allow, ...CEO_READ_BOX_SHELL_ALLOW])],
+      deny: [
+        ...new Set([
+          ...s.permissions.deny,
+          ...gitDenyForms([...GIT_ALWAYS_VERBS, ...GIT_BRANCH_VERBS]),
+          'WebFetch',
+          'WebSearch',
+          'mcp__*',
+          'NotebookEdit',
+          ...secretReadDenies([...readDirs]),
+        ]),
+      ],
+      defaultMode: 'dontAsk',
+      blockReadsOutsideWorkingDirectories: true,
+    },
+  };
+}
+
 /**
  * An @mention that may work: the shift policy of the agent's (already clamped) permissions in the card's working folder, with
  * branch moving denied whatever the role is (a comment never switches the card's branch). No web, no MCP, no browser: the server

@@ -96,9 +96,9 @@ export async function applyDevopsAudit(
   msg: RunnerToServerOf<'devops.audit'>,
 ): Promise<void> {
   for (const e of msg.entries) {
-    // a maintenance row names its organization only when this workstation serves it: never in a foreign org's log
+    // a maintenance or repair row names its organization only when this workstation serves it: never in a foreign org's log
     let orgId: string | null = null;
-    if (e.kind === 'maintenance' && e.orgId) {
+    if ((e.kind === 'maintenance' || e.kind === 'repair') && e.orgId) {
       const served = await rows(
         tx,
         `SELECT 1 FROM workstation_org_serving WHERE workstation_id=$1 AND org_id=$2 AND serving`,
@@ -108,8 +108,8 @@ export async function applyDevopsAudit(
     }
     await exec(
       tx,
-      `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command, org_id, maintenance)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command, org_id, maintenance, repair)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         ws.id,
         e.at,
@@ -121,6 +121,7 @@ export async function applyDevopsAudit(
         e.command,
         orgId,
         e.kind === 'maintenance' && e.maintenance ? JSON.stringify(e.maintenance) : null,
+        e.kind === 'repair' && e.repair ? JSON.stringify(e.repair) : null,
       ],
     );
   }
@@ -339,6 +340,7 @@ const auditEntry = (r: Row): DevopsCommandLogEntry => ({
   command: r.command,
   ...(r.org_id ? { orgId: r.org_id } : {}),
   ...(r.maintenance ? { maintenance: r.maintenance } : {}),
+  ...(r.repair ? { repair: r.repair } : {}),
 });
 
 /**
@@ -356,7 +358,7 @@ export async function orgDevopsAudit(
     `SELECT a.*, w.name AS workstation_name FROM devops_audit a
        LEFT JOIN shifts s ON a.kind = 'shift' AND s.id::text = a.session_ref
        LEFT JOIN workstations w ON w.id = a.workstation_id
-      WHERE ((a.kind = 'shift' AND s.org_id = $1) OR (a.kind = 'maintenance' AND a.org_id = $1))
+      WHERE ((a.kind = 'shift' AND s.org_id = $1) OR (a.kind IN ('maintenance', 'repair') AND a.org_id = $1))
         AND (NOT $2 OR a.decision = 'refused')
       ORDER BY a.at DESC, a.id DESC LIMIT $3`,
     [orgId, opts.refusedOnly ?? false, Math.min(Math.max(1, opts.limit ?? 100), 500)],

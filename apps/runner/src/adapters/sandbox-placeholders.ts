@@ -169,6 +169,11 @@ export function usedSince(cwd: string, sinceMs: number): boolean {
   return (worktreeUsers.get(key)?.size ?? 0) > 0 || (worktreeLastUse.get(key) ?? -1) >= sinceMs;
 }
 
+/** The ids registered as working in `cwd` right now (shifts, chats and the runner's own git work). */
+export function worktreeHolders(cwd: string): string[] {
+  return [...(worktreeUsers.get(resolve(cwd)) ?? [])];
+}
+
 /** Does a shift other than `shiftId` work in `cwd`? */
 export function otherShiftsUse(cwd: string, shiftId: string): boolean {
   const s = worktreeUsers.get(resolve(cwd));

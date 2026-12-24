@@ -83,6 +83,21 @@ import {
   type ShiftEnvAttempt,
 } from '../session/shift-credential.ts';
 
+/** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
+function repairParamsOf(p: Parsed): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  for (const k of ['to', 'lock', 'ref', 'id']) {
+    const v = p.flags.get(k)?.[0];
+    if (v !== undefined) params[k] = v;
+  }
+  const paths = p.flags.get('path');
+  if (paths?.length) params.paths = paths;
+  return params;
+}
+
+const REPAIR_USAGE =
+  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id>  [--dry-run]';
+
 export interface AomIo {
   out(s: string): void;
   err(s: string): void;
@@ -1203,7 +1218,7 @@ async function browserVerb(ctx: AomContext, p: Parsed): Promise<number> {
   return 0;
 }
 
-const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation|decision <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
+const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation|decision|ci <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
        aom ceo act <action> [--<param> <value>]... --reason "<why>" --confidence 0.0-1.0 [--evidence ledger:<id>|memory:<id>|signal:<id>|hr:<id>]... [--dry-run] [--key <k>]
        aom ceo act move-workstation --agent <name|id> --to <workstation>  |  act move-agents-off --from <workstation> --to <workstation>   (+ --reason "..." --confidence ...)
        aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)
@@ -2452,8 +2467,16 @@ const VERBS: Record<string, Verb> = {
       return 0;
     }
     const text = p.positionals[0] ?? one(p, 'text');
-    if (!text?.trim()) throw new UsageError('usage: aom devops "<what you need from the DevOps engineer>"');
-    const r = (await rpc(ctx, 'devops.request', { text })) as { requestId?: string; message?: string };
+    if (!text?.trim())
+      throw new UsageError(
+        'usage: aom devops "<what you need from the DevOps engineer>" [--repair <action> [--to <sha>] [--path <p>]... [--lock <name>] [--ref <ref>]]',
+      );
+    // GWP-597: a card agent may name the repair it wants for its card (DevOps decides and runs it with `aom repair`)
+    const repairAction = one(p, 'repair');
+    const r = (await rpc(ctx, 'devops.request', {
+      text,
+      ...(repairAction ? { repair: { action: repairAction, params: repairParamsOf(p) } } : {}),
+    })) as { requestId?: string; message?: string };
     ctx.io.out(
       `${r.message ?? 'Request sent to the DevOps engineer.'}${r.requestId ? ` (request ${r.requestId})` : ''}\n`,
     );
@@ -3082,6 +3105,23 @@ const VERBS: Record<string, Verb> = {
     ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
     return 0;
   },
+  /**
+   * GWP-597 `aom repair <action>`: DevOps asks the runner for a named repair of the request's own card (worktree and
+   * branch). The runner checks it, backs up first, does it, audits it and reports; no free command is ever taken.
+   */
+  repair: async (ctx, p) => {
+    const action = p.positionals[0];
+    if (!action) throw new UsageError(REPAIR_USAGE);
+    const r = (await rpc(ctx, 'devops.repair', {
+      action,
+      params: repairParamsOf(p),
+      ...(has(p, 'dry-run') ? { dryRun: true } : {}),
+    })) as { id?: string; decision?: string; report?: string };
+    ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
+    if (r.id && r.decision && r.decision !== 'refused' && action !== 'list')
+      ctx.io.out(`Repair id: ${r.id}\n`);
+    return r.decision === 'done' || r.decision === 'nothing_to_do' ? 0 : 1;
+  },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */
   toolchain: async (ctx, p) => {
     const sub = p.positionals[0] ?? 'list';
@@ -3569,6 +3609,7 @@ export const USAGE = `usage: aom <verb> [options]
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
   deploy probe --local | --ssh-hosts | --target <name> [--dir D] [--compose-file F] [--url U]   DevOps, in a scan: fixed read-only look at Docker here or a server (names and shapes only)
+  repair <action> [--dry-run]   DevOps: a named repair of the card's worktree or branch (list, branch-restore, worktree-reattach, clean-stray-files, remove-stale-lock, remove-empty-ref, undo --id)
   maintenance containers [--dry-run] | maintenance ci-rerun (--card REF | --env <env> | --repo <name>) [--project KEY]   DevOps, with the maintenance permission on: clean up leftover test containers, re-run CI
   setup propose --area run|deploy --file <proposal.json>   DevOps, in a "Scan with DevOps" request: submit the proposal (read-only scan; the user reviews it)
   runner restart [--reason "<why>"]          CEO owner turns and DevOps shifts: restart the runner after your reply
