@@ -283,9 +283,6 @@ importers:
       '@aom/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      acorn:
-        specifier: 8.18.0
-        version: 8.18.0
       ai:
         specifier: 7.0.164
         version: 7.0.164(zod@4.6.7)
