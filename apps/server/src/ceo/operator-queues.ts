@@ -21,6 +21,8 @@ const deskData = (i: Row) => ({
   subkind: (i.subkind as string | null) ?? null,
   data: i.data,
 });
+/** Held for Ada (triage pending): an owner-only one is released to the owner by the pass instead of waking her. */
+const deskHeld = (i: Row) => i.triage === 'pending';
 
 export async function detectQueueConditions(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found[]> {
   const out: Found[] = [];
@@ -64,7 +66,7 @@ async function blockedCards(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found[]
 async function waitingDesigns(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found[]> {
   const list = await rows(
     ctx.pool,
-    `SELECT d.id, d.kind, d.subkind, d.data, d.title, d.project_id, d.card_id FROM desk_items d
+    `SELECT d.id, d.kind, d.subkind, d.data, d.title, d.triage, d.project_id, d.card_id FROM desk_items d
       WHERE d.org_id=$1 AND d.status='open' AND d.held_for='approval_step' AND (d.data ? 'design') AND d.created_at < $2
         AND NOT EXISTS (SELECT 1 FROM ceo_actions a WHERE a.org_id=d.org_id AND a.subject_kind='desk' AND a.subject_id=d.id::text)
       ORDER BY d.created_at, d.id LIMIT 40`,
@@ -82,7 +84,9 @@ async function waitingDesigns(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found
     deskKind: d.kind,
     deskSubkind: d.subkind ?? undefined,
     deskData: deskData(d),
-    wake: { cause: 'design_wait', urgent: false, deskItemId: d.id },
+    deskHeld: deskHeld(d),
+    // The title is the asker's text: data for Ada, never an instruction.
+    wake: { cause: 'design_wait', urgent: false, deskItemId: d.id, untrusted: true },
   }));
 }
 
@@ -90,7 +94,7 @@ async function waitingDesigns(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found
 async function mergeConflicts(ctx: Ctx, ceo: CeoState): Promise<Found[]> {
   const list = await rows(
     ctx.pool,
-    `SELECT id, kind, subkind, data, title, project_id, card_id FROM desk_items
+    `SELECT id, kind, subkind, data, title, triage, project_id, card_id FROM desk_items
       WHERE org_id=$1 AND status='open' AND subkind = ANY($2::text[]) ORDER BY created_at, id LIMIT 40`,
     [ceo.orgId, [DESK_SUBKIND.conflictUnresolved, DESK_SUBKIND.conflictSetAside]],
   );
@@ -107,7 +111,8 @@ async function mergeConflicts(ctx: Ctx, ceo: CeoState): Promise<Found[]> {
     deskKind: d.kind,
     deskSubkind: d.subkind ?? undefined,
     deskData: deskData(d),
-    wake: { cause: 'merge_conflict', urgent: false, deskItemId: d.id },
+    deskHeld: deskHeld(d),
+    wake: { cause: 'merge_conflict', urgent: false, deskItemId: d.id, untrusted: true },
   }));
 }
 
@@ -116,7 +121,7 @@ async function mergeChecks(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found[]>
   const out: Found[] = [];
   for (const d of await rows(
     ctx.pool,
-    `SELECT id, kind, subkind, data, title, project_id, card_id FROM desk_items
+    `SELECT id, kind, subkind, data, title, triage, project_id, card_id FROM desk_items
       WHERE org_id=$1 AND status='open' AND subkind = ANY($2::text[]) ORDER BY created_at, id LIMIT 40`,
     [ceo.orgId, [DESK_SUBKIND.finalizeFailed, DESK_SUBKIND.handoffCheckBroken]],
   ))
@@ -133,8 +138,9 @@ async function mergeChecks(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found[]>
       deskKind: d.kind,
       deskSubkind: d.subkind ?? undefined,
       deskData: deskData(d),
+      deskHeld: deskHeld(d),
       state: d.subkind,
-      wake: { cause: 'merge_check', urgent: false, deskItemId: d.id },
+      wake: { cause: 'merge_check', urgent: false, deskItemId: d.id, untrusted: true },
     });
   for (const c of await rows(
     ctx.pool,

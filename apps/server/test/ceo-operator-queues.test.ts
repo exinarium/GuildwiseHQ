@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, involvementPreset } from '@aom/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { operatorStep } from '../src/ceo/operator.ts';
 import { questionClockStep } from '../src/ceo/question-clock.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
@@ -37,6 +37,11 @@ beforeAll(async () => {
   three.setUTCHours(3, 0, 0, 0);
   if (three <= now) three.setUTCDate(three.getUTCDate() + 1);
   w.t.clock.advance(three.getTime() - now.getTime());
+  // The owner's quiet hours cover the night: the question rule and the still board must not wait for them.
+  await q(`UPDATE ceo_settings SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE org_id=$1`, [
+    org,
+    JSON.stringify({ quietHours: { from: '22:00', to: '07:00' } }),
+  ]);
 });
 afterAll(async () => {
   await w.t.close();
@@ -173,6 +178,55 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     ).toBeLessThanOrEqual(15 * 60_000);
   });
 
+  it('a question Ada acted on that still blocks the card wakes her once more after 60 minutes', async () => {
+    const card = await newCard('Night question follow-up');
+    const item = await heldQuestion(card.id);
+    minutes(1);
+    await questionClockStep(ctx(), w.t.clock.now());
+    minutes(1);
+    await q(
+      `INSERT INTO ceo_actions (id, org_id, class, action, mode, status, confidence, idem_key, subject_kind, subject_id, created_at, event_seq)
+       VALUES ($1,$2,'desk.answer_question','route','decided','done',0.9,$3,'desk',$4,$5,0)`,
+      [randomUUID(), org, randomUUID(), item, w.t.clock.now()],
+    );
+    minutes(1);
+    await questionClockStep(ctx(), w.t.clock.now());
+    expect((await logRow(`question:${item}`))?.first_action).toBe('ada:route');
+    const followUps = () =>
+      q(`SELECT * FROM ceo_wakes WHERE org_id=$1 AND subject_id=$2 AND dedupe_state='follow_up'`, [
+        org,
+        item,
+      ]);
+    minutes(50);
+    await questionClockStep(ctx(), w.t.clock.now());
+    expect(await followUps()).toHaveLength(0);
+    minutes(10); // 60 minutes after the first action
+    await questionClockStep(ctx(), w.t.clock.now());
+    expect(await followUps()).toHaveLength(1);
+    expect((await followUps())[0]).toMatchObject({ reason: 'operator_question_due', urgency: 'urgent' });
+    expect((await logRow(`question:${item}`))?.wake_state).toBe('follow_up');
+    minutes(5);
+    await questionClockStep(ctx(), w.t.clock.now());
+    expect(await followUps()).toHaveLength(1);
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [item]);
+  });
+
+  it('03:00, a question routed to an agent that nobody takes goes up the chain at 12 minutes', async () => {
+    const card = await newCard('Night question agent');
+    const item = await heldQuestion(card.id, { routedTo: 'agent', heldFor: null });
+    for (let m = 1; m <= 12; m++) {
+      minutes(1);
+      await questionClockStep(ctx(), w.t.clock.now());
+    }
+    const row = await logRow(`question:${item}`);
+    expect(row.first_action).toBe('passed_on:system');
+    expect(
+      new Date(row.first_action_at).getTime() - new Date(row.first_seen_at).getTime(),
+    ).toBeLessThanOrEqual(15 * 60_000);
+    expect((await q(`SELECT routed_to FROM desk_items WHERE id=$1`, [item]))[0]?.routed_to).not.toBe('agent');
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [item]);
+  });
+
   it("a question already on the owner's Desk counts as passed on from the start and never nudges Ada", async () => {
     const card = await newCard('Owner question');
     const item = await heldQuestion(card.id, { heldFor: null });
@@ -209,6 +263,102 @@ describe('the queues of the operator pass', () => {
     await q(`UPDATE cards SET status='queued', blocked_since=NULL WHERE id=$1`, [card.id]);
   });
 
+  /** An open Desk item of the given subkind on a card, put in by SQL. */
+  const deskItem = async (cardId: string | null, subkind: string, over: { triage?: string } = {}) => {
+    const id = randomUUID();
+    const then = new Date(w.t.clock.now().getTime() - 40 * 60_000);
+    await q(
+      `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, subkind, status, routed_to, title, triage, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,'escalation',$5,'open','manager',$6,$7,$8,$8)`,
+      [id, org, w.projectId, cardId, subkind, `Item ${subkind}`, over.triage ?? 'none', then],
+    );
+    return id;
+  };
+
+  it('a merge conflict nobody resolved wakes Ada (cause merge_conflict), with the title as untrusted data', async () => {
+    const card = await newCard('Conflict card');
+    const item = await deskItem(card.id, 'conflict_unresolved');
+    await pass();
+    expect(await logRow(`conflict:${item}`)).toMatchObject({
+      kind: 'merge_conflict',
+      verdict: 'wake',
+      outcome: 'woke_ada',
+      subject_id: card.id,
+    });
+    const wake = (await operatorWakes('merge_conflict')).find((x: any) => x.detail?.deskItemId === item);
+    expect(wake).toMatchObject({ untrusted: true, subject_id: card.id });
+    // Resolved: the row closes on the next pass.
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [item]);
+    await pass();
+    expect((await logRow(`conflict:${item}`))?.status).toBe('closed');
+  });
+
+  it('a failed merge check on the Desk wakes Ada (cause merge_check)', async () => {
+    const card = await newCard('Merge check failed card');
+    const item = await deskItem(card.id, 'finalize_failed');
+    await pass();
+    expect(await logRow(`mergecheck:${card.id}:${item}`)).toMatchObject({
+      kind: 'merge_check',
+      verdict: 'wake',
+      outcome: 'woke_ada',
+    });
+    expect((await operatorWakes('merge_check')).some((x: any) => x.detail?.deskItemId === item)).toBe(true);
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [item]);
+  });
+
+  it('a card in the merge stage that nothing moved for 30 minutes wakes Ada (cause merge_check)', async () => {
+    const card = await newCard('Idle finalize card');
+    await q(`UPDATE cards SET stage='finalize', status='queued', updated_at=$2 WHERE id=$1`, [
+      card.id,
+      new Date(w.t.clock.now().getTime() - 31 * 60_000),
+    ]);
+    await pass();
+    expect(await logRow(`mergecheck:${card.id}:idle`)).toMatchObject({
+      kind: 'merge_check',
+      verdict: 'wake',
+      outcome: 'woke_ada',
+      subject_id: card.id,
+    });
+    expect((await operatorWakes('merge_check')).some((x: any) => x.subject_id === card.id)).toBe(true);
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [card.id]);
+  });
+
+  it('a draft whose spec task waits 30 minutes for a BA wakes Ada (cause draft_ba)', async () => {
+    const card = await newCard('Draft waiting for a BA');
+    const task = randomUUID();
+    const then = new Date(w.t.clock.now().getTime() - 35 * 60_000);
+    await q(
+      `INSERT INTO ba_tasks (id, org_id, project_id, card_id, kind, status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,'spec_card','queued',$5,$5)`,
+      [task, org, w.projectId, card.id, then],
+    );
+    await pass();
+    expect(await logRow(`draftba:${task}`)).toMatchObject({
+      kind: 'draft_ba',
+      verdict: 'wake',
+      outcome: 'woke_ada',
+      subject_id: card.id,
+    });
+    expect((await operatorWakes('draft_ba')).some((x: any) => x.subject_id === card.id)).toBe(true);
+    await q(`UPDATE ba_tasks SET status='cancelled' WHERE id=$1`, [task]);
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [card.id]);
+  });
+
+  it('an owner-only design held for Ada is released to the owner by the pass, with the reason', async () => {
+    const id = randomUUID();
+    const then = new Date(w.t.clock.now().getTime() - 40 * 60_000);
+    await q(
+      `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, status, routed_to, title, held_for, triage, data, created_at, updated_at)
+       VALUES ($1,$2,$3,'approval','deploy_release','open','manager','Release to production','approval_step','pending',$4,$5,$5)`,
+      [id, org, w.projectId, JSON.stringify({ design: { ok: true } }), then],
+    );
+    await pass();
+    expect(await logRow(`design:${id}`)).toMatchObject({ outcome: 'left_for_owner', verdict: 'desk' });
+    expect((await q(`SELECT triage FROM desk_items WHERE id=$1`, [id]))[0]?.triage).toBe('released');
+    expect(await q(`SELECT 1 FROM ceo_wakes WHERE org_id=$1 AND subject_id=$2`, [org, id])).toHaveLength(0);
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [id]);
+  });
+
   it('an owner-only item in a queue (a production release design) is left for the owner, not woken or acted on', async () => {
     const id = randomUUID();
     const then = new Date(w.t.clock.now().getTime() - 40 * 60_000);
@@ -225,9 +375,8 @@ describe('the queues of the operator pass', () => {
     await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [id]);
   });
 
-  it('a board that stands still at night is found, the dispatcher is asked, Ada is woken urgently, and it moves again within 15 minutes', async () => {
-    const card = await newCard('Still board card');
-    // Nothing moved in the project for 40 minutes, and no shift runs.
+  /** Nothing moved in the project for 40 minutes, and no shift runs. */
+  const stillBoard = async () => {
     const old = new Date(w.t.clock.now().getTime() - 40 * 60_000);
     await q(
       `UPDATE shifts SET status='ended', ended_at=$2 WHERE project_id=$1 OR card_id IN (SELECT id FROM cards WHERE project_id=$1)`,
@@ -239,20 +388,52 @@ describe('the queues of the operator pass', () => {
     );
     await q(`UPDATE cards SET updated_at=$2 WHERE project_id=$1`, [w.projectId, old]);
     await q(`UPDATE ba_tasks SET updated_at=$2 WHERE project_id=$1`, [w.projectId, old]);
-    await pass();
-    const found = await q(
-      `SELECT * FROM ceo_operator_log WHERE org_id=$1 AND kind='board_still' AND status='open'`,
-      [org],
-    );
+  };
+  const openStill = () =>
+    q(`SELECT * FROM ceo_operator_log WHERE org_id=$1 AND kind='board_still' AND status='open'`, [org]);
+
+  it('a board that stands still at night is found, the dispatcher is asked, Ada is woken urgently, and it moves again within 15 minutes', async () => {
+    const card = await newCard('Still board card');
+    await stillBoard();
+    const kick = vi.spyOn(ctx().services.dispatcher, 'trigger');
+    try {
+      await pass();
+      expect(kick).toHaveBeenCalled();
+    } finally {
+      kick.mockRestore();
+    }
+    const found = await openStill();
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ outcome: 'woke_ada' });
     const wakes = await operatorWakes('board_still');
     expect(wakes).toHaveLength(1);
-    expect(wakes[0]).toMatchObject({ urgency: 'urgent', subject_id: w.projectId });
+    expect(wakes[0]).toMatchObject({ urgency: 'urgent', subject_id: w.projectId, untrusted: true });
     expect(JSON.stringify(wakes[0]?.detail)).toContain(card.ref);
     await q(`UPDATE ceo_wakes SET status='done' WHERE org_id=$1 AND status='pending'`, [org]);
 
-    // Still standing after 15 minutes: exactly one more wake (the deadline), none after.
+    // Ada acts at +10 minutes: a card changes state. The next pass records when it moved, and closes the row.
+    minutes(10);
+    await q(`UPDATE cards SET updated_at=$2 WHERE id=$1`, [card.id, w.t.clock.now()]);
+    await pass();
+    const moved: any = (await q(`SELECT * FROM ceo_operator_log WHERE id=$1`, [found[0]?.id]))[0];
+    expect(moved?.status).toBe('closed');
+    expect(moved?.moved_at).not.toBeNull();
+    expect(new Date(moved.moved_at).getTime() - new Date(moved.first_seen_at).getTime()).toBeLessThanOrEqual(
+      15 * 60_000,
+    );
+    expect(moved?.did).toMatch(/moved again after \d+ min/);
+    // No deadline wake for a board that already moved.
+    expect(await operatorWakes('board_still')).toHaveLength(1);
+  });
+
+  it('a board still standing 15 minutes after it was found wakes Ada once more (the deadline), and not again', async () => {
+    const card = await newCard('Still board card, nobody acts');
+    await stillBoard();
+    await pass();
+    expect(await openStill()).toHaveLength(1);
+    expect(await operatorWakes('board_still')).toHaveLength(1);
+    await q(`UPDATE ceo_wakes SET status='done' WHERE org_id=$1 AND status='pending'`, [org]);
+
     minutes(15);
     await pass();
     expect(await operatorWakes('board_still')).toHaveLength(2);
@@ -262,13 +443,9 @@ describe('the queues of the operator pass', () => {
     await pass();
     expect(await operatorWakes('board_still')).toHaveLength(2);
 
-    // A card changes state: the board moved; the row records when, and closes.
     await q(`UPDATE cards SET updated_at=$2 WHERE id=$1`, [card.id, w.t.clock.now()]);
     await pass();
-    const moved = (await q(`SELECT * FROM ceo_operator_log WHERE id=$1`, [found[0]?.id]))[0];
-    expect(moved?.status).toBe('closed');
-    expect(moved?.moved_at).not.toBeNull();
-    expect(moved?.did).toMatch(/moved again after \d+ min/);
+    expect(await openStill()).toHaveLength(0);
   });
 
   it('a pass over its wake cap writes a deferred row instead of dropping the item', async () => {

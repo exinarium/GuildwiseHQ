@@ -711,6 +711,7 @@ async function carryOut(
         // The decision already says this is new to Ada: the state (and the time of the decision) is in the dedupe state,
         // so a changed condition is never held back by an earlier wake for the same key.
         dedupe: { key: `operator:${f.key}`, state: `${w.cause}:${wakeStateHash(decision, now)}` },
+        ...(w.untrusted ? { untrusted: true } : {}),
       },
       now,
     );
