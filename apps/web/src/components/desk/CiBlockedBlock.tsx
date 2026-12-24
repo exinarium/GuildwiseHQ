@@ -20,6 +20,20 @@ interface CiBlockedRepo {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
+interface CiFixCard {
+  ref: string;
+  title: string;
+  status: string;
+}
+
+/** The open fix cards the server recommends (none: the block shows no recommendation). */
+function fixCardsOf(data: Record<string, unknown>): CiFixCard[] {
+  const raw = Array.isArray(data.fixCards) ? (data.fixCards as Array<Record<string, unknown>>) : [];
+  return raw
+    .map((c) => ({ ref: str(c.ref), title: str(c.title), status: str(c.status) }))
+    .filter((c) => c.ref);
+}
+
 function reposOf(data: Record<string, unknown>): CiBlockedRepo[] {
   const raw = Array.isArray(data.repos) ? (data.repos as Array<Record<string, unknown>>) : [];
   return raw.map((r) => ({
@@ -46,9 +60,31 @@ function reposOf(data: Record<string, unknown>): CiBlockedRepo[] {
  */
 export function CiBlockedBlock({ data }: { data: Record<string, unknown> }) {
   const repos = reposOf(data);
+  const fixCards = fixCardsOf(data);
   if (!repos.length) return null;
   return (
     <div className="mt-3 space-y-3" data-testid="desk-ci-blocked">
+      {fixCards.length > 0 && (
+        <p className="text-sm text-fg" data-testid="desk-ci-fix-recommendation">
+          <span className="font-medium">Recommended:</span> work on the open fix{' '}
+          {fixCards.length === 1 ? 'card' : 'cards'}{' '}
+          {fixCards.map((c, i) => (
+            <span key={c.ref}>
+              {i > 0 && ', '}
+              <Link
+                to={`/cards/${c.ref}`}
+                className="text-brand-text underline"
+                data-testid="desk-ci-fix-recommended"
+              >
+                {c.ref}
+              </Link>
+              {c.title && ` "${c.title}"`}
+              {c.status && ` (${c.status.replaceAll('_', ' ')})`}
+            </span>
+          ))}
+          .
+        </p>
+      )}
       {repos.map((r) => (
         <section
           key={`${r.repoName}:${r.commit}`}
