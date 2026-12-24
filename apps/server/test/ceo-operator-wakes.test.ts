@@ -87,8 +87,12 @@ const resolve = (kind: string) =>
     w.t.clock.now(),
     kind,
   ]);
+// A static unclaimed board is also a board that stands still (GWP-602): those wakes are its own condition, not counted here.
 const operatorWakes = () =>
-  q(`SELECT * FROM ceo_wakes WHERE org_id=$1 AND reason='operator_stuck' ORDER BY created_at, id`, [org]);
+  q(
+    `SELECT * FROM ceo_wakes WHERE org_id=$1 AND reason='operator_stuck' AND detail->>'cause' IS DISTINCT FROM 'board_still' ORDER BY created_at, id`,
+    [org],
+  );
 const unclaimedRow = async () =>
   (
     await q(

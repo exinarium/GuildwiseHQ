@@ -11,11 +11,13 @@ import {
   involvementReservedKey,
   isHardNever,
   OPERATOR,
+  OPERATOR_ORDER,
   type OperatorKind,
   type OperatorOutcome,
   type OwnerReservedKey,
   operatorGate,
   operatorWakeDecision,
+  ownerOnlyOf,
   streamId,
   type WakeDecision,
   type WakeNow,
@@ -23,6 +25,7 @@ import {
 import { cardMissing } from '../commands/spec-card.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
+import { withAppendTx } from '../db/tx.ts';
 import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { holdFailureFacts } from '../delivery/ci-manual.ts';
 import { liveFixCards } from '../delivery/ci-streak.ts';
@@ -35,6 +38,7 @@ import {
   type TriageRunResult,
 } from './backlog-triage.ts';
 import { type CallOrigin, makeEnv, ownerPrincipal, runAction } from './engine.ts';
+import { releaseHeldEvents } from './held-release.ts';
 import {
   closeCleared,
   insertRow,
@@ -42,10 +46,13 @@ import {
   memoryOf,
   type NewLogRow,
   openRow,
+  openRowsOfKind,
   rememberRow,
+  setDeadlineColumns,
   touchRow,
   updateRow,
 } from './operator-log.ts';
+import { detectQueueConditions } from './operator-queues.ts';
 import { type CeoState, ceoActive } from './state.ts';
 import { countWake, pruneWakeCounts } from './wake-counts.ts';
 import { enqueueWake } from './wakes.ts';
@@ -70,12 +77,27 @@ export interface Found {
   switchKind?: InvolvementKind | undefined;
   deskKind?: string | undefined;
   deskSubkind?: string | undefined;
+  /** The Desk item as the server stores it (kind, subkind, data), for the fixed owner-only list. Never its text. */
+  deskData?: { kind: string; subkind: string | null; data: unknown } | undefined;
+  /** The Desk item is held for Ada (an owner-only one is released to the owner instead of waking her). */
+  deskHeld?: boolean | undefined;
+  /** Kick the dispatcher before the wake (a standing-still board): a server re-check, not an Ada action. */
+  kick?: boolean | undefined;
   /** The mechanical remedy (when the gate says act). */
   act?: { action: string; params: Record<string, unknown>; reason: string } | undefined;
   /** A backlog triage run (kind `release_backlog`): carried out by `runBacklogTriage`. */
   triage?: TriageRunInput | undefined;
   /** What is told to Ada when a choice is needed. */
-  wake?: { cause: string; urgent: boolean; deskItemId?: string | undefined } | undefined;
+  wake?:
+    | {
+        cause: string;
+        urgent: boolean;
+        deskItemId?: string | undefined;
+        /** More facts for Ada (a diagnosis); marked untrusted when it carries card or agent text. */
+        detail?: Record<string, unknown> | undefined;
+        untrusted?: boolean | undefined;
+      }
+    | undefined;
   /** The condition's state fingerprint for the wake decision (undefined: the key alone says it). */
   state?: string | undefined;
   /** A set condition (unclaimed cards): member id -> member state. Ada is woken again only when the set grows or changes. */
@@ -95,12 +117,12 @@ export interface OperatorRun {
   recorded: number;
 }
 
-const ORDER: OperatorKind[] = ['ci_red', 'environment', 'pin_lag', 'stuck', 'draft_ready', 'release_backlog'];
+const ORDER: readonly OperatorKind[] = OPERATOR_ORDER;
 
 const short = (s: string) => String(s).slice(0, 7);
 const hoursText = (ms: number) => `${Math.max(1, Math.round(ms / 3_600_000))} hours`;
 
-async function activeCeoOrgs(db: Ctx['pool']): Promise<string[]> {
+export async function activeCeoOrgs(db: Ctx['pool']): Promise<string[]> {
   const orgs = await rows<{ org_id: string }>(
     db,
     `SELECT s.org_id FROM ceo_settings s JOIN organizations o ON o.id = s.org_id AND o.status IN ('trial','active')
@@ -157,6 +179,7 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
   let woke = 0;
   let held = 0;
   let recorded = 0;
+  let deferred = 0;
   for (const f of found) {
     const open = await openRow(ctx.pool, orgId, f.key);
     // Idempotent: what was acted on is not done again while the condition lasts.
@@ -188,9 +211,23 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
     }
     // Never told before (or the row only reported it until now): a wake is new to her.
     if (v.do === 'wake' && !decision) decision = operatorWakeDecision(null, wakeNow(f), now);
-    if (v.do === 'act' && acted >= OPERATOR.maxActsPerPass) continue;
-    // Held back by the cap: nothing is remembered, so the next pass sees it as new or changed again.
-    if (v.do === 'wake' && woke >= OPERATOR.maxWakesPerPass && !f.wake?.urgent) continue;
+    // Over a cap of the pass: a `deferred` row says so (nothing is dropped without a record), and no wake memory is
+    // written, so the next pass sees it as new or changed again and carries it out then.
+    const capped =
+      (v.do === 'act' && acted >= OPERATOR.maxActsPerPass) ||
+      (v.do === 'wake' && woke >= OPERATOR.maxWakesPerPass && !f.wake?.urgent);
+    if (capped) {
+      const row = deferredRow(
+        f,
+        ceo,
+        level,
+        v.do === 'act' ? OPERATOR.maxActsPerPass : OPERATOR.maxWakesPerPass,
+      );
+      if (open) await updateRow(ctx.pool, open.id, row, now);
+      else await insertRow(ctx.pool, row, now);
+      deferred++;
+      continue;
+    }
     const { wakeSent, ...row } = await carryOut(ctx, ceo, f, v, level, now, decision);
     // Only a wake that was really written is remembered: one held back (a wake already waits on the subject, or Ada
     // just acted on it) leaves the memory as it was, so the next pass sees the change again and asks again.
@@ -203,13 +240,57 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
     else if (row.outcome === 'woke_ada') held++;
     recorded++;
   }
+  await recordMoved(ctx, orgId, new Set(found.map((f) => f.key)), now);
   await closeCleared(
     ctx.pool,
     orgId,
     found.map((f) => f.key),
     now,
   );
-  return { acted, woke, held, recorded };
+  return { acted, woke, held, recorded, deferred };
+}
+
+/** The row of a condition over a cap of this pass: carried out on a later pass. */
+function deferredRow(f: Found, ceo: CeoState, level: InvolvementLevel, cap: number): NewLogRow {
+  return {
+    orgId: ceo.orgId,
+    projectId: f.projectId,
+    key: f.key,
+    kind: f.kind,
+    saw: f.saw,
+    subjectKind: f.subject.kind,
+    subjectId: f.subject.id,
+    linkLabel: f.subject.label,
+    level,
+    verdict: 'deferred',
+    outcome: 'reported',
+    did: 'Deferred to the next pass.',
+    why: `the limit of ${cap} per pass was reached`,
+  };
+}
+
+/**
+ * A standing-still board that moves again (its key is no longer found): what moved it and when, on the open row,
+ * before `closeCleared` closes it. The time from detection to `moved_at` is the evidence of the 15-minute rule.
+ */
+async function recordMoved(ctx: Ctx, orgId: string, live: Set<string>, now: Date): Promise<void> {
+  for (const r of await openRowsOfKind(ctx.pool, orgId, 'board_still')) {
+    if (live.has(r.key)) continue;
+    const shift = r.project_id
+      ? await one(
+          ctx.pool,
+          `SELECT 1 FROM shifts s WHERE s.started_at > $2
+             AND (s.project_id=$1 OR s.card_id IN (SELECT id FROM cards WHERE project_id=$1)) LIMIT 1`,
+          [r.project_id, r.first_seen_at],
+        )
+      : undefined;
+    const minutes = Math.max(0, Math.round((now.getTime() - new Date(r.first_seen_at).getTime()) / 60_000));
+    await setDeadlineColumns(ctx.pool, r.id, {
+      now,
+      movedAt: now,
+      did: `The board moved again after ${minutes} min (${shift ? 'a shift started' : 'a card changed'}).`,
+    });
+  }
 }
 
 /** The condition as the wake decision sees it. */
@@ -251,7 +332,9 @@ function gateInput(f: Found, ceo: CeoState, level: InvolvementLevel) {
     switchOf: (k: InvolvementKind) => effectiveSwitch(stored, k),
     reservedKey,
     reservedDelegated: reservedKey ? ceo.effectivePolicy.delegated.includes(reservedKey) : false,
-    hardNever: isHardNever(f.cls),
+    // The fixed owner-only list (GWP-600) only makes the gate stricter; `operatorGate` itself is unchanged.
+    hardNever:
+      isHardNever(f.cls) || ownerOnlyOf({ cls: f.cls, reservedKey, item: f.deskData ?? null }) !== null,
     classMode: ceo.effectivePolicy.classes[f.cls]?.mode ?? 'decide',
     needsJudgment: f.needsJudgment ?? false,
     switchKind: f.switchKind,
@@ -504,6 +587,9 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
       cls: 'backlog.manage',
       triage: t,
     });
+
+  // Every queue keeps moving (GWP-602): blocked cards, designs, conflicts, the merge check, BA spec tasks, the board.
+  out.push(...(await detectQueueConditions(ctx, ceo, now)));
   return out;
 }
 
@@ -582,14 +668,24 @@ async function carryOut(
     linkLabel: subject.label,
     level,
   };
-  if (v.do === 'desk')
+  if (v.do === 'desk') {
+    // An owner-only item held for Ada (routing should not hold those): released to the owner, never Ada's to decide.
+    const held = f.deskHeld && f.wake?.deskItemId ? f.wake.deskItemId : undefined;
+    if (held)
+      await withAppendTx(ctx.pool, async (tx) => {
+        const events = await releaseHeldEvents(tx, [held], `this is always the owner's: ${v.why}`);
+        await ctx.store.append(events, { tx });
+      });
     return { ...base, verdict: 'desk', outcome: 'left_for_owner', did: 'Left it for you.', why: v.why };
+  }
   if (v.do === 'report')
     return { ...base, verdict: 'report', outcome: 'reported', did: 'No action taken.', why: v.why };
   if (v.do === 'wake') {
     const w = f.wake ?? { cause: f.kind, urgent: false };
     const why = decision?.why ?? 'new';
     const added = (decision?.added ?? []).map((id) => f.memberLabels?.[id] ?? id);
+    // A standing-still board: the dispatcher looks again first (no tokens, no gate: it is a re-check, not an action).
+    if (f.kick) ctx.services.dispatcher.trigger();
     const wakeSent = await enqueueWake(
       ctx.pool,
       ceo.orgId,
@@ -604,6 +700,7 @@ async function carryOut(
           saw: f.saw,
           why,
           ...(w.deskItemId ? { deskItemId: w.deskItemId } : {}),
+          ...(w.detail ?? {}),
           ...(f.members
             ? {
                 cards: Object.keys(f.members).map((id) => ({ id, ref: f.memberLabels?.[id] ?? id })),
@@ -614,6 +711,7 @@ async function carryOut(
         // The decision already says this is new to Ada: the state (and the time of the decision) is in the dedupe state,
         // so a changed condition is never held back by an earlier wake for the same key.
         dedupe: { key: `operator:${f.key}`, state: `${w.cause}:${wakeStateHash(decision, now)}` },
+        ...(w.untrusted ? { untrusted: true } : {}),
       },
       now,
     );
