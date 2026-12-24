@@ -275,8 +275,8 @@ function lexShell(
   let raw = '';
   let redirectNext = false;
   let expectFuncName = false;
-  /** After the `time` keyword: its `-p` option is dropped too. */
-  let afterTime = false;
+  /** After the `time` keyword (`time`) or `time -p` (`p`): bash also takes `-p` and then `--`, both dropped. */
+  let afterTime: 'time' | 'p' | false = false;
   /** After the `coproc` keyword: a NAME in front of `{` or `(` is the coprocess name, not the command. */
   let afterCoproc = false;
   /** Index of the character being read (where the word that ends now ends). */
@@ -309,8 +309,14 @@ function lexShell(
       return true;
     }
     if (afterTime) {
+      const was = afterTime;
       afterTime = false;
-      if (w === '-p') return true;
+      if (w === '-p' && was === 'time') {
+        afterTime = 'p';
+        return true;
+      }
+      // `time -- cmd`, `time -p -- cmd`: `--` only ends the options of time
+      if (w === '--') return true;
     }
     if (afterCoproc) {
       afterCoproc = false;
@@ -319,7 +325,7 @@ function lexShell(
     }
     if (w === 'time') {
       compound = true;
-      afterTime = true;
+      afterTime = 'time';
       return true;
     }
     if (w === 'coproc') {
@@ -2377,6 +2383,8 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   const head = words[0] as string;
   if (head === '{' || head === '}' || /[()`]/.test(head))
     return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
+  // GWP-636: a command word that looks like an option (`--`, `-p`) means a keyword or a wrapper was not read: refused
+  if (head.startsWith('-')) return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
 
   const policyFenced = policyFence(cmd, words, seg, c);
   if (policyFenced) return policyFenced;

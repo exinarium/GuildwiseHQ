@@ -115,6 +115,13 @@ const ROWS: Row[] = [
     guarantee: 'approval',
   },
   {
+    name: 'above the ceiling after time --',
+    command: `time -- ${SSH}`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
     name: 'above the ceiling in a timed group',
     command: `time -p { ${SSH}; }`,
     decision: 'refused',

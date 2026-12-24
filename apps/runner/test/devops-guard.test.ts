@@ -11,6 +11,7 @@ import {
   runGuardHook,
   splitSegments,
   substitutions,
+  writeTargetsOf,
 } from '../src/devops/guard.ts';
 import { tmp } from './helpers.ts';
 
@@ -247,6 +248,10 @@ const SUBSHELL_FORMS: Array<[string, (cmd: string) => string]> = [
   ['time { cmd; }', (cmd) => `time { ${cmd}; }`],
   ['time -p (cmd)', (cmd) => `time -p (${cmd})`],
   ['time(cmd)', (cmd) => `time(${cmd})`],
+  ['time -- cmd', (cmd) => `time -- ${cmd}`],
+  ['time -p -- cmd', (cmd) => `time -p -- ${cmd}`],
+  ['time -- (cmd)', (cmd) => `time -- (${cmd})`],
+  ['x | time -- cmd', (cmd) => `echo | time -- ${cmd}`],
   ['if(cmd)', (cmd) => `if(${cmd}) then :; fi`],
   ['then(cmd)', (cmd) => `if true; then(${cmd}); fi`],
   ['while(cmd)', (cmd) => `while(${cmd}) do :; done`],
@@ -373,6 +378,8 @@ describe('GWP-636: a command inside a subshell, a substitution or a group is jud
     '[[ $x == @(a|b) ]] && echo y',
     'time ls',
     'time -p ls',
+    'time -- ls',
+    'time -p -- git status',
     'coproc N { ls; }',
     'f( ) { echo hi; }; f',
   ])('%s is allowed', (command) => {
@@ -386,10 +393,21 @@ describe('GWP-636: a command inside a subshell, a substitution or a group is jud
     ['nohup { ssh h; }', '{'],
     ["'(ssh h)'", '(ssh h)'],
     ["'}' x", '}'],
-  ])('%s: a command word with a (, a backtick or a lone brace is refused (shell_syntax)', (command, word) => {
-    const v = classifyCommand(command, cfg(), CWD);
-    expect(v).toMatchObject({ decision: 'refused', rule: 'shell_syntax' });
-    expect(v.reason).toContain(`cannot read this command line (the command word ${word})`);
+    ['-- ssh h', '--'],
+    ['time -p -p ssh h', '-p'],
+    ['time -- -- ssh h', '--'],
+  ])(
+    '%s: a command word with a (, a backtick, a lone brace or a leading - is refused (shell_syntax)',
+    (command, word) => {
+      const v = classifyCommand(command, cfg(), CWD);
+      expect(v).toMatchObject({ decision: 'refused', rule: 'shell_syntax' });
+      expect(v.reason).toContain(`cannot read this command line (the command word ${word})`);
+    },
+  );
+
+  it('time and time -p -- before a command keep its write targets', () => {
+    for (const line of ['time -- tar xf a.tar', 'time -p -- tar xf a.tar'])
+      expect(writeTargetsOf(line, cfg(), CWD), line).toEqual(writeTargetsOf('tar xf a.tar', cfg(), CWD));
   });
 
   it('(cd repo && git status) gets the verdict of cd repo && git status', () => {
