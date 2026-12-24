@@ -14,7 +14,7 @@ import { createWorld, ok, until, type World } from './helpers/world.ts';
 // 1.10.0 hardening (DIAGNOSIS finding 4 and 6):
 //  - R18-D: `aom devops` from an agent is scoped to the agent's organization: only that organization's DevOps engineer on
 //    the workstation takes it (before: the oldest engineer on the machine, possibly another organization's), and with none
-//    it is refused. Shifts of the platform project's cards never reach DevOps.
+//    it is refused. Shifts of the platform project's cards reach DevOps too, under the platform guard (GWP-596).
 //  - R18-T: in a DevOps shift only the workstation owner's own request text and standing orders are instructions; the
 //    rest travels as context and the prompt fences it.
 //  - R18-S: the server keeps and shows what the runner decides locally (setup pending, start-up refusal, held items).
@@ -118,12 +118,15 @@ describe('R18-D: `aom devops` from an agent is scoped to its organization', () =
     expect(row?.org_id).toBe(orgId);
   });
 
-  it("is refused in a shift on the platform project's card", async () => {
+  it("is accepted in a shift on the platform project's card (GWP-596)", async () => {
+    await q(`UPDATE devops_requests SET status='done' WHERE status IN ('queued','running','needs_approval')`);
     await setPlatformTeam(orgId, w.projectId);
-    const res = await devopsRpc('run this for me');
+    const res = await devopsRpc('install the Playwright browser for the e2e tests');
     await setPlatformTeam(undefined, undefined);
-    expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/not available to the platform team/);
+    expect(res.ok, String(res.error)).toBe(true);
+    expect(String(res.error ?? '')).not.toMatch(/not available to the platform team/);
+    const row = (await q('SELECT * FROM devops_requests WHERE id=$1', [(res.result as any).requestId]))[0];
+    expect(row?.devops_agent_id).toBe(ownEngineer);
   });
 });
 
@@ -171,14 +174,22 @@ describe('R18-D: `aom question --topic ...` follows the same scoping (rework B2)
     }
   });
 
-  it("never reaches DevOps from the platform project's card", async () => {
+  it("on the platform project's card files no request by itself, and offers DevOps on the Desk (GWP-596)", async () => {
     await q(`UPDATE devops_requests SET status='done' WHERE status IN ('queued','running','needs_approval')`);
     await setPlatformTeam(orgId, w.projectId);
     const before = await requestsOfCard();
     try {
+      // Earlier questions here are still open: close them, so this one raises its own Desk question.
+      await q(
+        `UPDATE desk_items SET status='dismissed' WHERE subkind='environment_problem' AND status='open'`,
+      );
       const res = await askTooling('the linter binary is missing');
       expect(res.accepted).toBe(true);
       expect(await requestsOfCard()).toBe(before);
+      const item = (
+        await q(`SELECT options FROM desk_items WHERE subkind='environment_problem' AND status='open'`)
+      )[0];
+      expect(((item?.options ?? []) as Array<{ id: string }>).map((o) => o.id)).toContain('env-devops');
     } finally {
       await setPlatformTeam(undefined, undefined);
     }

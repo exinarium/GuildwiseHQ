@@ -36,6 +36,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { NO_PROJECT_VAULT, projectVault } from '../delivery/recipes.ts';
 import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
 import type { ActionDef, ActionEnv, Prepared } from './types.ts';
 
@@ -1011,6 +1012,13 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    // GWP-596: on the platform project Ada is held to the same platform guard as the agents.
+    const guard = await platformDevopsGuard(
+      tx,
+      { projectId: (card?.project_id as string | undefined) ?? (found.project?.id as string | undefined) },
+      p.text,
+    );
+    if (guard) return refuse(guard.message);
     // An environment problem a card asked about waits for the owner's answer on the desk: never filed from here.
     let problem: ReturnType<typeof problemOfText> | undefined;
     if (p.kind !== 'recipe') {
