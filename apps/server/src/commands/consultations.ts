@@ -1,0 +1,494 @@
+import { randomUUID } from 'node:crypto';
+import {
+  type ConsultationEndReason,
+  type ConsultationOutcome,
+  type ConsultationPart,
+  type ConsultationRefusalRule,
+  type ConsultationState,
+  ConsultationStateError,
+  type ConsultationStatus,
+  type ConsultationStep,
+  cleanUntrustedText,
+  consultationBudget,
+  consultationLimitsOf,
+  isBudgetRefusal,
+  mapPartText,
+  redactSecretShapes,
+  splitUntrustedParts,
+  stepConsultation,
+  streamId,
+} from '@aom/shared';
+import type { Ctx } from '../context.ts';
+import { one, type Queryable, rows } from '../db/sql.ts';
+import type { Tx } from '../db/tx.ts';
+import { badRequest, conflict, notFound } from '../errors.ts';
+import { agentActor, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
+
+/**
+ * Consultations: the one writer of the `Consultation*` events, and the state machine (open → running → ended or
+ * awaiting the asker). Every end carries exactly one outcome; the round limit and the time limit end with no-answer and
+ * a reason. A consultation is advice only: nothing here changes a card, an agent, a right or a setting.
+ */
+
+export const consultationLimits = async (db: Queryable, orgId: string) =>
+  consultationLimitsOf(
+    (await one(db, 'SELECT consultation_limits FROM organizations WHERE id=$1', [orgId]))
+      ?.consultation_limits,
+  );
+
+const scopeOf = (orgId: string, projectId: string | null | undefined) =>
+  projectId ? projectScope(orgId, projectId) : orgScope(orgId);
+
+/** Redacts secret shapes and cleans every part; a rendered untrusted block in a text part becomes its own part. */
+export const safeParts = (parts: readonly ConsultationPart[]): ConsultationPart[] =>
+  mapPartText(
+    parts.flatMap((p) => (p.kind === 'text' ? splitUntrustedParts(p.text, p.label) : [p])),
+    (t) => redactSecretShapes(cleanUntrustedText(t)),
+  );
+
+type Row = Record<string, any>;
+
+const lockRow = async (tx: Tx, id: string): Promise<Row> => {
+  const c = await one(tx, 'SELECT * FROM consultations WHERE id=$1 FOR UPDATE', [id]);
+  if (!c) throw notFound('consultation not found', 'consultation_not_found');
+  return c;
+};
+
+const stateOf = (c: Row): ConsultationState => ({
+  status: c.status as ConsultationStatus,
+  maxRounds: Number(c.max_rounds),
+  roundsUsed: Number(c.rounds_used),
+  deadlineAt: new Date(c.deadline_at),
+  misses: Number(c.misses),
+});
+
+const ev = (
+  c: { org_id: string; project_id?: string | null; id: string },
+  type: string,
+  payload: object,
+  actor: object,
+) => ({
+  streamId: streamId.consultation(c.id),
+  event: { type, payload } as never,
+  actor: actor as never,
+  scope: scopeOf(c.org_id, c.project_id),
+});
+
+export interface OpenConsultationInput {
+  orgId: string;
+  askerKind: 'ceo' | 'agent';
+  askerAgentId: string;
+  /** The shift that asks (an agent asker); a consult shift makes this a nested consultation. */
+  askerShiftId?: string;
+  answererAgentIds: string[];
+  question: ConsultationPart[];
+  projectId?: string;
+  cardId?: string;
+  branch?: string;
+  rounds?: number;
+  minutes?: number;
+}
+
+/** A nested consultation the budget refuses: recorded on the parent and returned (not thrown, so the record commits). */
+export type OpenRefused = { refused: 'nesting' | 'limit'; code: string; detail: string };
+export const isOpenRefused = (r: object): r is OpenRefused => 'refused' in r;
+
+/**
+ * Opens a consultation. Refuses (throws) answerers that are not active agents of the org, a subject outside the org and
+ * an org at its open limit. A nested consultation over the depth cap or with a parent that has no budget left is
+ * refused by result: the refusal is recorded on the parent in the same transaction, so the caller commits it.
+ */
+export async function openConsultation(
+  ctx: Ctx,
+  tx: Tx,
+  input: OpenConsultationInput,
+): Promise<{ consultationId: string; deadlineAt: Date; maxRounds: number; depth: number } | OpenRefused> {
+  const now = ctx.clock.now();
+  const answerers = [...new Set(input.answererAgentIds)];
+  if (answerers.length === 0) throw badRequest('answerer_required', 'name at least one agent to ask');
+  if (answerers.includes(input.askerAgentId))
+    throw badRequest('ask_yourself', 'an agent cannot consult itself');
+  const active = await rows(
+    tx,
+    `SELECT id FROM agents WHERE org_id=$1 AND status='active' AND id = ANY($2::uuid[])`,
+    [input.orgId, answerers],
+  );
+  if (active.length !== answerers.length)
+    throw notFound('an agent to ask is not an active agent of this organization', 'agent_not_found');
+  if (input.projectId) {
+    const p = await one(tx, 'SELECT id FROM projects WHERE id=$1 AND org_id=$2', [
+      input.projectId,
+      input.orgId,
+    ]);
+    if (!p) throw notFound('project not found in this organization', 'project_not_found');
+  }
+  if (input.cardId) {
+    const card = await one(
+      tx,
+      `SELECT c.id, c.project_id FROM cards c JOIN projects p ON p.id=c.project_id WHERE c.id=$1 AND p.org_id=$2`,
+      [input.cardId, input.orgId],
+    );
+    if (!card) throw notFound('card not found in this organization', 'card_not_found');
+    if (input.projectId && card.project_id !== input.projectId)
+      throw badRequest('card_project', 'the card is not in that project');
+    input = { ...input, projectId: card.project_id as string };
+  }
+  const question = safeParts(input.question).filter((p) => p.text.trim());
+  if (question.length === 0) throw badRequest('question_required', 'a consultation needs a question');
+
+  const limits = await consultationLimits(tx, input.orgId);
+  const parent = input.askerShiftId
+    ? await one(
+        tx,
+        `SELECT c.* FROM shifts s JOIN consultations c ON c.id = s.consultation_id
+          WHERE s.id=$1 AND s.kind='consult' FOR UPDATE OF c`,
+        [input.askerShiftId],
+      )
+    : null;
+  const budget = consultationBudget(
+    now,
+    limits,
+    { rounds: input.rounds, minutes: input.minutes },
+    parent
+      ? {
+          depth: Number(parent.depth),
+          maxRounds: Number(parent.max_rounds),
+          roundsUsed: Number(parent.rounds_used),
+          deadlineAt: new Date(parent.deadline_at),
+        }
+      : null,
+  );
+  if (isBudgetRefusal(budget)) {
+    if (parent)
+      await ctx.store.append(
+        [
+          ev(
+            parent as never,
+            'ConsultationRefusalRecorded',
+            {
+              consultationId: parent.id,
+              ...(input.askerShiftId ? { shiftId: input.askerShiftId } : {}),
+              rule: budget.refused,
+              detail: budget.detail,
+              at: now.toISOString(),
+            },
+            agentActor(input.askerAgentId),
+          ),
+        ],
+        { tx },
+      );
+    return {
+      refused: budget.refused,
+      code: budget.refused === 'nesting' ? 'nesting_too_deep' : 'no_budget_left',
+      detail: budget.detail,
+    };
+  }
+  const open = await one(
+    tx,
+    `SELECT count(*)::int AS n FROM consultations WHERE org_id=$1 AND status <> 'ended'`,
+    [input.orgId],
+  );
+  if (Number(open?.n ?? 0) >= limits.maxOpenPerOrg)
+    throw conflict(
+      'too_many_open',
+      `the organization already has ${limits.maxOpenPerOrg} open consultations`,
+    );
+
+  const consultationId = randomUUID();
+  const projectId = input.projectId ?? (parent?.project_id as string | undefined) ?? undefined;
+  await ctx.store.append(
+    [
+      ev(
+        { id: consultationId, org_id: input.orgId, project_id: projectId },
+        'ConsultationOpened',
+        {
+          consultationId,
+          askerKind: input.askerKind,
+          askerAgentId: input.askerAgentId,
+          ...(input.askerShiftId ? { askerShiftId: input.askerShiftId } : {}),
+          answererAgentIds: answerers,
+          subject: {
+            orgId: input.orgId,
+            ...(projectId ? { projectId } : {}),
+            ...(input.cardId ? { cardId: input.cardId } : {}),
+            ...(input.branch ? { branch: input.branch } : {}),
+          },
+          question,
+          limits: { maxRounds: budget.maxRounds, deadlineAt: budget.deadlineAt.toISOString() },
+          ...(parent ? { parentId: parent.id } : {}),
+          depth: budget.depth,
+          at: now.toISOString(),
+        },
+        input.askerKind === 'agent' ? agentActor(input.askerAgentId) : SYSTEM_ACTOR,
+      ),
+    ],
+    { tx },
+  );
+  return { consultationId, deadlineAt: budget.deadlineAt, maxRounds: budget.maxRounds, depth: budget.depth };
+}
+
+const step = (c: Row, s: ConsultationStep) => {
+  try {
+    return stepConsultation(stateOf(c), s);
+  } catch (err) {
+    if (err instanceof ConsultationStateError) throw conflict('consultation_state', err.message);
+    throw err;
+  }
+};
+
+/**
+ * Ends a consultation (idempotent: an ended one is left alone). Open children end with `parent_ended`; a running consult
+ * shift is stopped by its caller through the returned shift ids.
+ */
+export async function endConsultation(
+  ctx: Ctx,
+  tx: Tx,
+  id: string,
+  outcome: ConsultationOutcome,
+  reason: ConsultationEndReason,
+  detail?: string,
+  roundsUsed?: number,
+): Promise<{ ended: boolean; runningShiftIds: string[] }> {
+  const c = await lockRow(tx, id);
+  if (c.status === 'ended') return { ended: false, runningShiftIds: [] };
+  const at = ctx.clock.now().toISOString();
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationEnded',
+        {
+          consultationId: id,
+          outcome,
+          reason,
+          ...(detail ? { detail: redactSecretShapes(detail).slice(0, 2000) } : {}),
+          ...(roundsUsed !== undefined ? { roundsUsed } : {}),
+          at,
+        },
+        SYSTEM_ACTOR,
+      ),
+    ],
+    { tx },
+  );
+  const running = c.current_shift_id ? [c.current_shift_id as string] : [];
+  const children = await rows(tx, `SELECT id FROM consultations WHERE parent_id=$1 AND status <> 'ended'`, [
+    id,
+  ]);
+  for (const child of children) {
+    const r = await endConsultation(
+      ctx,
+      tx,
+      child.id as string,
+      'no_answer',
+      'parent_ended',
+      'the parent consultation ended',
+    );
+    running.push(...r.runningShiftIds);
+  }
+  return { ended: true, runningShiftIds: running };
+}
+
+/** The pass dispatched an answering shift. */
+export async function markConsultationDispatched(
+  ctx: Ctx,
+  tx: Tx,
+  id: string,
+  shiftId: string,
+  agentId: string,
+): Promise<void> {
+  const c = await lockRow(tx, id);
+  step(c, { type: 'dispatched' });
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationDispatched',
+        { consultationId: id, shiftId, agentId, at: ctx.clock.now().toISOString() },
+        SYSTEM_ACTOR,
+      ),
+    ],
+    { tx },
+  );
+}
+
+/**
+ * The answering agent's report: `answer`, `decision` and `no_answer` end the consultation; `clarify` uses a round and
+ * waits for the asker (or ends at the round limit). Exactly one report per shift.
+ */
+export async function recordAnswererReport(
+  ctx: Ctx,
+  tx: Tx,
+  input: {
+    consultationId: string;
+    shiftId: string;
+    agentId: string;
+    op: 'answer' | 'decision' | 'no_answer' | 'clarify';
+    parts: ConsultationPart[];
+  },
+): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
+  const c = await lockRow(tx, input.consultationId);
+  if (c.current_shift_id !== input.shiftId)
+    throw conflict('consultation_state', 'this shift is not the running turn of the consultation');
+  const t = step(c, { type: 'answerer', op: input.op });
+  const at = ctx.clock.now().toISOString();
+  const kind = input.op === 'decision' ? 'decision' : input.op;
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationTurnRecorded',
+        {
+          consultationId: c.id,
+          turnId: randomUUID(),
+          round: t.roundsUsed,
+          authorAgentId: input.agentId,
+          role: 'answerer',
+          kind,
+          parts: safeParts(input.parts),
+          shiftId: input.shiftId,
+          ...(t.status !== 'ended' ? { status: t.status } : {}),
+          roundsUsed: t.roundsUsed,
+          at,
+        },
+        agentActor(input.agentId),
+      ),
+    ],
+    { tx },
+  );
+  if (t.status === 'ended') {
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail, t.roundsUsed);
+    return { status: 'ended', outcome: t.outcome, reason: t.reason };
+  }
+  return { status: t.status };
+}
+
+/** The asker answers a `clarify` (a new round), or ends the consultation. */
+export async function recordAskerReply(
+  ctx: Ctx,
+  tx: Tx,
+  input: { consultationId: string; agentId: string; parts?: ConsultationPart[]; end?: string },
+): Promise<{ status: ConsultationStatus }> {
+  const c = await lockRow(tx, input.consultationId);
+  if (c.asker_agent_id !== input.agentId) throw conflict('not_asker', 'only the asker may reply');
+  if (input.end !== undefined) {
+    const t = step(c, { type: 'asker_end' });
+    if (t.status === 'ended')
+      await endConsultation(ctx, tx, c.id, t.outcome, t.reason, input.end || t.detail);
+    return { status: 'ended' };
+  }
+  const t = step(c, { type: 'asker_reply' });
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationTurnRecorded',
+        {
+          consultationId: c.id,
+          turnId: randomUUID(),
+          round: t.roundsUsed,
+          authorAgentId: input.agentId,
+          role: 'asker',
+          kind: 'reply',
+          parts: safeParts(input.parts ?? []),
+          status: t.status,
+          at: ctx.clock.now().toISOString(),
+        },
+        agentActor(input.agentId),
+      ),
+    ],
+    { tx },
+  );
+  return { status: t.status as ConsultationStatus };
+}
+
+/** A consult shift ended without a report: it uses a round; two misses (or the round limit) end with no answer. */
+export async function recordConsultShiftMissed(
+  ctx: Ctx,
+  tx: Tx,
+  consultationId: string,
+  shiftId: string,
+): Promise<void> {
+  const c = await lockRow(tx, consultationId);
+  if (c.status !== 'running' || c.current_shift_id !== shiftId) return;
+  const t = step(c, { type: 'shift_missed' });
+  if (t.status === 'ended') {
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail, t.roundsUsed);
+    return;
+  }
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationShiftMissed',
+        {
+          consultationId,
+          shiftId,
+          roundsUsed: t.roundsUsed,
+          misses: t.misses,
+          at: ctx.clock.now().toISOString(),
+        },
+        SYSTEM_ACTOR,
+      ),
+    ],
+    { tx },
+  );
+}
+
+/** A refused verb, tool or guard finding of a consult shift, kept on the consultation. */
+export async function recordConsultationRefusal(
+  ctx: Ctx,
+  tx: Tx,
+  input: {
+    consultationId: string;
+    shiftId?: string;
+    rule: ConsultationRefusalRule;
+    detail: string;
+    agentId?: string;
+  },
+): Promise<void> {
+  const c = await one(tx, 'SELECT id, org_id, project_id FROM consultations WHERE id=$1', [
+    input.consultationId,
+  ]);
+  if (!c) return;
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationRefusalRecorded',
+        {
+          consultationId: input.consultationId,
+          ...(input.shiftId ? { shiftId: input.shiftId } : {}),
+          rule: input.rule,
+          detail: redactSecretShapes(input.detail).slice(0, 2000),
+          at: ctx.clock.now().toISOString(),
+        },
+        input.agentId ? agentActor(input.agentId) : SYSTEM_ACTOR,
+      ),
+    ],
+    { tx },
+  );
+}
+
+/** Ends every consultation past its deadline with `time_limit`; returns the ended ids and the shifts to stop. */
+export async function sweepConsultationDeadlines(
+  ctx: Ctx,
+  tx: Tx,
+): Promise<{ ended: string[]; runningShiftIds: string[] }> {
+  const now = ctx.clock.now();
+  const due = await rows(
+    tx,
+    `SELECT id FROM consultations WHERE status <> 'ended' AND deadline_at <= $1 ORDER BY deadline_at, id`,
+    [now],
+  );
+  const ended: string[] = [];
+  const running: string[] = [];
+  for (const d of due) {
+    const c = await lockRow(tx, d.id as string);
+    const t = step(c, { type: 'tick', now });
+    if (t.status !== 'ended') continue;
+    const r = await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail);
+    if (r.ended) ended.push(c.id as string);
+    running.push(...r.runningShiftIds);
+  }
+  return { ended, runningShiftIds: running };
+}

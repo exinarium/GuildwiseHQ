@@ -45,7 +45,14 @@ export const ConsultationPart = z.object({
 export type ConsultationPart = z.infer<typeof ConsultationPart>;
 
 export const ConsultationTurnRole = z.enum(['asker', 'answerer']);
-export const ConsultationTurnKind = z.enum(['question', 'clarify', 'reply', 'answer', 'decision', 'no_answer']);
+export const ConsultationTurnKind = z.enum([
+  'question',
+  'clarify',
+  'reply',
+  'answer',
+  'decision',
+  'no_answer',
+]);
 export type ConsultationTurnKind = z.infer<typeof ConsultationTurnKind>;
 
 export const ConsultationRefusalRule = z.enum(['rpc', 'tool', 'guard', 'nesting', 'limit']);
@@ -130,8 +137,14 @@ export function consultationBudget(
   asked: { rounds?: number; minutes?: number } = {},
   parent?: { depth: number; maxRounds: number; roundsUsed: number; deadlineAt: Date } | null,
 ): ConsultationBudget | BudgetRefusal {
-  const rounds = Math.min(limits.maxRounds, asked.rounds && asked.rounds > 0 ? asked.rounds : limits.maxRounds);
-  const minutes = Math.min(limits.maxMinutes, asked.minutes && asked.minutes > 0 ? asked.minutes : limits.maxMinutes);
+  const rounds = Math.min(
+    limits.maxRounds,
+    asked.rounds && asked.rounds > 0 ? asked.rounds : limits.maxRounds,
+  );
+  const minutes = Math.min(
+    limits.maxMinutes,
+    asked.minutes && asked.minutes > 0 ? asked.minutes : limits.maxMinutes,
+  );
   let deadline = new Date(now.getTime() + minutes * 60_000);
   if (!parent) return { maxRounds: rounds, deadlineAt: deadline, depth: 0 };
   const depth = parent.depth + 1;
@@ -199,7 +212,11 @@ export class ConsultationStateError extends Error {}
  */
 export function stepConsultation(s: ConsultationState, step: ConsultationStep): ConsultationTransition {
   if (s.status === 'ended') throw new ConsultationStateError('the consultation has ended');
-  const keep = (status: Exclude<ConsultationStatus, 'ended'>, roundsUsed = s.roundsUsed, misses = s.misses) => ({
+  const keep = (
+    status: Exclude<ConsultationStatus, 'ended'>,
+    roundsUsed = s.roundsUsed,
+    misses = s.misses,
+  ) => ({
     status,
     roundsUsed,
     misses,
@@ -207,13 +224,20 @@ export function stepConsultation(s: ConsultationState, step: ConsultationStep): 
   switch (step.type) {
     case 'tick':
       if (step.now.getTime() >= s.deadlineAt.getTime())
-        return ended(s, 'no_answer', 'time_limit', 'the consultation reached its time limit without an answer');
+        return ended(
+          s,
+          'no_answer',
+          'time_limit',
+          'the consultation reached its time limit without an answer',
+        );
       return keep(s.status);
     case 'dispatched':
-      if (s.status !== 'open') throw new ConsultationStateError(`cannot dispatch a consultation that is ${s.status}`);
+      if (s.status !== 'open')
+        throw new ConsultationStateError(`cannot dispatch a consultation that is ${s.status}`);
       return keep('running');
     case 'answerer': {
-      if (s.status !== 'running') throw new ConsultationStateError(`no answering turn is running (${s.status})`);
+      if (s.status !== 'running')
+        throw new ConsultationStateError(`no answering turn is running (${s.status})`);
       const used = s.roundsUsed + 1;
       if (step.op === 'answer') return ended(s, 'answer', 'answered', undefined, used);
       if (step.op === 'decision') return ended(s, 'decision', 'answered', undefined, used);
@@ -223,7 +247,8 @@ export function stepConsultation(s: ConsultationState, step: ConsultationStep): 
       return keep('awaiting_asker', used);
     }
     case 'asker_reply':
-      if (s.status !== 'awaiting_asker') throw new ConsultationStateError('the answerer did not ask anything');
+      if (s.status !== 'awaiting_asker')
+        throw new ConsultationStateError('the answerer did not ask anything');
       return keep('open');
     case 'asker_end':
       return ended(s, 'no_answer', 'asker_ended', 'the asker ended the consultation');
@@ -231,9 +256,15 @@ export function stepConsultation(s: ConsultationState, step: ConsultationStep): 
       const used = s.roundsUsed + 1;
       const misses = s.misses + 1;
       if (used >= s.maxRounds)
-        return { ...ended(s, 'no_answer', 'round_limit', `the consultation used all ${s.maxRounds} rounds`, used), misses };
+        return {
+          ...ended(s, 'no_answer', 'round_limit', `the consultation used all ${s.maxRounds} rounds`, used),
+          misses,
+        };
       if (misses >= CONSULT_MAX_MISSES)
-        return { ...ended(s, 'no_answer', 'no_answer', 'the answering agent ended its turn without a report', used), misses };
+        return {
+          ...ended(s, 'no_answer', 'no_answer', 'the answering agent ended its turn without a report', used),
+          misses,
+        };
       return keep('open', used, misses);
     }
   }
@@ -271,5 +302,7 @@ export function renderConsultationParts(parts: readonly ConsultationPart[], labe
 }
 
 /** Applies `fn` (redaction, cleaning) to the text of every part, keeping each part's kind and label. */
-export const mapPartText = (parts: readonly ConsultationPart[], fn: (t: string) => string): ConsultationPart[] =>
-  parts.map((p) => ({ ...p, text: fn(p.text) }));
+export const mapPartText = (
+  parts: readonly ConsultationPart[],
+  fn: (t: string) => string,
+): ConsultationPart[] => parts.map((p) => ({ ...p, text: fn(p.text) }));
