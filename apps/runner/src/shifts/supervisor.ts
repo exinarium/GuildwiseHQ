@@ -326,6 +326,7 @@ import {
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
 import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } from '../git/merge-repo.ts';
+import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
@@ -338,7 +339,6 @@ import {
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
-import { isAncestor } from '../git/merged.ts';
 import { type ReviewRefs, reviewRefs, stackReviewRefs } from '../git/review-refs.ts';
 import {
   estimateScratchCloneBytes,
@@ -2674,7 +2674,8 @@ export class ShiftSupervisor {
         s.releaseCardBarrier = this.cardBarrier.hold(barrierKey, msg.shiftId);
       // Merge the latest main first: into the working branch before the card branch is cut from it (never for a resumed shift).
       // Build ahead: a stacked card never takes main or the working branch (it is moved only by its own update).
-      const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed && !msg.worktree.stack;
+      const syncWanted =
+        msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed && !msg.worktree.stack;
       let sync: SyncMainOutcome | undefined;
       if (syncWanted && msg.prepare.syncMain) {
         const renewOf = this.deps.shiftCredentials?.(msg.postAs).renew;

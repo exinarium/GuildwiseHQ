@@ -81,5 +81,7 @@ export function stackExempt(
   if (c.stackBaseCardId)
     return dependencyCardId === c.stackBaseCardId || c.stackChain.includes(dependencyCardId);
   if (c.stage !== 'build' || hasWorktree || !top) return false;
-  return (dependencyCardId === top.id || top.chain.includes(dependencyCardId)) && top.passedReview && top.home;
+  return (
+    (dependencyCardId === top.id || top.chain.includes(dependencyCardId)) && top.passedReview && top.home
+  );
 }

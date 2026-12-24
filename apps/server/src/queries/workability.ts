@@ -5,8 +5,8 @@ import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
 import { dependencyHoldsStage, landedSql, orderBuildsAhead } from '../dispatcher/dependencies.ts';
-import { passedReviewSql, stackExempt, stackTopSql } from '../dispatcher/stack.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
+import { passedReviewSql, stackExempt, stackTopSql } from '../dispatcher/stack.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
 
 /** A queued card nobody free took for this long is reported as "waiting: everyone is busy" (shorter is plain queueing). */

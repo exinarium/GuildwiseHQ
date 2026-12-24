@@ -26,8 +26,8 @@ import { agentCapBlocked } from '../provider-keys/caps.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { type AgentView, agentView, groupHoldSql, isCandidate } from './candidates.ts';
-import { passedReviewSql, stackTopSql } from './stack.ts';
 import { dependencyStates, orderRecheckDueSql } from './dependencies.ts';
+import { passedReviewSql, stackTopSql } from './stack.ts';
 
 /**
  * How long a group's builder keeps the rest of it after its last build claim (hard clause, renewed on every claim; it only
@@ -401,13 +401,13 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       rebase:
         !worktree?.stack &&
         (recheckRebase ||
-        ((stage?.rebaseBefore ?? false) &&
-          !(
-            wf &&
-            isClassicVerdictWorkflow(wf.definition) &&
-            card.reviewed_sha &&
-            POST_REVIEW_STAGES.has(card.stage)
-          ))),
+          ((stage?.rebaseBefore ?? false) &&
+            !(
+              wf &&
+              isClassicVerdictWorkflow(wf.definition) &&
+              card.reviewed_sha &&
+              POST_REVIEW_STAGES.has(card.stage)
+            ))),
       ...(syncMain ? { syncMain } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),
@@ -428,9 +428,11 @@ export async function claimStack(
   workstationId: string,
 ): Promise<{ spec: NonNullable<WorktreeClaim['stack']>; home: string } | null> {
   if (card.stack_base_card_id) {
-    const base = await one<Record<string, any>>(tx, 'SELECT id, ref, branch_name, home_workstation_id FROM cards WHERE id=$1', [
-      card.stack_base_card_id,
-    ]);
+    const base = await one<Record<string, any>>(
+      tx,
+      'SELECT id, ref, branch_name, home_workstation_id FROM cards WHERE id=$1',
+      [card.stack_base_card_id],
+    );
     if (!base) return null;
     const onto = stageId === 'build' ? (card.stack_conflict_onto as string | null) : null;
     return {

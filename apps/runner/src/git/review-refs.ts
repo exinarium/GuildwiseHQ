@@ -105,7 +105,9 @@ export async function stackReviewRefs(
 ): Promise<ReviewRefs> {
   if (!isSafeGitRef(stack.baseBranch))
     throw new DiffBaseError(`the diff base ${stack.baseBranch} is not a valid branch name`);
-  const main = workingBranch ? (await reviewRefs(worktree, workingBranch, auth).catch(() => null))?.main : undefined;
+  const main = workingBranch
+    ? (await reviewRefs(worktree, workingBranch, auth).catch(() => null))?.main
+    : undefined;
   return {
     baseBranch: stack.baseBranch,
     baseSha: stack.baseSha,

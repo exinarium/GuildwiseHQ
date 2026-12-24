@@ -20,8 +20,8 @@ import {
 } from './git.ts';
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
-import { latestTip, recordTip } from './pushable-tips.ts';
 import { isAncestor } from './merged.ts';
+import { latestTip, recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, fillSubmodules, type SubmoduleFill } from './submodule-fill.ts';
 import { type WorktreeGuardOptions, type WorktreeRefusal, worktreeRemovalRefusal } from './worktree-guard.ts';
@@ -200,10 +200,16 @@ async function withStackCheck(input: EnsureWorktreeInput, r: WorktreeResult): Pr
  * Build ahead: the commit a stacked card branch is cut from. It must be a commit this runner recorded for the base
  * card's branch (its latest record, or an ancestor of it): a card never starts on a commit nobody reviewed here.
  */
-export async function trustedStackStart(repoPath: string, stack: NonNullable<WorktreeSpec['stack']>): Promise<string> {
-  if (!isSafeGitRef(stack.baseBranch)) throw new WorktreeError(`refusing unsafe base branch ${JSON.stringify(stack.baseBranch)}`);
+export async function trustedStackStart(
+  repoPath: string,
+  stack: NonNullable<WorktreeSpec['stack']>,
+): Promise<string> {
+  if (!isSafeGitRef(stack.baseBranch))
+    throw new WorktreeError(`refusing unsafe base branch ${JSON.stringify(stack.baseBranch)}`);
   if (!(await hasCommit(repoPath, stack.baseSha)))
-    throw new WorktreeError(`the commit ${stack.baseSha.slice(0, 12)} of ${stack.baseCardRef} is not in this clone`);
+    throw new WorktreeError(
+      `the commit ${stack.baseSha.slice(0, 12)} of ${stack.baseCardRef} is not in this clone`,
+    );
   const tip = await latestTip(repoPath, `refs/heads/${stack.baseBranch}`);
   if (!tip || !(await isAncestor(repoPath, stack.baseSha, tip.sha)))
     throw new WorktreeError(
