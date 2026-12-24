@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { homeSecretsOf } from '../src/adapters/claude-policy.ts';
 import { codexFilesystem } from '../src/adapters/codex.ts';
 import { devopsGuardConfig } from '../src/box/devops-launch.ts';
-import { macHiddenReadPatterns, macHiddenReads } from '../src/box/macos-launch.ts';
+import { macDevopsHiddenReads, macHiddenReadPatterns, macHiddenReads } from '../src/box/macos-launch.ts';
 import { macDevopsProfile, macScopedProfile } from '../src/box/macos-profile.ts';
 import { classifyCommand, deleteRootsFor, type GuardConfig } from '../src/devops/guard.ts';
 import {
@@ -292,6 +292,75 @@ describe('the other sandboxes read the same list', () => {
     ])
       expect(text).toContain(`(subpath "${p}")`);
     for (const g of ['claude', 'gemini', 'codex']) expect(text).toContain(`${g}-gw-[^/]+`);
+  });
+});
+
+describe('the macOS DevOps and CEO profiles deny the owner-chosen and moved sign-in folders', () => {
+  const home = '/Users/o';
+  const owner = ['/Users/o/work/claude-acct', '/Users/o/logins/codex', '/Users/o/logins/codex-b'];
+  const env = { CLAUDE_CONFIG_DIR: '/Users/o/cc', CODEX_HOME: '/Users/o/cx' };
+  const profile = (o: Partial<Parameters<typeof macDevopsProfile>[0]>, hiddenReads: string[]) =>
+    macDevopsProfile({
+      level: 'outer',
+      home,
+      readPaths: ['/Users/o/work', '/Users/o/logins'],
+      writePaths: [],
+      proxyPort: 1,
+      hiddenReads,
+      hiddenReadPatterns: macHiddenReadPatterns(home),
+      ...o,
+    });
+  const lines = (text: string) => text.split('\n');
+  const levels: Array<[string, Partial<Parameters<typeof macDevopsProfile>[0]>]> = [
+    ['outer', { level: 'outer' }],
+    ['inner', { level: 'inner' }],
+    ['release prep', { level: 'outer', releasePrep: { gitPointers: ['/Users/o/work/.git'] } }],
+    ['CEO read box', { level: 'outer', gitCredentials: false }],
+  ];
+
+  it.each(levels)('%s: one deny after the last read allow holds every named and custom login folder', (_n, o) => {
+    setOwnerSignInDirs(() => owner);
+    try {
+      const text = profile(o, macDevopsHiddenReads(home, env));
+      const ls = lines(text);
+      const lastAllow = ls.map((l) => l.startsWith('(allow file-read*')).lastIndexOf(true);
+      const deny = ls.findIndex(
+        (l) => l.startsWith('(deny file-read*') && l.includes('(subpath "/Users/o/work/claude-acct")'),
+      );
+      expect(lastAllow).toBeGreaterThanOrEqual(0);
+      expect(deny).toBeGreaterThan(lastAllow);
+      for (const p of [...owner, '/Users/o/cc', '/Users/o/cx']) expect(ls[deny]).toContain(`(subpath "${p}")`);
+    } finally {
+      setOwnerSignInDirs(() => []);
+    }
+  });
+
+  it('with no owner folder and no moved folder nothing else changes: the same lines, ~/.ssh still readable at the outer level', () => {
+    setOwnerSignInDirs(() => []);
+    const before = homeSecretPaths(home, { env: captureSignInEnv({ cwd: '/' }) });
+    const reads = macDevopsHiddenReads(home, { cwd: '/' });
+    expect([...reads].sort()).toEqual([...before].sort());
+    for (const [, o] of levels) expect(profile(o, reads)).toBe(profile(o, before));
+    const deny = lines(profile({ level: 'outer' }, reads)).filter((l) => l.startsWith('(deny file-read*'));
+    expect(deny.join('\n')).not.toContain('"/Users/o/.ssh"');
+    expect(deny.join('\n')).not.toContain('"/Users/o/.gitconfig"');
+  });
+
+  it('the scoped profile denies the same named and custom login folders', () => {
+    setOwnerSignInDirs(() => owner);
+    try {
+      const text = macScopedProfile({
+        mounts: [{ kind: 'bind', dest: '/runner/agents/a/home' }],
+        fileDests: [],
+        hiddenReads: macHiddenReads('/runner', home, env, []),
+        hiddenReadPatterns: macHiddenReadPatterns(home),
+        home,
+        proxyPort: 1,
+      });
+      for (const p of [...owner, '/Users/o/cc', '/Users/o/cx']) expect(text).toContain(`(subpath "${p}")`);
+    } finally {
+      setOwnerSignInDirs(() => []);
+    }
   });
 });
 

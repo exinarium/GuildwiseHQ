@@ -94,7 +94,7 @@ export async function launchMacBox(o: {
   });
   const bridge = await startTcpBridge(join(dir, 'p.sock'));
   const file = join(dir, `devops-${o.profile.level}.sb`);
-  const hiddenReads = o.profile.hiddenReads ?? homeSecretPaths(o.profile.home, { env: captureSignInEnv() });
+  const hiddenReads = o.profile.hiddenReads ?? macDevopsHiddenReads(o.profile.home);
   const hiddenReadPatterns = o.profile.hiddenReadPatterns ?? macHiddenReadPatterns(o.profile.home);
   writeFileSync(
     file,
@@ -194,6 +194,17 @@ export function macHiddenReads(
   return [
     ...new Set([root, ...homeSecretPaths(realHome, { env: captureSignInEnv(env), extra: all }), ...all]),
   ];
+}
+
+/**
+ * The reads the DevOps and CEO profiles hide: the one list of home secrets with the folders the runner's variables move
+ * (CLAUDE_CONFIG_DIR, CODEX_HOME, ...) and every owner-chosen account folder (named Claude accounts' config dirs, the
+ * Codex and Gemini login folders, the configured ones included). Unlike `macHiddenReads`, never the runner's data dir
+ * (these profiles read agent folders under it).
+ */
+export function macDevopsHiddenReads(home: string, env: NodeJS.ProcessEnv | SignInEnv = process.env): string[] {
+  const owner = ownerSignInDirs();
+  return [...new Set([...homeSecretPaths(home, { env: captureSignInEnv(env), extra: owner }), ...owner])];
 }
 
 /** SBPL regexes for the named account folders (`~/.gemini-gw-<key>` and the like), also those made later. */
