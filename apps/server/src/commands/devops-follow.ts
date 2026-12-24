@@ -86,6 +86,39 @@ export async function followConditionCleared(db: Queryable, req: Row): Promise<b
   return c.parked_request_id !== req.id && c.status !== 'blocked';
 }
 
+/** The latest repair of Ada's on a request that has a result (from `devops_requests.ada_repairs`), or undefined. */
+export function lastFinishedRepair(
+  list: unknown,
+): { ref: string; action: string; decision: string; report: string } | undefined {
+  if (!Array.isArray(list)) return undefined;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const x = list[i] as Record<string, unknown> | null;
+    if (x?.decision)
+      return {
+        ref: String(x.ref),
+        action: String(x.action),
+        decision: String(x.decision),
+        report: String(x.report ?? '').slice(0, 500),
+      };
+  }
+  return undefined;
+}
+
+/**
+ * What Ada does with her request once her own repair on it has a result: close it with its outcome on the card. An open
+ * request whose repair is done closes as not_fixed (DevOps did not fix it; her repair did) or not_needed; a refused or
+ * failed repair leaves her to retry, file a new request or escalate, and still close this one.
+ */
+export function adaCloseHint(requestId: string, status: string, decision: string): string {
+  const close = (outcomes: string) =>
+    `\`aom ceo act devops-close --request ${requestId} --outcome ${outcomes} --note "<what happened>"\``;
+  if (decision === 'done' || decision === 'nothing_to_do')
+    return status === 'done'
+      ? `Your repair ended ${decision.replaceAll('_', ' ')}. Close the request: ${close('fixed|not_fixed')}.`
+      : `Your repair ended ${decision.replaceAll('_', ' ')} and the request is still ${status}. Close it: ${close('not_fixed|not_needed')} (an open request is cancelled first), or ${close('superseded --by <new request>')}.`;
+  return `Your repair ended ${decision.replaceAll('_', ' ')}. Retry, file a new request or escalate to the owner, and close this request: ${close('not_fixed|not_needed|superseded')}.`;
+}
+
 /**
  * The workstation answered Ada's `repair.run` (owner's Card 71): record the result on the request (or card) stream, put a
  * line on the request thread and wake Ada with it (urgent when it was refused or failed). Never retried: at most once.
@@ -176,6 +209,9 @@ export async function applyAdaRepairResult(
           report,
           ground: p.data.ground,
           cardRef: p.data.card.ref,
+          ...(req && !req.ada_closed_at
+            ? { request: requestId, next: adaCloseHint(String(requestId), String(req.status), decision) }
+            : {}),
         },
         dedupe: { key: `repair:${repairRef}:result`, state: decision },
         untrusted: true,

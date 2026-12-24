@@ -5,6 +5,7 @@ import {
   DEVOPS_CLOSE_OUTCOMES,
   isAdaRepairAction,
   REPAIR_GROUND_WORDS,
+  RepairParamsFlagSchema,
   RepairRequestSchema,
   repairGround,
   streamId,
@@ -13,7 +14,7 @@ import { z } from 'zod';
 import { agentActor, orgScope } from '../commands/common.ts';
 import { cardThreadNote, isAdaRequest } from '../commands/devops-ada.ts';
 import { cancelDevopsRequestIn } from '../commands/devops-cancel.ts';
-import { devopsFollowFacts, runnerConnectedIn } from '../commands/devops-follow.ts';
+import { devopsFollowFacts, lastFinishedRepair, runnerConnectedIn } from '../commands/devops-follow.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -64,10 +65,17 @@ const devopsClose: ActionDef<DevopsCloseP> = {
       if (typeof next === 'string') return { ...base, refuse: `--by: ${next}` };
     }
     const open = OPEN.has(String(r.status));
-    if (open && p.outcome !== 'not_needed' && p.outcome !== 'superseded')
+    // not_fixed on an open request: DevOps did not fix it, her own repair on it has a result (Card 71, design 4.5).
+    const repaired = !!lastFinishedRepair(r.ada_repairs);
+    if (
+      open &&
+      p.outcome !== 'not_needed' &&
+      p.outcome !== 'superseded' &&
+      !(p.outcome === 'not_fixed' && repaired)
+    )
       return {
         ...base,
-        refuse: `request ${r.id.slice(0, 8)} is still ${r.status}: close an open request only as not_needed or superseded`,
+        refuse: `request ${r.id.slice(0, 8)} is still ${r.status}: close an open request only as not_needed or superseded (or not_fixed after a repair of yours on it ended)`,
       };
     if (p.outcome === 'fixed' && r.status !== 'done')
       return {
@@ -131,7 +139,8 @@ const RepairP = z
     request: z.uuid().optional(),
     card: z.string().max(40).optional(),
     action: z.string().min(1).max(60),
-    params: z.record(z.string(), z.unknown()).default({}),
+    /** `--params '<json>'` arrives as text through the flat flag parsing. */
+    params: RepairParamsFlagSchema,
   })
   .refine((p) => p.request || p.card, {
     message: 'name the --request (or the --card when no DevOps can take a request)',

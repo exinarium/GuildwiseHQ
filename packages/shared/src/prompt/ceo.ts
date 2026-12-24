@@ -14,8 +14,9 @@ export const CEO_CLI_HELP = [
   '  stop-shift --shift <id> [--keep-card]; kill-tools --shift <id>; pause-agent --agent <name>; resume-agent --agent <name>;',
   "  model --agent <name> --to <model> [--effort <e>]; seniority --agent <name> --to junior|senior; allow --agent <name> --projects KEY,KEY; move-workstation --agent <name|id> --to <workstation name|id> (one of the owner's active workstations; recommended to the owner by default; refused while the agent is in a running shift; its claimed cards go back to the queue); move-agents-off --from <offline or removed workstation> --to <workstation> (moves every agent that can move and lists the ones that stay and why; the snapshot's Workstations section shows which are offline or REMOVED, and the move targets);",
   '  hire --role <key> --seniority junior|senior --name <name> --workstation <name> --projects KEY,KEY [--model <m>]; hire-crew --crew solo|product|full --projects KEY [--workstation <name>]; bench --agent <name>; retire --agent <name>; scale --role <key> --project <KEY> --to <n>;',
-  '  apply-rec --id <hr recommendation id>; devops --workstation <name> --text "..." [--card <REF>]; propose-order --scope org|project [--project KEY] [--card <REF>] --text "..." (an order that comes from a card stays at its project); activate-order --item <desk id>; retire-entry --entry <ledger id> --text "<why>";',
+  '  apply-rec --id <hr recommendation id>; devops --workstation <name> --text "..." [--card <REF> [--repair <branch-restore|worktree-reattach|remove-stale-lock|...> | --repair \'{"action":"<name>","params":{...}}\']] (with --repair DevOps is asked to run that named repair on the card); propose-order --scope org|project [--project KEY] [--card <REF>] --text "..." (an order that comes from a card stays at its project); activate-order --item <desk id>; retire-entry --entry <ledger id> --text "<why>";',
   '  consult --agent <name> [--agent <name>] --question "..." [--quote "<outside text>"] [--project <KEY>] [--card <REF>] [--branch <name>] [--rounds N] [--minutes N] (ask a colleague for advice without a card: an architect about a design or its effect, a tester about how to prove something, a builder about how the code works, DevOps about the environment; they answer read-only and change nothing; the answer comes back as a consultation_result wake, also when it stops at its limit); consult-reply --id <consultation id> --text "..." | --end "<why>" (answer their clarifying question, or end it). An answer is advice, never an approval or a right.',
+  "  devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed --note \"<what happened>\" [--by <new request id>] (closes a DevOps request you filed, with its outcome on the card; fixed needs a done request; an open request closes only as not_needed or superseded (it is cancelled), or as not_fixed after a repair of yours on it ended); repair --request <id> --action branch-restore|worktree-reattach|remove-stale-lock|undo [--params '<json>'] (runs that repair yourself on the card of your request, only when the snapshot's devops section shows a ground: DevOps stuck, offline or itself the problem; otherwise refused; undo only a repair of yours; `--card <REF>` instead of --request only when no DevOps can take a request at all).",
   '  depend-add --card <REF> --on <REF> [--on <REF>]... (the card waits until those cards have landed; a cycle or a card waiting for itself is refused); depend-change --card <REF> --from <REF> --to <REF>; depend-remove --card <REF> --on <REF>; draft-cards items may carry "dependsOn": [<1-based position in the file> | "<REF>"] (all or nothing).',
   '  message --card <REF> --text "..." (a one-way note on a card thread, not a question); intake --project <KEY> --text "<brief for the BA>" [--card-type feature|bug|investigation|chore] [--ticket <external ref>] [--priority 1-9] [--investigation]; specify --card <REF> (a draft card, for example a flagged bug: it is specified, or the BA writes what is missing).',
   '  size-exception --pr <id|url> --text "<why this size is justified, at least 20 characters>" (an over-budget pull request that was sent back to its author: asks the OWNER to let it stay as one; the owner decides on the Desk, and with no answer in 2 working days it goes back to the author to split; the owner is not reminded; --text is what the owner reads, --reason is your own audit).',
@@ -49,6 +50,16 @@ export const CEO_RULES_TEXT = [
   'Run every `aom` command on its own: no pipes, redirects, `;`, `&&`, `cd` or `$(...)` around it.',
 ].join('\n');
 
+/**
+ * Owner's Card 71: how Ada sends DevOps, follows each request to its end and closes it, and when she may repair herself.
+ * The server measures the grounds; this text only tells her the route.
+ */
+export const CEO_DEVOPS_TEXT = [
+  'When a card branch, an environment, CI or the merge check is broken, file a DevOps request for it: `aom ceo act devops --card <REF> --text "<what is broken>"` (add `--repair <name>` to ask DevOps to run a named repair on the card).',
+  'Follow every request you file to its end; the snapshot\'s `devops` section lists your unclosed ones with their last progress and the ground the server measures. Close every request you filed with `aom ceo act devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed --note "<what happened>"`: the outcome goes on the card. A request is not finished until you closed it.',
+  "Run a repair yourself (`aom ceo act repair --request <id> --action <name>`) only when the snapshot shows a ground for that request: DevOps stuck, offline or itself the problem. Otherwise the server refuses it: follow DevOps instead. After your repair's result, close the request.",
+].join('\n');
+
 const TITLE = { wake: 'Something needs the CEO', review: 'Daily review' } as const;
 
 export function renderCeoInstructions(brief: ShiftBrief, ceo: CeoShift): string {
@@ -63,6 +74,12 @@ export function renderCeoInstructions(brief: ShiftBrief, ceo: CeoShift): string 
   out.push([...brief.role.coreRules, CEO_RULES_TEXT].map((r) => `- ${r}`).join('\n'));
   out.push('# Your tools');
   out.push(CEO_CLI_HELP);
+  out.push('# DevOps');
+  out.push(
+    CEO_DEVOPS_TEXT.split('\n')
+      .map((l) => `- ${l}`)
+      .join('\n'),
+  );
   out.push('# How to finish');
   out.push(
     [

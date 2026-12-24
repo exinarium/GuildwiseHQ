@@ -1,4 +1,35 @@
+import { z } from 'zod';
 import type { RepairActionName } from '../devops/repair.ts';
+
+/** A flag value that may arrive as a JSON string through the flat `aom ceo act` flag parsing. */
+const fromJsonText = (v: unknown): unknown => {
+  if (typeof v !== 'string') return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+};
+
+/** The `--params '<json>'` of Ada's `repair` action: an object, or its JSON text. */
+export const RepairParamsFlagSchema = z
+  .preprocess(fromJsonText, z.record(z.string(), z.unknown()))
+  .default({});
+
+/**
+ * The `--repair` of Ada's `devops` action (Card 71): the Card 70 repair she asks DevOps to run on the card. A bare name
+ * (`--repair branch-restore`), `{ action, params }` or its JSON text. The catalogue check is `RepairRequestSchema`'s.
+ */
+export const DevopsRepairFlagSchema = z.preprocess(
+  (v) => {
+    const j = fromJsonText(v);
+    return typeof j === 'string' ? { action: j } : j;
+  },
+  z.object({
+    action: z.string().min(1).max(60),
+    params: z.record(z.string(), z.unknown()).optional(),
+  }),
+);
 
 /**
  * How Ada follows the DevOps requests she filed, and when she may run a repair herself (owner's Card 71). The thresholds

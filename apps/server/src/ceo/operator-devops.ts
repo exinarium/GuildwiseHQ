@@ -1,5 +1,11 @@
-import { followVerdict, REPAIR_GROUND_WORDS, type RepairGround } from '@aom/shared';
-import { devopsFollowFacts, followConditionCleared, runnerConnectedIn } from '../commands/devops-follow.ts';
+import { ADA_REPAIR_ACTIONS, followVerdict, REPAIR_GROUND_WORDS, type RepairGround } from '@aom/shared';
+import {
+  adaCloseHint,
+  devopsFollowFacts,
+  followConditionCleared,
+  lastFinishedRepair,
+  runnerConnectedIn,
+} from '../commands/devops-follow.ts';
 import type { Ctx } from '../context.ts';
 import { rows } from '../db/sql.ts';
 import type { Found } from './operator.ts';
@@ -77,15 +83,19 @@ export async function followDevopsRequests(ctx: Ctx, ceo: CeoState, now: Date): 
       });
       continue;
     }
+    // A repair of hers that finished on this request changes the state, so she is woken once more: to close it.
+    const repaired = lastFinishedRepair(r.ada_repairs);
     out.push({
       key: `devops:${id}:${verdict.cause}`,
       kind: 'devops_follow',
       projectId,
-      saw: CAUSE_WORDS[verdict.cause](id, String(r.status)),
+      saw: repaired
+        ? `${CAUSE_WORDS[verdict.cause](id, String(r.status))}; your repair ${repaired.action} finished ${repaired.decision.replaceAll('_', ' ')} and the request is not closed yet`
+        : CAUSE_WORDS[verdict.cause](id, String(r.status)),
       subject,
       cls: 'devops.request',
       needsJudgment: true,
-      state: `${r.status}:${verdict.cause}`,
+      state: `${r.status}:${verdict.cause}${repaired ? `:repair:${repaired.ref}:${repaired.decision}` : ''}`,
       wake: {
         cause: verdict.cause,
         urgent: verdict.urgent,
@@ -98,9 +108,14 @@ export async function followDevopsRequests(ctx: Ctx, ceo: CeoState, now: Date): 
           result: String(r.result_summary ?? '').slice(0, 500),
           lastProgressAt: facts.lastProgressAt.toISOString(),
           ...(verdict.why ? { ground: verdict.cause, why: verdict.why } : {}),
-          next: verdict.why
-            ? 'You may run `aom ceo act repair --request <id> --action <name>` (branch-restore, worktree-reattach, remove-stale-lock, undo), then close the request with devops-close.'
-            : 'Retry, file a new request, or close it with `aom ceo act devops-close --request <id> --outcome ... --note ...`.',
+          ...(repaired
+            ? { repair: { action: repaired.action, decision: repaired.decision, report: repaired.report } }
+            : {}),
+          next: repaired
+            ? adaCloseHint(id, String(r.status), repaired.decision)
+            : verdict.why
+              ? `You may run \`aom ceo act repair --request ${id} --action <name>\` (${ADA_REPAIR_ACTIONS.join(', ')}), then close the request with devops-close.`
+              : `Retry, file a new request, or close it with \`aom ceo act devops-close --request ${id} --outcome ... --note ...\`.`,
         },
       },
     });

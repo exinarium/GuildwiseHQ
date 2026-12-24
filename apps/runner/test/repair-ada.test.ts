@@ -8,7 +8,7 @@ import { CEO_ALLOWED } from '../src/devops/repair/registry.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
 import { setTipStore, TipStore } from '../src/git/pushable-tips.ts';
-import { MAINTENANCE_KINDS } from '../src/policy/maintenance.ts';
+import { MAINTENANCE_KINDS, MAINTENANCE_WORDS } from '../src/policy/maintenance.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -84,6 +84,12 @@ describe("Ada's repair (repair.run, caller ceo)", () => {
       'worktree-reattach',
     ]);
     expect(MAINTENANCE_KINDS).toContain('repair.ada');
+  });
+
+  it("the owner's consent line of the maintenance permission names Ada's repairs", () => {
+    const line = MAINTENANCE_WORDS.line('Acme');
+    expect(line).toContain('lets Ada run a named repair of a card branch or worktree');
+    expect(line).toContain('only when DevOps is stuck, offline or itself the problem');
   });
 
   it('refuses an action outside her list (not_for_ada) and audits it', async () => {

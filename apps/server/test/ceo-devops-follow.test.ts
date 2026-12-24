@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, type InvolvementLevel, involvementPreset } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { devopsResultsSection } from '../src/ceo/brief.ts';
 import { detectOperatorConditions } from '../src/ceo/operator.ts';
+import { buildSnapshot } from '../src/ceo/snapshot.ts';
 import { loadCeo } from '../src/ceo/state.ts';
 import { applyAdaRepairResult } from '../src/commands/devops-follow.ts';
 import { act, appoint, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
@@ -125,6 +127,74 @@ describe('devops-close: every request Ada opens ends closed by her, outcome on t
     const res = await ada('devops-close', { request: id, outcome: 'not_needed', note: 'not mine anyway' });
     expect(res.status).toBe('refused');
     expect(JSON.stringify(res)).toMatch(/not filed by you/);
+  });
+});
+
+describe('devops --repair: Ada names a Card 70 repair for DevOps on the card (design 4.4a)', () => {
+  it('a bare name or the JSON text is stored on the request DevOps reads', async () => {
+    const card = await w.card();
+    const bare = await ada('devops', {
+      workstation: wsName,
+      card: card.ref,
+      text: 'The worktree is detached: put it back on its branch',
+      repair: 'worktree-reattach',
+    });
+    expect(bare.status, JSON.stringify(bare)).toBe('executed');
+    expect((await requestOf(String(bare.result.requestId))).repair).toEqual({
+      action: 'worktree-reattach',
+      params: {},
+    });
+    const json = await ada('devops', {
+      workstation: wsName,
+      card: card.ref,
+      text: 'A stale git lock stops the card',
+      repair: '{"action":"remove-stale-lock","params":{}}',
+    });
+    expect(json.status, JSON.stringify(json)).toBe('executed');
+    expect((await requestOf(String(json.result.requestId))).repair).toMatchObject({
+      action: 'remove-stale-lock',
+    });
+  });
+
+  it('an unknown repair, list, or a repair with no card is refused and nothing is filed', async () => {
+    const card = await w.card();
+    const count = async () => Number((await q('SELECT count(*)::int AS n FROM devops_requests'))[0]!.n);
+    const n = await count();
+    for (const repair of ['format-the-disk', 'list'])
+      expect(
+        (await ada('devops', { workstation: wsName, card: card.ref, text: 'fix the card branch', repair }))
+          .status,
+      ).toBe('refused');
+    const noCard = await ada('devops', { workstation: wsName, text: 'fix it', repair: 'branch-restore' });
+    expect(noCard.status).toBe('refused');
+    expect(JSON.stringify(noCard)).toMatch(/only on a request for a card/);
+    expect(await count()).toBe(n);
+  });
+});
+
+describe('what Ada reads: the snapshot devops section and the result brief (design 4.8)', () => {
+  it('lists her unclosed requests with the last progress and the ground the server measures', async () => {
+    await q(`UPDATE devops_requests SET ada_closed_at=now() WHERE ada_closed_at IS NULL`);
+    const { card, id } = await filed();
+    const snap = async () => buildSnapshot(w.t.app.ctx, orgId, 'devops');
+    let s = await snap();
+    expect(s).toContain(`request=${id} status=queued card=${card.ref}`);
+    expect(s).toMatch(/last_progress=\S+/);
+    expect(s).toContain('ground=none: follow DevOps, a repair is refused');
+    await q(`UPDATE agents SET paused_at=now() WHERE is_devops`);
+    s = await snap();
+    expect(s).toContain(
+      'ground=offline (no DevOps engineer is available on the workstation): repair allowed',
+    );
+    await ada('devops-close', { request: id, outcome: 'not_needed', note: 'not needed any more' });
+    expect(await snap()).not.toContain(`request=${id}`);
+  });
+
+  it('the DevOps result brief names devops-close', () => {
+    const text = devopsResultsSection([
+      { reason: 'devops_result', subject_id: randomUUID(), detail: { status: 'done', summary: 'ok' } },
+    ]);
+    expect(text).toContain('aom ceo act devops-close --request <id>');
   });
 });
 
@@ -257,6 +327,75 @@ describe('repair: only on a ground the server measures, with the reason recorded
     expect(after.ada_repairs[0]).toMatchObject({ decision: 'done', repairId: 'r-20261224-010101-abcdef' });
     const wakes = await q(`SELECT * FROM ceo_wakes WHERE org_id=$1 AND reason='repair_result'`, [orgId]);
     expect(wakes.length).toBe(1);
+  });
+
+  it('offline, her repair done, the request still open: one devops_follow wake asks her to close it, and she can', async () => {
+    await q(`UPDATE devops_requests SET ada_closed_at=now() WHERE ada_closed_at IS NULL`);
+    const { card, id } = await filed();
+    await q(`UPDATE agents SET paused_at=now() WHERE is_devops`);
+    const found = async () => {
+      const ceo = await loadCeo(w.t.app.ctx.pool, orgId);
+      return (await detectOperatorConditions(w.t.app.ctx, ceo!, w.t.clock.now())).filter(
+        (f) => f.kind === 'devops_follow',
+      );
+    };
+    const [before] = await found();
+    expect(before).toMatchObject({ key: `devops:${id}:offline`, state: 'queued:offline' });
+    const res = await ada('repair', { request: id, action: 'branch-restore', params: '{}' });
+    expect(res.status, JSON.stringify(res)).toBe('executed');
+    const cmd = (await commands()).at(-1)!;
+    await applyAdaRepairResult(
+      w.t.app.ctx,
+      cmd.payload,
+      true,
+      { id: 'r-20261224-020202-abcdef', decision: 'done', report: `${card.ref}: branch restored` },
+      undefined,
+    );
+    // the repair_result wake tells her to close the request
+    const resultWake = (
+      await q(
+        `SELECT detail FROM ceo_wakes WHERE org_id=$1 AND reason='repair_result' AND subject_id=$2::text`,
+        [orgId, id],
+      )
+    )[0]!;
+    expect(String(resultWake.detail.next)).toMatch(/devops-close --request/);
+    expect((await requestOf(id)).status).toBe('queued');
+    // the follow state changed with the finished repair: she is woken once more, and asked to close it
+    const [after] = await found();
+    expect(after?.key).toBe(`devops:${id}:offline`);
+    expect(after?.state).toBe(`queued:offline:repair:${cmd.payload.repairRef}:done`);
+    expect(after?.state).not.toBe(before?.state);
+    expect(String(after?.wake?.detail?.next)).toMatch(
+      /devops-close --request .* --outcome not_fixed\|not_needed/,
+    );
+    // not_fixed closes the open request after her repair (it is cancelled first), outcome on the card
+    const closed = await ada('devops-close', {
+      request: id,
+      outcome: 'not_fixed',
+      note: 'DevOps was offline; my branch-restore put the branch back',
+    });
+    expect(closed.status, JSON.stringify(closed)).toBe('executed');
+    const row = await requestOf(id);
+    expect(row.status).toBe('cancelled');
+    expect(row.ada_close_outcome).toBe('not_fixed');
+    expect(await found()).toHaveLength(0);
+  });
+
+  it('not_fixed on an open request with no repair of hers is still refused', async () => {
+    const { id } = await filed();
+    const res = await ada('devops-close', { request: id, outcome: 'not_fixed', note: 'gave up on it' });
+    expect(res.status).toBe('refused');
+    expect(JSON.stringify(res)).toMatch(/still queued/);
+  });
+
+  it('below Hands-off her repair is only a recommendation (devops.ada_repair: decide at Hands-off only)', async () => {
+    await setLevel('check_ins');
+    const { id } = await filed();
+    await q(`UPDATE agents SET paused_at=now() WHERE is_devops`);
+    const before = (await commands()).length;
+    const res = await ada('repair', { request: id, action: 'worktree-reattach', params: {} });
+    expect(res.status, JSON.stringify(res)).toBe('recommended');
+    expect((await commands()).length).toBe(before);
   });
 
   it('the workstation offline (runner not connected) is the owner’s: refused', async () => {

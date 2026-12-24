@@ -315,7 +315,8 @@ export const DEFAULT_CEO_POLICY: CeoPolicy = {
     'agent.scale': decide,
     'hr.apply_recommendation': decide,
     'devops.request': decide,
-    'devops.ada_repair': decide,
+    // Owner's Card 71: Ada's own repair is hers to decide at Hands-off only (the level row in involvement.ts).
+    'devops.ada_repair': recommend,
     'devops.approve': recommend,
     'delivery.approve_recipe': recommend,
     'deploy.release_test': recommend,

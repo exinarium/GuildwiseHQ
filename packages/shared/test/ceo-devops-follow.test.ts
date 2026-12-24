@@ -2,17 +2,28 @@ import { describe, expect, it } from 'vitest';
 import {
   ACTION_CLASSES,
   ADA_REPAIR_ACTIONS,
+  applyInvolvement,
+  type CeoPolicy,
   CommandPayloadSchemas,
+  clonePolicy,
+  DEFAULT_CEO_POLICY,
   DEVOPS_FOLLOW,
   type DevopsFollowFacts,
+  DevopsRepairFlagSchema,
   devopsEvents,
+  evaluatePolicy,
   followVerdict,
+  HARD_NEVER,
+  involvementGovernedRows,
+  involvementPreset,
   isAdaRepairAction,
   OPERATOR_KINDS,
   OPERATOR_ORDER,
   REPAIR_ACTION_NAMES,
+  RepairParamsFlagSchema,
   repairGround,
 } from '../src/index.ts';
+import { CEO_CLI_HELP, CEO_DEVOPS_TEXT, renderCeoInstructions } from '../src/prompt/ceo.ts';
 
 const now = new Date('2026-12-24T03:00:00Z');
 const ago = (min: number) => new Date(now.getTime() - min * 60_000);
@@ -138,5 +149,71 @@ describe('the allow-list and the wiring', () => {
         why: 'no progress for 31 minutes',
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("Ada's instructions: the DevOps block and the help name devops-close and repair (design 4.8)", () => {
+  const brief = {
+    agent: { name: 'Ada' },
+    role: { instructions: 'Lead.', coreRules: [] },
+    shift: { outcomes: [] },
+  } as never;
+  it('the shift instructions carry the DevOps block: file, follow, close every request, repair only on a ground', () => {
+    const text = renderCeoInstructions(brief, { purpose: 'wake', brief: 'x' } as never);
+    expect(text).toContain('# DevOps');
+    expect(text).toContain('aom ceo act devops --card <REF>');
+    expect(text).toContain('Close every request you filed with `aom ceo act devops-close');
+    expect(text).toContain('only when the snapshot shows a ground');
+  });
+  it('the help lists devops-close, repair and devops --repair', () => {
+    expect(CEO_CLI_HELP).toContain(
+      'devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed',
+    );
+    expect(CEO_CLI_HELP).toContain(
+      'repair --request <id> --action branch-restore|worktree-reattach|remove-stale-lock|undo',
+    );
+    expect(CEO_CLI_HELP).toContain('[--repair <branch-restore');
+    expect(CEO_DEVOPS_TEXT.split('\n')).toHaveLength(3);
+  });
+  it('the --repair and --params flags take a name, an object or JSON text', () => {
+    expect(DevopsRepairFlagSchema.parse('branch-restore')).toEqual({ action: 'branch-restore' });
+    expect(DevopsRepairFlagSchema.parse('{"action":"undo","params":{"id":"r-1"}}')).toEqual({
+      action: 'undo',
+      params: { id: 'r-1' },
+    });
+    expect(DevopsRepairFlagSchema.parse({ action: 'worktree-reattach' })).toEqual({
+      action: 'worktree-reattach',
+    });
+    expect(DevopsRepairFlagSchema.safeParse('').success).toBe(false);
+    expect(RepairParamsFlagSchema.parse('{"id":"r-1"}')).toEqual({ id: 'r-1' });
+    expect(RepairParamsFlagSchema.parse(undefined)).toEqual({});
+    expect(RepairParamsFlagSchema.safeParse('not json').success).toBe(false);
+  });
+});
+
+describe('devops.ada_repair by involvement level: decide at Hands-off, recommend otherwise', () => {
+  const CLS = 'devops.ada_repair';
+  const at = (level: 'hands_on' | 'check_ins' | 'hands_off'): CeoPolicy => ({
+    ...clonePolicy(DEFAULT_CEO_POLICY),
+    involvement: involvementPreset(level),
+  });
+  const verdict = (p: CeoPolicy) => evaluatePolicy(applyInvolvement(p), CLS, { confidence: 0.9 }).verdict;
+
+  it('is recommended by default (Hands-on) and at Check-ins, decided at Hands-off', () => {
+    expect(DEFAULT_CEO_POLICY.classes[CLS]?.mode).toBe('recommend');
+    expect(verdict(DEFAULT_CEO_POLICY)).toBe('recommend');
+    expect(verdict(at('hands_on'))).toBe('recommend');
+    expect(verdict(at('check_ins'))).toBe('recommend');
+    expect(verdict(at('hands_off'))).toBe('allow');
+  });
+
+  it('is a governed level row, and a stored never is never lifted', () => {
+    const find = (p: CeoPolicy) => involvementGovernedRows(p).find((r) => r.key === CLS);
+    expect(find(at('hands_off'))).toMatchObject({ kind: 'class', mode: 'decide' });
+    expect(find(at('check_ins'))).toMatchObject({ kind: 'class', mode: 'recommend' });
+    const never = at('hands_off');
+    never.classes[CLS] = { mode: 'never' };
+    expect(verdict(never)).toBe('deny');
+    expect(HARD_NEVER).not.toContain(CLS);
   });
 });

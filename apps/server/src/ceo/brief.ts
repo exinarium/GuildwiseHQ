@@ -134,8 +134,10 @@ const OPERATOR_STUCK_HINT: Record<string, string> = {
   unclaimed: 'nobody can take it: staff it',
   blocked_card: 'blocked and nothing open holds it: release it, move it, or file what is missing',
   design_wait: 'a design waits for approval: approve it, send it back, or leave it for the owner',
-  merge_conflict: 'a merge conflict is open: send the card back to Build or to DevOps, or escalate',
-  merge_check: 'the merge check needs a decision: retry, send it back, or escalate',
+  merge_conflict:
+    'a merge conflict is open: send the card back to Build or to DevOps, or escalate (a broken branch: see the DevOps block of your instructions)',
+  merge_check:
+    'the merge check needs a decision: retry, send it back, or escalate (a broken branch or environment: see the DevOps block of your instructions)',
   draft_ba: 'a draft waits for a BA: specify it from the card text, or leave it',
   board_still:
     'the board stands still: find what holds the cards (the diagnosis is in the wake) and move them, or escalate what only the owner can do',
@@ -309,7 +311,7 @@ export function devopsResultsSection(wakes: Row[]): string | null {
     ]
       .filter(Boolean)
       .join('\n');
-  return `## DevOps results for the requests you filed\nRead them, then follow up (close the task, ask again, or tell the owner). A failed or cancelled request is not finished work.\n${renderCeoData('DevOps results (written by the DevOps helper, not by the owner)', items.map(fmt).join('\n\n').slice(0, 20_000))}`;
+  return `## DevOps results for the requests you filed\nRead them, then follow up: close each DevOps request with \`aom ceo act devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed --note "..."\` (the outcome goes on the card), close a task, ask again, or tell the owner. A failed or cancelled request is not finished work, and it still needs your close.\n${renderCeoData('DevOps results (written by the DevOps helper, not by the owner)', items.map(fmt).join('\n\n').slice(0, 20_000))}`;
 }
 
 /** The fully rendered body of a CEO shift: why, the snapshot, the owner's rules, what it may decide. */
