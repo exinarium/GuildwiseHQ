@@ -18,13 +18,14 @@ import {
   streamId,
   workflowHasTestStage,
 } from '@aom/shared';
+import { featureEnabled, loadOrg } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard, loadVisibleProject } from '../authz/scope.ts';
 import { resolveWorkflow } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
-import { badRequest, conflict, notFound, unprocessable } from '../errors.ts';
+import { badRequest, conflict, HttpError, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { mockFieldsAllowed } from './cards.ts';
 import { cardMessage, projectScope, userActor } from './common.ts';
@@ -467,9 +468,27 @@ export async function reopenPhase(
   await withAppendTx(ctx.pool, async (tx) => {
     const { phase, project } = await lockPhase(tx, user.id, phaseId);
     assertActive(project);
+    // The phase's own organization decides, not the one the request was made in.
+    if (!(await phasesOn(tx, project.org_id)))
+      throw new HttpError(
+        403,
+        'feature_disabled',
+        `Phases are not enabled for the organization of ${project.key}: the phase cannot be reopened`,
+      );
     await ctx.store.append(await reopenEvents(tx, phase, userBy(user.id), reason), { tx });
   });
   ctx.services.dispatcher.trigger();
+}
+
+async function phasesOnForProject(tx: Queryable, projectId: string): Promise<boolean> {
+  const p = await one(tx, 'SELECT org_id FROM projects WHERE id=$1', [projectId]);
+  return !!p && (await phasesOn(tx, p.org_id));
+}
+
+/** Whether the organization has the phases feature on. */
+async function phasesOn(tx: Queryable, orgId: string): Promise<boolean> {
+  const org = await loadOrg(tx, orgId);
+  return !!org && featureEnabled(org, 'phases');
 }
 
 /**
@@ -801,7 +820,12 @@ export async function bugJoinEvents(
       `Bug ${bugRef} was filed after finalize and joined the phase: the phase waits for it.`,
     ),
   ];
-  if ((opts.reopen ?? true) && ['reporting', 'awaiting_approval'].includes(phase.status))
+  // With the phases feature off the bug still joins the phase, but the phase is not reopened (filing never fails on it).
+  if (
+    (opts.reopen ?? true) &&
+    ['reporting', 'awaiting_approval'].includes(phase.status) &&
+    (await phasesOnForProject(tx, phase.project_id))
+  )
     events.push(...(await reopenEvents(tx, phase, systemBy, `bug ${bugRef} was filed after finalize`)));
   return events;
 }
