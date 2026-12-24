@@ -563,3 +563,20 @@ export async function buildOwnerContext(
 export async function buildChatBrief(ctx: Ctx, ceo: CeoState, agent: Row): Promise<string> {
   return buildOwnerBrief(ctx, ceo, agent);
 }
+
+/**
+ * GWP-600: the fixed "What you can read" section of a woken CEO shift in the runner's read box. It names only the reads the
+ * box and the server give (the repository names come from the project's repository rows, never from wake text).
+ */
+export function ceoReadableText(repoNames: readonly string[]): string {
+  return [
+    '## What you can read',
+    '',
+    'This shift runs in a read box on your workstation: you read, you never write a repository, and nothing leaves but your model calls and `aom`.',
+    '- The board and cards: `aom ceo snapshot`, `aom ceo show card <REF>`, `aom ceo search`.',
+    repoNames.length
+      ? `- Project code (read-only, listed under the readable folders): ${repoNames.join(', ')}. Designs on a card branch: \`git -C <clone> show <card-branch>:docs/investigations/<file>\`.`
+      : '- No project code is mounted for this batch.',
+    '- Secret files (.env, keys, certificates) are not readable, and runner, service, env, audit and server logs stay with the owner.',
+  ].join('\n');
+}
