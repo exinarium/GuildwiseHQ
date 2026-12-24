@@ -8,6 +8,7 @@ import {
   type MergeCheckRunPayload,
   type MergeCheckRunResult,
 } from '@aom/shared';
+import { revParseTree } from '../git/git.ts';
 
 /** What the command needs of the service: the runner's `MergeCheckClient`, a fake in tests. */
 export interface MergeCheckService {
@@ -33,6 +34,19 @@ export interface MergeCheckCommandDeps {
   /** Poll failures in a row before the job is given up as unavailable. */
   pollRetries?: number;
   sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * The runner's `treeOf`: the tree of `commit` in the repository's local clone, null when there is no clone or no such
+ * commit. The server keys what fails on a working branch by this tree, so it must be the real tree id.
+ */
+export function cloneTreeOf(
+  findRepo: (remoteUrlNormalized: string) => Promise<{ localPath: string } | undefined | null>,
+): MergeCheckCommandDeps['treeOf'] {
+  return async (remote, commit) => {
+    const repo = await findRepo(remote);
+    return repo ? revParseTree(repo.localPath, commit) : null;
+  };
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));

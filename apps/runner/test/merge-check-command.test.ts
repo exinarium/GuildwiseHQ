@@ -6,7 +6,10 @@ import type {
   MergeCheckRunPayload,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { MergeCheckCommands, type MergeCheckService } from '../src/merge-check/command.ts';
+import { cloneTreeOf, MergeCheckCommands, type MergeCheckService } from '../src/merge-check/command.ts';
+import { cleanupTmp, makeRepo, sh } from './helpers.ts';
+
+cleanupTmp();
 
 const JOB = '019e3f6a-7b1c-7a2d-8c3e-0123456789d1';
 const BASE = 'a'.repeat(40);
@@ -183,5 +186,46 @@ describe('mergecheck.run', () => {
     const s = new FakeService(result());
     expect(await commands(s).cancel(JOB)).toEqual({ cancelled: true });
     expect(s.cancelled).toEqual([JOB]);
+  });
+});
+
+describe("the runner's treeOf, on a real clone", () => {
+  it('reads the tree of a commit, not the commit itself', async () => {
+    const repo = makeRepo();
+    const head = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+    const tree = sh(repo.clone, 'git', ['rev-parse', 'HEAD^{tree}']);
+    const treeOf = cloneTreeOf(async (n) =>
+      n === repo.remoteNormalized ? { localPath: repo.clone } : undefined,
+    );
+    expect(tree).not.toBe(head);
+    expect(await treeOf(repo.remoteNormalized, head)).toBe(tree);
+  });
+
+  it('is null for a commit the clone does not have, or a repository without a clone', async () => {
+    const repo = makeRepo();
+    const head = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+    const treeOf = cloneTreeOf(async (n) =>
+      n === repo.remoteNormalized ? { localPath: repo.clone } : undefined,
+    );
+    expect(await treeOf(repo.remoteNormalized, '0'.repeat(40))).toBeNull();
+    expect(await treeOf('example.org/elsewhere', head)).toBeNull();
+  });
+
+  it('answers mergecheck.run with the real tree of the tested base', async () => {
+    const repo = makeRepo();
+    const head = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+    const tree = sh(repo.clone, 'git', ['rev-parse', 'HEAD^{tree}']);
+    const done = result();
+    const s = new FakeService({ ...done, tested: done.tested ? { ...done.tested, base: head } : null });
+    const c = new MergeCheckCommands({
+      service: s,
+      originTip: async () => ({ sha: head }),
+      treeOf: cloneTreeOf(async () => ({ localPath: repo.clone })),
+      progress: () => {},
+      waitMs: 1,
+      sleep: async () => {},
+    });
+    const r = await c.run(payload());
+    expect(r).toMatchObject({ status: 'done', baseTree: tree });
   });
 });

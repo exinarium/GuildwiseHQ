@@ -373,7 +373,6 @@ import {
   git,
   originAuth,
   originTip,
-  revParse,
   setBranchMoveLog,
   setBranchMoveRecorder,
   setEmptyRefLog,
@@ -450,7 +449,7 @@ import {
   reportOf,
 } from './mcp/plugins.ts';
 import { MergeCheckClient } from './merge-check/client.ts';
-import { MergeCheckCommands } from './merge-check/command.ts';
+import { cloneTreeOf, MergeCheckCommands } from './merge-check/command.ts';
 import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
@@ -5819,10 +5818,7 @@ export class Runner {
         const sha = await originTip(repo.localPath, branch, a ?? undefined);
         return sha ? { sha } : { why: `origin has no branch ${branch}` };
       },
-      treeOf: async (remote, commit) => {
-        const repo = await this.findRepo(remote);
-        return repo ? revParse(repo.localPath, `${commit}^{tree}`) : null;
-      },
+      treeOf: cloneTreeOf((n) => this.findRepo(n)),
       progress: (p) => void this.client.send('mergecheck.progress' as never, p as never),
     });
   }
