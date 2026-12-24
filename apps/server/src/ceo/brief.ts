@@ -573,7 +573,9 @@ export function ceoReadableText(repoNames: readonly string[]): string {
     '## What you can read',
     '',
     'This shift runs in a read box on your workstation: you read, you never write a repository, and nothing leaves but your model calls and `aom`.',
-    '- The board and cards: `aom ceo snapshot`, `aom ceo show card <REF>`, `aom ceo search`.',
+    '- The board and cards: `aom ceo snapshot`, `aom ceo show card <REF>` (with its Merge state block), `aom ceo search`.',
+    '- CI runs of a project: `aom ceo show ci <PROJECT>` (the last runs, an open failing streak and its fix card).',
+    '- Shift logs of this organization: `aom ceo diag workstation <name> --kind shifts` lists them; add `--name <shiftId>.jsonl` to read one.',
     repoNames.length
       ? `- Project code (read-only, listed under the readable folders): ${repoNames.join(', ')}. Designs on a card branch: \`git -C <clone> show <card-branch>:docs/investigations/<file>\`.`
       : '- No project code is mounted for this batch.',
