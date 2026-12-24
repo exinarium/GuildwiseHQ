@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -215,8 +215,8 @@ describe.skipIf(!enabled)(
   'real Claude Code sandbox with generated settings (skipped without claude + bwrap)',
   () => {
     it('GWP-574: the agent shell reads none of the sign-in folders (default, *-gw-*, moved, chosen, made later)', async () => {
-      mkdirSync(homeBase(), { recursive: true });
-      const home = realpathSync(mkdtempSync(join(homeBase(), 'h-')));
+      // Outside /home: Claude Code's own sandbox hides everything under /home, which would hide the ordinary file too.
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'h-')));
       const moved = join(home, 'moved');
       const chosen = join(home, 'chosen/acct');
       const mark = (d: string) => {
@@ -263,6 +263,7 @@ describe.skipIf(!enabled)(
           else process.env[k] = saved[i];
         });
         setOwnerSignInDirs(() => []);
+        rmSync(home, { recursive: true, force: true });
       }
     }, 120_000);
 
