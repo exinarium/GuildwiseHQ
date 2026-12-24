@@ -53,6 +53,11 @@ const TEXTS: Record<string, string> = {
   online_install:
     "reinstall-packages installs offline from the package store only; a registry install is not a repair action. The card's next shift asks for the locked install with `aom devops install <tool>`. Nothing was moved.",
   unsupported: 'This workstation cannot run that repair.',
+  not_for_ada:
+    'Ada may run only branch-restore, worktree-reattach, remove-stale-lock and undo of her own repairs; DevOps or the owner does the rest.',
+  permission_off:
+    'The maintenance permission is off on this computer, so Ada cannot run this repair. The owner can switch it on in Settings.',
+  not_own_repair: 'Ada may undo only a repair she ran herself.',
 };
 
 export function refusal(rule: string, detail?: string): Refusal {

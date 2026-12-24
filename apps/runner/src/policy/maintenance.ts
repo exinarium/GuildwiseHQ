@@ -19,6 +19,8 @@ export const MAINTENANCE_KINDS = [
   'ci.rerun',
   'review.benchmark.main_signin',
   'tool.folder.restore',
+  /** Ada runs a named repair of a card branch or worktree when DevOps is stuck, offline or the problem (Card 71). */
+  'repair.ada',
 ] as const;
 export type MaintenanceKind = (typeof MAINTENANCE_KINDS)[number];
 
@@ -62,6 +64,8 @@ export const MAINTENANCE_DESCRIPTION: Readonly<Record<MaintenanceKind, string>> 
   'ci.rerun': 'Re-run CI',
   'review.benchmark.main_signin': 'Run the review benchmark with your main sign-in',
   'tool.folder.restore': 'Put back a tool folder it changed',
+  'repair.ada':
+    'Ada runs a named repair of a card branch or worktree when DevOps is stuck, offline or itself the problem',
 };
 
 /** Pure: is the permission on for exactly this organization in this policy. */

@@ -78,6 +78,7 @@ import {
   type ResumeState,
   RUNTIME_GUARANTEES,
   renderCardAttachments,
+  type RepairRunPayload,
   renderReadableFolders,
   type ServerToRunnerOf,
   SHIFT_LIMIT_SOURCE_LABEL,
@@ -244,12 +245,13 @@ import {
   maintenanceSweepLine,
 } from '../devops/maintenance-actions.ts';
 import { REINSTALL_BUDGET_MS } from '../devops/repair/actions/reinstall-packages.ts';
+import { adaRepairCommand } from '../devops/repair/ada.ts';
 import { REPAIR_START_WAIT_MS, repairHolds, waitRepairDone } from '../devops/repair/busy.ts';
 import { runRepairCheckWith } from '../devops/repair/check-runner.ts';
 import { prepareInstallRunner } from '../devops/repair/install-runner.ts';
 import { markWorktree } from '../devops/repair/marks.ts';
 import { repairRpc, repairStatusRpc } from '../devops/repair/rpc.ts';
-import type { ShiftControl, StopEvidence } from '../devops/repair/types.ts';
+import type { RepairResult, ShiftControl, StopEvidence } from '../devops/repair/types.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -4602,6 +4604,41 @@ export class ShiftSupervisor {
       params ?? {},
     );
     return { ok: true, result } as IpcRpcResponse;
+  }
+
+  /**
+   * Owner's Card 71: Ada's repair, from the server's `repair.run` command (not a shift). Any running shift of the card, a
+   * DevOps shift included, refuses it, so it never races DevOps. The audit goes the same way as a DevOps repair's.
+   */
+  async adaRepair(p: RepairRunPayload, permitted: (orgId: string) => boolean): Promise<RepairResult> {
+    return adaRepairCommand(
+      {
+        dataDir: this.deps.paths.root,
+        worktreesRoot: this.deps.paths.worktrees,
+        policyRoot: localPolicyDir(),
+        protectedBranches: [],
+        ledger: this.ledger,
+        anyCardShift: (ref) =>
+          [...this.active.values()].some(
+            (a) => a.msg.brief?.card?.ref === ref || a.msg.devops?.card?.ref === ref,
+          ),
+        permitted,
+        ...(this.deps.serverTakesRepair?.() === true
+          ? {
+              sendAudit: (entry: Record<string, unknown>) => {
+                const full = { at: new Date().toISOString(), ...entry };
+                try {
+                  appendFileSync(join(this.deps.paths.logs, 'devops-audit.jsonl'), `${JSON.stringify(full)}\n`, {
+                    mode: 0o600,
+                  });
+                } catch {}
+                void this.deps.transport.send('devops.audit', { entries: [full] });
+              },
+            }
+          : {}),
+      },
+      p,
+    );
   }
 
   private handlerFor(s: ActiveShift): ShiftIpcHandler {
