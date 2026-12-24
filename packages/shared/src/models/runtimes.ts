@@ -218,6 +218,10 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     devopsBox: true,
     devopsBoxNeedsHarness: true,
     devopsGuardShell: true,
+    // GWP-576: scans in the inner box and release prep in the narrowed outer box, both behind the guard shell (refused where
+    // the runner's guard shell does not cover every command Codex starts: `guardShellMissing`)
+    devopsScanInBox: true,
+    devopsPrepInBox: true,
   },
   [GEMINI_RUNTIME]: {
     runtime: GEMINI_RUNTIME,
@@ -229,6 +233,9 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     // the runner launches the Gemini CLI in its DevOps safety box: the inner box, and the outer box with the guard shell
     devopsBox: true,
     devopsGuardShell: true,
+    // GWP-576: a read-only scan runs in the inner box, release prep in the narrowed outer box, both with the guard shell
+    devopsScanInBox: true,
+    devopsPrepInBox: true,
   },
   [OPENCODE_RUNTIME]: {
     runtime: OPENCODE_RUNTIME,
@@ -247,13 +254,13 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
   },
 };
 
-/** Does the runner run this runtime's read-only DevOps scans in its inner box (opencode)? False for Claude Code. */
+/** Does the runner run this runtime's read-only DevOps scans in its inner box (opencode, the Gemini CLI, Codex)? False for Claude Code. */
 export const devopsScanInBox = (runtime: string): boolean => {
   const g = RUNTIME_GUARANTEES[runtime];
   return g?.devopsScanInBox === true && g.devopsGuardShell === true;
 };
 
-/** Does the runner run this runtime's DevOps release prep in its outer box (opencode)? False for Claude Code. */
+/** Does the runner run this runtime's DevOps release prep in its outer box (opencode, the Gemini CLI, Codex)? False for Claude Code. */
 export const devopsPrepInBox = (runtime: string): boolean => {
   const g = RUNTIME_GUARANTEES[runtime];
   return g?.devopsPrepInBox === true && g.devopsGuardShell === true;
