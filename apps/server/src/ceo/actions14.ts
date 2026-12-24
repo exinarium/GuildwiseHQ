@@ -4,8 +4,8 @@ import {
   CHECK_RUNS_UNAVAILABLE,
   type ChecklistItem,
   type CheckRunRecord,
-  checkRunRefusal,
   type ConsultationPart,
+  checkRunRefusal,
   DESK_SUBKIND,
   type FinishWithGapParams,
   FinishWithGapParamsSchema,
@@ -27,7 +27,7 @@ import {
 import { type GapDecision, resolveRequirementGapIn } from '../commands/finalize.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
-import { agentByName, ceoBy, cardOf, itemScope, refuse, truncate } from './actions.ts';
+import { agentByName, cardOf, ceoBy, itemScope, refuse, truncate } from './actions.ts';
 import type { ActionDef, Prepared } from './types.ts';
 
 /**
