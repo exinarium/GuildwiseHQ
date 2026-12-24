@@ -72,6 +72,15 @@ export interface Prepared {
   situation?: string | undefined;
   /** The agent the action is about, for per-agent counters. */
   targetAgentId?: string | undefined;
+  /** The call deploys to a production target or a live environment (owner-only for a wake). */
+  production?: boolean | undefined;
+  /**
+   * The call acts on the CEO agent herself (owner-only for a wake). Set before any own refusal, so the owner-only floor
+   * records the attempt.
+   */
+  targetsSelf?: boolean | undefined;
+  /** The call reads something owner-only (secrets, server or runner logs). */
+  secretRead?: boolean | undefined;
 }
 
 export interface Executed {

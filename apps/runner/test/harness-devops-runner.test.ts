@@ -5,6 +5,7 @@ import { FileAuthority } from '../src/policy/authority.ts';
 import { HeldStore } from '../src/policy/held.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { type Harness, startHarness } from './harness.ts';
+import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
 import { makeDevopsStart } from './vault-fixtures.ts';
@@ -104,12 +105,15 @@ const stepKinds = (env: { harness: Harness }) =>
   ((env.harness.runner as any).approvals.listSteps() as { kind: string }[]).map((s) => s.kind);
 
 describe.each(['gemini', 'codex'] as const)('GWP-509: DevOps on %s in the runner', (runtime) => {
+  if (runtime === 'codex') liftCodexToolFormRefusal();
   // Codex runs the box only in the runner's harness sandbox
   const env0 = runtime === 'codex' ? { harness: true } : {};
-  const OUTER = devopsWorkProblem(runtime, MODEL[runtime], 'outer', {
-    ...env0,
-    guardShellMissing: NO_GUARD,
-  }) as string;
+  // read when a test runs (after the describe block's set-up)
+  const outer = (): string =>
+    devopsWorkProblem(runtime, MODEL[runtime], 'outer', {
+      ...env0,
+      guardShellMissing: NO_GUARD,
+    }) as string;
 
   it('a request starts in the inner box', async () => {
     const env = await runner(runtime, async (_input, ctl) => done(ctl), env0);
@@ -154,8 +158,8 @@ describe.each(['gemini', 'codex'] as const)('GWP-509: DevOps on %s in the runner
   }, 90_000);
 
   it('without the guard shell, an approved outside job is refused naming the reason; nothing held, no session', async () => {
-    expect(OUTER).toContain('approval ceiling');
-    expect(OUTER).toContain(NO_GUARD);
+    expect(outer()).toContain('approval ceiling');
+    expect(outer()).toContain(NO_GUARD);
     const env = await runner(runtime, async (_input, ctl) => done(ctl), { ...env0, guardShell: NO_GUARD });
     const msg = devopsMsg(runtime, env.agentId);
     (env.harness.runner as any).approved().record(msg.devops.requestId, msg);
@@ -165,7 +169,7 @@ describe.each(['gemini', 'codex'] as const)('GWP-509: DevOps on %s in the runner
       (m) => m.shiftId === msg.shiftId,
       60_000,
     );
-    expect(rejected.detail).toBe(`runtime_role_refused: ${OUTER}`);
+    expect(rejected.detail).toBe(`runtime_role_refused: ${outer()}`);
     expect(env.adapter.inputs).toHaveLength(0);
     noHolds(env);
   }, 90_000);
@@ -179,7 +183,7 @@ describe.each(['gemini', 'codex'] as const)('GWP-509: DevOps on %s in the runner
       (m) => m.shiftId === msg.shiftId,
       60_000,
     );
-    expect(rejected.detail).toBe(`runtime_role_refused: ${OUTER}`);
+    expect(rejected.detail).toBe(`runtime_role_refused: ${outer()}`);
     expect(env.adapter.inputs).toHaveLength(0);
     noHolds(env);
   }, 90_000);

@@ -39,9 +39,14 @@ test('the result lists ran, all skipped and did not run, and is not ok when stor
     'hygiene: NOT RUN (did not run)',
   ]);
   assert.equal(r.ok, false);
-  const good = outsideSessionResult(specOf(t('storage-vault', 'passed'), t('approval-passkey', 'passed')), [
-    ...LOCAL_APPROVAL_PROJECTS,
-  ]);
+  const good = outsideSessionResult(
+    specOf(
+      t('storage-vault', 'passed'),
+      t('approval-passkey', 'passed'),
+      t('maintenance-vault-file', 'passed'),
+    ),
+    [...LOCAL_APPROVAL_PROJECTS],
+  );
   assert.equal(good.ok, true);
 });
 

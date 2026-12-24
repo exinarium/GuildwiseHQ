@@ -1,8 +1,12 @@
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BacklogFilter,
+  CEO_ACTIONS,
   CEO_ROLE_KEY,
   type CeoRpc,
   CeoRpcSchema,
+  maskSecrets,
+  ownerOnlyOf,
   type RunnerDiagnosticsRequest,
   renderCeoData,
   streamId,
@@ -26,6 +30,7 @@ import {
   type CallOrigin,
   defaultKey,
   makeEnv,
+  ownerOnlyReason,
   ownerPrincipal,
   recommendOnItem,
   runAction,
@@ -187,6 +192,7 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
     const agent = await one(ctx.pool, 'SELECT role_key FROM agents WHERE id=$1', [shift.agent_id]);
     if (!agent || agent.role_key !== CEO_ROLE_KEY)
       return [false, undefined, 'not_ceo: only the CEO may use `aom ceo`'];
+    await recordUnknownAction(ctx, shift, params);
     return [
       false,
       undefined,
@@ -358,6 +364,8 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
       }
       case 'diag': {
         // Full power only: the owner's own turn, on the Owner's own workstation with the opt-in on. Read-only and masked.
+        // A wake reads its organization's shift logs only; any other kind is an owner-only read, refused and recorded.
+        if (kind === 'wake') return await wakeDiag(ctx, call, rpc);
         if (kind !== 'owner' || !turn)
           return [
             false,
@@ -579,6 +587,7 @@ async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }
     return [
       `${c.ref} id=${c.id} status=${c.status} stage=${c.stage} priority=${c.priority} rework=${c.rework_round} agent=${c.agent_name ?? '-'}${c.retry_after ? ` backoff_until=${new Date(c.retry_after).toISOString()}` : ''}`,
       ...(decided?.n ? [`Ada's decisions on this card: ${decided.n} (aom ceo show decision ${c.ref})`] : []),
+      mergeStateBlock(c),
       renderCeoData(
         `Card ${c.ref}`,
         `${c.title}\n\nRecent thread:\n${msgs
@@ -621,6 +630,7 @@ async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }
       : 'shift not found';
   }
   if (rpc.kind === 'document') return showDocument(ctx, orgId, ref);
+  if (rpc.kind === 'ci') return showCi(ctx, orgId, ref);
   if (rpc.kind === 'project') {
     const p = await one(
       ctx.pool,
@@ -639,6 +649,141 @@ async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }
   return w
     ? `${w.name} id=${w.id} connected=${w.connected} runner=${w.runner_version ?? '?'} runtimes=${JSON.stringify(w.runtimes)}`
     : 'workstation not found';
+}
+
+/** The "Merge state" block of `aom ceo show card`: how the card's work reaches the working branch, from the card's own row. */
+export function mergeStateBlock(c: Row): string {
+  const at = (v: unknown): string => (v ? new Date(v as string).toISOString() : '-');
+  return [
+    'Merge state:',
+    `  completion=${c.finalize_action ?? '-'} finalize=${c.finalize_state ?? (c.merged_into_working_at ? 'done' : '-')} merged_into_working=${at(c.merged_into_working_at)}`,
+    ...(c.finalize_error ? [`  last error: ${maskSecrets(String(c.finalize_error)).slice(0, 300)}`] : []),
+  ].join('\n');
+}
+
+/**
+ * `aom ceo show ci <PROJECT>`: the last CI runs of the project, any open failing streak and its fix card. Read-only, this
+ * organization's project only.
+ */
+export async function showCi(ctx: Ctx, orgId: string, ref: string): Promise<string> {
+  const p = await one(
+    ctx.pool,
+    `SELECT id, key FROM projects WHERE org_id=$1 AND (key=upper($2) OR id::text=$2)`,
+    [orgId, ref],
+  );
+  if (!p) return 'project not found';
+  const runs = await rows(
+    ctx.pool,
+    `SELECT repo_name, path, commit, trigger, status, error, jobs, requested_at FROM ci_runs
+      WHERE org_id=$1 AND project_id=$2 ORDER BY requested_at DESC LIMIT 10`,
+    [orgId, p.id],
+  );
+  const streaks = await rows(
+    ctx.pool,
+    `SELECT s.env, s.opened_at, c.ref AS fix_ref FROM ci_streaks s
+       LEFT JOIN ci_fix_cards f ON f.streak_id = s.streak_id
+       LEFT JOIN cards c ON c.id = f.card_id AND c.org_id = $2
+      WHERE s.project_id=$1 AND s.closed_at IS NULL ORDER BY s.opened_at DESC`,
+    [p.id, orgId],
+  );
+  const failingJobs = (jobs: unknown): string => {
+    const list = Array.isArray(jobs) ? (jobs as { name?: unknown; status?: unknown }[]) : [];
+    const bad = list.filter((j) => j && j.status !== 'passed').map((j) => String(j.name ?? '?'));
+    return bad.length ? ` failing: ${bad.slice(0, 5).join(', ')}` : '';
+  };
+  return [
+    `CI of ${p.key}:`,
+    ...(runs.length
+      ? runs.map(
+          (r) =>
+            `- ${new Date(r.requested_at).toISOString()} ${r.repo_name} ${String(r.commit).slice(0, 12)} ${r.trigger} ${r.status}${r.status === 'passed' ? '' : failingJobs(r.jobs)}${r.error ? ` error: ${maskSecrets(String(r.error)).slice(0, 200)}` : ''}`,
+        )
+      : ['- no CI runs yet']),
+    ...(streaks.length
+      ? streaks.map(
+          (s) =>
+            `Open failing streak on ${s.env} since ${new Date(s.opened_at).toISOString()}, fix card: ${s.fix_ref ?? 'none'}`,
+        )
+      : ['No open failing streak.']),
+  ].join('\n');
+}
+
+/**
+ * A woken CEO reads shift logs of its own organization, and nothing else of the runner (GWP-600 decision 4.3): without
+ * `--name` the server lists the organization's recent shifts from its own table; with it, the shift must belong to the
+ * organization. Anything else is an owner-only read, refused and recorded.
+ */
+async function wakeDiag(ctx: Ctx, call: CeoCall, rpc: Extract<CeoRpc, { op: 'diag' }>): Promise<Reply> {
+  const { orgId, agent, origin } = call;
+  // the answer of an earlier request (`aom ceo diag` polls with the request id alone): only a shift-log request for a shift of
+  // this organization, never another diagnostics answer
+  if (rpc.target === 'workstation' && rpc.requestId && !origin.fromKey) {
+    const req = await one<{ kind: unknown; name: unknown }>(
+      ctx.pool,
+      `SELECT payload->>'kind' AS kind, payload->>'name' AS name FROM runner_commands
+        WHERE id=$1 AND type='runner.diagnostics'`,
+      [rpc.requestId],
+    );
+    const shiftId = req?.kind === 'shifts' && typeof req.name === 'string' ? shiftLogId(req.name) : undefined;
+    if (shiftId && (await orgShift(ctx, orgId, shiftId)))
+      return [true, await collectWorkstationDiagnostics(ctx, orgId, rpc.requestId)];
+    await recordOwnerOnlyRead(ctx, orgId, agent.id as string, origin, rpc);
+    return [false, undefined, "in a wake you collect only this organization's shift-log requests"];
+  }
+  if (rpc.target !== 'workstation' || rpc.kind !== 'shifts' || rpc.requestId || origin.fromKey) {
+    await recordOwnerOnlyRead(ctx, orgId, agent.id as string, origin, rpc);
+    return [
+      false,
+      undefined,
+      "in a wake you read only this organization's shift logs (`aom ceo diag workstation <name> --kind shifts [--name <shiftId>.jsonl]`); other diagnostics belong to the owner's full-power chat",
+    ];
+  }
+  if (!rpc.name) return [true, { text: await orgShiftList(ctx, orgId) }];
+  const id = shiftLogId(rpc.name);
+  if (!id) return [false, undefined, 'give the log as <shiftId>.jsonl'];
+  if (!(await orgShift(ctx, orgId, id)))
+    return [false, undefined, 'that log is not a shift of this organization'];
+  if (!rpc.ref) return [false, undefined, 'give the workstation: aom ceo diag workstation <name>'];
+  return [
+    true,
+    await startWorkstationDiagnostics(ctx, orgId, rpc.ref, {
+      kind: 'shifts',
+      lines: rpc.lines,
+      name: rpc.name,
+      ...(rpc.grep ? { grep: rpc.grep } : {}),
+    }),
+  ];
+}
+
+/** The shift id of a shift log name (`<uuid>.jsonl`), or undefined. */
+const shiftLogId = (name: string): string | undefined => /^([0-9a-f-]{36})\.jsonl$/.exec(name)?.[1];
+
+/** Is the shift one of this organization's (joined through its agent)? */
+async function orgShift(ctx: Ctx, orgId: string, shiftId: string): Promise<boolean> {
+  return !!(await one(
+    ctx.pool,
+    `SELECT s.id FROM shifts s JOIN agents a ON a.id = s.agent_id WHERE s.id::text=$1 AND a.org_id=$2`,
+    [shiftId, orgId],
+  ));
+}
+
+/** The organization's recent shifts, from the server's own table (never the runner's folder, which holds every organization). */
+export async function orgShiftList(ctx: Ctx, orgId: string): Promise<string> {
+  const list = await rows(
+    ctx.pool,
+    `SELECT s.id, s.kind, s.status, s.outcome, s.started_at, a.name FROM shifts s JOIN agents a ON a.id = s.agent_id
+      WHERE a.org_id=$1 ORDER BY s.started_at DESC LIMIT 30`,
+    [orgId],
+  );
+  return list.length
+    ? [
+        'Shift logs of this organization (read one with --name <shiftId>.jsonl):',
+        ...list.map(
+          (s) =>
+            `- ${s.id}.jsonl ${s.kind} ${s.name} ${s.status}${s.outcome ? `/${s.outcome}` : ''} ${new Date(s.started_at).toISOString()}`,
+        ),
+      ].join('\n')
+    : 'No shifts in this organization yet.';
 }
 
 /** `aom ceo show document <id>`: what Ada needs for her verdict, the text capped (filed text already passed the secret checks). */
@@ -767,6 +912,112 @@ async function taskOp(
     agentActor(agentId),
   );
   return { status: 'executed', message: 'Task updated.' };
+}
+
+/**
+ * A woken CEO asked for diagnostics: environment, server, runner and service logs cover secrets and every organization
+ * the server or runner serves, so they are owner-only reads. The refusal is recorded like any owner-only action.
+ */
+export async function recordOwnerOnlyRead(
+  ctx: Ctx,
+  orgId: string,
+  agentId: string,
+  origin: CallOrigin,
+  rpc: Extract<CeoRpc, { op: 'diag' }>,
+): Promise<void> {
+  const cat = ownerOnlyOf({ cls: rpc.kind === 'env' ? 'secrets' : 'org.security', secretRead: true });
+  if (!cat) return;
+  const actionId = randomUUID();
+  const ceo = await loadCeo(ctx.pool, orgId);
+  await ctx.store.append([
+    {
+      streamId: streamId.ceo(orgId),
+      event: {
+        type: 'CeoActionTaken',
+        payload: {
+          actionId,
+          orgId,
+          class: rpc.kind === 'env' ? 'secrets' : 'org.security',
+          action: 'diag',
+          mode: 'refused',
+          subjectKind: rpc.target === 'server' ? 'server' : 'workstation',
+          subjectId: (rpc.ref ?? rpc.target).slice(0, 200),
+          subjectLabel: `${rpc.target} ${rpc.kind || 'status'}`.slice(0, 120),
+          params: { target: rpc.target, kind: rpc.kind, ...(rpc.name ? { name: rpc.name } : {}) },
+          reason: 'diagnostics read from a wake',
+          confidence: 1,
+          evidence: [],
+          policyVersion: ceo?.policyVersion ?? 0,
+          verdictReason: ownerOnlyReason(cat),
+          cause: 'owner_only',
+          ...(origin.batchId ? { wakeBatchId: origin.batchId } : {}),
+          origin: { untrusted: origin.untrusted, eventIds: [] },
+          idemKey: `owner-only:diag:${actionId}`,
+          result: { ownerOnly: cat },
+        },
+      },
+      actor: agentActor(agentId),
+      scope: orgScope(orgId),
+    },
+  ]);
+}
+
+/**
+ * A wake's `aom ceo act|recommend` that names an action that does not exist (for example "set-policy" asked for by text in
+ * a card) is refused by the schema; it is also recorded, so the attempt shows in the CEO audit (GWP-600 decision 4.5).
+ * Owner and order turns are not recorded here: they see the parse error in the conversation.
+ */
+export async function recordUnknownAction(
+  ctx: Ctx,
+  shift: Row,
+  params: Record<string, unknown>,
+): Promise<boolean> {
+  if (params.op !== 'act' && params.op !== 'recommend') return false;
+  const name = params.action;
+  if (typeof name !== 'string' || !name.trim()) return false;
+  if ((CEO_ACTIONS as readonly string[]).includes(name)) return false;
+  const call = await ceoCallContext(ctx, shift, { writes: false });
+  if (typeof call === 'string' || call.kind !== 'wake') return false;
+  const { orgId, agent, origin, ceo } = call;
+  const raw = name.trim().slice(0, 60);
+  const idemKey = `unknown:${origin.scopeId}:${createHash('sha256').update(name).digest('hex').slice(0, 32)}`;
+  const seen = await one(ctx.pool, 'SELECT 1 FROM ceo_actions WHERE org_id=$1 AND idem_key=$2', [
+    orgId,
+    idemKey,
+  ]);
+  if (seen) return true;
+  await ctx.store.append([
+    {
+      streamId: streamId.ceo(orgId),
+      event: {
+        type: 'CeoActionTaken',
+        payload: {
+          actionId: randomUUID(),
+          orgId,
+          class: 'unknown',
+          action: raw,
+          mode: 'refused',
+          subjectKind: '',
+          subjectId: '',
+          subjectLabel: '',
+          params: { op: params.op },
+          reason: 'an action that does not exist, asked for in a wake',
+          confidence: 1,
+          evidence: [],
+          policyVersion: ceo.policyVersion ?? 0,
+          verdictReason: `there is no action "${raw}"`.slice(0, 500),
+          cause: 'unknown_action',
+          ...(origin.batchId ? { wakeBatchId: origin.batchId } : {}),
+          origin: { untrusted: origin.untrusted, eventIds: [] },
+          idemKey,
+          result: {},
+        },
+      },
+      actor: agentActor(agent.id as string),
+      scope: orgScope(orgId),
+    },
+  ]);
+  return true;
 }
 
 async function memoryOp(
