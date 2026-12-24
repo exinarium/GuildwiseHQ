@@ -243,11 +243,24 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
     await settle();
   };
   const ensures = () => r.of('command').filter((c) => c.command === 'env.ensure').length;
+  /** The next env.ensure of `projectId`: the server may prepare another project on the same workstation at the same time. */
+  const nextEnsureOf = (projectId: string, from = 0) =>
+    r
+      .waitFor(
+        'command',
+        (c) => c.command === 'env.ensure' && (c.payload as any).projectId === projectId,
+        5000,
+        from,
+      )
+      .then(async (c) => {
+        await r.barrier();
+        return c;
+      });
   /** The check fails on the empty repository: one open "no commits yet" item. */
   async function emptyCheck(projectId: string, repoId: string) {
     const from = r.received.length;
     await ok(owner('POST', `/api/projects/${projectId}/environment/check`));
-    const env = await nextCommand('env.ensure', from);
+    const env = await nextEnsureOf(projectId, from);
     answer(env.commandId, { ...emptyReport(), emptyRepos: [{ repoId, name: 'toy', branch: 'main' }] });
     await settle();
   }
@@ -287,16 +300,35 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
     await reset();
     const created = await ok<any>(owner('POST', '/api/projects', { key: 'EMP', name: 'Second' }), 201);
     const second = created.project.id as string;
+    const fromAdd = r.received.length;
     const added = await ok<any>(
       owner('POST', `/api/projects/${second}/repos`, { name: 'toy', remoteUrl: REPO_URL }),
       201,
     );
     const repo2 = added.repos[0].id as string;
+    // Adding the repository makes the server prepare the new project on this workstation (repo_found). Wait for that
+    // command before the checks: it is not the check of either project below and must not be taken for one of them.
+    await settle();
+    await nextEnsureOf(second, fromAdd);
     await emptyCheck(w.projectId, w.repoId);
     await emptyCheck(second, repo2);
     expect(await items(DESK_SUBKIND.repoEmpty)).toHaveLength(2);
+    expect((await items(DESK_SUBKIND.repoEmpty)).map((i) => i.project_id).sort()).toEqual(
+      [w.projectId, second].sort(),
+    );
     const before = ensures();
+    const fromSync = r.received.length;
     await sendSync(w.repoId);
+    // one re-check per project: wait until both have arrived, then check that each project got exactly one
+    await nextEnsureOf(w.projectId, fromSync);
+    await nextEnsureOf(second, fromSync);
+    await r.barrier();
+    const checkedSince = (projectId: string) =>
+      (r.received.slice(fromSync) as any[]).filter(
+        (c) => c.type === 'command' && c.command === 'env.ensure' && c.payload?.projectId === projectId,
+      ).length;
+    expect(checkedSince(w.projectId)).toBe(1);
+    expect(checkedSince(second)).toBe(1);
     expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
     expect(ensures()).toBe(before + 2);
     await sendSync(repo2);
