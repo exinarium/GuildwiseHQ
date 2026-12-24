@@ -133,7 +133,8 @@ export async function applySafeFixes(i: ApplySafeFixesInput): Promise<AutoFixRes
   const run = (args: string[], env: Record<string, string> = {}) =>
     git(i.worktree, [...SAFE_GIT_ARGS, ...args], { env: { ...SAFE_GIT_ENV, ...env } });
   const st = await run(['status', '--porcelain=v1', '-z', '--untracked-files=no', '--ignore-submodules=all']);
-  if (st.exitCode !== 0) return { kind: 'failed', reason: `git status failed: ${st.stderr.trim().slice(0, 300)}` };
+  if (st.exitCode !== 0)
+    return { kind: 'failed', reason: `git status failed: ${st.stderr.trim().slice(0, 300)}` };
   const changed = st.stdout
     .split('\0')
     .filter(Boolean)
@@ -151,7 +152,8 @@ export async function applySafeFixes(i: ApplySafeFixesInput): Promise<AutoFixRes
   }
   if (own.length === 0) return { kind: 'unchanged' };
   const add = await run(['add', '--', ...own]);
-  if (add.exitCode !== 0) return { kind: 'failed', reason: `git add failed: ${add.stderr.trim().slice(0, 300)}` };
+  if (add.exitCode !== 0)
+    return { kind: 'failed', reason: `git add failed: ${add.stderr.trim().slice(0, 300)}` };
   let message = `${AUTOFIX_COMMIT_MESSAGE}\n\n${own.map((p) => `- ${p}`).join('\n')}\n`;
   if (i.signOff) message = addSignOff(message, i.identity);
   const env = {

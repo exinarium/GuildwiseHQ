@@ -364,7 +364,7 @@ export function isFastCheck(suite: Pick<IntegrationSuite, 'name' | 'cmd'>): bool
   );
 }
 
-const lastLines =(output: string, n = 20): string[] =>
+const lastLines = (output: string, n = 20): string[] =>
   stripAnsi(output)
     .split(/\r?\n/)
     .map((l) => l.trimEnd())

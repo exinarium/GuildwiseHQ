@@ -190,6 +190,7 @@ import {
   fenceViolation,
   snapshotCardWorktrees,
 } from '../devops/card-fence.ts';
+import { applySafeFixes, biomeFixPlans } from '../devops/conflict-autofix.ts';
 import {
   applyConflictResolution,
   type ConflictRefSnapshot,
@@ -197,7 +198,6 @@ import {
   type ConflictTarget,
   conflictRefSnapshot,
 } from '../devops/conflict-ff.ts';
-import { applySafeFixes, biomeFixPlans } from '../devops/conflict-autofix.ts';
 import {
   CONFLICT_FAST_RETURNS_MAX,
   CONFLICT_PREP_BUDGET_MS,
@@ -3731,6 +3731,7 @@ export class ShiftSupervisor {
       cf.finalize =
         s.stopReason === 'timeout' || s.stopReason === 'idle' ? 'the shift timed out' : 'the shift ended';
       const r = await this.submit(s, cf.returned.report);
+      this.flushProgress(s);
       this.log.info(
         `shift ${msg.shiftId.slice(0, 8)}: findings returned to the shift were not repaired; the resolution was reported set aside (${'accepted' in r && r.accepted ? 'accepted' : 'rejected'})`,
       );
@@ -8009,7 +8010,13 @@ export class ShiftSupervisor {
         if (pre.fast) {
           if ((c.returns ?? 0) < CONFLICT_FAST_RETURNS_MAX && !s.stopAbort.signal.aborted && !s.stopReason) {
             c.returns = (c.returns ?? 0) + 1;
-            c.returned = { sha: q.sha, text: pre.fast.text, reason: pre.refused, quarantineRef: q.ref, report };
+            c.returned = {
+              sha: q.sha,
+              text: pre.fast.text,
+              reason: pre.refused,
+              quarantineRef: q.ref,
+              report,
+            };
             c.done = false;
             s.conflictReturn = pre.fast.text;
             this.addProgress(
@@ -8251,9 +8258,7 @@ export class ShiftSupervisor {
               !!s.msg.devops?.card?.remoteUrlNormalized &&
               signOffFor(s.msg.postAs, s.msg.devops.card.remoteUrlNormalized),
             signal,
-            ...(this.deps.conflictAutofixTimeoutMs
-              ? { timeoutMs: this.deps.conflictAutofixTimeoutMs }
-              : {}),
+            ...(this.deps.conflictAutofixTimeoutMs ? { timeoutMs: this.deps.conflictAutofixTimeoutMs } : {}),
           });
           if (signal.aborted) return aborted();
           if (fx.kind === 'failed')
@@ -8262,9 +8267,7 @@ export class ShiftSupervisor {
             this.addProgress(
               s,
               'status',
-              fx.kind === 'skipped'
-                ? `no safe fixes applied: ${fx.why}`
-                : 'no safe fixes needed',
+              fx.kind === 'skipped' ? `no safe fixes applied: ${fx.why}` : 'no safe fixes needed',
             );
           else {
             const ref = `refs/guildwise/quarantine/${s.msg.shiftId}/autofix/${opts.quarantineName}`;

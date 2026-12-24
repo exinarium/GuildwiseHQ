@@ -37,7 +37,7 @@ export function conflictResult(
     move.status === 'set_aside'
       ? `Set aside: the runner did not apply DevOps's resolution to ${move.branch}. Reason: ${reason}.${move.quarantineRef ? ` The resolution is kept on the quarantine branch ${move.quarantineRef} in ${move.repoPath}.` : ''}`
       : `Not applied: the runner could not apply DevOps's resolution to ${move.branch}. Reason: ${reason}.`;
-  return { status: 'failed', summary: `${head}${extrasOf(move)}${note ?`\n\nDevOps's note: ${note}` : ''}` };
+  return { status: 'failed', summary: `${head}${extrasOf(move)}${note ? `\n\nDevOps's note: ${note}` : ''}` };
 }
 
 /** The title and body of the desk alert for a resolution the runner set aside (or could not apply). */

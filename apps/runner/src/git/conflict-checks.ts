@@ -63,14 +63,8 @@ const nulList = (out: string): string[] => out.split('\0').filter(Boolean);
  * A file equal to either side, a deletion, a symlink or a submodule is never in it. No merge commit: none. Above
  * `RESOLUTION_OWN_PATHS_MAX`: none.
  */
-export async function resolutionOwnPaths(
-  repo: string,
-  head: string,
-  candidate: string,
-): Promise<string[]> {
-  const merges = (
-    await git(repo, ['rev-list', '--first-parent', '--merges', `${head}..${candidate}`])
-  ).stdout
+export async function resolutionOwnPaths(repo: string, head: string, candidate: string): Promise<string[]> {
+  const merges = (await git(repo, ['rev-list', '--first-parent', '--merges', `${head}..${candidate}`])).stdout
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
