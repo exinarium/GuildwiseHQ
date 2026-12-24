@@ -1,4 +1,4 @@
-import type { RepairActionName, RepairDecision } from '@aom/shared';
+import type { RepairActionName, RepairCheck, RepairDecision } from '@aom/shared';
 import type { z } from 'zod';
 import type { BranchLedger } from '../../git/branch-ledger.ts';
 import type { BranchMoves } from '../../git/branch-moves.ts';
@@ -13,7 +13,60 @@ export interface RepairCard {
   worktreePath: string;
   remoteUrlNormalized: string;
   workingBranch?: string;
+  /** The project's sub folder in the repository (where `reinstall-packages` installs). */
+  projectPath?: string;
+  /** What `restart-check` may run for this card, as the server listed it. Absent: an older server. */
+  repairChecks?: RepairCheck[];
 }
+
+/** Evidence that a shift has stopped, or why it still counts as running (`clear-stopped-shift`). */
+export type StopEvidence =
+  | { stopped: true; cardRef: string; kind: string; projectKey?: string; leftovers: string[]; record: Record<string, unknown> }
+  | { stopped: false; why: string };
+
+/** The result of one restarted check (`restart-check`). */
+export interface RepairCheckRun {
+  status: 'passed' | 'failed' | 'error' | 'timeout' | 'skipped';
+  summary: string;
+  durationMs: number;
+  logPath?: string;
+}
+
+/** What the supervisor gives the shift and check repairs (GWP-598). */
+export interface ShiftControl {
+  /** The shift ids the runner holds for a card that count as stopped now. */
+  stoppedShifts(cardRef: string): string[];
+  /** Is shift `S` stopped (no process, past the grace period, no report in flight)? */
+  stopEvidence(shiftId: string): StopEvidence;
+  /** Re-checks and clears what a stopped shift left; the list of what was cleared, or the reason it still runs. */
+  clearStopped(shiftId: string): { cleared: string[] } | { running: string };
+  /** Is a dependency install running in this folder (`aom devops install`)? */
+  installRunning?(dir: string): boolean;
+  /** Runs one check of the card in the check sandbox, offline, without the shift cache. */
+  runRepairCheck?(input: {
+    check: RepairCheck;
+    worktree: string;
+    headSha: string;
+    logDir: string;
+    signal: AbortSignal;
+  }): Promise<RepairCheckRun>;
+}
+
+/** One frozen install step of `reinstall-packages`. */
+export interface InstallStep {
+  /** Folder relative to the worktree. */
+  dir: string;
+  tool: 'pnpm' | 'npm' | 'yarn' | 'bun';
+  args: string[];
+}
+
+/** Runs the frozen, offline install steps in the check sandbox (injected; the supervisor uses the run-step launcher). */
+export type InstallRunner = (input: {
+  worktree: string;
+  steps: InstallStep[];
+  online: boolean;
+  signal: AbortSignal;
+}) => Promise<Array<{ label: string; ok: boolean; ms: number; output: string }>>;
 
 /** Everything the service needs from the supervisor; injected so the flow can be tested on temporary repositories. */
 export interface RepairDeps {
@@ -37,8 +90,12 @@ export interface RepairDeps {
   ledger: BranchLedger;
   tips: TipStore | null;
   moves?: BranchMoves | null;
-  /** Is a shift of this card running now (any role)? */
-  cardShiftActive?: (cardRef: string) => boolean;
+  /** Is a shift of this card running now (any role)? `except`: shift ids that do not count (a stopped one). */
+  cardShiftActive?: (cardRef: string, except?: ReadonlySet<string>) => boolean;
+  /** The supervisor's shift and check control (clear-stopped-shift, restart-check). */
+  shifts?: ShiftControl;
+  /** Runs reinstall-packages' install steps. */
+  install?: InstallRunner;
   /** The DevOps card fence: a text when DevOps already changed a card worktree by hand (reverted), else null. */
   fenceCheck?: () => Promise<string | null>;
   /** Restarts the card fence after the repair (snapshot and start time taken after the hold is released). */
@@ -71,6 +128,8 @@ export interface RepairContext {
   target: RepairTarget;
   /** The id of this request: the audit id and the backup id. */
   id: string;
+  /** Aborted when a long action runs out of its budget. */
+  signal?: AbortSignal;
 }
 
 export interface RepairTouches {
@@ -110,6 +169,19 @@ export interface RepairAction<P> {
   verify(ctx: RepairContext, plan: RepairPlan): Promise<string | null>;
   /** After a verified apply (undo: mark the undone manifest). */
   after?(ctx: RepairContext, plan: RepairPlan): Promise<void>;
+  /** Set: `undo` refuses this action's records with `cannot_undo` and this reason; the report has no undo hint. */
+  undoable?: { reason: string };
+  /**
+   * Action-owned backup, after the generic one and before `apply`: writes what it keeps under `dir` (or its own
+   * folder) and returns the manifest's `extra`. A throw means `backup_failed` and nothing runs.
+   */
+  backupExtra?(ctx: RepairContext, plan: RepairPlan, dir: string): Promise<Record<string, unknown>>;
+  /** Puts back what `backupExtra` kept (rollback and undo); the differences left (empty: restored). */
+  restoreExtra?(ctx: RepairContext, extra: Record<string, unknown>): Promise<string[]>;
+  /** A long action: the clone lock is released after the backup; apply runs with the worktree held, in the budget. */
+  long?: { budgetMs: number };
+  /** Holder ids (shift ids) the "a shift works in the folder" rule ignores for this request. */
+  busyExcept?(deps: RepairDeps, params: P): Promise<string[]>;
 }
 
 export interface RepairResult {
@@ -121,4 +193,6 @@ export interface RepairResult {
   before?: RepairState;
   after?: RepairState;
   backupPath?: string;
+  /** The rpc's answer for a long action that runs on in the background (not audited; its end is). */
+  started?: boolean;
 }

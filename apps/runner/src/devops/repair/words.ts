@@ -36,6 +36,19 @@ const TEXTS: Record<string, string> = {
   fence:
     'DevOps changed a card worktree by hand in this shift; the runner reverted it and refuses the repair.',
   not_found: 'There is nothing of that kind to repair.',
+  cannot_undo: 'That repair cannot be undone.',
+  unknown_check:
+    'There is no restartable check of that name for this card (confirmed checks, unit suites and the assistant pack check only).',
+  shift_running: 'That shift is still running; only a stopped shift is cleared.',
+  not_card_shift: 'Only a card shift of this card is cleared; DevOps, CEO and other shifts are not.',
+  lockfile_changed:
+    'The lockfile has uncommitted changes; reinstall-packages installs only the committed lockfile.',
+  install_running: 'Another install is running in this worktree; ask again when it ends.',
+  other_disk:
+    'The backup folder is on another disk; the installed packages cannot be kept for an undo, so nothing was moved.',
+  tracked_modules: 'A node_modules folder is tracked by git; reinstall-packages never moves tracked files.',
+  not_node: 'reinstall-packages handles Node workspaces only (pnpm, npm, yarn, bun).',
+  unsupported: 'This workstation cannot run that repair.',
 };
 
 export function refusal(rule: string, detail?: string): Refusal {

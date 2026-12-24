@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { IntegrationSuiteSchema } from '../runs/integration.ts';
 import { isSafeGitRef } from '../safe.ts';
 
 /**
@@ -14,6 +15,9 @@ export const REPAIR_ACTION_NAMES = [
   'remove-empty-ref',
   'undo',
   'list',
+  'reinstall-packages',
+  'clear-stopped-shift',
+  'restart-check',
 ] as const;
 export const RepairActionNameSchema = z.enum(REPAIR_ACTION_NAMES);
 export type RepairActionName = z.infer<typeof RepairActionNameSchema>;
@@ -70,6 +74,27 @@ export const RemoveEmptyRefParamsSchema = z
   })
   .strict();
 export const UndoParamsSchema = z.object({ id: z.string().regex(REPAIR_ID) }).strict();
+/** reinstall-packages: from the committed lockfile, frozen; `online` allows the registry fallback (allowed sources only). */
+export const ReinstallPackagesParamsSchema = z.object({ online: z.boolean().optional() }).strict();
+/** clear-stopped-shift: default is the one stopped shift the runner holds for the card. */
+export const ClearStoppedShiftParamsSchema = z.object({ shift: z.string().uuid().optional() }).strict();
+/** A check name (letters, digits, space and `_ . - /`, as suite names), never a command. */
+export const RepairCheckNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9 _.\-/]*$/, { message: 'not a check name' });
+export const RestartCheckParamsSchema = z.object({ check: RepairCheckNameSchema }).strict();
+
+/** A check `restart-check` may run for a card, as the server lists it in the DevOps shift start (never E2E). */
+export const RepairCheckSchema = z.object({
+  name: z.string().max(60),
+  kind: z.enum(['check', 'unit', 'pack']),
+  /** The suite as the handoff checks run it; absent for the built-in assistant pack check. */
+  suite: IntegrationSuiteSchema.optional(),
+});
+export type RepairCheck = z.infer<typeof RepairCheckSchema>;
 
 export const RepairRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('branch-restore'), params: BranchRestoreParamsSchema }),
@@ -79,6 +104,9 @@ export const RepairRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove-empty-ref'), params: RemoveEmptyRefParamsSchema }),
   z.object({ action: z.literal('undo'), params: UndoParamsSchema }),
   z.object({ action: z.literal('list'), params: NoParamsSchema }),
+  z.object({ action: z.literal('reinstall-packages'), params: ReinstallPackagesParamsSchema }),
+  z.object({ action: z.literal('clear-stopped-shift'), params: ClearStoppedShiftParamsSchema }),
+  z.object({ action: z.literal('restart-check'), params: RestartCheckParamsSchema }),
 ]);
 export type RepairRequest = z.infer<typeof RepairRequestSchema>;
 

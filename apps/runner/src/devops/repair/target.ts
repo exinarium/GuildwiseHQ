@@ -25,9 +25,9 @@ const real = (p: string): string => {
 
 export const inside = (p: string, root: string): boolean => p === root || p.startsWith(`${root}${sep}`);
 
-/** Ids of the holders of `cwd` other than this repair's own hold. */
-export const otherHolders = (cwd: string, ownPrefix: string): string[] =>
-  worktreeHolders(cwd).filter((h) => !h.startsWith(ownPrefix));
+/** Ids of the holders of `cwd` other than this repair's own hold (and the named `except` ids, a stopped shift's). */
+export const otherHolders = (cwd: string, ownPrefix: string, except?: ReadonlySet<string>): string[] =>
+  worktreeHolders(cwd).filter((h) => !h.startsWith(ownPrefix) && !except?.has(h));
 
 /** A path in the runner's private data (other than the card's worktree and clone), the authority or install folder. */
 export function signInPath(deps: RepairDeps, p: string, allowed: string[]): boolean {
@@ -40,6 +40,7 @@ export function signInPath(deps: RepairDeps, p: string, allowed: string[]): bool
 export async function resolveRepairTarget(
   deps: RepairDeps,
   ownHoldPrefix: string,
+  except?: ReadonlySet<string>,
 ): Promise<{ target: RepairTarget } | { refused: Refusal }> {
   const c = deps.card;
   if (!c || !c.worktreePath || !c.branch || !c.remoteUrlNormalized || !c.projectKey || !c.ref)
@@ -73,8 +74,8 @@ export async function resolveRepairTarget(
       ),
     };
   if (signInPath(deps, worktree, [root])) return { refused: refusal('sign_in', worktree) };
-  const busy = otherHolders(worktree, ownHoldPrefix);
-  if (busy.length > 0 || deps.cardShiftActive?.(c.ref))
+  const busy = otherHolders(worktree, ownHoldPrefix, except);
+  if (busy.length > 0 || (except?.size ? deps.cardShiftActive?.(c.ref, except) : deps.cardShiftActive?.(c.ref)))
     return { refused: refusal('shift_holds_worktree', busy.join(', ') || `a shift of ${c.ref}`) };
   const commonOut = await git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const adminOut = await git(worktree, ['rev-parse', '--absolute-git-dir']);

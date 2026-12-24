@@ -21,6 +21,7 @@ export const undo: RepairAction<P> = {
       (m.orgId ?? null) !== (ctx.deps.orgId ?? null)
     )
       return { refused: refusal('other_project', `${p.id} belongs to another card`) };
+    if (m.notUndoable) return { refused: refusal('cannot_undo', m.notUndoable) };
     if (m.undoneBy) return { refused: refusal('already_undone', `by ${m.undoneBy}`) };
     if (!m.after) return { refused: refusal('not_undoable', p.id) };
     const now = await captureState(ctx.target, m.touches, ctx.deps.dataDir);
@@ -37,6 +38,15 @@ export const undo: RepairAction<P> = {
       ctx.deps.dataDir,
       (plan.data as { manifestId: string }).manifestId,
     ) as RepairManifest;
+    // the action's own backup first (folders it moved aside), then the generic one
+    if (m.extra) {
+      const { REPAIR_ACTIONS } = await import('../registry.ts');
+      const own = REPAIR_ACTIONS.get(m.action as never);
+      if (own?.restoreExtra) {
+        const missing = await own.restoreExtra(ctx, m.extra);
+        if (missing.length) throw new Error(missing.join('; '));
+      }
+    }
     const left = await restoreBackup(ctx.deps.dataDir, m, ctx.target, ctx.deps.dataDir);
     if (left.length) throw new Error(left.join('; '));
     const ref = ctx.target.branchRef;

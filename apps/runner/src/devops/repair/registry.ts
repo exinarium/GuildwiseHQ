@@ -1,7 +1,10 @@
 import { NoParamsSchema, type RepairActionName } from '@aom/shared';
 import { branchRestore } from './actions/branch-restore.ts';
 import { cleanStrayFiles } from './actions/clean-stray-files.ts';
+import { clearStoppedShift } from './actions/clear-stopped-shift.ts';
 import { removeEmptyRef, removeStaleLock } from './actions/locks-and-refs.ts';
+import { reinstallPackages } from './actions/reinstall-packages.ts';
+import { restartCheck } from './actions/restart-check.ts';
 import { undo } from './actions/undo.ts';
 import { worktreeReattach } from './actions/worktree-reattach.ts';
 import type { Refusal, RepairAction } from './types.ts';
@@ -31,6 +34,9 @@ export const REPAIR_ACTIONS: ReadonlyMap<RepairActionName, RepairAction<any>> = 
   ['remove-empty-ref', removeEmptyRef],
   ['undo', undo],
   ['list', listAction],
+  ['reinstall-packages', reinstallPackages],
+  ['clear-stopped-shift', clearStoppedShift],
+  ['restart-check', restartCheck],
 ]);
 
 export interface ParsedRepair {

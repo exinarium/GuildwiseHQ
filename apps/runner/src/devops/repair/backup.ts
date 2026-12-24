@@ -56,6 +56,10 @@ export interface RepairManifest {
   anchors: Record<string, string>;
   undoOf?: string;
   undoneBy?: string;
+  /** What the action's own backup kept (`backupExtra`), and its structured report. */
+  extra?: Record<string, unknown>;
+  /** Set: this record cannot be undone, with the reason (`undoable`). */
+  notUndoable?: string;
 }
 
 const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
