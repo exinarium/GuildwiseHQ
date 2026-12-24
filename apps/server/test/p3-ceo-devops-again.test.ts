@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { OWNER_ONLY_LABEL } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDevOpsRequestIn } from '../src/commands/devops.ts';
 import { withAppendTx } from '../src/db/tx.ts';
@@ -11,7 +12,8 @@ import { createWorld, type World } from './helpers/world.ts';
  * p3 card 4 (T4b): `aom ceo devops --again <earlier request id>`. The server checks the earlier request X (this
  * organization, filed by this CEO, same workstation, card, project and kind, done or failed, under 24 h old), gives the
  * new request X's job reference (`job_ref`, carried to the runner as `devops.jobRef`), and posts a system line naming the
- * repeat (S1). B1: a reworded repeat of a destructive or owner-reserved job is still owner-reserved (recommended).
+ * repeat (S1). B1: a reworded repeat of a destructive or owner-reserved job is still owner-reserved: for a wake it is
+ * refused as always the owner's (the GWP-600 owner-only floor), never executed and no request is filed.
  */
 let w: World;
 let r: FakeRunner;
@@ -68,6 +70,12 @@ async function turn(untrusted = false) {
   if (untrusted) await q(`UPDATE ceo_wakes SET untrusted=true`);
   return startCeoShift(w, r, r.received.length);
 }
+
+/** The CEO's devops calls the owner-only floor refused and recorded (GWP-600), newest last. */
+const refusedRows = async () =>
+  q(
+    `SELECT * FROM ceo_actions WHERE action='devops' AND mode='refused' AND cause='owner_only' ORDER BY created_at`,
+  );
 
 const devops = async (shiftId: string, params: Record<string, unknown>) =>
   (await act(r, shiftId, 'devops', { workstation: wsName, ...params })).result as {
@@ -163,17 +171,24 @@ describe('p3 card 4: aom ceo devops --again', () => {
     expect(ownStart?.devops && 'jobRef' in ownStart.devops).toBe(false);
   });
 
-  it('B1: a reworded repeat of a destructive job, from an untrusted wake, is recommended to the owner, not executed', async () => {
+  it("B1: a reworded repeat of a destructive job, from an untrusted wake, is refused as always the owner's, not executed", async () => {
     const start = await turn(true);
     const x = await earlier('deploy the production release of the web app');
     const before = (await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n;
+    const refusedBefore = (await refusedRows()).length;
     const res = await devops(start.shiftId, { text: "run yesterday's job again", again: x });
-    expect(res.status, res.message).toBe('recommended');
-    expect(res.message).toContain('owner-reserved');
+    expect(res.status, res.message).toBe('refused');
+    expect(res.message).toContain("always the owner's");
+    // the repeated job's own wording names production: that is the reason, not deletion
+    expect(res.message).toContain(OWNER_ONLY_LABEL.production_devops);
+    expect(res.message).not.toContain(OWNER_ONLY_LABEL.deletion);
     expect((await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n).toBe(before);
+    const refused = await refusedRows();
+    expect(refused).toHaveLength(refusedBefore + 1);
+    expect(refused.at(-1)!.result).toEqual({ ownerOnly: 'production_devops' });
   });
 
-  it('B1: a repeat of a job the owner accepted as owner-reserved stays owner-reserved, whatever both texts say', async () => {
+  it("B1: a repeat of a job the owner accepted as owner-reserved stays the owner's (refused for a wake), whatever both texts say", async () => {
     const start = await turn(true);
     const x = await earlier('tidy the build cache');
     const orgId = await orgOf();
@@ -190,8 +205,17 @@ describe('p3 card 4: aom ceo devops --again', () => {
       rec,
       JSON.stringify({ requestId: x }),
     ]);
+    const before = (await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n;
+    const refusedBefore = (await refusedRows()).length;
     const res = await devops(start.shiftId, { text: 'tidy it again', again: x });
-    expect(res.status, res.message).toBe('recommended');
-    expect(res.message).toContain('owner-reserved');
+    expect(res.status, res.message).toBe('refused');
+    expect(res.message).toContain("always the owner's");
+    // nothing names production: the work keeps its own reason
+    expect(res.message).toContain(OWNER_ONLY_LABEL.deletion);
+    expect(res.message).not.toContain(OWNER_ONLY_LABEL.production_devops);
+    expect((await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n).toBe(before);
+    const refused = await refusedRows();
+    expect(refused).toHaveLength(refusedBefore + 1);
+    expect(refused.at(-1)!.result).toEqual({ ownerOnly: 'deletion' });
   });
 });

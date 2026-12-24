@@ -49,7 +49,7 @@ import {
 } from './devops-launch.ts';
 import { impliedHosts, sshThroughProxy } from './egress-allow.ts';
 import type { GrantContext } from './folder-check.ts';
-import { GUARDED_MARKER, writeDevopsGuardShell } from './guard-shell.ts';
+import { GUARDED_MARKER, stripShellStartupEnv, writeDevopsGuardShell } from './guard-shell.ts';
 import {
   type BoxPlanInput,
   boxSandbox,
@@ -509,6 +509,8 @@ export async function launchHarnessDevopsBox(
     }
     // the marker that lets a nested shell skip the guard is never in the CLI's environment
     delete env[GUARDED_MARKER];
+    // GWP-623: nothing in the CLI's environment makes a guarded bash run a startup file or an imported function
+    if (guard) stripShellStartupEnv(env);
     if (outer) {
       // R4-B2: the outer box reaches Docker only through the gatekeeper; an inherited daemon address or context never passes
       // into the box

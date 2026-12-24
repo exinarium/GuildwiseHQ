@@ -459,6 +459,9 @@ export function wrapInHarnessSandbox(
   // runner-bare-bin (blocker 2): Claude Code's env scrub wraps every Bash call and hook in its own bubblewrap; under this box's
   // `--disable-userns` that nested sandbox cannot start (ENOSPC). The box is the sandbox: the scrub is off in it, never nested.
   if (i.devopsBox) env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = '0';
+  // GWP-623: the guarded launcher is a non-login bash that reads no startup file (~/.bashrc of the persistent box home is read
+  // by a bash with piped stdin and no SHLVL), no BASH_ENV/ENV file and no imported function, before any check can run
+  const guardedFlags = i.guardShell ? ['--noprofile', '--norc', '-p'] : [];
   return {
     bin: i.bwrap ?? 'bwrap',
     // the launcher must not be the masking shim itself: with the shim over `bash`, it runs the real shell
@@ -466,6 +469,7 @@ export function wrapInHarnessSandbox(
       ...harnessBwrapArgs(i),
       '--',
       i.guardShell ? GUARD_REAL_SHELL_IN_BOX : i.shellOverride ? REAL_SHELL_IN_BOX : '/bin/sh',
+      ...guardedFlags,
       '-c',
       script,
       'sh',

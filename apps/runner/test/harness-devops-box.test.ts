@@ -20,6 +20,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { guardShellPaths, realShellPath } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { expectNoStartupFilesRun } from './guard-shell-startup.ts';
 import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
@@ -221,6 +222,11 @@ describe.each(['gemini', 'codex'] as const)(
       expect((s as { guardConfig?: GuardConfig }).guardConfig?.sessionRef).toBe('s1');
       expect(l.hiddenFromShell ?? []).toEqual([]);
       expect(l.replaceShell).toBeFalsy();
+      // GWP-623: the launch sends no startup-file, BASH_ENV/ENV or imported-function variable to the CLI, and the guard shell
+      // runs no startup file of the box home (the login start of this CLI included)
+      for (const k of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS']) expect(l.cmd.env[k], k).toBeUndefined();
+      expect(Object.keys(l.cmd.env).filter((k) => k.startsWith('BASH_FUNC_'))).toEqual([]);
+      expectNoStartupFilesRun(w.guardAtLaunch[0]?.shell ?? '');
     });
 
     it('a DevOps chat turn runs in the inner box; outside the box it is refused', async () => {
