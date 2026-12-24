@@ -55,7 +55,10 @@ describe('AgentTestRuns', () => {
     render(
       <AgentTestRuns
         cardId={CARD}
-        runs={[run({}), run({ runId: ID(4), status: 'queued', place: 0, suites: [], tested: null, durationMs: null })]}
+        runs={[
+          run({}),
+          run({ runId: ID(4), status: 'queued', place: 0, suites: [], tested: null, durationMs: null }),
+        ]}
       />,
     );
     const [failed, queued] = screen.getAllByTestId('agent-test-run');

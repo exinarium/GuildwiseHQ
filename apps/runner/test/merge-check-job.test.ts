@@ -324,7 +324,10 @@ describe('runJob', () => {
       },
     });
     const job = mkJob(r, ['true'], [{ ref: 'GWP-2', branch: 'c2', commit: r.c2 }]);
-    const suite = { ...(job.tests[0]?.suite as MergeCheckJob['tests'][0]['suite']), handoffCmd: ['t', '{files}'] };
+    const suite = {
+      ...(job.tests[0]?.suite as MergeCheckJob['tests'][0]['suite']),
+      handoffCmd: ['t', '{files}'],
+    };
     const res = await runJob(
       {
         ...job,

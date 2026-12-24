@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_TEST_RUN_INSTRUCTION,
   AgentTestRunRequestSchema,
-  BUILTIN_ROLES,
-  ENVIRONMENT_HELP_SECTION,
-  gapTestProblems,
   agentTestPathProblem,
   agentTestPlan,
   agentTestRunStatusOf,
   agentTestRunText,
+  BUILTIN_ROLES,
+  ENVIRONMENT_HELP_SECTION,
   extractTestPaths,
+  gapTestProblems,
   type IntegrationSuite,
   isTestFilePath,
   type MergeCheckResult,
@@ -42,8 +42,9 @@ describe('isTestFilePath', () => {
     'pkg/x_test.py',
     'cmd/x_test.go',
   ])('accepts %s', (p) => expect(isTestFilePath(p)).toBe(true));
-  it.each(['src/a.ts', 'test/', 'test/*.ts', 'README.md', 'test/data.json', 'src/test.ts'])('refuses %s', (p) =>
-    expect(isTestFilePath(p)).toBe(false),
+  it.each(['src/a.ts', 'test/', 'test/*.ts', 'README.md', 'test/data.json', 'src/test.ts'])(
+    'refuses %s',
+    (p) => expect(isTestFilePath(p)).toBe(false),
   );
 });
 
@@ -66,7 +67,9 @@ describe('AgentTestRunRequestSchema', () => {
     expect(AgentTestRunRequestSchema.safeParse(ok).success).toBe(true);
     for (const extra of [{ card: 'GWP-1' }, { repo: 'x' }, { cmd: ['sh'] }])
       expect(AgentTestRunRequestSchema.safeParse({ ...ok, ...extra }).success).toBe(false);
-    expect(AgentTestRunRequestSchema.safeParse({ ...ok, files: Array(21).fill('a.test.ts') }).success).toBe(false);
+    expect(AgentTestRunRequestSchema.safeParse({ ...ok, files: Array(21).fill('a.test.ts') }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -86,10 +89,18 @@ describe('suiteForTestFile', () => {
     });
   });
   it('never picks a suite without {files}, of another repository, not confirmed or not unit', () => {
-    expect(suiteForTestFile(suites, REPO, 'apps/web/src/a.test.tsx')).toMatchObject({ suite: { name: 'root' } });
-    expect(suiteForTestFile(suites, REPO, 'apps/server/test/a.test.ts')).toMatchObject({ suite: { name: 'root' } });
-    expect(suiteForTestFile([suites[2] as IntegrationSuite], REPO, 'apps/web/a.test.ts')).toHaveProperty('problem');
-    expect(suiteForTestFile([suites[3] as IntegrationSuite], REPO, 'e2e/a.spec.ts')).toHaveProperty('problem');
+    expect(suiteForTestFile(suites, REPO, 'apps/web/src/a.test.tsx')).toMatchObject({
+      suite: { name: 'root' },
+    });
+    expect(suiteForTestFile(suites, REPO, 'apps/server/test/a.test.ts')).toMatchObject({
+      suite: { name: 'root' },
+    });
+    expect(suiteForTestFile([suites[2] as IntegrationSuite], REPO, 'apps/web/a.test.ts')).toHaveProperty(
+      'problem',
+    );
+    expect(suiteForTestFile([suites[3] as IntegrationSuite], REPO, 'e2e/a.spec.ts')).toHaveProperty(
+      'problem',
+    );
   });
   it('groups the files per suite and names the files no suite runs', () => {
     const plan = agentTestPlan([suites[1] as IntegrationSuite], REPO, [
@@ -108,7 +119,12 @@ describe('agentTestRunText', () => {
     status: 'done',
     reason: null,
     reasonKind: null,
-    tested: { base: 'b'.repeat(40), merges: [{ ref: 'GWP-1', commit: 'c'.repeat(40) }], commit: 'd'.repeat(40), tree: 'e'.repeat(40) },
+    tested: {
+      base: 'b'.repeat(40),
+      merges: [{ ref: 'GWP-1', commit: 'c'.repeat(40) }],
+      commit: 'd'.repeat(40),
+      tree: 'e'.repeat(40),
+    },
     conflict: null,
     suites: [
       {
@@ -172,7 +188,9 @@ describe('gapTestProblems', () => {
   const runnable = (f: string) => f.startsWith('apps/runner/');
   it('names a runnable test that was not run, passed or failed', () => {
     const items = [item('the box refuses a symlink', ['apps/runner/test/box.test.ts'])];
-    expect(gapTestProblems(items, runnable, [])[0]).toContain('run `aom test run apps/runner/test/box.test.ts` first');
+    expect(gapTestProblems(items, runnable, [])[0]).toContain(
+      'run `aom test run apps/runner/test/box.test.ts` first',
+    );
     expect(
       gapTestProblems(items, runnable, [{ files: ['apps/runner/test/box.test.ts'], status: 'passed' }])[0],
     ).toContain('mark the item met');
@@ -187,7 +205,9 @@ describe('gapTestProblems', () => {
     expect(gapTestProblems([item('x', ['apps/runner/test/a.test.ts'])], () => false, [])).toEqual([]);
   });
   it('treats a file whose last run found the service unavailable as not runnable', () => {
-    const runs = [{ files: ['apps/runner/test/a.test.ts'], status: 'no_verdict' as const, unavailable: true }];
+    const runs = [
+      { files: ['apps/runner/test/a.test.ts'], status: 'no_verdict' as const, unavailable: true },
+    ];
     expect(gapTestProblems([item('x', ['apps/runner/test/a.test.ts'])], runnable, runs)).toEqual([]);
   });
 });
@@ -195,8 +215,12 @@ describe('gapTestProblems', () => {
 describe('the agent instructions', () => {
   it('tell agents to run tests with aom test run instead of asking the owner', () => {
     expect(AGENT_TEST_RUN_INSTRUCTION).toContain('aom test run <test file>');
-    expect(AGENT_TEST_RUN_INSTRUCTION).toContain('Never ask the owner, the manager or DevOps to run a test for you');
-    expect(ENVIRONMENT_HELP_SECTION).toContain('To run a test, use `aom test run <test file>...`, not `aom devops`');
+    expect(AGENT_TEST_RUN_INSTRUCTION).toContain(
+      'Never ask the owner, the manager or DevOps to run a test for you',
+    );
+    expect(ENVIRONMENT_HELP_SECTION).toContain(
+      'To run a test, use `aom test run <test file>...`, not `aom devops`',
+    );
     for (const key of ['builder', 'tester', 'reviewer', 'ba']) {
       const role = BUILTIN_ROLES.find((r) => r.key === key);
       expect(role?.instructions, key).toContain('aom test run');

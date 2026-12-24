@@ -158,6 +158,7 @@ import {
 } from '../review/pr-review.ts';
 import { ReviewerTokenFactSchema } from '../review/reviewer-run.ts';
 import { Seniority } from '../roles/schema.ts';
+import { AgentTestRunPayloadSchema } from '../runs/agent-test-run.ts';
 import {
   CHECKS_MAX,
   EnvSecretClearPayloadSchema,
@@ -167,7 +168,6 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
-import { AgentTestRunPayloadSchema } from '../runs/agent-test-run.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,

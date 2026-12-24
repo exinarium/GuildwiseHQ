@@ -565,7 +565,9 @@ async function testRun(ctx: AomContext, p: Parsed, sub: 'run' | 'runs'): Promise
   const say = (t: string) => ctx.io.out(t.endsWith('\n') ? t : `${t}\n`);
   if (sub === 'runs') {
     const id = p.positionals[1];
-    const r = (await rpc(ctx, 'test.files.status', id ? { runId: id } : {})) as { runs?: AgentTestRunDto[] } | null;
+    const r = (await rpc(ctx, 'test.files.status', id ? { runId: id } : {})) as {
+      runs?: AgentTestRunDto[];
+    } | null;
     const runs = r?.runs ?? [];
     if (!runs.length) say('No test runs on this card yet.');
     for (const run of runs) say(agentTestRunText(run));
@@ -580,7 +582,9 @@ async function testRun(ctx: AomContext, p: Parsed, sub: 'run' | 'runs'): Promise
   const sent = (await rpc(ctx, 'test.files', { files })) as { runId: string; message?: string };
   const short = `T-${sent.runId.slice(-8)}`;
   if (one(p, 'no-wait') === 'true') {
-    say(`Test run ${short} queued. Check it with \`aom test runs ${sent.runId}\`; the result goes on the card.`);
+    say(
+      `Test run ${short} queued. Check it with \`aom test runs ${sent.runId}\`; the result goes on the card.`,
+    );
     return 0;
   }
   say(`Test run ${short} queued. Waiting for the result (keep this command running).`);
@@ -589,7 +593,9 @@ async function testRun(ctx: AomContext, p: Parsed, sub: 'run' | 'runs'): Promise
   const until = now() + Math.min(minutes, AGENT_TEST_RUN_JOB_MINUTES * 3) * 60_000;
   let last: AgentTestRunDto | undefined;
   for (;;) {
-    const r = (await rpc(ctx, 'test.files.status', { runId: sent.runId })) as { runs?: AgentTestRunDto[] } | null;
+    const r = (await rpc(ctx, 'test.files.status', { runId: sent.runId })) as {
+      runs?: AgentTestRunDto[];
+    } | null;
     last = r?.runs?.[0] ?? last;
     if (last && last.status !== 'queued' && last.status !== 'running') {
       say(agentTestRunText(last));
@@ -600,7 +606,9 @@ async function testRun(ctx: AomContext, p: Parsed, sub: 'run' | 'runs'): Promise
     await sleep(Math.min(TEST_RUN_POLL_MS, left));
   }
   const where =
-    last?.status === 'running' ? 'running' : `still queued${last?.place != null ? ` (place ${last.place + 1})` : ''}`;
+    last?.status === 'running'
+      ? 'running'
+      : `still queued${last?.place != null ? ` (place ${last.place + 1})` : ''}`;
   say(
     `Test run ${short}: ${where}. The result will appear on the card; check it with \`aom test runs ${sent.runId}\`.`,
   );

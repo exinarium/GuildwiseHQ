@@ -31,13 +31,24 @@ const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : '?');
  * Named test files agents ran for this card through the test service (`aom test run`): proof on the card. Newest first:
  * state, files, who asked, per suite the outcome, counts and failing tests, what was tested and the log.
  */
-export function AgentTestRuns({ cardId, runs }: { cardId: string; runs: readonly AgentTestRunDto[] | undefined }) {
+export function AgentTestRuns({
+  cardId,
+  runs,
+}: {
+  cardId: string;
+  runs: readonly AgentTestRunDto[] | undefined;
+}) {
   if (!runs || runs.length === 0) return null;
   return (
     <Panel title="Test runs">
       <ul data-testid="agent-test-runs" className="flex flex-col gap-3 text-sm">
         {runs.map((r) => (
-          <li key={r.runId} data-testid="agent-test-run" data-status={r.status} className="border-t border-line pt-2">
+          <li
+            key={r.runId}
+            data-testid="agent-test-run"
+            data-status={r.status}
+            className="border-t border-line pt-2"
+          >
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={TONE[r.status]}>
                 {LABEL[r.status]}

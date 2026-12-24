@@ -2,7 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentTestRunPayload, MergeCheckJobInput, MergeCheckJobView, MergeCheckResult } from '@aom/shared';
+import type {
+  AgentTestRunPayload,
+  MergeCheckJobInput,
+  MergeCheckJobView,
+  MergeCheckResult,
+} from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   AgentTestRuns,
@@ -12,7 +17,7 @@ import {
   testFilesRpc,
 } from '../src/checks/agent-test-run.ts';
 import type { MergeCheckHealth } from '../src/merge-check/service.ts';
-import { registerSecret, redactSecrets, unregisterSecret } from '../src/secrets/redact.ts';
+import { redactSecrets, registerSecret, unregisterSecret } from '../src/secrets/redact.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -67,9 +72,9 @@ describe('parseTestFilesParams', () => {
     expect(parseTestFilesParams({ files: ['a.test.ts'], card: 'GWP-1' })).toHaveProperty('error');
     expect(parseTestFilesParams({ files: ['a.test.ts'], cmd: ['sh'] })).toHaveProperty('error');
     expect(parseTestFilesParams({ files: [] })).toHaveProperty('error');
-    expect(parseTestFilesParams({ files: Array.from({ length: 21 }, (_, i) => `t${i}.test.ts`) })).toHaveProperty(
-      'error',
-    );
+    expect(
+      parseTestFilesParams({ files: Array.from({ length: 21 }, (_, i) => `t${i}.test.ts`) }),
+    ).toHaveProperty('error');
   });
 });
 
@@ -144,7 +149,9 @@ describe('testFilesRpc', () => {
       expect(sent).toEqual([]);
     }
     const { input } = base({ worktree: w.root, health: health('no cgroup delegation') });
-    expect((await testFilesRpc(input)).error).toContain('the test service is not available on this workstation');
+    expect((await testFilesRpc(input)).error).toContain(
+      'the test service is not available on this workstation',
+    );
   });
 });
 
@@ -183,7 +190,12 @@ describe('AgentTestRuns', () => {
     status: 'done',
     reason: null,
     reasonKind: null,
-    tested: { base: BASE, merges: [{ ref: 'GWP-9', commit: 'c'.repeat(40) }], commit: 'd'.repeat(40), tree: 'e'.repeat(40) },
+    tested: {
+      base: BASE,
+      merges: [{ ref: 'GWP-9', commit: 'c'.repeat(40) }],
+      commit: 'd'.repeat(40),
+      tree: 'e'.repeat(40),
+    },
     conflict: null,
     suites: [
       {
@@ -206,10 +218,13 @@ describe('AgentTestRuns', () => {
     durationMs: 10,
   });
 
-  const fakeGit = (fail = false): GitLike => async (_cwd, args) => {
-    if (args[0] === 'fetch') return fail ? { exitCode: 1, stdout: '', stderr: 'no network' } : { exitCode: 0, stdout: '' };
-    return { exitCode: 0, stdout: `${BASE}\n` };
-  };
+  const fakeGit =
+    (fail = false): GitLike =>
+    async (_cwd, args) => {
+      if (args[0] === 'fetch')
+        return fail ? { exitCode: 1, stdout: '', stderr: 'no network' } : { exitCode: 0, stdout: '' };
+      return { exitCode: 0, stdout: `${BASE}\n` };
+    };
 
   it('submits a request job with the fetched base and jobId = runId, reports progress and re-redacts the logs', async () => {
     const secret = 'sudo-pass-0912';
@@ -217,15 +232,39 @@ describe('AgentTestRuns', () => {
     try {
       const submitted: MergeCheckJobInput[] = [];
       const views: MergeCheckJobView[] = [
-        { jobId: RUN, state: 'running', position: null, acceptedAt: 0, startedAt: 1, attempts: 1, result: null },
-        { jobId: RUN, state: 'done', position: null, acceptedAt: 0, startedAt: 1, attempts: 1, result: result(secret) },
+        {
+          jobId: RUN,
+          state: 'running',
+          position: null,
+          acceptedAt: 0,
+          startedAt: 1,
+          attempts: 1,
+          result: null,
+        },
+        {
+          jobId: RUN,
+          state: 'done',
+          position: null,
+          acceptedAt: 0,
+          startedAt: 1,
+          attempts: 1,
+          result: result(secret),
+        },
       ];
       const progress: unknown[] = [];
       const runs = new AgentTestRuns({
         client: () => ({
           submit: async (j) => {
             submitted.push(j);
-            return { jobId: RUN, state: 'queued', position: 2, acceptedAt: 0, startedAt: null, attempts: 0, result: null };
+            return {
+              jobId: RUN,
+              state: 'queued',
+              position: 2,
+              acceptedAt: 0,
+              startedAt: null,
+              attempts: 0,
+              result: null,
+            };
           },
           get: async () => views.shift() ?? null,
           cancel: async () => true,

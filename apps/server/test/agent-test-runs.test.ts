@@ -78,7 +78,12 @@ const finished = (runId: string, outcome: 'passed' | 'failed'): AgentTestRunComm
     status: 'done',
     reason: null,
     reasonKind: null,
-    tested: { base: 'b'.repeat(40), merges: [{ ref: 'GWP-1', commit: HEAD }], commit: 'd'.repeat(40), tree: 'e'.repeat(40) },
+    tested: {
+      base: 'b'.repeat(40),
+      merges: [{ ref: 'GWP-1', commit: HEAD }],
+      commit: 'd'.repeat(40),
+      tree: 'e'.repeat(40),
+    },
     conflict: null,
     suites: [
       {
@@ -89,7 +94,8 @@ const finished = (runId: string, outcome: 'passed' | 'failed'): AgentTestRunComm
         failed: outcome === 'failed' ? 1 : 0,
         skipped: 0,
         durationMs: 900,
-        failing: outcome === 'failed' ? [{ file: 'test/a.test.ts', name: 'adds', message: 'expected 2' }] : [],
+        failing:
+          outcome === 'failed' ? [{ file: 'test/a.test.ts', name: 'adds', message: 'expected 2' }] : [],
         outputTail: null,
         log: 'runner.log',
         files: ['test/a.test.ts'],
@@ -129,7 +135,14 @@ describe('test.files (aom test run)', () => {
     await applyAgentTestRunProgress(ctx(), w.workstationId, { runId, state: 'queued', position: 1 });
     expect((await agentTestRunsOf(ctx().pool, card.id))[0]).toMatchObject({ status: 'queued', place: 1 });
 
-    await applyAgentTestRunResult(ctx(), w.workstationId, cmd.commandId, cmd.payload, true, finished(runId, 'failed'));
+    await applyAgentTestRunResult(
+      ctx(),
+      w.workstationId,
+      cmd.commandId,
+      cmd.payload,
+      true,
+      finished(runId, 'failed'),
+    );
     const [run] = await agentTestRunsOf(ctx().pool, card.id);
     expect(run).toMatchObject({
       runId,
@@ -150,8 +163,12 @@ describe('test.files (aom test run)', () => {
 
   it('refuses extra keys, files no confirmed suite with {files} runs, and runs of another card', async () => {
     const { sid } = await setup();
-    expect((await rpc(sid, 'test.files', { files: ['x.test.ts'], headSha: HEAD, card: 'GWP-9' })).ok).toBe(false);
-    expect((await rpc(sid, 'test.files', { files: ['x.test.ts'], headSha: HEAD, cmd: ['sh'] })).ok).toBe(false);
+    expect((await rpc(sid, 'test.files', { files: ['x.test.ts'], headSha: HEAD, card: 'GWP-9' })).ok).toBe(
+      false,
+    );
+    expect((await rpc(sid, 'test.files', { files: ['x.test.ts'], headSha: HEAD, cmd: ['sh'] })).ok).toBe(
+      false,
+    );
     const e2e = await rpc(sid, 'test.files', { files: ['e2e/a.spec.ts'], headSha: HEAD });
     expect(e2e.ok).toBe(false);
     expect(e2e.error).toMatch(/no confirmed suite can run e2e\/a.spec.ts/);
@@ -168,12 +185,18 @@ describe('test.files (aom test run)', () => {
     const row = (await q('SELECT * FROM cards WHERE id=$1', [card.id]))[0];
     const item = (text: string) => ({ text, reason: 'never ran' });
     expect(
-      (await finalizeGapTestProblems(ctx().pool, row, [item('apps/runner/test/box.test.ts refuses a symlink')]))[0],
+      (
+        await finalizeGapTestProblems(ctx().pool, row, [
+          item('apps/runner/test/box.test.ts refuses a symlink'),
+        ])
+      )[0],
     ).toContain('aom test run apps/runner/test/box.test.ts');
     expect(await finalizeGapTestProblems(ctx().pool, row, [item('e2e/login.spec.ts passes')])).toEqual([]);
     await q('UPDATE cards SET home_workstation_id=NULL WHERE id=$1', [card.id]);
     const noWs = (await q('SELECT * FROM cards WHERE id=$1', [card.id]))[0];
-    expect(await finalizeGapTestProblems(ctx().pool, noWs, [item('apps/runner/test/box.test.ts')])).toEqual([]);
+    expect(await finalizeGapTestProblems(ctx().pool, noWs, [item('apps/runner/test/box.test.ts')])).toEqual(
+      [],
+    );
   });
 
   it('refuses when the workstation has no test service', async () => {

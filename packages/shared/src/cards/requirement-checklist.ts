@@ -26,7 +26,7 @@ export const ChecklistItemSchema = z.object({
   /** The test files that prove this item (`aom test run` runs them). */
   tests: z.array(z.string().min(1).max(300)).max(10).optional(),
 });
-export type ChecklistItem =z.infer<typeof ChecklistItemSchema>;
+export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
 /**
  * The only two reasons a card may be finished with an unmet required item by the CEO: the gap needs a real device, or

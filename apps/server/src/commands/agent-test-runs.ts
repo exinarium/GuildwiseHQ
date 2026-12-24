@@ -74,15 +74,19 @@ export async function agentTestRunRequestRpc(
   const parsed = AgentTestRunRequestSchema.safeParse(params);
   if (!parsed.success)
     return [false, undefined, 'aom test run takes test file paths only (1 to 20) and the committed head'];
-  if (shift.kind !== 'card' || !shift.card_id) return [false, undefined, "only a card shift can run its card's tests"];
+  if (shift.kind !== 'card' || !shift.card_id)
+    return [false, undefined, "only a card shift can run its card's tests"];
   if (shift.status !== 'running') return [false, undefined, 'this shift is not running'];
   const files = [...new Set(parsed.data.files)];
   const bad = files.map((f) => [f, agentTestPathProblem(f)] as const).filter(([, p]) => p);
-  if (bad.length) return [false, undefined, `nothing was run; refused: ${bad.map(([f, p]) => `${f}: ${p}`).join('; ')}`];
+  if (bad.length)
+    return [false, undefined, `nothing was run; refused: ${bad.map(([f, p]) => `${f}: ${p}`).join('; ')}`];
   let result: RpcResult = [false, undefined, 'card not found'];
   const sent: string[] = [];
   await withAppendTx(ctx.pool, async (tx) => {
-    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [shift.card_id])) as Row | undefined;
+    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [shift.card_id])) as
+      | Row
+      | undefined;
     if (!card) return;
     if (['done', 'cancelled'].includes(card.status)) {
       result = [false, undefined, `${card.ref} is ${card.status}`];
@@ -218,7 +222,11 @@ function toDto(r: Row): AgentTestRunDto {
 }
 
 /** The test runs of a card, newest first (the card's Testing tab, `aom test runs`). */
-export async function agentTestRunsOf(db: Queryable, cardId: string, runId?: string): Promise<AgentTestRunDto[]> {
+export async function agentTestRunsOf(
+  db: Queryable,
+  cardId: string,
+  runId?: string,
+): Promise<AgentTestRunDto[]> {
   const list = await rows(
     db,
     `SELECT r.*, a.name AS agent_name, a.role_key FROM card_test_runs r LEFT JOIN agents a ON a.id = r.agent_id
@@ -229,7 +237,11 @@ export async function agentTestRunsOf(db: Queryable, cardId: string, runId?: str
 }
 
 /** `test.files.status`: the runs of the shift's own card only (another card's run id is unknown). */
-export async function agentTestRunStatusRpc(ctx: Ctx, shift: Row, params: Record<string, unknown>): Promise<RpcResult> {
+export async function agentTestRunStatusRpc(
+  ctx: Ctx,
+  shift: Row,
+  params: Record<string, unknown>,
+): Promise<RpcResult> {
   const parsed = AgentTestRunStatusRequestSchema.safeParse(params);
   if (!parsed.success) return [false, undefined, 'aom test runs takes a run id only'];
   if (!shift.card_id) return [false, undefined, "only a card shift can run its card's tests"];
@@ -307,9 +319,7 @@ export async function applyAgentTestRunResult(
       queuedMs = parsed.data.queuedMs ?? null;
       status = agentTestRunStatusOf(r);
       reason = r.reason;
-      const actor = run.agent_id
-        ? ({ kind: 'agent', agentId: run.agent_id } as const)
-        : null;
+      const actor = run.agent_id ? ({ kind: 'agent', agentId: run.agent_id } as const) : null;
       for (const l of parsed.data.logs) {
         if (!actor || ['done', 'cancelled'].includes(card.status)) break;
         try {

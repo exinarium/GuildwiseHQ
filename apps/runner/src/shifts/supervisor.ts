@@ -137,6 +137,7 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
+import { testFilesRpc } from '../checks/agent-test-run.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
@@ -366,6 +367,8 @@ import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '.
 import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
 import { isMaintenanceChangeRpc, isMaintenanceRpc, KIND_OF } from '../maintenance/rpc.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
+import { MergeCheckClient } from '../merge-check/client.ts';
+import { mergeCheckSocket } from '../merge-check/service.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { devopsOuterProblem } from '../policy/devops-route.ts';
@@ -418,9 +421,6 @@ import { defaultEnvChecker, type EnvChecker, needsTestEnvironment } from '../tes
 import { environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
-import { testFilesRpc } from '../checks/agent-test-run.ts';
-import { MergeCheckClient } from '../merge-check/client.ts';
-import { mergeCheckSocket } from '../merge-check/service.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
 import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';

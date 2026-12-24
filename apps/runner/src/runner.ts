@@ -14,6 +14,7 @@ import {
 import { homedir, hostname, platform } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
+  AGENT_TEST_RUN_CAPABILITY,
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
@@ -97,7 +98,6 @@ import {
   POST_MERGE_IMAGES_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
   POST_MERGE_UNITS_CAPABILITY,
-  AGENT_TEST_RUN_CAPABILITY,
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
@@ -425,6 +425,8 @@ import {
   type PluginMcpServer,
   reportOf,
 } from './mcp/plugins.ts';
+import { MergeCheckClient } from './merge-check/client.ts';
+import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
@@ -512,8 +514,6 @@ import { sweepAgentScratch } from './sandbox/scratch.ts';
 import { scratchGitStepKey } from './sandbox/scratch-git.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
 import { WriteLimitReport } from './sandbox/write-limit-report.ts';
-import { MergeCheckClient } from './merge-check/client.ts';
-import { mergeCheckSocket } from './merge-check/service.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { redactSecrets } from './secrets/redact.ts';

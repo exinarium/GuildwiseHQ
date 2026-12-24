@@ -39,6 +39,12 @@ import { announceRestart } from '../ceo/restart.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import type { ChatTerminal } from '../chat/relay.ts';
 import {
+  agentTestRunRequestRpc,
+  agentTestRunStatusRpc,
+  applyAgentTestRunProgress,
+  applyAgentTestRunResult,
+} from '../commands/agent-test-runs.ts';
+import {
   appIdentityAlertEvents,
   appIdentityFailureText,
   commandProject,
@@ -97,12 +103,6 @@ import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
 import { applyPostMergeRunProgress, applyPostMergeRunResult } from '../commands/post-merge-suites.ts';
-import {
-  agentTestRunRequestRpc,
-  agentTestRunStatusRpc,
-  applyAgentTestRunProgress,
-  applyAgentTestRunResult,
-} from '../commands/agent-test-runs.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
 import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
@@ -2257,7 +2257,8 @@ export class RunnerHandlers {
       if (msg.method === 'card.e2e_change') return reply(...(await cardE2eChangeRpc(ctx, shift, msg.params)));
       if (msg.method === 'question.status') return reply(true, await questionStatus(ctx, shift));
       if (msg.method === 'test.suite') return reply(...(await recordSuiteResult(ctx, shift, msg.params)));
-      if (msg.method === 'test.files') return reply(...(await agentTestRunRequestRpc(ctx, shift, msg.params)));
+      if (msg.method === 'test.files')
+        return reply(...(await agentTestRunRequestRpc(ctx, shift, msg.params)));
       if (msg.method === 'test.files.status')
         return reply(...(await agentTestRunStatusRpc(ctx, shift, msg.params)));
       if (msg.method === 'env.suites') return reply(...(await suitesFor(ctx.pool, shift)));

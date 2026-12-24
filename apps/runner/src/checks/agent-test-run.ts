@@ -19,12 +19,15 @@ import type { MergeCheckHealth } from '../merge-check/service.ts';
  * job (after every waiting merge job), waits, redacts the logs again and answers the result.
  */
 
-export interface GitLike {
-  (cwd: string, args: string[]): Promise<{ exitCode: number; stdout: string; stderr?: string }>;
-}
+export type GitLike = (
+  cwd: string,
+  args: string[],
+) => Promise<{ exitCode: number; stdout: string; stderr?: string }>;
 
 /** What the CLI sends. Anything else (a card, a repository, a command) is refused. */
-export function parseTestFilesParams(params: Record<string, unknown>): { files: string[] } | { error: string } {
+export function parseTestFilesParams(
+  params: Record<string, unknown>,
+): { files: string[] } | { error: string } {
   const extra = Object.keys(params).filter((k) => k !== 'files');
   if (extra.length) return { error: `aom test run takes test file paths only (not ${extra.join(', ')})` };
   const files = params.files;
@@ -54,7 +57,7 @@ export async function checkTestFilesAtHead(
       continue;
     }
     const r = await git(checkout, ['ls-tree', '-z', head, '--', f]);
-    const entry = r.exitCode === 0 ? r.stdout.split('\0')[0] ?? '' : '';
+    const entry = r.exitCode === 0 ? (r.stdout.split('\0')[0] ?? '') : '';
     const m = /^(\d{6}) (\w+) [0-9a-f]+\t(.*)$/s.exec(entry);
     if (!m || m[3] !== f) {
       problems.push(`${f}: not in the committed card branch (commit it first)`);
@@ -96,7 +99,8 @@ export async function testFilesRpc(o: TestFilesRpcInput): Promise<{ ok: boolean;
   if ('error' in parsed) return fail(parsed.error);
   const head = await o.git(o.worktree, ['rev-parse', 'HEAD']);
   const headSha = head.stdout.trim();
-  if (head.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(headSha)) return fail('this card has no committed head yet');
+  if (head.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(headSha))
+    return fail('this card has no committed head yet');
   const problems = await checkTestFilesAtHead(o.git, o.worktree, headSha, parsed.files);
   if (problems.length) return fail(`nothing was run; refused:\n${problems.map((p) => `- ${p}`).join('\n')}`);
   const svc = await serviceProblem(o.health);
@@ -117,7 +121,10 @@ export interface AgentTestRunsDeps {
   git: GitLike;
   /** The runner's redaction with its registered secrets (the service process has none of them). */
   redact: (text: string) => string;
-  send?: (type: 'testrun.progress', payload: { runId: string; state: 'queued' | 'running'; position: number | null }) => void;
+  send?: (
+    type: 'testrun.progress',
+    payload: { runId: string; state: 'queued' | 'running'; position: number | null },
+  ) => void;
   now?: () => number;
 }
 
@@ -130,7 +137,10 @@ export class AgentTestRuns {
   async run(p: AgentTestRunPayload): Promise<AgentTestRunCommandResult> {
     const now = this.deps.now ?? Date.now;
     const acceptedAt = now();
-    const notRun = (reasonKind: MergeCheckResult['reasonKind'], reason: string): AgentTestRunCommandResult => ({
+    const notRun = (
+      reasonKind: MergeCheckResult['reasonKind'],
+      reason: string,
+    ): AgentTestRunCommandResult => ({
       result: {
         jobId: p.runId,
         status: 'not_run',
@@ -151,8 +161,15 @@ export class AgentTestRuns {
     // the newest working branch: the runner's own git, outside any box; never an old base silently
     const fetched = await this.deps.git(repo.localPath, ['fetch', '--quiet', 'origin', p.baseBranch]);
     if (fetched.exitCode !== 0)
-      return notRun('checkout', `the working branch ${p.baseBranch} could not be fetched: ${(fetched.stderr ?? '').trim()}`);
-    const tip = await this.deps.git(repo.localPath, ['rev-parse', '--verify', `refs/remotes/origin/${p.baseBranch}^{commit}`]);
+      return notRun(
+        'checkout',
+        `the working branch ${p.baseBranch} could not be fetched: ${(fetched.stderr ?? '').trim()}`,
+      );
+    const tip = await this.deps.git(repo.localPath, [
+      'rev-parse',
+      '--verify',
+      `refs/remotes/origin/${p.baseBranch}^{commit}`,
+    ]);
     const base = tip.stdout.trim();
     if (tip.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(base))
       return notRun('checkout', `the working branch ${p.baseBranch} has no commit on origin`);
@@ -183,7 +200,11 @@ export class AgentTestRuns {
         if (view.state === 'running' && startedAt === null) startedAt = now();
         if (key !== last) {
           last = key;
-          this.deps.send?.('testrun.progress', { runId: p.runId, state: view.state, position: view.position });
+          this.deps.send?.('testrun.progress', {
+            runId: p.runId,
+            state: view.state,
+            position: view.position,
+          });
         }
       }
       if (view.state === 'done' && view.result) break;

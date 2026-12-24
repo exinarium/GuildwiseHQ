@@ -76,7 +76,9 @@ export type AgentTestRunPayload = z.infer<typeof AgentTestRunPayloadSchema>;
 export const AgentTestRunCommandResultSchema = z.object({
   result: MergeCheckResultSchema,
   /** The full logs, redacted again by the runner with its registered secrets. */
-  logs: z.array(z.object({ suite: z.string().max(60), text: z.string().max(AGENT_TEST_LOG_MAX) })).max(UNIT_SUITES_MAX),
+  logs: z
+    .array(z.object({ suite: z.string().max(60), text: z.string().max(AGENT_TEST_LOG_MAX) }))
+    .max(UNIT_SUITES_MAX),
   queuedMs: z.number().int().min(0).optional(),
 });
 export type AgentTestRunCommandResult = z.infer<typeof AgentTestRunCommandResultSchema>;
@@ -240,10 +242,12 @@ export function agentTestRunText(
   > & { baseBranch?: string | null; cardBranch?: string | null; queuedMs?: number | null },
 ): string {
   const lines = [`Test run T-${r.runId.slice(-8)}: ${STATUS_WORD[r.status]}`];
-  if (r.status === 'queued') lines.push(`  waiting in the test queue${r.place != null ? ` (place ${r.place + 1})` : ''}`);
+  if (r.status === 'queued')
+    lines.push(`  waiting in the test queue${r.place != null ? ` (place ${r.place + 1})` : ''}`);
   if (r.status === 'queued' || r.status === 'running') lines.push(`  files: ${r.files.join(', ')}`);
   if (r.reason) lines.push(`  ${r.reason}`);
-  if (r.conflict) lines.push(`  the card does not merge cleanly (${r.conflict.ref}): ${r.conflict.files.join(', ')}`);
+  if (r.conflict)
+    lines.push(`  the card does not merge cleanly (${r.conflict.ref}): ${r.conflict.files.join(', ')}`);
   for (const s of r.suites) lines.push(...suiteLine(s));
   if (r.tested) {
     const card = r.tested.merges[0];
@@ -269,7 +273,11 @@ export function extractTestPaths(text: string): string[] {
 }
 
 /** The test files an unmet checklist item names: its `tests` and the test paths in its text and reason. */
-export function itemTestPaths(item: { text: string; reason: string; tests?: string[] | undefined }): string[] {
+export function itemTestPaths(item: {
+  text: string;
+  reason: string;
+  tests?: string[] | undefined;
+}): string[] {
   const out = [...(item.tests ?? [])];
   for (const p of extractTestPaths(`${item.text} ${item.reason}`)) if (!out.includes(p)) out.push(p);
   return out;
@@ -300,8 +308,16 @@ export function gapTestProblems(
       if (!runnable(f)) continue;
       const run = runs.find((r) => r.files.includes(f));
       if (run?.unavailable) continue;
-      if (!run || run.status === 'queued' || run.status === 'running' || run.status === 'cancelled' || run.status === 'error')
-        problems.push(`"${label}" names ${f}, which the test service can run: run \`aom test run ${f}\` first`);
+      if (
+        !run ||
+        run.status === 'queued' ||
+        run.status === 'running' ||
+        run.status === 'cancelled' ||
+        run.status === 'error'
+      )
+        problems.push(
+          `"${label}" names ${f}, which the test service can run: run \`aom test run ${f}\` first`,
+        );
       else if (run.status === 'passed')
         problems.push(`"${label}": ${f} passed in the test service: mark the item met`);
       else

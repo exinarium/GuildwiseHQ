@@ -40,7 +40,9 @@ async function setup(statuses: AgentTestRunDto[], request: { ok: boolean; error?
     rpc: async (r) => {
       rpcs.push({ method: r.method, params: r.params });
       if (r.method === 'test.files')
-        return request.ok ? { ok: true, result: { runId: RUN } } : { ok: false, error: request.error ?? 'refused' };
+        return request.ok
+          ? { ok: true, result: { runId: RUN } }
+          : { ok: false, error: request.error ?? 'refused' };
       const next = statuses.length > 1 ? statuses.shift() : statuses[0];
       return { ok: true, result: { runs: next ? [next] : [] } };
     },
@@ -63,10 +65,19 @@ async function setup(statuses: AgentTestRunDto[], request: { ok: boolean; error?
 
 describe('aom test run', () => {
   it('sends only the files, waits and prints the result (exit 0 passed)', async () => {
-    const t = await setup([run({}), run({ status: 'running', place: null }), run({ status: 'passed', durationMs: 5_000 })]);
+    const t = await setup([
+      run({}),
+      run({ status: 'running', place: null }),
+      run({ status: 'passed', durationMs: 5_000 }),
+    ]);
     expect(await t.run('test', 'run', 'test/a.test.ts', './test/b.test.ts')).toBe(0);
-    expect(t.rpcs[0]).toEqual({ method: 'test.files', params: { files: ['test/a.test.ts', './test/b.test.ts'] } });
-    expect(t.rpcs.slice(1).every((r) => r.method === 'test.files.status' && r.params.runId === RUN)).toBe(true);
+    expect(t.rpcs[0]).toEqual({
+      method: 'test.files',
+      params: { files: ['test/a.test.ts', './test/b.test.ts'] },
+    });
+    expect(t.rpcs.slice(1).every((r) => r.method === 'test.files.status' && r.params.runId === RUN)).toBe(
+      true,
+    );
     expect(t.out.join('')).toContain('PASSED');
   });
 
