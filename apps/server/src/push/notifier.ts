@@ -20,10 +20,12 @@ import {
   orgManagerIds,
 } from '../queries/desk-recipients.ts';
 import { boardTime, discoveryTime } from '../sessions/time.ts';
+import { CEO_NAME_SQL } from './ceo-name.ts';
 import { isRoutine, loadDeskItemForPush, pushActionsFor } from './desk-actions.ts';
 import { inQuietHours, loadPreferences } from './prefs.ts';
 import { badgeCountFor, sendToUser, subscriptionsOf } from './sender.ts';
 import { safeBody } from './text.ts';
+import { type DeskPushInput, deskPushText, fitBody, fitTitle } from './watch-text.ts';
 
 /** Same thing, same state, within this long: sent once. */
 export const DEDUPE_WINDOW_MS = 24 * 3600_000;
@@ -49,11 +51,24 @@ export interface PushNotice {
   desk?: { deskItemId: string; level: 'routine' | 'passkey' } | undefined;
   /** A routine Desk decision: in the person's quiet hours it is held (push_held) and pushed when they end. */
   holdItemId?: string | undefined;
+  /** The title and body come from deskPushText: already clean and within the limits. */
+  fitted?: boolean | undefined;
 }
 
 export { safeBody };
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+/**
+ * Every notification reads in full on a watch: cleaned first, then fitted to the title and body limits. Words built by
+ * deskPushText (`fitted`) are already clean; cleaning them again would mask their masks, so they are only fitted.
+ */
+export function fitNotice(n: { title: string; body: string; fitted?: boolean | undefined }): {
+  title: string;
+  body: string;
+} {
+  const title = n.fitted ? n.title : maskText(n.title);
+  const body = n.fitted ? n.body : safeBody(n.body, 1000);
+  return { title: fitTitle(title), body: fitBody(body) };
+}
 
 /**
  * Sends `notice` to each of `userIds` that wants it: category switched on, outside quiet hours (blocking items ignore
@@ -105,8 +120,7 @@ export async function notifyUsers(ctx: Ctx, userIds: string[], notice: PushNotic
       if (!claimed) continue;
       const actions = notice.actionsFor ? await notice.actionsFor(userId).catch(() => []) : [];
       const payload: PushPayload = {
-        title: clip(maskText(notice.title), 80),
-        body: safeBody(notice.body),
+        ...fitNotice(notice),
         url: notice.url,
         tag: `${notice.category}:${notice.subject}`.slice(0, 120),
         badge: await badgeCountFor(ctx, userId),
@@ -155,8 +169,9 @@ const NOT_A_DECISION = new Set<string>([
 ]);
 
 const DECISION_SQL = `SELECT d.id, d.org_id, d.project_id, d.kind, d.subkind, d.blocking, d.title, d.body,
-            d.addressee_user_id, d.subject_key, d.status, d.triage, d.data, d.routed_to, c.ref AS card_ref,
-            c.owner_user_id AS card_owner, ${DESK_WAITING_SQL} AS waiting, ${DESK_RECIPIENT_COLUMNS}
+            d.addressee_user_id, d.subject_key, d.status, d.triage, d.data, d.routed_to, d.options,
+            d.ceo_recommendation, c.ref AS card_ref, c.title AS card_title, c.owner_user_id AS card_owner,
+            ${CEO_NAME_SQL} AS ceo_name, ${DESK_WAITING_SQL} AS waiting, ${DESK_RECIPIENT_COLUMNS}
        FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id`;
 
 /**
@@ -175,8 +190,7 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
     url,
     orgId: d.org_id as string,
     actorUserId,
-    title: d.title as string,
-    body: d.body as string,
+    ...deskNoticeText(d, 'alert'),
   };
   const sub: string | null = d.subkind;
   if (sub === PLATFORM_DESK_SUBKIND.bugFiled) {
@@ -305,22 +319,27 @@ export async function releaseHeldPushes(ctx: Ctx): Promise<number> {
   return sent;
 }
 
-/**
- * The words of a decision notification. A question's text is its title and it can be long: the notification says who
- * asks about what, the text is the body. Also used to show the notification again after an Undo.
- */
-export function deskNoticeText(d: Row): { title: string; body: string } {
-  const isQuestion = d.kind === 'question';
+/** The input of the notification words for a Desk item row (DECISION_SQL or the push row of desk-actions). */
+export function deskPushInputOf(d: Row, kind?: string): DeskPushInput {
   return {
-    title: isQuestion
-      ? d.card_ref
-        ? `Question on ${d.card_ref}`
-        : 'A question for you'
-      : d.card_ref
-        ? `${d.card_ref}: ${d.title}`
-        : d.title,
-    body: isQuestion ? d.title : d.body || d.title,
+    kind: kind ?? (d.kind as string),
+    subkind: (d.subkind as string | null) ?? null,
+    title: (d.title as string | null) ?? '',
+    body: (d.body as string | null) ?? null,
+    cardRef: (d.card_ref as string | null) ?? null,
+    options: Array.isArray(d.options) ? (d.options as { id: string; label: string }[]) : null,
+    advice: (d.ceo_recommendation as DeskPushInput['advice']) ?? null,
+    adviserName: (d.ceo_name as string | null) ?? null,
   };
+}
+
+/**
+ * The words of a Desk notification: what is needed and, once the CEO advised, the advice (deskPushText). Also used to
+ * show the notification again after an Undo, so both read the same. `kind` overrides the item kind (`alert` for runner
+ * alerts, holds and platform items, whose title is the item title).
+ */
+export function deskNoticeText(d: Row, kind?: string): { title: string; body: string; fitted: true } {
+  return { ...deskPushText(deskPushInputOf(d, kind)), fitted: true };
 }
 
 /** A merged question re-armed its released survivor (a `waiting_again` trail entry of this event): push it once. */
@@ -427,15 +446,38 @@ export function registerPushNotifier(ctx: Ctx): PushService {
       case 'QuestionMerged':
         return onMergedQuestion(ctx, e, (ev.payload as { intoDeskItemId: string }).intoDeskItemId);
       case 'ApprovalRequested': {
-        const p = ev.payload as { cardId: string; approverUserId: string; sha?: string; deskItemId: string };
+        const p = ev.payload as {
+          cardId: string;
+          approverUserId: string;
+          sha?: string;
+          deskItemId: string;
+          stageId?: string;
+        };
         const c = await one(ctx.pool, 'SELECT ref, title, org_id FROM cards WHERE id=$1', [p.cardId]);
         if (!c) return;
+        const d = p.deskItemId
+          ? await one(
+              ctx.pool,
+              `SELECT d.ceo_recommendation, d.data, ${CEO_NAME_SQL} AS ceo_name FROM desk_items d WHERE d.id=$1`,
+              [p.deskItemId],
+            )
+          : null;
+        const words = deskPushText({
+          kind: 'approval',
+          subkind: 'approval_step',
+          title: c.title,
+          cardRef: c.ref,
+          cardTitle: c.title,
+          stageId: p.stageId ?? (d?.data as { stageId?: string } | null)?.stageId ?? null,
+          advice: (d?.ceo_recommendation as DeskPushInput['advice']) ?? null,
+          adviserName: (d?.ceo_name as string | null) ?? null,
+        });
         await notifyUsers(ctx, [p.approverUserId], {
           category: 'owner_approvals',
           subject: `approval:${p.cardId}`,
           state: p.sha ?? p.deskItemId,
-          title: `Approve ${c.ref}`,
-          body: c.title,
+          ...words,
+          fitted: true,
           url: `/cards/${c.ref}`,
           priority: 'blocking',
           orgId: c.org_id,
