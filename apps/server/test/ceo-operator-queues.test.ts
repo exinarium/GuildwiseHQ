@@ -299,6 +299,35 @@ describe('the daily report lists each Desk item once', () => {
     for (const id of [kept, lone]) await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [id]);
   });
 
+  it("a card's conflict escalation seen by the pass and the question clock gives one entry", async () => {
+    const card = await newCard('Conflict report once');
+    const id = randomUUID();
+    const now = w.t.clock.now();
+    const since = new Date(now.getTime() - 60_000);
+    await q(
+      `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, subkind, status, routed_to, title, blocking,
+         affected_card_ids, asked_by_kind, triage, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,'escalation','conflict_unresolved','open','manager',$5,true,ARRAY[$4]::uuid[],'system','none',$6,$6)`,
+      [id, org, w.projectId, card.id, `${card.ref} has a conflict DevOps could not resolve`, now],
+    );
+    try {
+      await pass();
+      const conflictRow = await logRow(`conflict:${id}`);
+      expect(conflictRow).toMatchObject({ subject_kind: 'card', subject_id: card.id, desk_item_id: id });
+      minutes(1);
+      await questionClockStep(ctx(), w.t.clock.now());
+      expect(await logRow(`question:${id}`)).toMatchObject({ desk_item_id: id });
+
+      const entries = await operatorEntriesOfPeriod(ctx().pool, org, since);
+      const onItem = entries.filter((e) => e.key === `conflict:${id}` || e.key === `question:${id}`);
+      expect(onItem.map((e) => e.key)).toEqual([`conflict:${id}`]);
+    } finally {
+      await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [id]);
+      // the card is no longer on the board for the later tests of this file
+      await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [card.id]);
+    }
+  });
+
   it('an open question row and its 5-minute nudge carry a reason before any first action', async () => {
     const card = await newCard('Night question reason');
     const item = await heldQuestion(card.id);
