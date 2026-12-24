@@ -105,7 +105,8 @@ describe('launchMacScopedBox for a whole CLI', () => {
         // the developer plan: workspace, tmp and the runtime home are writable, nothing else
         expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(w.plan.cwd)}))`);
         expect(profile).toContain(`(subpath ${JSON.stringify('/Users/o/.gemini')}`);
-        expect(profile).toMatch(/\(regex #"\^\/Users\/o\/\\\.\(gemini\|codex\)-gw-/);
+        for (const tool of ['claude', 'gemini', 'codex'])
+          expect(profile).toMatch(new RegExp(`\\(regex #"\\^/Users/o/\\\\\\.${tool}-gw-`));
       } finally {
         await l.cleanup();
       }
