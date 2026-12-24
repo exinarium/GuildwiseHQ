@@ -253,6 +253,43 @@ export const devopsProjectors: Record<string, Projector> = {
       ],
     );
   },
+  // Ada closed a request she filed, with its outcome (owner's Card 71).
+  DevOpsRequestClosed: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestClosed'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests SET ada_closed_at=$2, ada_close_outcome=$3, ada_close_note=$4, ada_close_by_name=$5
+        WHERE id=$1 AND ada_closed_at IS NULL`,
+      [p.requestId, e.createdAt, p.outcome, p.note, p.by.name],
+    );
+  },
+  // A repair Ada ran herself for this request, and later its result (one entry per repairRef).
+  CeoRepairRequested: async (tx, e) => {
+    const p = (e.event as EventOf<'CeoRepairRequested'>).payload;
+    if (!p.requestId) return;
+    const entry = { ref: p.repairRef, at: e.createdAt, action: p.action, ground: p.ground, why: p.why };
+    await exec(
+      tx,
+      `UPDATE devops_requests SET ada_repairs = COALESCE(ada_repairs, '[]'::jsonb) || jsonb_build_array($2::jsonb)
+        WHERE id=$1`,
+      [p.requestId, JSON.stringify(entry)],
+    );
+  },
+  CeoRepairFinished: async (tx, e) => {
+    const p = (e.event as EventOf<'CeoRepairFinished'>).payload;
+    if (!p.requestId) return;
+    await exec(
+      tx,
+      `UPDATE devops_requests SET ada_repairs = (
+          SELECT COALESCE(jsonb_agg(CASE WHEN x->>'ref' = $2
+                                         THEN x || jsonb_build_object('decision', $3::text, 'report', $4::text,
+                                                                      'repairId', $5::text)
+                                         ELSE x END), '[]'::jsonb)
+            FROM jsonb_array_elements(COALESCE(ada_repairs, '[]'::jsonb)) x)
+        WHERE id=$1`,
+      [p.requestId, p.repairRef, p.decision, p.report.slice(0, 2000), p.repairId ?? null],
+    );
+  },
   // The same request, a new attempt. The earlier approval is cleared: a retry never carries a yes.
   DevOpsRequestRetried: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRetried'>).payload;

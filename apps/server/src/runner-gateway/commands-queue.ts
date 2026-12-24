@@ -73,7 +73,11 @@ export async function requeueSentCommands(db: Queryable, workstationId: string):
 }
 
 /** Commands that are delivered at most once: "Make main" swaps two accounts, so a second run would undo the first. */
-export const AT_MOST_ONCE_COMMANDS: string[] = ['provider.account.promote'];
+export const AT_MOST_ONCE_COMMANDS: string[] = [
+  'provider.account.promote',
+  // Ada's repair (owner's Card 71): never run twice on a retry
+  'repair.run',
+];
 
 export async function completeCommand(
   db: Queryable,
