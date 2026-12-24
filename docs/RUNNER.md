@@ -392,6 +392,28 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
 - **`aom runner restart [--reason ..]`** (owner turns and DevOps shifts): the restart waits until the reply is acknowledged by the
   server and the runner is idle (at most ten minutes), then the runner exits for its service manager (or the detached helper).
 
+## CEO read box
+
+A woken CEO shift (`kind: 'ceo'`, started by a wake or the daily review) reads in a narrowed runner box instead of the
+restricted profile, so the CEO can judge a problem: the board and cards through `aom ceo`, the code and designs of the batch's
+projects, the organization's shift logs, CI runs and the merge state of a card. It gives read reach only; every write still goes
+through the server's CEO actions and policy.
+
+- **When:** the runner announces `ceo-read-box:1` when its Claude Code runtime can start the box (bubblewrap on Linux, Seatbelt on
+  macOS, a Claude Code binary outside the folders agents can write). The server then sets `ceo.readBox` and sends the repositories
+  of the projects the wakes are about (project repositories only, at most 8). The runner picks the profile from the shift kind, the
+  agent's role and that flag, never from the brief. opencode, Gemini CLI and Codex have no read box yet: a CEO on them stays
+  restricted.
+- **The box:** the outer box without the git sign-in (`~/.ssh`, `~/.gitconfig`), without the tool folder and without the card
+  worktrees folder. The project clones are bound read-only with secret files (`.env`, keys, certificates) masked, the vaults are
+  read-only, the working folder is the shift's scratch, and the only way out is the model route (no web search) and the `aom`
+  socket. Claude Code runs in `dontAsk` with `aom`, read-only `git` and shell verbs, and secret reads denied.
+- **Fail closed:** if the box cannot start (a missing sandbox, a binary in a writable folder, a backend model), the shift starts in
+  today's restricted profile and the clones are dropped. The runner log says `CEO read box: ...; the shift runs restricted`.
+- **Logs:** `aom ceo diag workstation <name> --kind shifts` lists the organization's shifts from the server; `--name
+  <shiftId>.jsonl` reads one, only if that shift belongs to the organization. Runner, service, env, audit and server logs stay with
+  the owner's full-power chat; asking for them from a wake is refused and recorded.
+
 ## Cloud workstations (VPS over SSH, GitHub Codespaces)
 
 The user chooses where agents run (**Add a workstation**: My computer, A VPS (SSH), GitHub Codespaces). The runner makes outbound connections only, so a cloud machine needs no open port. Guide for a server you rent: `docs/BYO-VPS.md`. Design and server side: `docs/ARCHITECTURE.md` 11.4.
