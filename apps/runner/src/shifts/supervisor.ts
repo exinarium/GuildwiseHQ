@@ -1900,6 +1900,38 @@ export class ShiftSupervisor {
     return out;
   }
 
+  /**
+   * The worktrees of the persisted (to be resumed) shifts: no removal may take them while the shift waits to resume.
+   * `complete` is false when a file could not be read (then a caller must treat every worktree as possibly held).
+   */
+  resumingWorktreePaths(): { paths: string[]; complete: boolean } {
+    const out = { paths: [] as string[], complete: true };
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.deps.paths.activeShifts).filter((f) => f.endsWith('.json'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') out.complete = false;
+      return out;
+    }
+    for (const f of files) {
+      try {
+        const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
+        if (rec.msg.worktree?.path) out.paths.push(rec.msg.worktree.path);
+        if (rec.msg.worktree)
+          out.paths.push(
+            this.deps.paths.worktreePath(
+              rec.msg.brief.project.key,
+              rec.msg.brief.card.ref,
+              rec.msg.brief.project.id,
+            ),
+          );
+      } catch {
+        out.complete = false;
+      }
+    }
+    return out;
+  }
+
   /** Agent ids of the persisted (to be resumed) shifts: their TMPDIR must survive the startup sweep. */
   persistedAgentIds(): string[] {
     const out: string[] = [];

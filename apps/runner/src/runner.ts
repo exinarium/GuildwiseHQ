@@ -4081,9 +4081,19 @@ export class Runner {
     return this.housekeepingRun;
   }
 
-  /** Worktrees a shift, a run environment or a chat works in right now: never removed. */
+  /** Worktrees a shift (running or waiting to resume), a run environment or a chat works in: never removed. */
   private busyWorktreePaths(): string[] {
-    return [...this.supervisor.worktreePaths(), ...this.runs.worktreeDirs(), ...this.chat.worktreePaths()];
+    const resuming = this.supervisor.resumingWorktreePaths();
+    if (!resuming.complete)
+      this.log.warn(
+        'worktree removal: a persisted shift could not be read; its worktree is not known to be held',
+      );
+    return [
+      ...this.supervisor.worktreePaths(),
+      ...resuming.paths,
+      ...this.runs.worktreeDirs(),
+      ...this.chat.worktreePaths(),
+    ];
   }
 
   /** Removes the worktrees of finalized, cancelled and unknown cards, empty project folders and runs `git worktree prune`. */

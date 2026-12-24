@@ -57,6 +57,13 @@ export const DESK_SUBKIND = {
   notPushed: 'not_pushed',
   /** Repository hygiene removed branches of finished cards (a notice, one per run). */
   branchCleanup: 'branch_cleanup',
+  /**
+   * Routine housekeeping left a worktree or branch it could not remove safely and no DevOps engineer could take it. One
+   * pinned item per repository, rule and path or branch (`subject_key` `housekeeping:<repoId>:<rule>:<path|branch>`).
+   */
+  housekeepingSkipped: 'housekeeping_skipped',
+  /** Routine housekeeping failed three runs in a row on a workstation (`subject_key` `housekeeping_failing:<ws>`). */
+  housekeepingFailing: 'housekeeping_failing',
   outbound: 'outbound',
   outboundFailed: 'outbound_failed',
   repoCreate: 'repo_create',

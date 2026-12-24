@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { HygieneHoursSchema, HygieneProblemKind } from '../hygiene/index.ts';
+import {
+  HousekeepingSkipSchema,
+  HousekeepingTrigger,
+  HygieneHoursSchema,
+  HygieneProblemKind,
+} from '../hygiene/index.ts';
 import { defineEvent, Id } from './define.ts';
 
 /**
@@ -16,7 +21,8 @@ export const hygieneEvents = [
   defineEvent(
     'HygieneRepoReported',
     z.object({
-      requestId: Id,
+      /** The DevOps hygiene request; absent for a routine housekeeping run (no request). */
+      requestId: Id.optional(),
       workstationId: Id,
       repos: z.array(
         z.object({
@@ -42,6 +48,45 @@ export const hygieneEvents = [
       dirty: z.array(
         z.object({ path: z.string(), branch: z.string().nullable(), files: z.array(z.string()) }),
       ),
+    }),
+  ),
+  /**
+   * The audit record of one routine housekeeping run (no agent shift): per repository of one organization, what was
+   * synced, what was removed, and what was left alone and why. One event per organization of the run; `error` alone
+   * when the run failed.
+   */
+  defineEvent(
+    'HousekeepingRan',
+    z.object({
+      runId: Id,
+      workstationId: Id,
+      orgId: Id,
+      trigger: HousekeepingTrigger,
+      cardId: Id.optional(),
+      startedAt: z.string(),
+      finishedAt: z.string(),
+      repos: z
+        .array(
+          z.object({
+            repoId: Id,
+            synced: z.array(z.string().max(400)).max(100).default([]),
+            removed: z
+              .array(
+                z.object({
+                  kind: z.enum(['branch', 'worktree']),
+                  branch: z.string().max(300).optional(),
+                  path: z.string().max(1000).optional(),
+                  reason: z.string().max(400),
+                }),
+              )
+              .max(200)
+              .default([]),
+            skipped: z.array(HousekeepingSkipSchema).max(200).default([]),
+          }),
+        )
+        .max(60)
+        .default([]),
+      error: z.string().max(400).optional(),
     }),
   ),
 ] as const;

@@ -8,6 +8,7 @@ import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
+import { fireDueHousekeeping } from '../commands/housekeeping.ts';
 import { fireDueHygiene } from '../commands/hygiene.ts';
 import { sweepIntegrations } from '../commands/integrations.ts';
 import { deliverDueInterests, fireDueInterests } from '../commands/interest-runs.ts';
@@ -78,7 +79,10 @@ export class Scheduler {
   start(): void {
     this.timer = setInterval(() => {
       void this.run().catch(() => {});
-      if (this.ctx.config.hygieneSchedule) void this.runHygiene().catch(() => {});
+      if (this.ctx.config.hygieneSchedule) {
+        void this.runHygiene().catch(() => {});
+        void this.runHousekeeping().catch(() => {});
+      }
     }, TICK_MS);
     this.timer.unref();
     this.licensingTimer = setInterval(() => void this.runMaintenance().catch(() => {}), MAINTENANCE_MS);
@@ -95,14 +99,29 @@ export class Scheduler {
     this.unsubscribe = this.ctx.store.subscribe(() => this.kickTriggers());
     void this.runMaintenance().catch((err) => this.ctx.log.error({ err }, 'maintenance tick failed'));
     void this.run().catch((err) => this.ctx.log.error({ err }, 'scheduler failed'));
-    if (this.ctx.config.hygieneSchedule)
+    if (this.ctx.config.hygieneSchedule) {
       void this.runHygiene().catch((err) => this.ctx.log.error({ err }, 'hygiene scheduler failed'));
+      void this.runHousekeeping().catch((err) =>
+        this.ctx.log.error({ err }, 'housekeeping scheduler failed'),
+      );
+    }
   }
 
   /** The workstations' repository hygiene jobs that are due (their own cadence, default daily). Returns the request ids. */
   runHygiene(): Promise<string[]> {
     if (this.stopped) return Promise.resolve([]);
     const next = this.chain.then(() => fireDueHygiene(this.ctx));
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  /**
+   * Routine repository housekeeping that is due (the workstation's hygiene cadence; no DevOps engineer needed).
+   * Returns the workstations a run was queued for.
+   */
+  runHousekeeping(): Promise<string[]> {
+    if (this.stopped) return Promise.resolve([]);
+    const next = this.chain.then(() => fireDueHousekeeping(this.ctx));
     this.chain = next.catch(() => {});
     return next;
   }
