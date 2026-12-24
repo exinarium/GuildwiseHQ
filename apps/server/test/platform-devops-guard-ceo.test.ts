@@ -136,10 +136,13 @@ describe('Ada asks DevOps on the platform project', () => {
     expect(JSON.stringify(res.result)).toContain(`platform guard \\"${DEPLOY}\\"`);
   });
 
-  it('off the platform project the same text goes its usual way (reserved for the owner, no guard)', async () => {
+  it("off the platform project the same text goes its usual way (the owner's, refused by the owner-only floor, no guard)", async () => {
+    const before = (await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n;
     const res = await fileAda('deploy this fix to production');
-    expect(res.result.status, JSON.stringify(res.result)).toBe('recommended');
+    expect(res.result.status, JSON.stringify(res.result)).toBe('refused');
     expect(JSON.stringify(res.result)).not.toContain('platform guard');
+    expect(JSON.stringify(res.result)).toContain("always the owner's");
+    expect((await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n).toBe(before);
   });
 });
 
