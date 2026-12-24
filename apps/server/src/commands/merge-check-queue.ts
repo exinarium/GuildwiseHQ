@@ -454,12 +454,22 @@ async function baseFailingFor(db: Queryable, lane: Lane, tree: string | null): P
   );
   const landed = await one(
     db,
-    `SELECT 1 FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='done'
-        AND ((kind='base' AND base_tree=$4) OR (kind<>'base' AND tested->>'tree'=$4))`,
+    `SELECT kind, suites FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='done'
+        AND ((kind='base' AND base_tree=$4) OR (kind<>'base' AND tested->>'tree'=$4))
+      ORDER BY (kind<>'base') DESC LIMIT 1`,
     [lane.projectId, lane.repoId, lane.branch, tree],
   );
   if (rs.length === 0 && !landed) return null;
-  return new Map(rs.map((r) => [r.suite_key as string, r.failing as Array<{ file: string; name: string }>]));
+  const out: Map<string, Array<{ file: string; name: string }>> = new Map();
+  // a tree that landed green: whatever still failed in it (base, known or flaky failures) fails on it without any card
+  if (landed && landed.kind !== 'base')
+    for (const s of (landed.suites ?? []) as Array<{
+      name: string;
+      failing?: Array<{ file: string; name: string }>;
+    }>)
+      if (s.failing?.length) out.set(s.name.trim().toLowerCase(), s.failing);
+  for (const r of rs) out.set(r.suite_key as string, r.failing as Array<{ file: string; name: string }>);
+  return out;
 }
 
 /** `mergecheck.run` answered (or failed): judge the batch and take the next step of the lane. */

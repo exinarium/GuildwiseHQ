@@ -1,21 +1,15 @@
+import { createHash } from 'node:crypto';
 import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  advanceLanes,
   applyMergeCheckLandResult,
   applyMergeCheckResult,
   sweepMergeCheck,
 } from '../src/commands/merge-check-queue.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import {
-  approve,
-  cardRow,
-  DIFF_SMALL,
-  handoff,
-  hireTeam,
-  pipeline,
-  testPass,
-} from './helpers/pipeline.ts';
+import { approve, cardRow, DIFF_SMALL, handoff, hireTeam, pipeline, testPass } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
@@ -101,12 +95,26 @@ async function runAt(agent: string, report: Record<string, unknown>, head: strin
   );
 }
 
-async function finalize(title: string, head = HEAD) {
-  await hireTeam(w);
+/** A new card through Build, Review and Test until it waits in Finalize. */
+async function toFinalize(title: string, head: string) {
   const card = await w.card({ title });
   await runAt('Bea', handoff(), head, DIFF_SMALL);
   await runAt('Rex', approve(), head);
   await runAt('Tess', testPass(), head);
+  return card;
+}
+
+async function requestFinalize(card: { id: string }) {
+  const from = r.received.length;
+  const out = await ok<any>(
+    w.t.req('POST', `/api/cards/${card.id}/finalize`, { cookie: w.owner.cookie, body: {} }),
+  );
+  return { out, from };
+}
+
+async function finalize(title: string, head = HEAD, hire = true) {
+  if (hire) await hireTeam(w);
+  const card = await toFinalize(title, head);
   const from = r.received.length;
   const out = await ok<any>(
     w.t.req('POST', `/api/cards/${card.id}/finalize`, { cookie: w.owner.cookie, body: {} }),
@@ -230,7 +238,9 @@ describe('merge check queue', () => {
     expect(row.finalize_state).toBeNull();
     const [entry] = await q('SELECT * FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(entry.status).toBe('red');
-    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='evidence'`, [card.id]);
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='evidence'`, [
+      card.id,
+    ]);
     expect(msgs.map((m) => m.body).join('\n')).toMatch(/x\.test\.ts[\s\S]*full log: expected 1 to be 2/);
     expect(
       r.received
@@ -264,5 +274,172 @@ describe('merge check queue', () => {
       result(run.payload.job.jobId, [{ ref: card.ref, commit: run.payload.job.merges[0].commit }]),
     );
     expect(r.received.slice(from).some((f: any) => f.command === 'mergecheck.land')).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ a fake service
+
+const sha = (s: string): string => createHash('sha1').update(s).digest('hex');
+const treeOf = (refs: string[]): string => sha(`tree:${[...refs].sort().join(',')}`);
+
+/** A merge-check service and its origin: which refs are on the working branch, and which tests fail on a tree. */
+interface FakeService {
+  landed: string[];
+  bases: Map<string, string[]>;
+  fails: (refs: Set<string>) => string[];
+  jobs: Array<{ purpose: string; refs: string[]; files: string[] }>;
+  landings: Array<{ refs: string[]; tree: string }>;
+  /** Runs once, right before the first landing is answered (another push to the working branch). */
+  beforeLand?: (() => void) | undefined;
+}
+
+function fakeService(fails: (refs: Set<string>) => string[]): FakeService {
+  return { landed: [], bases: new Map(), fails, jobs: [], landings: [] };
+}
+
+function tipOf(svc: FakeService): string {
+  const c = sha(`base:${svc.landed.join(',')}`);
+  svc.bases.set(c, [...svc.landed]);
+  return c;
+}
+
+/** Answers the lane's commands, as the runner would, until the lane has nothing left to do. */
+async function serve(svc: FakeService): Promise<void> {
+  for (let i = 0; i < 60; i++) {
+    const [cmd] = await q(
+      `SELECT id, type, payload FROM runner_commands
+        WHERE type IN ('mergecheck.run','mergecheck.land') AND status IN ('pending','sent') ORDER BY created_at, id LIMIT 1`,
+    );
+    if (!cmd) return;
+    if (cmd.type === 'mergecheck.run') {
+      const job = cmd.payload.job;
+      const base = job.base.commit ?? tipOf(svc);
+      const onBase = svc.bases.get(base) ?? [];
+      const refs: string[] = job.merges.map((m: any) => m.ref);
+      const all = [...onBase, ...refs];
+      const files: string[] = job.tests.flatMap((t: any) => t.files ?? []);
+      const failing = svc.fails(new Set(all)).filter((f) => files.length === 0 || files.includes(f));
+      svc.jobs.push({ purpose: job.purpose, refs, files });
+      const merges = job.merges.map((m: any) => ({ ref: m.ref, commit: m.commit }));
+      await applyMergeCheckResult(ctx(), w.workstationId, cmd.id, cmd.payload, true, {
+        ...result(job.jobId, merges, failing),
+        tested: { base, merges, commit: sha(`commit:${all.join(',')}`), tree: treeOf(all) },
+        baseTree: treeOf(onBase),
+      });
+      continue;
+    }
+    const pl = cmd.payload;
+    svc.beforeLand?.();
+    svc.beforeLand = undefined;
+    const now = tipOf(svc);
+    if (pl.baseSha !== now) {
+      await applyMergeCheckLandResult(ctx(), w.workstationId, cmd.id, pl, true, {
+        landingId: pl.landingId,
+        baseMoved: true,
+        baseNow: now,
+        cards: [],
+      });
+      continue;
+    }
+    const refs: string[] = pl.cards.map((c: any) => c.finalize.ref);
+    svc.landed.push(...refs);
+    svc.landings.push({ refs, tree: pl.tree });
+    tipOf(svc);
+    await applyMergeCheckLandResult(ctx(), w.workstationId, cmd.id, pl, true, {
+      landingId: pl.landingId,
+      cards: pl.cards.map((c: any) => ({
+        cardId: c.finalize.cardId,
+        ok: true,
+        action: 'merge',
+        mergeCommit: sha(`merge:${c.finalize.ref}`).slice(0, 12),
+      })),
+    });
+  }
+  throw new Error('the lane did not settle');
+}
+
+/** Cards that reach Finalize while the lane is paused wait together; resuming sends them as one batch. */
+async function queueTogether(titles: string[]) {
+  await armLane();
+  await q('UPDATE merge_check_lanes SET paused=true');
+  await hireTeam(w);
+  const cards = [];
+  for (const [i, t] of titles.entries()) cards.push((await finalize(t, sha(`head:${t}:${i}`), false)).card);
+  await q('UPDATE merge_check_lanes SET paused=false');
+  await advanceLanes(ctx());
+  return cards;
+}
+
+const landedRefs = (svc: FakeService) => svc.landings.flatMap((l) => l.refs);
+
+describe('merge check queue: batches against a fake service', () => {
+  it('(c) two cards green alone and red together: only the earlier one lands', {
+    timeout: 120_000,
+  }, async () => {
+    const [a, b] = await queueTogether(['Alone A', 'Alone B']);
+    const svc = fakeService((s) => (s.has(a.ref) && s.has(b.ref) ? ['apps/server/test/ab.test.ts'] : []));
+    await serve(svc);
+    expect(landedRefs(svc)).toEqual([a.ref]);
+    expect((await cardRow(a.id)).status).toBe('done');
+    const rowB = await cardRow(b.id);
+    expect(rowB.stage).toBe('build');
+    expect(svc.landed).not.toContain(b.ref);
+    // B was tested alone on the branch with A before it went back
+    expect(svc.jobs.some((j) => j.refs.length === 1 && j.refs[0] === b.ref)).toBe(true);
+  });
+
+  it('(d) one red card in a batch of four: the other three land, only it goes back', {
+    timeout: 180_000,
+  }, async () => {
+    const cards = await queueTogether(['Four A', 'Four B', 'Four C', 'Four D']);
+    const red = cards[2];
+    const svc = fakeService((s) => (s.has(red.ref) ? ['apps/server/test/c.test.ts'] : []));
+    await serve(svc);
+    expect(svc.jobs[0]?.refs).toEqual(cards.map((c) => c.ref));
+    expect(new Set(landedRefs(svc))).toEqual(new Set([cards[0].ref, cards[1].ref, cards[3].ref]));
+    for (const c of [cards[0], cards[1], cards[3]]) expect((await cardRow(c.id)).status).toBe('done');
+    expect((await cardRow(red.id)).stage).toBe('build');
+    const [entry] = await q('SELECT status FROM merge_check_entries WHERE card_id=$1', [red.id]);
+    expect(entry.status).toBe('red');
+  });
+
+  it('(e) the working branch moves before the landing: the card is tested again and lands the new tested tree', {
+    timeout: 120_000,
+  }, async () => {
+    const [a] = await queueTogether(['Moved base']);
+    const svc = fakeService(() => []);
+    svc.beforeLand = () => svc.landed.push('OUTSIDE-1');
+    await serve(svc);
+    const runs = svc.jobs.filter((j) => j.purpose === 'merge' && j.refs.includes(a.ref));
+    expect(runs).toHaveLength(2);
+    expect(svc.landings).toEqual([{ refs: [a.ref], tree: treeOf(['OUTSIDE-1', a.ref]) }]);
+    expect((await cardRow(a.id)).status).toBe('done');
+    const [entry] = await q('SELECT status FROM merge_check_entries WHERE card_id=$1', [a.id]);
+    expect(entry.status).toBe('landed');
+  });
+
+  it('(f) a test that also fails on the working branch: cards land, one fix card, a second occurrence updates it', {
+    timeout: 180_000,
+  }, async () => {
+    const svc = fakeService(() => ['apps/server/test/base.test.ts']);
+    const [a] = await queueTogether(['Base failure A']);
+    // B reaches Finalize before the fix card exists (the fix card would take the next shifts of the team)
+    const b = await toFinalize('Base failure B', sha('head:b'));
+    await serve(svc);
+    expect((await cardRow(a.id)).status).toBe('done');
+    expect(svc.jobs.some((j) => j.purpose === 'baseline')).toBe(true);
+    const bugs = await q('SELECT card_id FROM post_merge_suite_bugs WHERE project_id=$1', [w.projectId]);
+    expect(bugs).toHaveLength(1);
+    const notes = await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [a.id]);
+    expect(notes.map((m) => m.body).join('\n')).toMatch(/without this card too, not held for it/);
+
+    // the next card: the branch now holds A, the test still fails there; not B's fault, the same fix card
+    const { out } = await requestFinalize(b);
+    expect(out.state).toBe('checking');
+    await serve(svc);
+    expect((await cardRow(b.id)).status).toBe('done');
+    expect(landedRefs(svc)).toEqual([a.ref, b.ref]);
+    const again = await q('SELECT card_id FROM post_merge_suite_bugs WHERE project_id=$1', [w.projectId]);
+    expect(again).toEqual(bugs);
   });
 });
