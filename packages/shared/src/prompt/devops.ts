@@ -1,4 +1,5 @@
 import { type DevopsRun, type DevopsScan, type DevopsShift, isDevopsQuestion } from '../devops/index.ts';
+import { PLATFORM_DEVOPS_GUARD } from '../platform/devops-guard.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { formatCommandLine } from '../runs/plan.ts';
 import { commandForOutcome } from './commands.ts';
@@ -112,6 +113,16 @@ function cardSection(card: NonNullable<DevopsShift['card']>): string {
   return lines.join('\n');
 }
 
+/** GWP-596: the "# Platform guard" section of a platform project's request, rendered from the shared guard list. */
+export function renderPlatformGuard(): string {
+  return [
+    '# Platform guard',
+    "This request is for the platform project (the platform's own code). Repository and environment work for it is yours like on any project. These belong to the platform itself and are not yours, whoever asks:",
+    ...PLATFORM_DEVOPS_GUARD.map((g) => `- ${g.name}: ${g.covers} ${g.instead}`),
+    'If the request, or what you find while doing it, needs one of these, do not do it and do not ask for approval for it: close the request with `aom devops-done --summary "Platform guard <name>: <what is needed>"` so the owner can do it.',
+  ].join('\n');
+}
+
 const accessLines = (a: DevopsShift['access']): string[] => [
   `- Install packages and tools: ${a.allowInstall ? 'allowed' : 'NOT allowed (needs approval)'}`,
   `- Docker (install, run, manage containers): ${a.allowDocker ? 'allowed' : 'NOT allowed (needs approval)'}`,
@@ -160,6 +171,7 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
       "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use `aom git fetch|push --repo <dir>` (the runner does it for you). To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run `guildwise-runner git-connect <provider>` or use the app's Connect helper.",
     ].join('\n'),
   );
+  if (devops.platformGuard) out.push(renderPlatformGuard());
   out.push(DEVOPS_RECHECK_RULE);
   out.push('# How to report');
   out.push(

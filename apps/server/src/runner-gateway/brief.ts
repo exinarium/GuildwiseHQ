@@ -84,6 +84,7 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { ClaimResult } from '../dispatcher/claim.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { isGated } from '../governance/gates.ts';
+import { isPlatformProject } from '../platform-team/settings.ts';
 import { cardLedgerEntries, standingOrdersFor } from '../queries/ledger.ts';
 import { reviewSettingsOf } from '../queries/misc.ts';
 import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
@@ -1496,6 +1497,19 @@ async function mergeWaiver(ctx: Ctx, cardId: string | null): Promise<{ mergeAppr
 }
 
 /**
+ * GWP-596: a request for the platform project (its card's project, or the project it names) carries the platform guard,
+ * whoever asked, so the DevOps prompt lists it.
+ */
+async function platformGuardOf(ctx: Ctx, req: Row): Promise<{ platformGuard?: true }> {
+  const card = req.card_id
+    ? await one(ctx.pool, 'SELECT project_id FROM cards WHERE id=$1', [req.card_id])
+    : undefined;
+  const projectId =
+    (card?.project_id as string | undefined) ?? ((req.context ?? {}) as { projectId?: string }).projectId;
+  return projectId && (await isPlatformProject(ctx.pool, projectId)) ? { platformGuard: true } : {};
+}
+
+/**
  * The card a conflict request (G-Q2) was filed for, with its branch: the only card branch the runner lets a DevOps shift
  * move (uat-runner-fixes-3 finding 2). Only for `origin = 'conflict'`, which only the server sets.
  */
@@ -1756,6 +1770,7 @@ export async function buildDevopsShiftStart(
       ...(orders.context.length ? { contextOrders: orders.context } : {}),
       access: DevOpsAccessSchema.parse(ws.devops_access ?? {}),
       ...(await mergeWaiver(ctx, req.card_id)),
+      ...(await platformGuardOf(ctx, req)),
       ...(await conflictCardOf(ctx, req)),
       ...(recheck ? { recheck } : {}),
       hygiene: req.hygiene ?? undefined,
