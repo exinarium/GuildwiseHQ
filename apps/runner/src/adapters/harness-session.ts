@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { endpointListed, hostKey } from '@aom/shared';
-import { GUARDED_MARKER } from '../box/guard-shell.ts';
+import { GUARDED_MARKER, stripShellStartupEnv } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import {
@@ -236,6 +236,7 @@ function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): Launched
     // shell skip the check is set by the guard shell only after a check; the CLI itself never has it.
     env.SHELL = '/bin/bash';
     delete env[GUARDED_MARKER];
+    stripShellStartupEnv(env);
   }
   const command = wrapInHarnessSandbox(input, { ...l.cmd, env });
   let done = false;
