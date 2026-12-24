@@ -6,7 +6,7 @@ import { one } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { cardEscalationChoices } from './card-escalation.ts';
+import { cardEscalationChoices, repoConflictChoices } from './card-escalation.ts';
 import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
 
@@ -205,7 +205,7 @@ export async function hygieneConflictEvents(
             subkind: DESK_SUBKIND.conflictUnresolved,
             title: `${repo.name}: ${wb} and its remote still conflict`,
             body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the runner could not recognise. Someone has to combine them in ${repo.localPath}.`,
-            options: [],
+            ...repoConflictChoices(),
             blocking: false,
             pinned: true,
             projectId: repo.projectId,

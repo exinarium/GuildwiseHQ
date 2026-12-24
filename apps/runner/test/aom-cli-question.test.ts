@@ -75,6 +75,62 @@ describe('aom question: topic and keep-blocked-until', () => {
     expect(t.err.join('')).toMatch(/--topic must be one of/);
   });
 
+  it('--why reaches the report as the one-line reason of the recommended option', async () => {
+    const t = await setup();
+    expect(
+      await t.run(
+        'question',
+        '--text',
+        'Tabs or spaces?',
+        '--option',
+        'tabs',
+        '--option',
+        'spaces',
+        '--recommend',
+        '1',
+        '--why',
+        'The repository  already\nuses spaces.',
+      ),
+    ).toBe(0);
+    expect(t.reports[0]).toMatchObject({
+      kind: 'question',
+      options: ['tabs', 'spaces'],
+      recommend: 1,
+      recommendWhy: 'The repository already uses spaces.',
+    });
+    expect(await t.run('question', '--text', 'x', '--option', 'a', '--option', 'b', '--recommend', '0')).toBe(0);
+    expect(t.reports[1]).not.toHaveProperty('recommendWhy');
+  });
+
+  it('--why without a text, or longer than one line of 200 characters, is refused and nothing is sent', async () => {
+    const t = await setup();
+    expect(await t.run('question', '--text', 'x', '--why')).toBe(1);
+    expect(await t.run('question', '--text', 'x', '--why', 'y'.repeat(201))).toBe(1);
+    expect(t.err.join('')).toMatch(/--why/);
+    expect(t.reports).toEqual([]);
+  });
+
+  it('aom batch ask --why sends the reason with the question', async () => {
+    const t = await setup();
+    expect(
+      await t.run(
+        'batch',
+        'ask',
+        '--text',
+        'Which project?',
+        '--option',
+        'Web',
+        '--option',
+        'Server',
+        '--recommend',
+        '0',
+        '--why',
+        'The ticket names a page.',
+      ),
+    ).toBe(0);
+    expect(JSON.stringify(t.reports[0])).toContain('"why":"The ticket names a page."');
+  });
+
   it('aom answer --keep-blocked-until sends the condition', async () => {
     const t = await setup();
     const item = '0190b2d4-8a3e-7c5b-9f1e-2a4b6c8d0e1f';

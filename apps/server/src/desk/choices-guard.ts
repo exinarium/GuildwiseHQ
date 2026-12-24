@@ -1,4 +1,10 @@
-import { deskChoiceMin, deskDecisionFor, deskItemAsks } from '@aom/shared';
+import {
+  DISMISS_CHOICE_ID,
+  deskChoiceMin,
+  deskDecisionFor,
+  deskItemAsks,
+  OWN_JUDGEMENT_CHOICE_ID,
+} from '@aom/shared';
 import { badRequest } from '../errors.ts';
 import type { Interceptor } from '../eventstore/pg-event-store.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -7,6 +13,9 @@ import { isDecisionItem } from '../queries/desk-attention.ts';
 /** What an agent is told when its question cannot be answered without typing. */
 export const QUESTION_CHOICES_REQUIRED =
   'A question needs at least two --option values and --recommend <n> (with --why "<one line>"), so the owner can answer without typing.';
+
+/** Choices every question has anyway; they do not count as the asker's own options. */
+const UNIVERSAL_CHOICE_IDS: ReadonlySet<string> = new Set([OWN_JUDGEMENT_CHOICE_ID, DISMISS_CHOICE_ID]);
 
 /** Why a new Desk item that asks the owner something is refused, or null when it has complete choices. */
 export function missingChoices(input: AppendInput): string | null {
@@ -21,8 +30,9 @@ export function missingChoices(input: AppendInput): string | null {
   if (!deskItemAsks({ kind, subkind, blocking, isDecision })) return null;
   // An agent's own question: the universal "use your own judgement" and "not needed" do not count as its choices.
   if (kind === 'question' && p.askedBy?.kind === 'agent' && !subkind) {
-    if (options.length < 2) return QUESTION_CHOICES_REQUIRED;
-    if (!p.recommendation || !options.some((o) => o.id === p.recommendation))
+    const own = options.filter((o) => !UNIVERSAL_CHOICE_IDS.has(o.id));
+    if (own.length < 2) return QUESTION_CHOICES_REQUIRED;
+    if (!p.recommendation || !own.some((o) => o.id === p.recommendation))
       return QUESTION_CHOICES_REQUIRED;
   }
   const decision = deskDecisionFor({

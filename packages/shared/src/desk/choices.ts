@@ -545,8 +545,9 @@ const SPECS: DeskChoiceSpec[] = [
   {
     key: 'conflict_unresolved',
     min: 2,
-    build: () => ({
-      choices: [
+    // A repository conflict (no card) stores its own subset (no "Cancel the card"); its stored options are its buttons.
+    build: (i) => ({
+      choices: i.options.length > 0 ? storedOptions(i) : [
         c(
           'resolved',
           'I resolved it: carry on',

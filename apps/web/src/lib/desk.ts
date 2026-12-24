@@ -164,7 +164,10 @@ export interface AnswerChoice {
   id: string;
   label: string;
   description?: string;
-  /** The stored option id to send with the answer; null for the server's own choices on an item without options. */
+  /**
+   * The option id to send with the answer: a stored option, or a server answer choice that names one; null for a choice
+   * answered by its text only (use your own judgement).
+   */
   optionId: string | null;
   answer: string;
 }
@@ -189,7 +192,8 @@ export function answerChoicesOf(item: Pick<DeskItemDto, 'options' | 'decision'>)
             id: c.id,
             label: c.label,
             ...(c.description ? { description: c.description } : {}),
-            optionId: null,
+            // the server accepts a choice whose answer names its option id (a card escalation's to_ba, cancel_card...)
+            optionId: c.effect.optionId ?? null,
             answer: c.effect.text ?? c.label,
           },
         ]

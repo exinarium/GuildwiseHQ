@@ -29,6 +29,15 @@ export function cardEscalationChoices(subkind: string): DeskStoredChoices {
 }
 
 /**
+ * What a repository conflict (no card) stores: the conflict's answer choices without "Cancel the card", which has no
+ * card to act on, and the same recommendation and reason.
+ */
+export function repoConflictChoices(): DeskStoredChoices {
+  const stored = cardEscalationChoices('conflict_unresolved');
+  return { ...stored, options: stored.options.filter((o) => o.id !== CARD_ESCALATION_OPTIONS.cancel) };
+}
+
+/**
  * The answer of a card escalation performs its action, in the answer's transaction (after `QuestionAnswered`, which
  * already unblocked the card): `to_ba` sends the card back to the workflow's first stage and queues the BA's spec task,
  * `cancel_card` cancels the card. `retry`, `resolved` and the stored options are plain answers.

@@ -73,11 +73,18 @@ describe('answer choices', () => {
     const c = answerChoicesOf({ options: [{ id: 'o1', label: 'Yes' }], decision: null });
     expect(c).toEqual([{ id: 'o1', label: 'Yes', optionId: 'o1', answer: 'Yes' }]);
   });
-  it("an item without options gets the server's answer choices, sent as text", () => {
+  it("an item without options gets the server's answer choices, sent with the option id they name", () => {
     const item = parked();
     const c = answerChoicesOf(item);
     expect(c.map((x) => x.id)).toEqual(['to_ba', 'retry', 'cancel_card']);
-    expect(c.every((x) => x.optionId === null)).toBe(true);
+    expect(c.map((x) => x.optionId)).toEqual(['to_ba', 'retry', 'cancel_card']);
+  });
+  it('"use your own judgement" names no option: it is sent as its text only', () => {
+    const base = { kind: 'question' as const, subkind: null, options: [] };
+    const c = answerChoicesOf({ options: [], decision: decisionOf(base) });
+    const own = c.find((x) => x.id === 'own_judgement');
+    expect(own?.optionId).toBeNull();
+    expect(own?.answer).toMatch(/best judgement/);
   });
 });
 
@@ -97,8 +104,19 @@ describe('a waiting item with an Ada note keeps its choices on the Desk', () => 
       expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/answer'))).toBe(true),
     );
     const post = calls.find((c) => c.url.endsWith('/answer'));
-    expect(post?.body).toMatchObject({ answer: 'Try again as it is' });
-    expect((post?.body as Record<string, unknown> | undefined)?.optionId).toBeUndefined();
+    // the picked choice's option id goes with the answer, so the server performs its action
+    expect(post?.body).toMatchObject({ answer: 'Try again as it is', optionId: 'retry' });
+  });
+
+  it('answering an options-empty item with the recommended choice posts its option id', async () => {
+    const calls = show([parked()]);
+    const card = await screen.findByTestId(`desk-card-${U(1)}`);
+    await userEvent.click(within(card).getByRole('button', { name: /^Answer/ }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/answer'))).toBe(true),
+    );
+    const post = calls.find((c) => c.url.endsWith('/answer'));
+    expect(post?.body).toMatchObject({ answer: 'Send to the BA to rework the card', optionId: 'to_ba' });
   });
 
   it('a requirement gap with an Ada note shows her recommendation line and both buttons', async () => {

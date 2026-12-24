@@ -58,6 +58,25 @@ describe('desk choices guard', () => {
     expect(missingChoices(question({ options: two, recommendation: 'o9' }))).toBe(QUESTION_CHOICES_REQUIRED);
   });
 
+  it('(c2) "use your own judgement" and "not needed" do not count as the asker\'s options', () => {
+    const universal = [
+      { id: 'own_judgement', label: 'Use your own judgement' },
+      { id: 'dismiss', label: 'Not needed' },
+    ];
+    expect(missingChoices(question({ options: universal, recommendation: 'own_judgement' }))).toBe(
+      QUESTION_CHOICES_REQUIRED,
+    );
+    expect(
+      missingChoices(question({ options: [two[0], ...universal], recommendation: 'o0' })),
+    ).toBe(QUESTION_CHOICES_REQUIRED);
+    expect(
+      missingChoices(question({ options: [...two, ...universal], recommendation: 'dismiss' })),
+    ).toBe(QUESTION_CHOICES_REQUIRED);
+    expect(
+      missingChoices(question({ options: [...two, ...universal], recommendation: 'o1' })),
+    ).toBeNull();
+  });
+
   it('(d) accepts two options and a recommendation, also a non-blocking one', () => {
     expect(missingChoices(question({ options: two, recommendation: 'o1' }))).toBeNull();
     expect(missingChoices(question({ options: two, recommendation: 'o0', blocking: false }))).toBeNull();

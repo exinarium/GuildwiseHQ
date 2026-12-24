@@ -289,6 +289,25 @@ describe('choices a creator stores', () => {
     });
   });
 
+  it('a repository conflict (no card) stores its own subset; its buttons are those options, recommended', () => {
+    const stored = [
+      { id: 'resolved', label: 'I resolved it: carry on' },
+      { id: 'retry', label: 'Let DevOps try again' },
+    ];
+    const d = deskDecisionFor(
+      input('escalation', 'conflict_unresolved', {
+        options: stored,
+        recommendation: 'retry',
+        recommendationReason: 'DevOps tries once more on the latest branch.',
+      }),
+    );
+    expect(d?.choices.map((c) => c.id)).toEqual(['resolved', 'retry']);
+    expect(d?.recommended).toMatchObject({ choiceId: 'retry', by: 'asker' });
+    // a legacy item stored with options [] still gets all three buttons on read
+    const legacy = deskDecisionFor(input('escalation', 'conflict_unresolved', { options: [] }));
+    expect(legacy?.choices.map((c) => c.id)).toEqual(['resolved', 'retry', 'cancel_card']);
+  });
+
   it('no stored choices for an entry whose choices are not answers', () => {
     expect(deskStoredChoices('approval', 'large_merge')).toBeNull();
   });
