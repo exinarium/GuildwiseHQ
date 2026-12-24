@@ -203,6 +203,8 @@ export async function toCardDto(ctx: Ctx, c: Row): Promise<CardDto> {
       status: d.status as CardDto['dependencies'][number]['status'],
       stage: d.stage,
       landed: d.landed,
+      ...(d.addedBy ? { addedBy: d.addedBy } : {}),
+      ...(d.addedAt ? { addedAt: iso(d.addedAt) } : {}),
     })),
     designReview: designReviewOf(c, deps),
     designApproval: designApprovalDto(c.design_approval),

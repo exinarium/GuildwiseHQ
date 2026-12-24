@@ -182,6 +182,7 @@ const INVOLVEMENT_WRITES: readonly Write[] = [
   { kind: 'reserved', key: 'definition_approval', value: (inv) => inv.kinds.hiring === 'ada' },
   // GW2-07 section 3: CI and pins are never asked of the owner below Hands-on, so the operator may act on them.
   { kind: 'class', key: 'ci.fix_card', value: (inv) => (isLoose(inv) ? 'decide' : null) },
+  { kind: 'class', key: 'card.order', value: (inv) => (isLoose(inv) ? 'decide' : null) },
   { kind: 'class', key: 'delivery.pin_bump', value: (inv) => (isLoose(inv) ? 'decide' : null) },
   // Level-only rows (GW2-07 section 6, second table).
   { kind: 'reserved', key: 'completion_action', value: (inv) => isLoose(inv) },

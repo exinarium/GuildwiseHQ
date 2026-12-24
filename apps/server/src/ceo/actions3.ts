@@ -1,15 +1,63 @@
-import { type CeoActionName, ORDER_SUBJECT_HOURS, ORDER_TURNS_PER_DAY } from '@aom/shared';
+import { type ActionClass, type CeoActionName, ORDER_SUBJECT_HOURS, ORDER_TURNS_PER_DAY } from '@aom/shared';
 import { z } from 'zod';
 import { orgOwnerId } from '../auth/org-context.ts';
 import { workstationFullPower } from '../chat/ceo-turns.ts';
+import { changeCardOrderIn, findOrderCycle, lockCard } from '../commands/card-order.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { badRequest } from '../errors.ts';
 import { refuse, truncate } from './actions.ts';
 import { OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { currentAuthority, orderVersionHash } from './orders.ts';
-import type { ActionDef } from './types.ts';
+import type { ActionDef, ActionEnv } from './types.ts';
 
 // ------------------------------------------------------------------------------------------------ draft-cards
+
+/** Why the order a batch asks for cannot be made (before anything is created), or undefined. */
+async function batchOrderRefusal(
+  env: ActionEnv,
+  projectId: string,
+  cards: Array<{ dependsOn: Array<number | string> }>,
+): Promise<string | undefined> {
+  const edges = new Map<string, string[]>();
+  const refs: string[] = [];
+  for (const [i, c] of cards.entries()) {
+    const at = i + 1;
+    for (const d of c.dependsOn) {
+      if (typeof d === 'string') {
+        refs.push(d.toUpperCase());
+        continue;
+      }
+      if (d === at) return `card ${at} cannot wait for itself`;
+      if (d > cards.length) return `card ${at} names position ${d}, but the file has ${cards.length} cards`;
+      edges.set(String(at), [...(edges.get(String(at)) ?? []), String(d)]);
+    }
+  }
+  for (const start of edges.keys()) {
+    const cycle = findOrderCycle(edges, start);
+    if (cycle)
+      return `the order between the cards is a cycle (${cycle.map((n) => `card ${n}`).join(' -> ')}): none of them could ever start. Nothing was created.`;
+  }
+  if (refs.length) {
+    const found = await rows(
+      env.ctx.pool,
+      'SELECT ref FROM cards WHERE project_id=$1 AND ref = ANY($2::text[])',
+      [projectId, refs],
+    );
+    const unknown = [...new Set(refs)].filter((r) => !found.some((f) => f.ref === r));
+    if (unknown.length)
+      return `${unknown.join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not ${unknown.length === 1 ? 'a card' : 'cards'} of this project: an order joins cards of one project. Nothing was created.`;
+  }
+  return undefined;
+}
+
+const MODE_RANK = { never: 0, recommend: 1, decide: 2 } as const;
+
+/** The class whose mode in the effective policy is stricter (never, then recommend, then decide); a tie keeps `a`. */
+function stricterClass(env: ActionEnv, a: ActionClass, b: ActionClass): ActionClass {
+  const mode = (c: ActionClass) => env.ceo.policy.classes[c]?.mode ?? 'recommend';
+  return MODE_RANK[mode(b)] < MODE_RANK[mode(a)] ? b : a;
+}
 
 const DraftCardsP = z.object({
   project: z.string().min(2).max(10),
@@ -21,6 +69,11 @@ const DraftCardsP = z.object({
         cardType: z.enum(['feature', 'bug', 'support', 'refactor', 'docs']).default('feature'),
         ticket: z.string().trim().max(200).optional(),
         priority: z.coerce.number().int().min(1).max(9).optional(),
+        /** What this card waits for: a 1-based position of another card in this list, or the ref of an existing card. */
+        dependsOn: z
+          .array(z.union([z.coerce.number().int().min(1).max(10), z.string().trim().min(2).max(40)]))
+          .max(10)
+          .default([]),
       }),
     )
     .min(1)
@@ -47,10 +100,16 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
       p.project,
     ]);
     if (!pr) return { ...base, refuse: `project ${p.project.toUpperCase()} not found` };
-    return { ...base, subjectId: pr.id as string, data: { pid: pr.id } };
+    const found = { ...base, subjectId: pr.id as string, data: { pid: pr.id } };
+    if (!p.cards.some((c) => c.dependsOn.length)) return found;
+    const bad = await batchOrderRefusal(env, pr.id as string, p.cards);
+    if (bad) return { ...found, refuse: bad };
+    // A batch with an order is never allowed where either action alone would not be: the stricter class gates it.
+    return { ...found, classOverride: stricterClass(env, 'card.create_via_ba', 'card.order') };
   },
   async execute(env, p, pr) {
     const { createCardIn } = await import('../commands/cards.ts');
+    const orders: Array<{ position: number; on: Array<number | string> }> = [];
     const made = await withAppendTx(env.ctx.pool, async (tx) => {
       const out: Array<{ cardId: string }> = [];
       for (const c of p.cards) {
@@ -64,14 +123,54 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
         } as never);
         out.push({ cardId: r.cardId });
       }
+      // The orders go in the same transaction: a failure here takes every card with it.
+      for (const [i, c] of p.cards.entries()) {
+        if (!c.dependsOn.length) continue;
+        const next: string[] = [];
+        for (const d of c.dependsOn) {
+          if (typeof d === 'number') next.push((out[d - 1] as { cardId: string }).cardId);
+          else {
+            const dep = await one(tx, 'SELECT id FROM cards WHERE project_id=$1 AND ref=$2', [
+              pr.data?.pid,
+              d.toUpperCase(),
+            ]);
+            if (!dep)
+              throw badRequest('invalid_dependency', `${d.toUpperCase()} is not a card of this project`);
+            next.push(dep.id as string);
+          }
+        }
+        orders.push({ position: i + 1, on: c.dependsOn });
+        await changeCardOrderIn(env.ctx, tx, {
+          card: await lockCard(tx, (out[i] as { cardId: string }).cardId),
+          next,
+          author: { kind: 'agent', agentId: env.agentId, name: env.agentName },
+        });
+      }
       return out;
     });
     const refs = await rows(env.ctx.pool, 'SELECT ref FROM cards WHERE id = ANY($1::uuid[]) ORDER BY ref', [
       made.map((m) => m.cardId),
     ]);
+    const refOf = new Map(
+      (
+        await rows(env.ctx.pool, 'SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])', [
+          made.map((m) => m.cardId),
+        ])
+      ).map((r) => [r.id as string, r.ref as string]),
+    );
+    const named = (n: number | string) =>
+      typeof n === 'number' ? refOf.get((made[n - 1] as { cardId: string }).cardId) : n.toUpperCase();
+    const orderText = orders.map(
+      (o) =>
+        `${refOf.get((made[o.position - 1] as { cardId: string }).cardId)} waits for ${o.on.map(named).join(' and ')}`,
+    );
     return {
-      message: `${made.length} draft card${made.length === 1 ? '' : 's'} created (${refs.map((r) => r.ref).join(', ')}): they are drafts; specify them when they are ready.`,
-      result: { cardIds: made.map((m) => m.cardId), refs: refs.map((r) => r.ref) },
+      message: `${made.length} draft card${made.length === 1 ? '' : 's'} created (${refs.map((r) => r.ref).join(', ')}): they are drafts; specify them when they are ready.${orderText.length ? ` Order: ${orderText.join('; ')}.` : ''}`,
+      result: {
+        cardIds: made.map((m) => m.cardId),
+        refs: refs.map((r) => r.ref),
+        ...(orders.length ? { orders: orderText } : {}),
+      },
     };
   },
 };
