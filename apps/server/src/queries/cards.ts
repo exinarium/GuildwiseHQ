@@ -52,7 +52,7 @@ import {
   spendBriefs,
 } from '../costs/index.ts';
 import { escapeLike, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
+import { actsAsSql, dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { notFound } from '../errors.ts';
 import { delegationSteps } from '../sessions/delegate-grants.ts';
 import { waitingOnYouByCard } from './desk.ts';
@@ -209,7 +209,7 @@ export async function toCardDto(ctx: Ctx, c: Row): Promise<CardDto> {
     })),
     designReview: designReviewOf(
       c,
-      deps.filter((d) => d.kind === 'code'),
+      deps.filter((d) => d.actsAs === 'code'),
     ),
     designApproval: designApprovalDto(c.design_approval),
     createdAt: iso(c.created_at) as string,
@@ -683,7 +683,8 @@ export async function getBoard(
     for (const d of await rows(
       ctx.pool,
       `SELECT d.card_id, dc.ref FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-        WHERE d.card_id = ANY($1::uuid[]) AND d.kind = 'code' AND NOT ${landedSql('dc')} ORDER BY dc.number`,
+         JOIN cards c ON c.id = d.card_id
+        WHERE d.card_id = ANY($1::uuid[]) AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')} ORDER BY dc.number`,
       [heldIds],
     ))
       heldRefs.set(d.card_id, [...(heldRefs.get(d.card_id) ?? []), d.ref]);

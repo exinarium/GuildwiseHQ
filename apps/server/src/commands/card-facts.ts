@@ -92,8 +92,8 @@ export async function cardFactsRpc(
   const usage = await cardUsage(ctx.pool, card.id);
   const budget = await stopLossBudget(ctx.pool, card);
   const unlanded = deps.filter((d) => !d.landed).map((d) => d.ref);
-  const unlandedCode = deps.filter((d) => !d.landed && d.kind === 'code').map((d) => d.ref);
-  const unlandedOrder = deps.filter((d) => !d.landed && d.kind === 'order').map((d) => d.ref);
+  const unlandedCode = deps.filter((d) => !d.landed && d.actsAs === 'code').map((d) => d.ref);
+  const unlandedOrder = deps.filter((d) => !d.landed && d.actsAs === 'order').map((d) => d.ref);
   const waitingFor = [
     ...(unlandedCode.length
       ? [`${unlandedCode.join(', ')} to merge: only the design may run until then`]

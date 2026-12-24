@@ -4,7 +4,7 @@ import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
-import { dependencyHoldsStage, landedSql } from '../dispatcher/dependencies.ts';
+import { dependencyHoldsStage, landedSql, orderBuildsAhead } from '../dispatcher/dependencies.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
 
@@ -119,19 +119,20 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     if (project?.status !== 'active') continue;
     // An order holds it: nothing moves until the prerequisite lands or the order is removed, whoever is hired. This is
     // reported blocked (the order is the reason); it moves on its own once the prerequisite lands or the order is removed.
-    // An 'only the order' prerequisite holds only at Finalize: the card is built, reviewed and tested ahead of it.
-    const hasFinalize = !!wf && getStage(wf.definition, 'finalize') !== undefined;
+    // An 'only the order' prerequisite holds only at Finalize: the card is built, reviewed and tested ahead of it (on a
+    // workflow that can build ahead; elsewhere it acts as 'needs the code').
+    const buildsAhead = !!wf && orderBuildsAhead(wf.definition);
     const holdingDeps = (waits.get(c.id) ?? []).filter((w) =>
       dependencyHoldsStage(
         w.kind,
         c as Parameters<typeof dependencyHoldsStage>[1],
         stage.claimRole,
-        hasFinalize,
+        buildsAhead,
       ),
     );
     if (holdingDeps.length) {
       const holding = holdingDeps.map((w) => w.ref);
-      const orderOnly = holdingDeps.every((w) => w.kind === 'order');
+      const orderOnly = buildsAhead && holdingDeps.every((w) => w.kind === 'order');
       out.set(c.id, {
         ok: false,
         level: 'blocked',

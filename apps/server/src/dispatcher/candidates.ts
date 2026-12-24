@@ -6,7 +6,7 @@ import {
 } from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
-import { holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
+import { actsAsSql, holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
 import { projectHeldSql } from './project-hold.ts';
 
 /** A runner that has not been heard from for this long counts as offline. */
@@ -271,7 +271,7 @@ WHERE c.status = 'queued'
   -- A design held until its dependencies land (assumption review pending) waits for all its 'needs the code' ones.
   AND NOT (COALESCE(c.design_review->>'state', '') = 'waiting' AND EXISTS (
         SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-         WHERE d.card_id = c.id AND d.kind = 'code' AND NOT ${landedSql('dc')}))
+         WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')}))
   ${cardFilter}
 ORDER BY
   -- 0. cards this agent holds affinity to resume before any new work

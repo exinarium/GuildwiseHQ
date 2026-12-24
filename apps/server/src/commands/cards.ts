@@ -934,10 +934,9 @@ export async function moveCardIn(
       ? `The card went to ${routed.toStage} first: ${routed.note}, then it moves on to ${stage.label}.`
       : undefined;
     if (stage.kind === 'agent' && toStage !== 'planning' && !toStage.startsWith('investigate')) {
-      // Only what holds the target stage: an 'only the order' dependency holds only Finalize.
-      const hasFinalize = !!wf && getStage(wf.definition, 'finalize') !== undefined;
+      // Only what holds the target stage: an 'only the order' dependency holds only Finalize (where it acts as one).
       const unlanded = (await dependencyStates(tx, card.id)).filter(
-        (d) => !d.landed && (d.kind === 'code' || !hasFinalize || toStage === 'finalize'),
+        (d) => !d.landed && (d.actsAs === 'code' || toStage === 'finalize'),
       );
       if (unlanded.length)
         notice = `The card moved, but nothing will run in ${stage.label} until ${unlanded.map((d) => d.ref).join(', ')} ${unlanded.length === 1 ? 'has' : 'have'} landed.`;

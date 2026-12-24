@@ -552,7 +552,7 @@ export async function buildBrief(
             opts.readOnly
               ? await unlandedForDesign(
                   ctx.pool,
-                  deps.filter((d) => !d.landed && d.kind === 'code'),
+                  deps.filter((d) => !d.landed && d.actsAs === 'code'),
                 )
               : undefined,
           ),
