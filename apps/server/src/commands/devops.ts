@@ -735,6 +735,27 @@ function toRequestDto(r: Row, held = false): DevOpsRequestDto {
             reason: r.cancel_reason ?? null,
           }
         : null,
+    closedByAda: r.ada_closed_at
+      ? {
+          at: iso(r.ada_closed_at) as string,
+          outcome: r.ada_close_outcome,
+          note: r.ada_close_note ?? '',
+          byName: r.ada_close_by_name ?? 'Ada',
+        }
+      : null,
+    ...(Array.isArray(r.ada_repairs) && r.ada_repairs.length
+      ? {
+          repairs: (r.ada_repairs as Array<Record<string, unknown>>).map((x) => ({
+            ref: String(x.ref),
+            at: iso(x.at as string) as string,
+            action: String(x.action),
+            ground: x.ground as 'stuck' | 'offline' | 'devops_problem',
+            why: String(x.why ?? ''),
+            ...(x.decision ? { decision: x.decision as 'done' } : {}),
+            ...(x.report ? { report: String(x.report) } : {}),
+          })),
+        }
+      : {}),
     held,
     actions: {
       cancel: (DEVOPS_REQUEST_OPEN as readonly string[]).includes(r.status),
