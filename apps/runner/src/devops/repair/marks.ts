@@ -55,8 +55,35 @@ export const statusPath = (line: string): string => {
   const p = line.slice(3);
   const arrow = p.indexOf(' -> ');
   const name = arrow >= 0 ? p.slice(arrow + 4) : p;
-  return name.startsWith('"') ? (JSON.parse(name) as string) : name;
+  return name.startsWith('"') && name.endsWith('"') && name.length >= 2 ? unquoteGitPath(name) : name;
 };
+
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+
+/** Decodes a path git quoted in C style (`"caf\303\251"`): octal escapes are UTF-8 bytes, not JSON. */
+export function unquoteGitPath(quoted: string): string {
+  const body = Array.from(quoted.slice(1, -1));
+  const bytes: number[] = [];
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i] as string;
+    if (c !== '\\') {
+      bytes.push(...Buffer.from(c, 'utf8'));
+      continue;
+    }
+    const next = body[i + 1] ?? '';
+    const oct = /^[0-7]{3}$/.exec(body.slice(i + 1, i + 4).join(''));
+    if (oct) {
+      bytes.push(Number.parseInt(oct[0], 8));
+      i += 3;
+    } else if (next in C_ESCAPES) {
+      bytes.push(C_ESCAPES[next] as number);
+      i += 1;
+    } else {
+      bytes.push(92);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
 
 function load(dataDir: string): Record<string, WorktreeMark> {
   try {

@@ -14,7 +14,7 @@ import { holdWorktree, worktreeHolders } from '../src/adapters/sandbox-placehold
 import { recordDevopsAudit } from '../src/devops/audit.ts';
 import { repairAuditFile } from '../src/devops/repair/audit.ts';
 import { pruneBackups } from '../src/devops/repair/backup.ts';
-import { markWorktree } from '../src/devops/repair/marks.ts';
+import { markWorktree, statusPath, unquoteGitPath } from '../src/devops/repair/marks.ts';
 import { repairCardOf, repairDepsFor } from '../src/devops/repair/rpc.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
 import type { RepairDeps } from '../src/devops/repair/types.ts';
@@ -316,6 +316,27 @@ describe('repair: clean-stray-files', () => {
     expect(r.refusal?.rule).toBe('not_stray');
     expect(existsSync(join(f.wt, 'agent.txt'))).toBe(true);
   });
+
+  it('handles file names git quotes (non-ASCII, spaces, quotes): marks, keeps and removes them by their real name', async () => {
+    const f = fixture();
+    writeFileSync(join(f.wt, 'café agent.txt'), 'agent\n');
+    await markWorktree(f.dataDir, f.wt, 'shift-builder', 'GWP-1');
+    writeFileSync(join(f.wt, 'naïve "stray".txt'), 'stray\n');
+    const r = await runRepair(f.deps, { action: 'clean-stray-files', params: {} });
+    expect(r.decision, r.report).toBe('done');
+    expect(existsSync(join(f.wt, 'naïve "stray".txt'))).toBe(false);
+    expect(readFileSync(join(f.wt, 'café agent.txt'), 'utf8')).toBe('agent\n');
+  });
+});
+
+describe('repair: git status paths', () => {
+  it('decodes C-quoted names (octal UTF-8 bytes and escapes) and leaves plain names alone', () => {
+    expect(statusPath('?? "caf\\303\\251.txt"')).toBe('café.txt');
+    expect(statusPath('?? "a\\"b\\\\c\\td.txt"')).toBe('a"b\\c\td.txt');
+    expect(statusPath('R  old.txt -> "n\\303\\244w.txt"')).toBe('näw.txt');
+    expect(statusPath('?? plain name.txt')).toBe('plain name.txt');
+    expect(unquoteGitPath('"\\360\\237\\230\\200"')).toBe('😀');
+  });
 });
 
 describe('repair: refusals', () => {
@@ -459,6 +480,61 @@ describe('repair: card fence', () => {
     const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
     expect(r.decision, r.report).toBe('done');
     expect(heldAtRefresh).toEqual([]);
+  });
+
+  it('restarts the fence after every run that held the worktree: dry run, nothing to do and a refusal inside the hold', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    f.deps.fenceCheck = async () => null;
+    const refreshes: string[][] = [];
+    f.deps.fenceRefresh = async () => {
+      refreshes.push(worktreeHolders(f.wt));
+    };
+    const dry = await runRepair(f.deps, { action: 'worktree-reattach', params: {}, dryRun: true });
+    expect(dry.decision, dry.report).toBe('nothing_to_do');
+    expect(dry.report).toContain('Dry run');
+    expect(refreshes).toEqual([[]]);
+    const done = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(done.decision, done.report).toBe('done');
+    const again = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(again.decision, again.report).toBe('nothing_to_do');
+    expect(refreshes).toEqual([[], [], []]);
+    // a plan with nothing to remove, still inside the hold
+    const planRefused = await runRepair(f.deps, { action: 'remove-stale-lock', params: { lock: 'index' } });
+    expect(planRefused.decision, planRefused.report).not.toBe('done');
+    expect(refreshes.length).toBe(4);
+  });
+
+  it('restarts the fence when the run inside the hold throws', async () => {
+    const f = fixture();
+    f.deps.fenceCheck = async () => null;
+    let refreshed = 0;
+    f.deps.fenceRefresh = async () => {
+      refreshed++;
+    };
+    // the first call is the target check before the hold, the second the re-check inside it
+    let calls = 0;
+    f.deps.cardShiftActive = () => {
+      if (++calls > 1) throw new Error('boom');
+      return false;
+    };
+    await expect(runRepair(f.deps, { action: 'worktree-reattach', params: {} })).rejects.toThrow('boom');
+    expect(refreshed).toBe(1);
+  });
+
+  it('does not restart the fence for a refusal before the hold', async () => {
+    const f = fixture();
+    let refreshed = 0;
+    f.deps.fenceRefresh = async () => {
+      refreshed++;
+    };
+    const release = holdWorktree(f.wt, 'shift-x');
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    release();
+    expect(r.refusal?.rule).toBe('shift_holds_worktree');
+    expect(refreshed).toBe(0);
   });
 });
 

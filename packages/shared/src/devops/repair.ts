@@ -21,11 +21,15 @@ export type RepairActionName = z.infer<typeof RepairActionNameSchema>;
 export const REPAIR_LOCK_NAMES = ['index', 'head', 'branch', 'packed-refs', 'config'] as const;
 export type RepairLockName = (typeof REPAIR_LOCK_NAMES)[number];
 
-/** A relative path inside the worktree: no `..` component, not absolute, no NUL. */
+/**
+ * A relative path inside the worktree: no `..` component, not absolute, no control character (NUL, line breaks, escape
+ * sequences) and no backtick, so a requested path can never break out of a prompt line or a command.
+ */
 export const isConfinedRelativePath = (p: string): boolean =>
   p.length > 0 &&
   !p.startsWith('/') &&
-  !p.includes('\0') &&
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+  !/[\u0000-\u001f\u007f-\u009f\u2028\u2029`]/.test(p) &&
   !p.includes('\\') &&
   p.split('/').every((c) => c !== '..' && c !== '') &&
   p.split('/')[0] !== '.git';

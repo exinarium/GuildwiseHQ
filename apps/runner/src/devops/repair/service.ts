@@ -76,134 +76,142 @@ export async function runRepair(deps: RepairDeps, raw: unknown): Promise<RepairR
     const fence = await deps.fenceCheck();
     if (fence) return refused(action.name, refusal('fence', fence), params, dryRun);
   }
-  const result = await withRepoLock(target.clone, () =>
-    withWorktreeHeld(target.worktree, `repair:${action.name}`, async (): Promise<RepairResult> => {
-      // busy again, inside the lock
-      const busy = otherHolders(target.worktree, HOLD_PREFIX);
-      if (busy.length > 0 || deps.cardShiftActive?.(target.card.ref))
-        return refused(
-          action.name,
-          refusal('shift_holds_worktree', busy.join(', ') || target.card.ref),
-          params,
-          dryRun,
-        );
-      const planned = await action.plan(ctx, params);
-      if ('refused' in planned) return refused(action.name, planned.refused, params, dryRun);
-      if ('nothing' in planned)
-        return finish(
-          {
-            id,
-            action: action.name,
-            decision: 'nothing_to_do',
-            report: `Nothing to do: ${planned.nothing}.`,
-          },
-          params,
-          dryRun,
-          undoOf,
-        );
-      const plan: RepairPlan = planned;
-      const common =
-        plan.touches.files.some(
-          (f) => f.startsWith(`${target.common}/`) && !f.startsWith(`${target.admin}/`),
-        ) || plan.touches.refs.some((r) => r !== target.branchRef);
-      const rf = planRefusal(deps, target, plan, id, {
-        anyRef: action.name === 'remove-empty-ref' || action.name === 'undo',
-        ownHoldPrefix: HOLD_PREFIX,
-        commonHeldBy: common ? await cloneHolders(target, HOLD_PREFIX) : [],
-      });
-      if (rf) return refused(action.name, rf, params, dryRun);
-      if (dryRun)
-        return finish(
-          { id, action: action.name, decision: 'nothing_to_do', report: `Dry run: would ${plan.describe}.` },
-          params,
-          dryRun,
-          undoOf,
-        );
-      const before = await captureState(target, plan.touches, deps.dataDir);
-      // retention first (30 days / 2 GB): never this repair's own backup, which is written next
-      await pruneBackups(deps.dataDir, now());
-      let manifest: Awaited<ReturnType<typeof createBackup>>;
-      try {
-        manifest = await createBackup({
-          dataDir: deps.dataDir,
-          id,
-          action: action.name,
-          params,
-          target,
-          by: deps.by,
-          ...(deps.orgId ? { orgId: deps.orgId } : {}),
-          touches: plan.touches,
-          before,
-          tipBefore: deps.tips?.latest(target.repoKey, target.branchRef) ?? null,
-          at: new Date(now()).toISOString(),
+  // every run that entered the hold restarts the fence after the release, whatever it decided: the hold marks the
+  // worktree as used, and a fence that kept skipping it would hide later hand edits (a dry run is enough for that)
+  let entered = false;
+  let result: RepairResult;
+  try {
+    result = await withRepoLock(target.clone, () =>
+      withWorktreeHeld(target.worktree, `repair:${action.name}`, async (): Promise<RepairResult> => {
+        entered = true;
+        // busy again, inside the lock
+        const busy = otherHolders(target.worktree, HOLD_PREFIX);
+        if (busy.length > 0 || deps.cardShiftActive?.(target.card.ref))
+          return refused(
+            action.name,
+            refusal('shift_holds_worktree', busy.join(', ') || target.card.ref),
+            params,
+            dryRun,
+          );
+        const planned = await action.plan(ctx, params);
+        if ('refused' in planned) return refused(action.name, planned.refused, params, dryRun);
+        if ('nothing' in planned)
+          return finish(
+            {
+              id,
+              action: action.name,
+              decision: 'nothing_to_do',
+              report: `Nothing to do: ${planned.nothing}.`,
+            },
+            params,
+            dryRun,
+            undoOf,
+          );
+        const plan: RepairPlan = planned;
+        const common =
+          plan.touches.files.some(
+            (f) => f.startsWith(`${target.common}/`) && !f.startsWith(`${target.admin}/`),
+          ) || plan.touches.refs.some((r) => r !== target.branchRef);
+        const rf = planRefusal(deps, target, plan, id, {
+          anyRef: action.name === 'remove-empty-ref' || action.name === 'undo',
+          ownHoldPrefix: HOLD_PREFIX,
+          commonHeldBy: common ? await cloneHolders(target, HOLD_PREFIX) : [],
         });
-      } catch (e) {
-        return refused(action.name, refusal('backup_failed', (e as Error).message), params, dryRun);
-      }
-      const backupPath = backupDir(deps.dataDir, id);
-      let failure: string | null = null;
-      try {
-        await action.apply(ctx, plan);
-        failure = await action.verify(ctx, plan);
-      } catch (e) {
-        failure = (e as Error).message;
-      }
-      if (failure) {
-        const left = await restoreBackup(deps.dataDir, manifest, target, deps.dataDir);
-        const decision = left.length ? 'failed' : 'failed_rolled_back';
-        return finish(
-          {
+        if (rf) return refused(action.name, rf, params, dryRun);
+        if (dryRun)
+          return finish(
+            {
+              id,
+              action: action.name,
+              decision: 'nothing_to_do',
+              report: `Dry run: would ${plan.describe}.`,
+            },
+            params,
+            dryRun,
+            undoOf,
+          );
+        const before = await captureState(target, plan.touches, deps.dataDir);
+        // retention first (30 days / 2 GB): never this repair's own backup, which is written next
+        await pruneBackups(deps.dataDir, now());
+        let manifest: Awaited<ReturnType<typeof createBackup>>;
+        try {
+          manifest = await createBackup({
+            dataDir: deps.dataDir,
             id,
             action: action.name,
-            decision,
-            report:
-              decision === 'failed'
-                ? `Failed: ${failure}. The rollback did not restore everything (${left.join('; ')}); backup ${id} is kept for the owner.`
-                : `Failed: ${failure}. Everything was put back as it was.`,
+            params,
+            target,
+            by: deps.by,
+            ...(deps.orgId ? { orgId: deps.orgId } : {}),
+            touches: plan.touches,
             before,
-            backupPath,
-          },
+            tipBefore: deps.tips?.latest(target.repoKey, target.branchRef) ?? null,
+            at: new Date(now()).toISOString(),
+          });
+        } catch (e) {
+          return refused(action.name, refusal('backup_failed', (e as Error).message), params, dryRun);
+        }
+        const backupPath = backupDir(deps.dataDir, id);
+        let failure: string | null = null;
+        try {
+          await action.apply(ctx, plan);
+          failure = await action.verify(ctx, plan);
+        } catch (e) {
+          failure = (e as Error).message;
+        }
+        if (failure) {
+          const left = await restoreBackup(deps.dataDir, manifest, target, deps.dataDir);
+          const decision = left.length ? 'failed' : 'failed_rolled_back';
+          return finish(
+            {
+              id,
+              action: action.name,
+              decision,
+              report:
+                decision === 'failed'
+                  ? `Failed: ${failure}. The rollback did not restore everything (${left.join('; ')}); backup ${id} is kept for the owner.`
+                  : `Failed: ${failure}. Everything was put back as it was.`,
+              before,
+              backupPath,
+            },
+            params,
+            dryRun,
+            undoOf,
+          );
+        }
+        await action.after?.(ctx, plan);
+        const after: RepairState = await captureState(target, plan.touches, deps.dataDir);
+        // a moved card branch is recorded, so Rule D accepts it at finalize
+        const tipAfter = after.refs[target.branchRef];
+        const tipBefore = before.refs[target.branchRef];
+        if (tipAfter && tipAfter !== tipBefore && action.name !== 'undo')
+          deps.tips?.record(target.repoKey, target.branchRef, tipAfter, 'repair');
+        // the move is part of the runner's chain for this card (a read-only shift then accepts it)
+        if (tipAfter && tipBefore && tipAfter !== tipBefore)
+          deps.moves?.record({
+            repo: target.repoKey,
+            branch: target.card.branch,
+            cardRef: target.card.ref,
+            from: tipBefore,
+            to: tipAfter,
+            kind: 'repair',
+            why: `repair ${id} (${action.name})`,
+          });
+        const m = readManifest(deps.dataDir, id);
+        if (m) saveManifest(deps.dataDir, { ...m, after, ...(undoOf ? { undoOf } : {}) });
+        const report = `${target.card.ref}: ${plan.describe}. ${undoHint(id)}`;
+        return finish(
+          { id, action: action.name, decision: 'done', report, before, after, backupPath },
           params,
           dryRun,
           undoOf,
         );
-      }
-      await action.after?.(ctx, plan);
-      const after: RepairState = await captureState(target, plan.touches, deps.dataDir);
-      // a moved card branch is recorded, so Rule D accepts it at finalize
-      const tipAfter = after.refs[target.branchRef];
-      const tipBefore = before.refs[target.branchRef];
-      if (tipAfter && tipAfter !== tipBefore && action.name !== 'undo')
-        deps.tips?.record(target.repoKey, target.branchRef, tipAfter, 'repair');
-      // the move is part of the runner's chain for this card (a read-only shift then accepts it)
-      if (tipAfter && tipBefore && tipAfter !== tipBefore)
-        deps.moves?.record({
-          repo: target.repoKey,
-          branch: target.card.branch,
-          cardRef: target.card.ref,
-          from: tipBefore,
-          to: tipAfter,
-          kind: 'repair',
-          why: `repair ${id} (${action.name})`,
-        });
-      const m = readManifest(deps.dataDir, id);
-      if (m) saveManifest(deps.dataDir, { ...m, after, ...(undoOf ? { undoOf } : {}) });
-      const report = `${target.card.ref}: ${plan.describe}. ${undoHint(id)}`;
-      return finish(
-        { id, action: action.name, decision: 'done', report, before, after, backupPath },
-        params,
-        dryRun,
-        undoOf,
-      );
-    }),
-  );
-  if (
-    result.decision === 'done' ||
-    result.decision === 'failed_rolled_back' ||
-    result.decision === 'failed'
-  ) {
-    await deps.comment?.(result.report).catch(() => {});
-    await deps.fenceRefresh?.().catch(() => {});
+      }),
+    );
+  } finally {
+    if (entered) await deps.fenceRefresh?.().catch(() => {});
   }
+  if (result.decision === 'done' || result.decision === 'failed_rolled_back' || result.decision === 'failed')
+    await deps.comment?.(result.report).catch(() => {});
   return result;
 }

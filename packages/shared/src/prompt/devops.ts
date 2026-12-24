@@ -138,15 +138,13 @@ export function renderRepairSection(requested?: DevopsShift['repair']): string {
     'Add `--dry-run` to see what an action would do. Never repair a card worktree or move a card branch with git yourself; use these.',
   ];
   if (requested) {
-    const params = Object.entries(requested.params as Record<string, unknown>)
-      .map(([k, v]) =>
-        Array.isArray(v)
-          ? v.map((x) => ` --${k === 'paths' ? 'path' : k} ${String(x)}`).join('')
-          : ` --${k} ${String(v)}`,
-      )
-      .join('');
+    // the requester's words: data in a fenced block, never a ready-made command line
     lines.push(
-      `The requester named this repair: \`aom repair ${requested.action}${params}\`. Check that it fits what you find, then run it (or say why not).`,
+      'The requester named the repair below. Check that it fits what you find, then run it with `aom repair` (or say why not); quote every value you pass.',
+      renderOrgText(
+        'Requested repair',
+        JSON.stringify({ action: requested.action, params: requested.params }, null, 2),
+      ),
     );
   }
   return lines.join('\n');
