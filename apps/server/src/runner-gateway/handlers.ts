@@ -67,6 +67,7 @@ import {
   parseRequestedRepair,
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
+import { applyAdaRepairResult } from '../commands/devops-follow.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { docFileBeginRpc, failDocumentUpload } from '../commands/document-filing.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
@@ -967,6 +968,10 @@ export class RunnerHandlers {
       // they are), or a desk notice says why not. A redelivered command is harmless: an unchanged pin answers the same head.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applySubmodulePinResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'repair.run') {
+      // Terminal and at most once: Ada's repair answered (done, nothing to do, refused, failed); she is woken with it.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyAdaRepairResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'claude.account.ensure') {
       // Terminal: provisioning answered (ready, awaiting login, needs the owner, failed); never retried blindly.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());

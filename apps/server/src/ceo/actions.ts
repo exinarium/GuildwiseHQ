@@ -6,10 +6,12 @@ import {
   ceoLimitText,
   DESK_SUBKIND,
   type DeskActor,
+  DevopsRepairFlagSchema,
   deskMode,
   effectiveSwitch,
   involvementReservedKey,
   NEEDS_SPLIT_QUESTION_SUBKIND,
+  type RepairRequest,
   streamId,
   TESTER_LOOP_OPTIONS,
   WORKING_BRANCH_SUBKIND,
@@ -19,7 +21,7 @@ import { loadVisibleCard } from '../authz/scope.ts';
 import { patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
 import { cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
-import { createDevOpsRequestIn, devopsAgentOn } from '../commands/devops.ts';
+import { createDevOpsRequestIn, devopsAgentOn, parseRequestedRepair } from '../commands/devops.ts';
 import { cardThreadNote } from '../commands/devops-ada.ts';
 import {
   environmentGateRefusal,
@@ -903,6 +905,11 @@ const DevopsP = z
      * workstation's remembered yes then runs exactly that approved job, whatever the new wording says.
      */
     again: z.uuid().optional(),
+    /**
+     * Owner's Card 71: a Card 70 repair Ada asks DevOps to run on the card (`--repair <name>` or `'{"action":...,
+     * "params":{...}}'`). DevOps sees it in its prompt and runs it the normal way; her own `repair` is the fallback.
+     */
+    repair: DevopsRepairFlagSchema.optional(),
   })
   .refine((p) => p.workstation || p.project || p.env, {
     message: 'name a --project, an --env or a --workstation',
@@ -1046,6 +1053,11 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    // Owner's Card 71: a named repair is checked against the Card 70 catalogue and only touches a card's own worktree.
+    const named = p.repair ? parseRequestedRepair(p.repair) : undefined;
+    if (named && 'error' in named) return refuse(named.error);
+    if (named && (!card || p.kind === 'recipe'))
+      return refuse('a repair is named only on a request for a card: add --card <REF>');
     // GWP-596: on the platform project Ada is held to the same platform guard as the agents.
     const guard = await platformDevopsGuard(
       tx,
@@ -1098,6 +1110,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         target: found.target,
         again,
         problemKey: problem?.key,
+        ...(named ? { repair: named.request } : {}),
       },
     };
   },
@@ -1124,6 +1137,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         ...(pr.data?.problemKey ? { problemKey: String(pr.data.problemKey) } : {}),
         ...(again ? { repeatOf: again } : {}),
         ...(card ? { cardId: card.id } : {}),
+        ...(card && pr.data?.repair ? { repair: pr.data.repair as RepairRequest } : {}),
         ...(project || target
           ? {
               context: {

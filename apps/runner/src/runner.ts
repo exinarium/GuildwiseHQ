@@ -7440,6 +7440,17 @@ export class Runner {
               })
             : { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` },
         );
+      } else if (command === 'repair.run') {
+        // Owner's Card 71: Ada's repair, sent only after the server measured a ground. A refusal is an answer (ok:true);
+        // the command is at-most-once, so it never runs twice.
+        const p = CommandPayloadSchemas['repair.run'].parse(payload);
+        done(
+          true,
+          await this.supervisor.adaRepair(
+            p,
+            (orgId) => this.authority.maintenanceAllowed?.(orgId, 'repair.ada') === true,
+          ),
+        );
       } else if (command === 'outbound.post') {
         // Failures are answered as `ok:true, result.ok:false`: the server turns them into a desk alert, not a blind retry.
         done(true, await this.outbound.run(CommandPayloadSchemas['outbound.post'].parse(payload), commandId));

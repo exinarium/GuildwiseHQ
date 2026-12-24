@@ -1,4 +1,5 @@
-import { deskMode, renderCeoData } from '@aom/shared';
+import { deskMode, renderCeoData, repairGround } from '@aom/shared';
+import { devopsFollowFacts, lastFinishedRepair, runnerConnectedIn } from '../commands/devops-follow.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { landedSql } from '../dispatcher/dependencies.ts';
@@ -35,6 +36,7 @@ export const SNAPSHOT_SECTIONS = [
   'signals',
   'hr',
   'ceo',
+  'devops',
   'wakes',
 ] as const;
 
@@ -381,6 +383,39 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
         renderCeoData(
           'Task titles (from the owner)',
           tasks.map((t) => `${t.id.slice(0, 8)}: ${clip(t.title, 100)}`).join('\n'),
+        ),
+      );
+  }
+
+  if (want('devops') && ceo?.agentId) {
+    // Owner's Card 71: the DevOps requests you filed and have not closed, with what the server measures about each (the
+    // same facts the follow-up and the repair gate use), so you see whether a repair of yours would be accepted.
+    const reqs = await rows(
+      ctx.pool,
+      `SELECT r.*, c.ref AS card_ref FROM devops_requests r LEFT JOIN cards c ON c.id = r.card_id
+        WHERE r.org_id=$1 AND r.origin='ceo' AND r.requested_by_kind='agent' AND r.requested_by_id=$2
+          AND r.ada_closed_at IS NULL AND r.created_at > $3::timestamptz - interval '14 days'
+        ORDER BY r.created_at LIMIT 20`,
+      [orgId, ceo.agentId, now],
+    );
+    const connected = runnerConnectedIn(ctx.services.runners);
+    const lines: string[] = [];
+    for (const r of reqs) {
+      const facts = await devopsFollowFacts(ctx.pool, r, connected, now);
+      const g = repairGround(facts, now);
+      const repaired = lastFinishedRepair(r.ada_repairs);
+      lines.push(
+        `request=${r.id} status=${r.status}${r.card_ref ? ` card=${r.card_ref}` : ''} age=${ago(r.created_at, now)} last_progress=${facts.lastProgressAt.toISOString()} (${ago(facts.lastProgressAt, now)} ago) ground=${g ? `${g.ground} (${g.why}): repair allowed` : 'none: follow DevOps, a repair is refused'}${repaired ? ` your_repair=${repaired.action}:${repaired.decision}` : ''}`,
+      );
+    }
+    out.push(
+      `## Your DevOps requests not closed yet (close each with devops-close; repair only where a ground is shown)\n${lines.join('\n') || 'none'}`,
+    );
+    if (reqs.length)
+      out.push(
+        renderCeoData(
+          'Your DevOps request texts',
+          reqs.map((r) => `${String(r.id).slice(0, 8)}: ${clip(r.summary, 140)}`).join('\n'),
         ),
       );
   }
