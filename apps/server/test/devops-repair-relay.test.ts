@@ -93,7 +93,7 @@ describe('a DevOps request that names a repair', () => {
       5000,
       from,
     );
-    expect(start.devops.repair).toEqual({ action: 'worktree-reattach', params: {} });
+    expect(start.devops?.repair).toEqual({ action: 'worktree-reattach', params: {} });
   });
 });
 
