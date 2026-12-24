@@ -54,7 +54,10 @@ afterAll(async () => {
   await closeAdminPool();
 });
 const online = () =>
-  q(`UPDATE workstations SET connected=true, last_seen_at=$2 WHERE id=$1`, [w.workstationId, w.t.clock.now()]);
+  q(`UPDATE workstations SET connected=true, last_seen_at=$2 WHERE id=$1`, [
+    w.workstationId,
+    w.t.clock.now(),
+  ]);
 beforeEach(online);
 
 const tx = <T>(fn: (tx: any) => Promise<T>) => withAppendTx(w.t.app.ctx.pool, fn);
@@ -199,9 +202,9 @@ describe("an agent's advice nobody could give goes to Ada (4.4 B.2)", () => {
       }),
     )) as { consultationId: string };
     const c = opened.consultationId;
-    const managerBefore = (await q(`SELECT count(*)::int AS n FROM desk_items WHERE org_id=$1 AND routed_to='manager'`, [
-      orgId,
-    ]))[0]!.n;
+    const managerBefore = (
+      await q(`SELECT count(*)::int AS n FROM desk_items WHERE org_id=$1 AND routed_to='manager'`, [orgId])
+    )[0]!.n;
     const shiftId = randomUUID();
     await q(
       `INSERT INTO shifts (id, org_id, agent_id, workstation_id, kind, status, runtime, model, started_at, consultation_id)
@@ -226,13 +229,13 @@ describe("an agent's advice nobody could give goes to Ada (4.4 B.2)", () => {
       `consultation-${c}`,
     ]);
     expect(esc.map((e) => e.payload.toStep)).toEqual(['ada']);
-    const managerAfter = (await q(`SELECT count(*)::int AS n FROM desk_items WHERE org_id=$1 AND routed_to='manager'`, [
-      orgId,
-    ]))[0]!.n;
+    const managerAfter = (
+      await q(`SELECT count(*)::int AS n FROM desk_items WHERE org_id=$1 AND routed_to='manager'`, [orgId])
+    )[0]!.n;
     expect(managerAfter).toBe(managerBefore);
   });
 
-  it("an answered consultation or one the asker ended raises nothing for Ada", async () => {
+  it('an answered consultation or one the asker ended raises nothing for Ada', async () => {
     const opened = (await tx((t) =>
       openConsultation(ctx(), t, {
         orgId,
@@ -291,7 +294,12 @@ describe('the question clock: a question Ada missed goes to a colleague before t
     const id = await held(cardB.id, 'Should the importer keep the btree index on card B?');
     await clockTo12();
     let d = await item(id);
-    expect(d).toMatchObject({ status: 'open', triage: 'released', routed_to: 'agent', routed_agent_id: ivan });
+    expect(d).toMatchObject({
+      status: 'open',
+      triage: 'released',
+      routed_to: 'agent',
+      routed_agent_id: ivan,
+    });
     expect(d.data.adaMissed).toMatchObject({ colleagueAgentId: ivan, colleagueName: 'Ivan' });
     const c = (await q(`SELECT * FROM consultations WHERE desk_item_id=$1`, [id]))[0];
     expect(c).toMatchObject({ kind: 'question', status: 'open' });
@@ -305,12 +313,16 @@ describe('the question clock: a question Ada missed goes to a colleague before t
       `SELECT payload FROM events WHERE stream_id=$1 AND type='QuestionEscalated' ORDER BY seq DESC LIMIT 1`,
       [streamId.desk(id)],
     );
-    expect(esc[0]!.payload.note).toMatch(/Ada could not take it at \d\d:\d\d; Ivan was asked at \d\d:\d\d and did not answer by \d\d:\d\d/);
+    expect(esc[0]!.payload.note).toMatch(
+      /Ada could not take it at \d\d:\d\d; Ivan was asked at \d\d:\d\d and did not answer by \d\d:\d\d/,
+    );
     expect(esc[0]!.payload.routedAgentId).toBeUndefined();
   });
 
   it('an owner-only question Ada missed goes to the Desk at once, never to a colleague', async () => {
-    const id = await held(cardB.id, 'May we raise the monthly budget?', { ownerOnly: { category: 'spending' } });
+    const id = await held(cardB.id, 'May we raise the monthly budget?', {
+      ownerOnly: { category: 'spending' },
+    });
     await clockTo12();
     const d = await item(id);
     expect(d).toMatchObject({ triage: 'released', routed_to: 'manager' });

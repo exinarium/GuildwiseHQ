@@ -7,6 +7,7 @@ import { withCommitAs } from '../commands/commit-as.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
 import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { testEnvironmentPass } from '../commands/test-environments.ts';
+import { consultChainPass } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { DISPATCH_LOCK_ID } from '../db/tx.ts';
@@ -33,7 +34,6 @@ import {
   previousBuilderSql,
 } from './candidates.ts';
 import { type ClaimResult, claim } from './claim.ts';
-import { consultChainPass } from '../consultations/chain.ts';
 import { consultationPass } from './consultations.ts';
 import { devopsPass } from './devops.ts';
 import { EndpointLoad } from './endpoint-load.ts';

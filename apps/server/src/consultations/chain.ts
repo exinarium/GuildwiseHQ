@@ -43,7 +43,9 @@ export async function afterConsultationEnded(
 
 /** An agent's own consultation (advice or a group it opened, not a nested one): Ada is the next step on no answer. */
 const adviceForAda = (c: Row): boolean =>
-  c.asker_kind === 'agent' && !c.parent_id && (c.kind === 'advice' || c.kind === 'group' || c.kind === 'order');
+  c.asker_kind === 'agent' &&
+  !c.parent_id &&
+  (c.kind === 'advice' || c.kind === 'group' || c.kind === 'order');
 
 /**
  * No colleague could answer an agent's consultation (4.4 B.2): Ada gets a non-blocking question, when she is active and

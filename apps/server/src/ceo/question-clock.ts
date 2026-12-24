@@ -390,7 +390,11 @@ async function rerouteHeldToColleague(
         scope: item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id),
       },
       ...(card
-        ? [cardMessage(card, { kind: 'system' }, 'system', `The question went to a colleague: ${note}`, { deskItemId: item.id })]
+        ? [
+            cardMessage(card, { kind: 'system' }, 'system', `The question went to a colleague: ${note}`, {
+              deskItemId: item.id,
+            }),
+          ]
         : []),
     ],
     { tx },

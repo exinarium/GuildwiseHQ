@@ -423,18 +423,18 @@ export async function escalateEvents(
   const route: Route =
     opts.toDesk || missed
       ? { routedTo: 'manager', level: 'desk' }
-    : await nextRoute(ctx, tx, {
-        orgId: item.org_id,
-        projectId: item.project_id,
-        cardId: item.card_id,
-        askerAgentId: item.asked_by_agent_id,
-        askerRole: item.asked_by_role,
-        from: at,
-        tried: triedAgents(item),
-        topic: item.topic ?? null,
-        subkind: item.subkind ?? null,
-        ownerOnly: isOwnerOnlyItem(item),
-      });
+      : await nextRoute(ctx, tx, {
+          orgId: item.org_id,
+          projectId: item.project_id,
+          cardId: item.card_id,
+          askerAgentId: item.asked_by_agent_id,
+          askerRole: item.asked_by_role,
+          from: at,
+          tried: triedAgents(item),
+          topic: item.topic ?? null,
+          subkind: item.subkind ?? null,
+          ownerOnly: isOwnerOnlyItem(item),
+        });
   // A question reaching the BA or the desk that matches an open one is attached to it, not asked a second time.
   if (route.level !== 'peer') {
     const dup = await findOpenDuplicate(tx, {

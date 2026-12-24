@@ -48,6 +48,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard, loadVisibleProject } from '../authz/scope.ts';
 import { loadRole } from '../catalogue/loader.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { APPEND_LOCK_ID, type Tx, withAppendTx } from '../db/tx.ts';
@@ -1688,6 +1689,19 @@ export async function applyDevopsReport(
         ],
         { tx },
       );
+      // GWP-615: a question routed to a colleague is asked as a linked read-only consultation when it can be (the same
+      // colleague step as a card question); else today's question shift carries it.
+      if (q.route.level === 'peer' && q.route.routedAgentId && req.card_id)
+        await startColleagueStep(ctx, tx, {
+          orgId: req.org_id,
+          projectId: project?.project_id ?? null,
+          cardId: req.card_id,
+          deskItemId: q.deskItemId,
+          askerAgentId: agentRow.id,
+          colleagueAgentId: q.route.routedAgentId,
+          question: data.data.action.replace(/^\s*question:\s*/i, '').trim() || data.data.action,
+          routing: q.route.reason ?? null,
+        });
       return { accepted: true };
     }
     // gate-fixes-3 (AC4): a repeat of commands that are ALL approved already for this request changes nothing (the yes was
