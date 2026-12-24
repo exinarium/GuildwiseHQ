@@ -13,7 +13,7 @@ import {
 } from './backup.ts';
 import { parseRepairRequest, REPAIR_ACTIONS } from './registry.ts';
 import { captureState, type RepairState } from './state.ts';
-import { cloneHolders, otherHolders, planRefusal, resolveRepairTarget } from './target.ts';
+import { busyRefusal, cloneHolders, otherHolders, planRefusal, resolveRepairTarget } from './target.ts';
 import type { Refusal, RepairContext, RepairDeps, RepairPlan, RepairResult } from './types.ts';
 import { refusal, undoHint } from './words.ts';
 
@@ -96,13 +96,11 @@ export async function runRepair(
   };
   // plan, refusals and backup: always under the clone lock and the worktree hold
   const prepare = async (): Promise<RepairResult | Prepared> => {
-    // busy again, inside the lock
-    const busy = otherHolders(target.worktree, HOLD_PREFIX, except);
+    // busy again, inside the lock and this repair's own hold (the one repair hold not counted): a long repair keeps
+    // only its worktree hold after its backup, so a second repair here is refused while it still runs
+    const busy = otherHolders(target.worktree, HOLD_PREFIX, except, 1);
     if (
-      busy.length > 0 ||
-      (except.size
-        ? deps.cardShiftActive?.(target.card.ref, except)
-        : deps.cardShiftActive?.(target.card.ref))
+      except.size ? deps.cardShiftActive?.(target.card.ref, except) : deps.cardShiftActive?.(target.card.ref)
     )
       return refused(
         action.name,
@@ -110,6 +108,8 @@ export async function runRepair(
         params,
         dryRun,
       );
+    if (busy.length > 0)
+      return refused(action.name, busyRefusal(busy, HOLD_PREFIX, target.card.ref), params, dryRun);
     const planned = await action.plan(ctx, params);
     if ('refused' in planned) return refused(action.name, planned.refused, params, dryRun);
     if ('nothing' in planned)

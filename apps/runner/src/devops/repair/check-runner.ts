@@ -15,13 +15,20 @@ export async function localChangedPaths(worktree: string, baseBranch: string | u
   return [];
 }
 
-/** One evidence row's status as the repair report names it. */
-function statusOf(e: CheckEvidence): RepairCheckRun['status'] {
+/** What a restarted suite that only runs at regression reports: it did not run, so it never reads as a pass. */
+export const REGRESSION_ONLY_SUMMARY = 'not run: this suite runs only at regression';
+
+/**
+ * One evidence row's status as the repair report names it. Only a real pass is `passed`: a suite that runs only at
+ * regression did not run here (`skipped`), and `deferred` still has findings (in files the role may not edit), so it
+ * is `failed` for a restart, which shows the true verdict.
+ */
+export function statusOf(e: CheckEvidence): RepairCheckRun['status'] {
   switch (e.status) {
     case 'passed':
-    case 'deferred':
-    case 'regression_only':
       return 'passed';
+    case 'regression_only':
+      return 'skipped';
     case 'timeout':
       return 'timeout';
     case 'error':
@@ -75,11 +82,18 @@ export async function runRepairCheckWith(
       durationMs,
       logPath: input.logDir,
     };
-  const status = rows.map(statusOf).find((s) => s !== 'passed') ?? 'passed';
+  const statuses = rows.map(statusOf);
+  const status =
+    statuses.find((s) => s !== 'passed' && s !== 'skipped') ??
+    (statuses.includes('skipped') ? 'skipped' : 'passed');
   return {
     status,
     summary: rows
-      .map((e) => `${e.name}: ${e.status}${e.summary ? `: ${e.summary}` : ''}`)
+      .map((e) =>
+        e.status === 'regression_only'
+          ? `${e.name}: ${REGRESSION_ONLY_SUMMARY}`
+          : `${e.name}: ${e.status}${e.summary ? `: ${e.summary}` : ''}`,
+      )
       .join('; ')
       .slice(0, 1500),
     durationMs,

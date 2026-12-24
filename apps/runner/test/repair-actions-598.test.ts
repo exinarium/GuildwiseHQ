@@ -575,6 +575,63 @@ describe('repair: reinstall-packages, submodules and a runner stopped in the mid
     expect(again.refusal?.rule).toBe('already_undone');
   });
 
+  it('refuses a second repair in the folder while a long reinstall is still installing, and allows it after', async () => {
+    const f = fixture(GWP581);
+    dupInstall(f.wt, true);
+    let half: () => void = () => {};
+    const halfDone = new Promise<void>((r) => {
+      half = r;
+    });
+    let finish: () => void = () => {};
+    const finished = new Promise<void>((r) => {
+      finish = r;
+    });
+    let id = '';
+    let second = 0;
+    const first = runRepair(
+      {
+        ...f.deps,
+        install: async ({ worktree }) => {
+          mkdirSync(join(worktree, 'node_modules/partial'), { recursive: true });
+          half();
+          await finished;
+          dupInstall(worktree, false);
+          return [{ label: 'pnpm install', ok: true, ms: 5, output: '' }];
+        },
+      },
+      { action: 'reinstall-packages', params: {} },
+      {
+        onStarted: (i) => {
+          id = i;
+        },
+      },
+    );
+    await halfDone;
+    // the long repair now holds only the worktree, not the clone lock
+    expect(repairHolds(f.wt)).toBe(true);
+    const install = async () => {
+      second++;
+      return [{ label: 'x', ok: true, ms: 1, output: '' }];
+    };
+    const again = await runRepair({ ...f.deps, install }, { action: 'reinstall-packages', params: {} });
+    expect(again.decision).toBe('refused');
+    expect(again.refusal?.rule).toBe('repair_running');
+    expect(second).toBe(0);
+    // the half-written tree was not moved into another backup
+    expect(existsSync(join(f.wt, 'node_modules/partial'))).toBe(true);
+    const clean = await runRepair(f.deps, { action: 'clean-stray-files', params: {} });
+    expect(clean.refusal?.rule).toBe('repair_running');
+    const undo = await runRepair(f.deps, { action: 'undo', params: { id } });
+    expect(undo.decision).toBe('refused');
+    finish();
+    const r = await first;
+    expect(r.decision).toBe('done');
+    expect(repairHolds(f.wt)).toBe(false);
+    const later = await runRepair({ ...f.deps, install }, { action: 'reinstall-packages', params: {} });
+    expect(later.decision).toBe('done');
+    expect(second).toBe(1);
+  });
+
   it('a finished reinstall carries no running mark, and a rolled-back one is not undoable', async () => {
     const f = fixture(GWP581);
     dupInstall(f.wt, false);
