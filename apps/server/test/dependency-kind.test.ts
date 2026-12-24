@@ -317,9 +317,7 @@ describe('dependency kinds', () => {
     await expect(queueExecute(ctx().pool as never, await cardRow(b.id), 'merge')).rejects.toThrow(
       /waits for/,
     );
-    const order: string[] = [];
     await land(a.id, "now() - interval '2 hours'"); // after B's and C's reviews
-    order.push('A');
     // B: re-check is due (A landed after B's review), then B may land; C still waits for B
     expect((await orderGateRefusal(ctx().pool, await cardRow(b.id)))?.code).toBe('dependency_recheck_due');
     expect(await mayLand(c.id)).toBe(false);
@@ -330,14 +328,14 @@ describe('dependency kinds', () => {
     expect(await mayLand(b.id)).toBe(true);
     expect(await mayLand(c.id)).toBe(false);
     await land(b.id, "now() - interval '1 second'");
-    order.push('B');
     expect((await orderGateRefusal(ctx().pool, await cardRow(c.id)))?.code).toBe('dependency_recheck_due');
     await orderGatePass(ctx());
     await handoffAt(c.id, 'review', 'approve', '0 seconds');
     await at(c.id, 'finalize');
     expect(await mayLand(c.id)).toBe(true);
-    order.push('C');
-    expect(order).toEqual(['A', 'B', 'C']);
+    await land(c.id, 'now()');
+    const landed = await q('SELECT title FROM cards WHERE id = ANY($1) ORDER BY landed_at', [[a.id, b.id, c.id]]);
+    expect(landed.map((x) => x.title)).toEqual(['A', 'B', 'C']);
   });
 
   it('the requestFinalize button answers 409 while the order holds', async () => {
