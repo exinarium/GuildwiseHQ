@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import {
   type ActionClass,
   DESK_SUBKIND,
   ENV_OPTION_DEVOPS,
   effectiveSwitch,
+  fingerprintOf,
   type InvolvementKind,
   type InvolvementLevel,
   involvementOf,
@@ -13,7 +15,10 @@ import {
   type OperatorOutcome,
   type OwnerReservedKey,
   operatorGate,
+  operatorWakeDecision,
   streamId,
+  type WakeDecision,
+  type WakeNow,
 } from '@aom/shared';
 import { cardMissing } from '../commands/spec-card.ts';
 import type { Ctx } from '../context.ts';
@@ -32,14 +37,17 @@ import {
 import { type CallOrigin, makeEnv, ownerPrincipal, runAction } from './engine.ts';
 import {
   closeCleared,
-  closedWithinCooldown,
   insertRow,
+  lastClosedWithinCooldown,
+  memoryOf,
   type NewLogRow,
   openRow,
+  rememberRow,
   touchRow,
   updateRow,
 } from './operator-log.ts';
 import { type CeoState, ceoActive } from './state.ts';
+import { countWake, pruneWakeCounts } from './wake-counts.ts';
 import { enqueueWake } from './wakes.ts';
 
 /**
@@ -68,12 +76,22 @@ export interface Found {
   triage?: TriageRunInput | undefined;
   /** What is told to Ada when a choice is needed. */
   wake?: { cause: string; urgent: boolean; deskItemId?: string | undefined } | undefined;
+  /** The condition's state fingerprint for the wake decision (undefined: the key alone says it). */
+  state?: string | undefined;
+  /** A set condition (unclaimed cards): member id -> member state. Ada is woken again only when the set grows or changes. */
+  members?: Record<string, string> | undefined;
+  /** The refs of the members, for what Ada is told. */
+  memberLabels?: Record<string, string> | undefined;
+  /** An escalation deadline: the condition wakes Ada again, once, when it falls due. */
+  dueAt?: Date | undefined;
 }
 
 export interface OperatorRun {
   orgs: number;
   acted: number;
   woke: number;
+  /** Conditions Ada already knew: remembered and listed in her next brief, with no wake. */
+  held: number;
   recorded: number;
 }
 
@@ -104,7 +122,8 @@ async function takePass(ctx: Ctx, orgId: string, now: Date): Promise<boolean> {
 }
 
 export async function operatorStep(ctx: Ctx, now: Date): Promise<OperatorRun> {
-  const run: OperatorRun = { orgs: 0, acted: 0, woke: 0, recorded: 0 };
+  const run: OperatorRun = { orgs: 0, acted: 0, woke: 0, held: 0, recorded: 0 };
+  await pruneWakeCounts(ctx.pool, now).catch((err) => ctx.log.warn({ err }, 'wake counts prune failed'));
   for (const orgId of await activeCeoOrgs(ctx.pool)) {
     if (!(await takePass(ctx, orgId, now))) continue;
     // Read fresh every pass: a change of level applies on the next pass, with no restart.
@@ -115,7 +134,10 @@ export async function operatorStep(ctx: Ctx, now: Date): Promise<OperatorRun> {
       const r = await operatorPass(ctx, ceo, now);
       run.acted += r.acted;
       run.woke += r.woke;
+      run.held += r.held;
       run.recorded += r.recorded;
+      if (r.acted || r.woke || r.held)
+        ctx.log.info({ orgId, acted: r.acted, woke: r.woke, held: r.held }, 'operator pass');
     } catch (err) {
       ctx.log.error({ err, orgId }, 'operator pass failed');
     }
@@ -126,26 +148,53 @@ export async function operatorStep(ctx: Ctx, now: Date): Promise<OperatorRun> {
 async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
   const orgId = ceo.orgId;
   const level = involvementOf(ceo.policy).level;
+  // Urgent wakes first, so the cap of a pass can only ever defer a normal condition.
   const found = (await detectOperatorConditions(ctx, ceo, now)).sort(
-    (a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind),
+    (a, b) =>
+      Number(!!b.wake?.urgent) - Number(!!a.wake?.urgent) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind),
   );
   let acted = 0;
   let woke = 0;
+  let held = 0;
   let recorded = 0;
   for (const f of found) {
     const open = await openRow(ctx.pool, orgId, f.key);
-    // Idempotent: what was acted on, or handed to Ada, is not done again while the condition lasts.
-    if (open && ['acted', 'woke_ada', 'failed'].includes(open.outcome)) {
+    // Idempotent: what was acted on is not done again while the condition lasts.
+    if (open && ['acted', 'failed'].includes(open.outcome)) {
       await touchRow(ctx.pool, open.id, now);
       continue;
     }
-    if (!open && (await closedWithinCooldown(ctx.pool, orgId, f.key, now))) continue;
     const v = operatorGate(gateInput(f, ceo, level));
+    let decision: WakeDecision | undefined;
+    if (open?.outcome === 'woke_ada' || !open) {
+      // What Ada was told before: on the open row, or on the row that closed within the cool-down.
+      const told = open ?? (await lastClosedWithinCooldown(ctx.pool, orgId, f.key, now));
+      if (open && v.do !== 'wake') {
+        await touchRow(ctx.pool, open.id, now);
+        continue;
+      }
+      if (told && v.do !== 'wake') continue; // closed within the cool-down: a flapping signal does not act again
+      if (told) {
+        decision = operatorWakeDecision(memoryOf(told), wakeNow(f), now);
+        if (!decision.wake) {
+          // Ada already knows it: the row stays open (her next brief lists it) and remembers it, with no wake.
+          if (open) await rememberRow(ctx.pool, open.id, decision.memory, f.saw, now);
+          else await insertRow(ctx.pool, knownRow(f, ceo, level), now, decision.memory);
+          await countWake(ctx.pool, orgId, wakeReason(f), 'held', now);
+          held++;
+          continue;
+        }
+      }
+    }
+    // Never told before (or the row only reported it until now): a wake is new to her.
+    if (v.do === 'wake' && !decision) decision = operatorWakeDecision(null, wakeNow(f), now);
     if (v.do === 'act' && acted >= OPERATOR.maxActsPerPass) continue;
-    if (v.do === 'wake' && woke >= OPERATOR.maxWakesPerPass) continue;
-    const row = await carryOut(ctx, ceo, f, v, level, now);
-    if (open) await updateRow(ctx.pool, open.id, row, now);
-    else await insertRow(ctx.pool, row, now);
+    // Held back by the cap: nothing is remembered, so the next pass sees it as new or changed again.
+    if (v.do === 'wake' && woke >= OPERATOR.maxWakesPerPass && !f.wake?.urgent) continue;
+    const row = await carryOut(ctx, ceo, f, v, level, now, decision);
+    const memory = row.outcome === 'woke_ada' ? decision?.memory : undefined;
+    if (open) await updateRow(ctx.pool, open.id, row, now, memory);
+    else await insertRow(ctx.pool, row, now, memory);
     // One triage run is one act, finished or not (it continues on the next pass).
     if (row.outcome === 'acted' || row.outcome === 'in_progress') acted++;
     else if (row.outcome === 'woke_ada') woke++;
@@ -157,7 +206,35 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
     found.map((f) => f.key),
     now,
   );
-  return { acted, woke, recorded };
+  return { acted, woke, held, recorded };
+}
+
+/** The condition as the wake decision sees it. */
+function wakeNow(f: Found): WakeNow {
+  return { state: f.state, members: f.members, dueAt: f.dueAt };
+}
+
+/** The reason an operator wake is counted under (the same as `enqueueWake` counts a sent one). */
+function wakeReason(f: Found): string {
+  return `operator_stuck:${f.wake?.cause ?? f.kind}`;
+}
+
+/** The row of a condition that came back within the cool-down and that Ada already knows: listed, not woken. */
+function knownRow(f: Found, ceo: CeoState, level: InvolvementLevel): NewLogRow {
+  return {
+    orgId: ceo.orgId,
+    projectId: f.projectId,
+    key: f.key,
+    kind: f.kind,
+    saw: f.saw,
+    subjectKind: f.subject.kind,
+    subjectId: f.subject.id,
+    linkLabel: f.subject.label,
+    level,
+    verdict: 'wake',
+    outcome: 'woke_ada',
+    did: 'Ada already knew of it: no new wake.',
+  };
 }
 
 function gateInput(f: Found, ceo: CeoState, level: InvolvementLevel) {
@@ -328,13 +405,31 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
         reason: `The card had no activity for ${OPERATOR.claimIdleHours} hours: back in the queue.`,
       },
     });
+  // Unclaimed cards are ONE condition per organization: its members are the cards and their stage and workability
+  // level (never the reason text, which names agents and changes all the time). Ada is woken when the set grows or a
+  // card's state changes, not each time a card's signal flaps (GWP-601).
+  const unclaimed: Array<{ cardId: string; ref: string; state: string; at: Date }> = [];
   for (const s of await rows(
     db,
-    `SELECT id, kind, fingerprint, urgency, subject FROM ba_signals WHERE org_id=$1 AND status <> 'resolved' AND kind IN ('blocked','loop','unclaimed')`,
+    `SELECT s.id, s.kind, s.fingerprint, s.urgency, s.subject, s.evidence, s.first_seen_at, c.stage AS card_stage
+       FROM ba_signals s LEFT JOIN cards c ON c.id::text = s.subject->>'cardId'
+      WHERE s.org_id=$1 AND s.status <> 'resolved' AND s.kind IN ('blocked','loop','unclaimed')
+      ORDER BY s.first_seen_at, s.id`,
     [orgId],
   )) {
     const sub = (s.subject ?? {}) as { cardId?: string; cardRef?: string; title?: string };
     if (!sub.cardId) continue;
+    if (s.kind === 'unclaimed') {
+      const ev = (s.evidence ?? {}) as { level?: string; stage?: string };
+      if (unclaimed.some((u) => u.cardId === sub.cardId)) continue;
+      unclaimed.push({
+        cardId: sub.cardId,
+        ref: sub.cardRef ?? 'a card',
+        state: `${s.card_stage ?? ev.stage ?? ''}|${ev.level ?? ''}`,
+        at: s.first_seen_at,
+      });
+      continue;
+    }
     out.push({
       key: `stuck:${s.kind}:${s.fingerprint}`,
       kind: 'stuck',
@@ -345,6 +440,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
       wake: { cause: s.kind, urgent: s.kind === 'blocked' || s.urgency === 'urgent' },
     });
   }
+  if (unclaimed.length) out.push(unclaimedFound(unclaimed, ceo));
   for (const i of await rows(
     db,
     `SELECT id, title, data FROM desk_items WHERE org_id=$1 AND status='open' AND subkind=$2 AND created_at < $3`,
@@ -408,6 +504,24 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
   return out;
 }
 
+/** The one condition of all unclaimed cards of the organization (the oldest first). */
+function unclaimedFound(list: Array<{ cardId: string; ref: string; state: string }>, ceo: CeoState): Found {
+  const n = list.length;
+  const refs = list.map((u) => u.ref);
+  const first = list[0] as { cardId: string; ref: string };
+  return {
+    key: 'stuck:unclaimed',
+    kind: 'stuck',
+    saw: `${n} card${n === 1 ? ' is' : 's are'} queued and nobody can take ${n === 1 ? 'it' : 'them'}: ${refs.slice(0, 8).join(', ')}${n > 8 ? ', ...' : ''}`,
+    subject: { kind: 'card', id: first.cardId, label: n > 1 ? `${first.ref} +${n - 1} more` : first.ref },
+    cls: 'card.reassign',
+    needsJudgment: true,
+    members: Object.fromEntries(list.map((u) => [u.cardId, u.state])),
+    memberLabels: Object.fromEntries(list.map((u) => [u.cardId, u.ref])),
+    wake: { cause: 'unclaimed', urgent: ceo.settings.urgentSignals.includes('unclaimed') },
+  };
+}
+
 /** A draft is held when it waits for a dependency, a person made it, a Desk item is open on it, or its project is paused. */
 export async function draftHeld(ctx: Ctx, card: Row): Promise<boolean> {
   const db = ctx.pool;
@@ -449,6 +563,7 @@ async function carryOut(
   v: ReturnType<typeof operatorGate>,
   level: InvolvementLevel,
   now: Date,
+  decision?: WakeDecision | undefined,
 ): Promise<NewLogRow> {
   const base = {
     orgId: ceo.orgId,
@@ -467,6 +582,8 @@ async function carryOut(
     return { ...base, verdict: 'report', outcome: 'reported', did: 'No action taken.', why: v.why };
   if (v.do === 'wake') {
     const w = f.wake ?? { cause: f.kind, urgent: false };
+    const why = decision?.why ?? 'new';
+    const added = (decision?.added ?? []).map((id) => f.memberLabels?.[id] ?? id);
     await enqueueWake(
       ctx.pool,
       ceo.orgId,
@@ -476,8 +593,21 @@ async function carryOut(
         subjectKind: f.subject.kind === 'project' ? 'project' : f.subject.kind,
         subjectId: f.subject.id,
         subjectLabel: f.subject.label,
-        detail: { cause: w.cause, saw: f.saw, ...(w.deskItemId ? { deskItemId: w.deskItemId } : {}) },
-        dedupe: { key: `operator:${f.key}`, state: w.cause },
+        detail: {
+          cause: w.cause,
+          saw: f.saw,
+          why,
+          ...(w.deskItemId ? { deskItemId: w.deskItemId } : {}),
+          ...(f.members
+            ? {
+                cards: Object.keys(f.members).map((id) => ({ id, ref: f.memberLabels?.[id] ?? id })),
+                added,
+              }
+            : {}),
+        },
+        // The decision already says this is new to Ada: the state (and the time of the decision) is in the dedupe state,
+        // so a changed condition is never held back by an earlier wake for the same key.
+        dedupe: { key: `operator:${f.key}`, state: `${w.cause}:${wakeStateHash(decision, now)}` },
       },
       now,
     );
@@ -485,7 +615,12 @@ async function carryOut(
       ...base,
       verdict: 'wake',
       outcome: 'woke_ada',
-      did: `Asked Ada to decide (${w.cause}).`,
+      did:
+        why === 'due'
+          ? `Asked Ada again: the deadline passed (${w.cause}).`
+          : why === 'changed'
+            ? `Asked Ada to decide (${w.cause}${added.length ? `: ${added.join(', ')} ${added.length === 1 ? 'is' : 'are'} new` : ': it changed'}).`
+            : `Asked Ada to decide (${w.cause}).`,
       why: v.reason,
     };
   }
@@ -565,6 +700,18 @@ async function carryOut(
       actionId: r.actionId,
     };
   return { ...base, verdict: 'act', outcome: 'failed', did: `${f.act.action} was refused.`, why: r.message };
+}
+
+/** A short hash of what the decision remembers and when it woke Ada (for the wake's dedupe state). */
+function wakeStateHash(d: WakeDecision | undefined, now: Date): string {
+  const m = d?.memory;
+  const members = m
+    ? fingerprintOf(Object.fromEntries(Object.entries(m.members).map(([k, v]) => [k, v.state])))
+    : '';
+  return createHash('sha1')
+    .update(`${m?.state ?? ''}|${members}|${m?.wokeAt ?? now.toISOString()}`)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 /** The DevOps request an answer to an environment question filed (the request keeps the question in its context). */
