@@ -111,6 +111,9 @@ const config = defineConfig({
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
     { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },
+    // Routine repository housekeeping without an agent (finished cards' worktrees, the audit, kept unsaved work): its own
+    // user (no DevOps engineer), mock runner and clone of the toy repo.
+    { name: 'housekeeping', testMatch: 'housekeeping.spec.ts', dependencies: ['auth'] },
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
     { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
     { name: 'crews', testMatch: 'crews.spec.ts', dependencies: ['auth'] },

@@ -336,6 +336,17 @@ const one = (p: Parsed, key: string): string | undefined => p.flags.get(key)?.at
 const many = (p: Parsed, key: string): string[] => p.flags.get(key) ?? [];
 const has = (p: Parsed, key: string): boolean => p.flags.has(key);
 
+/** `--why "<one line>"` of a question: why the recommended option (at most 200 characters, one line). */
+function recommendWhy(p: Parsed): string | undefined {
+  const raw = one(p, 'why');
+  if (raw === undefined) return undefined;
+  const why = raw.replace(/\s+/g, ' ').trim();
+  if (!why || why === 'true') throw new UsageError('--why takes "<one line>": why you recommend that option');
+  if (why.length > 200)
+    throw new UsageError(`--why is one line of at most 200 characters (this one has ${why.length})`);
+  return why;
+}
+
 function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): string | undefined {
   const inline = one(p, key);
   const file = one(p, `${key}-file`);
@@ -2199,6 +2210,7 @@ const VERBS: Record<string, Verb> = {
   comment: async (ctx, p) => report(ctx, { kind: 'comment', note: textFlag(ctx, p, 'note', true) as string }),
   question: async (ctx, p) => {
     const rec = one(p, 'recommend');
+    const why = recommendWhy(p);
     const topic = one(p, 'topic');
     if (topic !== undefined && !(QUESTION_TOPICS as readonly string[]).includes(topic))
       throw new UsageError(`--topic must be one of ${QUESTION_TOPICS.join(', ')}`);
@@ -2216,6 +2228,7 @@ const VERBS: Record<string, Verb> = {
         })(),
       options: many(p, 'option'),
       ...(rec !== undefined ? { recommend: Number(rec) } : {}),
+      ...(why ? { recommendWhy: why } : {}),
       doing: one(p, 'doing') ?? '',
       blocking: !has(p, 'non-blocking'),
       force: has(p, 'force'),
@@ -2894,9 +2907,10 @@ const VERBS: Record<string, Verb> = {
   batch: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom batch done --note "<cards created>" | ask --text "<question>" [--option "<a>"]... [--recommend <n, from 0>] | skip --note "<why>" | fail --note "<why>"';
+      'usage: aom batch done --note "<cards created>" | ask --text "<question>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" | skip --note "<why>" | fail --note "<why>"';
     if (sub === 'ask') {
       const rec = one(p, 'recommend');
+      const why = recommendWhy(p);
       return report(
         ctx,
         outcome('batch_ask', one(p, 'text') ?? '', {
@@ -2907,6 +2921,7 @@ const VERBS: Record<string, Verb> = {
             })(),
           options: many(p, 'option'),
           ...(rec !== undefined ? { recommend: Number(rec) } : {}),
+          ...(why ? { why } : {}),
         }),
       );
     }
@@ -3613,7 +3628,7 @@ export const USAGE = `usage: aom <verb> [options]
   bug triage --invalid --reason "<why>" | --severity critical|degraded|minor [--size small|medium|large]   platform architect: close a platform bug card as invalid, or rate it (critical pauses the affected scope until it is fixed)
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
   comment --note "<text>"                    post a note without ending the shift
-  question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
+  question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
   block --on dependency <REF> [--card <REF>]   architect/planner/BA: this card waits for another card (only its design may run until that one has merged)
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)

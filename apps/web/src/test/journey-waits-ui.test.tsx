@@ -80,9 +80,15 @@ describe('journey desk items', () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({ url: `/api/journey-gates/${W1}/decide`, body: { decision: 'approved' } });
   });
-  it('rejects a gate only with a note', async () => {
+  it('rejects a gate without a note (the note is optional)', async () => {
     wrap(<JourneyDeskItem item={desk('journey_gate')} />);
-    expect(screen.getByTestId('journey-gate-reject')).toBeDisabled();
+    expect(screen.getByTestId('journey-gate-reject')).toBeEnabled();
+    await userEvent.click(screen.getByTestId('journey-gate-reject'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ decision: 'rejected' });
+  });
+  it('rejects a gate with a note', async () => {
+    wrap(<JourneyDeskItem item={desk('journey_gate')} />);
     await userEvent.type(screen.getByTestId('journey-gate-note'), 'Income not proven');
     await userEvent.click(screen.getByTestId('journey-gate-reject'));
     await waitFor(() => expect(posts).toHaveLength(1));

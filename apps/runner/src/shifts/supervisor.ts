@@ -1909,6 +1909,38 @@ export class ShiftSupervisor {
     return out;
   }
 
+  /**
+   * The worktrees of the persisted (to be resumed) shifts: no removal may take them while the shift waits to resume.
+   * `complete` is false when a file could not be read (then a caller must treat every worktree as possibly held).
+   */
+  resumingWorktreePaths(): { paths: string[]; complete: boolean } {
+    const out = { paths: [] as string[], complete: true };
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.deps.paths.activeShifts).filter((f) => f.endsWith('.json'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') out.complete = false;
+      return out;
+    }
+    for (const f of files) {
+      try {
+        const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
+        if (rec.msg.worktree?.path) out.paths.push(rec.msg.worktree.path);
+        if (rec.msg.worktree)
+          out.paths.push(
+            this.deps.paths.worktreePath(
+              rec.msg.brief.project.key,
+              rec.msg.brief.card.ref,
+              rec.msg.brief.project.id,
+            ),
+          );
+      } catch {
+        out.complete = false;
+      }
+    }
+    return out;
+  }
+
   /** Agent ids of the persisted (to be resumed) shifts: their TMPDIR must survive the startup sweep. */
   persistedAgentIds(): string[] {
     const out: string[] = [];
@@ -5737,23 +5769,30 @@ export class ShiftSupervisor {
     let summary: string;
     let report: ShiftReport;
     try {
-      const run = await runHygiene(spec, this.worktreePaths(), {
-        ledger: this.ledger,
-        repoRoots: this.deps.config.repoRoots ?? [],
-        changeState: async (q) => {
-          try {
-            const r = await this.deps.rpc(msg.shiftId, 'hygiene.change_state', q);
-            return r.ok
-              ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null)
-              : null;
-          } catch {
-            return null;
+      // The runner's routine housekeeping does the git work on this workstation: this request does the containers only.
+      const run = spec.gitByRunner
+        ? {
+            report: { repos: [] },
+            commands: [],
+            summary: "Repository hygiene: the git work runs as the runner's routine housekeeping.",
           }
-        },
-        ...this.devopsAppAuth(msg.postAs),
-        signOff: (url: string) => signOffFor(msg.postAs, url),
-        ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
-      });
+        : await runHygiene(spec, this.worktreePaths(), {
+            ledger: this.ledger,
+            repoRoots: this.deps.config.repoRoots ?? [],
+            changeState: async (q) => {
+              try {
+                const r = await this.deps.rpc(msg.shiftId, 'hygiene.change_state', q);
+                return r.ok
+                  ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null)
+                  : null;
+              } catch {
+                return null;
+              }
+            },
+            ...this.devopsAppAuth(msg.postAs),
+            signOff: (url: string) => signOffFor(msg.postAs, url),
+            ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
+          });
       const routine = await this.hygieneContainers(msg.shiftId);
       // the maintenance permission (grant on for this shift's organization): the leftover test containers too
       let containers = routine;
@@ -6215,6 +6254,11 @@ export class ShiftSupervisor {
     const why = grantPrecheck(g, { roots, nl, avoid: [], accountHome: accountHome() });
     if (why) return { refused: why };
     return { folder: g };
+  }
+
+  /** What routine housekeeping (devops/housekeeping.ts) reuses of the DevOps hygiene routine: ledger and app auth. */
+  housekeepingDeps(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth' | 'ledger'> {
+    return { ledger: this.ledger, ...this.devopsAppAuth(plan) };
   }
 
   /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */

@@ -654,14 +654,27 @@ export async function workingBranchAnsweredEvents(
 // -------------------------------------------------------------------------------- applying a hygiene report
 
 /**
- * `aom devops-done` of a hygiene request carried the structured report: store the findings (the BA reporter turns them
- * into signals) and ask the manager about every repository whose working branch is not confirmed.
+ * Where a hygiene report came from: a DevOps hygiene request (its row: `id`, `workstation_id`, `org_id`, `origin`,
+ * `hygiene`), or a routine housekeeping run of the runner (`id` null: no request, no agent).
+ */
+export interface HygieneReportSource {
+  id: string | null;
+  workstation_id: string;
+  org_id: string;
+  origin: string | null;
+  hygiene: HygieneSpec | null;
+}
+
+/**
+ * `aom devops-done` of a hygiene request (or a routine housekeeping run) carried the structured report: store the
+ * findings (the BA reporter turns them into signals) and ask the manager about every repository whose working branch is
+ * not confirmed. `agentId` null: the system reports (routine housekeeping).
  */
 export async function hygieneReportEvents(
   ctx: Ctx,
   tx: Tx,
-  req: Row,
-  agentId: string,
+  req: HygieneReportSource | Row,
+  agentId: string | null,
   report: HygieneReport,
 ): Promise<AppendInput[]> {
   const spec = req.hygiene as HygieneSpec | null;
@@ -674,7 +687,7 @@ export async function hygieneReportEvents(
     event: {
       type: 'HygieneRepoReported',
       payload: {
-        requestId: req.id,
+        ...(req.id ? { requestId: req.id } : {}),
         workstationId: req.workstation_id,
         repos: reported.map((r) => ({
           repoId: r.repoId,
@@ -686,7 +699,7 @@ export async function hygieneReportEvents(
         })),
       },
     },
-    actor: agentActor(agentId),
+    actor: agentId ? agentActor(agentId) : SYSTEM_ACTOR,
     scope: orgScope(req.org_id),
   });
   // A repository whose selected app could not be used: the project's app alert, as for a stopped shift.
@@ -698,7 +711,7 @@ export async function hygieneReportEvents(
         orgId: req.org_id as string,
         projectId: spec1.projectId,
         detail: r.problem.detail,
-        what: 'DevOps hygiene',
+        what: agentId ? 'DevOps hygiene' : 'Repository housekeeping',
       })),
     );
   }

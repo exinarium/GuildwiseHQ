@@ -36,6 +36,19 @@ export function isCardMergeConflictApproval(data: DevopsApprovalData): boolean {
 }
 
 /** The reason recorded on an automatic approval. */
+/**
+ * The choices of a DevOps question: its report has no options, so the owner gets a closed pair and can add a note to
+ * either (for example the branch to use) instead of having to type the answer.
+ */
+export const DEVOPS_QUESTION_OPTIONS = [
+  { id: 'devops_go_on', label: 'Go on with your best judgement' },
+  { id: 'devops_stop', label: 'Stop: do not do this' },
+];
+export const DEVOPS_QUESTION_RECOMMENDATION = {
+  recommendation: 'devops_go_on',
+  recommendationReason: 'DevOps can go on; add a note to say which way if it matters.',
+};
+
 export const AUTO_APPROVAL_REASON = 'Auto-approved: the project does not require approval for merges';
 
 type Req = Row & { id: string; thread_id: string; org_id: string; card_id: string | null };
@@ -138,7 +151,8 @@ export async function devopsQuestionEvents(
             askedBy: { kind: 'agent', agentId: agent.id, role: agent.role_key },
             doing: data.reason,
             question: text,
-            options: [],
+            options: DEVOPS_QUESTION_OPTIONS,
+            ...DEVOPS_QUESTION_RECOMMENDATION,
             blocking: false,
             routedTo: route.routedTo,
             ...('routedAgentId' in route && route.routedAgentId

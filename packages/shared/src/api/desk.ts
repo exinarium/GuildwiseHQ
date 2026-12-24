@@ -4,6 +4,7 @@ import { DecisionPolicy } from '../cards/types.ts';
 import { CompensationResultSchema } from '../ceo/compensation.ts';
 import { DecidedChangeSchema, DecidedEntrySchema, DecidedSubjectSchema } from '../ceo/decided-for-you.ts';
 import { OPERATOR_KINDS } from '../ceo/operator.ts';
+import { DeskItemDecisionSchema } from '../desk/choices.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
 import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
 import { DeskDecisionDevice, DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
@@ -92,6 +93,11 @@ export const DeskItemDtoSchema = z.object({
   options: z.array(DeskOptionSchema),
   /** Option id. */
   recommendation: z.string().nullable(),
+  /**
+   * What the owner can decide and what is recommended: set on every open item that asks something, null on plain
+   * notices and closed items. Every choice maps to an existing call; a note is never required.
+   */
+  decision: DeskItemDecisionSchema.nullable().optional(),
   blocking: z.boolean(),
   pinned: z.boolean(),
   /** Urgent items (pinned) carry a badge. */
@@ -589,6 +595,21 @@ export const ResolveDeskItemRequestSchema = z.object({
   scope: z.enum(['once', 'always']).optional(),
 });
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
+
+/**
+ * `POST /api/desk/:id/decide`: one choice of the item's `decision`, carried out through the existing command of its
+ * effect (the same command its button calls). The passkey and the release are passed on as on `/resolve`.
+ */
+export const DecideDeskItemRequestSchema = z.object({
+  choiceId: z.string().min(1).max(80),
+  /** Always optional: without one the command records its fixed default. */
+  note: z.string().max(2000).optional(),
+  release: ShipReleaseApprovalSchema.optional(),
+  passkey: DeskPasskeyAssertionSchema.optional(),
+});
+export type DecideDeskItemRequest = z.infer<typeof DecideDeskItemRequestSchema>;
+export const DecideDeskItemResponseSchema = z.object({ item: DeskItemDtoSchema });
+export type DecideDeskItemResponse = z.infer<typeof DecideDeskItemResponseSchema>;
 
 export const DismissDeskItemRequestSchema = z.object({ note: z.string().max(2000).optional() });
 

@@ -200,6 +200,8 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [DESK_SUBKIND.repoEmpty]: 'merge',
   [DESK_SUBKIND.notPushed]: 'merge',
   [DESK_SUBKIND.savedWork]: 'merge',
+  [DESK_SUBKIND.housekeepingSkipped]: 'merge',
+  [DESK_SUBKIND.housekeepingFailing]: 'merge',
   [DESK_SUBKIND.manualQa]: 'merge',
   [WORKING_BRANCH_SUBKIND]: 'merge',
   [PR_TIMED_OUT_TWICE_SUBKIND]: 'merge',

@@ -4,7 +4,9 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/sql.ts';
 import { one } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { cardEscalationChoices, repoConflictChoices } from './card-escalation.ts';
 import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
 
@@ -91,7 +93,7 @@ export async function cardConflictAttemptEvents(
             subkind: DESK_SUBKIND.conflictUnresolved,
             title: `${card.ref} has a conflict DevOps could not resolve`,
             body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine the card's branch with ${baseBranch || 'the working branch'} and the conflict is still there.\n\nConflicted files:\n${list(files)}\n\nThe card is back in Rework. Decide who should combine the changes.`,
-            options: [],
+            ...cardEscalationChoices(DESK_SUBKIND.conflictUnresolved),
             blocking: false,
             pinned: true,
             cardId: card.id,
@@ -203,7 +205,7 @@ export async function hygieneConflictEvents(
             subkind: DESK_SUBKIND.conflictUnresolved,
             title: `${repo.name}: ${wb} and its remote still conflict`,
             body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the runner could not recognise. Someone has to combine them in ${repo.localPath}.`,
-            options: [],
+            ...repoConflictChoices(),
             blocking: false,
             pinned: true,
             projectId: repo.projectId,
@@ -216,8 +218,55 @@ export async function hygieneConflictEvents(
       },
     ];
   }
+  // Routine housekeeping (no request, no agent): only the organization's own engineer takes the conflict (a shared
+  // workstation never hands one tenant's repository to another's), and with none a pinned Desk item asks a person.
+  const routine = req.origin === 'housekeeping';
+  try {
+    await createConflictRequest(ctx, tx, req, repo, attempt, wb, detail, routine);
+  } catch (err) {
+    if (!routine || !(err instanceof HttpError) || err.code !== 'no_devops_agent') throw err;
+    return noEngineerConflictEvents(tx, repo, wb, detail, scope, project?.org_id ?? req.org_id);
+  }
+  return [
+    {
+      streamId: streamId.desk(deskItemId),
+      event: {
+        type: 'DeskItemCreated',
+        payload: {
+          deskItemId,
+          kind: 'alert',
+          subkind: DESK_SUBKIND.conflictAttempt,
+          title: `DevOps is resolving a conflict in ${repo.name}`,
+          body: `${wb} and its remote could not be combined during hygiene. DevOps tries on a separate branch and runs the tests first (attempt ${attempt} of ${MAX_CONFLICT_ATTEMPTS}).`,
+          options: [],
+          blocking: false,
+          pinned: false,
+          projectId: repo.projectId,
+          affectedCardIds: [],
+          askedBy: { kind: 'system' },
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope,
+    },
+  ];
+}
+
+type ConflictRepo = Parameters<typeof hygieneConflictEvents>[3];
+
+async function createConflictRequest(
+  ctx: Ctx,
+  tx: Tx,
+  req: Row,
+  repo: ConflictRepo,
+  attempt: number,
+  wb: string,
+  detail: string,
+  strictOrg: boolean,
+): Promise<void> {
   await createDevOpsRequestIn(ctx, tx, {
     workstationId: req.workstation_id,
+    ...(strictOrg ? { strictOrg: true } : {}),
     summary: [
       `Resolve a merge conflict in ${repo.name} (${repo.localPath}). This is attempt ${attempt} of ${MAX_CONFLICT_ATTEMPTS}.`,
       `Repository hygiene could not combine the working branch ${wb} with origin/${wb}: ${detail}`,
@@ -240,6 +289,31 @@ export async function hygieneConflictEvents(
       ...(repo.workingBranch ? { workingBranch: repo.workingBranch } : {}),
     },
   });
+}
+
+/** Desk subject of a working-branch conflict that routine housekeeping found and nobody could be asked about. */
+export const housekeepingConflictSubject = (repoId: string) => `housekeeping_conflict:${repoId}`;
+
+/**
+ * Routine housekeeping found a conflict and the organization has no DevOps engineer on that workstation: one pinned
+ * Desk escalation, not repeated while it is open (the next runs find the same conflict).
+ */
+async function noEngineerConflictEvents(
+  tx: Tx,
+  repo: ConflictRepo,
+  wb: string,
+  detail: string,
+  scope: AppendInput['scope'],
+  orgId: string,
+): Promise<AppendInput[]> {
+  const subjectKey = housekeepingConflictSubject(repo.repoId);
+  const open = await one(
+    tx,
+    `SELECT 1 AS x FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open' LIMIT 1`,
+    [orgId, subjectKey],
+  );
+  if (open) return [];
+  const deskItemId = randomUUID();
   return [
     {
       streamId: streamId.desk(deskItemId),
@@ -247,16 +321,17 @@ export async function hygieneConflictEvents(
         type: 'DeskItemCreated',
         payload: {
           deskItemId,
-          kind: 'alert',
-          subkind: DESK_SUBKIND.conflictAttempt,
-          title: `DevOps is resolving a conflict in ${repo.name}`,
-          body: `${wb} and its remote could not be combined during hygiene. DevOps tries on a separate branch and runs the tests first (attempt ${attempt} of ${MAX_CONFLICT_ATTEMPTS}).`,
+          kind: 'escalation',
+          subkind: DESK_SUBKIND.conflictUnresolved,
+          title: `${repo.name}: ${wb} and its remote conflict`,
+          body: `Routine repository housekeeping could not combine ${wb} with its remote and forced nothing.\n\n${detail}\n\nThere is no DevOps engineer for this organization on that workstation, so nobody was asked. Someone has to combine them in ${repo.localPath}; the next routine run syncs again once it is resolved.`,
           options: [],
           blocking: false,
-          pinned: false,
+          pinned: true,
           projectId: repo.projectId,
           affectedCardIds: [],
           askedBy: { kind: 'system' },
+          subjectKey,
         },
       },
       actor: SYSTEM_ACTOR,

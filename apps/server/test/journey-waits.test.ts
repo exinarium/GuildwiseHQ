@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DESK_DEFAULT_NOTE } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { journeyTick } from '../src/journeys/tick.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -278,7 +279,7 @@ describe('approval gates', () => {
     expect(events[0].payload.outcome).toBe('approved');
   });
 
-  it('reject needs a note and follows the reject handoff', async () => {
+  it('reject needs no note (the default text is recorded) and follows the reject handoff', async () => {
     const j = await create([gate, manual('yes')], handoffs, 'g');
     const id = await start(j);
     await tick();
@@ -287,12 +288,13 @@ describe('approval gates', () => {
       cookie: w.owner.cookie,
       body: { decision: 'rejected' },
     });
-    expect(no.status).toBe(400);
-    await asOwner('POST', `/api/journey-gates/${row.id}/decide`, {
-      decision: 'rejected',
-      note: 'Incomplete',
-    });
+    expect(no.status).toBe(200);
     expect((await inst(id)).status).toBe('completed');
+    const decided = await q(
+      `SELECT payload FROM events WHERE type='JourneyGateDecided' AND payload->>'waitId'=$1`,
+      [row.id],
+    );
+    expect(decided[0]?.payload.note).toBe(DESK_DEFAULT_NOTE.reject);
   });
 
   it('a second decision gets 409 and the generic Continue cannot pass a gate', async () => {

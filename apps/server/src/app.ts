@@ -63,6 +63,7 @@ import { one, rows } from './db/sql.ts';
 import { CiSourceReadHub } from './delivery/ci-import.ts';
 import { CiLogHub } from './delivery/ci-log.ts';
 import { CommitProbeHub } from './delivery/commit-probe.ts';
+import { createDeskChoicesInterceptor } from './desk/choices-guard.ts';
 import { createDecisionDeviceInterceptor, deviceHint, withDecisionDevice } from './desk/decision-device.ts';
 import { LogRing } from './diagnostics/log-ring.ts';
 import { Dispatcher } from './dispatcher/dispatcher.ts';
@@ -530,6 +531,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createCostStampInterceptor());
   // The coarse device a person decided a Desk item on (never the user-agent or address).
   store.intercept(createDecisionDeviceInterceptor());
+  // A new Desk item that asks the owner something has complete choices and one recommended (never on a rebuild).
+  store.intercept(createDeskChoicesInterceptor());
   // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
   store.react(createBacklogLinkReactor(ctx));
   store.react(createDevopsClosedReactor(ctx));

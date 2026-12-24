@@ -46,6 +46,8 @@ export const QuestionReportSchema = z.object({
   options: z.array(z.string().min(1)).default([]),
   /** Zero-based index into `options`. */
   recommend: z.number().int().nonnegative().optional(),
+  /** One line: why the recommended option (`aom question --why`). */
+  recommendWhy: z.string().max(200).optional(),
   doing: z.string().default(''),
   blocking: z.boolean().default(true),
   /** Ask even though the ledger already has a matching entry (non-blocking questions need this). */

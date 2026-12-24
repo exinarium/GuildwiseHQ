@@ -97,6 +97,7 @@ import { WorkingBranchQuestion } from '../components/WorkingBranchQuestion.tsx';
 import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
+  answerChoicesOf,
   answerText,
   choiceFor,
   defaultOption,
@@ -105,6 +106,7 @@ import {
   LEDGER_CHOICES,
   type LedgerChoiceKey,
   markedReadText,
+  recommendedChoiceIdOf,
   sortDeskItems,
   splitByAttention,
 } from '../lib/desk.ts';
@@ -987,6 +989,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       )}
 
       <EscalationTrail item={item} />
+      {item.status === 'open' && <RecommendedLine item={item} />}
 
       {item.status !== 'open' ? (
         <p className="mt-3 text-sm text-subtle">
@@ -1298,12 +1301,21 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
   const toast = useToast();
   const rec = item.ceo?.recommendation ?? null;
   const recOption = rec?.option && item.options.some((o) => o.id === rec.option) ? rec.option : null;
-  const [optionId, setOptionId] = useState<string | null>(recOption ?? defaultOption(item));
+  // an item that stored no options still has the server's answer choices: no answer needs free text
+  const choices = answerChoicesOf(item);
+  const recommendedId = recommendedChoiceIdOf(item);
+  const [optionId, setOptionId] = useState<string | null>(
+    recOption ??
+      (item.options.length === 0 && choices.some((c) => c.id === recommendedId)
+        ? recommendedId
+        : defaultOption(item)),
+  );
   const [remember, setRemember] = useState(false);
   const [typed, setTyped] = useState('');
   const [choice, setChoice] = useState<LedgerChoiceKey>('decision');
   const [err, setErr] = useState('');
-  const text = answerText(typed, optionId, item.options);
+  const picked = choices.find((c) => c.id === optionId) ?? null;
+  const text = typed.trim() || picked?.answer || answerText(typed, optionId, item.options);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -1314,7 +1326,7 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
         id: item.id,
         body: {
           answer: text,
-          ...(optionId ? { optionId } : {}),
+          ...(picked?.optionId ? { optionId: picked.optionId } : {}),
           ledger: choiceFor(choice),
           ...(remember ? { remember: true } : {}),
         },
@@ -1344,10 +1356,10 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
         onAccept={acceptText ? accept : undefined}
         accepting={answer.isPending}
       />
-      {item.options.length > 0 && (
+      {choices.length > 0 && (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1.5 text-sm font-medium text-fg">Options</legend>
-          {item.options.map((o) => (
+          {choices.map((o) => (
             <label
               key={o.id}
               className={cx(
@@ -1367,8 +1379,8 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
                 {o.label}
                 {o.description && <span className="block text-sm text-muted">{o.description}</span>}
               </span>
-              {item.recommendation === o.id && (
-                <Badge tone="green" title="The asker's recommended default">
+              {recommendedId === o.id && (
+                <Badge tone="green" title="The recommended choice" data-recommended="true">
                   Recommended
                 </Badge>
               )}
@@ -1377,7 +1389,7 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
         </fieldset>
       )}
       <TextArea
-        label={item.options.length ? 'Note (optional, replaces the option text)' : 'Answer'}
+        label={choices.length ? 'Note (optional, replaces the option text)' : 'Answer'}
         value={typed}
         onChange={(e) => setTyped(e.target.value)}
         error={err}
@@ -1962,5 +1974,27 @@ function localStepBlock(item: { subkind?: string | null; data?: { command?: stri
     item.subkind === DESK_SUBKIND.workstationLocalStep &&
     typeof item.data?.command === 'string' &&
     localCommandOk(item.data.command)
+  );
+}
+
+/** The one recommended choice of an open item and its one-line reason (who recommends: Ada, the asker or the rule). */
+export function RecommendedLine({ item }: { item: DeskItemDto }) {
+  const d = item.decision;
+  if (!d) return null;
+  const choice = d.choices.find((c) => c.id === d.recommended.choiceId);
+  if (!choice) return null;
+  const who =
+    d.recommended.by === 'ada'
+      ? 'Ada recommends'
+      : d.recommended.by === 'asker'
+        ? `Recommended by ${item.askedBy.agentName ?? item.askedBy.userName ?? 'the asker'}`
+        : 'Recommended';
+  return (
+    <p className="mt-3 text-sm text-muted" data-testid="desk-recommended">
+      <span className="font-medium text-fg">
+        {who}: {choice.label}.
+      </span>{' '}
+      {d.recommended.reason}
+    </p>
   );
 }
