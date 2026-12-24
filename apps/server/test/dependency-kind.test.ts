@@ -260,6 +260,52 @@ describe('dependency kinds', () => {
     expect((await cardRow(b.id)).stage).toBe('build');
   });
 
+  it('B was built ahead, then the kind changed to needs the code: A landing still sends B back for the re-check (AC7)', async () => {
+    await reset();
+    const t = await team();
+    const { a, b } = await pair('order');
+    await q('UPDATE cards SET original_builder_agent_id=$2 WHERE id=$1', [b.id, t.builder.id]);
+    // B is built and reviewed while A is open, and reaches Test; then the BA marks the dependency 'needs the code'
+    await handoffAt(b.id, 'build', 'handoff', '3 hours', '4 hours');
+    await handoffAt(b.id, 'review', 'approve', '2 hours', '150 minutes');
+    await at(b.id, 'test');
+    await q('UPDATE projects SET test_without_environment = true');
+    expect(await isCandidate(ctx().pool, await viewOf(t.tester.id), b.id)).toBe(true);
+    await ok(
+      w.t.req('PATCH', `/api/cards/${b.id}`, {
+        cookie: w.owner.cookie,
+        body: { dependencyKinds: { [a.id]: 'code' } },
+      }),
+    );
+    expect(await kindOf(b.id, a.id)).toBe('code');
+    // B is now held at Test until A lands; A lands, B's test passes on its reviewed commit and B reaches Finalize
+    expect(await isCandidate(ctx().pool, await viewOf(t.tester.id), b.id)).toBe(false);
+    await land(a.id, "now() - interval '1 hour'");
+    await handoffAt(b.id, 'test', 'pass', '10 minutes', '30 minutes');
+    await at(b.id, 'finalize');
+    const gate = await orderGate(ctx().pool, b);
+    expect(gate.waitingFor).toEqual([]);
+    expect(gate.recheck.map((d) => d.ref)).toEqual([a.ref]);
+    expect(await isCandidate(ctx().pool, await viewOf(t.ba.id), b.id)).toBe(false);
+    await expect(queueExecute(ctx().pool as never, await cardRow(b.id), 'merge')).rejects.toThrow();
+    expect(await orderGatePass(ctx())).toBe(1);
+    expect(await cardRow(b.id)).toMatchObject({ stage: 'build', status: 'queued' });
+  });
+
+  it('a needs-the-code dependency that landed before B was built never asks for a re-check', async () => {
+    await reset();
+    const t = await team();
+    const { a, b } = await pair('code');
+    await land(a.id, "now() - interval '5 hours'");
+    await handoffAt(b.id, 'build', 'handoff', '3 hours', '4 hours');
+    await handoffAt(b.id, 'review', 'approve', '2 hours', '150 minutes');
+    await at(b.id, 'finalize');
+    expect((await orderGate(ctx().pool, b)).recheck).toEqual([]);
+    expect(await orderGateRefusal(ctx().pool, await cardRow(b.id))).toBeNull();
+    expect(await isCandidate(ctx().pool, await viewOf(t.ba.id), b.id)).toBe(true);
+    expect(await orderGatePass(ctx())).toBe(0);
+  });
+
   it('the re-check build starts on the working branch: its claim rebases, a plain rework build does not (AC7)', async () => {
     await reset();
     const t = await team();
@@ -510,6 +556,26 @@ describe("'only the order' on a workflow whose review does not rebase (classic c
     const r = await claim(ctx(), { cardId: b.id, agentId: architect.id, expectedStage: 'investigate' });
     expect(r?.worktree).toMatchObject({ created: true });
     expect(r?.worktree?.readOnly).toBeUndefined();
+  });
+
+  it('a held classic design stays held while its only-the-order dependency is open, and is released when it lands', async () => {
+    await reset();
+    const { a, b } = await pair('order');
+    await q(`UPDATE cards SET workflow_version_id=$2, stage='investigate', status='held' WHERE id=$1`, [
+      b.id,
+      await codeVersion(2),
+    ]);
+    // any later event runs the release: A is open and 'only the order' acts as 'needs the code' here
+    await w.card({ title: 'any event' });
+    expect((await cardRow(b.id)).status).toBe('held');
+    await land(a.id);
+    await w.card({ title: 'another event' });
+    expect((await cardRow(b.id)).status).toBe('queued');
+    // on the lean flow the same held design is released at once: it builds ahead of A
+    const { b: lean } = await pair('order');
+    await q(`UPDATE cards SET stage='investigate', status='held' WHERE id=$1`, [lean.id]);
+    await w.card({ title: 'one more event' });
+    expect((await cardRow(lean.id)).status).toBe('queued');
   });
 });
 

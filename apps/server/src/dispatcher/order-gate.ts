@@ -16,7 +16,8 @@ export function recheckText(ref: string, deps: { ref: string }[]): string {
 }
 
 /**
- * Cards queued at Finalize whose 'only the order' dependency landed with code after they were verified go back to Build,
+ * Cards queued at Finalize whose dependency landed with code after they were verified (built ahead of an 'only the
+ * order' dependency, also when its kind was changed since) go back to Build,
  * to take the working branch and run their checks, review and tests again (a change in the first card never lands
  * untested in the second). The previous builder gets affinity. Idempotent: each card is re-read under a row lock
  * (`FOR UPDATE SKIP LOCKED`) and the rule is checked again; once moved, the card is no longer at Finalize.

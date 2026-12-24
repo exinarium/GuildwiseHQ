@@ -127,14 +127,26 @@ const lastVerifiedSql = (c: string): string => `COALESCE((SELECT max(COALESCE(vs
    '-infinity'::timestamptz)`;
 
 /**
- * SQL: card `c` was verified before one of its 'only the order' dependencies landed with code, so it is checked again
- * with that code before it merges (requirement: a change in the first card never lands untested in the second).
+ * SQL condition on dependency row `od` (other card `oc`) of card `c`: it landed with code after `c` was last verified,
+ * so `c` is checked again with that code before it merges. Any kind counts, not only the current one: the kind can be
+ * changed after the card was built ahead ('only the order' to 'needs the code'), and a 'needs the code' dependency added
+ * after the card was verified was not in it either; on the normal path a 'needs the code' dependency landed before the
+ * card's build started, so it never matches. Only on a workflow that can build ahead (orderBuildsAhead): elsewhere every
+ * dependency holds every stage until it lands, and lastVerifiedSql does not mean "verified on the working branch".
  */
-export const orderRecheckDueSql = (c = 'c'): string => `(${c}.investigation_only IS NOT TRUE AND EXISTS (
-  SELECT 1 FROM card_dependencies od JOIN cards oc ON oc.id = od.depends_on_card_id
-   WHERE od.card_id = ${c}.id AND od.kind = 'order'
+const recheckDueOnSql = (c: string): string =>
+  `${c}.investigation_only IS NOT TRUE AND ${orderBuildsAheadSql(c)}
      AND (oc.merged_into_working_at IS NOT NULL OR oc.status = 'done') AND oc.landed_at IS NOT NULL
-     AND oc.landed_at > ${lastVerifiedSql(c)}))`;
+     AND oc.landed_at > ${lastVerifiedSql(c)}`;
+
+/**
+ * SQL: card `c` was verified before one of its dependencies landed with code (built ahead of an 'only the order'
+ * dependency, also when its kind was changed since), so it is checked again with that code before it merges
+ * (requirement: a change in the first card never lands untested in the second).
+ */
+export const orderRecheckDueSql = (c = 'c'): string => `(EXISTS (
+  SELECT 1 FROM card_dependencies od JOIN cards oc ON oc.id = od.depends_on_card_id
+   WHERE od.card_id = ${c}.id AND ${recheckDueOnSql(c)}))`;
 
 /** The dependencies of a card with whether each one has landed. */
 export async function dependencyStates(db: Queryable, cardId: string): Promise<DependencyState[]> {
@@ -170,7 +182,7 @@ export async function dependencyStates(db: Queryable, cardId: string): Promise<D
 export interface OrderGate {
   /** Dependencies of any kind that have not landed: the card may not land before them. */
   waitingFor: DependencyState[];
-  /** 'Only the order' dependencies that landed with code after the card was last verified: it is checked again first. */
+  /** Dependencies that landed with code after the card was last verified (built ahead): it is checked again first. */
   recheck: DependencyState[];
 }
 
@@ -181,9 +193,7 @@ export async function orderGate(db: Queryable, card: { id: string }): Promise<Or
   const due = await rows<{ id: string }>(
     db,
     `SELECT oc.id FROM cards c JOIN card_dependencies od ON od.card_id = c.id JOIN cards oc ON oc.id = od.depends_on_card_id
-      WHERE c.id = $1 AND c.investigation_only IS NOT TRUE AND od.kind = 'order'
-        AND (oc.merged_into_working_at IS NOT NULL OR oc.status = 'done') AND oc.landed_at IS NOT NULL
-        AND oc.landed_at > ${lastVerifiedSql('c')}`,
+      WHERE c.id = $1 AND ${recheckDueOnSql('c')}`,
     [card.id],
   );
   const dueIds = new Set(due.map((r) => r.id));

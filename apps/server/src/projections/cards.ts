@@ -10,6 +10,7 @@ import {
 import { mergeRisk, type StoredRisk } from '../commands/review-risk.ts';
 import { exec, one, type Row, rows as selectRows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { actsAsSql, landedSql } from '../dispatcher/dependencies.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 import { designActivity, designGateDecided } from './design-approval.ts';
 import { getCard, leaseExpiry, mutateCard, recordTransition } from './util.ts';
@@ -263,13 +264,14 @@ const DISTINCT_EXCLUDED = `ARRAY(SELECT DISTINCT x FROM unnest(ARRAY[original_bu
  * every event that can land or remove a dependency (see `releaseHeldAfter` in projections/index.ts).
  */
 export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> {
-  // Only 'needs the code' orders hold a design: an 'only the order' card is built at once and waits at Finalize.
+  // Only orders that act as 'needs the code' hold a design (the same rule as shifts.ts): an 'only the order' card is
+  // built at once and waits at Finalize, except on a workflow that cannot build ahead, where it acts as 'needs the code'.
   const held = await selectRows<{ id: string }>(
     tx,
     `SELECT c.id FROM cards c
       WHERE c.status = 'held' AND c.claim_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-                         WHERE d.card_id = c.id AND d.kind = 'code' AND NOT (dc.status IN ('done','cancelled') OR dc.merged_into_working_at IS NOT NULL))
+                         WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')})
       ORDER BY c.number`,
   );
   for (const c of held)

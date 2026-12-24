@@ -241,7 +241,7 @@ export function finalizeNaming(
 
 /**
  * Why the card may not land now because of its order (null when it may): a dependency of any kind that has not landed,
- * or an 'only the order' dependency that landed after the card was verified (it is checked again with that code first).
+ * or a dependency that landed after the card was verified ahead of it (it is checked again with that code first).
  */
 export async function orderGateRefusal(
   db: Queryable,
