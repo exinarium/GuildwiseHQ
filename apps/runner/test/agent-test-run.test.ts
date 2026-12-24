@@ -189,6 +189,7 @@ describe('AgentTestRuns', () => {
       {
         name: 'runner',
         outcome: 'failed',
+        reason: null,
         passed: 1,
         failed: 1,
         skipped: 0,

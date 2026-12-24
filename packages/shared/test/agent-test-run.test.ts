@@ -110,6 +110,7 @@ describe('agentTestRunText', () => {
       {
         name: 'runner',
         outcome: 'failed',
+        reason: null,
         passed: 9,
         failed: 1,
         skipped: 0,
