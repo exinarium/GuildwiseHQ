@@ -1,4 +1,5 @@
 import type { CardTesting, RelatedCard } from '@aom/shared';
+import { agentTestRunsOf } from '../commands/agent-test-runs.ts';
 import { effectiveCompletionAction } from '../commands/completion.ts';
 import { mergeGate } from '../commands/finalize.ts';
 import { suiteResultsOf } from '../commands/integration-tests.ts';
@@ -88,6 +89,7 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
         ? card.origin
         : null,
     suiteResults: await suiteResultsOf(ctx.pool, card.id),
+    agentRuns: await agentTestRunsOf(ctx.pool, card.id),
     testEnvironment: env
       ? {
           envId: env.id,

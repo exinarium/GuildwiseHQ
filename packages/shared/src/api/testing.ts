@@ -7,6 +7,7 @@ import {
   TestEvidence,
 } from '../cards/types.ts';
 import { BUILDER_TEST_GAP_REASONS, RegressionPlatform, SuiteKind, TestPlatform } from '../events/testing.ts';
+import { AgentTestRunDtoSchema } from '../runs/agent-test-run.ts';
 import { CiComparisonReportSchema } from '../runs/ci-compare.ts';
 import { TestSuiteResultDtoSchema } from '../runs/integration.ts';
 import { IsoTime } from './common.ts';
@@ -116,5 +117,7 @@ export const CardTestingSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Named test files agents ran for this card through the test service (`aom test run`), newest first: proof. */
+  agentRuns: z.array(AgentTestRunDtoSchema).optional(),
 });
 export type CardTesting = z.infer<typeof CardTestingSchema>;
