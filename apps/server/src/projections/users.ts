@@ -151,6 +151,7 @@ export const userProjectors: Record<string, Projector> = {
     await exec(tx, 'DELETE FROM org_members WHERE org_id=$1', [p.orgId]);
     // The built-in CEO the sign-up created goes with the organization (nothing else was ever hired).
     await exec(tx, 'DELETE FROM ceo_wakes WHERE org_id=$1', [p.orgId]);
+    await exec(tx, 'DELETE FROM ceo_wake_counts WHERE org_id=$1', [p.orgId]);
     await exec(tx, 'DELETE FROM ceo_settings WHERE org_id=$1', [p.orgId]);
     await exec(tx, 'DELETE FROM agents WHERE org_id=$1 AND is_builtin', [p.orgId]);
     await exec(tx, 'DELETE FROM organizations WHERE id=$1', [p.orgId]);
