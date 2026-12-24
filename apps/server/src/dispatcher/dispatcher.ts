@@ -33,6 +33,7 @@ import {
   previousBuilderSql,
 } from './candidates.ts';
 import { type ClaimResult, claim } from './claim.ts';
+import { consultationPass } from './consultations.ts';
 import { devopsPass } from './devops.ts';
 import { EndpointLoad } from './endpoint-load.ts';
 import { phasePass } from './phases.ts';
@@ -460,6 +461,8 @@ export class Dispatcher {
       ),
     );
     await this.safely('ceo', () => ceoPass(this.ctx), undefined);
+    // Consultations run in their own reserved capacity: never given the build limit (`full`) and never counted.
+    await this.safely('consultation', () => consultationPass(this.ctx, cooling, endpoints), []);
     // Delivery: merge triggers that are due become deploy requests; deploys nobody collected expire (never throws).
     await deliveryPass(this.ctx).catch((err) => this.ctx.log.error({ err }, 'delivery pass failed'));
     // A CEO decision review the CEO never answered continues without it after the timeout.

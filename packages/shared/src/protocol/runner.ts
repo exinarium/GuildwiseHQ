@@ -49,6 +49,7 @@ import {
   ClaudeAccountEnsurePayloadSchema,
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
+import { ConsultationPart, ConsultShiftSchema } from '../consultations/index.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
 import { CI_LOG_FETCH_MAX_BYTES, CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
@@ -494,6 +495,24 @@ export const ShiftBriefSchema = z.object({
     /** M3: `PROJECT.md` from the card's vault, filled in by the runner (the site holds no vault content). */
     projectDoc: z.string().optional(),
   }),
+  /**
+   * Consultations about this card (asked from its shifts or by Ada): pending advice never blocks the card; the agent works
+   * on what does not depend on it. Each part keeps its kind (org text or untrusted).
+   */
+  consultations: z
+    .array(
+      z.object({
+        id: z.string(),
+        status: z.string(),
+        question: z.array(ConsultationPart).max(50),
+        outcome: z.string().optional(),
+        reason: z.string().optional(),
+        answer: z.array(ConsultationPart).max(50).optional(),
+        answeredBy: z.string().optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** Builder test runs not run without an environment (`BuilderTestsNotRun`): the reviewer and the tester must know. */
   testGaps: z
     .array(
@@ -1595,10 +1614,11 @@ export const SHIFT_LIMIT_SOURCE_LABEL: Record<ShiftLimitSource, string> = {
 };
 /**
  * Shift kinds that take no slot of the workstation's shift limit: chat turns (owner chat, CEO owner/order turns and
- * @mention work) and the CEO shift (it has its own slot, one at a time). The runner, the dispatcher and the
- * Workstations page all count with this one rule.
+ * @mention work), the CEO shift (it has its own slot, one at a time) and consult shifts (a small reserved capacity of
+ * their own, `slotsPerWorkstation`, capped by CONSULT_SLOTS_HARD_MAX). The runner, the dispatcher and the Workstations
+ * page all count with this one rule.
  */
-export const SHIFT_KINDS_OUTSIDE_LIMIT = ['chat', 'ceo'] as const;
+export const SHIFT_KINDS_OUTSIDE_LIMIT = ['chat', 'ceo', 'consult'] as const;
 export function takesShiftSlot(kind: string): boolean {
   return !(SHIFT_KINDS_OUTSIDE_LIMIT as readonly string[]).includes(kind);
 }
@@ -2857,7 +2877,7 @@ export const WelcomeSchema = msg('welcome', {
 export const ShiftStartSchema = msg('shift.start', {
   shiftId: z.uuid(),
   claimId: z.uuid(),
-  kind: z.enum(['card', 'question', 'devops', 'ba_task', 'ceo', 'release_prep']),
+  kind: z.enum(['card', 'question', 'devops', 'ba_task', 'ceo', 'release_prep', 'consult']),
   /** The Claude account this shift runs on; absent = 'main'. Only sent to runners with CLAUDE_ACCOUNTS_CAPABILITY. */
   account: z.object({ key: AccountKeySchema }).optional(),
   agent: AgentRuntimeSpecSchema,
@@ -2888,6 +2908,8 @@ export const ShiftStartSchema = msg('shift.start', {
   devops: DevopsShiftSchema.optional(),
   /** M7: for `kind: 'question'` the desk item to answer or escalate (the brief then carries the card in question). */
   question: QuestionShiftSchema.optional(),
+  /** GWP-614: for `kind: 'consult'` the consultation to answer (read-only; the brief carries the subject or a placeholder card). */
+  consultation: ConsultShiftSchema.optional(),
   /** Phases: for `kind: 'ba_task'` the background task (phase report, follow-up briefs, ...); the brief carries a placeholder card. */
   baTask: BaTaskShiftSchema.optional(),
   /** Release prep: for `kind: 'release_prep'` the prep task (a new video script, ...); the brief carries a placeholder card. */

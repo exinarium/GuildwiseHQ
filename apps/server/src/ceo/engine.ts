@@ -178,7 +178,7 @@ async function genericLimit(
       window: 'in the last hour',
     });
   if (prepared.subjectId) {
-    if (!ownerRequested(origin)) {
+    if (!ownerRequested(origin) && !prepared.boundedBySubject) {
       const per = await one<{ n: string }>(
         env.ctx.pool,
         `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND mode='decided' AND subject_kind=$2 AND subject_id=$3 AND created_at > $4
@@ -388,14 +388,21 @@ async function recommendEvents(
   key: string,
   origin: CallOrigin,
 ): Promise<{ events: AppendInput[]; deskItemId?: string; duplicate?: string }> {
-  const open = prepared.subjectId
+  const open = prepared.recommendKey
     ? await one(
         env.ctx.pool,
         `SELECT d.id FROM desk_items d WHERE d.org_id=$1 AND d.subkind='ceo_recommendation' AND d.status='open'
-            AND d.data->>'class'=$2 AND d.data->>'subjectId'=$3`,
-        [env.orgId, def.cls, prepared.subjectId],
+            AND d.data->>'class'=$2 AND d.data->>'recommendKey'=$3`,
+        [env.orgId, def.cls, prepared.recommendKey],
       )
-    : undefined;
+    : prepared.subjectId
+      ? await one(
+          env.ctx.pool,
+          `SELECT d.id FROM desk_items d WHERE d.org_id=$1 AND d.subkind='ceo_recommendation' AND d.status='open'
+            AND d.data->>'class'=$2 AND d.data->>'subjectId'=$3`,
+          [env.orgId, def.cls, prepared.subjectId],
+        )
+      : undefined;
   if (open) return { events: [], duplicate: open.id };
   const deskItemId = randomUUID();
   const sentence = def.describe(rpc.params, prepared);
@@ -425,6 +432,7 @@ async function recommendEvents(
             action: rpc.action,
             params: rpc.params,
             subjectId: prepared.subjectId,
+            ...(prepared.recommendKey ? { recommendKey: prepared.recommendKey } : {}),
             // An owner turn: the chat shows this as an inline Approve / No card (answered by the Owner's session).
             ...(origin.turnId && originKind(origin) === 'owner' ? { inlineTurnId: origin.turnId } : {}),
           },

@@ -31,6 +31,8 @@ import {
   type CheckNotRun,
   type ConflictMove,
   checkStatusPasses,
+  consultRefusalText,
+  consultSlotsOf,
   DELEGATE_RPC,
   type DevopsAuditEntry,
   devopsScanInBox,
@@ -52,6 +54,7 @@ import {
   type IpcRpcRequest,
   type IpcRpcResponse,
   identityLast,
+  isConsultRpc,
   isDelegateServerRpc,
   isHandoffCheckRole,
   isPathLimitedEdit,
@@ -425,7 +428,7 @@ import {
   withReachability,
 } from '../sandbox/test-services.ts';
 import { outsideScope, writeScopeFor } from '../sandbox/write-scope.ts';
-import { redact } from '../secrets/redact.ts';
+import { redact, redactSecrets } from '../secrets/redact.ts';
 import type { TargetSecrets } from '../secrets/targets.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 import { copySessionTranscript, SessionRegistry } from '../sessions/registry.ts';
@@ -947,6 +950,8 @@ interface ReportVerdict {
 
 /** Roles whose stages only read the code and record a verdict: they make no commits of their own. */
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
+/** Runtimes whose adapter enforces the read-only consult session policy (GWP-614); any other refuses a consult shift. */
+export const CONSULT_READ_ONLY_RUNTIMES: ReadonlySet<string> = new Set(['claude-code', 'mock']);
 
 /** The tracker ticket key the card came from (`DCPL-4276`), the only reference that may appear in a commit message. */
 const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -1544,6 +1549,14 @@ export class ShiftSupervisor {
     if (msg.kind === 'ceo') {
       if ([...this.active.values()].some((a) => a.msg.kind === 'ceo')) {
         this.reject(msg.shiftId, 'busy', 'a CEO shift is already running');
+        return;
+      }
+    } else if (msg.kind === 'consult') {
+      // Consult shifts have a small reserved capacity of their own, outside the build limit: the server's number of
+      // slots, never above the runner's hard ceiling (GWP-614).
+      const slots = consultSlotsOf(msg.consultation?.slots);
+      if ([...this.active.values()].filter((a) => a.msg.kind === 'consult').length >= slots) {
+        this.reject(msg.shiftId, 'busy', `all ${slots} consultation slot(s) are in use`);
         return;
       }
     } else {
@@ -2378,6 +2391,15 @@ export class ShiftSupervisor {
       this.reject(msg.shiftId, 'runtime_unavailable', `runtime ${msg.agent.runtime} is not available`);
       return;
     }
+    // A consult shift runs only where the read-only session policy is enforced (fail closed for other runtimes).
+    if (msg.kind === 'consult' && !CONSULT_READ_ONLY_RUNTIMES.has(msg.agent.runtime)) {
+      this.reject(
+        msg.shiftId,
+        'internal',
+        `runtime ${msg.agent.runtime} has no enforced read-only profile for a consultation`,
+      );
+      return;
+    }
     // A full disk killed a shift in P5-27 (#81) and the card came back every 39 s: refuse up front with a reason the
     // server backs off on. The DevOps engineer is exempt, it is the one who frees the space.
     if (msg.kind !== 'devops') {
@@ -2577,7 +2599,10 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'worktree_failed', blocked);
         return;
       }
-      const path = `${paths.worktreePath(msg.brief.project.key, msg.brief.card.ref, msg.brief.project.id)}-design`;
+      // A consult shift's checkout is keyed by its consultation, never by a card (it must not meet a design checkout).
+      const path = msg.consultation
+        ? join(paths.worktrees, `consult-${msg.consultation.id.slice(0, 8)}`)
+        : `${paths.worktreePath(msg.brief.project.key, msg.brief.card.ref, msg.brief.project.id)}-design`;
       try {
         const co = await ensureReadOnlyCheckout({
           repoPath: repo.localPath,
@@ -3323,6 +3348,7 @@ export class ShiftSupervisor {
     // Short shifts make a few calls and end: the 5 minute prompt cache is cheaper than the 1 hour one (2x the write).
     const shortShift =
       msg.kind === 'question' ||
+      msg.kind === 'consult' ||
       msg.kind === 'ceo' ||
       msg.kind === 'devops' ||
       (msg.kind === 'card' && msg.brief.shift.stage === QA_STEPS_STAGE);
@@ -4387,6 +4413,17 @@ export class ShiftSupervisor {
     return { ok: true, result: body } as IpcRpcResponse;
   }
 
+  /** Refuses a verb outside the consultation allowlist and has the server record the refusal on the consultation. */
+  private async refuseInConsult(s: ActiveShift, method: string): Promise<IpcRpcResponse> {
+    const error = consultRefusalText(method);
+    try {
+      await this.deps.rpc(s.msg.shiftId, 'consult.refusal', { rule: 'rpc', detail: error });
+    } catch (err) {
+      this.log.warn(`could not record the refusal: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return { ok: false, error } as IpcRpcResponse;
+  }
+
   /** The persisted records (`active-shifts/<id>.json`) of shifts that are not in the active list. */
   private strayRecords(): Map<string, PersistedShift> {
     const out = new Map<string, PersistedShift>();
@@ -4608,6 +4645,9 @@ export class ShiftSupervisor {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
       rpc: async (req: IpcRpcRequest) => {
+        // A consult shift is read-only (GWP-614): only the consultation allowlist is served, before anything else; a
+        // refused verb is recorded on the consultation by the server.
+        if (s.msg.kind === 'consult' && !isConsultRpc(req.method)) return this.refuseInConsult(s, req.method);
         // a read-only scan never changes the machine under the maintenance permission: its change verbs (benchmark start,
         // tool folder restore) are refused here, before the permission is looked up, so no grant can open them. The read
         // verbs (benchmark status, restore points) take the path below as today.
@@ -8334,6 +8374,16 @@ export class ShiftSupervisor {
       };
     }
 
+    // A consult shift answers only (GWP-614): any other report is refused and recorded; the answer leaves redacted.
+    if (msg.kind === 'consult') {
+      if (report.kind !== 'consult' && report.kind !== 'comment') {
+        await this.refuseInConsult(s, `report ${report.kind}`);
+        return rejected(
+          'In a consultation you only answer: `aom consult answer|decide|no-answer|clarify --text "..."`.',
+        );
+      }
+      if (report.kind === 'consult') report = { ...report, text: redactSecrets(report.text) };
+    }
     // quiet-approvals R1: inside the box there is no approval report; leaving the box is one local yes
     if (
       s.devopsMode === 'box' &&

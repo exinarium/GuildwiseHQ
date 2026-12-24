@@ -15,6 +15,7 @@ import { ceoEvents } from './ceo.ts';
 import { ceoTopicEvents } from './ceo-topics.ts';
 import { chatEvents } from './chat.ts';
 import { codeV6Events } from './code-v6.ts';
+import { consultationEvents } from './consultation.ts';
 import { costEvents } from './cost.ts';
 import { deliveryEvents } from './delivery.ts';
 
@@ -148,6 +149,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...journeyWaitEvents,
   ...ownerPendingEvents,
   ...sizeExceptionEvents,
+  ...consultationEvents,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 export type EventType = DomainEvent['type'];
@@ -168,6 +170,7 @@ export * from './catalogue.ts';
 export * from './ceo.ts';
 export * from './chat.ts';
 export * from './code-v6.ts';
+export * from './consultation.ts';
 export * from './cost.ts';
 export { defineEvent, IsoDate, Usage, UserRole } from './define.ts';
 export * from './design-approval.ts';

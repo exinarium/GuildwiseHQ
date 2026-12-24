@@ -77,6 +77,13 @@ export interface Prepared {
   situation?: string | undefined;
   /** The agent the action is about, for per-agent counters. */
   targetAgentId?: string | undefined;
+  /**
+   * The subject bounds these actions itself (a consultation's own round limit and deadline): the per-subject daily cap does
+   * not apply to them. The hourly cap and every other check still do.
+   */
+  boundedBySubject?: boolean | undefined;
+  /** What makes an open recommendation of this class "the same one again" when the subject id cannot (default: the subject id). */
+  recommendKey?: string | undefined;
   /** The call deploys to a production target or a live environment (owner-only for a wake). */
   production?: boolean | undefined;
   /**
