@@ -35,6 +35,7 @@ const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 const util = require('node:util');
+const os = require('node:os');
 
 const ADMIN_DIR = '/usr/local/lib/guildwise';
 const NODE_DIR = `${ADMIN_DIR}/node`;
@@ -100,6 +101,8 @@ function instanceLayout(name) {
       user: RUNNER_USER,
       service: 'guildwise-runner',
       systemdUnit: SYSTEMD_UNIT,
+      mergeCheckService: 'guildwise-runner-merge-check',
+      mergeCheckUnit: '/etc/systemd/system/guildwise-runner-merge-check.service',
       launchdLabel: LAUNCHD_LABEL,
       launchdPlist: LAUNCHD_PLIST,
       macHome: MAC_HOME,
@@ -133,6 +136,8 @@ function instanceLayout(name) {
     user,
     service: user,
     systemdUnit: `/etc/systemd/system/${user}.service`,
+    mergeCheckService: `${user}-merge-check`,
+    mergeCheckUnit: `/etc/systemd/system/${user}-merge-check.service`,
     launchdLabel: `${LAUNCHD_LABEL}.${name}`,
     launchdPlist: `/Library/LaunchDaemons/${LAUNCHD_LABEL}.${name}.plist`,
     macHome: `/var/${user}`,
@@ -609,6 +614,77 @@ function unitText(u, runnerRoot, caFile = null, L = DEFAULT_LAYOUT, noNewPrivile
   ].join('\n');
 }
 
+const CPU_QUOTA_RE = /^[1-9][0-9]{1,5}%$/;
+const MEMORY_MAX_RE = /^[1-9][0-9]{0,8}[MG]$/;
+
+/**
+ * The totals of the merge-check unit: `--merge-check-cpu` (a CPUQuota such as `400%`, default half the cores, at least
+ * one core) and `--merge-check-memory` (a MemoryMax such as `8G`, default a quarter of the RAM, at least 4G). Root sets
+ * them; the runner user cannot raise them.
+ */
+function mergeCheckTotals(sys, opts = {}) {
+  const cores = Math.max(1, Number(sys.cpus ?? os.cpus().length) || 1);
+  const memBytes = Number(sys.totalMemBytes ?? os.totalmem()) || 0;
+  const cpu = opts.cpu ?? `${Math.max(100, Math.floor(cores / 2) * 100)}%`;
+  const memory = opts.memory ?? `${Math.max(4096, Math.floor(memBytes / 4 / (1024 * 1024)))}M`;
+  if (!CPU_QUOTA_RE.test(String(cpu)))
+    throw new AdminError(`--merge-check-cpu must be a percentage of one core such as 200%: ${cpu}`, 64);
+  if (!MEMORY_MAX_RE.test(String(memory)))
+    throw new AdminError(`--merge-check-memory must be a size such as 8G or 4096M: ${memory}`, 64);
+  const mb = /G$/.test(memory) ? Number.parseInt(memory, 10) * 1024 : Number.parseInt(memory, 10);
+  if (mb < 1024) throw new AdminError('--merge-check-memory must be at least 1G', 64);
+  return { cpu: String(cpu), memory: String(memory) };
+}
+
+/**
+ * The merge-check service: a second system unit next to the runner's. `PartOf`/`WantedBy` the runner unit, so stopping,
+ * starting or restarting the runner does the same to it; the runner's self-update is seen by the service itself (it
+ * exits when `current` moves). `Delegate` lets it put each job in its own cgroup below the totals set here.
+ */
+function mergeCheckUnitText(u, runnerRoot, caFile, L, noNewPrivileges, totals) {
+  checkSafeAbs(runnerRoot, '--runner-root');
+  checkSafeAbs(u.home, 'the runner HOME');
+  if (caFile) checkSafeAbs(caFile, 'the CA file');
+  if (!CPU_QUOTA_RE.test(totals.cpu) || !MEMORY_MAX_RE.test(totals.memory))
+    throw new AdminError('the merge-check limits are not valid', 64);
+  const runnerUnit = `${L.service}.service`;
+  return [
+    '# Written by guildwise-admin: the merge check runs test suites in a sealed box, below these totals.',
+    '[Unit]',
+    `Description=Guildwise merge check${L.instance ? ` ${L.instance}` : ''} (user ${u.name})`,
+    `After=${runnerUnit}`,
+    `PartOf=${runnerUnit}`,
+    '',
+    '[Service]',
+    'Type=simple',
+    `User=${u.name}`,
+    `WorkingDirectory=${u.home}`,
+    `Environment="HOME=${u.home}"`,
+    `Environment="PATH=${u.home}/.local/bin:/usr/local/bin:/usr/bin:/bin"`,
+    ...(caFile ? [`Environment="NODE_EXTRA_CA_CERTS=${caFile}"`] : []),
+    `ExecStart="${runnerRoot}/current/aom-runner" merge-check serve`,
+    'Restart=always',
+    'RestartSec=10',
+    'RestartPreventExitStatus=78',
+    `NoNewPrivileges=${noNewPrivileges ? 'yes' : 'no'}`,
+    'ProtectSystem=full',
+    'Delegate=cpu memory pids',
+    'CPUWeight=20',
+    'IOWeight=20',
+    'Nice=10',
+    `CPUQuota=${totals.cpu}`,
+    `MemoryMax=${totals.memory}`,
+    'MemorySwapMax=0',
+    'TasksMax=8192',
+    'StandardOutput=journal',
+    'StandardError=journal',
+    '',
+    '[Install]',
+    `WantedBy=${runnerUnit}`,
+    '',
+  ].join('\n');
+}
+
 function plistText(u, runnerRoot, caFile = null, L = DEFAULT_LAYOUT) {
   checkSafeAbs(runnerRoot, '--runner-root');
   checkSafeAbs(u.home, 'the runner HOME');
@@ -688,9 +764,11 @@ function serviceInstall(sys, opts = {}) {
     }
     return;
   }
+  const totals = mergeCheckTotals(sys, { cpu: opts.mergeCheckCpu, memory: opts.mergeCheckMemory });
   const nnp = noNewPrivilegesWorks(sys, u);
   writeRootFile(sys, L.systemdUnit, unitText(u, runnerRoot, ca, L, nnp), 0o644);
   note(sys, `Wrote ${L.systemdUnit} (system unit, User=${u.name}).`);
+  writeMergeCheckUnit(sys, u, runnerRoot, ca, L, nnp, totals);
   note(
     sys,
     nnp
@@ -699,6 +777,34 @@ function serviceInstall(sys, opts = {}) {
   );
   mustRun(sys, 'systemctl', ['daemon-reload']);
   mustRun(sys, 'systemctl', opts.start ? ['enable', '--now', L.service] : ['enable', L.service]);
+  mustRun(
+    sys,
+    'systemctl',
+    opts.start ? ['enable', '--now', L.mergeCheckService] : ['enable', L.mergeCheckService],
+  );
+}
+
+function writeMergeCheckUnit(sys, u, runnerRoot, ca, L, nnp, totals) {
+  writeRootFile(sys, L.mergeCheckUnit, mergeCheckUnitText(u, runnerRoot, ca, L, nnp, totals), 0o644);
+  note(
+    sys,
+    `Wrote ${L.mergeCheckUnit} (merge check, User=${u.name}, CPUQuota=${totals.cpu}, MemoryMax=${totals.memory}).`,
+  );
+}
+
+/** `fix merge-check-unit`: the merge-check unit on a computer installed before it existed (Linux with systemd only). */
+function fixMergeCheckUnit(sys, L, opts = {}) {
+  if (sys.platform === 'darwin')
+    throw new AdminError('the merge check runs on Linux with systemd only; nothing to install here.');
+  const u = requireUser(sys, L.user, `run \`${adminHint(L, ['user', 'create'])}\` first`);
+  const runnerRoot = opts.runnerRoot || defaultRunnerRoot(u);
+  checkSafeAbs(runnerRoot, '--runner-root');
+  const ca = fs.existsSync(P(sys, L.caFile)) ? L.caFile : null;
+  const totals = mergeCheckTotals(sys, { cpu: opts.mergeCheckCpu, memory: opts.mergeCheckMemory });
+  writeMergeCheckUnit(sys, u, runnerRoot, ca, L, noNewPrivilegesWorks(sys, u), totals);
+  mustRun(sys, 'systemctl', ['daemon-reload']);
+  mustRun(sys, 'systemctl', ['enable', '--now', L.mergeCheckService]);
+  return 'The merge check service is installed and started.';
 }
 
 function serviceRemove(sys, opts = {}) {
@@ -708,6 +814,8 @@ function serviceRemove(sys, opts = {}) {
     if (removeFile(sys, L.launchdPlist)) note(sys, `Removed ${L.launchdPlist}.`);
     return;
   }
+  mustRun(sys, 'systemctl', ['disable', '--now', L.mergeCheckService], { allowFail: true });
+  if (removeFile(sys, L.mergeCheckUnit)) note(sys, `Removed ${L.mergeCheckUnit}.`);
   mustRun(sys, 'systemctl', ['disable', '--now', L.service], { allowFail: true });
   if (removeFile(sys, L.systemdUnit)) note(sys, `Removed ${L.systemdUnit}.`);
   mustRun(sys, 'systemctl', ['daemon-reload']);
@@ -1787,6 +1895,13 @@ function verifyInstall(sys, opts = {}) {
   } catch {
     // no drop-in folder
   }
+  // the merge-check unit belongs to every Linux runner unit (`fix merge-check-unit` on a computer installed before it)
+  if (
+    sys.platform !== 'darwin' &&
+    fs.existsSync(P(sys, L.systemdUnit)) &&
+    !fs.existsSync(P(sys, L.mergeCheckUnit))
+  )
+    problems.push(`${L.mergeCheckUnit} is missing (run \`${adminHint(L, ['fix', 'merge-check-unit'])}\`)`);
   if (u) {
     const pathVars = [sys.env.PATH || '', ...securePaths(sys)];
     for (const v of pathVars)
@@ -1908,7 +2023,14 @@ async function apply(sys, o) {
   let user = L.user;
   if (runnerUser === 'dedicated') {
     userCreate(sys, { L });
-    serviceInstall(sys, { L, runnerRoot: o['runner-root'], caFile: o['ca-file'], start: o.start });
+    serviceInstall(sys, {
+      L,
+      runnerRoot: o['runner-root'],
+      caFile: o['ca-file'],
+      start: o.start,
+      mergeCheckCpu: o['merge-check-cpu'],
+      mergeCheckMemory: o['merge-check-memory'],
+    });
   } else {
     user = o.user || sys.env.SUDO_USER;
     if (!user) throw new AdminError('with --runner-user current, name the user: --user <name>');
@@ -1970,7 +2092,7 @@ function openProgress(sys, name) {
 }
 
 /** The administrator fixes of the shared fix registry (`runAs: 'admin'`); anything else is refused (exit 64). */
-const ADMIN_FIX_IDS = ['userns-bwrap', 'set-up-docker'];
+const ADMIN_FIX_IDS = ['userns-bwrap', 'set-up-docker', 'merge-check-unit'];
 
 function bwrapProfileText(L) {
   const name = `${L.user}-bwrap`;
@@ -2019,7 +2141,9 @@ function adminFix(sys, ids, opts = {}) {
       const detail =
         id === 'userns-bwrap'
           ? fixUsernsBwrap(sys, L)
-          : (dockerSet(sys, 'rootless', { L }), "The agents' private Docker is set up.");
+          : id === 'merge-check-unit'
+            ? fixMergeCheckUnit(sys, L, opts)
+            : (dockerSet(sys, 'rootless', { L }), "The agents' private Docker is set up.");
       r = { id, ok: true, detail };
     } catch (e) {
       r = { id, ok: false, detail: String(e && e.message ? e.message : e).slice(0, 500) };
@@ -2076,7 +2200,13 @@ function serviceControl(sys, verb, opts = {}) {
         mustRun(sys, 'launchctl', ['bootstrap', 'system', L.launchdPlist], { allowFail: true });
       mustRun(sys, 'launchctl', ['kickstart', '-k', target]);
     }
-  } else mustRun(sys, 'systemctl', [verb, L.service]);
+  } else {
+    mustRun(sys, 'systemctl', [verb, L.service]);
+    // PartOf already carries stop and restart; done here too so start and an older systemd behave the same. A computer
+    // installed before the merge check has no such unit: `fix merge-check-unit` adds it.
+    if (fs.existsSync(P(sys, L.mergeCheckUnit)))
+      mustRun(sys, 'systemctl', [verb, L.mergeCheckService], { allowFail: true });
+  }
   note(sys, `Runner service: ${verb} done.`);
 }
 
@@ -2180,7 +2310,8 @@ function adminPair(sys, opts = {}) {
 
 const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   user create
-  service install [--runner-root <dir>] [--ca-file <pem>] [--start] | service remove
+  service install [--runner-root <dir>] [--ca-file <pem>] [--start]
+                  [--merge-check-cpu <n>%] [--merge-check-memory <n>G] | service remove
   docker rootless|none [--user <name>]
   docker host --accept-root-equivalent [--desktop-socket /Users/<u>/.docker/run/docker.sock (macOS)]
   docker shared --docker-socket <path> --accept-shared-daemon
@@ -2192,7 +2323,7 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
         [--accept-shared-daemon --docker-socket <path>] [--desktop-socket <path>] [--runner-root <dir>]
         [--ca-file <pem>] [--start]
   verify
-  fix <id...> [--json] | fix --needed   (administrator fixes: userns-bwrap, set-up-docker; --json: exit 0 once all ran)
+  fix <id...> [--json] | fix --needed   (administrator fixes: userns-bwrap, set-up-docker, merge-check-unit; --json: exit 0 once all ran)
   service start|stop|restart
   app-link --for-user <name> | --stdout (the Windows app, inside WSL) [--port <n>] [--data-dir <dir>]
            [--first-choice] (a new computer: its first link allows one safety choice in the app)
@@ -2211,6 +2342,8 @@ const OPTIONS = {
   'data-dir': { type: 'string' },
   'runner-root': { type: 'string' },
   'ca-file': { type: 'string' },
+  'merge-check-cpu': { type: 'string' },
+  'merge-check-memory': { type: 'string' },
   start: { type: 'boolean' },
   path: { type: 'string' },
   finish: { type: 'boolean' },
@@ -2272,6 +2405,8 @@ async function main(argv, sys = realSystem()) {
         runnerRoot: o['runner-root'],
         caFile: o['ca-file'],
         start: o.start,
+        mergeCheckCpu: o['merge-check-cpu'],
+        mergeCheckMemory: o['merge-check-memory'],
       });
     else if (cmd === 'service' && sub === 'remove') serviceRemove(sys, { L });
     else if (cmd === 'service' && ['start', 'stop', 'restart'].includes(sub)) {
@@ -2363,6 +2498,8 @@ module.exports = {
   rewriteHome,
   isSecretPath,
   ADMIN_FIX_IDS,
+  mergeCheckUnitText,
+  mergeCheckTotals,
   PROGRESS_DIR,
   bwrapProfileText,
 };
