@@ -67,7 +67,8 @@ const rebaseOnlyWindow = (lo: string, hi: string) => {
   const inWindow = (col: string) => `${col} > COALESCE(${lo}, 0) AND ${col} < COALESCE(${hi}, ${MAX_SEQ})`;
   const entry = `t.card_id = $1 AND t.to_stage = 'build' AND t.from_stage IS DISTINCT FROM 'build' AND ${inWindow('t.event_seq')}`;
   // A re-check after an 'only the order' dependency landed is free too: nothing was wrong with the card.
-  const marked = `((t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true') OR t.reason = 'DependencyRecheckDue')`;
+  // So is the re-check of a card built ahead whose base card changed or landed (CardRestacked with a changed tree).
+  const marked = `((t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true') OR t.reason IN ('DependencyRecheckDue', 'CardRestacked'))`;
   return `(
     EXISTS (SELECT 1 FROM card_transitions t JOIN events ev ON ev.seq = t.event_seq WHERE ${entry} AND ${marked})
     AND NOT EXISTS (SELECT 1 FROM card_transitions t LEFT JOIN events ev ON ev.seq = t.event_seq

@@ -1136,6 +1136,16 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
         branchName: claim.worktree.branchName,
         path: claim.worktree.created ? undefined : claim.worktree.worktreePath,
         ...(claim.worktree.mainBranch ? { mainBranch: claim.worktree.mainBranch } : {}),
+        ...(claim.worktree.stack
+          ? {
+              stack: {
+                baseCardRef: claim.worktree.stack.baseCardRef,
+                baseBranch: claim.worktree.stack.baseBranch,
+                baseSha: claim.worktree.stack.baseSha,
+                ...(claim.worktree.stack.landed ? { landed: true } : {}),
+              },
+            }
+          : {}),
       }
     : null;
   // The one vault this card may read: its project vault (or the organization vault), only if this workstation's user can access it.

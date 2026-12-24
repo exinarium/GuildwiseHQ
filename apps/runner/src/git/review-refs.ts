@@ -91,3 +91,26 @@ export async function reviewRefs(worktree: string, baseBranch: string, auth?: Au
   if (!clone) throw new DiffBaseError(`${worktree} is not in a git clone`);
   return withMergeRepo(clone, (mr) => resolveReviewRefsIn(mr, worktree, baseBranch, auth));
 }
+
+/**
+ * Build ahead: the review refs of a card built on another card's branch. The base is the base card's commit the card
+ * branch was cut from or moved onto (`recorded`: the consumer ingests it by sha), so the diff, the stats and the changed
+ * paths show only this card's own commits. Origin's default branch is read as for any card (through the working branch).
+ */
+export async function stackReviewRefs(
+  worktree: string,
+  stack: { baseCardRef: string; baseBranch: string; baseSha: string },
+  workingBranch?: string,
+  auth?: Auth,
+): Promise<ReviewRefs> {
+  if (!isSafeGitRef(stack.baseBranch))
+    throw new DiffBaseError(`the diff base ${stack.baseBranch} is not a valid branch name`);
+  const main = workingBranch ? (await reviewRefs(worktree, workingBranch, auth).catch(() => null))?.main : undefined;
+  return {
+    baseBranch: stack.baseBranch,
+    baseSha: stack.baseSha,
+    label: `${stack.baseCardRef} ${stack.baseBranch}`,
+    baseFrom: 'recorded',
+    ...(main ? { main } : {}),
+  };
+}

@@ -20,7 +20,8 @@ import {
 } from './git.ts';
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
-import { recordTip } from './pushable-tips.ts';
+import { latestTip, recordTip } from './pushable-tips.ts';
+import { isAncestor } from './merged.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, fillSubmodules, type SubmoduleFill } from './submodule-fill.ts';
 import { type WorktreeGuardOptions, type WorktreeRefusal, worktreeRemovalRefusal } from './worktree-guard.ts';
@@ -59,6 +60,8 @@ export interface WorktreeResult {
   recoveredFrom?: string;
   /** True when this call ran `git worktree add` (a fresh checkout the runner may prepare); absent when it was reused. */
   added?: boolean;
+  /** Build ahead: the card branch was cut from (or verified to contain) its base card's commit `spec.stack.baseSha`. */
+  stackedOn?: { baseCardRef: string; baseSha: string };
 }
 
 export interface EnsureWorktreeInput {
@@ -174,8 +177,39 @@ export async function ensureWorktree(input: EnsureWorktreeInput): Promise<Worktr
   // the runner's own work on the card worktree, never the DevOps engineer's (REVIEW B1)
   const at = input.spec.mode === 'reuse' && input.spec.path ? input.spec.path : input.defaultPath;
   return withWorktreeHeld(at, 'ensure', () =>
-    withRepoLock(input.repoPath, () => ensureWorktreeLocked(input)),
+    withRepoLock(input.repoPath, async () => withStackCheck(input, await ensureWorktreeLocked(input))),
   );
+}
+
+/**
+ * Build ahead: a stacked card's branch must contain its base card's commit (or, once the base card landed, the
+ * working branch's tip the branch was moved onto), on every shift. Otherwise the shift is refused: the agent would work
+ * on a base nobody reviewed.
+ */
+async function withStackCheck(input: EnsureWorktreeInput, r: WorktreeResult): Promise<WorktreeResult> {
+  const stack = input.spec.stack;
+  if (!stack || stack.landed) return r;
+  if (!(await hasCommit(input.repoPath, stack.baseSha)) || !(await isAncestor(r.path, stack.baseSha, 'HEAD')))
+    throw new WorktreeError(
+      `the card branch ${r.branchName} does not contain its base ${stack.baseCardRef} ${stack.baseSha.slice(0, 12)}`,
+    );
+  return { ...r, stackedOn: { baseCardRef: stack.baseCardRef, baseSha: stack.baseSha } };
+}
+
+/**
+ * Build ahead: the commit a stacked card branch is cut from. It must be a commit this runner recorded for the base
+ * card's branch (its latest record, or an ancestor of it): a card never starts on a commit nobody reviewed here.
+ */
+export async function trustedStackStart(repoPath: string, stack: NonNullable<WorktreeSpec['stack']>): Promise<string> {
+  if (!isSafeGitRef(stack.baseBranch)) throw new WorktreeError(`refusing unsafe base branch ${JSON.stringify(stack.baseBranch)}`);
+  if (!(await hasCommit(repoPath, stack.baseSha)))
+    throw new WorktreeError(`the commit ${stack.baseSha.slice(0, 12)} of ${stack.baseCardRef} is not in this clone`);
+  const tip = await latestTip(repoPath, `refs/heads/${stack.baseBranch}`);
+  if (!tip || !(await isAncestor(repoPath, stack.baseSha, tip.sha)))
+    throw new WorktreeError(
+      `the branch of ${stack.baseCardRef} is not at a commit this runner recorded that contains ${stack.baseSha.slice(0, 12)}`,
+    );
+  return stack.baseSha;
 }
 
 async function ensureWorktreeLocked(input: EnsureWorktreeInput): Promise<WorktreeResult> {
@@ -243,6 +277,16 @@ async function ensureWorktreeLocked(input: EnsureWorktreeInput): Promise<Worktre
         await recordTip(repoPath, `refs/heads/${branch}`, onOrigin, 'created');
       return { ...(await result(false)), added: true };
     }
+  }
+
+  // Build ahead: a new card branch is cut from the base card's reviewed commit, never from the working branch (no fetch,
+  // no sync of main). The base card's branch is only read.
+  if (spec.stack && spec.mode === 'create' && !spec.stack.landed) {
+    const startSha = await trustedStackStart(repoPath, spec.stack);
+    const madeHere = await addWorktreeOnBranch(repoPath, branch, path, startSha, fail);
+    if (madeHere) await recordTip(repoPath, `refs/heads/${branch}`, startSha, 'created');
+    if (madeHere && input.ledger) await input.ledger.recordFor(repoPath, branch, 'created');
+    return { ...(await result(madeHere)), added: true };
   }
 
   // Reuse mode with the branch gone everywhere (hygiene removed it, the clone lost it): the branch starts afresh from

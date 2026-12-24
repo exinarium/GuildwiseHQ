@@ -338,7 +338,8 @@ import {
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
-import { type ReviewRefs, reviewRefs } from '../git/review-refs.ts';
+import { isAncestor } from '../git/merged.ts';
+import { type ReviewRefs, reviewRefs, stackReviewRefs } from '../git/review-refs.ts';
 import {
   estimateScratchCloneBytes,
   makeScratchClone,
@@ -2672,7 +2673,8 @@ export class ShiftSupervisor {
       if (msg.agent.permissions.mayCommit)
         s.releaseCardBarrier = this.cardBarrier.hold(barrierKey, msg.shiftId);
       // Merge the latest main first: into the working branch before the card branch is cut from it (never for a resumed shift).
-      const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
+      // Build ahead: a stacked card never takes main or the working branch (it is moved only by its own update).
+      const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed && !msg.worktree.stack;
       let sync: SyncMainOutcome | undefined;
       if (syncWanted && msg.prepare.syncMain) {
         const renewOf = this.deps.shiftCredentials?.(msg.postAs).renew;
@@ -2721,7 +2723,7 @@ export class ShiftSupervisor {
               }
             : {}),
         });
-        if (msg.prepare.rebase && !s.resumed) {
+        if (msg.prepare.rebase && !s.resumed && !msg.worktree.stack) {
           const from = (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim();
           s.rebased = ['rebased', 'merged'].includes(
             await rebaseOntoBase(
@@ -3563,6 +3565,7 @@ export class ShiftSupervisor {
                 created: s.worktree.created,
                 headSha: s.startSha ?? s.worktree.headSha,
                 ...(s.rebased ? { rebased: true } : {}),
+                ...(s.worktree.stackedOn ? { stackedOn: s.worktree.stackedOn } : {}),
               },
             }
           : {}),
@@ -5415,6 +5418,10 @@ export class ShiftSupervisor {
   ): Promise<string | undefined> {
     const wt = s.worktree;
     if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
+    // Build ahead: the base of a stacked card is its base card's commit (verified in the branch): the guard and the
+    // agent's base count only the commits after it as this card's own.
+    const stack = s.msg.worktree?.stack;
+    if (stack && !stack.landed && wt.stackedOn) return wt.stackedOn.baseSha;
     if (preShift.base) {
       s.baseFromOrigin = true;
       if (preShift.originHead !== undefined) s.originHead = preShift.originHead;
@@ -8766,7 +8773,16 @@ export class ShiftSupervisor {
             const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
             const creds = this.deps.shiftCredentials?.(msg.postAs);
             auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
-            refs = await reviewRefs(s.worktree.path, s.worktree.baseBranch, auth);
+            // Build ahead: a stacked card is measured against its base card's commit (only its own changes show).
+            const stack = msg.worktree?.stack;
+            refs =
+              stack && !stack.landed
+                ? await stackReviewRefs(s.worktree.path, stack, s.worktree.baseBranch, auth)
+                : await reviewRefs(s.worktree.path, s.worktree.baseBranch, auth);
+            if (stack && !stack.landed && !(await isAncestor(s.worktree.path, stack.baseSha, 'HEAD')))
+              return rejected(
+                `this branch no longer contains ${stack.baseCardRef}'s commit ${stack.baseSha.slice(0, 12)} it is built on: merge that commit into this branch first, then hand off again`,
+              );
           } catch (err) {
             return notMeasured(err);
           }

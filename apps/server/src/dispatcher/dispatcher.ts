@@ -77,6 +77,8 @@ const TRIGGER_TYPES = new Set([
   'InternalRefInHistory',
   'RequirementGapKeptOpen',
   'DependencyRecheckDue',
+  'CardRestacked',
+  'CardRestackFailed',
   'CardMovedByManager',
   'CardReopened',
   'CardFinalized',

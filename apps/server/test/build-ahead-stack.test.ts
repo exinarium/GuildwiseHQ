@@ -3,6 +3,9 @@ import { orderGateRefusal, queueExecute } from '../src/commands/finalize.ts';
 import { agentView, isCandidate } from '../src/dispatcher/candidates.ts';
 import { orderGate } from '../src/dispatcher/dependencies.ts';
 import { orderGatePass } from '../src/dispatcher/order-gate.ts';
+import { claimStack } from '../src/dispatcher/claim.ts';
+import { projectScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
+import { streamId } from '@aom/shared';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, markOnline, type World } from './helpers/world.ts';
 
@@ -118,6 +121,8 @@ describe('build ahead: a stacked card', () => {
     expect(await isCandidate(ctx().pool, await viewOf(t.reviewer.id), b.id)).toBe(false);
     await q(`UPDATE cards SET stack_restack_pending_at=NULL WHERE id=$1`, [b.id]);
     expect(await isCandidate(ctx().pool, await viewOf(t.reviewer.id), b.id)).toBe(fresh);
+    // fresh and stacked: A (not landed) no longer holds B at a build-ahead stage
+    expect(fresh).toBe(true);
   });
 
   it('a card that is not stacked is dispatched exactly as before', async () => {
@@ -127,5 +132,144 @@ describe('build ahead: a stacked card', () => {
     await at(c.id, 'build');
     expect(await isCandidate(ctx().pool, await viewOf(t.builder.id), c.id)).toBe(true);
     expect(await orderGateRefusal(ctx().pool, await cardRow(c.id))).toBeNull();
+  });
+});
+
+const caps = (list: string[]) =>
+  q(
+    `INSERT INTO workstation_capabilities (workstation_id, capabilities, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (workstation_id) DO UPDATE SET capabilities = EXCLUDED.capabilities`,
+    [w.workstationId, list],
+  );
+/** A card in Test that passed review at `sha`, its branch on this workstation. */
+const passedReview = (id: string, sha: string) =>
+  q(
+    `UPDATE cards SET stage='test', status='blocked', head_sha=$2, reviewed_sha=$2, branch_name=$3,
+                      home_workstation_id=$4 WHERE id=$1`,
+    [id, sha, `card/${id.slice(0, 8)}`, w.workstationId],
+  );
+const append = async (card: { id: string }, type: string, payload: Record<string, unknown>) => {
+  const row = await cardRow(card.id);
+  await ctx().store.append([
+    {
+      streamId: streamId.card(card.id),
+      event: { type, payload } as never,
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(row.org_id, row.project_id),
+    },
+  ]);
+};
+
+describe("build ahead: when a 'needs the code' card may be built on its dependency's branch", () => {
+  it('B waits while A is not reviewed; once A passed review its first build is cut from A at the reviewed commit', async () => {
+    await reset();
+    await caps(['stack:1']);
+    const builder = await w.hire('Bea', 'builder', 'senior', { capacity: 4 });
+    const a = await w.card({ title: 'Base work' });
+    const b = await w.card({ title: 'Needs its code', dependencies: [a.id] });
+    await at(b.id, 'build');
+    // A in build, in review, or approved once while still in review (a large card): B waits
+    for (const stage of ['build', 'review']) {
+      await q(`UPDATE cards SET stage=$2, head_sha=$3, reviewed_sha=$3, branch_name='card/a', home_workstation_id=$4
+                WHERE id=$1`, [a.id, stage, SHA_A, w.workstationId]);
+      expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(false);
+    }
+    // A passed review (in Test, reviewed commit = head): B may be built
+    await passedReview(a.id, SHA_A);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(true);
+    const stack = await claimStack(ctx().pool, await cardRow(b.id), 'build', true, w.workstationId);
+    expect(stack?.spec).toMatchObject({ baseCardId: a.id, baseCardRef: a.ref, baseSha: SHA_A });
+    expect(stack?.home).toBe(w.workstationId);
+    // A's head moved after its review (a test commit not yet carried): no new stack on it
+    await q(`UPDATE cards SET head_sha=$2 WHERE id=$1`, [a.id, SHA_A2]);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(false);
+    expect(await claimStack(ctx().pool, await cardRow(b.id), 'build', true, w.workstationId)).toBeNull();
+  });
+
+  it("only on A's workstation, with a runner that builds ahead, and only before B has a branch of its own", async () => {
+    await reset();
+    const builder = await w.hire('Bea', 'builder', 'senior', { capacity: 4 });
+    const a = await w.card({ title: 'Base work' });
+    const b = await w.card({ title: 'Needs its code', dependencies: [a.id] });
+    await at(b.id, 'build');
+    await passedReview(a.id, SHA_A);
+    await caps([]);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(false);
+    await caps(['stack:1']);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(true);
+    await q(`UPDATE cards SET home_workstation_id=NULL WHERE id=$1`, [a.id]);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(false);
+    await q(`UPDATE cards SET home_workstation_id=$2 WHERE id=$1`, [a.id, w.workstationId]);
+    // B already has its own branch (built before the order was set): it waits as today
+    await q(`UPDATE cards SET worktree_path='/tmp/b', branch_name='card/b' WHERE id=$1`, [b.id]);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), b.id)).toBe(false);
+  });
+
+  it('several open dependencies: stacked only when they lie on one chain (A <- B <- C), else C waits', async () => {
+    await reset();
+    await caps(['stack:1']);
+    const builder = await w.hire('Bea', 'builder', 'senior', { capacity: 4 });
+    const a = await w.card({ title: 'A' });
+    const b = await w.card({ title: 'B', dependencies: [a.id] });
+    const c = await w.card({ title: 'C', dependencies: [a.id, b.id] });
+    await passedReview(a.id, SHA_A);
+    await at(c.id, 'build');
+    // B not stacked yet and not reviewed: C waits (A alone is not enough, B holds it)
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), c.id)).toBe(false);
+    // B built on A and passed review: C is built on B (B contains A)
+    await passedReview(b.id, SHA_A2);
+    await q(`UPDATE cards SET stack_base_card_id=$2, stack_base_sha=$3, stack_chain=ARRAY[$2]::uuid[] WHERE id=$1`, [
+      b.id,
+      a.id,
+      SHA_A,
+    ]);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), c.id)).toBe(true);
+    const stack = await claimStack(ctx().pool, await cardRow(c.id), 'build', true, w.workstationId);
+    expect(stack?.spec).toMatchObject({ baseCardId: b.id, baseSha: SHA_A2 });
+    // an unrelated open 'needs the code' dependency D: C waits
+    const d = await w.card({ title: 'D' });
+    await q(`INSERT INTO card_dependencies (card_id, depends_on_card_id, kind) VALUES ($1,$2,'code')`, [c.id, d.id]);
+    expect(await isCandidate(ctx().pool, await viewOf(builder.id), c.id)).toBe(false);
+    expect(await claimStack(ctx().pool, await cardRow(c.id), 'build', true, w.workstationId)).toBeNull();
+  });
+
+  it('records the stack, follows the base card, and unstacks on the working branch (projections)', async () => {
+    await reset();
+    const { a, b } = await stacked();
+    await q(`UPDATE cards SET stack_base_card_id=NULL, stack_base_sha=NULL, stack_chain='{}' WHERE id=$1`, [b.id]);
+    await append(b, 'CardStacked', { cardId: b.id, baseCardId: a.id, baseSha: SHA_A, chain: [a.id] });
+    let row = await cardRow(b.id);
+    expect(row.stack_base_card_id).toBe(a.id);
+    expect(row.stack_base_sha).toBe(SHA_A);
+    expect(row.stack_chain).toEqual([a.id]);
+    expect(row.stacked_at).not.toBeNull();
+    await at(b.id, 'test');
+    await append(b, 'CardRestackRequested', { cardId: b.id, baseCardId: a.id, from: SHA_A, onto: SHA_A2, reason: 'base_moved' });
+    expect((await cardRow(b.id)).stack_restack_pending_at).not.toBeNull();
+    // the tree changed: B goes back to Build on A's new head
+    await append(b, 'CardRestacked', {
+      cardId: b.id, baseCardId: a.id, from: SHA_A, onto: { sha: SHA_A2 }, headFrom: 'c'.repeat(40),
+      headTo: 'd'.repeat(40), treeSame: false, recheck: true, fromStage: 'test', requestedAt: new Date().toISOString(),
+    });
+    row = await cardRow(b.id);
+    expect(row).toMatchObject({ stage: 'build', stack_base_sha: SHA_A2, stack_restack_pending_at: null, head_sha: 'd'.repeat(40) });
+    // a conflicted update onto the working branch: B waits in Build with the target recorded
+    await append(b, 'RebaseConflict', {
+      cardId: b.id, stage: 'build', baseBranch: 'development', conflictedFiles: ['x.ts'], realConflict: true,
+      stack: { baseCardId: a.id, onto: 'working' },
+    });
+    expect((await cardRow(b.id)).stack_conflict_onto).toBe('working');
+    // onto the working branch with the same tree: unstacked, and it counts as verified then
+    const requestedAt = new Date().toISOString();
+    await append(b, 'CardRestacked', {
+      cardId: b.id, baseCardId: a.id, from: SHA_A2, onto: { working: 'e'.repeat(40) }, headFrom: 'd'.repeat(40),
+      headTo: 'f'.repeat(40), treeSame: true, recheck: false, fromStage: 'build', requestedAt,
+    });
+    row = await cardRow(b.id);
+    expect(row).toMatchObject({ stack_base_card_id: null, stack_base_sha: null, stack_conflict_onto: null });
+    expect(new Date(row.stack_verified_at).toISOString()).toBe(requestedAt);
+    // a failed update clears the request and backs off
+    await append(b, 'CardRestackFailed', { cardId: b.id, reason: 'git', detail: '' });
+    expect((await cardRow(b.id)).retry_after).not.toBeNull();
   });
 });

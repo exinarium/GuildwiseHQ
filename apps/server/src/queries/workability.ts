@@ -5,6 +5,7 @@ import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
 import { dependencyHoldsStage, landedSql, orderBuildsAhead } from '../dispatcher/dependencies.ts';
+import { passedReviewSql, stackExempt, stackTopSql } from '../dispatcher/stack.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
 
@@ -95,14 +96,28 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   };
 
   // The cards an order holds back: the refs of their prerequisites that have not landed.
-  const waits = new Map<string, { ref: string; kind: DependencyKind }[]>();
+  const waits = new Map<string, { id: string; ref: string; kind: DependencyKind }[]>();
   for (const w of await rows(
     ctx.pool,
-    `SELECT d.card_id, dc.ref, d.kind FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
+    `SELECT d.card_id, dc.id, dc.ref, d.kind FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
       WHERE d.card_id = ANY($1::uuid[]) AND NOT ${landedSql('dc')} ORDER BY dc.number`,
     [open.map((c) => c.id)],
   ))
-    waits.set(w.card_id, [...(waits.get(w.card_id) ?? []), { ref: w.ref, kind: dependencyKindOf(w.kind) }]);
+    waits.set(w.card_id, [
+      ...(waits.get(w.card_id) ?? []),
+      { id: w.id, ref: w.ref, kind: dependencyKindOf(w.kind) },
+    ]);
+  // Build ahead (stack.ts): the dependency a card at Build without a branch may be built on, once it passed review.
+  const tops = new Map<string, { id: string; chain: string[]; passedReview: boolean; home: boolean }>();
+  for (const t of await rows(
+    ctx.pool,
+    `SELECT c.id AS card_id, t.id, t.stack_chain, ${passedReviewSql('t')} AS passed, t.home_workstation_id IS NOT NULL AS home
+       FROM cards c JOIN cards t ON t.id = ${stackTopSql('c')}
+      WHERE c.id = ANY($1::uuid[]) AND c.stage = 'build' AND c.stack_base_card_id IS NULL
+        AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL`,
+    [open.filter((c) => waits.has(c.id)).map((c) => c.id)],
+  ))
+    tops.set(t.card_id, { id: t.id, chain: t.stack_chain ?? [], passedReview: !!t.passed, home: !!t.home });
 
   const roleNames = new Map<string, string>();
   const roleName = async (orgId: string, key: string): Promise<string> => {
@@ -122,13 +137,20 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     // An 'only the order' prerequisite holds only at Finalize: the card is built, reviewed and tested ahead of it (on a
     // workflow that can build ahead; elsewhere it acts as 'needs the code').
     const buildsAhead = !!wf && orderBuildsAhead(wf.definition);
-    const holdingDeps = (waits.get(c.id) ?? []).filter((w) =>
-      dependencyHoldsStage(
-        w.kind,
-        c as Parameters<typeof dependencyHoldsStage>[1],
-        stage.claimRole,
-        buildsAhead,
-      ),
+    const holdingDeps = (waits.get(c.id) ?? []).filter(
+      (w) =>
+        dependencyHoldsStage(
+          w.kind,
+          c as Parameters<typeof dependencyHoldsStage>[1],
+          stage.claimRole,
+          buildsAhead,
+        ) &&
+        !stackExempt(
+          { stage: c.stage, stackBaseCardId: c.stack_base_card_id ?? null, stackChain: c.stack_chain ?? [] },
+          w.id,
+          tops.get(c.id) ?? null,
+          !!(c.worktree_path || c.worktree_card_id),
+        ),
     );
     if (holdingDeps.length) {
       const holding = holdingDeps.map((w) => w.ref);

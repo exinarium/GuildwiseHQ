@@ -2452,6 +2452,11 @@ export const ShiftStartedSchema = msg('shift.started', {
       headSha: z.string(),
       /** lean team: the runner rebased (or merged) the card branch onto its base before the shift; the commit moved with it. */
       rebased: z.boolean().optional(),
+      /**
+       * Build ahead: the runner verified that the card branch was cut from (or contains) its base card's commit
+       * (`WorktreeSpec.stack`); absent on an unstacked card and from older runners.
+       */
+      stackedOn: z.object({ baseCardRef: z.string(), baseSha: z.string().min(7).max(64) }).optional(),
     })
     .optional(),
   /** The working branch did not exist: the runner created it from `from` (the default branch) and pushed it. */

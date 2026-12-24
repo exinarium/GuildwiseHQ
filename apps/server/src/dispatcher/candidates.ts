@@ -8,7 +8,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
 import { actsAsSql, holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
 import { projectHeldSql } from './project-hold.ts';
-import { stackDispatchSql } from './stack.ts';
+import { stackDispatchSql, stackExemptSql } from './stack.ts';
 
 /** A runner that has not been heard from for this long counts as offline. */
 export const ONLINE_WINDOW_MS = 45_000;
@@ -296,6 +296,8 @@ WHERE c.status = 'queued'
            AND (c.stage NOT LIKE 'investigate%'
                 OR (c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL))
            AND NOT ${landedSql('dc')}
+           -- Build ahead on 'needs the code' (stack.ts): a card is built on the branch of a dependency that passed review.
+           AND NOT ${stackExemptSql('dc', 'c', '$6')}
            -- Except the architect's design stage (backlog #80): it may start without a card branch, in a read-only
            -- checkout of the working branch, on a runner that can do that. An investigation-only card has no later
            -- Build to carry its report, so it still waits.

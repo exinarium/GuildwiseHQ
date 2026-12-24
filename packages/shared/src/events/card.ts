@@ -406,6 +406,66 @@ export const cardEvents = [
        * budget. Absent on older events, which count.
        */
       realConflict: z.boolean().optional(),
+      /**
+       * The conflict came from updating a card built on another card's branch (build ahead): its base card and the
+       * target of the update (that card's commit, or 'working' after it landed).
+       */
+      stack: z.object({ baseCardId: Id, onto: z.string().max(64) }).optional(),
+    }),
+  ),
+  /**
+   * Build ahead on 'needs the code': the runner cut (or verified) the card branch on its base card's reviewed commit.
+   * `chain` is the base card followed by the base card's own chain.
+   */
+  defineEvent(
+    'CardStacked',
+    z.object({
+      cardId: Id,
+      baseCardId: Id,
+      baseSha: z.string().min(7).max(64),
+      chain: z.array(Id),
+    }),
+  ),
+  /** The base card of a stacked card moved (or landed): the runner was asked to update the card branch onto it. */
+  defineEvent(
+    'CardRestackRequested',
+    z.object({
+      cardId: Id,
+      baseCardId: Id,
+      from: z.string().min(7).max(64),
+      /** The base card's new head, or 'working' (the base card landed: onto the working branch). */
+      onto: z.string().max(64),
+      reason: z.enum(['base_moved', 'base_landed']),
+    }),
+  ),
+  /**
+   * The runner updated a stacked card onto its base card's new head (still stacked), or onto the working branch
+   * (`working`: the tip it used; the card is no longer stacked). `recheck`: the tree changed, so the card goes back to
+   * Build to run its checks, review and tests again (not counted against the build passes).
+   */
+  defineEvent(
+    'CardRestacked',
+    z.object({
+      cardId: Id,
+      baseCardId: Id,
+      from: z.string().min(7).max(64),
+      onto: z.object({ sha: z.string().min(7).max(64) }).or(z.object({ working: z.string().min(7).max(64) })),
+      headFrom: z.string().min(7).max(64),
+      headTo: z.string().min(7).max(64),
+      treeSame: z.boolean(),
+      recheck: z.boolean(),
+      fromStage: Stage,
+      /** When the update was asked for: a tree-same update onto the working branch counts as a verification then. */
+      requestedAt: z.string(),
+    }),
+  ),
+  /** Updating a stacked card failed for a reason other than a conflict; the pass asks again after a back-off. */
+  defineEvent(
+    'CardRestackFailed',
+    z.object({
+      cardId: Id,
+      reason: z.string().max(200),
+      detail: z.string().max(2000).default(''),
     }),
   ),
   /**
