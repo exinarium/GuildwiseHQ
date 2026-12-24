@@ -10,7 +10,7 @@ import { withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { git, hasCommit, revParse } from '../git/git.ts';
 import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
-import { worktreeRemovalRefusal } from '../git/worktree-guard.ts';
+import { type WorktreeGuardInput, worktreeRemovalRefusal } from '../git/worktree-guard.ts';
 import { mayDeleteLocal, mayDeleteOrigin, type TidyUpContext, tidyUpRefusal } from './tidy-up-rules.ts';
 
 /**
@@ -184,6 +184,18 @@ export async function cleanFinishedCards(
   };
   const repoKey = await ledgerRepoKey(repoPath);
   const seen = new Set<string>();
+  // The removal guard (git/worktree-guard.ts) for a finished card's worktree in this clone.
+  const guardInput = (wt: string): WorktreeGuardInput => ({
+    path: wt,
+    roots: [...(input.worktreeRoots ?? [dirname(real(wt))])],
+    busyPaths: busy,
+    cardFinished: true,
+    ...(input.remote ? { originTips: input.originTips } : {}),
+    ...(input.auth ? { auth: input.auth } : {}),
+    wb,
+    mainBranch: spec.mainBranch,
+    originHead: input.originHead,
+  });
 
   for (const card of spec.finishedCards) {
     const b = card.branch;
@@ -256,6 +268,20 @@ export async function cleanFinishedCards(
           needsPerson: true,
         });
       }
+      // The branch stays (its work is not merged). A worktree of it that holds unsaved work (uncommitted files, commits
+      // that are not on origin) is never removed by anyone: it is reported, so a person decides about it.
+      const wt = localSha ? (await worktreesByBranch(repoPath)).get(b) : undefined;
+      if (wt && real(wt) !== real(repoPath)) {
+        const refused = await worktreeRemovalRefusal(guardInput(wt));
+        if (refused?.needsPerson) {
+          notes.push(`${b} kept with its worktree: ${refused.detail}`);
+          skip(card, b, refused.rule, refused.detail, {
+            kind: 'worktree',
+            path: wt,
+            needsPerson: true,
+          });
+        }
+      }
       continue;
     }
     const deleteLocal = mayLocal && !serverOnly;
@@ -283,17 +309,7 @@ export async function cleanFinishedCards(
         // held while it goes: the DevOps card fence takes this removal for the runner's own work; the removal guard
         // (held by a shift, uncommitted files, commits not on origin, protected branch) is checked under the same hold
         const rm = await withWorktreeHeld(wt, 'remove-tidy', async () => {
-          const refused = await worktreeRemovalRefusal({
-            path: wt,
-            roots: [...(input.worktreeRoots ?? [dirname(real(wt))])],
-            busyPaths: busy,
-            cardFinished: true,
-            ...(input.remote ? { originTips: input.originTips } : {}),
-            ...(input.auth ? { auth: input.auth } : {}),
-            wb,
-            mainBranch: spec.mainBranch,
-            originHead: input.originHead,
-          });
+          const refused = await worktreeRemovalRefusal(guardInput(wt));
           if (refused) return { refused, git: null };
           input.log(`git -C ${repoPath} worktree remove -- ${wt}`);
           return { refused: null, git: await git(repoPath, ['worktree', 'remove', '--', wt]) };

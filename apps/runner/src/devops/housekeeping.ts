@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { appendFile, chmod, mkdir, rename, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import type {
   HousekeepingResult,
   HousekeepingRunPayload,
@@ -96,13 +98,98 @@ export function housekeepingAuditRecord(r: HousekeepingResult, spec?: Housekeepi
       ? {
           sweep: {
             removed: r.sweep.removed,
+            removedWorktrees: r.sweep.removedWorktrees ?? [],
             refused: r.sweep.refused ?? [],
+            ...(r.sweep.skipped ? { skipped: r.sweep.skipped } : {}),
             dirty: r.sweep.dirty.map((d) => d.path),
           },
         }
       : {}),
     ...(r.error ? { error: r.error } : {}),
   };
+}
+
+/** The audit line of the runner's own stale-worktree sweep (start-up and timer), with no server run behind it. */
+export function localSweepAuditRecord(
+  sweep: WorktreeSweepResult | null,
+  startedAt: Date,
+  finishedAt: Date,
+  error?: string,
+) {
+  return housekeepingAuditRecord({
+    runId: randomUUID(),
+    trigger: 'local_sweep',
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt.toISOString(),
+    report: { repos: [] },
+    ...(sweep ? { sweep } : {}),
+    ...(error ? { error: safeSyncText(error).slice(0, 400) } : {}),
+  });
+}
+
+const real = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+/**
+ * Names the repository of each worktree the sweep removed or refused (a card worktree lives under the runner's worktree
+ * folder, never inside its clone), and drops a sweep refusal the finished-card cleanup already reported for that path.
+ */
+export function attributeSweep(
+  sweep: WorktreeSweepResult,
+  repos: ReadonlyArray<{ repoId: string; localPath: string }>,
+  report: HygieneReport,
+): WorktreeSweepResult {
+  const byClone = new Map(repos.map((r) => [real(r.localPath), r.repoId]));
+  const repoIdOf = (repoPath?: string) => (repoPath ? byClone.get(real(repoPath)) : undefined);
+  const reported = new Set(
+    report.repos.flatMap((r) =>
+      (r.skipped ?? []).filter((s) => s.path).map((s) => `${s.rule}\0${real(s.path as string)}`),
+    ),
+  );
+  const refused = (sweep.refused ?? [])
+    .filter((s) => !s.path || !reported.has(`${s.rule}\0${real(s.path)}`))
+    .map((s) => {
+      const repoId = s.repoId ?? repoIdOf(s.repoPath);
+      return repoId ? { ...s, repoId } : s;
+    });
+  return {
+    ...sweep,
+    ...(sweep.refused ? { refused } : {}),
+    ...(sweep.removedWorktrees
+      ? {
+          removedWorktrees: sweep.removedWorktrees.map((w) => {
+            const repoId = w.repoId ?? repoIdOf(w.repoPath);
+            return repoId ? { ...w, repoId } : w;
+          }),
+        }
+      : {}),
+  };
+}
+
+/**
+ * The paths no removal may take: the worktrees of running shifts, environments and chats, and of shifts waiting to
+ * resume. When a persisted shift could not be read, its worktree is unknown, so the whole worktree root counts as held
+ * (the removal guard and the sweep treat a busy folder as holding everything inside it): nothing is removed that run.
+ */
+export function removalBusyPaths(input: {
+  held: readonly string[];
+  resuming: { paths: readonly string[]; complete: boolean };
+  worktreesRoot: string;
+  warn?: (msg: string) => void;
+}): string[] {
+  const out = [...input.held, ...input.resuming.paths];
+  if (!input.resuming.complete) {
+    input.warn?.(
+      'worktree removal: a persisted shift could not be read; no worktree is removed until it can be',
+    );
+    out.push(input.worktreesRoot);
+  }
+  return out;
 }
 
 export class Housekeeping {
@@ -157,7 +244,8 @@ export class Housekeeping {
         ...(identity ? { identity } : {}),
       });
       report = run.report;
-      if (p.trigger !== 'card_finalized' && this.deps.sweep) sweep = await this.deps.sweep();
+      if (p.trigger !== 'card_finalized' && this.deps.sweep)
+        sweep = attributeSweep(await this.deps.sweep(), p.spec.repos, report);
     } catch (err) {
       error = safeSyncText(err instanceof Error ? err.message : String(err)).slice(0, 400);
       this.deps.log?.warn('routine housekeeping failed', { error });

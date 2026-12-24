@@ -167,6 +167,7 @@ import {
   SUITE_JOB_CAPABILITY,
   SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
+  signOffFor,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
@@ -290,7 +291,12 @@ import {
   type ToolGate,
 } from './devops/dependency-install.ts';
 import { redactCommand } from './devops/guard.ts';
-import { Housekeeping } from './devops/housekeeping.ts';
+import {
+  appendHousekeepingAudit,
+  Housekeeping,
+  localSweepAuditRecord,
+  removalBusyPaths,
+} from './devops/housekeeping.ts';
 import {
   describeCacheRemovals,
   type JobCacheResult,
@@ -3856,12 +3862,7 @@ export class Runner {
     const t = setInterval(
       () => {
         void sweepScratch(this.supervisor.persistedAgentIds());
-        void this.sweepWorktrees()
-          .then((r) => {
-            if (r.removed.length || r.dirty.length || r.emptyDirsRemoved.length)
-              this.log.info(`worktree sweep: ${JSON.stringify(r)}`);
-          })
-          .catch((err) => this.log.warn(`worktree sweep failed: ${String(err)}`));
+        void this.localSweep();
       },
       Math.max(1000, this.opts.scratchSweepMs ?? hours * 3_600_000),
     );
@@ -4029,15 +4030,29 @@ export class Runner {
     if (this.startupSweepDone || delay < 0) return;
     this.startupSweepDone = true;
     const t = setTimeout(() => {
-      this.sweepWorktrees()
-        .then((r) => {
-          if (r.removed.length || r.dirty.length || r.emptyDirsRemoved.length || r.skipped)
-            this.log.info(`worktree sweep: ${JSON.stringify(r)}`);
-        })
-        .catch((err) => this.log.warn(`worktree sweep failed: ${String(err)}`));
+      void this.localSweep();
     }, delay);
     t.unref();
     this.timers.push(t);
+  }
+
+  /** The runner's own stale-worktree sweep (start-up and timer): logged, and one line in the housekeeping audit. */
+  private async localSweep(): Promise<void> {
+    const startedAt = new Date();
+    let r: WorktreeSweepResult | null = null;
+    let error: string | undefined;
+    try {
+      r = await this.sweepWorktrees();
+      if (r.removed.length || r.dirty.length || r.emptyDirsRemoved.length || r.skipped)
+        this.log.info(`worktree sweep: ${JSON.stringify(r)}`);
+    } catch (err) {
+      error = String(err);
+      this.log.warn(`worktree sweep failed: ${error}`);
+    }
+    await appendHousekeepingAudit(
+      join(this.paths.logs, 'housekeeping.jsonl'),
+      localSweepAuditRecord(r, startedAt, new Date(), error),
+    );
   }
 
   /** Asks the server which worktrees are live (null: no answer in time). */
@@ -4074,6 +4089,8 @@ export class Runner {
         const r = await this.changeState(q);
         return r.ok ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null) : null;
       },
+      // commits the routine makes (a realigned working branch) are signed off as the DevOps hygiene routine's are
+      signOff: (postAs, url) => signOffFor(postAs, url),
       sweep: () => this.sweepWorktrees(),
       auditFile: join(this.paths.logs, 'housekeeping.jsonl'),
       log: this.log,
@@ -4083,17 +4100,12 @@ export class Runner {
 
   /** Worktrees a shift (running or waiting to resume), a run environment or a chat works in: never removed. */
   private busyWorktreePaths(): string[] {
-    const resuming = this.supervisor.resumingWorktreePaths();
-    if (!resuming.complete)
-      this.log.warn(
-        'worktree removal: a persisted shift could not be read; its worktree is not known to be held',
-      );
-    return [
-      ...this.supervisor.worktreePaths(),
-      ...resuming.paths,
-      ...this.runs.worktreeDirs(),
-      ...this.chat.worktreePaths(),
-    ];
+    return removalBusyPaths({
+      held: [...this.supervisor.worktreePaths(), ...this.runs.worktreeDirs(), ...this.chat.worktreePaths()],
+      resuming: this.supervisor.resumingWorktreePaths(),
+      worktreesRoot: this.paths.worktrees,
+      warn: (m) => this.log.warn(m),
+    });
   }
 
   /** Removes the worktrees of finalized, cancelled and unknown cards, empty project folders and runs `git worktree prune`. */

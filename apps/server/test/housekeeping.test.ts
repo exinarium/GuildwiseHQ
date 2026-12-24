@@ -308,3 +308,134 @@ describe('what was left alone (AC3) and the audit record (AC4)', () => {
     expect(row?.error).toContain('runner exploded');
   });
 });
+
+describe("the sweep's worktrees live outside the clone (AC3, AC4)", () => {
+  it('a refused worktree outside localPath is attributed by its clone, named by its card, and files one request', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='housekeeping'`);
+    const card = await w.card({ title: 'Swept with local work' });
+    const path = `/data/worktrees/TOY-${card.ref}`;
+    await q(`UPDATE cards SET worktree_path=$2, branch_name='b/swept' WHERE id=$1`, [card.id, path]);
+    const payload = await specNow();
+    const res = result(
+      payload,
+      { actions: [] },
+      {
+        sweep: {
+          scanned: 2,
+          kept: 0,
+          removed: ['/data/worktrees/TOY-gone'],
+          removedWorktrees: [{ path: '/data/worktrees/TOY-gone', repoPath: '/tmp/toy', branch: 'b/gone' }],
+          dirty: [],
+          refused: [
+            {
+              kind: 'worktree',
+              path,
+              repoPath: '/tmp/toy/',
+              rule: 'unpushed',
+              detail: '1 commit(s) are not on origin: abc1234 work',
+              needsPerson: true,
+            },
+            // another clone's worktree is not this repository's
+            {
+              kind: 'worktree',
+              path: '/data/worktrees/OTHER-1',
+              repoPath: '/tmp/other',
+              rule: 'unpushed',
+              detail: 'x',
+              needsPerson: true,
+            },
+          ],
+          emptyDirsRemoved: [],
+          pruned: 1,
+        },
+      },
+    );
+    await applyHousekeepingResult(ctx(), w.workstationId, payload, true, res);
+    const reqs = await housekeepingRequests();
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0]?.card_id).toBe(card.id);
+    expect(reqs[0]?.summary).toContain(card.ref);
+    expect(reqs[0]?.summary).toContain('b/swept');
+    expect(reqs[0]?.summary).toContain('commits that are not on origin');
+    expect(reqs[0]?.context).toMatchObject({ repoId: w.repoId, rule: 'unpushed', path });
+    const [row] = await q(`SELECT * FROM housekeeping_runs WHERE id=$1`, [payload.runId]);
+    expect(row?.data.repos[0].removed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'worktree', path: '/data/worktrees/TOY-gone' }),
+      ]),
+    );
+    expect(row?.data.repos[0].skipped).toEqual([
+      expect.objectContaining({ path, cardId: card.id, rule: 'unpushed' }),
+    ]);
+  });
+
+  it('a cancelled card with unsaved work ends in one request naming card, branch and reason', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='housekeeping'`);
+    const card = await w.card({ title: 'Cancelled with unsaved work' });
+    const path = `/data/worktrees/TOY-${card.ref}-wip`;
+    await q(`UPDATE cards SET worktree_path=$2, home_workstation_id=$3, branch_name='b/wip' WHERE id=$1`, [
+      card.id,
+      path,
+      w.workstationId,
+    ]);
+    await ok(
+      w.t.req('POST', `/api/cards/${card.id}/cancel`, {
+        cookie: w.owner.cookie,
+        body: { reason: 'dropped' },
+      }),
+    );
+    const [cmd] = await q(
+      `SELECT payload FROM runner_commands WHERE workstation_id=$1 AND type='housekeeping.run' AND payload->>'cardId'=$2`,
+      [w.workstationId, card.id],
+    );
+    const finalize = cmd!.payload;
+    // the runner kept the worktree (worktree.remove refused it) and its finished-card cleanup reports it
+    const skip = {
+      kind: 'worktree',
+      cardId: card.id,
+      ref: card.ref,
+      branch: 'b/wip',
+      path,
+      rule: 'uncommitted',
+      detail: '1 uncommitted file(s): wip.txt',
+      needsPerson: true,
+    };
+    await applyHousekeepingResult(ctx(), w.workstationId, finalize, true, {
+      ...result(finalize, { skipped: [skip] }),
+      trigger: 'card_finalized',
+      cardId: card.id,
+    });
+    // the next scheduled sweep refuses the same folder again: no second request
+    await q(`UPDATE runner_commands SET status='done' WHERE workstation_id=$1 AND type='housekeeping.run'`, [
+      w.workstationId,
+    ]);
+    const scheduled = await specNow();
+    await applyHousekeepingResult(
+      ctx(),
+      w.workstationId,
+      scheduled,
+      true,
+      result(
+        scheduled,
+        {},
+        {
+          sweep: {
+            scanned: 1,
+            kept: 0,
+            removed: [],
+            dirty: [],
+            refused: [{ ...skip, cardId: undefined, ref: undefined, repoPath: '/tmp/toy' }],
+            emptyDirsRemoved: [],
+            pruned: 0,
+          },
+        },
+      ),
+    );
+    const reqs = await housekeepingRequests();
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0]?.card_id).toBe(card.id);
+    expect(reqs[0]?.summary).toContain(card.ref);
+    expect(reqs[0]?.summary).toContain('b/wip');
+    expect(reqs[0]?.summary).toContain('uncommitted changes');
+  });
+});

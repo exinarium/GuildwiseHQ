@@ -2,7 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HousekeepingRunPayload, HygieneRepoSpec } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { appendHousekeepingAudit, Housekeeping } from '../src/devops/housekeeping.ts';
+import {
+  appendHousekeepingAudit,
+  attributeSweep,
+  Housekeeping,
+  localSweepAuditRecord,
+} from '../src/devops/housekeeping.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
 import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 
@@ -221,5 +226,130 @@ describe('routine housekeeping (no DevOps shift)', () => {
     expect(readFileSync(file, 'utf8')).not.toContain('ghp_0123456789abcdefghijklmnopqrstuvwxyzAB');
     await appendHousekeepingAudit(file, { n: 2 }, 10);
     expect(existsSync(`${file}.1`)).toBe(true);
+  });
+});
+
+describe('routine housekeeping: what is reported, and to which repository', () => {
+  it("a cancelled card's unmerged branch with unsaved work in its worktree: kept, and a skip naming card, branch and reason", async () => {
+    const repo = makeRepo();
+    const worktrees = join(tmp(), 'worktrees');
+    const path = join(worktrees, 'TOY-aaaaaaaa', 'TOY-2');
+    mkdirSync(join(worktrees, 'TOY-aaaaaaaa'), { recursive: true });
+    sh(repo.clone, 'git', ['worktree', 'add', '-b', 'guildwise/toy-2', path, 'main']);
+    writeFileSync(join(path, 'local.txt'), 'only here\n');
+    sh(path, 'git', ['add', '-A']);
+    sh(path, 'git', ['commit', '-m', 'local only']);
+    const { hk, audit } = housekeeping(repo, worktrees);
+    const spec = repoSpec(repo, {
+      finishedCards: [{ cardId: CARD, ref: 'TOY-2', branch: 'guildwise/toy-2' }],
+    });
+    const r = await hk.run(
+      payload(spec, {
+        trigger: 'card_finalized',
+        cardId: CARD,
+        spec: { trigger: 'card_finalized', repos: [spec] },
+      }),
+    );
+    expect(existsSync(join(path, 'local.txt'))).toBe(true);
+    expect(r.report.repos[0]?.skipped).toEqual([
+      expect.objectContaining({
+        kind: 'worktree',
+        cardId: CARD,
+        ref: 'TOY-2',
+        branch: 'guildwise/toy-2',
+        rule: 'unpushed',
+        needsPerson: true,
+      }),
+    ]);
+    const line = audit()[0] as { repos: { skipped: { rule: string }[] }[] };
+    expect(line.repos[0]?.skipped.map((s) => s.rule)).toEqual(['unpushed']);
+  });
+
+  it("names the repository of the sweep's worktrees by their clone and drops a refusal the cleanup already reported", () => {
+    const repo = makeRepo();
+    const wt = join(tmp(), 'worktrees', 'TOY-aaaaaaaa', 'TOY-3');
+    const out = attributeSweep(
+      {
+        scanned: 3,
+        kept: 0,
+        removed: ['/w/TOY-4'],
+        removedWorktrees: [{ path: '/w/TOY-4', repoPath: repo.clone }],
+        dirty: [],
+        refused: [
+          {
+            kind: 'worktree',
+            path: wt,
+            repoPath: repo.clone,
+            rule: 'uncommitted',
+            detail: 'x',
+            needsPerson: true,
+          },
+          {
+            kind: 'worktree',
+            path: '/w/TOY-5',
+            repoPath: repo.clone,
+            rule: 'unpushed',
+            detail: 'y',
+            needsPerson: true,
+          },
+          {
+            kind: 'worktree',
+            path: '/w/TOY-6',
+            repoPath: '/elsewhere',
+            rule: 'unpushed',
+            detail: 'z',
+            needsPerson: true,
+          },
+        ],
+        emptyDirsRemoved: [],
+        pruned: 0,
+      },
+      [{ repoId: U, localPath: repo.clone }],
+      {
+        repos: [
+          {
+            repoId: U,
+            skipped: [{ kind: 'worktree', path: wt, rule: 'uncommitted', detail: 'x', needsPerson: true }],
+          },
+        ],
+      } as never,
+    );
+    expect(out.refused?.map((s) => [s.path, s.repoId])).toEqual([
+      ['/w/TOY-5', U],
+      ['/w/TOY-6', undefined],
+    ]);
+    expect(out.removedWorktrees?.[0]?.repoId).toBe(U);
+  });
+
+  it('the local sweep (start-up and timer) writes an audit line with trigger local_sweep', async () => {
+    const file = join(tmp(), 'logs', 'housekeeping.jsonl');
+    const rec = localSweepAuditRecord(
+      {
+        scanned: 1,
+        kept: 0,
+        removed: ['/w/TOY-7'],
+        removedWorktrees: [{ path: '/w/TOY-7', repoPath: '/c' }],
+        dirty: [],
+        refused: [
+          { kind: 'worktree', path: '/w/TOY-8', rule: 'uncommitted', detail: 'd', needsPerson: true },
+        ],
+        emptyDirsRemoved: [],
+        pruned: 1,
+      },
+      new Date('2026-12-24T08:00:00Z'),
+      new Date('2026-12-24T08:00:01Z'),
+    );
+    await appendHousekeepingAudit(file, rec);
+    const line = JSON.parse(readFileSync(file, 'utf8').trim()) as {
+      trigger: string;
+      sweep: { removed: string[]; refused: { rule: string }[] };
+    };
+    expect(line.trigger).toBe('local_sweep');
+    expect(line.sweep.removed).toEqual(['/w/TOY-7']);
+    expect(line.sweep.refused[0]?.rule).toBe('uncommitted');
+    expect(localSweepAuditRecord(null, new Date(), new Date(), 'boom')).toMatchObject({
+      trigger: 'local_sweep',
+      error: 'boom',
+    });
   });
 });

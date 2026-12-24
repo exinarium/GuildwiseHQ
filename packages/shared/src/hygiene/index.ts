@@ -109,6 +109,10 @@ export const HousekeepingSkipSchema = z.object({
   ref: z.string().max(40).optional(),
   branch: z.string().max(300).optional(),
   path: z.string().max(1000).optional(),
+  /** The project repository the worktree belongs to (a card worktree lives outside its clone). */
+  repoId: z.uuid().optional(),
+  /** The clone the worktree belongs to, when the runner could not name its repository. */
+  repoPath: z.string().max(1000).optional(),
   rule: HousekeepingSkipRule,
   detail: z.string().max(400),
   needsPerson: z.boolean(),
@@ -125,6 +129,18 @@ export const WorktreeSweepResultSchema = z.object({
   /** Worktrees of live cards (or of a running shift), left alone. */
   kept: z.number().int().nonnegative().default(0),
   removed: z.array(z.string()).default([]),
+  /** The removed git worktrees with the clone (and repository, when known) each belonged to. */
+  removedWorktrees: z
+    .array(
+      z.object({
+        path: z.string().max(1000),
+        repoPath: z.string().max(1000).optional(),
+        repoId: z.uuid().optional(),
+        branch: z.string().max(300).optional(),
+      }),
+    )
+    .max(500)
+    .optional(),
   /** Dead card, uncommitted changes: reported and not deleted. */
   dirty: z
     .array(z.object({ path: z.string(), branch: z.string().nullable(), files: z.array(z.string()) }))

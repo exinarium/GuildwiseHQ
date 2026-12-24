@@ -373,7 +373,24 @@ export async function applyHousekeepingResult(
       if (events.length) await ctx.store.append(events, { tx });
       return;
     }
-    const res = parsed.data;
+    const res = await withSweepCards(tx, parsed.data, repos);
+    // The sweep's worktrees of one repository: named by the runner (repository or clone), else inside the clone.
+    const sweepOf = (spec1: HygieneRepoSpec | undefined) => {
+      const mine = (w: {
+        path?: string | undefined;
+        repoId?: string | undefined;
+        repoPath?: string | undefined;
+      }) =>
+        !!spec1 &&
+        sweepRepoOf(
+          w,
+          repos.map((x) => x.spec),
+        ) === spec1.repoId;
+      return {
+        removed: (res.sweep?.removedWorktrees ?? []).filter(mine),
+        refused: (res.sweep?.refused ?? []).filter(mine),
+      };
+    };
     const byOrg = new Map<string, RepoOf[]>();
     for (const r of repos) byOrg.set(r.orgId, [...(byOrg.get(r.orgId) ?? []), r]);
     for (const [orgId, list] of byOrg) {
@@ -390,7 +407,7 @@ export async function applyHousekeepingResult(
           ...(res.error ? { error: res.error } : {}),
           repos: repoResults.map((r) => {
             const spec1 = list.find((x) => x.spec.repoId === r.repoId)?.spec;
-            const inRepo = (p: string) => !!spec1 && p.startsWith(spec1.localPath);
+            const sw = sweepOf(spec1);
             return {
               repoId: r.repoId,
               synced: r.actions.slice(0, 100).map((a) => a.slice(0, 400)),
@@ -400,16 +417,14 @@ export async function applyHousekeepingResult(
                   branch: c.branch.slice(0, 300),
                   reason: c.reason.slice(0, 400),
                 })),
-                ...(res.sweep?.removed ?? []).filter(inRepo).map((p) => ({
+                ...sw.removed.map((w) => ({
                   kind: 'worktree' as const,
-                  path: p.slice(0, 1000),
+                  path: w.path.slice(0, 1000),
+                  ...(w.branch ? { branch: w.branch.slice(0, 300) } : {}),
                   reason: 'finished card',
                 })),
               ].slice(0, 200),
-              skipped: [
-                ...(r.skipped ?? []),
-                ...(res.sweep?.refused ?? []).filter((s) => !s.path || inRepo(s.path)),
-              ].slice(0, 200),
+              skipped: [...(r.skipped ?? []), ...sw.refused].slice(0, 200),
             };
           }),
         }),
@@ -433,10 +448,7 @@ export async function applyHousekeepingResult(
       // 3. A DevOps request (or a Desk item) for each skip that needs a person; a sync conflict went through step 2.
       for (const r of repoResults) {
         const repo = list.find((x) => x.spec.repoId === r.repoId) as RepoOf;
-        const skips = [
-          ...(r.skipped ?? []),
-          ...(res.sweep?.refused ?? []).filter((s) => s.path?.startsWith(repo.spec.localPath)),
-        ];
+        const skips = [...(r.skipped ?? []), ...sweepOf(repo.spec).refused];
         for (const s of skips) {
           if (!s.needsPerson || s.rule === 'sync_conflict') continue;
           events.push(...(await skipRequestEvents(ctx, tx, workstationId, repo, s)));
@@ -488,6 +500,66 @@ export async function applyHousekeepingResult(
     if (events.length) await ctx.store.append(events, { tx });
   });
   ctx.services.dispatcher.trigger();
+}
+
+const trimSlash = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p);
+
+/**
+ * The repository a swept worktree belongs to. Card worktrees live in the runner's worktree folder, never inside their
+ * clone: the runner names the repository (or the clone) of each; a path inside a clone is the fallback.
+ */
+export function sweepRepoOf(
+  w: { path?: string | undefined; repoId?: string | undefined; repoPath?: string | undefined },
+  repos: ReadonlyArray<Pick<HygieneRepoSpec, 'repoId' | 'localPath'>>,
+): string | null {
+  if (w.repoId) return repos.some((r) => r.repoId === w.repoId) ? w.repoId : null;
+  if (w.repoPath) {
+    const clone = trimSlash(w.repoPath);
+    return repos.find((r) => trimSlash(r.localPath) === clone)?.repoId ?? null;
+  }
+  if (!w.path) return null;
+  const p = w.path;
+  return repos.find((r) => p.startsWith(`${trimSlash(r.localPath)}/`))?.repoId ?? null;
+}
+
+/**
+ * Names the card of each swept worktree the runner reported without one: the card of that project whose worktree it
+ * is (`cards.worktree_path`), so the DevOps request and the audit say which card.
+ */
+async function withSweepCards(
+  db: Queryable,
+  res: HousekeepingResult,
+  repos: RepoOf[],
+): Promise<HousekeepingResult> {
+  const refused = res.sweep?.refused;
+  if (!res.sweep || !refused?.length) return res;
+  const specs = repos.map((x) => x.spec);
+  const named: HousekeepingSkip[] = [];
+  for (const s of refused) {
+    const repoId = sweepRepoOf(s, specs);
+    const spec1 = specs.find((r) => r.repoId === repoId);
+    if (s.cardId || !s.path || !spec1) {
+      named.push(s);
+      continue;
+    }
+    const card = await one<{ id: string; ref: string; branch_name: string | null }>(
+      db,
+      `SELECT id, ref, branch_name FROM cards WHERE project_id=$1 AND worktree_path=$2
+        ORDER BY updated_at DESC LIMIT 1`,
+      [spec1.projectId, s.path],
+    );
+    named.push(
+      card
+        ? {
+            ...s,
+            cardId: card.id,
+            ref: String(card.ref).slice(0, 40),
+            ...(s.branch || !card.branch_name ? {} : { branch: String(card.branch_name).slice(0, 300) }),
+          }
+        : s,
+    );
+  }
+  return { ...res, sweep: { ...res.sweep, refused: named } };
 }
 
 function ranEvent(

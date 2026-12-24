@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { lstat, readdir, rmdir, stat } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import type { WorktreeSweepResult } from '@aom/shared';
 import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { currentBranch, git } from './git.ts';
@@ -33,11 +33,13 @@ export interface SweepInput {
  */
 async function guardedRemove(
   path: string,
+  repo: string,
   input: SweepInput,
   result: WorktreeSweepResult,
   runEnv = false,
 ): Promise<boolean> {
   try {
+    const branch = await currentBranch(path);
     const r = await removeWorktree({
       path,
       deleteBranch: false,
@@ -49,11 +51,11 @@ async function guardedRemove(
       },
     });
     if (r.refused) {
-      const branch = await currentBranch(path);
       result.refused = result.refused ?? [];
       result.refused.push({
         kind: 'worktree',
         path,
+        repoPath: repo,
         ...(branch ? { branch } : {}),
         rule: r.refused.rule,
         detail: r.refused.detail,
@@ -65,11 +67,19 @@ async function guardedRemove(
       return false;
     }
     result.removed.push(path);
+    result.removedWorktrees = result.removedWorktrees ?? [];
+    result.removedWorktrees.push({ path, repoPath: repo, ...(branch ? { branch } : {}) });
     return true;
   } catch {
     result.kept++;
     return false;
   }
+}
+
+/** A busy path holds itself and every folder inside it (a run environment's folder, or the whole worktree root). */
+export function isHeldBy(path: string, busy: readonly string[]): boolean {
+  const p = resolve(path);
+  return busy.some((b) => p === b || p.startsWith(b.endsWith(sep) ? b : `${b}${sep}`));
 }
 
 /** First 50 changed paths of a worktree (`git status --porcelain`, untracked files included). */
@@ -132,7 +142,7 @@ async function sweepRunDir(
       dirty = true;
       continue;
     }
-    if (!(await guardedRemove(c, input, result, true))) dirty = true;
+    if (!(await guardedRemove(c, repo, input, result, true))) dirty = true;
   }
   if (!dirty) {
     await rmdir(dir).then(
@@ -186,9 +196,9 @@ export async function sweepWorktrees(input: SweepInput): Promise<WorktreeSweepRe
     await prune();
     return { ...result, skipped: 'the server did not answer' };
   }
-  const busy = new Set([...(input.busyPaths ?? [])].map((p) => resolve(p)));
+  const busy = [...(input.busyPaths ?? [])].map((p) => resolve(p));
   for (const path of candidates) {
-    if (live.has(path) || busy.has(path)) {
+    if (live.has(path) || isHeldBy(path, busy)) {
       result.kept++;
       continue;
     }
@@ -199,7 +209,7 @@ export async function sweepWorktrees(input: SweepInput): Promise<WorktreeSweepRe
     const repo = await repoOfWorktree(path);
     if (repo) {
       repos.add(repo);
-      await guardedRemove(path, input, result);
+      await guardedRemove(path, repo, input, result);
       continue;
     }
     if ((await readdir(path).catch(() => ['?'])).length > 0) {

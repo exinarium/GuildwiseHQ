@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import type { RemovalRule } from '@aom/shared';
 import { heldByShift, statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { tidyUpRefusal } from '../devops/tidy-up-rules.ts';
@@ -210,9 +210,14 @@ export async function worktreeRemovalRefusal(input: WorktreeGuardInput): Promise
     if (real(clone) === real(top.stdout.trim()))
       return { rule: 'outside_roots', detail: 'the folder is a clone, not a worktree', needsPerson: false };
   }
-  // G1: a running (or resuming) shift works in it
-  const busy = new Set([...(input.busyPaths ?? [])].map(real));
-  if (busy.has(real(path)) || heldByShift(path))
+  // G1: a running (or resuming) shift works in it. A busy folder holds everything inside it too: a run environment's
+  // folder, or the whole worktree root when the runner cannot tell which worktrees are held (fails closed).
+  const here = real(path);
+  const busy = [...(input.busyPaths ?? [])].map(real);
+  if (
+    busy.some((b) => here === b || here.startsWith(b.endsWith(sep) ? b : `${b}${sep}`)) ||
+    heldByShift(path)
+  )
     return { rule: 'held_by_shift', detail: 'a shift works in this folder', needsPerson: false };
   // G2: the card is live
   if (input.cardFinished === false)

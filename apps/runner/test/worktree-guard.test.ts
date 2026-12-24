@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { holdWorktree, withWorktreeHeld } from '../src/adapters/sandbox-placeholders.ts';
-import { sweepWorktrees } from '../src/git/sweep.ts';
+import { removalBusyPaths } from '../src/devops/housekeeping.ts';
+import { isHeldBy, sweepWorktrees } from '../src/git/sweep.ts';
 import { worktreeRemovalRefusal } from '../src/git/worktree-guard.ts';
 import { removeWorktree } from '../src/git/worktrees.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
@@ -174,5 +175,75 @@ describe('every removal path uses the guard', () => {
     const r = await sweepWorktrees({ worktreesDir: worktrees, liveOf: async () => new Set() });
     expect(r.removed).not.toContain(path);
     expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe('the removal guard fails closed when the held worktrees are not known', () => {
+  it('removalBusyPaths adds the whole worktree root when a persisted shift could not be read', () => {
+    const warn: string[] = [];
+    const held = removalBusyPaths({
+      held: ['/w/a'],
+      resuming: { paths: ['/w/b'], complete: false },
+      worktreesRoot: '/w',
+      warn: (m) => warn.push(m),
+    });
+    expect(held).toEqual(['/w/a', '/w/b', '/w']);
+    expect(warn).toHaveLength(1);
+    expect(
+      removalBusyPaths({ held: ['/w/a'], resuming: { paths: [], complete: true }, worktreesRoot: '/w' }),
+    ).toEqual(['/w/a']);
+  });
+
+  it('a busy folder holds every worktree inside it: the guard refuses and worktree.remove keeps it', async () => {
+    const { path, worktrees } = setup();
+    expect(await refusal(path, worktrees, { busyPaths: [worktrees] })).toMatchObject({
+      rule: 'held_by_shift',
+    });
+    // a sibling folder whose name only starts the same is not inside it
+    expect(await refusal(path, worktrees, { busyPaths: [`${path}-other`] })).toBeNull();
+    const r = await removeWorktree({
+      path,
+      roots: [worktrees],
+      guard: { cardFinished: true, busyPaths: [worktrees] },
+    });
+    expect(r).toMatchObject({ removed: false, refused: { rule: 'held_by_shift' } });
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it('the stale sweep removes nothing while the worktree root counts as held', async () => {
+    const { path, worktrees, repo } = setup();
+    const r = await sweepWorktrees({
+      worktreesDir: worktrees,
+      liveOf: async () => new Set(),
+      busyPaths: [worktrees],
+      repoPaths: [repo.clone],
+    });
+    expect(r.removed).toEqual([]);
+    expect(existsSync(path)).toBe(true);
+    expect(isHeldBy(path, [worktrees])).toBe(true);
+    expect(isHeldBy(path, [`${path}x`])).toBe(false);
+  });
+});
+
+describe('the stale sweep names the clone of each worktree', () => {
+  it('a refused and a removed worktree carry the clone they belong to (a card worktree is outside it)', async () => {
+    const { path, worktrees, repo } = setup();
+    const second = join(worktrees, 'TOY-aaaaaaaa', 'TOY-2');
+    sh(repo.clone, 'git', ['worktree', 'add', '-b', 'guildwise/toy-2', second, 'main']);
+    commit(path, 'work.txt', 'only here');
+    const r = await sweepWorktrees({
+      worktreesDir: worktrees,
+      liveOf: async () => new Set(),
+      repoPaths: [repo.clone],
+    });
+    const clone = realpathSync(repo.clone);
+    expect(r.refused?.[0]).toMatchObject({
+      path,
+      repoPath: clone,
+      branch: 'guildwise/toy-1',
+      rule: 'unpushed',
+    });
+    expect(r.removedWorktrees).toEqual([{ path: second, repoPath: clone, branch: 'guildwise/toy-2' }]);
+    expect(path.startsWith(repo.clone)).toBe(false);
   });
 });
