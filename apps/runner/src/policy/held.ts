@@ -255,6 +255,9 @@ export const JOB_KEY_FIELDS = {
     'environmentProblem',
     // where the request came from (a CEO request, a conflict the server filed, ...): it decides what the job is for, so a changed origin asks again
     'origin',
+    // GWP-596: the request is for the platform project and the prompt carries the platform guard (what DevOps may not
+    // touch there); a yes given with the guard on never covers the job with it off, or the reverse
+    'platformGuard',
   ],
 } as const;
 
