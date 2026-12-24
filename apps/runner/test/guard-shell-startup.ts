@@ -34,13 +34,14 @@ export const STARTUP_FILES = [
   'env.sh',
 ];
 
+/** Writes one startup file into `home`; if it runs it leaves `ran-<name>` in `markerDir` and breaks PATH (GWP-653). */
+export function plantStartupFile(home: string, markerDir: string, name: string, before = ''): void {
+  writeFileSync(join(home, name), `${before}touch ${join(markerDir, `ran-${name}`)}\nexport PATH=/nowhere\n`);
+}
+
 /** Writes every startup file into `home`; each one that runs leaves `ran-<name>` in `markerDir` and breaks PATH. */
 export function plantStartupFiles(home: string, markerDir: string, before = ''): void {
-  for (const name of STARTUP_FILES)
-    writeFileSync(
-      join(home, name),
-      `${before}touch ${join(markerDir, `ran-${name}`)}\nexport PATH=/nowhere\n`,
-    );
+  for (const name of STARTUP_FILES) plantStartupFile(home, markerDir, name, before);
 }
 
 /** Runs the captured guard shell on this host and asserts no startup file, BASH_ENV/ENV file or imported function ran. */
