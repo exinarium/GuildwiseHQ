@@ -435,6 +435,33 @@ export function branchRefFence(cwd: string): string[] {
 }
 
 /**
+ * GWP-584: the folders on the path to this worktree's own branch (`refs/heads`, then each namespace folder above the branch
+ * file). The main-clone shield binds each one onto itself: a mount point cannot be renamed or removed, so the read-only
+ * branch fence below it cannot be moved aside together with its folder (a folder that holds mount points can be renamed;
+ * the mounts move with it). Empty for a detached HEAD (then `branchRefFence` binds all of `refs/heads` read-only).
+ */
+export function ownBranchDirs(cwd: string): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  const own = /^ref:\s*refs\/heads\/(.+)$/m.exec(readSmall(join(l.admin, 'HEAD')) ?? '')?.[1]?.trim();
+  if (!own) return [];
+  const heads = join(l.common, 'refs', 'heads');
+  const parts = own.split('/').slice(0, -1);
+  const out: string[] = [];
+  let dir = heads;
+  for (const part of ['', ...parts]) {
+    if (part) dir = join(dir, part);
+    try {
+      if (lstatSync(dir).isDirectory()) out.push(dir);
+      else break;
+    } catch {
+      break;
+    }
+  }
+  return out;
+}
+
+/**
  * gate-fixes-2 Rework 1 (D5): the file the runner writes in a clone's common `.git` before its first writer starts.
  * A clone that has it but no TipStore entry had a writer the store does not know about: it is never seeded (fail closed).
  * Writers cannot remove it (the common dir itself is outside every writer's write scope, and the fence lists it).
