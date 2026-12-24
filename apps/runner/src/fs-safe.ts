@@ -44,3 +44,9 @@ export function confineAny(roots: string[], target: string): string {
   }
   throw new PathConfinementError(`path ${target} is outside the runner's worktree directories`);
 }
+
+/** `child` is `root` or inside it, both already real, separator-aware. */
+export function underRoot(child: string, root: string): boolean {
+  const r = root.endsWith(sep) && root !== sep ? root.slice(0, -1) : root;
+  return child === r || child.startsWith(r === sep ? sep : r + sep);
+}

@@ -339,6 +339,12 @@ export interface RuntimeSession {
    * branches at the end of the shift.
    */
   otherBranchesFenced?: boolean;
+  /**
+   * GWP-652: the folders `aom file read|list` may read in this session. Set only by an adapter whose commands all run inside
+   * the runner's harness box with the shell limited to aom (the Codex CEO read box), so the box's masks apply to every read.
+   * Absent: `aom file` is not available.
+   */
+  inBoxReadRoots?: string[];
 }
 
 export interface ChatStartInput {
