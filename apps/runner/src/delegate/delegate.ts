@@ -251,6 +251,11 @@ export class DelegateRunner {
     this.log = deps.log ?? nullLogger;
   }
 
+  /** How many delegates of this caller run now. */
+  runningOf(callerId: string): number {
+    return this.running.get(callerId)?.size ?? 0;
+  }
+
   /** The caller ended (or was cancelled): its delegates stop and its count is forgotten. */
   endCaller(callerId: string, reason = 'caller ended'): void {
     for (const r of this.running.get(callerId) ?? []) {

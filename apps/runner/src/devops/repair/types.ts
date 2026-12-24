@@ -49,6 +49,8 @@ export interface ShiftControl {
     headSha: string;
     logDir: string;
     signal: AbortSignal;
+    /** The card's base (its changed paths narrow a unit run as in a handoff). */
+    baseBranch?: string;
   }): Promise<RepairCheckRun>;
 }
 

@@ -79,6 +79,7 @@ export const restartCheck: RepairAction<P> = {
         headSha: d.headSha,
         logDir: join(ctx.deps.dataDir, 'repairs', ctx.id, 'logs'),
         signal: ctx.signal ?? new AbortController().signal,
+        ...(ctx.target.card.workingBranch ? { baseBranch: ctx.target.card.workingBranch } : {}),
       });
     } finally {
       d.restored = await restoreWrites(wt, d.status);
