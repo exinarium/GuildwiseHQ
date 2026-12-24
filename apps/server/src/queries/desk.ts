@@ -33,6 +33,7 @@ import {
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
+import { withDecision } from '../desk/choices.ts';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
@@ -804,11 +805,14 @@ export async function listDesk(
   const items: DeskItemDto[] = [];
   for (const r of all)
     items.push(
-      await withPasskey(
-        db,
-        await withRelease(
+      withDecision(
+        await withPasskey(
           db,
-          await withPhase(db, withDigest(toDeskDto(r, userId, roles, dedup, orgRoles), digests), r),
+          await withRelease(
+            db,
+            await withPhase(db, withDigest(toDeskDto(r, userId, roles, dedup, orgRoles), digests), r),
+            r,
+          ),
           r,
         ),
         r,
@@ -1032,7 +1036,7 @@ export async function getDeskDto(
     r,
   );
   if (runners) await attachHolds(db, runners, [dto]);
-  return dto;
+  return withDecision(dto, r);
 }
 
 /** Raw row (with card columns) for command-side authorization. */

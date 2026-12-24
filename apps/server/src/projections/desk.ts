@@ -163,6 +163,12 @@ async function unblock(
   }
 }
 
+/** The item's data with the asker's one-line recommendation reason (kept in `data`, no own column). */
+const withReason = (
+  data: Record<string, unknown> | undefined,
+  reason: string | undefined,
+): Record<string, unknown> | undefined => (reason ? { ...(data ?? {}), recommendationReason: reason } : data);
+
 export const deskProjectors: Record<string, Projector> = {
   QuestionRaised: async (tx, e) => {
     const p = ev<'QuestionRaised'>(e).payload;
@@ -186,7 +192,7 @@ export const deskProjectors: Record<string, Projector> = {
       dedupLedgerIds: p.dedupLedgerIds,
       triageDeadline: p.triage?.deadline,
       heldFor: p.triage?.involvement,
-      data: p.data,
+      data: withReason(p.data, p.recommendationReason),
       addresseeUserId: p.addresseeUserId,
       topic: p.topic,
       subjectKey: p.subjectKey,
@@ -211,7 +217,7 @@ export const deskProjectors: Record<string, Projector> = {
       pinned: p.pinned,
       triageDeadline: p.triage?.deadline,
       heldFor: p.triage?.involvement,
-      data: p.data,
+      data: withReason(p.data, p.recommendationReason),
       chatThreadId: p.chatThreadId,
       addresseeUserId: p.addresseeUserId,
       subjectKey: p.subjectKey,
