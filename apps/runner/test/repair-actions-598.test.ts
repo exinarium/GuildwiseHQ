@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dropWorktreeHolder, holdWorktree, worktreeHolders } from '../src/adapters/sandbox-placeholders.ts';
@@ -404,9 +404,32 @@ describe('repair: reinstall-packages (GWP-581)', () => {
       { action: 'reinstall-packages', params: {} },
     );
     expect(r.decision).not.toBe('done');
-    expect(r.report).toContain('--online');
+    expect(r.report).not.toContain('--online');
+    expect(r.report).toContain('aom devops install');
     expect(existsSync(join(f.wt, 'packages/a/node_modules/dup/index.d.ts'))).toBe(true);
     expect(existsSync(join(f.wt, 'node_modules/dup/index.d.ts'))).toBe(true);
+  });
+
+  it('refuses --online before any backup: nothing moved, the installer never runs', async () => {
+    const f = fixture(GWP581);
+    dupInstall(f.wt, true);
+    let ran = 0;
+    const r = await runRepair(
+      {
+        ...f.deps,
+        install: async () => {
+          ran++;
+          return [{ label: 'x', ok: true, ms: 1, output: '' }];
+        },
+      },
+      { action: 'reinstall-packages', params: { online: true } },
+    );
+    expect(r.decision).toBe('refused');
+    expect(r.refusal?.rule).toBe('online_install');
+    expect(r.refusal?.text).toContain('aom devops install');
+    expect(ran).toBe(0);
+    expect(existsSync(join(f.wt, 'packages/a/node_modules/dup/index.d.ts'))).toBe(true);
+    expect(existsSync(join(f.dataDir, 'repair-installs')) ? readdirSync(join(f.dataDir, 'repair-installs')) : []).toEqual([]);
   });
 
   it('refuses an uncommitted lockfile and another install in the folder, and while a shift works there', async () => {
@@ -465,7 +488,6 @@ describe('the reinstall install runner', () => {
     const out = await run({
       worktree: '/w',
       steps: [{ dir: 'core', tool: 'pnpm', args: ['install', '--frozen-lockfile', '--offline'] }],
-      online: false,
       signal: new AbortController().signal,
     });
     expect(out[0]?.ok).toBe(true);
@@ -481,12 +503,5 @@ describe('the reinstall install runner', () => {
         ],
       },
     ]);
-    const online = await run({
-      worktree: '/w',
-      steps: [{ dir: '.', tool: 'npm', args: ['ci'] }],
-      online: true,
-      signal: new AbortController().signal,
-    });
-    expect(online[0]?.ok).toBe(false);
   });
 });

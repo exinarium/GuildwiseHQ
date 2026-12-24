@@ -73,7 +73,6 @@ export interface InstallStep {
 export type InstallRunner = (input: {
   worktree: string;
   steps: InstallStep[];
-  online: boolean;
   signal: AbortSignal;
 }) => Promise<Array<{ label: string; ok: boolean; ms: number; output: string }>>;
 

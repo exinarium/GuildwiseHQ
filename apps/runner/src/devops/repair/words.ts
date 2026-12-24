@@ -48,6 +48,8 @@ const TEXTS: Record<string, string> = {
     'The backup folder is on another disk; the installed packages cannot be kept for an undo, so nothing was moved.',
   tracked_modules: 'A node_modules folder is tracked by git; reinstall-packages never moves tracked files.',
   not_node: 'reinstall-packages handles Node workspaces only (pnpm, npm, yarn, bun).',
+  online_install:
+    'reinstall-packages installs offline from the package store only; a registry install is not a repair action. The card\'s next shift asks for the locked install with `aom devops install <tool>`. Nothing was moved.',
   unsupported: 'This workstation cannot run that repair.',
 };
 

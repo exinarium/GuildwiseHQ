@@ -100,7 +100,7 @@ function repairParamsOf(p: Parsed): Record<string, unknown> {
 }
 
 const REPAIR_USAGE =
-  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages [--online] | clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, max 10>]  [--dry-run]';
+  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages |clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, max 10>]  [--dry-run]';
 
 export interface AomIo {
   out(s: string): void;

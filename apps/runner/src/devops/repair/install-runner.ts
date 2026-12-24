@@ -19,21 +19,10 @@ export function prepareInstallRunner(o: {
 }): InstallRunner {
   const prepare = o.prepare ?? prepareWorktree;
   const now = o.now ?? Date.now;
-  return async ({ worktree, steps, online, signal }) => {
+  return async ({ worktree, steps, signal }) => {
     const out: Array<{ label: string; ok: boolean; ms: number; output: string }> = [];
     for (const step of steps) {
       const label = `${step.dir === '.' || step.dir === '' ? '' : `${step.dir}: `}${step.tool} ${step.args.join(' ')}`;
-      if (online) {
-        // the run-step sandbox has no network: a registry install is not run from here
-        out.push({
-          label,
-          ok: false,
-          ms: 0,
-          output:
-            'an install from the registries cannot run in the repair sandbox; ask DevOps to run aom devops install',
-        });
-        break;
-      }
       const t = now();
       const r = await prepare({
         worktree,

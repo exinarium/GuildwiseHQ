@@ -39,9 +39,9 @@ const LOCKFILES: Array<[string, Tool]> = [
   ['bun.lockb', 'bun'],
 ];
 
-/** The frozen form of each tool's install: it never rewrites the lockfile. */
-export function frozenInstallArgs(tool: Tool, online: boolean, yarnBerry = false): string[] {
-  const off = online ? [] : ['--offline'];
+/** The frozen, offline form of each tool's install: it never rewrites the lockfile and never fetches. */
+export function frozenInstallArgs(tool: Tool, yarnBerry = false): string[] {
+  const off = ['--offline'];
   switch (tool) {
     case 'pnpm':
       return ['install', '--frozen-lockfile', ...off];
@@ -53,6 +53,13 @@ export function frozenInstallArgs(tool: Tool, online: boolean, yarnBerry = false
       return ['install', '--frozen-lockfile'];
   }
 }
+
+/**
+ * What a failed offline reinstall tells DevOps: the package store lacks something, and a registry install is not a repair
+ * action; it goes through the locked-dependency install, which fetches from the allowed registries.
+ */
+const OFFLINE_FAILED =
+  'the package store may lack a package; a registry install is not a repair action: the card\'s next shift asks for the locked install from the allowed registries with `aom devops install <tool>`';
 
 export const installsRoot = (dataDir: string): string => join(dataDir, 'repair-installs');
 
@@ -127,7 +134,6 @@ interface Data {
   roots: Array<{ dir: string; tool: Tool; lockfile: string; sha256: string; berry: boolean }>;
   modules: string[];
   status: string[];
-  online: boolean;
   steps?: Array<{ label: string; ok: boolean; ms: number }>;
 }
 
@@ -157,9 +163,11 @@ export const reinstallPackages: RepairAction<P> = {
   name: 'reinstall-packages',
   params: ReinstallPackagesParamsSchema,
   summary:
-    'reinstall-packages [--online]: move every node_modules aside and reinstall from the committed lockfile, frozen and offline',
+    'reinstall-packages: move every node_modules aside and reinstall from the committed lockfile, frozen and offline',
   long: { budgetMs: REINSTALL_BUDGET_MS },
   async plan(ctx, p) {
+    // the repair sandbox has no network: a registry install is refused here, before anything is moved
+    if (p.online === true) return { refused: refusal('online_install') };
     const wt = ctx.target.worktree;
     const sub = (ctx.target.card.projectPath ?? '').replace(/^\.?\/*/, '').replace(/\/+$/, '');
     if (sub.split('/').includes('..')) return { refused: refusal('other_project', sub) };
@@ -192,13 +200,10 @@ export const reinstallPackages: RepairAction<P> = {
       roots: [{ dir: sub || '.', tool, lockfile: lockRel, sha256: sha256(lockAbs), berry }],
       modules,
       status: await statusOf(wt),
-      online: p.online === true,
     };
     return {
       touches: { refs: [], head: false, index: false, worktreeFiles: false, files: [lockAbs] },
-      describe: `reinstall the packages of ${sub || 'the worktree'} from ${lockRel} with ${tool}, frozen${
-        data.online ? '' : ' and offline'
-      }, after moving ${modules.length} node_modules folder(s) aside`,
+      describe: `reinstall the packages of ${sub || 'the worktree'} from ${lockRel} with ${tool}, frozen and offline, after moving ${modules.length} node_modules folder(s) aside`,
       data: data as unknown as Record<string, unknown>,
     };
   },
@@ -241,23 +246,18 @@ export const reinstallPackages: RepairAction<P> = {
     const steps: InstallStep[] = data.roots.map((r) => ({
       dir: r.dir,
       tool: r.tool,
-      args: frozenInstallArgs(r.tool, data.online, r.berry),
+      args: frozenInstallArgs(r.tool, r.berry),
     }));
     const out = await install({
       worktree: ctx.target.worktree,
       steps,
-      online: data.online,
       signal: ctx.signal ?? new AbortController().signal,
     });
     data.steps = out.map((s) => ({ label: s.label, ok: s.ok, ms: s.ms }));
     const bad = out.find((s) => !s.ok);
     if (bad)
       throw new Error(
-        `${bad.label} failed: ${bad.output.trim().split('\n').slice(-5).join(' / ').slice(0, 600)}${
-          data.online
-            ? ''
-            : '; ask again with --online to fetch what the store lacks from the allowed registries'
-        }`,
+        `${bad.label} failed: ${bad.output.trim().split('\n').slice(-5).join(' / ').slice(0, 600)}; ${OFFLINE_FAILED}`,
       );
   },
   async verify(ctx, plan) {
@@ -276,9 +276,7 @@ export const reinstallPackages: RepairAction<P> = {
     const wt = ctx.target.worktree;
     const stray = data.modules.filter((m) => !existsSync(join(wt, m)));
     plan.describe = [
-      `reinstalled the packages from ${data.roots.map((r) => r.lockfile).join(', ')} (${
-        data.online ? 'registry' : 'offline'
-      }); lockfile unchanged (sha256 ${data.roots.map((r) => r.sha256.slice(0, 12)).join(', ')})`,
+      `reinstalled the packages from ${data.roots.map((r) => r.lockfile).join(', ')} (offline); lockfile unchanged (sha256 ${data.roots.map((r) => r.sha256.slice(0, 12)).join(', ')})`,
       data.modules.length
         ? `moved aside: ${data.modules.map((m) => (stray.includes(m) ? `${m} (stray, not recreated)` : m)).join(', ')}`
         : 'no node_modules folder was there',
@@ -289,7 +287,7 @@ export const reinstallPackages: RepairAction<P> = {
       lockfiles: data.roots.map((r) => ({ path: r.lockfile, sha256: r.sha256 })),
       moved: data.modules.map((m) => ({ path: m, stray: stray.includes(m) })),
       steps: data.steps ?? [],
-      source: data.online ? 'registry' : 'offline',
+      source: 'offline',
     });
   },
   async restoreExtra(ctx, raw) {

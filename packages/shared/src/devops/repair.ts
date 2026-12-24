@@ -74,7 +74,7 @@ export const RemoveEmptyRefParamsSchema = z
   })
   .strict();
 export const UndoParamsSchema = z.object({ id: z.string().regex(REPAIR_ID) }).strict();
-/** reinstall-packages: from the committed lockfile, frozen; `online` allows the registry fallback (allowed sources only). */
+/** reinstall-packages: from the committed lockfile, frozen and offline; `online` is accepted only to be refused clearly (no registry install in a repair). */
 export const ReinstallPackagesParamsSchema = z.object({ online: z.boolean().optional() }).strict();
 /** clear-stopped-shift: default is the one stopped shift the runner holds for the card. */
 export const ClearStoppedShiftParamsSchema = z.object({ shift: z.string().uuid().optional() }).strict();
