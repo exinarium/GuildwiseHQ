@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CODEX_SHELL_TOOLS, CodexAdapter } from '../src/adapters/codex.ts';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
 import { CodexRuntimeConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
+import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
@@ -32,7 +33,26 @@ import { sealWs } from './seal-helpers.ts';
  * guard audit record AND a ledger entry `proxy:requested <call id>#1`. The refusal of DevOps on Codex stays in force
  * (`CODEX_GUARD_SHELL_PROVEN` is empty) until this proof has passed on a devbox with 0.163.0 (and 0.180.0), and the run is
  * the owner's: AOM_CODEX_REAL_BIN=<bin> pnpm --dir apps/runner exec vitest run test/codex-devops-guard-real.test.ts
+ *
+ * The guard shell runs `aom devops-guard --shell-check` inside the box. From source that is tsx, which cannot load in the box
+ * (exit 126, ERR_MODULE_NOT_FOUND), so this test runs the bundled CLI (`apps/runner/dist/aom.mjs`, build it first with
+ * `pnpm --dir apps/runner build`) and skips when it is missing. The guard reports every command over the runner's IPC (the
+ * `devops.audit` rpc): the test runs its own IpcServer and reads the audit records from the rpc calls it received.
  */
+
+/** The bundled `aom` CLI the guard shell runs in the box (product code is not changed for the test). */
+const AOM_DIST = vi.hoisted(
+  // normalized (no `..`): the box binds the script's folder read-only
+  () => `${import.meta.dirname.replace(/\/test\/?$/, '')}/dist/aom.mjs`,
+);
+vi.mock('../src/shims.ts', async (orig) => {
+  const real = await orig<typeof import('../src/shims.ts')>();
+  return {
+    ...real,
+    selfCommand: (script: 'aom' | 'mock-agent' | 'aom-runner') =>
+      script === 'aom' ? [process.execPath, AOM_DIST] : real.selfCommand(script),
+  };
+});
 
 const BIN = process.env.AOM_CODEX_REAL_BIN;
 const binOk = !!BIN && existsSync(BIN);
@@ -41,15 +61,57 @@ const skipWhy = !BIN
   ? 'AOM_CODEX_REAL_BIN is not set (the path of the Codex 0.163 binary)'
   : !binOk
     ? `the Codex binary ${BIN} does not exist here`
-    : !bwrapOk
-      ? 'bubblewrap cannot create a namespace here (the harness sandbox probe failed)'
-      : '';
+    : !existsSync(AOM_DIST)
+      ? `the bundled aom CLI ${AOM_DIST} is missing: run pnpm --dir apps/runner build first`
+      : !bwrapOk
+        ? 'bubblewrap cannot create a namespace here (the harness sandbox probe failed)'
+        : '';
 if (skipWhy) console.info(`codex-devops-guard-real skipped: ${skipWhy}`);
 
 const servers: Server[] = [];
-afterAll(() => {
-  for (const s of servers) s.close();
+const ipc = new IpcServer();
+beforeAll(async () => {
+  if (skipWhy) return;
+  await ipc.start();
+  await ipc.startSocket();
 });
+afterAll(async () => {
+  for (const s of servers) s.close();
+  await ipc.stop();
+});
+
+/** One guard audit record as the guard shell sends it in the `devops.audit` rpc. */
+interface AuditEntry {
+  command?: string;
+  decision?: string;
+  rule?: string;
+}
+
+/** Registers the shift with the IPC server; every `devops.audit` entry the guard sends lands in `audit`. */
+function ipcShift(): { env: Record<string, string>; audit: AuditEntry[]; done: () => void } {
+  const audit: AuditEntry[] = [];
+  const token = ipc.registerShift({
+    report: async () => ({ status: 501, error: 'not used by this proof' }),
+    rpc: async (req) => {
+      if (req.method === 'devops.audit') {
+        const entries = (req.params as { entries?: AuditEntry[] } | undefined)?.entries;
+        if (Array.isArray(entries)) audit.push(...entries);
+        return { ok: true, result: { recorded: Array.isArray(entries) ? entries.length : 0 } };
+      }
+      return { ok: false, error: `${req.method} is not served by this proof` };
+    },
+  });
+  return {
+    env: {
+      AOM_IPC_URL: ipc.url,
+      ...(ipc.socketPath ? { AOM_IPC_SOCKET: ipc.socketPath } : {}),
+      AOM_SHIFT_TOKEN: token,
+      AOM_SHIFT_ID: SHIFT,
+    },
+    audit,
+    done: () => ipc.revoke(token),
+  };
+}
 
 const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a8';
 const SHIFT = '019e3f6a-7b1c-7a2d-8c3e-0123456789c8';
@@ -194,6 +256,15 @@ function fakeApi(script: Call[], form: 'exec' | 'function') {
   );
 }
 
+describe('the proof setup', () => {
+  it('the guard shell in the box runs the bundled aom CLI, not tsx from source', async () => {
+    const { selfCommand } = await import('../src/shims.ts');
+    expect(selfCommand('aom')).toEqual([process.execPath, AOM_DIST]);
+    expect(AOM_DIST).not.toContain('..');
+    expect(AOM_DIST.endsWith('/apps/runner/dist/aom.mjs')).toBe(true);
+  });
+});
+
 describe.skipIf(!!skipWhy)(
   'GWP-576 (R4): the real Codex as DevOps in the outer box goes through the guard shell',
   () => {
@@ -205,8 +276,10 @@ describe.skipIf(!!skipWhy)(
       const sb = await ensureSandbox(paths, A, 'Ops');
       const cwd = join(sb.root, 'devops', REQUEST);
       mkdirSync(cwd, { recursive: true });
-      const out = join(cwd, 'out');
+      // the markers go to the box's own temp folder: the guard refuses writes in the request folder (path_denied)
+      const out = join(sb.tmp, REQUEST, 'out');
       mkdirSync(out, { recursive: true });
+      const shift = ipcShift();
       const script = calls(out);
       const api = await fakeApi(script, form);
       const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
@@ -250,7 +323,7 @@ describe.skipIf(!!skipWhy)(
           permissions: PERMS,
           isDevops: true,
         },
-        env: { PATH: '/usr/bin:/bin', HOME: sb.home },
+        env: { PATH: '/usr/bin:/bin', HOME: sb.home, ...shift.env },
         maxShiftMinutes: 5,
         boxRequestId: REQUEST,
         devopsBox: false,
@@ -265,15 +338,14 @@ describe.skipIf(!!skipWhy)(
         },
       } as never);
       const events: unknown[] = [];
-      for await (const e of s.events()) events.push(e);
+      try {
+        for await (const e of s.events()) events.push(e);
+      } finally {
+        shift.done();
+      }
 
-      const auditFile = join(paths.logs, 'devops-audit.jsonl');
-      const audit = existsSync(auditFile)
-        ? readFileSync(auditFile, 'utf8')
-            .split('\n')
-            .filter(Boolean)
-            .map((l) => JSON.parse(l) as { command?: string; decision?: string })
-        : [];
+      // the guard's audit records, as the runner received them over the IPC (`devops.audit`)
+      const audit = shift.audit;
       const report = {
         model,
         form,

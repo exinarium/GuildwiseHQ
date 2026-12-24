@@ -492,3 +492,24 @@ custom tool) still refuses the request. The profile drops `stream_options` (an o
 `features.multi_agent`, `features.sleep_tool` and `features.goals` are switched off in the box overrides. The response gate now
 refuses a bare-CR line ending, reads JSON argument keys without a prototype (`__proto__` is an ordinary unknown key), and gates every
 2xx or event-stream answer. DevOps on Codex stays refused until the proof passes on devbox.
+
+## Second devbox run (commit 0e7140b2c) and the changes it caused
+
+The proof ran with the real Codex 0.163.0 and 0.180.0 and failed. Four causes, one in the product and three in the test:
+
+- Product: Codex puts `internal_chat_message_metadata_passthrough` on every history item, not only on `message` items
+  (`function_call`, `custom_tool_call` and their outputs carry it too). The profile dropped it from messages only, so the second
+  request of a shift (the first one with a tool call in its history) was refused with 403. The profile now drops the key from
+  every input item; without the profile the key is still refused.
+- Test: the guard shell runs `aom devops-guard --shell-check` in the box. From source that is tsx, which does not load in the
+  box (exit 126, `ERR_MODULE_NOT_FOUND`). The proof now runs the bundled CLI (`apps/runner/dist/aom.mjs`, a mock of
+  `selfCommand('aom')` in the test only) and skips with a clear reason when the bundle is missing.
+- Test: the guard reports every command through the runner's IPC (`devops.audit`); with no IPC in the test it answered
+  `audit_unavailable`. The proof now runs its own `IpcServer` (TCP and Unix socket, one registered shift) and reads the audit
+  records from the rpc calls it receives, not from `logs/devops-audit.jsonl`.
+- Test: the guard refuses writes in the request folder (`path_denied`), so the marker files now go to the box's temp folder
+  (`<sandbox tmp>/<request>/out`).
+
+DevOps on Codex stays refused (`devopsBoxRefused`, `CODEX_GUARD_SHELL_PROVEN = []`) until the proof passes on devbox. Before the
+next run: `pnpm --dir apps/runner build`, then
+`AOM_CODEX_REAL_BIN=<bin> pnpm --dir apps/runner exec vitest run test/codex-devops-guard-real.test.ts`.
