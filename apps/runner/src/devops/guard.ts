@@ -1,3 +1,18 @@
+/**
+ * Guardrails of the DevOps engineer (the one agent that runs outside the OS sandbox, as the user). Enforced by a Claude
+ * Code PreToolUse hook on every Bash command (`aom devops-guard`, wired in claude-policy.ts):
+ *
+ * - always refused: deleting outside the worktrees and the runner's data folders, disk and partition tools, user, sudo
+ *   and password changes (nothing on the runner runs as root since 1.10.0), force-pushing a protected branch, dropping a database;
+ * - refused unless the manager approved that exact command: anything that leaves this workstation (ssh, scp, rsync to a
+ *   remote, docker against another host, kubectl, cloud CLIs): the message says to ask with `aom devops-approval`;
+ * - every command, allowed or refused, is appended to an audit log on the workstation and reported to the server.
+ *
+ * The guard reads the command line only. What an interpreter or a script file does (`python3 -c`,
+ * `awk 'BEGIN{system()}'`, `bash file.sh`, `source file`) is out of its scope: the OS sandbox is the boundary there. The
+ * classifier looks through pipes, `&&`, `;`, subshells, groups, substitutions, `bash -c`, `eval`, `trap`, text fed to a
+ * shell, variables set on the line and the wrappers in `WRAPPER_SPECS`. Where it cannot tell what runs, it refuses.
+ */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -16,21 +31,6 @@ import { type AccessRead, type GuardGitHubLimit, readGuardLimit } from '../forge
 import { boundAccess, checkGitHubRepo, type RepoOp, type RepoTarget } from '../forge/repo-limit.ts';
 import { redactSecrets } from '../redact.ts';
 import { homeSecretPaths, isHomeSecretPath } from './home-secrets.ts';
-
-/**
- * Guardrails of the DevOps engineer (the one agent that runs outside the OS sandbox, as the user). Enforced by a Claude
- * Code PreToolUse hook on every Bash command (`aom devops-guard`, wired in claude-policy.ts):
- *
- * - always refused: deleting outside the worktrees and the runner's data folders, disk and partition tools, user, sudo
- *   and password changes (nothing on the runner runs as root since 1.10.0), force-pushing a protected branch, dropping a database;
- * - refused unless the manager approved that exact command: anything that leaves this workstation (ssh, scp, rsync to a
- *   remote, docker against another host, kubectl, cloud CLIs): the message says to ask with `aom devops-approval`;
- * - every command, allowed or refused, is appended to an audit log on the workstation and reported to the server.
- *
- * This is a guardrail for an agent that follows instructions, not a security boundary against one that is trying to get
- * around it (`python -c`, a script it wrote itself). The classifier reads the shell command line: pipes, `&&`, `;`,
- * `$( )`, backticks, `bash -c`, `eval` and common wrappers (`env`, `nohup`, `timeout`, `xargs`) are looked through.
- */
 
 export interface GuardConfig {
   sessionRef: string;
@@ -198,6 +198,25 @@ export interface ShellSegment extends Segment {
   subs: string[];
   /** Heredoc bodies fed to this segment. */
   heredocs: Array<{ body: string; quoted: boolean }>;
+  /** Per word: the word as written (quotes kept), for the variable expander. */
+  rawWords: string[];
+  /** Per word: it holds an expansion (`$NAME`, `${..}`, `$( )`, backticks) outside single quotes. */
+  dyn: boolean[];
+  /** Per word: it holds an unquoted glob (`*`, `?`, `[..]`) or a brace expansion (`{a,b}`, `{1..3}`). */
+  glob: boolean[];
+  /** Targets of `<`, `N<` and `<>` (`<>` is also kept in `redirects`: it can create the file). */
+  inputs: string[];
+  /** Here-string words (`<<< word`). */
+  herestrings: Array<{ text: string; dyn: boolean }>;
+  /** The raw text is not what the shell runs (`$'..'`, `$"..."`, `\`+newline): it never matches an approval. */
+  rewritten: boolean;
+  /**
+   * Stdin from a pipe: the index of the single simple segment feeding it, 'compound' when a group, a compound or several
+   * commands feed it, null when it is not piped.
+   */
+  pipeFrom: number | 'compound' | null;
+  /** The operator in front of this segment (`&&`, `||`, `|`, `&`, `;`), null at the start of the line or a group. */
+  opBefore: string | null;
 }
 
 export interface ParsedShellLine {
@@ -206,6 +225,8 @@ export interface ParsedShellLine {
   error: string | null;
   /** The line has a subshell, a group, a shell keyword, a function definition or a case. */
   compound: boolean;
+  /** GWP-641: the line has a pipe or a background `&` (their parts were wrapped in scopes of their own). */
+  wrapped?: boolean;
 }
 
 /**
@@ -233,6 +254,74 @@ const RESERVED = new Set([
 const ARRAY_ASSIGN = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=$/;
 const MAX_SHELL_NESTING = 32;
 
+const SIMPLE_ESCAPES: Record<string, string> = {
+  a: '\x07',
+  b: '\b',
+  e: '\x1b',
+  E: '\x1b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+  '\\': '\\',
+  "'": "'",
+  '"': '"',
+  '?': '?',
+};
+
+/**
+ * GWP-641: decodes backslash escapes the way bash does for `$'..'` (`ansi-c`), `echo -e` (`echo`) and `printf` formats and
+ * `%b` (`printf`). Unknown escapes are kept as written.
+ */
+export function decodeEscapes(s: string, mode: 'ansi-c' | 'echo' | 'printf'): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i] as string;
+    if (ch !== '\\' || i + 1 >= s.length) {
+      out += ch;
+      continue;
+    }
+    const n = s[i + 1] as string;
+    if (mode !== 'ansi-c' && (n === "'" || n === '?' || (mode === 'echo' && n === '"'))) {
+      out += ch + n;
+      i++;
+      continue;
+    }
+    if (n in SIMPLE_ESCAPES) {
+      out += SIMPLE_ESCAPES[n];
+      i++;
+      continue;
+    }
+    if (mode === 'echo' && n === 'c') break;
+    const oct =
+      mode === 'echo' ? /^0([0-7]{0,3})/.exec(s.slice(i + 1)) : /^([0-7]{1,3})/.exec(s.slice(i + 1));
+    if (oct) {
+      out += String.fromCharCode(Number.parseInt(oct[1] || '0', 8) & 0xff);
+      i += oct[0].length;
+      continue;
+    }
+    const hex =
+      /^x([0-9a-fA-F]{1,2})/.exec(s.slice(i + 1)) ??
+      /^u([0-9a-fA-F]{1,4})/.exec(s.slice(i + 1)) ??
+      /^U([0-9a-fA-F]{1,8})/.exec(s.slice(i + 1));
+    if (hex) {
+      const code = Number.parseInt(hex[1] as string, 16);
+      out += code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      i += hex[0].length;
+      continue;
+    }
+    if (n === 'c' && mode === 'ansi-c' && i + 2 < s.length) {
+      out += String.fromCharCode((s.charCodeAt(i + 2) & 0x1f) as number);
+      i += 2;
+      continue;
+    }
+    out += ch + n;
+    i++;
+  }
+  return out;
+}
+
 interface PendingHeredoc {
   delim: string;
   strip: boolean;
@@ -250,17 +339,20 @@ function lexShell(
   nested: boolean,
   lenient: boolean,
   depth: number,
+  flat = false,
 ): ParsedShellLine & { end: number } {
   if (depth > MAX_SHELL_NESTING)
     return {
       segments: [],
       error: lenient ? null : 'too many nested substitutions',
       compound: true,
+      wrapped: false,
       end: text.length,
     };
   const segs: ShellSegment[] = [];
   let error: string | null = null;
   let compound = false;
+  let wrapped = false;
   const fail = (what: string) => {
     if (!lenient && error === null) error = what;
   };
@@ -274,6 +366,29 @@ function lexShell(
   let wordRawStart = 0;
   let raw = '';
   let redirectNext = false;
+  let inputNext = false;
+  let herestringNext = false;
+  let rawWords: string[] = [];
+  let dyn: boolean[] = [];
+  let glob: boolean[] = [];
+  let inputs: string[] = [];
+  let herestrings: ShellSegment['herestrings'] = [];
+  let rewritten = false;
+  let curDyn = false;
+  let curGlob = false;
+  let opBefore: string | null = null;
+  // GWP-641: pipeline parts and `&` lists run in a subshell: they are wrapped in synthetic scopes. `listStart` is the
+  // first segment of the current and-or list, `elemStart` of the current pipeline element, `elemPiped` what feeds it.
+  let listStart = 0;
+  let elemStart = 0;
+  let elemPiped: number | 'compound' | null = null;
+  let elemFrame = false;
+  const frames: Array<{
+    paren: boolean;
+    listStart: number;
+    elemStart: number;
+    elemPiped: number | 'compound' | null;
+  }> = [];
   let expectFuncName = false;
   /** After the `time` keyword (`time`) or `time -p` (`p`): bash also takes `-p` and then `--`, both dropped. */
   let afterTime: 'time' | 'p' | false = false;
@@ -293,7 +408,45 @@ function lexShell(
       wordRawStart = raw.length;
     }
   };
-  const atCommand = () => words.length === 0 && !inWord && !redirectNext;
+  const atCommand = () => words.length === 0 && !inWord && !redirectNext && !inputNext && !herestringNext;
+  /** GWP-641: segments from `from` on run in a subshell of their own (a pipeline part, a background list). */
+  const wrap = (from: number) => {
+    if (from >= segs.length) return;
+    wrapped = true;
+    if (flat) return;
+    const id = nextScope++;
+    for (let k = from; k < segs.length; k++) (segs[k] as ShellSegment).scopes.splice(scopes.length, 0, id);
+  };
+  const endElem = () => {
+    if (elemPiped !== null) wrap(elemStart);
+    elemStart = segs.length;
+    elemPiped = null;
+    elemFrame = false;
+  };
+  const pipeOp = () => {
+    const single = segs.length - elemStart === 1 && !elemFrame;
+    wrap(elemStart);
+    elemPiped = single ? elemStart : 'compound';
+    elemStart = segs.length;
+    elemFrame = false;
+  };
+  const openFrame = (paren: boolean) => {
+    elemFrame = true;
+    frames.push({ paren, listStart, elemStart, elemPiped });
+    listStart = segs.length;
+    elemStart = segs.length;
+    elemPiped = null;
+  };
+  const closeFrame = (paren: boolean) => {
+    const top = frames[frames.length - 1];
+    if (!top || top.paren !== paren) return;
+    endElem();
+    frames.pop();
+    listStart = top.listStart;
+    elemStart = top.elemStart;
+    elemPiped = top.elemPiped;
+    elemFrame = true;
+  };
   /** A `{ ` group or a `(` subshell starts at `p` (after blanks). */
   const groupFollows = (p: number): boolean => {
     let j = p;
@@ -335,8 +488,10 @@ function lexShell(
     }
     if (LEADING_WORDS.has(w) || FUNC_HEADER.test(w)) {
       compound = true;
+      if (w === '{' || w === 'if' || w === 'while' || w === 'until') openFrame(false);
       return true;
     }
+    if (w === 'for' || w === 'select') openFrame(false);
     if (w === 'function') {
       compound = true;
       expectFuncName = true;
@@ -344,12 +499,14 @@ function lexShell(
     }
     if (CLOSING_WORDS.has(w)) {
       compound = true;
+      closeFrame(false);
       if (w === 'esac') cases.pop();
       closeAfter = true;
       return true;
     }
     if (w === 'case') {
       compound = true;
+      openFrame(false);
       cases.push('header');
     }
     return false;
@@ -360,29 +517,71 @@ function lexShell(
       redirects.length > 0 ||
       subs.length > 0 ||
       heredocs.length > 0 ||
+      inputs.length > 0 ||
+      herestrings.length > 0 ||
       pending.some((p) => p.into === heredocs)
-    )
-      segs.push({ words, raw: raw.trim(), redirects, scopes: [...scopes], subs, heredocs });
+    ) {
+      const pipeFrom =
+        elemPiped !== null && segs.length === elemStart
+          ? elemPiped
+          : elemPiped !== null || frames.some((f) => f.elemPiped !== null)
+            ? 'compound'
+            : null;
+      segs.push({
+        words,
+        raw: raw.trim(),
+        redirects,
+        scopes: [...scopes],
+        subs,
+        heredocs,
+        rawWords,
+        dyn,
+        glob,
+        inputs,
+        herestrings,
+        rewritten,
+        pipeFrom,
+        opBefore,
+      });
+      opBefore = null;
+    }
     words = [];
     redirects = [];
     subs = [];
     heredocs = [];
+    rawWords = [];
+    dyn = [];
+    glob = [];
+    inputs = [];
+    herestrings = [];
+    rewritten = false;
     raw = '';
   };
   const endWord = () => {
     if (inWord && (cur !== '' || curQuoted)) {
-      if (redirectNext) {
-        redirects.push(cur);
+      if (redirectNext || inputNext) {
+        if (redirectNext) redirects.push(cur);
+        if (inputNext) inputs.push(cur);
         redirectNext = false;
+        inputNext = false;
+      } else if (herestringNext) {
+        herestrings.push({ text: cur, dyn: curDyn });
+        herestringNext = false;
       } else if (!curQuoted && words.length === 0 && reserved(cur)) {
         raw = raw.slice(0, wordRawStart);
       } else if (!curQuoted && cur === '()' && words.length === 1 && FUNC_NAME.test(words[0] as string)) {
         // `f () { ...; }`: a function header, the body follows at command position
         compound = true;
         words = [];
+        rawWords = [];
+        dyn = [];
+        glob = [];
         raw = '';
       } else {
         words.push(cur);
+        rawWords.push(raw.slice(wordRawStart));
+        dyn.push(curDyn);
+        glob.push(curGlob && cur !== '[' && cur !== '[[');
         if (!curQuoted && cur === 'in' && words[0] === 'case' && cases[cases.length - 1] === 'header') {
           cases[cases.length - 1] = 'pattern';
           closeAfter = true;
@@ -391,6 +590,8 @@ function lexShell(
     }
     cur = '';
     curQuoted = false;
+    curDyn = false;
+    curGlob = false;
     inWord = false;
     if (closeAfter) {
       closeAfter = false;
@@ -403,7 +604,7 @@ function lexShell(
   };
   /** `$(`, `<(` or `>(` with `(` at `open`: records the inner command line, returns the index of its `)`. */
   const readSub = (open: number): number => {
-    const inner = lexShell(text, open + 1, true, lenient, depth + 1);
+    const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat);
     if (inner.error) fail(inner.error);
     subs.push(text.slice(open + 1, inner.end));
     return inner.end;
@@ -490,6 +691,7 @@ function lexShell(
   const take = (from: number, to: number) => {
     begin();
     const part = text.slice(from, to + 1);
+    if (/^[$`<>]/.test(part)) curDyn = true;
     cur += part;
     raw += part;
   };
@@ -512,7 +714,7 @@ function lexShell(
         if (text[i + 1] !== '\n') {
           cur += text[i + 1];
           raw += c + text[i + 1];
-        }
+        } else rewritten = true;
         i++;
       } else if (c === '$' && text[i + 1] === '(') {
         const e = readSub(i + 1);
@@ -523,6 +725,7 @@ function lexShell(
         take(i, e);
         i = e;
       } else {
+        if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
         cur += c;
         raw += c;
       }
@@ -563,6 +766,35 @@ function lexShell(
       i = j;
       continue;
     }
+    if (c === '$' && text[i + 1] === "'") {
+      // GWP-641: ANSI-C quoting: the shell runs the decoded text
+      let j = i + 2;
+      let body = '';
+      for (; j < text.length && text[j] !== "'"; j++) {
+        if (text[j] === '\\' && j + 1 < text.length) {
+          body += text.slice(j, j + 2);
+          j++;
+        } else body += text[j];
+      }
+      if (j >= text.length) fail('an unterminated quote');
+      begin();
+      cur += decodeEscapes(body, 'ansi-c');
+      raw += text.slice(i, j + 1);
+      curQuoted = true;
+      rewritten = true;
+      i = j;
+      continue;
+    }
+    if (c === '$' && text[i + 1] === '"') {
+      // GWP-641: `$"..."` (a translated string) is read like "..."
+      begin();
+      q = '"';
+      curQuoted = true;
+      rewritten = true;
+      raw += '$"';
+      i++;
+      continue;
+    }
     if (c === "'" || c === '"') {
       begin();
       q = c;
@@ -576,7 +808,7 @@ function lexShell(
         begin();
         cur += text[i + 1];
         raw += c + text[i + 1];
-      }
+      } else rewritten = true;
       i++;
       continue;
     }
@@ -626,6 +858,7 @@ function lexShell(
       }
       if (atCommand()) {
         endSeg();
+        openFrame(true);
         scopes.push(nextScope++);
         compound = true;
         continue;
@@ -651,13 +884,15 @@ function lexShell(
     if (c === ')') {
       if (scopes.length > 0) {
         endSeg();
+        closeFrame(true);
         scopes.pop();
         continue;
       }
       if (nested) {
         endSeg();
+        endElem();
         if (cases.length > 0) fail('an unterminated case');
-        return { segments: segs, error, compound, end: i };
+        return { segments: segs, error, compound, wrapped, end: i };
       }
       fail('an unbalanced )');
       endSeg();
@@ -665,6 +900,9 @@ function lexShell(
     }
     if (c === '\n') {
       endSeg();
+      endElem();
+      listStart = segs.length;
+      opBefore = ';';
       if (pending.length > 0) i = readBodies(i);
       continue;
     }
@@ -673,10 +911,15 @@ function lexShell(
       if (cases[cases.length - 1] === 'body' && (text[i + 1] === ';' || text[i + 1] === '&')) {
         i += text[i + 1] === ';' && text[i + 2] === '&' ? 2 : 1;
         endSeg();
+        endElem();
+        listStart = segs.length;
         cases[cases.length - 1] = 'pattern';
         continue;
       }
       endSeg();
+      endElem();
+      listStart = segs.length;
+      opBefore = ';';
       continue;
     }
     if (c === '|' || c === '&') {
@@ -693,8 +936,17 @@ function lexShell(
         raw += c;
         continue;
       }
+      const op = next === c ? c + c : c;
       if (next === c || (c === '|' && next === '&')) i++;
       endSeg();
+      if (op === '|') pipeOp();
+      else if (op === '&') {
+        // a background list runs in a subshell: a `cd` in it does not move the commands after it
+        endElem();
+        wrap(listStart);
+        listStart = segs.length;
+      } else endElem();
+      opBefore = op;
       continue;
     }
     if (c === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
@@ -757,8 +1009,33 @@ function lexShell(
         raw += c;
         continue;
       }
+      // GWP-641: `<`, `N<`, `<>`, `<&N` and `<<<`: an input is never the command word
+      if (/^\d+$/.test(cur) && !curQuoted) {
+        cur = '';
+        inWord = false;
+      }
       endWord();
+      if (text[i + 1] === '<' && text[i + 2] === '<') {
+        raw += '<<<';
+        i += 2;
+        herestringNext = true;
+        continue;
+      }
+      if (text[i + 1] === '&') {
+        i++;
+        raw += '<&';
+        while (/[\d-]/.test(text[i + 1] ?? '')) raw += text[++i];
+        continue;
+      }
+      if (text[i + 1] === '>') {
+        i++;
+        raw += '<>';
+        redirectNext = true;
+        inputNext = true;
+        continue;
+      }
       raw += c;
+      inputNext = true;
       continue;
     }
     if (/\s/.test(c)) {
@@ -767,16 +1044,24 @@ function lexShell(
       continue;
     }
     begin();
+    if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
+    if (c === '*' || c === '?' || c === '[') curGlob = true;
+    if (c === '{') {
+      const close = text.indexOf('}', i);
+      const inner = close < 0 ? '' : text.slice(i + 1, close);
+      if (!/\s/.test(inner) && (inner.includes(',') || inner.includes('..'))) curGlob = true;
+    }
     cur += c;
     raw += c;
   }
   if (q) fail('an unterminated quote');
   pos = text.length;
   endSeg();
+  endElem();
   if (nested) fail('an unterminated $(');
   if (scopes.length > 0) fail('an unbalanced (');
   if (cases.length > 0) fail('an unterminated case');
-  return { segments: segs, error, compound, end: text.length };
+  return { segments: segs, error, compound, wrapped, end: text.length };
 }
 
 /**
@@ -785,9 +1070,19 @@ function lexShell(
  * that runs them. `error` says what the guard cannot read (an unbalanced `(`, an unterminated quote or `$(`); with
  * `lenient` it is never set and the line is read as well as it goes.
  */
-export function parseShellLine(line: string, opts: { lenient?: boolean } = {}): ParsedShellLine {
-  const { segments, error, compound } = lexShell(line, 0, false, opts.lenient === true, 0);
-  return { segments, error, compound };
+export function parseShellLine(
+  line: string,
+  opts: { lenient?: boolean; flat?: boolean } = {},
+): ParsedShellLine {
+  const { segments, error, compound, wrapped } = lexShell(
+    line,
+    0,
+    false,
+    opts.lenient === true,
+    0,
+    opts.flat === true,
+  );
+  return { segments, error, compound, wrapped };
 }
 
 /** Splits a command line into simple commands at `;`, `&&`, `||`, `|`, `&` and newlines (quotes and escapes respected). */
@@ -943,7 +1238,7 @@ const WRAPPERS = new Set([
   'chronic',
   'unbuffer',
 ]);
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'hush', 'posh']);
 
 const normWs = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const baseName = (w: string): string => w.slice(w.lastIndexOf('/') + 1);
@@ -966,6 +1261,23 @@ interface Ctx {
   unknownCwd?: boolean;
   /** gate-fixes-5 Rework 2: shell variables set in this line whose value may point into the box home (`D=~/x`). */
   homeVars?: Set<string>;
+  /**
+   * GWP-641: the command text being judged was decoded from a word (a `-c` string, text fed to a shell, a trap action, a
+   * resolved variable, a wrapper's command string, a find action): it never matches the approval of a single command.
+   */
+  derived?: boolean;
+  /** GWP-641: the whole command line as the agent wrote it (a switch ask from a derived form names it). */
+  line?: string;
+  /** GWP-641: how many derived texts deep this is (refused past MAX_SHELL_NESTING). */
+  depth?: number;
+  /** GWP-641: what each variable set on this line may hold (`null`: a value the guard cannot know). */
+  vars?: Map<string, Set<string | null>>;
+  /** GWP-641: the line has eval, source, a function or a nameref: no variable value can be known. */
+  varsUnknown?: boolean;
+  /** GWP-641: the segments of the line being judged (the stdin rule looks up what feeds a pipe). */
+  segments?: ShellSegment[];
+  /** GWP-641: trap actions set in this shell, judged again when its line ends. */
+  traps?: string[];
 }
 
 /**
@@ -1034,13 +1346,23 @@ const ASK =
 
 /** The segment itself was approved (or the whole line, `c.lift`): a lift-able rule lets it pass. */
 function approvedHere(c: Ctx, seg: Segment): boolean {
+  if (c.lift) {
+    // the whole exact line was approved
+    c.usedApproval = true;
+    return true;
+  }
+  // GWP-641: a hidden form (decoded, rewritten) never matches the approval of a single command
+  if (c.derived || (seg as Partial<ShellSegment>).rewritten) return false;
   const norm = normWs(seg.raw);
-  if (c.lift || c.cfg.approvedCommands.some((a) => normWs(a) === norm)) {
+  if (c.cfg.approvedCommands.some((a) => normWs(a) === norm)) {
     c.usedApproval = true;
     return true;
   }
   return false;
 }
+
+/** GWP-641: the command a switch ask names: the line the agent ran when the refused command was derived from it. */
+const askedCommand = (c: Ctx, seg: Segment): string => normWs(c.derived && c.line ? c.line : seg.raw);
 
 /**
  * T10 (D5): a switch the owner turned off refuses, and the refusal asks: in a shift with `aom devops-approval --switch`,
@@ -1055,10 +1377,10 @@ function switchRefusal(
   targetIsDir?: boolean,
 ): GuardVerdict {
   const sw = SWITCH_OF_RULE[rule] as { word: string; label: string };
-  const cmd = normWs(seg.raw).replace(/"/g, '\\"');
+  const cmd = askedCommand(c, seg).replace(/"/g, '\\"');
   const ask =
     c.cfg.kind === 'chat'
-      ? `In a chat, tell the owner the exact command (\`${normWs(seg.raw)}\`): they file it as a DevOps request to allow it once, or turn the switch on to always allow it.`
+      ? `In a chat, tell the owner the exact command (\`${askedCommand(c, seg)}\`): they file it as a DevOps request to allow it once, or turn the switch on to always allow it.`
       : `Ask with \`aom devops-approval --switch ${sw.word} --command "${cmd}" --action "<what>" --reason "<why>"\`; the owner allows it once or always.`;
   // card 22: the paths switch is on the website, named where it lives
   const place = rule === 'paths' ? ` The switch is in ${SWITCH_PLACES.paths}.` : '';
@@ -1074,7 +1396,7 @@ function switchRefusal(
  * whole proxied API), so the refusal asks for the switch: the owner turns Docker on for this workstation, once.
  */
 function dockerSwitchRefusal(c: Ctx, seg: Segment, cmd: string): GuardVerdict {
-  const line = normWs(seg.raw).replace(/"/g, '\\"');
+  const line = askedCommand(c, seg).replace(/"/g, '\\"');
   return refuse(
     'docker_off',
     `\`${cmd}\`: Docker is off on this computer for this workstation. Only the Docker switch opens it (an approval of one command cannot). Ask with \`aom devops-approval --switch docker --command "${line}" --action "<what>" --reason "<why>"\`; the owner turns Docker on for this workstation and the request continues with Docker through the runner's gatekeeper.`,
@@ -2292,7 +2614,8 @@ function policyFence(cmd: string, words: string[], seg: Segment, c: Ctx): GuardV
       return refuse('policy_fence', `Writing ${t} (the local approval settings). ${POLICY_FENCE_TEXT}`);
   if (inPolicy(resolve(c.cwd)))
     return refuse('policy_fence', `\`${cmd}\` in the local approval settings folder. ${POLICY_FENCE_TEXT}`);
-  for (const w of words.slice(1)) {
+  // GWP-641: `cmd < file` reads the file like an argument
+  for (const w of [...words.slice(1), ...((seg as Partial<ShellSegment>).inputs ?? [])]) {
     const v = w.includes('=') ? w.slice(w.indexOf('=') + 1) : w;
     if (v && !v.startsWith('-') && inPolicy(resolveArg(v, c.cwd, c.cfg.home)))
       return refuse('policy_fence', `\`${cmd}\` on ${v} (the local approval settings). ${POLICY_FENCE_TEXT}`);
@@ -2300,9 +2623,747 @@ function policyFence(cmd: string, words: string[], seg: Segment, c: Ctx): GuardV
   return null;
 }
 
+// ------------------------------------------------------------------- GWP-641: hidden commands, wrappers, stdin
+
+type MaybeShellSegment = Segment & Partial<ShellSegment>;
+
+/** A derived command text, judged in the same shell (eval, trap, a resolved command word, find actions, xargs). */
+const sameShell = (c: Ctx): Ctx => ({ ...c, derived: true, depth: (c.depth ?? 0) + 1 });
+/** A derived command text run by a new shell (`bash -c`, text fed to a shell, `env -S`, `watch`, `script -c`, ...). */
+const childShell = (c: Ctx): Ctx => ({
+  ...c,
+  derived: true,
+  depth: (c.depth ?? 0) + 1,
+  vars: new Map(),
+  varsUnknown: false,
+  traps: undefined,
+});
+
+const wrapperOption = (opt: string, wrapper: string): GuardVerdict =>
+  refuse(
+    'wrapper_option',
+    `The DevOps guard does not know the option \`${opt}\` of \`${wrapper}\`, so it cannot tell where the command it runs starts; it was not run. Write the command without that option (or without \`${wrapper}\`).`,
+  );
+const shellStdin = (shell: string): GuardVerdict =>
+  refuse(
+    'shell_stdin',
+    `\`${shell}\` would run commands it reads from its input, and the DevOps guard cannot see them, so it was not run. Save the input to a file, read it, then run the file (\`${shell} <file>\`).`,
+  );
+const commandUnknown = (word: string): GuardVerdict =>
+  refuse(
+    'command_unknown',
+    `The DevOps guard cannot tell which command \`${word}\` runs (a variable, a substitution or a pattern it cannot resolve on this line), so it was not run. Write the command name out, for example \`ssh host ...\` instead of \`$CMD host ...\`.`,
+  );
+
+/** `DOCKER_HOST=tcp://remote` (a prefix assignment or an `env` one) points Docker or Kubernetes elsewhere. */
+function assignRefusal(w: string, c: Ctx, seg: Segment): GuardVerdict | null {
+  const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)\+?=(.*)$/.exec(w);
+  if (
+    m &&
+    !(m[1] === 'DOCKER_HOST' && m[2]?.startsWith('unix://')) &&
+    m[2] !== '' &&
+    !/^(default|desktop-linux)$/.test(m[2] ?? '')
+  )
+    return offWorkstation(c, seg, `Pointing ${m[1]} elsewhere`);
+  return null;
+}
+
+/** The possible values of a variable on this line; `null` stands for a value the guard cannot know. */
+function lookupVar(name: string, c: Pick<Ctx, 'vars' | 'varsUnknown'>): Array<string | null> {
+  if (c.varsUnknown) return [null];
+  const set = c.vars?.get(name);
+  return set ? [...set] : [null];
+}
+
+const MAX_CANDIDATES = 16;
+
+/**
+ * GWP-641: what a command word that holds a variable, a substitution or a pattern can be. `cands`: the words it expands
+ * to for each value the guard knows; `unknown`: it may also be something the guard cannot tell.
+ */
+export function resolveCommandWord(
+  raw: string,
+  glob: boolean,
+  c: Pick<Ctx, 'vars' | 'varsUnknown'>,
+): { cands: string[][]; unknown: boolean } {
+  if (glob) return { cands: [], unknown: true };
+  let alts: Array<string | null> = [''];
+  let split = false;
+  const add = (vals: Array<string | null>) => {
+    const next: Array<string | null> = [];
+    for (const a of alts) for (const v of vals) next.push(a === null || v === null ? null : a + v);
+    alts = next.length > MAX_CANDIDATES * 4 ? [null] : next;
+  };
+  let q: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i] as string;
+    if (q === "'") {
+      if (ch === "'") q = null;
+      else add([ch]);
+      continue;
+    }
+    if (ch === '"') {
+      q = q === '"' ? null : '"';
+      continue;
+    }
+    if (ch === "'") {
+      q = "'";
+      continue;
+    }
+    if (ch === '\\' && i + 1 < raw.length) {
+      add([raw[i + 1] as string]);
+      i++;
+      continue;
+    }
+    if (ch === '`') return { cands: [], unknown: true };
+    if (ch === '$') {
+      if (q === null) split = true;
+      const rest = raw.slice(i + 1);
+      const simple = /^[A-Za-z_]\w*/.exec(rest);
+      if (simple) {
+        add(lookupVar(simple[0], c));
+        i += simple[0].length;
+        continue;
+      }
+      const braced = /^\{([A-Za-z_]\w*)(?:(:?)([-=+])([^}$`"'\\]*))?\}/.exec(rest);
+      if (braced) {
+        const colon = braced[2] === ':';
+        const op = braced[3];
+        const w = braced[4] ?? '';
+        const out: Array<string | null> = [];
+        for (const v of lookupVar(braced[1] as string, c)) {
+          if (!op) out.push(v);
+          else if (op === '+') out.push(...(v === null ? [null, w, ''] : [colon && v === '' ? '' : w]));
+          else out.push(...(v === null ? [null, w] : [colon && v === '' ? w : v]));
+        }
+        add(out);
+        i += braced[0].length;
+        continue;
+      }
+      return { cands: [], unknown: true };
+    }
+    add([ch]);
+  }
+  const known = [...new Set(alts.filter((a): a is string => a !== null))];
+  const unknown = alts.some((a) => a === null) || known.length > MAX_CANDIDATES;
+  const cands = known
+    .slice(0, MAX_CANDIDATES)
+    .map((a) => (split ? a.split(/\s+/).filter((x) => x !== '') : [a]))
+    .filter((ws) => ws.length > 0);
+  return { cands, unknown };
+}
+
+/** `$D/node_modules/.bin/pnpm`: only the folder is not known, the last part of the path is written out. */
+const onlyFolderUnknown = (raw: string): boolean => {
+  const slash = raw.lastIndexOf('/');
+  return slash >= 0 && /^[\w.+@%-]+$/.test(raw.slice(slash + 1));
+};
+
+/** GWP-641: variables set on the line (`X=ssh; $X h`): what the command word of a later segment may expand to. */
+function trackVars(seg: MaybeShellSegment, here: Ctx, compound: boolean): void {
+  const vars = here.vars as Map<string, Set<string | null>>;
+  const words = seg.words;
+  const decl = /^(export|local|declare|readonly|typeset)$/.test(words[0] ?? '') ? 1 : 0;
+  const rest = words.slice(decl);
+  const mark = (name: string) => {
+    const s = vars.get(name) ?? new Set<string | null>([null]);
+    s.add(null);
+    vars.set(name, s);
+  };
+  if (decl && rest.some((w) => /^-[a-zA-Z]*n/.test(w))) here.varsUnknown = true;
+  const onlyAssigns =
+    rest.length > 0 &&
+    rest.every((w) => isAssign(w) || (decl === 1 && /^-[xrg]+$/.test(w))) &&
+    rest.some((w) => isAssign(w));
+  if (onlyAssigns) {
+    const conditional = seg.opBefore === '&&' || seg.opBefore === '||' || compound;
+    rest.forEach((w, j) => {
+      if (!isAssign(w)) return;
+      const eq = w.indexOf('=');
+      const lhs = w.slice(0, eq);
+      const name = lhs.replace(/(\[.*\])?\+?$/, '');
+      const literal = !(seg.dyn?.[j + decl] ?? /[$`]/.test(w)) && lhs === name;
+      const value = literal ? w.slice(eq + 1) : null;
+      if (conditional) {
+        const s = vars.get(name) ?? new Set<string | null>([null]);
+        s.add(value);
+        vars.set(name, s);
+      } else vars.set(name, new Set([value]));
+    });
+    return;
+  }
+  // any other writer of a name (`read X`, `for X in`, `printf -v X`, `let X=..`, `${X:=..}`): its value is not known
+  let k = 0;
+  while (k < words.length && isAssign(words[k] as string)) k++;
+  for (const w of words.slice(k + 1)) {
+    if (/^[A-Za-z_]\w*$/.test(w) && vars.has(w)) mark(w);
+    const m = /^([A-Za-z_]\w*)(\[[^\]]*\])?\+?=/.exec(w);
+    if (m) mark(m[1] as string);
+  }
+  for (const r of seg.rawWords ?? [])
+    for (const m of r.matchAll(/\$\{([A-Za-z_]\w*):?=/g)) mark(m[1] as string);
+}
+
+/** What a literal `echo` or `printf` writes (several readings when the shell may decode escapes), or null. */
+export function stdinText(seg: MaybeShellSegment): string[] | null {
+  const w = seg.words;
+  const cmd = baseName(w[0] ?? '');
+  if (cmd !== 'echo' && cmd !== 'printf') return null;
+  if ((seg.dyn ?? []).some(Boolean) || (seg.glob ?? []).some(Boolean) || (seg.subs ?? []).length > 0)
+    return null;
+  if (seg.redirects.length > 0) return null;
+  if (cmd === 'echo') {
+    let i = 1;
+    let e = false;
+    while (i < w.length && /^-[neE]+$/.test(w[i] as string)) {
+      for (const ch of (w[i] as string).slice(1)) if (ch === 'e') e = true;
+      i++;
+    }
+    const text = w.slice(i).join(' ');
+    if (e) return [decodeEscapes(text, 'echo')];
+    return text.includes('\\') ? [text, decodeEscapes(text, 'echo')] : [text];
+  }
+  let i = 1;
+  if (w[i] === '--') i++;
+  if (w[i] === '-v') return [];
+  const fmt = w[i];
+  if (fmt === undefined) return [];
+  const args = w.slice(i + 1);
+  const parts = fmt.split(/(%%|%s|%b)/);
+  if (parts.some((p, j) => j % 2 === 0 && p.includes('%'))) return null;
+  const convs = parts.filter((p, j) => j % 2 === 1 && p !== '%%').length;
+  let out = '';
+  let ai = 0;
+  do {
+    parts.forEach((p, j) => {
+      if (j % 2 === 0) out += decodeEscapes(p, 'printf');
+      else if (p === '%%') out += '%';
+      else if (p === '%s') out += args[ai++] ?? '';
+      else out += decodeEscapes(args[ai++] ?? '', 'printf');
+    });
+  } while (convs > 0 && ai < args.length);
+  return [out];
+}
+
+/** GWP-641: a shell that reads its commands from stdin: judge what feeds it, or refuse when the guard cannot see it. */
+function stdinRule(shell: string, seg: MaybeShellSegment, c: Ctx): GuardVerdict {
+  if ((seg.inputs ?? []).some((x) => x !== '/dev/null')) return shellStdin(shell);
+  const judgeTexts = (texts: string[]): GuardVerdict => {
+    for (const t of texts) {
+      const v = judgeLine(t, childShell(c));
+      if (v.decision === 'refused') return v;
+    }
+    return ok();
+  };
+  const here = seg.herestrings ?? [];
+  if (here.length > 0)
+    return here.some((h) => h.dyn) ? shellStdin(shell) : judgeTexts(here.map((h) => h.text));
+  // heredoc bodies are judged as command lines where the line is read (judgeLine)
+  if ((seg.heredocs ?? []).length > 0) return ok();
+  if (typeof seg.pipeFrom === 'number') {
+    const src = c.segments?.[seg.pipeFrom];
+    const texts = src ? stdinText(src) : null;
+    return texts ? judgeTexts(texts) : shellStdin(shell);
+  }
+  if (seg.pipeFrom == null && (seg.inputs ?? []).length > 0) return ok();
+  return shellStdin(shell);
+}
+
+/** A process substitution `<(...)` given to a shell as its file: what its literal echo/printf writes is judged. */
+function fedByProcess(shell: string, raw: string, c: Ctx): GuardVerdict {
+  const segs = splitSegments(raw.slice(2, -1));
+  const texts = segs.length === 1 ? stdinText(segs[0] as ShellSegment) : null;
+  if (!texts) return shellStdin(shell);
+  for (const t of texts) {
+    const v = judgeLine(t, childShell(c));
+    if (v.decision === 'refused') return v;
+  }
+  return ok();
+}
+
+const SHELL_FLAGS = 'abefhkmnptuvxBCEHPTilrsc';
+const SHELL_LONG = new Set([
+  '--login',
+  '--noprofile',
+  '--norc',
+  '--posix',
+  '--restricted',
+  '--verbose',
+  '--version',
+  '--help',
+  '--debugger',
+  '--noediting',
+  '--pretty-print',
+]);
+const SHELL_LONG_VALUES = new Set(['--rcfile', '--init-file']);
+const STDIN_PATH = /^(\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
+
+/** GWP-641: a shell, judged by where its commands come from: a `-c` string, a script file, or its input. */
+function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
+  const words = seg.words.slice(k);
+  const shell = baseName(words[0] as string);
+  let cFlag = false;
+  let sFlag = false;
+  let info = false;
+  let i = 1;
+  for (; i < words.length; i++) {
+    const w = words[i] as string;
+    if (w === '--' || w === '-') {
+      i++;
+      break;
+    }
+    if (w.startsWith('--')) {
+      const name = w.includes('=') ? w.slice(0, w.indexOf('=')) : w;
+      if (SHELL_LONG_VALUES.has(name)) {
+        if (!w.includes('=')) i++;
+        continue;
+      }
+      if (!SHELL_LONG.has(name)) return wrapperOption(name, shell);
+      if (name === '--version' || name === '--help') info = true;
+      continue;
+    }
+    if (/^[-+]./.test(w)) {
+      let values = 0;
+      for (const ch of w.slice(1)) {
+        if (ch === 'o' || ch === 'O') values++;
+        else if (!SHELL_FLAGS.includes(ch)) return wrapperOption(`${w[0]}${ch}`, shell);
+        else if (ch === 'c' && w[0] === '-') cFlag = true;
+        else if (ch === 's' && w[0] === '-') sFlag = true;
+      }
+      i += values;
+      continue;
+    }
+    break;
+  }
+  // `bash -c -- 'cmd'`: the command string is the first operand after all options
+  if (cFlag) return i < words.length ? judgeLine(words[i] as string, childShell(c)) : ok();
+  if (info) return ok();
+  if (i < words.length && !sFlag) {
+    const op = words[i] as string;
+    const raw = seg.rawWords?.[k + i] ?? op;
+    if (STDIN_PATH.test(op)) return stdinRule(shell, seg, c);
+    if (raw.startsWith('<(') && raw.endsWith(')')) return fedByProcess(shell, raw, c);
+    // a script file: what it does is out of the guard's scope (the sandbox is the boundary)
+    return ok();
+  }
+  return stdinRule(shell, seg, c);
+}
+
+interface WrapperSpec {
+  /** Short options without a value (clusters allowed: `-0r`). */
+  flags?: string;
+  /** Short options with a value (`-n 5`, `-n5`). */
+  values?: string;
+  /** Short options whose value is only ever attached (`xargs -i`, `-l5`). */
+  attached?: string;
+  longFlags?: string[];
+  longValues?: string[];
+  /** Long options with an optional, attached-only value (`--name` or `--name=value`). */
+  longOptional?: string[];
+  /** `nice -10`. */
+  numeric?: boolean;
+  /** One operand before the command (`timeout DURATION`, `flock FILE`). */
+  operand?: (w: string) => boolean;
+  /** `env NAME=VALUE` (each goes through the DOCKER_HOST/KUBECONFIG check). */
+  assignments?: boolean;
+  /** Options whose value is a command line (`env -S`, `flock -c`, `script -c`). */
+  commandString?: string[];
+  /** Options that set the folder the command runs in (`env -C`). */
+  chdir?: string[];
+  /** Options after which nothing runs (`ionice -p`, `--help`). */
+  noCommand?: string[];
+}
+
+const DURATION = /^\d+(\.\d+)?[smhd]?$/;
+const HELP = ['--help', '--version'];
+
+/**
+ * GWP-641: the options of each wrapper (GNU coreutils, util-linux, procps-ng, findutils and GNU parallel), so the guard
+ * knows where the command it runs starts. An option that is not listed is refused (`wrapper_option`).
+ */
+export const WRAPPER_SPECS: Readonly<Record<string, WrapperSpec>> = {
+  env: {
+    flags: 'i0v',
+    values: 'uCS',
+    longFlags: ['--ignore-environment', '--null', '--debug', '--list-signal-handling', ...HELP],
+    longValues: ['--unset', '--chdir', '--split-string'],
+    longOptional: ['--default-signal', '--ignore-signal', '--block-signal'],
+    assignments: true,
+    commandString: ['-S', '--split-string'],
+    chdir: ['-C', '--chdir'],
+    noCommand: HELP,
+  },
+  nohup: { longFlags: HELP, noCommand: HELP },
+  time: {
+    flags: 'pvaqV',
+    values: 'fo',
+    longFlags: ['--portability', '--verbose', '--append', '--quiet', ...HELP],
+    longValues: ['--format', '--output'],
+    noCommand: [...HELP, '-V'],
+  },
+  command: { flags: 'pvV' },
+  builtin: {},
+  exec: { flags: 'cl', values: 'a' },
+  nice: { values: 'n', longValues: ['--adjustment'], longFlags: HELP, numeric: true, noCommand: HELP },
+  ionice: {
+    flags: 't',
+    values: 'cnpPu',
+    longFlags: ['--ignore', ...HELP],
+    longValues: ['--class', '--classdata', '--pid', '--pgid', '--uid'],
+    noCommand: ['-p', '-P', '-u', '--pid', '--pgid', '--uid', ...HELP],
+  },
+  timeout: {
+    flags: 'v',
+    values: 'sk',
+    longFlags: ['--preserve-status', '--foreground', '--verbose', ...HELP],
+    longValues: ['--signal', '--kill-after'],
+    operand: (w) => DURATION.test(w),
+    noCommand: HELP,
+  },
+  stdbuf: { values: 'ioe', longValues: ['--input', '--output', '--error'], longFlags: HELP, noCommand: HELP },
+  setsid: { flags: 'cfw', longFlags: ['--ctty', '--fork', '--wait', ...HELP], noCommand: HELP },
+  xargs: {
+    flags: '0rtpxo',
+    values: 'adEILnPs',
+    attached: 'ile',
+    longFlags: [
+      '--null',
+      '--no-run-if-empty',
+      '--verbose',
+      '--interactive',
+      '--exit',
+      '--open-tty',
+      '--show-limits',
+      ...HELP,
+    ],
+    longValues: [
+      '--arg-file',
+      '--delimiter',
+      '--max-args',
+      '--max-procs',
+      '--max-chars',
+      '--process-slot-var',
+    ],
+    longOptional: ['--max-lines', '--replace', '--eof'],
+    noCommand: HELP,
+  },
+  chronic: { flags: 'ev' },
+  unbuffer: { flags: 'p' },
+  watch: {
+    flags: 'bcCdegtxwpr',
+    values: 'nqs',
+    longFlags: [
+      '--beep',
+      '--color',
+      '--no-color',
+      '--errexit',
+      '--chgexit',
+      '--exec',
+      '--no-title',
+      '--no-wrap',
+      '--precise',
+      '--no-rerun',
+      ...HELP,
+    ],
+    longValues: ['--interval', '--equexit', '--shotsdir'],
+    longOptional: ['--differences'],
+    noCommand: HELP,
+  },
+  parallel: {
+    flags: 'kqu0vt',
+    values: 'jPNnLdaICS',
+    longFlags: [
+      '--keep-order',
+      '--quote',
+      '--ungroup',
+      '--line-buffer',
+      '--lb',
+      '--null',
+      '--bar',
+      '--progress',
+      '--eta',
+      '--dry-run',
+      '--will-cite',
+      '--group',
+      ...HELP,
+    ],
+    longValues: [
+      '--jobs',
+      '--max-procs',
+      '--max-args',
+      '--max-lines',
+      '--delimiter',
+      '--arg-file',
+      '--colsep',
+      '--joblog',
+      '--results',
+      '--timeout',
+      '--delay',
+      '--retries',
+      '--tmpdir',
+      '--halt',
+      '--tag-string',
+      '--sshlogin',
+      '--slf',
+      '--sshloginfile',
+    ],
+    noCommand: HELP,
+  },
+  flock: {
+    flags: 'sxeunoF',
+    values: 'wEc',
+    longFlags: [
+      '--shared',
+      '--exclusive',
+      '--unlock',
+      '--nonblock',
+      '--nb',
+      '--close',
+      '--no-fork',
+      '--verbose',
+      ...HELP,
+    ],
+    longValues: ['--wait', '--timeout', '--conflict-exit-code', '--command'],
+    operand: () => true,
+    commandString: ['-c', '--command'],
+    noCommand: HELP,
+  },
+  script: {
+    flags: 'aefq',
+    values: 'cEBIOTmo',
+    attached: 't',
+    longFlags: ['--append', '--return', '--flush', '--quiet', ...HELP],
+    longValues: [
+      '--command',
+      '--echo',
+      '--log-io',
+      '--log-in',
+      '--log-out',
+      '--log-timing',
+      '--logging-format',
+      '--output-limit',
+    ],
+    longOptional: ['--timing'],
+    commandString: ['-c', '--command'],
+    noCommand: HELP,
+  },
+  busybox: {},
+  toybox: {},
+};
+
+interface WrapperParse {
+  next: number;
+  seen: Set<string>;
+  values: Array<{ opt: string; val: string | undefined }>;
+  assigns: string[];
+  operand?: string;
+  noCommand: boolean;
+}
+
+/** Reads a wrapper's options getopt-style from `words[k + 1]`: where its command starts, or the option it does not know. */
+function parseWrapper(
+  wrapper: string,
+  spec: WrapperSpec,
+  words: readonly string[],
+  k: number,
+): WrapperParse | { bad: string } {
+  const out: WrapperParse = { next: k + 1, seen: new Set(), values: [], assigns: [], noCommand: false };
+  let i = k + 1;
+  while (i < words.length) {
+    const w = words[i] as string;
+    if (w === '--') {
+      i++;
+      break;
+    }
+    if (spec.assignments && isAssign(w)) {
+      out.assigns.push(w);
+      i++;
+      continue;
+    }
+    if (w === '-' && wrapper === 'env') {
+      i++;
+      continue;
+    }
+    if (w.startsWith('--') && w.length > 2) {
+      const eq = w.indexOf('=');
+      const name = eq < 0 ? w : w.slice(0, eq);
+      out.seen.add(name);
+      if (spec.noCommand?.includes(name)) out.noCommand = true;
+      if ((spec.longFlags?.includes(name) && eq < 0) || spec.longOptional?.includes(name)) {
+        i++;
+        continue;
+      }
+      if (spec.longValues?.includes(name)) {
+        out.values.push({ opt: name, val: eq < 0 ? words[i + 1] : w.slice(eq + 1) });
+        i += eq < 0 ? 2 : 1;
+        continue;
+      }
+      return { bad: name };
+    }
+    if (w.startsWith('-') && w.length > 1) {
+      if (spec.numeric && /^-\d+$/.test(w)) {
+        i++;
+        continue;
+      }
+      let used = 1;
+      for (let j = 1; j < w.length; j++) {
+        const ch = w[j] as string;
+        const opt = `-${ch}`;
+        out.seen.add(opt);
+        if (spec.noCommand?.includes(opt)) out.noCommand = true;
+        if (spec.flags?.includes(ch)) continue;
+        if (spec.attached?.includes(ch)) break;
+        if (spec.values?.includes(ch)) {
+          if (j + 1 < w.length) out.values.push({ opt, val: w.slice(j + 1) });
+          else {
+            out.values.push({ opt, val: words[i + 1] });
+            used = 2;
+          }
+          break;
+        }
+        return { bad: opt };
+      }
+      i += used;
+      continue;
+    }
+    if (spec.operand && out.operand === undefined && spec.operand(w)) {
+      out.operand = w;
+      i++;
+      continue;
+    }
+    break;
+  }
+  out.next = i;
+  return out;
+}
+
+/** One wrapper step: the index where the wrapped command starts (and the folder it runs in), or a verdict. */
+function unwrapStep(
+  seg: MaybeShellSegment,
+  k: number,
+  c: Ctx,
+): { next: number; cwd?: string } | GuardVerdict {
+  const words = seg.words;
+  const wrapper = baseName(words[k] as string);
+  const spec = WRAPPER_SPECS[wrapper] as WrapperSpec;
+  if (wrapper === 'busybox' || wrapper === 'toybox') {
+    // the applet is the command (`busybox sh -c ..`, `busybox rm -rf ..`)
+    const applet = words[k + 1];
+    if (applet === undefined || applet.startsWith('-')) return ok();
+    return { next: k + 1 };
+  }
+  const p = parseWrapper(wrapper, spec, words, k);
+  if ('bad' in p) return wrapperOption(p.bad, wrapper);
+  for (const a of p.assigns) {
+    const r = assignRefusal(a, c, seg);
+    if (r) return r;
+  }
+  if (p.noCommand) return ok();
+  const rest = words.slice(p.next);
+  const cs = p.values.find((v) => spec.commandString?.includes(v.opt));
+  if (cs) {
+    if (cs.val === undefined) return ok();
+    if (wrapper === 'env') {
+      // env -S splits the string with escapes of its own: only a plain string is judged
+      if (cs.val.includes('\\')) return wrapperOption(cs.opt, wrapper);
+      return judgeLine([cs.val, ...rest.map(shellQuote)].join(' '), childShell(c));
+    }
+    return judgeLine(cs.val, childShell(c));
+  }
+  if (wrapper === 'parallel') return parallelVerdict(seg, p, c);
+  if (wrapper === 'script') return stdinRule('script', seg, c);
+  if (rest.length === 0) return ok();
+  // watch runs its arguments with `sh -c` (with -x: as they are)
+  if (wrapper === 'watch' && !p.seen.has('-x') && !p.seen.has('--exec'))
+    return judgeLine(rest.join(' '), childShell(c));
+  const dir = p.values.find((v) => spec.chdir?.includes(v.opt));
+  if (dir)
+    return {
+      next: p.next,
+      cwd: dir.val === undefined ? c.cwd : (resolveArg(dir.val, c.cwd, c.cfg.home) ?? '/nonexistent-unknown'),
+    };
+  return { next: p.next };
+}
+
+const PARALLEL_MARKS = new Set([':::', '::::', ':::+', '::::+']);
+const PIPE_DELETES = ['rm', 'rmdir', 'unlink', 'shred'];
+const PIPE_DELETE_TEXT =
+  'Deleting paths that come from a pipe (xargs rm) cannot be checked; delete named paths inside a worktree or data folder.';
+
+/** GNU parallel: the command (up to `:::`) runs through a shell with the arguments appended. */
+function parallelVerdict(seg: MaybeShellSegment, p: WrapperParse, c: Ctx): GuardVerdict {
+  if (['-S', '--sshlogin', '--slf', '--sshloginfile'].some((o) => p.seen.has(o)))
+    return offWorkstation(c, seg, '`parallel --sshlogin`');
+  const rest = seg.words.slice(p.next);
+  const mark = rest.findIndex((w) => PARALLEL_MARKS.has(w));
+  const cmdWords = mark < 0 ? rest : rest.slice(0, mark);
+  const after = mark < 0 ? [] : rest.slice(mark);
+  const fromInput = mark < 0 || after.some((w) => w === '::::' || w === '::::+');
+  const args = after.filter((w) => !PARALLEL_MARKS.has(w));
+  if (cmdWords.length === 0) {
+    // the arguments are the commands
+    if (fromInput) return shellStdin('parallel');
+    for (const a of args) {
+      const v = judgeLine(a, childShell(c));
+      if (v.decision === 'refused') return v;
+    }
+    return ok();
+  }
+  const base = cmdWords.join(' ');
+  const quoted = args.map(shellQuote).join(' ');
+  const line =
+    args.length === 0 ? base : base.includes('{}') ? base.replace(/\{\}/g, quoted) : `${base} ${quoted}`;
+  const v = judgeLine(line, childShell(c));
+  if (v.decision === 'refused') return v;
+  if (fromInput && PIPE_DELETES.includes(baseName(cmdWords[0] as string)))
+    return refuse('delete_outside', PIPE_DELETE_TEXT);
+  return v;
+}
+
+/** `trap ACTION SIGNAL...`: the action, or null when it sets none (`trap -p`, `trap - INT`, `trap INT`). */
+function trapAction(words: readonly string[]): string | null {
+  let i = 1;
+  if (/^-[pl]+$/.test(words[i] ?? '')) return null;
+  if (words[i] === '--') i++;
+  const ops = words.slice(i);
+  if (ops.length < 2) return null;
+  const action = ops[0] as string;
+  return action === '-' || action === '' ? null : action;
+}
+
+const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+
+/** GWP-641: `find S -exec CMD ;`: CMD is judged for each start S, in S, with `{}` read as S (the widest match). */
+function findActions(words: readonly string[], c: Ctx): GuardVerdict | null {
+  const starts: string[] = [];
+  for (const w of words.slice(1)) {
+    if (w.startsWith('-') || w === '(' || w === '!') break;
+    starts.push(w);
+  }
+  if (starts.length === 0) starts.push('.');
+  for (let i = 1; i < words.length; i++) {
+    if (!FIND_ACTIONS.has(words[i] as string)) continue;
+    let j = i + 1;
+    while (j < words.length && words[j] !== ';' && words[j] !== '+') j++;
+    const action = words.slice(i + 1, j);
+    i = j;
+    if (action.length === 0) continue;
+    for (const s of starts) {
+      const dir = resolveArg(s, c.cwd, c.cfg.home) ?? '/nonexistent-unknown';
+      const inner = action.map((w) => w.replace(/\{\}/g, s));
+      const v = judgeSegment(
+        { words: inner, raw: inner.join(' '), redirects: [] },
+        { ...sameShell(c), cwd: dir },
+      );
+      if (v.decision === 'refused') return v;
+    }
+  }
+  return null;
+}
+
 /** The verdict for one simple command. */
-function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
-  const words = [...seg.words];
+function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
+  let c = ctx;
   // writing to a block device or a system account file by redirect
   for (const t of seg.redirects) {
     if (BLOCK_DEVICE.test(t))
@@ -2311,27 +3372,22 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
       return refuse('user_admin', `${t} holds accounts or sudo rules; ${OWNER_TEXT}.`);
   }
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
-  while (words.length > 0 && isAssign(words[0] as string)) {
-    const w = words.shift() as string;
-    const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)\+?=(.*)$/.exec(w);
-    if (
-      m &&
-      !(m[1] === 'DOCKER_HOST' && m[2]?.startsWith('unix://')) &&
-      m[2] !== '' &&
-      !/^(default|desktop-linux)$/.test(m[2] ?? '')
-    )
-      return offWorkstation(c, seg, `Pointing ${m[1]} elsewhere`);
+  let k = 0;
+  while (k < seg.words.length && isAssign(seg.words[k] as string)) {
+    const refused = assignRefusal(seg.words[k] as string, c, seg);
+    if (refused) return refused;
+    k++;
   }
-  if (words.length === 0) {
+  if (k >= seg.words.length) {
     if (seg.redirects.length === 0) return ok();
     // GWP-636: `(echo x) > f`, `} > f`, `> f`: the redirects are judged like those of the no-op command `:`
-    words.push(':');
+    return judgeSegment({ ...seg, words: [':'], rawWords: [':'], dyn: [false], glob: [false] }, c);
   }
-  let cmd = baseName(words[0] as string);
 
   // `export DOCKER_HOST=tcp://...`
-  if (cmd === 'export' || cmd === 'declare' || cmd === 'set') {
-    for (const w of words.slice(1)) {
+  const lead = baseName(seg.words[k] as string);
+  if (lead === 'export' || lead === 'declare' || lead === 'set') {
+    for (const w of seg.words.slice(k + 1)) {
       const m = /^(DOCKER_HOST|DOCKER_CONTEXT)\+?=(.*)$/.exec(w);
       if (
         m &&
@@ -2343,46 +3399,62 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     return ok();
   }
 
-  // look through wrappers
-  let guard = 0;
-  while (WRAPPERS.has(cmd) && guard++ < 6) {
-    const wrapper = cmd;
-    let rest = words.slice(1);
-    // `env -i VAR=x cmd`, `timeout 30 cmd`, `nice -n 5 cmd`, `xargs -n1 cmd`
-    while (
-      rest.length > 0 &&
-      (rest[0]?.startsWith('-') ||
-        isAssign(rest[0] as string) ||
-        (wrapper === 'timeout' && /^\d/.test(rest[0] as string)))
-    ) {
-      if (
-        (wrapper === 'nice' && rest[0] === '-n') ||
-        (wrapper === 'xargs' && ['-n', '-I', '-P', '-d', '-L', '-s'].includes(rest[0] as string))
-      )
-        rest = rest.slice(2);
-      else rest = rest.slice(1);
-    }
-    if (rest.length === 0) return ok();
-    if (wrapper === 'xargs') {
-      // the arguments come from a pipe: a delete or a remote command cannot be checked
-      const inner = judgeSegment({ words: rest, raw: rest.join(' '), redirects: [] }, { ...c, cwd: c.cwd });
-      if (inner.decision === 'refused') return inner;
-      if (['rm', 'rmdir', 'unlink', 'shred'].includes(baseName(rest[0] as string)))
-        return refuse(
-          'delete_outside',
-          'Deleting paths that come from a pipe (xargs rm) cannot be checked; delete named paths inside a worktree or data folder.',
+  // GWP-641: the command word, through variables and wrappers (each with its own option table)
+  for (let steps = 0; ; steps++) {
+    if (steps > MAX_SHELL_NESTING) return refuse('shell_syntax', shellSyntaxText('too many wrappers'));
+    const head = seg.words[k] as string;
+    // GWP-636: a command word that is a lone brace or holds a ( ) or backtick means the line was not read the way the
+    // shell reads it (a group, a subshell or a substitution would hide the command): refused, never guessed
+    if (head === '{' || head === '}' || /[()`]/.test(head))
+      return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
+    if (seg.dyn?.[k] || seg.glob?.[k]) {
+      // a variable or a pattern as the command word: judged as each value it can have on this line
+      const raw = seg.rawWords?.[k] ?? head;
+      const r = resolveCommandWord(raw, seg.glob?.[k] === true, c);
+      let verdict: GuardVerdict = ok();
+      for (const cand of r.cands) {
+        const rest = seg.words.slice(k + 1);
+        const v = judgeSegment(
+          {
+            ...seg,
+            words: [...cand, ...rest],
+            rawWords: [...cand.map(shellQuote), ...(seg.rawWords ?? seg.words).slice(k + 1)],
+            dyn: [...cand.map(() => false), ...(seg.dyn ?? []).slice(k + 1)],
+            glob: [...cand.map(() => false), ...(seg.glob ?? []).slice(k + 1)],
+          },
+          sameShell(c),
         );
+        if (v.decision === 'refused') return v;
+        if (v.rule !== 'ok') verdict = v;
+      }
+      if (!r.unknown) return verdict;
+      // `$D/node_modules/.bin/pnpm`: only the folder is unknown, the command is judged by its name as written
+      if (!onlyFolderUnknown(raw)) return commandUnknown(head);
+    }
+    const name = baseName(head);
+    if (!(name in WRAPPER_SPECS)) break;
+    if (name === 'xargs') {
+      const p = parseWrapper(name, WRAPPER_SPECS.xargs as WrapperSpec, seg.words, k);
+      if ('bad' in p) return wrapperOption(p.bad, name);
+      if (p.noCommand || p.next >= seg.words.length) return ok();
+      // the arguments come from a pipe: a delete or a remote command cannot be checked
+      const rest = seg.words.slice(p.next);
+      const inner = judgeSegment({ words: rest, raw: rest.join(' '), redirects: [] }, sameShell(c));
+      if (inner.decision === 'refused') return inner;
+      if (PIPE_DELETES.includes(baseName(rest[0] as string)))
+        return refuse('delete_outside', PIPE_DELETE_TEXT);
       return inner;
     }
-    words.splice(0, words.length, ...rest);
-    cmd = baseName(words[0] as string);
+    const step = unwrapStep(seg, k, c);
+    if ('decision' in step) return step;
+    if (step.cwd !== undefined) c = { ...c, cwd: step.cwd };
+    k = step.next;
+    if (k >= seg.words.length) return ok();
+    if (name === 'busybox' || name === 'toybox') c = sameShell(c);
   }
-
-  // GWP-636: a command word that is a lone brace or holds a ( ) or backtick means the line was not read the way the
-  // shell reads it (a group, a subshell or a substitution would hide the command): refused, never guessed
+  const words = seg.words.slice(k);
+  const cmd = baseName(words[0] as string);
   const head = words[0] as string;
-  if (head === '{' || head === '}' || /[()`]/.test(head))
-    return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
   // GWP-636: a command word that looks like an option (`--`, `-p`) means a keyword or a wrapper was not read: refused
   if (head.startsWith('-')) return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
 
@@ -2449,6 +3521,10 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
         );
     }
     return ok('delete_inside');
+  }
+  if (cmd === 'find') {
+    const action = findActions(words, c);
+    if (action) return action;
   }
   if (
     cmd === 'find' &&
@@ -2542,14 +3618,22 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     return ok();
   }
 
-  // a shell or eval: judge what it runs
-  if (SHELLS.has(cmd)) {
-    const ci = words.indexOf('-c');
-    const cflag = words.findIndex((w) => /^-[a-z]*c[a-z]*$/.test(w));
-    const at = ci >= 0 ? ci : cflag;
-    if (at >= 0 && words[at + 1] !== undefined) return judgeLine(words[at + 1] as string, c);
+  // a shell, eval, source or trap: judge what it runs
+  if (SHELLS.has(cmd)) return shellVerdict(seg, k, c);
+  if (cmd === 'eval') return judgeLine(words.slice(1).join(' '), sameShell(c));
+  if ((cmd === 'source' || cmd === '.') && words[1] !== undefined) {
+    const raw = seg.rawWords?.[k + 1] ?? (words[1] as string);
+    if (STDIN_PATH.test(words[1] as string)) return stdinRule(cmd, seg, c);
+    if (raw.startsWith('<(') && raw.endsWith(')')) return fedByProcess(cmd, raw, c);
   }
-  if (cmd === 'eval') return judgeLine(words.slice(1).join(' '), c);
+  if (cmd === 'trap') {
+    const action = trapAction(words);
+    if (action !== null) {
+      // judged now, and again where the shell is when the line ends (an EXIT trap runs there)
+      c.traps?.push(action);
+      return judgeLine(action, sameShell(c));
+    }
+  }
   return ok();
 }
 
@@ -2566,13 +3650,21 @@ interface CwdState {
   tildeCwd: boolean | undefined;
   unknownCwd: boolean | undefined;
   homeVars: Set<string>;
+  /** GWP-641: the variables set on the line (a subshell's assignments end with it). */
+  vars: Map<string, Set<string | null>>;
+  varsUnknown: boolean | undefined;
 }
+
+const copyVars = (v: Ctx['vars']): Map<string, Set<string | null>> =>
+  new Map([...(v ?? new Map<string, Set<string | null>>())].map(([n, s]) => [n, new Set(s)]));
 
 const saveCwd = (c: Ctx): CwdState => ({
   cwd: c.cwd,
   tildeCwd: c.tildeCwd,
   unknownCwd: c.unknownCwd,
   homeVars: new Set(c.homeVars ?? []),
+  vars: copyVars(c.vars),
+  varsUnknown: c.varsUnknown,
 });
 
 function restoreCwd(c: Ctx, s: CwdState): void {
@@ -2580,14 +3672,39 @@ function restoreCwd(c: Ctx, s: CwdState): void {
   c.tildeCwd = s.tildeCwd;
   c.unknownCwd = s.unknownCwd;
   c.homeVars = new Set(s.homeVars);
+  c.vars = copyVars(s.vars);
+  c.varsUnknown = s.varsUnknown;
 }
 
 function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
+  if ((c.depth ?? 0) > MAX_SHELL_NESTING)
+    return refuse('shell_syntax', shellSyntaxText('too many shells inside shells'));
   const parsed = parseShellLine(line, { lenient });
   if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));
+  const v = judgeParsed(line, parsed, c, lenient);
+  if (v.decision === 'refused' || !parsed.wrapped) return v;
+  // GWP-641: a `cd` in a pipe part or a background job does not move the commands after it; the line is also judged as
+  // if it did, so no line is judged more leniently than before
+  const flat = judgeParsed(line, parseShellLine(line, { lenient, flat: true }), c, lenient);
+  return flat.decision === 'refused' ? flat : v;
+}
+
+function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boolean): GuardVerdict {
   let verdict: GuardVerdict = ok();
   // `cd x && rm -rf y`: the following commands run where the `cd` went (unknown places count as outside)
-  const here: Ctx = { ...c, homeVars: new Set(c.homeVars ?? []) };
+  const here: Ctx = {
+    ...c,
+    homeVars: new Set(c.homeVars ?? []),
+    vars: copyVars(c.vars),
+    segments: parsed.segments,
+    traps: c.traps ?? [],
+  };
+  // GWP-641: eval, source and functions can set any variable: none is known on this line
+  if (
+    /(^|[\s;&|(])function\s|\(\s*\)/.test(line) ||
+    parsed.segments.some((s) => /^(eval|source|\.)$/.test(baseName(s.words[0] ?? '')))
+  )
+    here.varsUnknown = true;
   // GWP-636: the `( )` subshells open at the current segment, with where the shell was at their `(`
   const open: Array<{ id: number; state: CwdState }> = [];
   for (const seg of parsed.segments) {
@@ -2608,6 +3725,7 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
       const v = judgeLine(h.body, here, true);
       if (v.decision === 'refused') return v;
     }
+    trackVars(seg, here, parsed.compound);
     const first = baseName(seg.words[0] ?? '');
     // gate-fixes-5 Rework 2: `D=~/x` (also after export/local/declare/readonly): remember whether D may name the box home
     if (c.cfg.pathGrant) {
@@ -2657,6 +3775,12 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
     if (v.decision === 'refused') return v;
     if (v.rule !== 'ok') verdict = v;
   }
+  // GWP-641: the traps this shell set run where it is when the line ends
+  if (!c.traps)
+    for (const t of here.traps ?? []) {
+      const v = judgeLine(t, { ...sameShell(here), traps: [] });
+      if (v.decision === 'refused') return v;
+    }
   return verdict;
 }
 
@@ -2688,7 +3812,7 @@ export function classifyCommand(
   }
   // a whole-command approval matches however the line is built: the line is judged again with only the lift-able rules
   // lifted, and passes only when nothing else refuses it
-  const c: Ctx = { cfg, cwd, usedApproval: false, deps };
+  const c: Ctx = { cfg, cwd, usedApproval: false, deps, line: command };
   const whole = normWs(command);
   const v = judgeLine(command, c);
   if (
@@ -2696,7 +3820,7 @@ export function classifyCommand(
     APPROVAL_LIFTS.has(v.rule) &&
     cfg.approvedCommands.some((a) => normWs(a) === whole)
   ) {
-    const again = judgeLine(command, { cfg, cwd, usedApproval: false, deps, lift: true });
+    const again = judgeLine(command, { cfg, cwd, usedApproval: false, deps, lift: true, line: command });
     return again.decision === 'allowed' ? ok(`${v.rule}_approved`) : again;
   }
   return v;
@@ -3523,6 +4647,11 @@ export function scanVerdict(command: string, cfg: GuardConfig, cwd: string, _dep
     for (const target of seg.redirects) {
       if (target === '/dev/null' || /^&\d$/.test(target)) continue;
       return refuseScan(`Writing to ${target}`);
+    }
+    // GWP-641: `cat < file` reads the file
+    for (const input of seg.inputs) {
+      const bad = secretPath(input, cwd, cfg, false);
+      if (bad) return refuseSecret(bad);
     }
   }
   return null;
