@@ -8,8 +8,8 @@ import type {
   MergeCheckSuiteResult,
   MergeCheckTest,
 } from '@aom/shared';
-import { isSafeRelativeDir, runUnitSuite, suiteLogName } from '../checks/suite-run.ts';
 import type { CheckLaunch } from '../checks/run.ts';
+import { isSafeRelativeDir, runUnitSuite, suiteLogName } from '../checks/suite-run.ts';
 import { postMergeRunId, withFiles } from '../checks/units.ts';
 import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts';
 import { type GitRun, mergeOnto, pinTested } from './merge.ts';
@@ -118,7 +118,11 @@ export async function runJob(job: MergeCheckJob, deps: RunJobDeps): Promise<Merg
         fetchSha: true,
       });
     } catch (err) {
-      return end({ status: 'not_run', reasonKind: 'checkout', reason: `the commit could not be checked out: ${errText(err)}` });
+      return end({
+        status: 'not_run',
+        reasonKind: 'checkout',
+        reason: `the commit could not be checked out: ${errText(err)}`,
+      });
     }
     if ('refused' in co || !repo) {
       const refused = co && 'refused' in co ? co.refused : 'no_checkout';
@@ -133,7 +137,12 @@ export async function runJob(job: MergeCheckJob, deps: RunJobDeps): Promise<Merg
       });
     }
     const checkout = co;
-    const merged = await mergeOnto({ checkout: checkout.path, clonePath: repo.localPath, merges: job.merges, git: deps.git });
+    const merged = await mergeOnto({
+      checkout: checkout.path,
+      clonePath: repo.localPath,
+      merges: job.merges,
+      git: deps.git,
+    });
     if (!merged.ok) {
       if ('conflict' in merged) return end({ status: 'conflict', conflict: merged.conflict });
       return end({ status: 'not_run', reasonKind: 'checkout', reason: merged.problem });
@@ -148,7 +157,15 @@ export async function runJob(job: MergeCheckJob, deps: RunJobDeps): Promise<Merg
         worktree: checkout.path,
         ...(job.projectPath ? { projectPath: job.projectPath } : {}),
         launch: (argv) =>
-          deps.launch({ mode: 'prepare', checkout: checkout.path, clonePath: repo.localPath, argv, cwd: '.', services: [], wrap }),
+          deps.launch({
+            mode: 'prepare',
+            checkout: checkout.path,
+            clonePath: repo.localPath,
+            argv,
+            cwd: '.',
+            services: [],
+            wrap,
+          }),
       })
       .catch((err) => ({ ok: false, problem: errText(err) }));
     const prepNote = prep.ok ? '' : `dependencies were not prepared: ${prep.problem ?? 'unknown'}; `;
@@ -202,9 +219,18 @@ export async function runJob(job: MergeCheckJob, deps: RunJobDeps): Promise<Merg
       const oom = cg.oomKilled();
       suites.push({
         ...rest,
-        ...(timedOut ? { outcome: 'timed_out' as const, reason: `the suite ran over its time limit (${Math.round(timeoutMs / 60_000)} min)` } : {}),
+        ...(timedOut
+          ? {
+              outcome: 'timed_out' as const,
+              reason: `the suite ran over its time limit (${Math.round(timeoutMs / 60_000)} min)`,
+            }
+          : {}),
         ...(oom && rest.outcome !== 'passed'
-          ? { outcome: 'could_not_run' as const, reason: 'the job ran out of its memory limit (the limit is too small for this suite)', environment: 'memory limit' }
+          ? {
+              outcome: 'could_not_run' as const,
+              reason: 'the job ran out of its memory limit (the limit is too small for this suite)',
+              environment: 'memory limit',
+            }
           : {}),
         log: suiteLogName(t.suite.name),
         ...files,

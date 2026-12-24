@@ -2,8 +2,8 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:f
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join, resolve } from 'node:path';
 import { type MergeCheckJob, MergeCheckJobSchema, type MergeCheckResult } from '@aom/shared';
-import { type Logger, nullLogger } from '../log.ts';
 import { suiteLogName } from '../checks/suite-run.ts';
+import { type Logger, nullLogger } from '../log.ts';
 import { JobStore } from './store.ts';
 
 /**
@@ -72,18 +72,24 @@ export class MergeCheckService {
     const { requeued, gaveUp } = this.store.load();
     for (const id of [...requeued, ...gaveUp]) {
       const job = this.store.get(id);
-      if (job) await this.deps.cleanupLeft(id, job).catch((err) => this.log.warn(`merge-check ${id}: cleanup: ${String(err)}`));
+      if (job)
+        await this.deps
+          .cleanupLeft(id, job)
+          .catch((err) => this.log.warn(`merge-check ${id}: cleanup: ${String(err)}`));
     }
-    if (requeued.length) this.log.info(`merge-check: ${requeued.length} job(s) cut by a stop run again from the start`);
+    if (requeued.length)
+      this.log.info(`merge-check: ${requeued.length} job(s) cut by a stop run again from the start`);
     this.kick();
   }
 
   /** Accepts a job (idempotent by id). */
   submit(raw: unknown): { status: number; body: unknown } {
     const p = MergeCheckJobSchema.safeParse(raw);
-    if (!p.success) return { status: 400, body: { error: 'invalid job', issues: p.error.issues.slice(0, 5) } };
+    if (!p.success)
+      return { status: 400, body: { error: 'invalid job', issues: p.error.issues.slice(0, 5) } };
     const r = this.store.submit(p.data);
-    if ('conflict' in r) return { status: 409, body: { error: 'a job with this id and another content exists' } };
+    if ('conflict' in r)
+      return { status: 409, body: { error: 'a job with this id and another content exists' } };
     this.kick();
     return { status: 202, body: r.view };
   }
@@ -144,7 +150,10 @@ export class MergeCheckService {
         this.store.requeue(job.jobId);
         return;
       }
-      this.store.finish(job.jobId, this.current.why === 'cancel' ? { ...result, status: 'cancelled' } : result);
+      this.store.finish(
+        job.jobId,
+        this.current.why === 'cancel' ? { ...result, status: 'cancelled' } : result,
+      );
       this.store.prune();
     } catch (err) {
       this.log.warn(`merge-check ${job.jobId}: ${String(err)}`);
@@ -232,11 +241,16 @@ export class MergeCheckService {
   }
 
   /** The HTTP handler (exported for tests: no socket needed). */
-  async handle(method: string, url: string, body: unknown): Promise<{ status: number; body: unknown; text?: string }> {
+  async handle(
+    method: string,
+    url: string,
+    body: unknown,
+  ): Promise<{ status: number; body: unknown; text?: string }> {
     const u = new URL(url, 'http://merge-check');
     const parts = u.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1') return { status: 404, body: { error: 'not found' } };
-    if (method === 'GET' && parts[1] === 'health' && parts.length === 2) return { status: 200, body: this.healthView() };
+    if (method === 'GET' && parts[1] === 'health' && parts.length === 2)
+      return { status: 200, body: this.healthView() };
     if (parts[1] !== 'jobs') return { status: 404, body: { error: 'not found' } };
     if (parts.length === 2) {
       if (method === 'POST') return this.submit(body);
@@ -254,14 +268,20 @@ export class MergeCheckService {
       return { status: 200, body: this.store.view(id) };
     }
     if (parts.length === 3 && method === 'DELETE')
-      return this.cancel(id) ? { status: 202, body: { ok: true } } : { status: 404, body: { error: 'nothing to cancel' } };
+      return this.cancel(id)
+        ? { status: 202, body: { ok: true } }
+        : { status: 404, body: { error: 'nothing to cancel' } };
     if (parts.length === 5 && parts[3] === 'logs' && method === 'GET') {
       const job = this.store.get(id);
       const name = parts[4] ?? '';
       const known = job?.tests.some((t) => suiteLogName(t.suite.name) === name);
       if (!known) return { status: 404, body: { error: 'no such log' } };
       try {
-        return { status: 200, body: null, text: readFileSync(join(this.deps.logsDir, 'merge-check', id, name), 'utf8') };
+        return {
+          status: 200,
+          body: null,
+          text: readFileSync(join(this.deps.logsDir, 'merge-check', id, name), 'utf8'),
+        };
       } catch {
         return { status: 404, body: { error: 'no such log' } };
       }
@@ -306,7 +326,8 @@ export class MergeCheckService {
       body: { error: String(err) },
       text: undefined,
     }));
-    if (r.text !== undefined) res.writeHead(r.status, { 'content-type': 'text/plain; charset=utf-8' }).end(r.text);
+    if (r.text !== undefined)
+      res.writeHead(r.status, { 'content-type': 'text/plain; charset=utf-8' }).end(r.text);
     else res.writeHead(r.status, { 'content-type': 'application/json' }).end(JSON.stringify(r.body));
   }
 }

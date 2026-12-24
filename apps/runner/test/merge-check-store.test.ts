@@ -1,11 +1,18 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { MergeCheckJob, MergeCheckResult } from '@aom/shared';
-import { cpuMax, defaultTotals, jobMinutesFor, resolveLimits, CgroupTree, type CgroupFs } from '../src/merge-check/limits.ts';
-import { JobStore, MERGE_CHECK_MAX_ATTEMPTS } from '../src/merge-check/store.ts';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  type CgroupFs,
+  CgroupTree,
+  cpuMax,
+  defaultTotals,
+  jobMinutesFor,
+  resolveLimits,
+} from '../src/merge-check/limits.ts';
 import { MergeCheckService } from '../src/merge-check/service.ts';
+import { JobStore, MERGE_CHECK_MAX_ATTEMPTS } from '../src/merge-check/store.ts';
 
 const SHA = 'a'.repeat(40);
 const id = (n: number) => `018f0000-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -17,7 +24,19 @@ const job = (n: number): MergeCheckJob => ({
   repo: { id: id(901), name: 'r', remoteUrlNormalized: 'github.com/o/r' },
   base: { branch: 'development', commit: SHA },
   merges: [],
-  tests: [{ suite: { name: 'unit', repoId: id(901), cwd: '.', cmd: ['true'], kind: 'unit', timeoutMin: 20, destructive: false } }],
+  tests: [
+    {
+      suite: {
+        name: 'unit',
+        repoId: id(901),
+        cwd: '.',
+        cmd: ['true'],
+        kind: 'unit',
+        timeoutMin: 20,
+        destructive: false,
+      },
+    },
+  ],
   testServices: [],
 });
 const done = (jobId: string): MergeCheckResult => ({
@@ -136,13 +155,22 @@ describe('limits', () => {
 
   it('gives a job all of the totals and 120 minutes by default, clamps to the totals', () => {
     const t = { cpus: 8, memoryMb: 15000 };
-    expect(resolveLimits(undefined, t)).toMatchObject({ cpus: 8, memoryMb: 15000, jobMinutes: 120, concurrency: 1 });
+    expect(resolveLimits(undefined, t)).toMatchObject({
+      cpus: 8,
+      memoryMb: 15000,
+      jobMinutes: 120,
+      concurrency: 1,
+    });
     expect(resolveLimits({ cpus: 64, memoryMb: 99999, concurrency: 9 }, t)).toMatchObject({
       cpus: 8,
       memoryMb: 15000,
       concurrency: 2,
     });
-    expect(resolveLimits({ cpus: 2, jobMinutes: 30, pids: -1 }, t)).toMatchObject({ cpus: 2, jobMinutes: 30, pids: 4096 });
+    expect(resolveLimits({ cpus: 2, jobMinutes: 30, pids: -1 }, t)).toMatchObject({
+      cpus: 2,
+      jobMinutes: 30,
+      pids: 4096,
+    });
   });
 
   it('lets a job ask for less time, never more', () => {
@@ -165,7 +193,9 @@ describe('limits', () => {
     const tree = new CgroupTree('/sys/fs/cgroup/system.slice/x-merge-check.service', f);
     tree.setup(42);
     expect(files.get('/sys/fs/cgroup/system.slice/x-merge-check.service/service/cgroup.procs')).toBe('42');
-    expect(files.get('/sys/fs/cgroup/system.slice/x-merge-check.service/cgroup.subtree_control')).toBe('+cpu +memory +pids');
+    expect(files.get('/sys/fs/cgroup/system.slice/x-merge-check.service/cgroup.subtree_control')).toBe(
+      '+cpu +memory +pids',
+    );
     const g = tree.job(id(1), { cpus: 2, memoryMb: 4096, pids: 100 });
     expect(files.get(`${g.dir}/cpu.max`)).toBe(cpuMax(2));
     expect(files.get(`${g.dir}/memory.max`)).toBe(String(4096 * 1024 * 1024));
@@ -192,7 +222,8 @@ describe('MergeCheckService', () => {
       ...over,
     });
   const settle = async (s: MergeCheckService, jobId: string) => {
-    for (let i = 0; i < 100 && s.store.view(jobId)?.state !== 'done'; i++) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 100 && s.store.view(jobId)?.state !== 'done'; i++)
+      await new Promise((r) => setTimeout(r, 5));
   };
 
   it('runs a submitted job and answers its view', async () => {

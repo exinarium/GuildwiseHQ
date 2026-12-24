@@ -51,7 +51,10 @@ export async function mergeOnto(o: {
       if (!(await hasCommit(o.git, o.clonePath, m.commit)))
         await o.git(o.clonePath, ['fetch', 'origin', m.commit], { timeoutMs: FETCH_TIMEOUT_MS });
       if (!(await hasCommit(o.git, o.clonePath, m.commit)))
-        return { ok: false, problem: `the commit ${m.commit} of ${m.ref} is not available in the workstation's clone` };
+        return {
+          ok: false,
+          problem: `the commit ${m.commit} of ${m.ref} is not available in the workstation's clone`,
+        };
     }
     const r = await o.git(
       o.checkout,
@@ -60,10 +63,17 @@ export async function mergeOnto(o: {
     );
     if (r.exitCode !== 0) {
       const u = await o.git(o.checkout, ['diff', '--name-only', '--diff-filter=U']);
-      const files = u.stdout.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 200);
+      const files = u.stdout
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 200);
       await o.git(o.checkout, ['merge', '--abort']);
       if (files.length) return { ok: false, conflict: { ref: m.ref.slice(0, 40), files } };
-      return { ok: false, problem: `the merge of ${m.ref} failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}` };
+      return {
+        ok: false,
+        problem: `the merge of ${m.ref} failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`,
+      };
     }
     done.push({ ref: m.ref, commit: m.commit });
   }
@@ -80,7 +90,12 @@ async function hasCommit(git: GitRun, repo: string, sha: string): Promise<boolea
 }
 
 /** Pins the tested commit in the clone (`refs/merge-check/<jobId>`). */
-export async function pinTested(git: GitRun, clonePath: string, jobId: string, commit: string): Promise<boolean> {
+export async function pinTested(
+  git: GitRun,
+  clonePath: string,
+  jobId: string,
+  commit: string,
+): Promise<boolean> {
   const r = await git(clonePath, ['update-ref', pinRef(jobId), commit]);
   return r.exitCode === 0;
 }

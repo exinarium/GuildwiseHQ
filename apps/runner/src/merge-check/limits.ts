@@ -57,7 +57,11 @@ export function resolveLimits(raw: unknown, totals: MergeCheckTotals): MergeChec
     memoryMb: clamp(posInt(c.memoryMb), totals.memoryMb, totals.memoryMb),
     pids: clamp(posInt(c.pids), MERGE_CHECK_DEFAULT_PIDS, 32_768),
     jobMinutes: clamp(posInt(c.jobMinutes), MERGE_CHECK_DEFAULT_JOB_MINUTES, MERGE_CHECK_MAX_JOB_MINUTES),
-    tmpfsMb: clamp(posInt(c.tmpfsMb), MERGE_CHECK_DEFAULT_TMPFS_MB, Math.max(64, Math.floor(totals.memoryMb / 2))),
+    tmpfsMb: clamp(
+      posInt(c.tmpfsMb),
+      MERGE_CHECK_DEFAULT_TMPFS_MB,
+      Math.max(64, Math.floor(totals.memoryMb / 2)),
+    ),
     concurrency: clamp(posInt(c.concurrency), 1, MERGE_CHECK_CONCURRENCY_MAX),
   };
 }

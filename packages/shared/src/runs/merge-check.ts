@@ -73,7 +73,13 @@ export type MergeCheckStatus = z.infer<typeof MergeCheckStatusSchema>;
  * Why a job did not give a verdict. `limit`: it ended on a limit of the service (time, memory), which says the limit was
  * too small for the suites, never that the card is at fault.
  */
-export const MergeCheckReasonKindSchema = z.enum(['checkout', 'interrupted', 'runner_error', 'unavailable', 'limit']);
+export const MergeCheckReasonKindSchema = z.enum([
+  'checkout',
+  'interrupted',
+  'runner_error',
+  'unavailable',
+  'limit',
+]);
 export type MergeCheckReasonKind = z.infer<typeof MergeCheckReasonKindSchema>;
 
 export const MergeCheckTestedSchema = z.object({
@@ -93,9 +99,7 @@ export const MergeCheckResultSchema = z.object({
   reasonKind: MergeCheckReasonKindSchema.nullable(),
   /** Exactly what was tested; null when nothing was (a checkout failure, a conflict, unavailable). */
   tested: MergeCheckTestedSchema.nullable(),
-  conflict: z
-    .object({ ref: z.string().max(40), files: z.array(z.string().max(300)).max(200) })
-    .nullable(),
+  conflict: z.object({ ref: z.string().max(40), files: z.array(z.string().max(300)).max(200) }).nullable(),
   suites: z.array(MergeCheckSuiteResultSchema).max(UNIT_SUITES_MAX),
   /** More than 1 after a restart ran it again from the start. */
   attempts: z.number().int().min(1),

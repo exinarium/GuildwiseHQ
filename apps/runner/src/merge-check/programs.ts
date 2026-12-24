@@ -11,7 +11,15 @@ import { detectOpencode, opencodeInstallDirs } from '../adapters/opencode.ts';
  * DevOps work, not the service's). Only the program's own install folder is bound, read-only, never a sign-in folder.
  */
 
-export const APPROVED_PROGRAM_IDS = ['claude', 'codex', 'gemini', 'opencode', 'postgres', 'nginx', 'bwrap'] as const;
+export const APPROVED_PROGRAM_IDS = [
+  'claude',
+  'codex',
+  'gemini',
+  'opencode',
+  'postgres',
+  'nginx',
+  'bwrap',
+] as const;
 export type ApprovedProgramId = (typeof APPROVED_PROGRAM_IDS)[number];
 
 export interface ApprovedProgram {
@@ -89,28 +97,44 @@ export function approvedPrograms(f: ProgramFinder): ApprovedProgram[] {
   };
   const opts = { pathVar: f.pathVar, home: f.home };
   const out: ApprovedProgram[] = [
-    cli('claude', () => findBinary('claude', f.pathVar, f.home), (b) => [dirname(tryReal(b))]),
-    cli('codex', () => detectCodex(undefined, opts), (b) => {
-      try {
-        return codexInstallDirs(b);
-      } catch {
-        return [dirname(tryReal(b))];
-      }
-    }),
-    cli('gemini', () => detectGemini(undefined, opts), (b) => {
-      try {
-        return geminiInstallDirs(b);
-      } catch {
-        return [dirname(tryReal(b))];
-      }
-    }),
-    cli('opencode', () => detectOpencode(undefined, opts), (b) => {
-      try {
-        return opencodeInstallDirs(b);
-      } catch {
-        return [dirname(tryReal(b))];
-      }
-    }),
+    cli(
+      'claude',
+      () => findBinary('claude', f.pathVar, f.home),
+      (b) => [dirname(tryReal(b))],
+    ),
+    cli(
+      'codex',
+      () => detectCodex(undefined, opts),
+      (b) => {
+        try {
+          return codexInstallDirs(b);
+        } catch {
+          return [dirname(tryReal(b))];
+        }
+      },
+    ),
+    cli(
+      'gemini',
+      () => detectGemini(undefined, opts),
+      (b) => {
+        try {
+          return geminiInstallDirs(b);
+        } catch {
+          return [dirname(tryReal(b))];
+        }
+      },
+    ),
+    cli(
+      'opencode',
+      () => detectOpencode(undefined, opts),
+      (b) => {
+        try {
+          return opencodeInstallDirs(b);
+        } catch {
+          return [dirname(tryReal(b))];
+        }
+      },
+    ),
   ];
   const pg = postgresBinDir(exists, f.readdir);
   out.push(
@@ -120,7 +144,10 @@ export function approvedPrograms(f: ProgramFinder): ApprovedProgram[] {
           state: 'found',
           bin: join(pg, 'postgres'),
           dirs: [],
-          links: POSTGRES_TOOLS.filter((t) => exists(join(pg, t))).map((t) => ({ name: t, target: join(pg, t) })),
+          links: POSTGRES_TOOLS.filter((t) => exists(join(pg, t))).map((t) => ({
+            name: t,
+            target: join(pg, t),
+          })),
         }
       : missing('postgres'),
   );

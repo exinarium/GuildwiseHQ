@@ -2,14 +2,14 @@ import type { spawn as nodeSpawn } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { RunDockerOff } from '@aom/shared';
-import {
-  type IntegrationSuite,
-  type LocalTestService,
-  type PostMergeImageResult,
-  type PostMergeRunPayload,
-  type PostMergeRunResult,
-  type PostMergeSuiteResult,
+import type {
+  IntegrationSuite,
+  LocalTestService,
+  PostMergeImageResult,
+  PostMergeRunPayload,
+  PostMergeRunResult,
+  PostMergeSuiteResult,
+  RunDockerOff,
 } from '@aom/shared';
 import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts';
 import { type Logger, nullLogger } from '../log.ts';

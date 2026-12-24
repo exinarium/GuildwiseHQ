@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   MERGE_CHECK_BATCH_MAX,
-  type MergeCheckResult,
   MergeCheckJobSchema,
+  type MergeCheckResult,
   MergeCheckResultSchema,
   MergeCheckSuiteResultSchema,
   mergeCheckVerdict,

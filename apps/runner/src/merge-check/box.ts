@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import type { CheckLaunch } from '../checks/run.ts';
 import { isSecretFileName } from '../adapters/read-only-dirs.ts';
+import type { CheckLaunch } from '../checks/run.ts';
 import { HOME_SECRET_ENTRIES } from '../devops/home-secrets.ts';
 import { type ServiceForwards, startServiceForwards } from '../runs/forward.ts';
 import { sandboxEnvArgs } from '../runs/sandbox-env.ts';
@@ -119,7 +119,8 @@ export function boxArgs(spec: BoxSpec, lstat: typeof lstatSync = lstatSync): str
   );
   for (const e of spec.gitEntries) a.push('--ro-bind', e, e);
   for (const d of spec.toolchainDirs) a.push('--ro-bind', d, d);
-  if (spec.cacheRoot) a.push(spec.mode === 'prepare' ? '--bind' : '--ro-bind', spec.cacheRoot, spec.cacheRoot);
+  if (spec.cacheRoot)
+    a.push(spec.mode === 'prepare' ? '--bind' : '--ro-bind', spec.cacheRoot, spec.cacheRoot);
   for (const p of spec.programs) for (const d of p.dirs) a.push('--ro-bind', d, d);
   a.push('--ro-bind', join(spec.boxDir, 'bin'), BOX_BIN, '--chdir', resolve(spec.checkout, spec.cwd));
   return a;
@@ -154,12 +155,11 @@ export function assertBoxSafe(
   const allowed = f.allowedInData.map((p) => resolve(p));
   const extra = f.extra.map((p) => resolve(p));
   for (const p of boundPaths(spec)) {
-    if (p === '/' ) throw new Error('the box would show the whole file system');
+    if (p === '/') throw new Error('the box would show the whole file system');
     for (const s of secrets)
       if (inside(p, s) || inside(s, p)) throw new Error(`the box would show the credential folder ${s}`);
     if (inside(home, p)) throw new Error(`the box would show the home folder ${home}`);
-    for (const x of extra)
-      if (inside(p, x) || inside(x, p)) throw new Error(`the box would show ${x}`);
+    for (const x of extra) if (inside(p, x) || inside(x, p)) throw new Error(`the box would show ${x}`);
     if (inside(data, p)) throw new Error(`the box would show the runner data folder ${data}`);
     if (inside(p, data) && !allowed.some((ok) => inside(p, ok)))
       throw new Error(`the box would show ${p} in the runner data folder`);
@@ -206,7 +206,8 @@ export function boxEnv(o: {
 /** Lays out `<job>/box`: an empty tmp with home and test root, and the program links. */
 export function prepareBoxDir(boxDir: string, programs: ApprovedProgram[]): void {
   rmSync(boxDir, { recursive: true, force: true });
-  for (const d of ['tmp/home', 'tmp/test-root', 'bin']) mkdirSync(join(boxDir, d), { recursive: true, mode: 0o700 });
+  for (const d of ['tmp/home', 'tmp/test-root', 'bin'])
+    mkdirSync(join(boxDir, d), { recursive: true, mode: 0o700 });
   for (const p of programs)
     for (const l of p.links) {
       if (!/^[A-Za-z0-9._-]+$/.test(l.name)) continue;
@@ -234,8 +235,13 @@ export async function boxLaunch(o: {
   let argv = o.argv;
   let forwards: ServiceForwards | undefined;
   if (o.services.length) {
-    forwards = await (o.startForwards ?? startServiceForwards)(join(o.spec.boxDir, 'tmp'), o.services, '/tmp');
-    if (forwards.forwards.length) argv = ['bash', '-c', CHECK_BRIDGE_SCRIPT, 'aom-check-bridge', forwards.spec, ...argv];
+    forwards = await (o.startForwards ?? startServiceForwards)(
+      join(o.spec.boxDir, 'tmp'),
+      o.services,
+      '/tmp',
+    );
+    if (forwards.forwards.length)
+      argv = ['bash', '-c', CHECK_BRIDGE_SCRIPT, 'aom-check-bridge', forwards.spec, ...argv];
     else {
       forwards.close();
       forwards = undefined;

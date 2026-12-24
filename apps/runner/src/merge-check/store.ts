@@ -97,14 +97,18 @@ export class JobStore {
     for (const id of names) {
       if (!UUID_RE.test(id)) continue;
       const d = join(this.root, 'jobs', id);
-      const j = readJson(join(d, 'job.json')) as { job?: unknown; seq?: unknown; acceptedAt?: unknown } | undefined;
+      const j = readJson(join(d, 'job.json')) as
+        | { job?: unknown; seq?: unknown; acceptedAt?: unknown }
+        | undefined;
       const parsed = MergeCheckJobSchema.safeParse(j?.job);
       if (!parsed.success || parsed.data.jobId !== id) continue;
       const seq = typeof j?.seq === 'number' ? j.seq : 0;
       this.seq = Math.max(this.seq, seq);
       const acceptedAt = typeof j?.acceptedAt === 'number' ? j.acceptedAt : 0;
       const res = MergeCheckResultSchema.safeParse(readJson(join(d, 'result.json')));
-      const st = readJson(join(d, 'state.json')) as { state?: unknown; attempts?: unknown; startedAt?: unknown } | undefined;
+      const st = readJson(join(d, 'state.json')) as
+        | { state?: unknown; attempts?: unknown; startedAt?: unknown }
+        | undefined;
       const attempts = typeof st?.attempts === 'number' ? st.attempts : 0;
       const base = { job: parsed.data, seq, acceptedAt, attempts, startedAt: null };
       if (res.success) {
@@ -146,14 +150,23 @@ export class JobStore {
   /** Accepts a job; the same id with the same body returns the stored view, with another body `conflict`. */
   submit(job: MergeCheckJob): { view: MergeCheckJobView } | { conflict: true } {
     const had = this.jobs.get(job.jobId);
-    if (had) return sameJob(had.job, job) ? { view: this.view(job.jobId) as MergeCheckJobView } : { conflict: true };
+    if (had)
+      return sameJob(had.job, job) ? { view: this.view(job.jobId) as MergeCheckJobView } : { conflict: true };
     const d = this.dir(job.jobId);
     mkdirSync(d, { recursive: true, mode: 0o700 });
     const seq = ++this.seq;
     const acceptedAt = this.now();
     writeAtomic(join(d, 'job.json'), JSON.stringify({ job, seq, acceptedAt }));
     this.writeState(job.jobId, 'queued', 0, null);
-    this.jobs.set(job.jobId, { job, seq, acceptedAt, state: 'queued', attempts: 0, startedAt: null, result: null });
+    this.jobs.set(job.jobId, {
+      job,
+      seq,
+      acceptedAt,
+      state: 'queued',
+      attempts: 0,
+      startedAt: null,
+      result: null,
+    });
     return { view: this.view(job.jobId) as MergeCheckJobView };
   }
 

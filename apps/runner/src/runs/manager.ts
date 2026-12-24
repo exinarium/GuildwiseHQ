@@ -73,6 +73,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { agentTmpRoot, cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { CHECK_BRIDGE_SCRIPT } from '../shims.ts';
 import { checkEnvVar } from '../toolchain/registry.ts';
+import { checkEnv } from './check-env.ts';
 import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from './discovery.ts';
 import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
@@ -97,7 +98,6 @@ import {
   scopeCommand,
   scrubEnv,
 } from './sandbox.ts';
-import { checkEnv } from './check-env.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
   type EnvState,
