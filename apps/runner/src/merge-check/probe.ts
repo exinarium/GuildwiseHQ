@@ -33,9 +33,73 @@ export interface MergeCheckProbes {
   cgroup: { ok: boolean; reason: string | null };
   /** Bubblewrap: version and the flags the box needs (null while the probes run). */
   bwrap: BwrapHealth | null;
+  /** What a test inside the box can do (`unshare-net`, `nested-bwrap`, `unix-socket`); empty while the probes run or off Linux. */
+  box: Record<string, BoxCheckResult>;
   programs: ProgramHealth[];
   /** One line per left-out program: `codex (not installed)`, `claude (the box would show the credential folder ...)`. */
   leftOut: string[];
+}
+
+export interface BoxCheckResult {
+  ok: boolean;
+  reason?: string;
+}
+
+/** One box capability probe: a command run with `ProbeRun`; exit 0 is ok. */
+export interface BoxCheck {
+  name: string;
+  bin: string;
+  args: string[];
+}
+
+/**
+ * The box capabilities the merge check relies on, each a throw-away bubblewrap box over the read-only root: no network
+ * (`--unshare-net`), a nested bubblewrap inside it, and a Unix socket a test binds in the box's own /tmp.
+ */
+export function boxChecks(bwrap: string, node: string): BoxCheck[] {
+  const base = [
+    '--ro-bind',
+    '/',
+    '/',
+    '--dev',
+    '/dev',
+    '--proc',
+    '/proc',
+    '--tmpfs',
+    '/tmp',
+    '--unshare-net',
+  ];
+  return [
+    { name: 'unshare-net', bin: bwrap, args: [...base, '--', '/bin/true'] },
+    {
+      name: 'nested-bwrap',
+      bin: bwrap,
+      args: [
+        ...base,
+        '--',
+        bwrap,
+        '--ro-bind',
+        '/',
+        '/',
+        '--dev',
+        '/dev',
+        '--unshare-net',
+        '--',
+        '/bin/true',
+      ],
+    },
+    {
+      name: 'unix-socket',
+      bin: bwrap,
+      args: [
+        ...base,
+        '--',
+        node,
+        '-e',
+        "require('net').createServer().listen('/tmp/probe.sock',function(){this.close()})",
+      ],
+    },
+  ];
 }
 
 /** Runs `<bin> <args>` with a fixed env, a throw-away HOME and a time limit; never throws. */
@@ -64,6 +128,7 @@ export function initialProbes(ph: ProgramHealth[], unavailable: string | null): 
     probedAt: null,
     cgroup: { ok: !unavailable, reason: unavailable },
     bwrap: null,
+    box: {},
     programs: ph,
     leftOut: leftOutLines(ph),
   };
@@ -78,6 +143,8 @@ export async function runStartupProbes(o: {
   unavailable: string | null;
   run: ProbeRun;
   bwrap?: () => BwrapHealth;
+  /** The box capability probes (Linux with a working bubblewrap only); absent: none. */
+  boxChecks?: readonly BoxCheck[];
   now?: () => number;
 }): Promise<MergeCheckProbes> {
   const ph = programHealth(o.programs, o.forbidden);
@@ -105,10 +172,29 @@ export async function runStartupProbes(o: {
   } catch (err) {
     bwrap = { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
+  const box: Record<string, BoxCheckResult> = {};
+  if (bwrap.ok)
+    await Promise.all(
+      (o.boxChecks ?? []).map(async (c) => {
+        try {
+          const r = await o.run(c.bin, c.args);
+          box[c.name] =
+            r.code === 0
+              ? { ok: true }
+              : {
+                  ok: false,
+                  reason: `exit ${r.code ?? 'killed'}${r.out.trim() ? `: ${r.out.trim().split('\n')[0]?.slice(0, 200)}` : ''}`,
+                };
+        } catch (err) {
+          box[c.name] = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+        }
+      }),
+    );
   return {
     probedAt: new Date((o.now ?? Date.now)()).toISOString(),
     cgroup: { ok: !o.unavailable, reason: o.unavailable },
     bwrap,
+    box,
     programs,
     leftOut: leftOutLines(programs),
   };
@@ -117,7 +203,10 @@ export async function runStartupProbes(o: {
 /** One log line: `merge-check probes: available claude, bwrap; left out: codex (not installed)`. */
 export function probesLine(p: MergeCheckProbes): string {
   const avail = p.programs.filter((x) => x.state === 'available').map((x) => x.id);
+  const boxBad = Object.entries(p.box)
+    .filter(([, r]) => !r.ok)
+    .map(([n, r]) => `${n} (${r.reason ?? 'failed'})`);
   return `merge-check probes: available ${avail.join(', ') || 'none'}; left out: ${p.leftOut.join(', ') || 'none'}${
     p.bwrap && !p.bwrap.ok ? `; bubblewrap: ${p.bwrap.reason}` : ''
-  }${p.cgroup.ok ? '' : `; job limits: ${p.cgroup.reason}`}`;
+  }${boxBad.length ? `; box: ${boxBad.join(', ')}` : ''}${p.cgroup.ok ? '' : `; job limits: ${p.cgroup.reason}`}`;
 }

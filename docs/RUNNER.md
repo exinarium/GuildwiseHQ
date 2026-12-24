@@ -3354,8 +3354,9 @@ plain code in its own process (`aom-runner merge-check serve`), started by a sec
   program installed in such a folder. The home folder, sign-ins, SSH keys, the runner data and secrets are not there at all, the environment
   carries no tokens, and there is no network except the project's declared test services. Inside, tests may start a
   nested bubblewrap, use Unix sockets, start a throw-away Postgres and nginx, and run the approved `claude`, `codex`,
-  `gemini` and `opencode` programs (no sign-in). Once the socket listens, the service probes the job limits, bubblewrap
-  and each approved program (its version, run with an empty environment and a throw-away home, 10 seconds at most).
+  `gemini` and `opencode` programs (no sign-in). Once the socket listens, the service probes the job limits, bubblewrap,
+  what a test in the box can do (a box with `--unshare-net`, a nested bubblewrap, a Unix socket in the box's `/tmp`; on
+  Linux with a working bubblewrap only) and each approved program (its version, run with an empty environment and a throw-away home, 10 seconds at most).
   `guildwise-runner merge-check status` lists each program as `available` or `left_out` with the reason (not installed,
   or a folder the box may not show); a left-out program is never bound into the box. A failed version probe is only
   noted: the program stays available.

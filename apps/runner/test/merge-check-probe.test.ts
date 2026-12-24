@@ -4,7 +4,13 @@ import { RunnerConfigSchema } from '../src/config.ts';
 import type { Logger } from '../src/log.ts';
 import type { BoxForbidden } from '../src/merge-check/box.ts';
 import { createMergeCheckService } from '../src/merge-check/main.ts';
-import { type ProbeRun, programHealth, runStartupProbes } from '../src/merge-check/probe.ts';
+import {
+  boxChecks,
+  type ProbeRun,
+  probesLine,
+  programHealth,
+  runStartupProbes,
+} from '../src/merge-check/probe.ts';
 import type { ApprovedProgram } from '../src/merge-check/programs.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -96,6 +102,53 @@ describe('runStartupProbes', () => {
     expect(p.leftOut).toEqual([]);
     expect(p.cgroup).toEqual({ ok: false, reason: 'no delegated cgroup' });
     expect(p.bwrap).toEqual({ ok: false, reason: 'not probed' });
+  });
+});
+
+describe('the box capability probes', () => {
+  it('runs each check when bubblewrap works and reports the failing one with its exit and first line', async () => {
+    const f = fixture();
+    const checks = boxChecks('/usr/bin/bwrap', '/opt/node');
+    expect(checks.map((c) => c.name)).toEqual(['unshare-net', 'nested-bwrap', 'unix-socket']);
+    for (const c of checks) {
+      expect(c.bin).toBe('/usr/bin/bwrap');
+      expect(c.args).toContain('--unshare-net');
+    }
+    expect(checks[1]?.args.slice(checks[1].args.indexOf('--') + 1)[0]).toBe('/usr/bin/bwrap');
+    expect(checks[2]?.args).toContain('/opt/node');
+    const p = await runStartupProbes({
+      programs: [],
+      forbidden: f.forbidden,
+      unavailable: null,
+      run: async (_bin, args) =>
+        args.includes('/opt/node') ? { code: 1, out: 'EPERM listen\nmore' } : { code: 0, out: '' },
+      bwrap: () => ({ ok: true, reason: 'ok' }),
+      boxChecks: checks,
+    });
+    expect(p.box).toEqual({
+      'unshare-net': { ok: true },
+      'nested-bwrap': { ok: true },
+      'unix-socket': { ok: false, reason: 'exit 1: EPERM listen' },
+    });
+    expect(probesLine(p)).toContain('box: unix-socket (exit 1: EPERM listen)');
+  });
+
+  it('does not run them when bubblewrap itself fails', async () => {
+    const f = fixture();
+    let runs = 0;
+    const p = await runStartupProbes({
+      programs: [],
+      forbidden: f.forbidden,
+      unavailable: null,
+      run: async () => {
+        runs++;
+        return { code: 0, out: '' };
+      },
+      bwrap: () => ({ ok: false, reason: 'bubblewrap is not installed' }),
+      boxChecks: boxChecks('/usr/bin/bwrap', '/opt/node'),
+    });
+    expect(runs).toBe(0);
+    expect(p.box).toEqual({});
   });
 });
 

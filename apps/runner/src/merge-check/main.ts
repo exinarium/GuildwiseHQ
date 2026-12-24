@@ -32,7 +32,14 @@ import {
 import { runJob } from './job.ts';
 import { CgroupTree, defaultTotals, jobMinutesFor, resolveLimits } from './limits.ts';
 import { type GitRun, unpinTested } from './merge.ts';
-import { type BwrapHealth, initialProbes, type ProbeRun, programHealth, runStartupProbes } from './probe.ts';
+import {
+  type BwrapHealth,
+  boxChecks,
+  initialProbes,
+  type ProbeRun,
+  programHealth,
+  runStartupProbes,
+} from './probe.ts';
 import { type ApprovedProgram, approvedPrograms } from './programs.ts';
 import { MergeCheckService, mergeCheckDir } from './service.ts';
 
@@ -260,6 +267,7 @@ export function createMergeCheckService(o: {
         unavailable: avail.reason,
         run: o.probeRun ?? probeRun,
         bwrap: o.bwrapProbe ?? (() => probeBwrap('/usr/bin/bwrap')),
+        boxChecks: platform === 'linux' ? boxChecks('/usr/bin/bwrap', process.execPath) : [],
       });
       return probes;
     },
