@@ -9,7 +9,9 @@ import {
 } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildFloorDigest } from '../src/ceo/digest.ts';
-import { renderCeoReportFallback } from '../src/ceo/report.ts';
+import { gapFinishesOfPeriod } from '../src/ceo/gap-report.ts';
+import { postCeoReport, renderCeoReportFallback } from '../src/ceo/report.ts';
+import { gapListKey } from '../src/commands/finalize.ts';
 import { act, appoint, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -116,6 +118,27 @@ const run = (cardId: string, over: Partial<CheckRunRecord> = {}): string => {
   });
   return id;
 };
+
+const finishGaps = [{ item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the camera roll' }];
+
+/** Ada recommends finishing `deskItemId` (Hands-on): the open recommendation item and its stored params. */
+async function recommended(deskItemId: string) {
+  await setLevel('hands_on');
+  const res = await fileAda({
+    item: deskItemId,
+    decision: 'finish',
+    gaps: finishGaps,
+    note: 'device only',
+  });
+  expect(executed(res), refusal(res)).toBe(false);
+  const [rec] = await q(
+    `SELECT d.id, a.params FROM desk_items d JOIN ceo_actions a ON a.id::text = d.data->>'actionId'
+      WHERE d.subkind='ceo_recommendation' AND d.status='open' AND a.params->>'item'=$1`,
+    [deskItemId],
+  );
+  expect(rec, 'the recommendation item').toBeDefined();
+  return rec!;
+}
 
 const itemStatus = async (id: string) =>
   String((await q(`SELECT status FROM desk_items WHERE id=$1`, [id]))[0]!.status);
@@ -349,5 +372,271 @@ describe('daily report: Finished with a gap (AC4)', () => {
     const digest = await buildFloorDigest(w.t.app.ctx.pool, orgId, now, '2026-12-24');
     const report = await renderCeoReportFallback(w.t.app.ctx.pool, orgId, digest, now);
     expect(report).toContain('## Finished with a gap\nNo card was finished with a gap in the last 24 hours.');
+  });
+});
+
+describe('finish-with-gap: the gap list changed between the check and the finish', () => {
+  /** Rewrites the open item's list, as a finalize after a rework does. */
+  const rewrite = (deskItemId: string, missing: ChecklistItem[]) =>
+    seed(w, [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemUpdated',
+          payload: { deskItemId, title: 'rewritten', body: '', data: { missing } },
+        },
+        actor: { kind: 'system', id: null },
+        scope: { orgId, projectId: w.projectId, audience: 'project' },
+      },
+    ]);
+
+  async function nothingRecorded(cardId: string, deskItemId: string) {
+    expect(await itemStatus(deskItemId)).toBe('open');
+    expect((await q(`SELECT finalize_state FROM cards WHERE id=$1`, [cardId]))[0]!.finalize_state).toBe(
+      'awaiting_approval',
+    );
+    expect(await q(`SELECT 1 FROM card_gap_finishes WHERE card_id=$1`, [cardId])).toHaveLength(0);
+    expect(
+      await q(`SELECT 1 FROM events WHERE type='RequirementGapAccepted' AND payload->>'cardId'=$1`, [cardId]),
+    ).toHaveLength(0);
+    expect(await q(`SELECT 1 FROM backlog_items WHERE source_card_id=$1`, [cardId])).toHaveLength(0);
+  }
+
+  it.each([
+    ['a gap added', [gapItem(), gapItem({ text: 'Works offline' })]],
+    ['a gap removed', [] as ChecklistItem[]],
+    ['a gap text changed', [gapItem({ text: 'The photo upload works on an iPad' })]],
+  ])('execute after %s is refused with gap_list_changed and records nothing', async (_, next) => {
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const listKey = gapListKey([gapItem()]);
+    await rewrite(deskItemId, next);
+    const env = {
+      ctx: w.t.app.ctx,
+      owner: { id: w.owner.id, displayName: 'Owner' },
+      agentId: randomUUID(),
+      agentName: 'Ada',
+    };
+    const pr = {
+      subjectKind: 'card',
+      subjectId: card.id,
+      subjectLabel: card.ref,
+      data: { item: { id: deskItemId }, gaps: [], listKey },
+    };
+    // loaded late: a static import would load the action module before the registry that spreads it
+    const { ACTIONS14 } = await import('../src/ceo/actions14.ts');
+    const p = { item: deskItemId, decision: 'finish', gaps: finishGaps, note: 'device only' };
+    await expect(
+      ACTIONS14['finish-with-gap']!.execute(env as never, p as never, pr as never),
+    ).rejects.toMatchObject({
+      code: 'gap_list_changed',
+    });
+    await nothingRecorded(card.id, deskItemId);
+  });
+
+  it('a call naming the list it read is refused when the list changed since; the current key finishes', async () => {
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const old = gapListKey([gapItem()]);
+    await rewrite(deskItemId, [gapItem({ reason: 'The upload timed out on the simulator' })]);
+    const res = await fileAda({
+      item: deskItemId,
+      decision: 'finish',
+      gaps: finishGaps,
+      note: 'device only',
+      listKey: old,
+    });
+    expect(executed(res), refusal(res)).toBe(false);
+    expect(refusal(res)).toMatch(/the gap list changed/);
+    await nothingRecorded(card.id, deskItemId);
+    const shown = gapListKey([gapItem({ reason: 'The upload timed out on the simulator' })]);
+    const ok2 = await fileAda({
+      item: deskItemId,
+      decision: 'finish',
+      gaps: finishGaps,
+      note: 'device only',
+      listKey: shown,
+    });
+    expect(executed(ok2), refusal(ok2)).toBe(true);
+  });
+
+  it('a recommendation stores the list at the call; accepting it after a rewrite finishes nothing', async () => {
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const rec = await recommended(deskItemId);
+    expect(rec.params.listKey).toBe(gapListKey([gapItem()]));
+    await rewrite(deskItemId, [gapItem(), gapItem({ text: 'Works offline' })]);
+    await owner('POST', `/api/desk/${rec.id}/resolve`, { resolution: 'approved' });
+    await nothingRecorded(card.id, deskItemId);
+  });
+
+  it('accepting the recommendation on an unchanged list finishes the card', async () => {
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const rec = await recommended(deskItemId);
+    await ok(owner('POST', `/api/desk/${rec.id}/resolve`, { resolution: 'approved' }));
+    expect(await itemStatus(deskItemId)).not.toBe('open');
+    expect(await q(`SELECT 1 FROM card_gap_finishes WHERE card_id=$1`, [card.id])).toHaveLength(1);
+  });
+});
+
+describe('finish-with-gap: the owner accepting the recommendation decides as the owner', () => {
+  it("records the owner's decision with Ada's gaps, and the report says Decided by you", async () => {
+    await q('DELETE FROM card_gap_finishes');
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const rec = await recommended(deskItemId);
+    await ok(owner('POST', `/api/desk/${rec.id}/resolve`, { resolution: 'approved' }));
+
+    const accepted = await q(
+      `SELECT payload FROM events WHERE type='RequirementGapAccepted' AND payload->>'cardId'=$1`,
+      [card.id],
+    );
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]!.payload).toMatchObject({
+      decidedBy: { kind: 'owner' },
+      items: [{ reasonClass: 'real_device', reasonText: 'Only a real phone has the camera roll' }],
+    });
+    const [row] = await q(
+      `SELECT decided_by, decided_by_agent_id, reason_class FROM card_gap_finishes WHERE card_id=$1`,
+      [card.id],
+    );
+    expect(row).toMatchObject({
+      decided_by: 'owner',
+      decided_by_agent_id: null,
+      reason_class: 'real_device',
+    });
+    const [resolved] = await q(
+      `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
+      [deskItemId],
+    );
+    expect(resolved!.payload.by).toMatchObject({ kind: 'user', userId: w.owner.id });
+
+    const name = String(
+      (await q(`SELECT display_name FROM users WHERE id=$1`, [w.owner.id]))[0]!.display_name,
+    );
+    const note = (
+      await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE '%with a gap%'`, [card.id])
+    )[0]!.body as string;
+    expect(note).toContain(`${name} finished ${card.ref} with a gap, on Ada's recommendation.`);
+    expect(note).toContain('needs a real device. Only a real phone has the camera roll.');
+
+    const now = w.t.clock.now();
+    const digest = await buildFloorDigest(w.t.app.ctx.pool, orgId, now, '2026-12-24');
+    const report = await renderCeoReportFallback(w.t.app.ctx.pool, orgId, digest, now);
+    expect(report).toContain(
+      `- ${card.ref} (${card.title}): acceptance criterion "The photo upload works on an iPhone": needs a real device. Only a real phone has the camera roll. Decided by you.`,
+    );
+  });
+});
+
+describe('finish-with-gap: a check run must finish after the gap list was last set', () => {
+  it('refuses a run older than the last rewrite of the list, and accepts one after it', async () => {
+    const { card, deskItemId } = await heldCard([gapItem({ security: true })]);
+    // the item was raised an hour ago; the list was rewritten (unchanged here) just now
+    await q(`UPDATE desk_items SET created_at = created_at - interval '1 hour' WHERE id=$1`, [deskItemId]);
+    await seed(w, [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemUpdated',
+          payload: {
+            deskItemId,
+            title: 'rewritten',
+            body: '',
+            data: { missing: [gapItem({ security: true })] },
+          },
+        },
+        actor: { kind: 'system', id: null },
+        scope: { orgId, projectId: w.projectId, audience: 'project' },
+      },
+    ]);
+    const [rewrite] = await q(
+      `SELECT max(created_at) AS at FROM events WHERE stream_id=$1 AND type='DeskItemUpdated'`,
+      [streamId.desk(deskItemId)],
+    );
+    const rewrittenAt = new Date(rewrite!.at).getTime();
+    const finish = (checkRun: string) =>
+      fileAda({
+        item: deskItemId,
+        decision: 'finish',
+        gaps: [
+          { item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the keychain', checkRun },
+        ],
+        note: 'device only',
+      });
+
+    const before = await finish(run(card.id, { finishedAt: new Date(rewrittenAt - 30 * 60_000) }));
+    expect(executed(before), refusal(before)).toBe(false);
+    expect(refusal(before)).toMatch(/finished before this gap was raised/);
+    expect(await itemStatus(deskItemId)).toBe('open');
+
+    const after = await finish(run(card.id, { finishedAt: new Date(rewrittenAt + 60_000) }));
+    expect(executed(after), refusal(after)).toBe(true);
+  });
+});
+
+describe('daily report: Finished with a gap in a report the CEO wrote', () => {
+  const post = async (report: string) => {
+    await postCeoReport(w.t.app.ctx, w.t.app.ctx.pool, orgId, {
+      report,
+      localDate: '2026-12-24',
+      fallback: false,
+    });
+    return (
+      await q(`SELECT body FROM desk_items WHERE subkind='ceo_report' ORDER BY created_at DESC LIMIT 1`)
+    )[0]!.body as string;
+  };
+  const adaFinishes = async () => {
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const res = await fileAda({
+      item: deskItemId,
+      decision: 'finish',
+      gaps: finishGaps,
+      note: 'device only',
+    });
+    expect(executed(res), refusal(res)).toBe(true);
+    return card;
+  };
+  const line = (card: { ref: string; title: string }, by: string) =>
+    `- ${card.ref} (${card.title}): acceptance criterion "The photo upload works on an iPhone": needs a real device. Only a real phone has the camera roll. Decided by ${by}.`;
+
+  it('places the server section after What I did and before Decided for you', async () => {
+    await q('DELETE FROM card_gap_finishes');
+    const card = await adaFinishes();
+    const body = await post('# Daily report\n\n## Needs you\n- x\n\n## Decided for you\n- y');
+    const did = body.indexOf('## What I did');
+    const gap = body.indexOf('## Finished with a gap');
+    const decided = body.indexOf('## Decided for you');
+    expect(did).toBeGreaterThan(body.indexOf('## Needs you'));
+    expect(gap).toBeGreaterThan(did);
+    expect(decided).toBeGreaterThan(gap);
+    expect(body.slice(gap, decided)).toContain(line(card, 'Ada'));
+  });
+
+  it("replaces the CEO's own Finished with a gap section with the server's list", async () => {
+    await q('DELETE FROM card_gap_finishes');
+    const card = await adaFinishes();
+    const body = await post(
+      '# Daily report\n\n## Finished with a gap\nNothing today, I think.\n\n## Decided for you\n- y',
+    );
+    expect(body.match(/^## Finished with a gap$/gm)).toHaveLength(1);
+    expect(body).not.toContain('Nothing today, I think.');
+    expect(body).toContain(line(card, 'Ada'));
+    expect(body.indexOf('## Decided for you')).toBeGreaterThan(body.indexOf(line(card, 'Ada')));
+  });
+
+  it('two cards finished with gaps on one day: both lines, oldest first, by Ada and by the owner', async () => {
+    await q('DELETE FROM card_gap_finishes');
+    const first = await adaFinishes();
+    // the owner's decision: accepting Ada's recommendation on the second card
+    const second = await heldCard([gapItem()]);
+    const rec = await recommended(second.deskItemId);
+    await ok(owner('POST', `/api/desk/${rec.id}/resolve`, { resolution: 'approved' }));
+    const since = new Date(w.t.clock.now().getTime() - 86_400_000);
+    const entries = await gapFinishesOfPeriod(w.t.app.ctx.pool, orgId, since);
+    expect(entries.map((e) => [e.cardRef, e.decidedBy])).toEqual([
+      [first.ref, 'ceo'],
+      [second.card.ref, 'owner'],
+    ]);
+    const body = await post('# Daily report\n\n## Needs you\n- x');
+    expect(body).toContain(line(first, 'Ada'));
+    expect(body).toContain(line(second.card, 'you'));
+    expect(body.indexOf(first.ref)).toBeLessThan(body.indexOf(second.card.ref));
   });
 });

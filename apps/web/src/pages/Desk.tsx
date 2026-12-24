@@ -1611,6 +1611,10 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           resolution: 'approved',
           ...(edited ? { editedBody: edited } : {}),
           ...(merge ? { onDuplicate: 'merge' as const } : {}),
+          // Finish anyway names the list shown: the server refuses it when the list changed meanwhile.
+          ...(item.subkind === 'requirement_gap' && item.data?.gapListKey
+            ? { gapListKey: item.data.gapListKey }
+            : {}),
         },
       },
       {
