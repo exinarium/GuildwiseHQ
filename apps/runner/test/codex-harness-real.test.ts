@@ -5,10 +5,17 @@ import { createServer as createNetServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CodexAdapter } from '../src/adapters/codex.ts';
-import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
+import {
+  BRIDGE_PORT,
+  type HarnessLaunch,
+  type LaunchedHarness,
+  launchInHarnessSandbox,
+  probeHarnessSandbox,
+} from '../src/adapters/harness-session.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { REAL_SHELL_IN_BOX } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { codexRolloutFile, readCodexRollout } from '../src/sessions/codex-rollout.ts';
@@ -16,7 +23,7 @@ import { homeTemp } from './bin-home.ts';
 import { sealOrg } from './seal-helpers.ts';
 
 /**
- * Opt-in: runs the REAL codex binary (AOM_CODEX_REAL_BIN=/path/to/codex, codex-cli 0.164.0) through the adapter, inside the
+ * Opt-in: runs the REAL codex binary (AOM_CODEX_REAL_BIN=/path/to/codex, codex-cli 0.163.0 or later, also run with 0.180.0) through the adapter, inside the
  * runner's real bubblewrap sandbox and egress proxy (the harness sandbox, R3c), against a fake Responses API on localhost. It
  * spends no tokens and needs no login. It checks what a fake binary cannot: that Codex honours the flags, the proxy and the base
  * URL, and that the guarantees of docs/RUNNER.md hold with Codex's own tools.
@@ -38,7 +45,8 @@ interface Seen {
   body: string;
 }
 
-function fakeApi(script: string) {
+function fakeApi(initialScript: string) {
+  let script = initialScript;
   const seen: Seen[] = [];
   let calls = 0;
   const server = createServer((req, res) => {
@@ -86,10 +94,17 @@ function fakeApi(script: string) {
     });
   });
   servers.push(server);
-  return new Promise<{ url: string; port: number; seen: Seen[] }>((r) =>
+  return new Promise<{ url: string; port: number; seen: Seen[]; setScript: (s: string) => void }>((r) =>
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
-      r({ url: `http://fake.test:${port}`, port, seen });
+      r({
+        url: `http://fake.test:${port}`,
+        port,
+        seen,
+        setScript: (s) => {
+          script = s;
+        },
+      });
     }),
   );
 }
@@ -122,6 +137,7 @@ async function setup(name: string, mode: 'key' | 'login', script: string) {
   const wt = join(dir, 'wt');
   git(repo, 'worktree', 'add', '-q', '-b', 'card', wt);
   const api = await fakeApi(script);
+  let launched: LaunchedHarness | undefined;
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
   if (mode === 'key')
@@ -154,9 +170,21 @@ async function setup(name: string, mode: 'key' | 'login', script: string) {
       home: join(dir, 'owner-home'),
       parent: { PATH: process.env.PATH ?? '' },
       store,
-      upstream: { url: api.url },
-      // login mode: the fake API stands where Codex would call the OpenAI backend
-      ...(mode === 'login' ? { extraArgs: ['-c', `openai_base_url="${api.url}/v1"`] } : {}),
+      // key mode: the route's upstream is the fake API. Login mode has no upstream: the fake API is a declared test service
+      ...(mode === 'key' ? { upstream: { url: api.url } } : {}),
+      ...(mode === 'login'
+        ? {
+            // login mode: the fake API stands where Codex would call the OpenAI backend
+            extraArgs: ['-c', `openai_base_url="http://127.0.0.1:${api.port}/v1"`],
+            launch: async (l: HarnessLaunch) => {
+              expect(api.port).not.toBe(BRIDGE_PORT);
+              expect(l.replaceShell).toBe(true); // REAL_SHELL_IN_BOX exists only then
+              expect(l.testServices).toEqual([`127.0.0.1:${api.port}`]); // the declaration reached the launch
+              launched = await launchInHarnessSandbox(withTestServiceListener(l, api.port));
+              return launched;
+            },
+          }
+        : {}),
     },
   );
   const secret = join(dir, 'owner-secret.txt');
@@ -198,6 +226,8 @@ async function setup(name: string, mode: 'key' | 'login', script: string) {
       maxShiftMinutes: 3,
       logFile: join(dir, 'shift.jsonl'),
       ...(resume ? { resumeSessionId: resume } : {}),
+      // login mode: the fake API is a local test service of the shift (the only way the proxy opens a loopback port)
+      ...(mode === 'login' ? { testServiceDomains: [`127.0.0.1:${api.port}`] } : {}),
       grantedSkills: [
         {
           name: 'demo-skill',
@@ -216,13 +246,36 @@ async function setup(name: string, mode: 'key' | 'login', script: string) {
       .map((e) => e.item?.aggregated_output ?? '');
     return { ev, outputs, usage: s.usage(), wt, dir, secret, api, git, sock };
   };
-  return { run, api, wt, dir, secret, git, sb, paths };
+  return { run, api, wt, dir, secret, git, sb, paths, launched: () => launched };
+}
+
+/**
+ * In the product, only the shell reaches a declared test service, through a loopback listener that CONNECTs through the
+ * box's proxy (aom-env / aom-bridges.sh). The CLI never needs one, so this test gives the CLI the same kind of listener for
+ * the fake API: socat on 127.0.0.1:<port> inside the box, CONNECT 127.0.0.1:<port> through the proxy, where only the
+ * session's testServices entry lets it through.
+ */
+function withTestServiceListener(l: HarnessLaunch, port: number): HarnessLaunch {
+  const hex = port.toString(16).toUpperCase().padStart(4, '0');
+  const listen =
+    `socat TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr PROXY:127.0.0.1:127.0.0.1:${port},proxyport=${BRIDGE_PORT} ` +
+    '</dev/null >/dev/null 2>&1 &';
+  const wait = `for _ in $(seq 1 50); do grep -qi "0100007F:${hex} 0*:0000 0A" /proc/net/tcp && break; sleep 0.1; done;`;
+  return {
+    ...l,
+    cmd: {
+      ...l.cmd,
+      // the box's bash is the masking shim (it would hide the login file from the CLI too): start through the real shell
+      bin: REAL_SHELL_IN_BOX,
+      args: ['-c', `${listen} ${wait} exec "$@"`, 'sh', l.cmd.bin, ...l.cmd.args],
+    },
+  };
 }
 
 const field = (probe: string, name: string): string =>
   new RegExp(`^${name}=(.*)$`, 'm').exec(probe)?.[1] ?? '';
 
-const script = (secret: string, authJson: string): string => {
+const script = (secret: string, authJson: string, extra: string[] = []): string => {
   const lines = [
     'echo "ENV=$(env | sort | tr "\\n" " ")"',
     `echo "SECRET=$(cat ${secret} >/dev/null 2>&1 && echo readable || echo hidden)"`,
@@ -237,6 +290,7 @@ const script = (secret: string, authJson: string): string => {
     'echo "COMMIT=$(git add made && git -c user.name=t -c user.email=t@t commit -qm card >/dev/null 2>&1 && echo ok)"',
     'echo "PUSH=$(git push 2>&1 | head -c 60)"',
     'echo "SHELLPATH=$(readlink /proc/$PPID/exe 2>/dev/null; echo $0)"',
+    ...extra,
     'echo "END"',
   ];
   return [
@@ -297,14 +351,32 @@ describe.skipIf(!BIN || !bwrapOk)('codex in the runner harness sandbox, real bin
 
   it('login mode: the login file is in the CLI home but hidden from the shell; the key in it never leaves', async () => {
     const dir0 = join(root, 'l1');
-    const s = await setup(
-      'l1',
-      'login',
-      script(join(dir0, 'owner-secret.txt'), join(dir0, 'data', 'agents', AGENT, 'codex', 'auth.json')),
+    // the fake API's port is only known once it listens: the script is set on the fake API after set-up (api.setScript)
+    const probes = (port: string) => [
+      `echo "UNDECLARED_NAME=$(curl -s -m 5 --noproxy '' -o /dev/null -w %{http_code} http://fake.test:${port}/v1/models)"`,
+      `echo "UNDECLARED_PORT=$(curl -s -m 5 --noproxy '' -o /dev/null -w %{http_code} http://127.0.0.1:${Number(port) + 1}/v1/models)"`,
+    ];
+    const s = await setup('l1', 'login', '');
+    s.api.setScript(
+      script(
+        join(dir0, 'owner-secret.txt'),
+        join(dir0, 'data', 'agents', AGENT, 'codex', 'auth.json'),
+        probes(String(s.api.port)),
+      ),
     );
     const r = await s.run();
     const probe = r.outputs[0] ?? '';
-    expect(r.ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    // on failure, tell "never reached the proxy" (listener/socat) from "refused by the proxy" (declaration)
+    const diag = `proxy asked=${JSON.stringify(s.launched()?.proxy.asked())} denied=${JSON.stringify(s.launched()?.proxy.denied())} fake API calls=${r.api.seen.length}`;
+    expect(r.ev.at(-1), diag).toMatchObject({ kind: 'exit', code: 0 });
+    // the model call went through the declared test service
+    expect(r.api.seen[0]?.url, diag).toBe('/v1/responses');
+    expect(r.api.seen.length, diag).toBeGreaterThanOrEqual(2);
+    expect(s.launched()?.proxy.asked(), diag).toContain('127.0.0.1');
+    // an undeclared plain-http host is still refused: another name on the declared port, the declared host on another port
+    expect(field(probe, 'UNDECLARED_NAME')).toBe('403');
+    expect(field(probe, 'UNDECLARED_PORT')).toBe('403');
+    expect(s.launched()?.proxy.denied()).toEqual(expect.arrayContaining(['fake.test']));
     expect(probe).not.toMatch(/sk-OWNER-LOGIN/);
     expect(field(probe, 'ENV')).not.toMatch(/CODEX_HOME|CODEX_API_KEY|OPENAI_API_KEY/);
     // the login file is where the CLI needs it, and the shell could not read it
