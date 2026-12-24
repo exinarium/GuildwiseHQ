@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, involvementPreset } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { operatorStep } from '../src/ceo/operator.ts';
+import { insertRow, operatorEntriesOfPeriod } from '../src/ceo/operator-log.ts';
 import { firstActionWhy, questionClockStep } from '../src/ceo/question-clock.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -246,6 +247,70 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     minutes(1);
     await questionClockStep(ctx(), w.t.clock.now());
     expect((await logRow(`question:${item}`))?.status).toBe('closed');
+  });
+});
+
+describe('the daily report lists each Desk item once', () => {
+  it('a blocking escalation the pass already left for the owner shows only the pass entry; a question alone shows its own, with a reason', async () => {
+    const ownerItem = async (title: string) => {
+      const id = randomUUID();
+      const now = w.t.clock.now();
+      await q(
+        `INSERT INTO desk_items (id, org_id, project_id, kind, status, routed_to, title, blocking, asked_by_kind, triage, created_at, updated_at)
+         VALUES ($1,$2,$3,'escalation','open','manager',$4,true,'agent','none',$5,$5)`,
+        [id, org, w.projectId, title, now],
+      );
+      return id;
+    };
+    const since = new Date(w.t.clock.now().getTime() - 60_000);
+    const kept = await ownerItem('The cache volume is full');
+    const lone = await ownerItem('Which region?');
+    await insertRow(
+      ctx().pool,
+      {
+        orgId: org,
+        projectId: w.projectId,
+        key: `env:${kept}`,
+        kind: 'blocked',
+        verdict: 'desk',
+        outcome: 'left_for_owner',
+        saw: 'an environment problem was reported: The cache volume is full',
+        did: 'Left it for you.',
+        why: 'your setting for this is Ask me',
+        subjectKind: 'desk',
+        subjectId: kept,
+        linkLabel: 'The cache volume is full',
+        level: 'hands_off',
+      },
+      w.t.clock.now(),
+    );
+    minutes(1);
+    await questionClockStep(ctx(), w.t.clock.now());
+    expect((await logRow(`question:${kept}`))?.first_action).toBe('with_owner');
+    expect((await logRow(`question:${lone}`))?.first_action).toBe('with_owner');
+
+    const entries = await operatorEntriesOfPeriod(ctx().pool, org, since);
+    const onKept = entries.filter((e) => e.link?.id === kept || e.key === `question:${kept}`);
+    expect(onKept).toHaveLength(1);
+    expect(onKept[0]).toMatchObject({ key: `env:${kept}`, outcome: 'left_for_owner' });
+    const onLone = entries.filter((e) => e.key === `question:${lone}`);
+    expect(onLone).toHaveLength(1);
+    expect(onLone[0]?.why).toBeTruthy();
+    for (const id of [kept, lone]) await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [id]);
+  });
+
+  it('an open question row and its 5-minute nudge carry a reason before any first action', async () => {
+    const card = await newCard('Night question reason');
+    const item = await heldQuestion(card.id);
+    minutes(1);
+    await questionClockStep(ctx(), w.t.clock.now());
+    expect((await logRow(`question:${item}`))?.why).toMatch(/within 15 minutes, at any hour/);
+    minutes(4);
+    await questionClockStep(ctx(), w.t.clock.now());
+    const row = await logRow(`question:${item}`);
+    expect(row).toMatchObject({ outcome: 'woke_ada' });
+    expect(row.why).toMatch(/no first action after 5 minutes/);
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [item]);
   });
 });
 

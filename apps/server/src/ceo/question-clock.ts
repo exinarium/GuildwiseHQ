@@ -105,6 +105,7 @@ async function orgClock(ctx: Ctx, orgId: string, now: Date, run: QuestionClockRu
             ? {
                 outcome: 'woke_ada' as const,
                 did: 'Asked Ada to answer or pass it on: the 15-minute rule is running.',
+                why: `no first action after ${QUESTION_CLOCK.nudgeMinutes} minutes`,
               }
             : {}),
         });
@@ -142,8 +143,8 @@ async function openQuestionRow(ctx: Ctx, orgId: string, item: Row, level: string
   await exec(
     ctx.pool,
     `INSERT INTO ceo_operator_log (id, org_id, project_id, key, kind, status, verdict, outcome, saw, did,
-       subject_kind, subject_id, link_label, level, first_seen_at, last_seen_at, due_at)
-     VALUES ($1,$2,$3,$4,'question','open','wake','reported',$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       subject_kind, subject_id, link_label, level, first_seen_at, last_seen_at, due_at, why)
+     VALUES ($1,$2,$3,$4,'question','open','wake','reported',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      ON CONFLICT (org_id, key) WHERE status = 'open' DO NOTHING`,
     [
       id,
@@ -159,6 +160,7 @@ async function openQuestionRow(ctx: Ctx, orgId: string, item: Row, level: string
       asked,
       now,
       new Date(asked.getTime() + QUESTION_CLOCK.firstActionMinutes * 60_000),
+      QUESTION_RULE_WHY,
     ],
   );
   return (await openRowsOfKind(ctx.pool, orgId, 'question')).find((r) => r.key === `question:${item.id}`);
@@ -211,6 +213,9 @@ const outcomeOf = (label: string): OperatorOutcome =>
   label === 'answered' || label.startsWith('ada:') || label.startsWith('taken_by:')
     ? 'acted'
     : 'left_for_owner';
+
+/** The reason of an open question row, before its first action. */
+const QUESTION_RULE_WHY = `a question that stops a card gets a first action within ${QUESTION_CLOCK.firstActionMinutes} minutes, at any hour`;
 
 /** Why the first action counts, for the report: every entry carries a reason. */
 export const firstActionWhy = (label: string): string => {

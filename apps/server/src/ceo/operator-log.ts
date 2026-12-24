@@ -296,12 +296,18 @@ export async function operatorEntriesOfPeriod(
   orgId: string,
   since: Date,
 ): Promise<OperatorEntry[]> {
-  const list = await rows(
+  const all = await rows(
     db,
     `SELECT l.*, a.status AS action_status FROM ceo_operator_log l LEFT JOIN ceo_actions a ON a.id = l.ceo_action_id
       WHERE l.org_id=$1 AND (l.first_seen_at > $2 OR (l.status='open' AND l.last_seen_at > $2))
       ORDER BY l.first_seen_at, l.key LIMIT 60`,
     [orgId, since],
+  );
+  // One entry per Desk item: a question the pass already reported on (its own row links the item) shows that row only;
+  // the question clock's row keeps the time to first action for the record.
+  const reported = new Set(all.filter((r) => r.kind !== 'question').map((r) => r.subject_id));
+  const list = all.filter(
+    (r) => r.kind !== 'question' || !reported.has(String(r.key).slice('question:'.length)),
   );
   const runKeys = list
     .filter((r) => r.kind === 'release_backlog')
