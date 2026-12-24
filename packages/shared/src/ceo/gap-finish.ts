@@ -27,6 +27,14 @@ export interface CheckRunRecord {
 export const GAP_REASON_REFUSAL =
   'a gap may only be finished when it needs a real device or the check runs elsewhere anyway (reason class real_device or runs_elsewhere)';
 
+/** Finish with a gap, refused: the missing list was added to, cut or reworded after the decider read it. */
+export const GAP_LIST_CHANGED =
+  'the gap list changed since it was checked (a gap was added, removed or changed): nothing was finished; look at the list again and decide on the new one';
+
+/** Finish with a gap, refused: the decision does not name the list it was taken on. */
+export const GAP_LIST_UNCONFIRMED =
+  'this decision does not say which gap list it was taken on: nothing was finished; reload the item, look at the list again and decide';
+
 export const CHECK_RUNS_UNAVAILABLE =
   'the check run (Card 69) is not available on this server yet, so a security criterion or a check that never ran cannot be finished with a gap; keep it open or leave it for the owner';
 

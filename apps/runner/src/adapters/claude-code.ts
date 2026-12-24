@@ -910,6 +910,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       seatbeltProbe?: () => { ok: boolean; reason: string };
       /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
       macLaunch?: typeof launchMacScopedBox;
+      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, the real sandbox-exec). Never passed by registry.ts. */
+      macBoxMissing?: () => string | null;
       /**
        * Test hook (GWP-522): the fetch a boxed Vertex route mints its access token with, and a token endpoint other than Google's
        * (a fake on 127.0.0.1). Never passed by registry.ts.
@@ -1038,7 +1040,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   boxMissing(agent?: BoxAgent): string | null {
     // macOS: the boxes are Seatbelt profiles applied by the runner (S5)
-    if (this.host.platform === 'darwin') return macBoxMissing() ?? this.boxModelMissing(agent);
+    if (this.host.platform === 'darwin')
+      return (this.host.macBoxMissing ?? macBoxMissing)() ?? this.boxModelMissing(agent);
     const missing = sandboxMissing(this.host.platform, this.host.pathVar);
     if (missing) return missing;
     const bw = probeBwrap();
@@ -2281,7 +2284,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     /** GWP-584: a DevOps release prep: its worktree and the clone it reads (outer level only). */
     prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
-    const missing = macBoxMissing();
+    const missing = (this.host.macBoxMissing ?? macBoxMissing)();
     if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
     const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;

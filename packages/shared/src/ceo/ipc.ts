@@ -460,6 +460,8 @@ export const FinishWithGapParamsSchema = z
       }, z.array(GapFinishSchema).max(60))
       .default([]),
     note: z.string().trim().min(3).max(2000),
+    /** The `gap_list` of the item as read (`aom ceo show desk-item`): the call is refused when the list changed since. */
+    listKey: z.string().trim().min(8).max(80).optional(),
   })
   .strict();
 export type FinishWithGapParams = z.infer<typeof FinishWithGapParamsSchema>;

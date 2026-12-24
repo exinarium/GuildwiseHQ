@@ -73,9 +73,9 @@ describe('recordEnforcedLimit', () => {
 });
 
 describe('the slot rule in SQL', () => {
-  it('leaves out chat and CEO shifts', () => {
-    expect(SLOT_KINDS_SQL()).toBe("kind NOT IN ('chat','ceo')");
-    expect(SLOT_KINDS_SQL('s')).toBe("s.kind NOT IN ('chat','ceo')");
+  it('leaves out chat, CEO and consult shifts', () => {
+    expect(SLOT_KINDS_SQL()).toBe("kind NOT IN ('chat','ceo','consult')");
+    expect(SLOT_KINDS_SQL('s')).toBe("s.kind NOT IN ('chat','ceo','consult')");
   });
 });
 

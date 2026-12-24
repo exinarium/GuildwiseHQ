@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { MergeCheckJob, MergeCheckResult } from '@aom/shared';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { scanCloneEntries } from '../adapters/read-only-dirs.ts';
+import { probeBwrap } from '../box/bwrap.ts';
 import { underRoot } from '../box/folder-check.ts';
 import { type CloneGit, removeLeftCheckout } from '../checks/left-checkouts.ts';
 import { OFFLINE_ENV } from '../checks/offline-env.ts';
@@ -31,6 +32,14 @@ import {
 import { runJob } from './job.ts';
 import { CgroupTree, defaultTotals, jobMinutesFor, resolveLimits } from './limits.ts';
 import { type GitRun, unpinTested } from './merge.ts';
+import {
+  type BwrapHealth,
+  boxChecks,
+  initialProbes,
+  type ProbeRun,
+  programHealth,
+  runStartupProbes,
+} from './probe.ts';
 import { type ApprovedProgram, approvedPrograms } from './programs.ts';
 import { MergeCheckService, mergeCheckDir } from './service.ts';
 
@@ -131,6 +140,40 @@ export function mergeCheckDropPins(o: {
   };
 }
 
+/**
+ * A start-up version probe on the host, outside the box: a fixed env with no host variable, a throw-away HOME (removed
+ * afterwards) as HOME and cwd, so a CLI's `--version` cannot read a sign-in; 10 s and 64 KB at most. Never throws.
+ */
+export const probeRun: ProbeRun = (bin, args) =>
+  new Promise((resolveP) => {
+    let dir: string;
+    try {
+      dir = mkdtempSync(join(tmpdir(), 'aom-mc-probe-'));
+    } catch (err) {
+      resolveP({ code: null, out: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    execFile(
+      bin,
+      args,
+      {
+        cwd: dir,
+        timeout: 10_000,
+        maxBuffer: 64 * 1024,
+        env: { PATH: '/usr/bin:/bin', HOME: dir, LANG: 'C' },
+      },
+      (err, stdout, stderr) => {
+        rmSync(dir, { recursive: true, force: true });
+        const code = err
+          ? typeof (err as { code?: unknown }).code === 'number'
+            ? (err as { code: number }).code
+            : null
+          : 0;
+        resolveP({ code, out: `${String(stdout)}${String(stderr)}` });
+      },
+    );
+  });
+
 export const realGit: GitRun = (cwd, args, o) =>
   new Promise((resolveP) => {
     execFile(
@@ -167,6 +210,12 @@ export function createMergeCheckService(o: {
   log: Logger;
   platform?: NodeJS.Platform;
   home?: string;
+  /** Test hook: the approved programs (default `approvedPrograms` on the host PATH). */
+  findPrograms?: () => ApprovedProgram[];
+  /** Test hook: runs a start-up version probe (default `probeRun`: empty env, a throw-away HOME, 10 s). */
+  probeRun?: ProbeRun;
+  /** Test hook: the bubblewrap probe (default `probeBwrap('/usr/bin/bwrap')`). */
+  bwrapProbe?: () => BwrapHealth;
 }): MergeCheckService {
   const platform = o.platform ?? process.platform;
   const home = o.home ?? homedir();
@@ -175,7 +224,9 @@ export function createMergeCheckService(o: {
   const totals = defaultTotals();
   const limits = resolveLimits(o.config.mergeCheck, totals);
   const avail = mergeCheckUnavailable({ platform, tree: () => CgroupTree.detect() });
-  const programs: ApprovedProgram[] = approvedPrograms({ pathVar: process.env.PATH ?? '', home });
+  const programs: ApprovedProgram[] = o.findPrograms
+    ? o.findPrograms()
+    : approvedPrograms({ pathVar: process.env.PATH ?? '', home });
   const toolchains = mergeCheckToolchains({ dataDir: o.dataDir, config: o.config, home, platform });
   const findRepo = async (n: string) => {
     const all = withRemote(await scanAllRepos(o.config.repoRoots));
@@ -184,12 +235,17 @@ export function createMergeCheckService(o: {
   const prepare = prepareAdapter({ trustLockfile: o.config.prepTrustLockfile !== false });
   const host: Record<string, string> = {};
   for (const k of HOST_ENV_KEEP) if (process.env[k]) host[k] = process.env[k] as string;
-  const forbidden = (jobDir: string, clonePath: string): BoxForbidden => ({
+  const forbiddenBase = (): BoxForbidden => ({
     realHome: home,
     dataDir: o.dataDir,
-    allowedInData: [cacheRoot, jobDir, join(clonePath, '.git')],
+    allowedInData: [cacheRoot],
     extra: [join(mergeCheckDir(o.dataDir), 'sock'), paths.agents, paths.vaults, paths.secrets],
   });
+  const forbidden = (jobDir: string, clonePath: string): BoxForbidden => {
+    const b = forbiddenBase();
+    return { ...b, allowedInData: [...b.allowedInData, jobDir, join(clonePath, '.git')] };
+  };
+  let probes = initialProbes(programHealth(programs, forbiddenBase()), avail.reason);
   return new MergeCheckService({
     dataDir: o.dataDir,
     logsDir: paths.logs,
@@ -200,8 +256,21 @@ export function createMergeCheckService(o: {
     unavailable: () => avail.reason,
     health: () => ({
       limits: { ...limits },
-      capabilities: Object.fromEntries(programs.map((p) => [p.id, p.state])),
+      capabilities: Object.fromEntries(probes.programs.map((p) => [p.id, p.state])),
+      programs: probes.programs,
+      probes,
     }),
+    probe: async () => {
+      probes = await runStartupProbes({
+        programs,
+        forbidden: forbiddenBase(),
+        unavailable: avail.reason,
+        run: o.probeRun ?? probeRun,
+        bwrap: o.bwrapProbe ?? (() => probeBwrap('/usr/bin/bwrap')),
+        boxChecks: platform === 'linux' ? boxChecks('/usr/bin/bwrap', process.execPath) : [],
+      });
+      return probes;
+    },
     cleanupLeft: mergeCheckCleanupLeft({
       dataDir: o.dataDir,
       findRepo,

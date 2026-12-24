@@ -251,6 +251,10 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
   return { acted, woke, held, recorded, deferred };
 }
 
+/** The Desk item a condition is about: the one its wake names, or its subject when that is a Desk item. */
+const deskItemOf = (f: Found): string | undefined =>
+  f.wake?.deskItemId ?? (f.subject.kind === 'desk' ? f.subject.id : undefined);
+
 /** The row of a condition over a cap of this pass: carried out on a later pass. */
 function deferredRow(f: Found, ceo: CeoState, level: InvolvementLevel, cap: number): NewLogRow {
   return {
@@ -262,6 +266,7 @@ function deferredRow(f: Found, ceo: CeoState, level: InvolvementLevel, cap: numb
     subjectKind: f.subject.kind,
     subjectId: f.subject.id,
     linkLabel: f.subject.label,
+    deskItemId: deskItemOf(f),
     level,
     verdict: 'deferred',
     outcome: 'reported',
@@ -315,6 +320,7 @@ function knownRow(f: Found, ceo: CeoState, level: InvolvementLevel): NewLogRow {
     subjectKind: f.subject.kind,
     subjectId: f.subject.id,
     linkLabel: f.subject.label,
+    deskItemId: deskItemOf(f),
     level,
     verdict: 'wake',
     outcome: 'woke_ada',
@@ -669,6 +675,7 @@ async function carryOut(
     subjectKind: subject.kind,
     subjectId: subject.id,
     linkLabel: subject.label,
+    deskItemId: deskItemOf(f),
     level,
   };
   if (v.do === 'desk') {

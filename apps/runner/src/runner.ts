@@ -309,6 +309,7 @@ import {
   newSkips,
   sweepJobCaches,
 } from './devops/job-home-caches.ts';
+import { pruneBackups } from './devops/repair/backup.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
@@ -2530,6 +2531,18 @@ export class Runner {
     }
   }
 
+  /** Repair backups past their retention (30 days / 2 GB), with their anchor refs. Never throws; returns the ids removed. */
+  async pruneRepairBackups(now = Date.now()): Promise<string[]> {
+    try {
+      const ids = await pruneBackups(this.paths.root, now);
+      if (ids.length) this.log.info(`repair backups past their retention removed: ${ids.join(', ')}`);
+      return ids;
+    } catch (err) {
+      this.log.warn(`could not prune the repair backups: ${String(err)}`);
+      return [];
+    }
+  }
+
   async start(): Promise<void> {
     if (this.refusedReason) {
       // R21: connect only to report the refusal; if the server cannot be reached, end anyway (exit 78, no restart loop)
@@ -2562,6 +2575,8 @@ export class Runner {
     } catch (err) {
       this.log.warn(`could not clear the repository inspection folder: ${String(err)}`);
     }
+    // repair backups past their retention go at start too, not only before the next repair writes one
+    if (!this.office) void this.pruneRepairBackups();
     // gate-fixes-3 (B1): writer entries of an earlier runner process are gone with its boxes
     try {
       clearToolchainWriters(this.opts.policyDir ?? policyDir());
