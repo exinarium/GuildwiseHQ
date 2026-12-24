@@ -9,7 +9,12 @@ const P = { maxDepth: 64, maxNodes: 2_000_000 };
 const parse = (v: unknown) => strictParse(Buffer.from(JSON.stringify(v)), P);
 
 const EXEC = { type: 'custom', name: 'exec', description: 'run js', format: { type: 'text' } };
-const WAIT = { type: 'function', name: 'wait', description: 'wait', parameters: { type: 'object', properties: {} } };
+const WAIT = {
+  type: 'function',
+  name: 'wait',
+  description: 'wait',
+  parameters: { type: 'object', properties: {} },
+};
 const req = (tools: unknown[], extra: object = {}) => ({
   model: 'gpt-6-sol',
   stream: true,
@@ -23,8 +28,7 @@ const run = (
   body: unknown,
   o: { profile?: 'codex'; latch?: CodexLatch } = { profile: 'codex' },
   headers: Record<string, string> = {},
-) =>
-  providerRequestFilter({ dialect: 'openai-responses', ...o })(parse(body), headers, '/v1/responses');
+) => providerRequestFilter({ dialect: 'openai-responses', ...o })(parse(body), headers, '/v1/responses');
 const refusal = (r: ReturnType<typeof run>): string => ('refuse' in r ? r.refuse : '');
 
 describe('codex profile: additional_tools', () => {
@@ -90,5 +94,39 @@ describe('codex profile: header, latch and the unchanged default', () => {
   it('without the profile the same request is refused as before', () => {
     expect(refusal(run(req([EXEC, WAIT]), {}))).toMatch(/unknown input item "additional_tools"/);
     expect(refusal(run({ model: 'm', tools: [EXEC], input: 'x' }, {}))).toMatch(/never allowed/);
+  });
+});
+
+describe('modelProxyPlan with the Codex profile', () => {
+  const cred = {
+    kind: 'provider',
+    provider: 'openai',
+    apiKey: 'K',
+    baseUrl: 'https://api.openai.com',
+    model: 'gpt-6-sol',
+    source: 'workstation',
+  } as const;
+  it('adds the profile filter and the gate only when asked; the default route has neither', async () => {
+    const { modelProxyPlan } = await import('../src/box/launch.ts');
+    const { codexResponseGate } = await import('../src/box/codex-exec-gate.ts');
+    const plain = modelProxyPlan(cred);
+    expect(plain.route.responseGate).toBeUndefined();
+    const f = plain.route.requestFilter as NonNullable<typeof plain.route.requestFilter>;
+    expect('refuse' in f(parse(req([EXEC, WAIT])), {}, '/v1/responses')).toBe(true);
+    const latch = new CodexLatch();
+    const codex = modelProxyPlan(cred, undefined, {
+      profile: 'codex',
+      latch,
+      responseGate: () => codexResponseGate({ ledger: { gated: () => {}, refused: () => {} }, latch }),
+    });
+    expect(codex.route.responseGate).toBeTypeOf('function');
+    const g = codex.route.requestFilter as NonNullable<typeof codex.route.requestFilter>;
+    expect('body' in g(parse(req([EXEC, WAIT])), {}, '/v1/responses')).toBe(true);
+  });
+  it('the Codex exit error and the instructions note name the gate and the form', async () => {
+    const { CODEX_EXEC_FORM_NOTE, CODEX_GATE_REFUSED } = await import('../src/adapters/codex.ts');
+    expect(CODEX_GATE_REFUSED).toMatch(/refused a Codex tool call/);
+    expect(CODEX_EXEC_FORM_NOTE).toContain('tools.exec_command');
+    expect(CODEX_EXEC_FORM_NOTE).toContain('Any other script ends the shift');
   });
 });

@@ -1,11 +1,5 @@
 import { mkdtempSync } from 'node:fs';
-import {
-  createServer,
-  type IncomingMessage,
-  request,
-  type Server,
-  type ServerResponse,
-} from 'node:http';
+import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -22,7 +16,8 @@ const listen = (s: Server): Promise<number> => {
   servers.push(s);
   return new Promise((r) => s.listen(0, '127.0.0.1', () => r((s.address() as { port: number }).port)));
 };
-const sse = (type: string, d: object): string => `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
+const sse = (type: string, d: object): string =>
+  `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
 const EXEC_OK = {
   type: 'custom_tool_call',
   call_id: 'c1',
@@ -177,21 +172,21 @@ describe('startEgressProxy with a responseGate route', () => {
     const x = newGate();
     const socketPath = join(mkdtempSync(join(tmpdir(), 'aom-rg-')), 'p.sock');
     const started = await (async () => {
-    return await startEgressProxy({
-      socketPath,
-      allowedHosts: ['up.test'],
-      routes: [
-        {
-          prefix: '/openai',
-          upstream: `http://up.test:${up.port}`,
-          headers: {},
-          allowPaths: ['/v1/responses'],
-          allowPrivateUpstream: true,
-          requestFilter: filterOf({ dialect: 'openai-responses', profile: 'codex', latch: x.latch }),
-          responseGate: () => x.g,
-        },
-      ],
-    });
+      return await startEgressProxy({
+        socketPath,
+        allowedHosts: ['up.test'],
+        routes: [
+          {
+            prefix: '/openai',
+            upstream: `http://up.test:${up.port}`,
+            headers: {},
+            allowPaths: ['/v1/responses'],
+            allowPrivateUpstream: true,
+            requestFilter: filterOf({ dialect: 'openai-responses', profile: 'codex', latch: x.latch }),
+            responseGate: () => x.g,
+          },
+        ],
+      });
     })().catch((e: NodeJS.ErrnoException) => {
       if (e.code === 'EPERM') return undefined; // a sandbox without unix sockets
       throw e;
@@ -201,7 +196,12 @@ describe('startEgressProxy with a responseGate route', () => {
     const send = (): Promise<{ status: number; body: string }> =>
       new Promise((resolve, reject) => {
         const r = request(
-          { socketPath, path: '/openai/v1/responses', method: 'POST', headers: { 'content-type': 'application/json', host: 'x' } },
+          {
+            socketPath,
+            path: '/openai/v1/responses',
+            method: 'POST',
+            headers: { 'content-type': 'application/json', host: 'x' },
+          },
           (res) => {
             let body = '';
             res.on('data', (d) => {

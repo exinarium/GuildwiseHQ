@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import type { DevopsAuditEntry } from '@aom/shared';
+import { describe, expect, it } from 'vitest';
 import { ModelLedger } from '../src/box/model-ledger.ts';
 
 /** GWP-622: the ledger of the Codex route: `gated()` / `refused()` entries beside the Claude Code `Bash` entry shape. */
@@ -41,13 +41,22 @@ describe('ModelLedger.gated / refused', () => {
   it('has the same fields as a Claude Code Bash entry', () => {
     const cc = make({ dialect: 'anthropic' });
     stream(cc.ledger, [
-      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } } },
+      {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } },
+      },
       { type: 'content_block_stop', index: 0 },
     ]);
     const codex = make({ gatedCalls: true });
     codex.ledger.gated('t1', [{ tool: 'exec_command', command: 'ls' }]);
     expect(Object.keys(codex.got[0] ?? {}).sort()).toEqual(Object.keys(cc.got[0] ?? {}).sort());
-    expect(codex.got[0]).toMatchObject({ kind: 'shift', shiftKind: 'devops', sessionRef: 's1', decision: 'allowed' });
+    expect(codex.got[0]).toMatchObject({
+      kind: 'shift',
+      shiftKind: 'devops',
+      sessionRef: 's1',
+      decision: 'allowed',
+    });
   });
   it('a direct call keeps the plain id', () => {
     const { ledger, got } = make({ gatedCalls: true });
@@ -56,7 +65,9 @@ describe('ModelLedger.gated / refused', () => {
   });
   it('redacts the command like every entry', () => {
     const { ledger, got } = make({ gatedCalls: true });
-    ledger.gated('c1', [{ tool: 'exec_command', command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnop" x' }]);
+    ledger.gated('c1', [
+      { tool: 'exec_command', command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnop" x' },
+    ]);
     expect(got[0]?.command).not.toContain('sk-abcdefghijklmnop');
   });
   it('refused() writes decision refused and sets the session refusal', () => {
@@ -73,7 +84,12 @@ describe('ModelLedger.gated / refused', () => {
       { tool: 'exec_command', command: 'a' },
       { tool: 'exec_command', command: 'b' },
     ]);
-    ledger.observer().request?.({ input: [{ type: 'custom_tool_call_output', call_id: 'c1', output: 'x' }] } as never, '/v1/responses');
+    ledger
+      .observer()
+      .request?.(
+        { input: [{ type: 'custom_tool_call_output', call_id: 'c1', output: 'x' }] } as never,
+        '/v1/responses',
+      );
     expect(got.map((e) => e.rule)).toEqual([
       'proxy:requested c1#1',
       'proxy:requested c1#2',
@@ -83,13 +99,21 @@ describe('ModelLedger.gated / refused', () => {
   });
   it('no result-seen for a call that was never gated', () => {
     const { ledger, got } = make({ gatedCalls: true });
-    ledger.observer().request?.({ input: [{ type: 'custom_tool_call_output', call_id: 'zz', output: 'x' }] } as never, '/v1/responses');
+    ledger
+      .observer()
+      .request?.(
+        { input: [{ type: 'custom_tool_call_output', call_id: 'zz', output: 'x' }] } as never,
+        '/v1/responses',
+      );
     expect(got).toEqual([]);
   });
 });
 
 describe('the stream reader with gatedCalls', () => {
-  const call = { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'f1', name: 'exec_command', arguments: '{"cmd":"ls"}' } };
+  const call = {
+    type: 'response.output_item.done',
+    item: { type: 'function_call', call_id: 'f1', name: 'exec_command', arguments: '{"cmd":"ls"}' },
+  };
   it('records a plain shell function call by default (unchanged)', () => {
     const { ledger, got } = make();
     stream(ledger, [call]);
@@ -103,7 +127,12 @@ describe('the stream reader with gatedCalls', () => {
   });
   it('ignores a custom_tool_call exec item in both modes', () => {
     const { ledger, got } = make();
-    stream(ledger, [{ type: 'response.output_item.done', item: { type: 'custom_tool_call', call_id: 'x', name: 'exec', input: 'text(1);' } }]);
+    stream(ledger, [
+      {
+        type: 'response.output_item.done',
+        item: { type: 'custom_tool_call', call_id: 'x', name: 'exec', input: 'text(1);' },
+      },
+    ]);
     expect(got).toEqual([]);
   });
 });

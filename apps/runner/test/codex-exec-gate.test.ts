@@ -72,7 +72,11 @@ describe('exec form: refused scripts', () => {
     ['unknown key', 'await tools.exec_command({cmd: "ls", foo: 1});', /"foo"/],
     ['template cmd', 'const a = "x"; await tools.exec_command({cmd: `${a}`});', /literal string/],
     ['variable cmd', 'const a = "x"; await tools.exec_command({cmd: a});', /literal string/],
-    ['stdin input', 'await tools.write_stdin({session_id: 1, chars: "rm -rf x\\n"});', /input is not allowed/],
+    [
+      'stdin input',
+      'await tools.write_stdin({session_id: 1, chars: "rm -rf x\\n"});',
+      /input is not allowed/,
+    ],
     ['computed tools', 'const n = "exec_command"; await tools[n]({cmd: "ls"});', /tools/],
     ['computed literal tools', 'await tools["exec_command"]({cmd: "ls"});', /tools/],
     ['alias tools', 'const t = tools;', /"tools" is not allowed/],
@@ -84,7 +88,11 @@ describe('exec form: refused scripts', () => {
     ['eval', 'eval("1");', /may not be called|not allowed/],
     ['Function', 'const f = Function("return 1");', /may not be called|not allowed/],
     ['constructor', 'const r = await tools.exec_command({cmd: "ls"}); text(r.constructor);', /"constructor"/],
-    ['computed constructor', 'const r = await tools.exec_command({cmd: "ls"}); text(r["constructor"]);', /number/],
+    [
+      'computed constructor',
+      'const r = await tools.exec_command({cmd: "ls"}); text(r["constructor"]);',
+      /number/,
+    ],
     ['setTimeout', 'setTimeout(() => 1, 1);', /may not be called|not allowed|ArrowFunction/],
     ['loop', 'for (const x of [1]) { text(x); }', /ForOfStatement/],
     ['if', 'if (true) { text(1); }', /IfStatement/],
@@ -125,15 +133,22 @@ describe('direct function calls', () => {
     expect(checkCodexToolArgs('exec_command', { cmd: 'ls' }, 'direct')).toEqual({
       call: { tool: 'exec_command', command: 'ls' },
     });
-    expect(checkCodexToolArgs('exec_command', { cmd: 'ls', shell: '/bin/sh' }, 'direct')).toHaveProperty('refuse');
-    expect(checkCodexToolArgs('wait', { cell_id: '1', terminate: true }, 'direct')).toEqual({ call: { tool: 'wait' } });
+    expect(checkCodexToolArgs('exec_command', { cmd: 'ls', shell: '/bin/sh' }, 'direct')).toHaveProperty(
+      'refuse',
+    );
+    expect(checkCodexToolArgs('wait', { cell_id: '1', terminate: true }, 'direct')).toEqual({
+      call: { tool: 'wait' },
+    });
     expect(checkCodexToolArgs('wait', { cell_id: '1' }, 'nested')).toHaveProperty('refuse');
     expect(checkCodexToolArgs('shell', { command: ['ls'] }, 'direct')).toHaveProperty('refuse');
-    expect(checkCodexToolArgs('apply_patch', { input: 'x' }, 'direct')).toEqual({ call: { tool: 'apply_patch' } });
+    expect(checkCodexToolArgs('apply_patch', { input: 'x' }, 'direct')).toEqual({
+      call: { tool: 'apply_patch' },
+    });
   });
 });
 
-const sse = (type: string, d: object): string => `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
+const sse = (type: string, d: object): string =>
+  `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
 const mk = () => {
   const gated: Array<[string, CodexCall[], boolean | undefined]> = [];
   const refused: Array<[string, string, string]> = [];
@@ -176,7 +191,10 @@ describe('response gate', () => {
   });
   it('holds an allowed exec call until its done event, records it, then flushes in order', () => {
     const g = mk();
-    const added = sse('response.output_item.added', { output_index: 0, item: { type: 'custom_tool_call', name: 'exec' } });
+    const added = sse('response.output_item.added', {
+      output_index: 0,
+      item: { type: 'custom_tool_call', name: 'exec' },
+    });
     const delta = sse('response.custom_tool_call_input.delta', { output_index: 0, delta: 'x' });
     const done = sse('response.output_item.done', {
       output_index: 0,
@@ -243,7 +261,10 @@ describe('response gate', () => {
     expect(feed(mk(), 'data: {nope\n\n')).toHaveProperty('refuse');
     const g = mk();
     feed(g, sse('response.output_item.added', { output_index: 0, item: { type: 'custom_tool_call' } }));
-    const big = sse('response.custom_tool_call_input.delta', { output_index: 0, delta: 'a'.repeat(6 * 1024 * 1024) });
+    const big = sse('response.custom_tool_call_input.delta', {
+      output_index: 0,
+      delta: 'a'.repeat(6 * 1024 * 1024),
+    });
     feed(g, big);
     expect(feed(g, big)).toHaveProperty('refuse');
   });

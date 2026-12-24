@@ -1,5 +1,5 @@
-import { CODEX_DECLARED_TOOLS, type CodexLatch } from './codex-exec-gate.ts';
 import type { IncomingHttpHeaders } from 'node:http';
+import { CODEX_DECLARED_TOOLS, type CodexLatch } from './codex-exec-gate.ts';
 import { JsonNumber, type JsonValue } from './strict-json.ts';
 
 /**
@@ -793,7 +793,12 @@ export function providerRequestFilter(o: {
         const vals = headerValues(raw);
         const listed = L.headers.includes(k) || L.headerPrefixes.some((p) => k.startsWith(p));
         // the Lite header is forwarded only with the value `true`
-        if (!listed || (k === CODEX_LITE_HEADER && vals[0] !== 'true') || vals.length !== 1 || !PRINTABLE.test(vals[0] as string)) {
+        if (
+          !listed ||
+          (k === CODEX_LITE_HEADER && vals[0] !== 'true') ||
+          vals.length !== 1 ||
+          !PRINTABLE.test(vals[0] as string)
+        ) {
           note(ev.headers.dropped, k.slice(0, 60));
           continue;
         }
@@ -875,13 +880,16 @@ function checkCodexTool(t: JsonValue, c: PCtx): void {
       exact(o.format, 'tool.format', ['type'], ['syntax', 'definition']);
       const f = o.format as Obj;
       if (f.type !== 'text' && f.type !== 'grammar') refuse('tool.format.type');
-      for (const k of ['syntax', 'definition']) if (f[k] !== undefined && !isStr(f[k])) refuse(`tool.format.${k}`);
+      for (const k of ['syntax', 'definition'])
+        if (f[k] !== undefined && !isStr(f[k])) refuse(`tool.format.${k}`);
     }
     c.note(c.ev.toolTypes, 'custom');
     return;
   }
   if (type !== 'function' || !CODEX_DECLARED_TOOLS.includes(name))
-    refuse(`tool "${name || type.slice(0, 60)}" (${type.slice(0, 40)}) is not on the Codex DevOps allow list`);
+    refuse(
+      `tool "${name || type.slice(0, 60)}" (${type.slice(0, 40)}) is not on the Codex DevOps allow list`,
+    );
   checkFunctionTool(t, c, false);
 }
 

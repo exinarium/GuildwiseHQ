@@ -180,9 +180,9 @@ export function checkCodexExecScript(src: string): CodexCheck {
   if (typeof src !== 'string') return { refuse: 'the exec script is not text' };
   if (src.length > CODEX_SCRIPT_CAP) return { refuse: 'the exec script is over 1 MiB' };
   const line = (n: N): number => src.slice(0, n.start).split('\n').length;
-  const no = (n: N, why: string): never => {
+  function no(n: N, why: string): never {
     throw new ScriptRefused(`exec script line ${line(n)}: ${why}`);
-  };
+  }
   let ast: N;
   try {
     ast = node(parse(src, { ecmaVersion: 'latest', sourceType: 'module' }));
@@ -206,7 +206,8 @@ export function checkCodexExecScript(src: string): CodexCheck {
     if (p.type !== 'Property' || p.kind !== 'init' || p.computed || p.method || p.shorthand)
       return no(p, 'only plain "key: value" properties are allowed');
     const k = node(p.key);
-    const name = k.type === 'Identifier' ? (k.name as string) : typeof k.value === 'string' ? k.value : undefined;
+    const name =
+      k.type === 'Identifier' ? (k.name as string) : typeof k.value === 'string' ? k.value : undefined;
     if (name === undefined || name === '__proto__') return no(p, 'this property name is not allowed');
     return name;
   };
@@ -215,7 +216,8 @@ export function checkCodexExecScript(src: string): CodexCheck {
   const value = (n: N): SV => {
     switch (n.type) {
       case 'Literal':
-        if (n.regex || n.bigint !== undefined) return no(n, 'regular expressions and bigints are not allowed');
+        if (n.regex || n.bigint !== undefined)
+          return no(n, 'regular expressions and bigints are not allowed');
         return n.value as string | number | boolean | null;
       case 'TemplateLiteral': {
         const ex = list(n.expressions);
@@ -320,15 +322,15 @@ export function checkCodexExecScript(src: string): CodexCheck {
       node(callee.object).type === 'Identifier' &&
       node(callee.object).name === 'tools' &&
       node(callee.property).type === 'Identifier';
-    if (!ok) return no(n, '"tools" may only be called as tools.<name>({...})');
+    if (!ok) no(n, '"tools" may only be called as tools.<name>({...})');
     const name = node(callee.property).name as string;
     const args = list(n.arguments);
     if (args.length !== 1 || (args[0] as N).type === 'SpreadElement')
-      return no(n, `tools.${name} takes exactly one argument`);
-    if (!CODEX_NESTED_TOOLS.includes(name)) return no(n, `tools.${name} is not on the Codex DevOps allow list`);
-    if (calls.length >= MAX_CALLS) return no(n, `more than ${MAX_CALLS} tool calls in one script`);
+      no(n, `tools.${name} takes exactly one argument`);
+    if (!CODEX_NESTED_TOOLS.includes(name)) no(n, `tools.${name} is not on the Codex DevOps allow list`);
+    if (calls.length >= MAX_CALLS) no(n, `more than ${MAX_CALLS} tool calls in one script`);
     const r = checkCodexToolArgs(name, value(args[0] as N), 'nested');
-    if ('refuse' in r) return no(n, r.refuse);
+    if ('refuse' in r) no(n, r.refuse);
     calls.push(r.call);
   };
 
@@ -347,9 +349,9 @@ export function checkCodexExecScript(src: string): CodexCheck {
         const args = list(a.arguments);
         const arr = args[0];
         if (a.optional || args.length !== 1 || !arr || arr.type !== 'ArrayExpression')
-          return no(a, 'Promise.all takes one array of tools.<name>({...}) calls');
+          no(a, 'Promise.all takes one array of tools.<name>({...}) calls');
         for (const e of list(arr.elements)) {
-          if (!e) return no(arr, 'array holes are not allowed');
+          if (!e) no(arr, 'array holes are not allowed');
           toolCall(e);
         }
         return;
@@ -362,13 +364,13 @@ export function checkCodexExecScript(src: string): CodexCheck {
 
   const statement = (s: N): void => {
     if (s.type === 'VariableDeclaration') {
-      if (s.kind !== 'const' && s.kind !== 'let') return no(s, '"var" is not allowed');
+      if (s.kind !== 'const' && s.kind !== 'let') no(s, '"var" is not allowed');
       for (const d of list(s.declarations)) {
         const id = node(d.id);
-        if (id.type !== 'Identifier') return no(d, 'only plain names can be declared');
+        if (id.type !== 'Identifier') no(d, 'only plain names can be declared');
         const name = id.name as string;
-        if (RESERVED.has(name) || declared.has(name)) return no(d, `"${name}" cannot be declared`);
-        if (!d.init) return no(d, 'a declaration needs a value');
+        if (RESERVED.has(name) || declared.has(name)) no(d, `"${name}" cannot be declared`);
+        if (!d.init) no(d, 'a declaration needs a value');
         init(node(d.init));
         declared.add(name);
       }
@@ -381,13 +383,13 @@ export function checkCodexExecScript(src: string): CodexCheck {
         if (callee.type === 'Identifier' && HELPERS.includes(callee.name as string)) {
           const args = list(e.arguments);
           const name = callee.name as string;
-          for (const a of args) if (a.type === 'SpreadElement') return no(a, 'spread is not allowed');
+          for (const a of args) if (a.type === 'SpreadElement') no(a, 'spread is not allowed');
           if (name === 'store') {
             if (args.length !== 2 || strLit(args[0] as N) === undefined)
-              return no(e, 'store() takes a literal string and a value');
+              no(e, 'store() takes a literal string and a value');
             value(args[1] as N);
           } else if (name === 'yield_control' || name === 'exit') {
-            if (args.length) return no(e, `${name}() takes no argument`);
+            if (args.length) no(e, `${name}() takes no argument`);
           } else {
             for (const a of args) value(a);
           }
@@ -478,7 +480,9 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
   };
 
   /** Checks one finished output item; the calls it makes, or the refusal. */
-  const checkItem = (it: Rec): { id: string; calls: CodexCall[]; direct: boolean } | { refuse: string; what: string } => {
+  const checkItem = (
+    it: Rec,
+  ): { id: string; calls: CodexCall[]; direct: boolean } | { refuse: string; what: string } => {
     const type = typeof it.type === 'string' ? it.type : '';
     const rawId = typeof it.call_id === 'string' && it.call_id ? it.call_id : it.id;
     const id = typeof rawId === 'string' && rawId ? rawId : '';
@@ -500,8 +504,11 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
     }
     if (type === 'custom_tool_call') {
       if (it.name !== 'exec')
-        return { refuse: `custom tool "${String(it.name).slice(0, 60)}" is not allowed from a DevOps box`, what };
-      if (!id) return { refuse: 'the model\'s exec call has no id to record it under', what };
+        return {
+          refuse: `custom tool "${String(it.name).slice(0, 60)}" is not allowed from a DevOps box`,
+          what,
+        };
+      if (!id) return { refuse: "the model's exec call has no id to record it under", what };
       const input = typeof it.input === 'string' ? it.input : undefined;
       if (input === undefined) return { refuse: 'the exec call has no script', what };
       const r = checkCodexExecScript(input);
@@ -580,7 +587,10 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
         if (PLAIN_ITEMS.has(t)) continue;
         const cid = typeof x.call_id === 'string' && x.call_id ? x.call_id : x.id;
         if (typeof cid !== 'string' || !approved.has(cid))
-          return stop('the model answer holds a tool call the runner did not check', typeof cid === 'string' ? cid : 'unknown');
+          return stop(
+            'the model answer holds a tool call the runner did not check',
+            typeof cid === 'string' ? cid : 'unknown',
+          );
       }
       return emit(raw);
     }
@@ -607,7 +617,8 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
         if ('refuse' in r) return r;
         forward.push(...r.forward);
       }
-      if (open.size > 0 || held.length > 0) return stop('the model answer ended while a tool call was still open');
+      if (open.size > 0 || held.length > 0)
+        return stop('the model answer ended while a tool call was still open');
     }
     return { forward };
   };

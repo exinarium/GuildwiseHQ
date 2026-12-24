@@ -2,9 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { chmodSync, rmSync } from 'node:fs';
 import {
+  type ClientRequest,
   createServer as createHttpServer,
   request as httpRequest,
-  type ClientRequest,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type Server,

@@ -457,7 +457,10 @@ refuses. RUNNER.md and USER-GUIDE say the same thing, and the finding lines go i
 
 ## 10. Result
 
-To be filled in by the build: the devbox finding lines and the proven versions.
+Build status (steps 1-5 of section 9 are in; the refusal is kept):
+
+- Built: `box/codex-exec-gate.ts` (exec form checker, per-tool argument rules, `codexResponseGate`), the `codex` profile and latch in `providerRequestFilter`, `EgressRoute.responseGate` (`gatedResponse` in `egress-proxy.ts`), `ModelLedger.gated`/`refused`/`gatedCalls`/`refusal`, the launcher and adapter wiring (`HarnessModelRoute.codex`, `CODEX_GATE_REFUSED`, `CODEX_EXEC_FORM_NOTE`). Unit tests: `codex-exec-gate`, `codex-model-filter`, `codex-model-ledger`, `egress-response-gate`.
+- Not done, needs devbox: the Step 0 capture of the real `additional_tools` (the allow list names are from the public descriptions in section 2.1, and default to refuse), the T6 rework of `codex-devops-guard-real.test.ts` for the `exec` form, and the proof run with 0.163.0 (and 0.180.0). `devopsBoxRefused` and `CODEX_GUARD_SHELL_PROVEN = []` are unchanged, so DevOps on Codex is still refused until that proof passes (4.8). If it fails, follow section 8.
 
 ## 11. Sources
 
