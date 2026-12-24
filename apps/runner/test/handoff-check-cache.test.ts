@@ -2,8 +2,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type CheckEvidence, IntegrationSuiteSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { IpcServer } from '../src/ipc/server.ts';
 import { type CheckLaunch, forgetCheckResultsIn, runHandoffChecks } from '../src/checks/run.ts';
+import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ShiftSupervisor } from '../src/shifts/supervisor.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
@@ -103,10 +103,9 @@ describe('ShiftSupervisor devopsInstall', () => {
     active.set('s-a', a);
     active.set('s-b', b);
     const call = (s: unknown) =>
-      (sup as unknown as { devopsInstall(s: unknown, p: Record<string, unknown>): Promise<unknown> }).devopsInstall(
-        s,
-        { tool: 'pnpm', action: 'install' },
-      );
+      (
+        sup as unknown as { devopsInstall(s: unknown, p: Record<string, unknown>): Promise<unknown> }
+      ).devopsInstall(s, { tool: 'pnpm', action: 'install' });
     return { a, b, call };
   };
 

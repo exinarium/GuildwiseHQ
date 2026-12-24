@@ -309,13 +309,13 @@ import {
   newSkips,
   sweepJobCaches,
 } from './devops/job-home-caches.ts';
+import { pruneBackups } from './devops/repair/backup.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
   describeRemovals,
   sweepDevopsFolders,
 } from './devops/request-folders.ts';
-import { pruneBackups } from './devops/repair/backup.ts';
 import { boxRefusal, type DevopsMode, outsideWay, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backend-cli.ts';

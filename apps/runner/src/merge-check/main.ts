@@ -32,13 +32,7 @@ import {
 import { runJob } from './job.ts';
 import { CgroupTree, defaultTotals, jobMinutesFor, resolveLimits } from './limits.ts';
 import { type GitRun, unpinTested } from './merge.ts';
-import {
-  type BwrapHealth,
-  initialProbes,
-  type ProbeRun,
-  programHealth,
-  runStartupProbes,
-} from './probe.ts';
+import { type BwrapHealth, initialProbes, type ProbeRun, programHealth, runStartupProbes } from './probe.ts';
 import { type ApprovedProgram, approvedPrograms } from './programs.ts';
 import { MergeCheckService, mergeCheckDir } from './service.ts';
 

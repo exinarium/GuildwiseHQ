@@ -703,7 +703,10 @@ function splitFindings(
  * lost their cache.
  */
 export function forgetCheckResultsIn(
-  shifts: Iterable<{ worktree?: { path: string } | undefined; checkCache?: Map<string, unknown> | undefined }>,
+  shifts: Iterable<{
+    worktree?: { path: string } | undefined;
+    checkCache?: Map<string, unknown> | undefined;
+  }>,
   dir: string,
 ): number {
   const key = resolve(dir);

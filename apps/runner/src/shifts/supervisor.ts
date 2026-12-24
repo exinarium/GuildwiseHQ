@@ -5999,7 +5999,10 @@ export class ShiftSupervisor {
   /** Drops the cached handoff check results of every shift working in `dir` (other worktrees keep theirs). */
   private forgetCheckResults(dir: string): void {
     const n = forgetCheckResultsIn(this.active.values(), dir);
-    if (n) this.log.info(`handoff checks: cached results of ${n} shift(s) in ${dir} dropped after a package install`);
+    if (n)
+      this.log.info(
+        `handoff checks: cached results of ${n} shift(s) in ${dir} dropped after a package install`,
+      );
   }
 
   /** REVIEW S3: the origin URLs of the request's main clones (the runner's own clones: trusted config). */

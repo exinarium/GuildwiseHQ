@@ -202,7 +202,10 @@ export function macHiddenReads(
  * Codex and Gemini login folders, the configured ones included). Unlike `macHiddenReads`, never the runner's data dir
  * (these profiles read agent folders under it).
  */
-export function macDevopsHiddenReads(home: string, env: NodeJS.ProcessEnv | SignInEnv = process.env): string[] {
+export function macDevopsHiddenReads(
+  home: string,
+  env: NodeJS.ProcessEnv | SignInEnv = process.env,
+): string[] {
   const owner = ownerSignInDirs();
   return [...new Set([...homeSecretPaths(home, { env: captureSignInEnv(env), extra: owner }), ...owner])];
 }

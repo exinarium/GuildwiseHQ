@@ -318,22 +318,26 @@ describe('the macOS DevOps and CEO profiles deny the owner-chosen and moved sign
     ['CEO read box', { level: 'outer', gitCredentials: false }],
   ];
 
-  it.each(levels)('%s: one deny after the last read allow holds every named and custom login folder', (_n, o) => {
-    setOwnerSignInDirs(() => owner);
-    try {
-      const text = profile(o, macDevopsHiddenReads(home, env));
-      const ls = lines(text);
-      const lastAllow = ls.map((l) => l.startsWith('(allow file-read*')).lastIndexOf(true);
-      const deny = ls.findIndex(
-        (l) => l.startsWith('(deny file-read*') && l.includes('(subpath "/Users/o/work/claude-acct")'),
-      );
-      expect(lastAllow).toBeGreaterThanOrEqual(0);
-      expect(deny).toBeGreaterThan(lastAllow);
-      for (const p of [...owner, '/Users/o/cc', '/Users/o/cx']) expect(ls[deny]).toContain(`(subpath "${p}")`);
-    } finally {
-      setOwnerSignInDirs(() => []);
-    }
-  });
+  it.each(levels)(
+    '%s: one deny after the last read allow holds every named and custom login folder',
+    (_n, o) => {
+      setOwnerSignInDirs(() => owner);
+      try {
+        const text = profile(o, macDevopsHiddenReads(home, env));
+        const ls = lines(text);
+        const lastAllow = ls.map((l) => l.startsWith('(allow file-read*')).lastIndexOf(true);
+        const deny = ls.findIndex(
+          (l) => l.startsWith('(deny file-read*') && l.includes('(subpath "/Users/o/work/claude-acct")'),
+        );
+        expect(lastAllow).toBeGreaterThanOrEqual(0);
+        expect(deny).toBeGreaterThan(lastAllow);
+        for (const p of [...owner, '/Users/o/cc', '/Users/o/cx'])
+          expect(ls[deny]).toContain(`(subpath "${p}")`);
+      } finally {
+        setOwnerSignInDirs(() => []);
+      }
+    },
+  );
 
   it('with no owner folder and no moved folder nothing else changes: the same lines, ~/.ssh still readable at the outer level', () => {
     setOwnerSignInDirs(() => []);
