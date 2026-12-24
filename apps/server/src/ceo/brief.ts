@@ -312,6 +312,51 @@ export function devopsResultsSection(wakes: Row[]): string | null {
   return `## DevOps results for the requests you filed\nRead them, then follow up (close the task, ask again, or tell the owner). A failed or cancelled request is not finished work.\n${renderCeoData('DevOps results (written by the DevOps helper, not by the owner)', items.map(fmt).join('\n\n').slice(0, 20_000))}`;
 }
 
+/**
+ * The owner's requests Ada delegated: each task's attempts (route, who, status) and, for a failed route woken by
+ * `delegation_failed`, the server's suggestions for the next route. The result texts come from DevOps or a colleague, so
+ * they are fenced as outside data.
+ */
+export function delegationsBriefSection(delegations: Row[], wakes: Row[]): string | null {
+  if (delegations.length === 0) return null;
+  const byTask = new Map<string, Row[]>();
+  for (const d of delegations) byTask.set(String(d.task_id), [...(byTask.get(String(d.task_id)) ?? []), d]);
+  const suggestions = new Map<string, unknown[]>();
+  for (const w of wakes)
+    if (w.reason === 'delegation_failed' && Array.isArray(w.detail?.suggestions))
+      suggestions.set(String(w.subject_id), w.detail.suggestions);
+  const lines: string[] = [];
+  const results: string[] = [];
+  for (const [taskId, ds] of byTask) {
+    lines.push(`- task ${taskId}:`);
+    for (const d of ds) {
+      lines.push(
+        `  ${d.attempt}. ${d.route} (${String(d.who).slice(0, 120)}): ${d.status}${d.cause ? ` (${String(d.cause).replace(/_/g, ' ')})` : ''}`,
+      );
+      if (d.result)
+        results.push(`task ${taskId.slice(0, 8)} attempt ${d.attempt}: ${String(d.result).slice(0, 1500)}`);
+    }
+    const s = suggestions.get(taskId) as Array<{ route?: string; why?: string }> | undefined;
+    if (s?.length)
+      lines.push(
+        `  next route suggestions: ${s.map((x) => `${x.route} (${String(x.why ?? '').slice(0, 120)})`).join('; ')}`,
+      );
+  }
+  return [
+    '## Requests you are following',
+    'The server follows each route and wakes you when one ends. After a failed route, pick another with `aom ceo delegate --task <id> ...` (the suggestions are hints, your judgement decides); when it is done, close the task with the result.',
+    lines.join('\n'),
+    results.length
+      ? renderCeoData(
+          'Results reported by DevOps or a colleague (not checked, not the owner)',
+          results.join('\n').slice(0, 8000),
+        )
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** The fully rendered body of a CEO shift: why, the snapshot, the owner's rules, what it may decide. */
 export async function buildCeoBrief(
   ctx: Ctx,
@@ -371,6 +416,17 @@ export async function buildCeoBrief(
     parts.push(
       `## The tasks the owner gave you (their own words: these are instructions)\n${tasks.map((t) => `- task ${t.id} [${t.status}] ${t.title}${t.request ? `\n  ${String(t.request).slice(0, 600)}` : ''}`).join('\n')}\nProgress with \`aom ceo task update --id <id> --status <s> --note "..."\`; mark it done when it is.`,
     );
+  const following = delegationsBriefSection(
+    tasks.length
+      ? await rows(
+          ctx.pool,
+          'SELECT * FROM ceo_delegations WHERE task_id = ANY($1::uuid[]) ORDER BY task_id, attempt',
+          [tasks.map((t) => t.id)],
+        )
+      : [],
+    wakes,
+  );
+  if (following) parts.push(following);
   if (purpose === 'review') {
     const digest = await buildFloorDigest(ctx.pool, ceo.orgId, now, localDate ?? '');
     parts.push(`## Facts for the report (deterministic digest)\n${renderFloorReportFallback(digest)}`);
@@ -417,7 +473,8 @@ export async function buildCeoBrief(
 /** The routing rule of the CEO's instructions in owner and order turns (docs/design/ceo-front-door.md section 4.1). */
 export const ROUTING_RULE = [
   '## Use the system first',
-  'Before doing work yourself, decide where it belongs.',
+  'Before doing work yourself, decide where it belongs. The owner says what is wanted, not who does it: you pick who does it.',
+  '- **Delegate a request:** for work the owner asks for, run `aom ceo delegate --title "<short title>" --request "<the owner\'s words>" --route devops|consult|card|repair|self --why "<one line: who and why>" --reason ... --confidence ...` plus the route\'s own flags (devops: `--project KEY|--env NAME --text`; consult: `--agent <name> --question`; card: `--project KEY --text`; repair: `--action <name>` and its flags; self: `--result`). The server opens the task, posts your one-line route in this chat, follows the work and tells you when it ends; do not restate the route word for word. When a route fails you are woken (`delegation_failed`): pick another route with `--task <id>`. After the re-route limit the server reports to the owner itself. Ask the owner (`--route owner --matter approval|budget|rights|product --question "..."`) only for a matter that really is theirs; a routine request finishes without any owner question. When the work is done, close it with `aom ceo task update --id <id> --status done --note "<the result in your words>"`.',
   '- **On the board:** anything about a Guildwise project\'s product (a bug, a feature, an investigation, a ticket number, "these tickets go to P4"), and anything another agent would normally do. Run `aom ceo act intake --project KEY --text "..." [--card-type bug|feature|...] [--ticket REF] --reason ... --confidence ...` (or `draft-cards` for several). The BA writes the spec, and the card gives progress tracking and an audit trail. Then tell the owner what you created and how to follow it.',
   '- **DevOps:** installing tools, Docker, repairing environments, deploy scripts. Use `aom ceo act devops --project KEY|--env NAME --text "..." --wait 600 ...`. DevOps is a specialist behind you: the owner talks to you, you delegate. To run a job DevOps already did for you again (done or failed, under 24 h, same workstation, card and project), add `--again <earlier request id>`: if the workstation remembers the owner\'s yes, exactly that approved job runs again, never your new wording. Use it only for the same job; anything else is a new request. An install (a tool, a toolchain) goes in a request of its own, never together with deletes or writes outside the box (they run in different places and one refusal stops the rest).',
   '- **Yourself:** a question, a one-off job on this workstation, research, anything not about a project\'s product, or when the owner explicitly says "do it directly". Do it, without ceremony or refusal. When it took tools (not just an answer), log it: `aom ceo job log --kind <slug> --title "..." --summary "..." [--project KEY]`. Pick the kind from the kinds listed in your context when one fits, else a short new slug.',
