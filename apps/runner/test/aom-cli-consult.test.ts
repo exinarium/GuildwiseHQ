@@ -109,12 +109,86 @@ describe('aom consult', () => {
     ]);
   });
 
-  it('refuses an unknown sub-command and ask without an agent', async () => {
+  it('refuses an unknown sub-command and ask without a question', async () => {
     const t = await setup();
     expect(await t.run('consult', 'push')).not.toBe(0);
-    expect(await t.run('consult', 'ask', '--question', 'x')).not.toBe(0);
+    expect(await t.run('consult', 'ask', '--agent', 'Kate')).not.toBe(0);
     expect(t.reports).toHaveLength(0);
     expect(t.rpcs).toHaveLength(0);
+  });
+
+  it('ask without --agent sends the subject flags so the server routes it to who knows most', async () => {
+    const t = await setup();
+    expect(
+      await t.run(
+        'consult',
+        'ask',
+        '--question',
+        'Does this change your branch?',
+        '--about-branch',
+        'guildwise/toy-2-cache',
+        '--about-card',
+        'TOY-2',
+        '--about-file',
+        'src/a.ts',
+        '--topic',
+        'code',
+      ),
+    ).toBe(0);
+    expect(t.rpcs).toEqual([
+      {
+        method: 'consult.ask',
+        params: {
+          question: 'Does this change your branch?',
+          aboutCard: 'TOY-2',
+          aboutBranch: 'guildwise/toy-2-cache',
+          aboutFile: 'src/a.ts',
+          topic: 'code',
+        },
+      },
+    ]);
+  });
+
+  it('ask --propose-order takes FIRST THEN or FIRST,THEN', async () => {
+    const t = await setup();
+    expect(
+      await t.run(
+        'consult',
+        'ask',
+        '--about-file',
+        'src/a.ts',
+        '--propose-order',
+        'TOY-1',
+        'TOY-2',
+        '--question',
+        'Who first?',
+      ),
+    ).toBe(0);
+    expect(await t.run('consult', 'ask', '--propose-order', 'TOY-3,TOY-4', '--question', 'Who first?')).toBe(
+      0,
+    );
+    expect(t.rpcs.map((r) => (r.params as { proposeOrder?: unknown }).proposeOrder)).toEqual([
+      { first: 'TOY-1', after: 'TOY-2' },
+      { first: 'TOY-3', after: 'TOY-4' },
+    ]);
+    expect(await t.run('consult', 'ask', '--propose-order', 'TOY-1', '--question', 'x')).not.toBe(0);
+  });
+
+  it('agree and an order on decide are consult reports (group and file-order turns)', async () => {
+    const t = await setup();
+    expect(await t.run('consult', 'agree')).toBe(0);
+    expect(await t.run('consult', 'decide', '--text', 'Mine first.', '--order', 'TOY-2', 'TOY-1')).toBe(0);
+    expect(t.reports).toEqual([
+      { kind: 'consult', op: 'agree', text: 'Agreed.' },
+      { kind: 'consult', op: 'decision', text: 'Mine first.', order: { first: 'TOY-2', after: 'TOY-1' } },
+    ]);
+  });
+
+  it('reply sends the asker reply to a clarifying question', async () => {
+    const t = await setup();
+    expect(await t.run('consult', 'reply', '--id', ID, '--text', 'The main branch.')).toBe(0);
+    expect(t.rpcs).toEqual([{ method: 'consult.reply', params: { id: ID, text: 'The main branch.' } }]);
+    expect(await t.run('consult', 'reply', '--text', 'x')).not.toBe(0);
   });
 
   it('ask without --wait prints the opened consultation and does not poll', async () => {

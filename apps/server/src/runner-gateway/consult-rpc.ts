@@ -6,6 +6,7 @@ import {
   isConsultRpc,
   OWNER_ONLY_LABEL,
   type OwnerOnly,
+  optionId,
   ownerOnlyOfQuestion,
   type RoutingReason,
   routingLine,
@@ -61,7 +62,9 @@ export async function consultAskRpc(
   const owner = ownerOnlyOfQuestion({ topic: topic ?? null, text });
   if (owner) {
     // No consultation: the owner's Desk gets a non-blocking question in the same call.
-    const deskItemId = await withAppendTx(ctx.pool, (tx) => raiseOwnerOnlyQuestion(ctx, tx, shift, text, owner));
+    const deskItemId = await withAppendTx(ctx.pool, (tx) =>
+      raiseOwnerOnlyQuestion(ctx, tx, shift, text, owner),
+    );
     return [
       true,
       {
@@ -215,10 +218,17 @@ export async function raiseOwnerOnlyQuestion(
             deskItemId,
             ...(card ? { cardId: card.id, affectedCardIds: [card.id] } : {}),
             ...(projectId ? { projectId } : {}),
-            shiftId: shift.id,
+            ...(shift.id ? { shiftId: shift.id } : {}),
             askedBy: { kind: 'agent', agentId: shift.agent_id, role: agent?.role_key ?? null },
             doing: 'asked a colleague (aom consult ask)',
             question: text.trim(),
+            // The owner answers with a click: go ahead, or not now (nothing changes until the owner decides).
+            options: [
+              { id: optionId(0), label: 'Yes, go ahead' },
+              { id: optionId(1), label: 'No, not now' },
+            ],
+            recommendation: optionId(1),
+            recommendationReason: 'Only the owner decides this; nothing changes until then.',
             blocking: false,
             routedTo: 'manager',
             chainLevel: 'desk',

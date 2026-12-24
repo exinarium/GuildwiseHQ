@@ -370,11 +370,7 @@ function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): s
  * A card order given as `--<key> FIRST THEN` (the second ref is the next positional) or `--<key> FIRST,THEN`:
  * `first` goes before `after`.
  */
-function consultOrderOf(
-  p: Parsed,
-  key: string,
-  usage: string,
-): { first: string; after: string } | undefined {
+function consultOrderOf(p: Parsed, key: string, usage: string): { first: string; after: string } | undefined {
   const v = one(p, key);
   if (v === undefined) return undefined;
   const [first, after] = v.includes(',') ? v.split(',', 2) : [v, p.positionals[1]];

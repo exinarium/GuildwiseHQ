@@ -233,7 +233,11 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
     if (holder)
       return {
         ...asRoute(holder, 'peer'),
-        reason: { code: 'previous_holder', text: `${holder.name} held the asking card before`, role: holder.role_key },
+        reason: {
+          code: 'previous_holder',
+          text: `${holder.name} held the asking card before`,
+          role: holder.role_key,
+        },
       };
     const senior = agents.find((a) => a.seniority === 'senior' && a.role_key === i.askerRole);
     if (senior)
