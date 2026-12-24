@@ -312,9 +312,41 @@ describe('GWP-641: related forms and the parser', () => {
     expect(classifyCommand('env DOCKER_HOST=tcp://x docker ps', cfg(), CWD).rule).toBe('off_workstation');
     expect(classifyCommand('env -C /home/u rm -rf src', cfg(), CWD).rule).toBe('delete_outside');
   });
+  it('env -C applies to an -S string too', () => {
+    for (const line of ['env -C /home/u -S "rm -rf src"', 'env -S "rm -rf src" -C /home/u'])
+      expect(classifyCommand(line, cfg(), CWD).rule, line).toBe('delete_outside');
+    expect(classifyCommand('env -C /tmp -S "rm -rf work"', cfg(), CWD).decision).toBe('allowed');
+  });
   it('find runs its action in each start folder', () => {
     expect(classifyCommand('find /tmp -exec rm -rf /home/u/x ;', cfg(), CWD).rule).toBe('delete_outside');
     expect(classifyCommand('find /home/u -type f -exec rm {} +', cfg(), CWD).rule).toBe('delete_outside');
+  });
+  it('find -exec and -ok run a relative action in the folder find runs in', () => {
+    // plain `rm -rf src` from /home/u/src is refused, so is the same action under find
+    expect(classifyCommand('rm -rf src', cfg(), OUT).rule).toBe('delete_outside');
+    for (const a of ['-exec', '-ok'])
+      expect(classifyCommand(`find /tmp/work ${a} rm -rf src ;`, cfg(), OUT).rule, a).toBe('delete_outside');
+    // from the worktree the same action deletes inside it
+    expect(classifyCommand('find /tmp/work -exec rm -rf src ;', cfg(), CWD).decision).toBe('allowed');
+  });
+  it('find -execdir and -okdir read {} as the full start path and run in the folder of the match', () => {
+    // from /: {} is /tmp itself, not /tmp/tmp
+    for (const a of ['-execdir', '-okdir']) {
+      expect(classifyCommand(`find tmp ${a} rm -rf {} +`, cfg(), '/').rule, a).toBe('delete_outside');
+      // the folder above the start: from /tmp/work, `src` next to the start /home/u/src is /home/u/src
+      expect(classifyCommand(`find /home/u/src ${a} rm -rf x ;`, cfg(), CWD).rule, a).toBe('delete_outside');
+    }
+    expect(classifyCommand('find /tmp/work -name x -execdir rm {} ;', cfg(), CWD).decision).toBe('allowed');
+    expect(classifyCommand("find . -name '*.ts' -execdir wc -l {} +", cfg(), CWD).decision).toBe('allowed');
+  });
+  it('deeply nested substitutions with pipes are judged quickly', () => {
+    let inner = 'ls';
+    for (let i = 0; i < 30; i++) inner = `echo $(${inner} | cat) | cat`;
+    const line = `${inner}; ssh h`;
+    const start = performance.now();
+    const v = classifyCommand(line, cfg(), CWD);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(v.decision).toBe('refused');
   });
   it('a trap runs where the shell is when the line ends', () => {
     expect(classifyCommand("trap 'rm -rf src' EXIT; cd /home/u", cfg(), CWD).rule).toBe('delete_outside');

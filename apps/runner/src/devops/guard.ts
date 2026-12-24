@@ -1278,6 +1278,11 @@ interface Ctx {
   segments?: ShellSegment[];
   /** GWP-641: trap actions set in this shell, judged again when its line ends. */
   traps?: string[];
+  /**
+   * GWP-641: this text is judged inside the flat pass (a `cd` moves every later command): the lines inside it are judged
+   * flat only, so a line is never judged twice per nesting level (that would cost 2^depth).
+   */
+  flatOnly?: boolean;
 }
 
 /**
@@ -3260,15 +3265,21 @@ function unwrapStep(
   }
   if (p.noCommand) return ok();
   const rest = words.slice(p.next);
+  // env -C DIR: the command (also an -S string) runs in DIR
+  const dir = p.values.find((v) => spec.chdir?.includes(v.opt));
+  const cwd =
+    dir === undefined || dir.val === undefined
+      ? c.cwd
+      : (resolveArg(dir.val, c.cwd, c.cfg.home) ?? '/nonexistent-unknown');
   const cs = p.values.find((v) => spec.commandString?.includes(v.opt));
   if (cs) {
     if (cs.val === undefined) return ok();
     if (wrapper === 'env') {
       // env -S splits the string with escapes of its own: only a plain string is judged
       if (cs.val.includes('\\')) return wrapperOption(cs.opt, wrapper);
-      return judgeLine([cs.val, ...rest.map(shellQuote)].join(' '), childShell(c));
+      return judgeLine([cs.val, ...rest.map(shellQuote)].join(' '), { ...childShell(c), cwd });
     }
-    return judgeLine(cs.val, childShell(c));
+    return judgeLine(cs.val, { ...childShell(c), cwd });
   }
   if (wrapper === 'parallel') return parallelVerdict(seg, p, c);
   if (wrapper === 'script') return stdinRule('script', seg, c);
@@ -3276,12 +3287,7 @@ function unwrapStep(
   // watch runs its arguments with `sh -c` (with -x: as they are)
   if (wrapper === 'watch' && !p.seen.has('-x') && !p.seen.has('--exec'))
     return judgeLine(rest.join(' '), childShell(c));
-  const dir = p.values.find((v) => spec.chdir?.includes(v.opt));
-  if (dir)
-    return {
-      next: p.next,
-      cwd: dir.val === undefined ? c.cwd : (resolveArg(dir.val, c.cwd, c.cfg.home) ?? '/nonexistent-unknown'),
-    };
+  if (dir) return { next: p.next, cwd };
   return { next: p.next };
 }
 
@@ -3333,7 +3339,11 @@ function trapAction(words: readonly string[]): string | null {
 
 const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 
-/** GWP-641: `find S -exec CMD ;`: CMD is judged for each start S, in S, with `{}` read as S (the widest match). */
+/**
+ * GWP-641: `find S -exec CMD ;`: CMD is judged for each start S with `{}` read as the full path of S (the widest match).
+ * `-exec` and `-ok` run CMD in find's own folder; `-execdir` and `-okdir` run it in the folder of the match: the folder
+ * above S (for S itself) or S (and the folders under it), so it is judged in both.
+ */
 function findActions(words: readonly string[], c: Ctx): GuardVerdict | null {
   const starts: string[] = [];
   for (const w of words.slice(1)) {
@@ -3343,19 +3353,22 @@ function findActions(words: readonly string[], c: Ctx): GuardVerdict | null {
   if (starts.length === 0) starts.push('.');
   for (let i = 1; i < words.length; i++) {
     if (!FIND_ACTIONS.has(words[i] as string)) continue;
+    const inDir = words[i] === '-execdir' || words[i] === '-okdir';
     let j = i + 1;
     while (j < words.length && words[j] !== ';' && words[j] !== '+') j++;
     const action = words.slice(i + 1, j);
     i = j;
     if (action.length === 0) continue;
     for (const s of starts) {
-      const dir = resolveArg(s, c.cwd, c.cfg.home) ?? '/nonexistent-unknown';
-      const inner = action.map((w) => w.replace(/\{\}/g, s));
-      const v = judgeSegment(
-        { words: inner, raw: inner.join(' '), redirects: [] },
-        { ...sameShell(c), cwd: dir },
-      );
-      if (v.decision === 'refused') return v;
+      const abs = resolveArg(s, c.cwd, c.cfg.home) ?? '/nonexistent-unknown';
+      const inner = action.map((w) => w.replace(/\{\}/g, abs));
+      for (const cwd of inDir ? [dirname(abs), abs] : [c.cwd]) {
+        const v = judgeSegment(
+          { words: inner, raw: inner.join(' '), redirects: [] },
+          { ...sameShell(c), cwd },
+        );
+        if (v.decision === 'refused') return v;
+      }
     }
   }
   return null;
@@ -3679,13 +3692,18 @@ function restoreCwd(c: Ctx, s: CwdState): void {
 function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
   if ((c.depth ?? 0) > MAX_SHELL_NESTING)
     return refuse('shell_syntax', shellSyntaxText('too many shells inside shells'));
-  const parsed = parseShellLine(line, { lenient });
+  const parsed = parseShellLine(line, { lenient, flat: c.flatOnly === true });
   if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));
   const v = judgeParsed(line, parsed, c, lenient);
-  if (v.decision === 'refused' || !parsed.wrapped) return v;
+  if (v.decision === 'refused' || !parsed.wrapped || c.flatOnly) return v;
   // GWP-641: a `cd` in a pipe part or a background job does not move the commands after it; the line is also judged as
-  // if it did, so no line is judged more leniently than before
-  const flat = judgeParsed(line, parseShellLine(line, { lenient, flat: true }), c, lenient);
+  // if it did, so no line is judged more leniently than before. Everything inside the flat pass is judged flat only.
+  const flat = judgeParsed(
+    line,
+    parseShellLine(line, { lenient, flat: true }),
+    { ...c, flatOnly: true },
+    lenient,
+  );
   return flat.decision === 'refused' ? flat : v;
 }
 
