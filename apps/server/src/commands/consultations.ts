@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   type ConsultationEndReason,
+  type ConsultationLimits,
+  ConsultationLimitsSchema,
   type ConsultationOutcome,
   type ConsultationPart,
   type ConsultationRefusalRule,
@@ -12,17 +14,19 @@ import {
   consultationBudget,
   consultationLimitsOf,
   isBudgetRefusal,
+  isOrgManager,
   mapPartText,
   redactSecretShapes,
   splitUntrustedParts,
   stepConsultation,
   streamId,
 } from '@aom/shared';
+import type { OrgAccess } from '../auth/org-context.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
-import type { Tx } from '../db/tx.ts';
-import { badRequest, conflict, notFound } from '../errors.ts';
-import { agentActor, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
+import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
+import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
  * Consultations: the one writer of the `Consultation*` events, and the state machine (open → running → ended or
@@ -538,4 +542,39 @@ export async function sweepConsultationDeadlines(
     running.push(...r.runningShiftIds);
   }
   return { ended, runningShiftIds: running };
+}
+
+/**
+ * An Owner or Admin sets the organization's consultation limits. Every field is validated against its range (safe
+ * defaults for what is missing); the runner still caps reserved slots at its own hard maximum.
+ */
+export async function setConsultationLimits(
+  ctx: Ctx,
+  a: OrgAccess,
+  input: Partial<ConsultationLimits>,
+): Promise<ConsultationLimits> {
+  if (!isOrgManager({ orgRole: a.role }))
+    throw forbidden('only the Owner and Admins can change the consultation limits');
+  const parsed = ConsultationLimitsSchema.safeParse(input);
+  if (!parsed.success)
+    throw badRequest('invalid_limits', parsed.error.issues[0]?.message ?? 'invalid limits');
+  const limits = parsed.data;
+  await withAppendTx(ctx.pool, async (tx) => {
+    await one(tx, 'SELECT id FROM organizations WHERE id=$1 FOR UPDATE', [a.orgId]);
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.org(a.orgId),
+          event: {
+            type: 'ConsultationLimitsSet',
+            payload: { orgId: a.orgId, limits, by: a.session.user.id, at: ctx.clock.now().toISOString() },
+          },
+          actor: userActor(a.session.user.id),
+          scope: orgScope(a.orgId),
+        },
+      ],
+      { tx },
+    );
+  });
+  return limits;
 }

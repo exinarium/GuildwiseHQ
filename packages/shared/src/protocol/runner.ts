@@ -49,7 +49,7 @@ import {
   ClaudeAccountEnsurePayloadSchema,
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
-import { ConsultShiftSchema } from '../consultations/index.ts';
+import { ConsultationPart, ConsultShiftSchema } from '../consultations/index.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
 import { CI_LOG_FETCH_MAX_BYTES, CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
@@ -493,6 +493,24 @@ export const ShiftBriefSchema = z.object({
     /** M3: `PROJECT.md` from the card's vault, filled in by the runner (the site holds no vault content). */
     projectDoc: z.string().optional(),
   }),
+  /**
+   * Consultations about this card (asked from its shifts or by Ada): pending advice never blocks the card; the agent works
+   * on what does not depend on it. Each part keeps its kind (org text or untrusted).
+   */
+  consultations: z
+    .array(
+      z.object({
+        id: z.string(),
+        status: z.string(),
+        question: z.array(ConsultationPart).max(50),
+        outcome: z.string().optional(),
+        reason: z.string().optional(),
+        answer: z.array(ConsultationPart).max(50).optional(),
+        answeredBy: z.string().optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** Builder test runs not run without an environment (`BuilderTestsNotRun`): the reviewer and the tester must know. */
   testGaps: z
     .array(

@@ -472,6 +472,52 @@ interface QuestionStatusReply {
  * manager's desk could), the question becomes a blocking one: the card is parked on it, the claim is released, and the
  * card stays with this agent, which resumes it when the answer arrives. The wait never outlasts the shift.
  */
+/**
+ * `aom consult ask ... --wait <d>`: follows the consultation until it ends or the wait is over. A consultation that is not
+ * answered in time prints `pending`: the shift carries on with what does not depend on it (it never parks the card).
+ */
+export async function consultWait(
+  ctx: AomContext,
+  asked: { consultationId?: string },
+  minutes: number,
+): Promise<number> {
+  const id = asked.consultationId;
+  if (!id) {
+    ctx.io.out(`${JSON.stringify(asked, null, 2)}\n`);
+    return 0;
+  }
+  const waitMs = Math.min(minutes, QUESTION_WAIT.maxMinutes) * 60_000;
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = ctx.now ?? Date.now;
+  const started = now();
+  for (;;) {
+    const s = (await rpc(ctx, 'consult.show', { id })) as {
+      status?: string;
+      outcome?: string;
+      end_reason?: string;
+      turns?: Array<{ role?: string; parts?: Array<{ kind?: string; text?: string }> }>;
+    };
+    if (s.status === 'ended') {
+      const last = [...(s.turns ?? [])].reverse().find((t) => t.role === 'answerer');
+      const text = (last?.parts ?? [])
+        .map((p) => (p.kind === 'untrusted' ? `[quoted outside text] ${p.text ?? ''}` : (p.text ?? '')))
+        .join('\n');
+      ctx.io.out(
+        `Consultation ${id} ended: ${s.outcome ?? 'no_answer'}${s.end_reason ? ` (${s.end_reason})` : ''}.\n${text ? `${text}\n` : ''}This is advice, not an approval. Continue with your work.\n`,
+      );
+      return 0;
+    }
+    const left = waitMs - (now() - started);
+    if (left <= 0) {
+      ctx.io.out(
+        `Consultation ${id}: pending (${s.status ?? 'open'}). Carry on with the work that does not depend on it; the answer appears in a later brief or with \`aom consult show ${id}\`.\n`,
+      );
+      return 0;
+    }
+    await sleep(Math.min(QUESTION_WAIT.pollSeconds * 1000, left));
+  }
+}
+
 async function questionWait(
   ctx: AomContext,
   base: Extract<ShiftReport, { kind: 'question' }>,
@@ -2782,7 +2828,7 @@ const VERBS: Record<string, Verb> = {
   consult: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom consult answer|decide|no-answer|clarify --text "<text>" | ask --agent <name> --question "<question>" | show <id>';
+      'usage: aom consult answer|decide|no-answer|clarify --text "<text>" | ask --agent <name> --question "<question>" [--wait 5m] | show <id>';
     const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify'> = {
       answer: 'answer',
       decide: 'decision',
@@ -2799,7 +2845,12 @@ const VERBS: Record<string, Verb> = {
       const agent = one(p, 'agent');
       const question = textFlag(ctx, p, 'question', true) as string;
       if (!agent || !question.trim()) throw new UsageError(usage);
-      return print(await rpc(ctx, 'consult.ask', { agent, question: question.trim() }));
+      const asked = await rpc(ctx, 'consult.ask', { agent, question: question.trim() });
+      const wait = one(p, 'wait');
+      if (wait === undefined) return print(asked);
+      const minutes = wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0);
+      if (minutes <= 0) throw new UsageError('--wait takes a duration like 5m, 90s or 1h');
+      return consultWait(ctx, asked as { consultationId?: string }, minutes);
     }
     if (sub === 'show') {
       const id = p.positionals[1];

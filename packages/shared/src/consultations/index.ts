@@ -84,6 +84,18 @@ export const ConsultationLimitsSchema = z.object({
 });
 export type ConsultationLimits = z.infer<typeof ConsultationLimitsSchema>;
 
+/** `PATCH /api/org/consultation-limits`: the fields to change (the rest keeps its stored value). */
+export const ConsultationLimitsPatchSchema = z
+  .object({
+    maxRounds: z.number().int().optional(),
+    maxMinutes: z.number().int().optional(),
+    maxDepth: z.number().int().optional(),
+    slotsPerWorkstation: z.number().int().optional(),
+    maxOpenPerOrg: z.number().int().optional(),
+  })
+  .strict();
+export type ConsultationLimitsPatch = z.infer<typeof ConsultationLimitsPatchSchema>;
+
 /** The org's stored limits (null or partly invalid: the defaults for what is missing or out of range). */
 export function consultationLimitsOf(stored: unknown): ConsultationLimits {
   const out: Record<string, number> = {};
@@ -361,6 +373,35 @@ export function renderConsultationParts(parts: readonly ConsultationPart[], labe
     )
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** The note every card brief with consultations carries: advice never blocks the card. */
+export const PENDING_ADVICE_NOTE =
+  'Pending advice: work on what does not depend on it. A consultation never blocks this card: do not park it or ask the owner while you wait; the answer appears here in a later shift.';
+
+/** A card brief's consultations, each question and answer rendered part by part (untrusted stays marked). */
+export function renderCardConsultations(
+  list: ReadonlyArray<{
+    id: string;
+    status: string;
+    question: readonly ConsultationPart[];
+    outcome?: string | undefined;
+    reason?: string | undefined;
+    answer?: readonly ConsultationPart[] | undefined;
+    answeredBy?: string | undefined;
+  }>,
+): string {
+  const lines: string[] = [];
+  if (list.some((c) => c.status !== 'ended')) lines.push(PENDING_ADVICE_NOTE);
+  for (const c of list) {
+    const head =
+      c.status === 'ended'
+        ? `- Consultation ${c.id}: ended, ${c.outcome ?? 'no_answer'}${c.reason ? ` (${c.reason})` : ''}${c.answeredBy ? `, by ${c.answeredBy}` : ''}. Advice only, never an approval.`
+        : `- Consultation ${c.id}: ${c.status} (pending advice).`;
+    lines.push(head, renderConsultationParts(c.question, 'Question'));
+    if (c.answer?.length) lines.push(renderConsultationParts(c.answer, 'Answer'));
+  }
+  return lines.join('\n\n');
 }
 
 /** Applies `fn` (redaction, cleaning) to the text of every part, keeping each part's kind and label. */

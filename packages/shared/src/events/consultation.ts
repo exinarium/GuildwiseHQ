@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ConsultationAskerKind,
   ConsultationEndReason,
+  ConsultationLimitsSchema,
   ConsultationOutcome,
   ConsultationPart,
   ConsultationRefusalRule,
@@ -86,6 +87,16 @@ export const consultationEvents = [
       reason: ConsultationEndReason,
       detail: z.string().max(2000).optional(),
       roundsUsed: z.number().int().nonnegative().optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** An Owner or Admin set the organization's consultation limits (rounds, minutes, depth, reserved slots, open). */
+  defineEvent(
+    'ConsultationLimitsSet',
+    z.object({
+      orgId: Id,
+      limits: ConsultationLimitsSchema,
+      by: Id,
       at: IsoDate,
     }),
   ),

@@ -929,6 +929,8 @@ interface ReportVerdict {
 
 /** Roles whose stages only read the code and record a verdict: they make no commits of their own. */
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
+/** Runtimes whose adapter enforces the read-only consult session policy (GWP-614); any other refuses a consult shift. */
+export const CONSULT_READ_ONLY_RUNTIMES: ReadonlySet<string> = new Set(['claude-code', 'mock']);
 
 /** The tracker ticket key the card came from (`DCPL-4276`), the only reference that may appear in a commit message. */
 const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -2307,6 +2309,15 @@ export class ShiftSupervisor {
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (!adapter || !caps?.available) {
       this.reject(msg.shiftId, 'runtime_unavailable', `runtime ${msg.agent.runtime} is not available`);
+      return;
+    }
+    // A consult shift runs only where the read-only session policy is enforced (fail closed for other runtimes).
+    if (msg.kind === 'consult' && !CONSULT_READ_ONLY_RUNTIMES.has(msg.agent.runtime)) {
+      this.reject(
+        msg.shiftId,
+        'internal',
+        `runtime ${msg.agent.runtime} has no enforced read-only profile for a consultation`,
+      );
       return;
     }
     // A full disk killed a shift in P5-27 (#81) and the card came back every 39 s: refuse up front with a reason the

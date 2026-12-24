@@ -1,0 +1,175 @@
+import type { CeoActionName, ConsultationPart } from '@aom/shared';
+import { z } from 'zod';
+import { isOpenRefused, openConsultation, recordAskerReply } from '../commands/consultations.ts';
+import { one } from '../db/sql.ts';
+import { withAppendTx } from '../db/tx.ts';
+import { agentByName, cardOf, refuse, truncate } from './actions.ts';
+import type { ActionDef } from './types.ts';
+
+/**
+ * Ada asks colleagues a read-only question without a card (a consultation). The answer is advice only: opening or
+ * replying to a consultation changes no card, right, setting or file; the answering shift is read-only. The one-way
+ * `message` action and its daily cap stay as they are.
+ */
+
+/** One flag or the same flag repeated (`--agent a --agent b`), or a comma list. */
+const names = z
+  .union([z.string(), z.array(z.string())])
+  .transform((v) =>
+    (Array.isArray(v) ? v : [v])
+      .flatMap((s) => s.split(','))
+      .map((s) => s.trim())
+      .filter(Boolean),
+  )
+  .pipe(z.array(z.string().min(1).max(120)).min(1).max(5));
+
+const ConsultP = z
+  .object({
+    agent: names,
+    question: z.string().trim().min(3).max(8000),
+    /** Outside text (a log, a customer mail) kept as untrusted through every hop. */
+    quote: z.string().max(20000).optional(),
+    quoteLabel: z.string().trim().max(120).optional(),
+    project: z.string().min(1).max(60).optional(),
+    card: z.string().min(1).max(40).optional(),
+    branch: z.string().trim().min(1).max(200).optional(),
+    rounds: z.coerce.number().int().min(1).max(10).optional(),
+    minutes: z.coerce.number().int().min(1).max(120).optional(),
+  })
+  .strict();
+type ConsultP = z.infer<typeof ConsultP>;
+
+const consult: ActionDef<ConsultP> = {
+  cls: 'consult.agent',
+  schema: ConsultP,
+  undoable: false,
+  describe: (p, pr) => `Ask ${pr.subjectLabel}: "${truncate(p.question, 80)}"`,
+  async prepare(env, p) {
+    const db = env.ctx.pool;
+    const agents = [];
+    for (const n of p.agent) {
+      const a = await agentByName(db, env.orgId, n);
+      if (!a) return refuse(`agent ${n} not found`);
+      if (a.status !== 'active') return refuse(`${a.name} is ${a.status}`);
+      if (a.id === env.agentId || a.role_key === 'ceo') return refuse('the CEO does not consult itself');
+      agents.push(a);
+    }
+    let projectId: string | undefined;
+    let cardId: string | undefined;
+    if (p.card) {
+      const card = await cardOf(db, env, p.card);
+      if (!card) return refuse(`card ${p.card} not found`);
+      cardId = card.id as string;
+      projectId = card.project_id as string;
+    }
+    if (p.project) {
+      const proj = await one(
+        db,
+        `SELECT id FROM projects WHERE org_id=$1 AND (lower(key)=lower($2) OR id::text=$2)`,
+        [env.orgId, p.project],
+      );
+      if (!proj) return refuse(`project ${p.project} not found`);
+      if (projectId && projectId !== proj.id) return refuse('the card is not in that project');
+      projectId = proj.id as string;
+    }
+    const label = agents.map((a) => `${a.name} (${a.role_key})`).join(', ');
+    return {
+      subjectKind: 'agent',
+      subjectId: agents[0]?.id as string,
+      subjectLabel: truncate(label, 120),
+      targetAgentId: agents[0]?.id as string,
+      data: { agentIds: agents.map((a) => a.id as string), projectId, cardId },
+    };
+  },
+  async execute(env, p, pr) {
+    const d = pr.data as { agentIds: string[]; projectId?: string; cardId?: string };
+    const question: ConsultationPart[] = [{ kind: 'text', label: 'Question', text: p.question }];
+    if (p.quote?.trim())
+      question.push({ kind: 'untrusted', label: p.quoteLabel || 'Quoted text', text: p.quote });
+    const r = await withAppendTx(env.ctx.pool, (tx) =>
+      openConsultation(env.ctx, tx, {
+        orgId: env.orgId,
+        askerKind: 'ceo',
+        askerAgentId: env.agentId,
+        answererAgentIds: d.agentIds,
+        question,
+        ...(d.projectId ? { projectId: d.projectId } : {}),
+        ...(d.cardId ? { cardId: d.cardId } : {}),
+        ...(p.branch ? { branch: p.branch } : {}),
+        ...(p.rounds ? { rounds: p.rounds } : {}),
+        ...(p.minutes ? { minutes: p.minutes } : {}),
+      }),
+    );
+    if (isOpenRefused(r))
+      return { message: `Not opened: ${r.detail}`, result: { refused: r.refused, code: r.code } };
+    env.ctx.services.dispatcher.trigger();
+    return {
+      message: `Asked ${pr.subjectLabel}. The answer comes back as a consultation_result wake (by ${r.deadlineAt.toISOString()} at the latest, ${r.maxRounds} round(s)).`,
+      result: {
+        consultationId: r.consultationId,
+        deadlineAt: r.deadlineAt.toISOString(),
+        maxRounds: r.maxRounds,
+      },
+    };
+  },
+};
+
+const ConsultReplyP = z
+  .object({
+    id: z.uuid(),
+    text: z.string().trim().min(1).max(8000).optional(),
+    end: z.string().trim().min(1).max(2000).optional(),
+  })
+  .strict()
+  .refine((p) => (p.text === undefined) !== (p.end === undefined), {
+    message: 'give either --text (a reply) or --end (why the consultation ends)',
+  });
+type ConsultReplyP = z.infer<typeof ConsultReplyP>;
+
+const consultReply: ActionDef<ConsultReplyP> = {
+  cls: 'consult.agent',
+  schema: ConsultReplyP,
+  undoable: false,
+  describe: (p, pr) =>
+    p.end !== undefined
+      ? `End ${pr.subjectLabel}`
+      : `Reply on ${pr.subjectLabel}: "${truncate(p.text ?? '', 80)}"`,
+  async prepare(env, p) {
+    const c = await one(env.ctx.pool, 'SELECT * FROM consultations WHERE id=$1 AND org_id=$2', [
+      p.id,
+      env.orgId,
+    ]);
+    if (!c) return refuse(`consultation ${p.id} not found`);
+    const base = { subjectKind: 'consultation', subjectId: c.id as string, subjectLabel: 'the consultation' };
+    if (c.asker_agent_id !== env.agentId)
+      return { ...base, refuse: 'only the asker replies on a consultation' };
+    if (c.status === 'ended') return { ...base, refuse: `the consultation already ended (${c.outcome})` };
+    if (p.text !== undefined && c.status !== 'awaiting_asker')
+      return { ...base, refuse: 'the consultation does not wait for a reply' };
+    return { ...base, data: { consultation: c } };
+  },
+  async execute(env, p, pr) {
+    const id = pr.subjectId;
+    const r = await withAppendTx(env.ctx.pool, (tx) =>
+      recordAskerReply(env.ctx, tx, {
+        consultationId: id,
+        agentId: env.agentId,
+        ...(p.end !== undefined ? { end: p.end } : {}),
+        ...(p.text !== undefined
+          ? { parts: [{ kind: 'text', label: 'Reply', text: p.text } as ConsultationPart] }
+          : {}),
+      }),
+    );
+    env.ctx.services.dispatcher.trigger();
+    return {
+      message:
+        r.status === 'ended' ? 'The consultation is ended.' : 'Replied; the colleague takes the next round.',
+      result: { consultationId: id, status: r.status },
+    };
+  },
+};
+
+export const ACTIONS14: Partial<Record<CeoActionName, ActionDef>> = {
+  consult,
+  'consult-reply': consultReply,
+};

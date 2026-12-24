@@ -248,6 +248,7 @@ import {
   buildShiftSettings,
   type ClaudePolicyContext,
   type ClaudeSettings,
+  consultShiftSettings,
   DEPLOY_ASK_ALLOW,
   DEVOPS_INHERITED_ENV,
   forRunnerBox,
@@ -2506,16 +2507,26 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     const settings = input.devopsBox
       ? buildDevopsBoxSettings(input.agent.permissions, this.policy(input, input.cwd, false), input.sandbox)
-      : buildShiftSettings(
-          input.agent.permissions,
-          {
-            ...this.policy(input, input.cwd, false, guard?.command, input.devopsGuard?.readOnlyScan === true),
-            ...(ownRepoDirs.length ? { ownRepoDirs } : {}),
-          },
-          input.sandbox,
-          input.agent.roleKey,
-          input.agent.isDevops,
-        );
+      : input.kind === 'consult'
+        ? // A consultation is advice only: the read-only chat policy (Read/Glob/Grep, `aom` only, Edit only in scratch,
+          // git verbs denied, the checkout's repository metadata read-only), whatever the role's own tools are.
+          consultShiftSettings(this.policy(input, input.cwd, true), input.sandbox)
+        : buildShiftSettings(
+            input.agent.permissions,
+            {
+              ...this.policy(
+                input,
+                input.cwd,
+                false,
+                guard?.command,
+                input.devopsGuard?.readOnlyScan === true,
+              ),
+              ...(ownRepoDirs.length ? { ownRepoDirs } : {}),
+            },
+            input.sandbox,
+            input.agent.roleKey,
+            input.agent.isDevops,
+          );
     // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
     if (scope) delete settings.sandbox;
     if (settings.sandbox)

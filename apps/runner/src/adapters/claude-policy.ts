@@ -1275,6 +1275,17 @@ export function buildMentionWorkSettings(
   return s;
 }
 
+/**
+ * A consult shift: the read-only chat policy, never the role's shift tools. Read, Glob and Grep, `aom` only, Edit only in
+ * the scratch folder, git verbs denied and the checkout not editable, so a consultation cannot change a file or a branch.
+ */
+export function consultShiftSettings(
+  ctx: ClaudePolicyContext,
+  paths: { home: string; configDir: string; scratch: string; tmp: string },
+): ClaudeSettings {
+  return buildChatSettings(true, [], ctx, paths);
+}
+
 /** Chat sessions read and talk; the only shell command they may run is `aom` (comment, ledger search). */
 export function buildChatSettings(
   readOnly: boolean,

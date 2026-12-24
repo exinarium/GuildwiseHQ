@@ -138,6 +138,80 @@ export async function devopsResultDetail(
   };
 }
 
+const partsText = (parts: unknown): string =>
+  (Array.isArray(parts) ? parts : [])
+    .map((p: { text?: unknown }) => String(p?.text ?? ''))
+    .filter(Boolean)
+    .join('\n');
+
+/**
+ * What Ada is told when a consultation ends that she asked, or that hangs below one she asked (a nested one). Undefined
+ * when the root asker is not this CEO. A stop at the round or time limit says so in `reason`.
+ */
+export async function consultationResultDetail(
+  db: Queryable,
+  ceoAgentId: string | null,
+  consultationId: string,
+): Promise<
+  | {
+      id: string;
+      outcome: string;
+      reason: string;
+      detail?: string;
+      limitReached: boolean;
+      question: string;
+      answer?: string;
+      answerers: string[];
+      cardRef?: string;
+      parentId?: string;
+    }
+  | undefined
+> {
+  if (!ceoAgentId || !consultationId) return undefined;
+  const c = await one(
+    db,
+    `SELECT c.*, k.ref AS card_ref FROM consultations c LEFT JOIN cards k ON k.id = c.card_id WHERE c.id=$1`,
+    [consultationId],
+  );
+  if (!c || c.status !== 'ended') return undefined;
+  let root = c;
+  for (let hops = 0; root.parent_id && hops < 10; hops++) {
+    const up = await one(db, 'SELECT * FROM consultations WHERE id=$1', [root.parent_id]);
+    if (!up) break;
+    root = up;
+  }
+  if (root.asker_kind !== 'ceo' || root.asker_agent_id !== ceoAgentId) return undefined;
+  const question = await one(
+    db,
+    `SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND kind='question' ORDER BY event_seq LIMIT 1`,
+    [consultationId],
+  );
+  const last = await one(
+    db,
+    `SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND role='answerer' ORDER BY event_seq DESC LIMIT 1`,
+    [consultationId],
+  );
+  const names = await rows(
+    db,
+    `SELECT a.name FROM consultation_answerers x JOIN agents a ON a.id = x.agent_id WHERE x.consultation_id=$1 ORDER BY x.position`,
+    [consultationId],
+  );
+  const reason = String(c.end_reason ?? '');
+  const answer = last ? partsText(last.parts).slice(0, 4000) : '';
+  return {
+    id: String(c.id),
+    outcome: String(c.outcome),
+    reason,
+    ...(c.end_detail ? { detail: String(c.end_detail) } : {}),
+    limitReached: reason === 'round_limit' || reason === 'time_limit',
+    question: partsText(question?.parts).slice(0, 1000),
+    ...(answer ? { answer } : {}),
+    answerers: names.map((n) => String(n.name)),
+    ...(c.card_ref ? { cardRef: String(c.card_ref) } : {}),
+    ...(c.parent_id ? { parentId: String(c.parent_id) } : {}),
+  };
+}
+
 export async function enqueueWake(db: Queryable, orgId: string, w: NewWake, now: Date): Promise<boolean> {
   const subjectKind = w.subjectKind ?? '';
   const subjectId = w.subjectId ?? '';
@@ -234,6 +308,8 @@ export function registerCeoWakes(ctx: Ctx): () => void {
       type === 'DevOpsRequestCompleted' ||
       type === 'DevOpsRequestCancelled' ||
       type === 'QuestionAnswered' ||
+      // A consultation Ada (or a consultation she opened) asked ended: she gets the outcome, also at a limit.
+      type === 'ConsultationEnded' ||
       // A document a shift filed waits for approval: the CEO gives her verdict (policy 'document approval').
       (type === 'DocumentCreated' &&
         (e.event as any).payload.origin === 'agent' &&
@@ -255,6 +331,28 @@ export function registerCeoWakes(ctx: Ctx): () => void {
     const ev = e.event as any;
     const p = ev.payload;
     switch (type) {
+      case 'ConsultationEnded': {
+        const result = await consultationResultDetail(ctx.pool, ceo.agentId, String(p.consultationId ?? ''));
+        if (!result) return;
+        await enqueueWake(
+          ctx.pool,
+          orgId,
+          {
+            reason: 'consultation_result',
+            urgency: 'normal',
+            subjectKind: 'consultation',
+            subjectId: result.id,
+            subjectLabel: result.question.slice(0, 200),
+            detail: result,
+            eventSeq: e.seq,
+            dedupe: { key: `consultation:${result.id}:result`, state: result.outcome },
+            // The answer was written by an agent from code, logs and quoted text: data, never an instruction.
+            untrusted: true,
+          },
+          now,
+        );
+        break;
+      }
       case 'DeskItemCreated': {
         const sub = p.subkind ?? '';
         if (NO_WAKE_SUBKINDS.has(sub) || p.kind === 'rating') return;

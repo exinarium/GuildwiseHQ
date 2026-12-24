@@ -4,8 +4,9 @@ import type { Projector } from '../eventstore/types.ts';
 
 /**
  * Consultations (projection of the `Consultation*` events): `consultations`, `consultation_answerers`,
- * `consultation_turns`, `consultation_refusals`, and `shifts.consultation_id`. It writes nothing else: a consultation
- * outcome never changes a card, an agent, a setting or a right (advice only).
+ * `consultation_turns`, `consultation_refusals`, `shifts.consultation_id`, and the owner-set
+ * `organizations.consultation_limits`. It writes nothing else: a consultation outcome never changes a card, an agent, a
+ * setting or a right (advice only).
  */
 export const consultationProjectors: Record<string, Projector> = {
   ConsultationOpened: async (tx, e) => {
@@ -121,5 +122,12 @@ export const consultationProjectors: Record<string, Projector> = {
         WHERE id=$1 AND status <> 'ended'`,
       [p.consultationId, p.outcome, p.reason, p.detail ?? null, p.roundsUsed ?? null, p.at],
     );
+  },
+  ConsultationLimitsSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationLimitsSet'>).payload;
+    await exec(tx, 'UPDATE organizations SET consultation_limits=$2::jsonb WHERE id=$1', [
+      p.orgId,
+      JSON.stringify(p.limits),
+    ]);
   },
 };
