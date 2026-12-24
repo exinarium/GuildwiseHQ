@@ -160,13 +160,29 @@ const refOf = (card: Row): string =>
     ? `${card.project_key}-${card.number}`
     : String(card.title ?? card.id);
 
-/** Routes a question to the colleague who knows most, or null when nobody can take it (the chain goes to Ada). */
-export async function routeConsultation(
+export interface HolderRoutes {
+  /** The first open card the subject names. */
+  subject: Row | undefined;
+  /** The reachable holders in `holderOrder(topic)`, each agent once; each reason carries the skipped list as it was. */
+  routes: ConsultRoute[];
+  /** Every holder skipped: the asker, already asked, or offline / may not see the project. */
+  skipped: RoutingSkipped[];
+  /** The online, visible agents of the subject's project (steps 4 and 5 of the routing reuse them). */
+  online: Row[];
+}
+
+/**
+ * Step 3 of the routing: the reachable knowledge holders of the subject card, in order. `first` stops at the first one
+ * (what `routeConsultation` needs); without it every reachable holder is listed.
+ */
+export async function subjectHolderRoutes(
   ctx: Ctx,
   db: Queryable,
   i: ConsultRouteInput,
-): Promise<ConsultRoute | null> {
+  opts: { first?: boolean } = {},
+): Promise<HolderRoutes> {
   const skipped: RoutingSkipped[] = [];
+  const routes: ConsultRoute[] = [];
   const exclude = new Set([...i.exclude, ...(i.askerAgentId ? [i.askerAgentId] : [])]);
   const cards = await subjectCards(db, i.orgId, i.askerAgentId, i.askerCardId, i.subject);
   const subject = cards[0];
@@ -174,18 +190,11 @@ export async function routeConsultation(
   // Online, visible candidates (workstation connected, project allowed, runtime available; no DevOps, no CEO).
   const online = await onlineAgents(ctx, db, { orgId: i.orgId, projectId, tried: [], askerAgentId: null });
   const onlineById = new Map(online.map((a) => [a.id as string, a]));
-  const pick = (a: Row, reason: Omit<RoutingReason, 'skipped'>): ConsultRoute => ({
-    agentId: a.id as string,
-    agentName: a.name as string,
-    agentRole: a.role_key as string,
-    reason: { ...reason, ...(skipped.length ? { skipped: capSkipped(skipped) } : {}) },
-  });
   const skip = async (agentId: string, why: string) => {
     if (skipped.some((s) => s.agentId === agentId)) return;
     const a = await one(db, 'SELECT name FROM agents WHERE id=$1', [agentId]);
     skipped.push({ agentId, name: (a?.name as string | undefined) ?? 'an agent', why });
   };
-
   if (subject) {
     const ref = refOf(subject);
     const about = i.subject.file
@@ -195,6 +204,7 @@ export async function routeConsultation(
         : ref;
     for (const role of holderOrder(i.topic, i.ceoDecides)) {
       for (const id of await knowledgeHolders(db, subject.id as string, role)) {
+        if (routes.some((r) => r.agentId === id)) continue;
         if (id === i.askerAgentId) {
           await skip(id, 'is the asker');
           continue;
@@ -208,17 +218,63 @@ export async function routeConsultation(
           await skip(id, 'offline or may not see the project');
           continue;
         }
-        return pick(a, {
-          code: HOLDER_CODE[role],
-          text: `${a.name} ${HOLDER_VERB[role]} ${about}, which the question is about`,
-          subjectCardId: subject.id as string,
-          subjectRef: ref,
-          ...(i.subject.file ? { file: i.subject.file } : {}),
-          role,
+        routes.push({
+          agentId: a.id as string,
+          agentName: a.name as string,
+          agentRole: a.role_key as string,
+          reason: {
+            code: HOLDER_CODE[role],
+            text: `${a.name} ${HOLDER_VERB[role]} ${about}, which the question is about`,
+            subjectCardId: subject.id as string,
+            subjectRef: ref,
+            ...(i.subject.file ? { file: i.subject.file } : {}),
+            role,
+            ...(skipped.length ? { skipped: capSkipped(skipped) } : {}),
+          },
         });
+        if (opts.first) return { subject, routes, skipped, online };
       }
     }
   }
+  return { subject, routes, skipped, online };
+}
+
+/**
+ * The agents that may take the other side of a file order about `otherCardId`: its reachable holders (architect,
+ * builder, reviewer). Always topic `order`, so a `--topic` cannot widen the set; no previous-holder or role fallback.
+ */
+export function orderParticipants(
+  ctx: Ctx,
+  db: Queryable,
+  i: { orgId: string; askerAgentId: string; askerCardId: string; otherCardId: string },
+): Promise<HolderRoutes> {
+  return subjectHolderRoutes(ctx, db, {
+    orgId: i.orgId,
+    askerAgentId: i.askerAgentId,
+    askerRole: null,
+    askerCardId: i.askerCardId,
+    subject: { cardId: i.otherCardId },
+    topic: 'order',
+    exclude: [],
+  });
+}
+
+/** Routes a question to the colleague who knows most, or null when nobody can take it (the chain goes to Ada). */
+export async function routeConsultation(
+  ctx: Ctx,
+  db: Queryable,
+  i: ConsultRouteInput,
+): Promise<ConsultRoute | null> {
+  const h = await subjectHolderRoutes(ctx, db, i, { first: true });
+  if (h.routes[0]) return h.routes[0];
+  const { skipped, online } = h;
+  const exclude = new Set([...i.exclude, ...(i.askerAgentId ? [i.askerAgentId] : [])]);
+  const pick = (a: Row, reason: Omit<RoutingReason, 'skipped'>): ConsultRoute => ({
+    agentId: a.id as string,
+    agentName: a.name as string,
+    agentRole: a.role_key as string,
+    reason: { ...reason, ...(skipped.length ? { skipped: capSkipped(skipped) } : {}) },
+  });
 
   if (i.askerCardId) {
     const prev = await one(
@@ -227,7 +283,7 @@ export async function routeConsultation(
         ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
       [i.askerCardId, i.askerAgentId],
     );
-    const a = prev ? onlineById.get(prev.agent_id as string) : undefined;
+    const a = prev ? online.find((o) => o.id === prev.agent_id) : undefined;
     if (a && !exclude.has(a.id as string) && a.role_key !== 'ba')
       return pick(a, {
         code: 'previous_holder',

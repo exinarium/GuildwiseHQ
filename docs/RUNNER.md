@@ -402,8 +402,9 @@ through the server's CEO actions and policy.
 - **When:** the runner announces `ceo-read-box:1` when its Claude Code runtime can start the box (bubblewrap on Linux, Seatbelt on
   macOS, a Claude Code binary outside the folders agents can write). The server then sets `ceo.readBox` and sends the repositories
   of the projects the wakes are about (project repositories only, at most 8). The runner picks the profile from the shift kind, the
-  agent's role and that flag, never from the brief. opencode, Gemini CLI and Codex have no read box yet: a CEO on them stays
-  restricted.
+  agent's role and that flag, never from the brief. The harness runtimes get the read box on Linux only, in the runner's
+  bubblewrap box with the aom-only shell and no shell hosts: opencode and Gemini CLI read with their file tools, Codex (which
+  reads files only through its shell) reads with `aom file read|list` inside the box. On macOS a CEO on them stays restricted.
 - **The box:** the outer box without the git sign-in (`~/.ssh`, `~/.gitconfig`), without the tool folder and without the card
   worktrees folder. The project clones are bound read-only with secret files (`.env`, keys, certificates) masked, the vaults are
   read-only, the working folder is the shift's scratch, and the only way out is the model route (no web search) and the `aom`
@@ -1954,7 +1955,7 @@ On Linux and WSL2 the Codex runtime now runs inside the runner's own sandbox, th
 - **Shell shim.** Codex starts `/bin/bash` by absolute path, so the box's bash is replaced by the runner's shell shim, which hides the login files from the agent's commands (`shellOverride`; the CLI itself starts through `REAL_SHELL_IN_BOX`). The agent's own Codex home with `auth.json` is therefore not readable by the commands it runs, as in the native profile.
 - **Network for the agent's commands.** Now through the proxy: `npm install`, `git fetch` and package registries work for hosts on the allow-list (a Codex agent no longer has "no network"); there is still no push (no credentials in the box, `config` and `hooks` read-only).
 - **Roles (Q68, 0.1.56).** `runtimeRoleProblem` refuses the DevOps engineer on Codex (naming the approval ceiling, worktree protection and grant folders): in its own sandbox for that reason, and in the harness sandbox for its tool form (GWP-576, see "DevOps on every runtime and backend"), the CEO where Codex runs in its own sandbox (a shell limited to aom; in the harness sandbox it runs restricted), roles with `browser` (Unix sockets are not opened), and roles that may write only some paths (`writableGlobs`) outside the harness sandbox (inside it they run with the runner's write scope, see "Path-limited edit"). Roles with no `shell` tool (the read-only analyst, researcher, checker, scout and curator) now run on Codex **in the harness sandbox**, because the box's shell is limited to `aom` (see "Codex without a shell" below); Codex's own macOS profile always has a full shell, so there they stay on Claude Code (`runtimeRoleProblem(..., { harness: false })`, the runner passes where it runs; the server does not know and lets the role through). The hire dialog and the runner agree (`codex_role_refused`).
-- **Codex without a shell (Q68).** A role without the `shell` tool, and every chat, gets `aomOnlyShell` in its `HarnessLaunch`: the shim that is the box's `bash` (and `sh` where it links to bash) first checks the command. It runs only `aom` and its arguments, written as plain words or in quotes without expansion: no `;`, `&&`, `||`, `|`, `&`, redirection, `$`, backtick, subshell, glob, brace, `~`, comment or newline, no `$`, backtick, backslash or `!` inside double quotes, and not `aom-env`, `/usr/bin/aom`, `env aom` or `cd . && aom`. Any other way of starting the shell (`bash` with no command, an option such as `-x` or `--rcfile`, extra arguments, a script outside the runner's own `bin` folder) is refused with exit status 126 and the message "this agent may run only the aom command in the shell". The runner's own scripts still start (`#!/usr/bin/env bash` helpers, from a read-only folder named `bin`). This is the box's doing, not Codex's: its own rules cannot be trusted to hold (`aomOnlyShell` in `RUNTIME_GUARANTEES` is true for Codex only with `aomOnlyShellNeedsHarness`). Proved by `aom-only-shell.test.ts` in the real bubblewrap box (a Codex-style `/bin/bash -lc`, `/usr/bin/bash`, `/usr/bin/env bash`; a role with a shell keeps a full one).
+- **Codex without a shell (Q68).** A role without the `shell` tool, and every chat, gets `aomOnlyShell` in its `HarnessLaunch`: the shim that is the box's `bash` (and `sh` where it links to bash) first checks the command. It runs only `aom` and its arguments, written as plain words or in quotes without expansion: no `;`, `&&`, `||`, `|`, `&`, redirection, `$`, backtick, subshell, glob, brace, `~`, comment or newline, no `$`, backtick, backslash or `!` inside double quotes, and not `aom-env`, `/usr/bin/aom`, `env aom` or `cd . && aom`. Any other way of starting the shell (`bash` with no command, an option such as `-x` or `--rcfile`, extra arguments, a script outside the runner's own `bin` folder) is refused with exit status 126 and the message "this agent may run only the aom command in the shell". The runner's own scripts still start (`#!/usr/bin/env bash` helpers, from a read-only folder named `bin`). This is the box's doing, not Codex's: its own rules cannot be trusted to hold (`aomOnlyShell` in `RUNTIME_GUARANTEES` is true for Codex only with `aomOnlyShellNeedsHarness`). Proved by `aom-only-shell.test.ts` in the real bubblewrap box (a Codex-style `/bin/bash -lc`, `/usr/bin/bash`, `/usr/bin/env bash`; a role with a shell keeps a full one). `aom file read|list` (the Codex CEO read box) is an ordinary `aom` command for the shim: nothing else is let through.
 
 Parity changes in harness mode (rows not listed are as in the table above):
 
@@ -3875,6 +3876,19 @@ is no config key that does: what an agent may read beyond its own work folder co
 - **What the agent is told.** The instructions of a card shift and of a chat end with "Folders you can read" (working
   directory, each read-only folder, and that the owner manages reference repositories in the project settings and that no
   configuration key exists for it).
+
+
+**`aom file read|list` (GWP-652).** Codex reads files only through its shell, and in the CEO read box that shell runs only
+`aom`. So `aom file read <path> [--from <line>] [--lines <1-250>]` and `aom file list [<dir>]` read inside the box the `aom`
+process runs in, where the box's masks apply (secret files are `/dev/null`, no real home, read-only binds). The folders come
+only from the runner (`file.roots` over the shift's IPC): it names them (the working folder plus `readDirs`) only to a session
+the adapter marked `inBoxReadRoots`, today only the Codex CEO read box. Every other session gets exit 2 ("available only in a
+Codex CEO read box"): on Claude Code `aom` may run outside the sandbox, so it never reads files for the agent there.
+The command refuses (exit 1, the reason on stderr, never content): a path outside the folders, a `..` or link whose real
+location is outside them, a secret file name (the scan list), anything inside a sign-in or credential folder
+(`HOME_SECRET_ENTRIES`), `.git/config`, a masked or other non-regular file, a binary file and a file above 4 MiB. One call
+shows at most 250 lines or 16 KiB, with a trailer naming the next `--from`; a listing shows at most 500 entries, refused names
+marked `[not readable]`. It writes nothing.
 
 ### Jira on the runner
 

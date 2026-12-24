@@ -11,7 +11,7 @@ import {
 } from '../src/commands/consultations.ts';
 import { isOwnerOnlyItem } from '../src/commands/escalation.ts';
 import { startColleagueStep } from '../src/consultations/chain.ts';
-import { routeConsultation } from '../src/consultations/routing.ts';
+import { routeConsultation, subjectHolderRoutes } from '../src/consultations/routing.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { consultAskRpc, raiseOwnerOnlyQuestion } from '../src/runner-gateway/consult-rpc.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -528,5 +528,147 @@ describe('a file order agreed through aom consult (the real path)', () => {
         }),
       ),
     ).rejects.toThrow('may only name the two cards');
+  });
+  const consultationsOf = async (cardId: string) =>
+    (await q('SELECT count(*)::int AS n FROM consultations WHERE asker_card_id=$1', [cardId]))[0]!
+      .n as number;
+  const refusalNotes = async (cardId: string) =>
+    q(
+      `SELECT payload FROM events WHERE stream_id=$1 AND type='ThreadMessagePosted' AND payload->'data'->'consultRefusal'->>'kind'='order_participant'`,
+      [`thread-${cardId}`],
+    );
+
+  it('refuses --agent with --propose-order unless the agent worked on the other card; nothing opens or changes', async () => {
+    const { x, y, xRef, yRef } = await twoCards();
+    const asker = await cardShift(builderA, x.id);
+    for (const agent of ['Kim', 'Ann']) {
+      const [ok, , err] = await consultAskRpc(ctx(), asker, {
+        question: 'Who goes first?',
+        aboutCard: yRef,
+        agent,
+        proposeOrder: { first: yRef, after: xRef },
+      });
+      expect(ok).toBe(false);
+      expect(err).toContain(yRef);
+      expect(err).toContain('Ivan');
+      expect(err).toContain('--agent');
+    }
+    expect(await consultationsOf(x.id)).toBe(0);
+    expect(await dependsOn(x.id)).toEqual([]);
+    expect(await dependsOn(y.id)).toEqual([]);
+    expect(await refusalNotes(x.id)).toHaveLength(2);
+  });
+
+  it('no flag combination lets an unrelated agent agree an order', async () => {
+    const { x, y, xRef, yRef } = await twoCards();
+    await q(`UPDATE cards SET branch_name=$2 WHERE id=$1`, [y.id, `guildwise/${yRef.toLowerCase()}-y`]);
+    await q(
+      `INSERT INTO card_diffs (card_id, sha, body, bytes, paths, created_at) VALUES ($1,'abc','',0,$2::jsonb,now())`,
+      [y.id, JSON.stringify(['src/only-y.ts'])],
+    );
+    const asker = await cardShift(builderA, x.id);
+    const combos: Array<Record<string, unknown>> = [
+      { aboutCard: yRef },
+      { aboutCard: yRef, aboutFile: 'src/only-y.ts' },
+      { aboutCard: yRef, topic: 'tests' },
+      { aboutCard: yRef, topic: 'code' },
+      { aboutFile: 'src/only-y.ts' },
+      { aboutBranch: `guildwise/${yRef.toLowerCase()}-y` },
+    ];
+    for (const c of combos) {
+      const [ok, , err] = await consultAskRpc(ctx(), asker, {
+        question: 'Who goes first?',
+        agent: 'Kim',
+        proposeOrder: { first: yRef, after: xRef },
+        ...c,
+      });
+      expect(ok).toBe(false);
+      expect(err).toBeTruthy();
+    }
+    expect(await consultationsOf(x.id)).toBe(0);
+    // a closed other card has its own refusal
+    await q(`UPDATE cards SET status='done' WHERE id=$1`, [y.id]);
+    const [okClosed, , errClosed] = await consultAskRpc(ctx(), asker, {
+      question: 'Who goes first?',
+      aboutCard: yRef,
+      proposeOrder: { first: yRef, after: xRef },
+    });
+    expect(okClosed).toBe(false);
+    expect(errClosed).toContain('closed');
+  });
+
+  it('--agent with the agent of the other card opens the order as before', async () => {
+    const { x, y, xRef, yRef } = await twoCards();
+    const asker = await cardShift(builderA, x.id);
+    const [ok, res] = await consultAskRpc(ctx(), asker, {
+      question: 'Who goes first?',
+      aboutCard: yRef,
+      agent: 'Ivan',
+      proposeOrder: { first: yRef, after: xRef },
+    });
+    expect(ok).toBe(true);
+    const id = (res as { consultationId: string }).consultationId;
+    expect((await q('SELECT kind, card_id FROM consultations WHERE id=$1', [id]))[0]).toMatchObject({
+      kind: 'order',
+      card_id: y.id,
+    });
+    const a = await q(
+      'SELECT agent_id, routing FROM consultation_answerers WHERE consultation_id=$1 ORDER BY position',
+      [id],
+    );
+    expect(a[0]!.agent_id).toBe(builderB);
+    expect(a[0]!.routing).toMatchObject({ code: 'named', subjectCardId: y.id });
+  });
+
+  it('without --agent a card nobody worked on is refused (no previous-holder or role fallback)', async () => {
+    const { x, xRef } = await twoCards();
+    const y2 = await w.card({ title: 'Card Y2' });
+    const y2Ref = await refOfCard(y2.id);
+    // Kim is a free senior architect (the old role fallback); she never worked on Y2
+    const asker = await cardShift(builderA, x.id);
+    const [ok, , err] = await consultAskRpc(ctx(), asker, {
+      question: 'Who goes first?',
+      aboutCard: y2Ref,
+      proposeOrder: { first: y2Ref, after: xRef },
+    });
+    expect(ok).toBe(false);
+    expect(err).toContain('Nobody who designed, built or reviewed');
+    expect(await consultationsOf(x.id)).toBe(0);
+  });
+
+  it('--agent without --propose-order is unchanged', async () => {
+    const { x, yRef } = await twoCards();
+    const asker = await cardShift(builderA, x.id);
+    const [ok, res] = await consultAskRpc(ctx(), asker, {
+      question: 'Do you know this code?',
+      aboutCard: yRef,
+      agent: 'Kim',
+    });
+    expect(ok).toBe(true);
+    const id = (res as { consultationId: string }).consultationId;
+    expect((await q('SELECT kind FROM consultations WHERE id=$1', [id]))[0]!.kind).toBe('advice');
+    const a = await q('SELECT agent_id, routing FROM consultation_answerers WHERE consultation_id=$1', [id]);
+    expect(a[0]!.agent_id).toBe(architect);
+    expect(a[0]!.routing).toMatchObject({ code: 'named' });
+    expect((a[0]!.routing as any).subjectCardId).toBeUndefined();
+  });
+
+  it('subjectHolderRoutes lists each reachable holder once, in role order; routeConsultation keeps the first', async () => {
+    const { y } = await twoCards();
+    await q(`UPDATE cards SET original_builder_agent_id=$2 WHERE id=$1`, [y.id, builderB]);
+    const input = {
+      orgId,
+      askerAgentId: builderA,
+      askerRole: 'builder',
+      askerCardId: null,
+      subject: { cardId: y.id },
+      topic: 'order',
+      exclude: [],
+    };
+    const all = await subjectHolderRoutes(ctx(), ctx().pool, input);
+    expect(all.routes.map((r) => r.agentId)).toEqual([builderB]);
+    const r = await routeConsultation(ctx(), ctx().pool, input);
+    expect(r?.agentId).toBe(builderB);
+    expect(r?.reason.code).toBe('subject_builder');
   });
 });

@@ -119,6 +119,7 @@ import {
   worktreeHolders,
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
+import { FILE_ROOTS_UNAVAILABLE } from '../aom/file-read.ts';
 import {
   attachFileFromAgent,
   cardAttachmentsDir,
@@ -966,6 +967,15 @@ interface ReportVerdict {
 /** GWP-625: the read box of a harness runtime (opencode, Gemini CLI): the shell runs only aom, so git is not there. */
 const HARNESS_READ_BOX_NOTE =
   'Read the project folders listed above with your file tools. Your shell runs only aom: git is not available, so a design on a card branch is read through aom or the vault.';
+/** GWP-652: the read box on Codex, which reads files only through its shell: `aom file` reads inside the box. */
+export const CODEX_READ_BOX_NOTE =
+  'Read the project folders listed above with `aom file list <folder>` and `aom file read <file> [--from <line>]` (at most 250 lines per call; continue with --from). Your shell runs only aom: no cat, ls, rg or git. Secret files, sign-in folders and anything outside these folders are refused. A design on a card branch is read through aom or the vault.';
+
+/** The read-box note of a runtime: none for Claude Code (its git hint holds), `aom file` for Codex, file tools otherwise. Pure. */
+export function readBoxNote(runtime: string | undefined): string | null {
+  if (!runtime || runtime === 'claude-code') return null;
+  return runtime === 'codex' ? CODEX_READ_BOX_NOTE : HARNESS_READ_BOX_NOTE;
+}
 
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
 
@@ -3085,8 +3095,8 @@ export class ShiftSupervisor {
     else if (vaultReadFolder.length > 0)
       texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
     // GWP-625: the harness runtimes' read box has a shell that runs only aom, so the server's `git show` hint does not hold
-    if (ceoProfile.kind === 'read_box' && msg.agent.runtime && msg.agent.runtime !== 'claude-code')
-      texts.instructions += `\n${HARNESS_READ_BOX_NOTE}\n`;
+    const boxNote = ceoProfile.kind === 'read_box' ? readBoxNote(msg.agent.runtime) : null;
+    if (boxNote) texts.instructions += `\n${boxNote}\n`;
     if (msg.kind === 'card' && msg.worktree && isReadOnlyWorktreeRole(msg.agent.permissions))
       texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
     // The card's attachments, copied read-only next to the shift (outside the worktree) and listed in the instructions.
@@ -4719,6 +4729,11 @@ export class ShiftSupervisor {
         if (s.msg.kind === 'consult' && !isConsultRpc(req.method)) return this.refuseInConsult(s, req.method);
         // A consultation question or reply leaves with registered secrets masked, like the consult answers.
         if (req.method === 'consult.ask' || req.method === 'consult.reply') req = redactConsultParams(req);
+        // GWP-652: `aom file` reads inside the box; the runner only says which folders, and only to the session that may
+        if (req.method === 'file.roots')
+          return s.session?.inBoxReadRoots?.length
+            ? ({ ok: true, result: { roots: s.session.inBoxReadRoots } } as IpcRpcResponse)
+            : ({ ok: false, error: FILE_ROOTS_UNAVAILABLE } as IpcRpcResponse);
         // a read-only scan never changes the machine under the maintenance permission: its change verbs (benchmark start,
         // tool folder restore) are refused here, before the permission is looked up, so no grant can open them. The read
         // verbs (benchmark status, restore points) take the path below as today.

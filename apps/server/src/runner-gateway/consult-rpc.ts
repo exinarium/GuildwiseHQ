@@ -14,7 +14,7 @@ import {
   splitUntrustedParts,
   streamId,
 } from '@aom/shared';
-import { agentActor, orgScope, projectScope } from '../commands/common.ts';
+import { agentActor, cardMessage, orgScope, projectScope } from '../commands/common.ts';
 import {
   isOpenRefused,
   openConsultation,
@@ -24,7 +24,13 @@ import {
 import { orderCardsOf } from '../consultations/chain.ts';
 import { consultationLedgerCheck } from '../consultations/dedup.ts';
 import { agentMayReadSql, redactParts } from '../consultations/read.ts';
-import { routeConsultation } from '../consultations/routing.ts';
+import {
+  type ConsultRoute,
+  type HolderRoutes,
+  orderParticipants,
+  routeConsultation,
+  subjectCards,
+} from '../consultations/routing.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -124,7 +130,74 @@ export async function consultAskRpc(
   let answererId: string;
   let routing: RoutingReason | null = null;
   let answererName: string;
-  if (to) {
+  let orderCardId: string | undefined;
+  if (proposeOrder) {
+    // A file order is between the asking card and the card it is about. Its other participant is an agent who designed,
+    // built or reviewed that card (never a previous holder of the asking card, never a role fallback).
+    if (!shift.card_id)
+      return [false, undefined, 'a file order is proposed from the shift of one of the two cards'];
+    const other = subjectCardRow
+      ? await one(ctx.pool, `SELECT c.id, c.status, c.ref FROM cards c WHERE c.id=$1`, [subjectCardRow.id])
+      : (
+          await subjectCards(ctx.pool, shift.org_id, shift.agent_id, shift.card_id, {
+            ...(aboutBranch ? { branch: aboutBranch } : {}),
+            ...(aboutFile ? { file: aboutFile } : {}),
+          })
+        )[0];
+    if (!other || other.id === shift.card_id)
+      return [false, undefined, 'name the other card of the file order with --about-card <REF>'];
+    const bound = await orderCardsOf(
+      ctx.pool,
+      { project_id: projectId, asker_card_id: shift.card_id, card_id: other.id },
+      proposeOrder,
+    );
+    if (bound.refused) return [false, undefined, `refused: ${bound.refused}`];
+    const otherRef = String(other.ref ?? aboutCard ?? '');
+    if (other.status === 'done' || other.status === 'cancelled')
+      return refuseOrder(
+        ctx,
+        shift,
+        `${otherRef} is closed; a file order is only agreed between open cards`,
+        {
+          kind: 'order_participant',
+          otherCardRef: otherRef,
+        },
+      );
+    const holders = await orderParticipants(ctx, ctx.pool, {
+      orgId: shift.org_id,
+      askerAgentId: shift.agent_id,
+      askerCardId: shift.card_id,
+      otherCardId: other.id as string,
+    });
+    let pick: ConsultRoute | undefined;
+    if (to) {
+      const target = await agentOf(ctx, shift.org_id, to);
+      if (!target) return [false, undefined, `no active agent "${to}" in this organization`];
+      pick = holders.routes.find((r) => r.agentId === target.id);
+      if (!pick)
+        return refuseOrder(ctx, shift, orderParticipantRefusal(otherRef, target.name as string, holders), {
+          kind: 'order_participant',
+          otherCardRef: otherRef,
+          namedAgentId: target.id,
+        });
+      routing = {
+        ...pick.reason,
+        code: 'named',
+        text: `${target.name} was named by the asker; ${pick.reason.text}`,
+      };
+    } else {
+      pick = holders.routes[0];
+      if (!pick)
+        return refuseOrder(ctx, shift, orderParticipantRefusal(otherRef, null, holders), {
+          kind: 'order_participant',
+          otherCardRef: otherRef,
+        });
+      routing = pick.reason;
+    }
+    answererId = pick.agentId;
+    answererName = pick.agentName;
+    orderCardId = other.id as string;
+  } else if (to) {
     const target = await agentOf(ctx, shift.org_id, to);
     if (!target) return [false, undefined, `no active agent "${to}" in this organization`];
     answererId = target.id as string;
@@ -141,7 +214,7 @@ export async function consultAskRpc(
         ...(aboutBranch ? { branch: aboutBranch } : {}),
         ...(aboutFile ? { file: aboutFile } : {}),
       },
-      topic: topic ?? (proposeOrder ? 'order' : null),
+      topic: topic ?? null,
       exclude: [],
     });
     if (!route)
@@ -155,23 +228,6 @@ export async function consultAskRpc(
     routing = route.reason;
   }
   const question: ConsultationPart[] = splitUntrustedParts(text, 'Question');
-  // A file order is between the asking card and the card it is about (named, or the one the routing found); it may
-  // name no other card (checked again in openConsultation, at every turn and before it is applied).
-  const orderCardId = proposeOrder
-    ? ((subjectCardRow?.id as string | undefined) ?? routing?.subjectCardId)
-    : undefined;
-  if (proposeOrder) {
-    if (!shift.card_id)
-      return [false, undefined, 'a file order is proposed from the shift of one of the two cards'];
-    if (!orderCardId || orderCardId === shift.card_id)
-      return [false, undefined, 'name the other card of the file order with --about-card <REF>'];
-    const bound = await orderCardsOf(
-      ctx.pool,
-      { project_id: projectId, asker_card_id: shift.card_id, card_id: orderCardId },
-      proposeOrder,
-    );
-    if (bound.refused) return [false, undefined, `refused: ${bound.refused}`];
-  }
   try {
     const r = await withAppendTx(ctx.pool, (tx) =>
       openConsultation(ctx, tx, {
@@ -371,13 +427,68 @@ export async function consultRpc(
   return [false, undefined, why];
 }
 
+/** Why `name` may not take the other side of a file order about `ref` (or why nobody can now). */
+function orderParticipantRefusal(ref: string, name: string | null, h: HolderRoutes): string {
+  const who = h.routes.map((r) => r.agentName).join(', ');
+  const why = h.skipped
+    .filter((s) => s.why !== 'is the asker')
+    .slice(0, 5)
+    .map((s) => `${s.name}: ${s.why}`)
+    .join('; ');
+  const rule = `only an agent who designed, built or reviewed ${ref} can`;
+  if (!who) {
+    const lead = name
+      ? `${name} may not agree a file order for ${ref}: ${rule}, and none of them can take it now`
+      : `Nobody who designed, built or reviewed ${ref} can take a file order now`;
+    return `${lead}${why ? ` (${why})` : ''}. Try again later, or ask with aom question --topic order.`;
+  }
+  return `${name} may not agree a file order for ${ref}: ${rule} (now: ${who}). Name one of them with --agent, or leave --agent out and the server picks one.`;
+}
+
+/** Refuses an order ask and notes it on the asking card's thread. */
+async function refuseOrder(
+  ctx: Ctx,
+  shift: Row,
+  text: string,
+  extra: Record<string, unknown>,
+): Promise<RpcResult> {
+  await recordRefusal(ctx, shift, 'rpc', text, extra);
+  return [false, undefined, `refused: ${text}`];
+}
+
 async function recordRefusal(
   ctx: Ctx,
   shift: Row,
   rule: 'rpc' | 'tool' | 'guard',
   detail: string,
+  extra: Record<string, unknown> = {},
 ): Promise<void> {
-  if (!shift.consultation_id) return;
+  if (!shift.consultation_id) {
+    // A card shift has no consultation: the refusal is a system note on the asking card's thread.
+    if (!shift.card_id) return;
+    await withAppendTx(ctx.pool, async (tx) => {
+      const card = await one(tx, 'SELECT id, ref, org_id, project_id FROM cards WHERE id=$1', [
+        shift.card_id,
+      ]);
+      if (!card) return;
+      await ctx.store.append(
+        [
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            redactSecretShapes(`A file-order consultation was refused: ${detail || 'refused'}`).slice(
+              0,
+              2000,
+            ),
+            { consultRefusal: { rule, ...extra } },
+          ),
+        ],
+        { tx },
+      );
+    });
+    return;
+  }
   await withAppendTx(ctx.pool, (tx) =>
     recordConsultationRefusal(ctx, tx, {
       consultationId: shift.consultation_id,
