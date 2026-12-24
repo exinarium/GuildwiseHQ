@@ -75,7 +75,10 @@ export async function resolveRepairTarget(
     };
   if (signInPath(deps, worktree, [root])) return { refused: refusal('sign_in', worktree) };
   const busy = otherHolders(worktree, ownHoldPrefix, except);
-  if (busy.length > 0 || (except?.size ? deps.cardShiftActive?.(c.ref, except) : deps.cardShiftActive?.(c.ref)))
+  if (
+    busy.length > 0 ||
+    (except?.size ? deps.cardShiftActive?.(c.ref, except) : deps.cardShiftActive?.(c.ref))
+  )
     return { refused: refusal('shift_holds_worktree', busy.join(', ') || `a shift of ${c.ref}`) };
   const commonOut = await git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const adminOut = await git(worktree, ['rev-parse', '--absolute-git-dir']);

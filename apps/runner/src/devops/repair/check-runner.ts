@@ -78,7 +78,10 @@ export async function runRepairCheckWith(
   const status = rows.map(statusOf).find((s) => s !== 'passed') ?? 'passed';
   return {
     status,
-    summary: rows.map((e) => `${e.name}: ${e.status}${e.summary ? `: ${e.summary}` : ''}`).join('; ').slice(0, 1500),
+    summary: rows
+      .map((e) => `${e.name}: ${e.status}${e.summary ? `: ${e.summary}` : ''}`)
+      .join('; ')
+      .slice(0, 1500),
     durationMs,
     logPath: input.logDir,
   };

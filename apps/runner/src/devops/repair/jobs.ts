@@ -10,7 +10,12 @@ interface Job {
 const jobs = new Map<string, Job>();
 
 /** Registers a long repair that answered `started`; its end result is kept for `status`. */
-export function trackRepairJob(id: string, action: string, run: Promise<RepairResult>, now = Date.now()): void {
+export function trackRepairJob(
+  id: string,
+  action: string,
+  run: Promise<RepairResult>,
+  now = Date.now(),
+): void {
   const job: Job = { action, since: now };
   jobs.set(id, job);
   run.then(

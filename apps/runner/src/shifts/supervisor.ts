@@ -207,12 +207,6 @@ import {
   installRunning,
   parseDependencyChange,
 } from '../devops/dependency-install.ts';
-import { REPAIR_START_WAIT_MS, repairHolds, waitRepairDone } from '../devops/repair/busy.ts';
-import { runRepairCheckWith } from '../devops/repair/check-runner.ts';
-import { prepareInstallRunner } from '../devops/repair/install-runner.ts';
-import { REINSTALL_BUDGET_MS } from '../devops/repair/actions/reinstall-packages.ts';
-import type { ShiftControl, StopEvidence } from '../devops/repair/types.ts';
-import { shiftProcessPids, stopEvidenceOf } from './shift-procs.ts';
 import {
   brokerPushFromPrivate,
   devopsPushPlan,
@@ -249,8 +243,13 @@ import {
   maintenanceRemovalText,
   maintenanceSweepLine,
 } from '../devops/maintenance-actions.ts';
+import { REINSTALL_BUDGET_MS } from '../devops/repair/actions/reinstall-packages.ts';
+import { REPAIR_START_WAIT_MS, repairHolds, waitRepairDone } from '../devops/repair/busy.ts';
+import { runRepairCheckWith } from '../devops/repair/check-runner.ts';
+import { prepareInstallRunner } from '../devops/repair/install-runner.ts';
 import { markWorktree } from '../devops/repair/marks.ts';
 import { repairRpc, repairStatusRpc } from '../devops/repair/rpc.ts';
+import type { ShiftControl, StopEvidence } from '../devops/repair/types.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -523,6 +522,7 @@ import {
   storeSnapshot,
 } from './repo-snapshot.ts';
 import { reviewReportRefusal } from './review-report-rules.ts';
+import { shiftProcessPids, stopEvidenceOf } from './shift-procs.ts';
 import {
   copySuiteResults,
   excludedBlock,
@@ -4400,7 +4400,10 @@ export class ShiftSupervisor {
       const id = f.slice(0, -5);
       if (this.active.has(id)) continue;
       try {
-        out.set(id, JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift);
+        out.set(
+          id,
+          JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift,
+        );
       } catch {
         // unreadable: not a record this action can prove anything about
       }
@@ -4418,7 +4421,8 @@ export class ShiftSupervisor {
       if (!msg) return { stopped: false, why: `the runner holds no shift ${shiftId}` };
       const leftovers: string[] = [];
       if (s) leftovers.push('active entry');
-      if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`))) leftovers.push('persisted record');
+      if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`)))
+        leftovers.push('persisted record');
       if (s?.worktree && worktreeHolders(s.worktree.path).includes(shiftId)) leftovers.push('worktree hold');
       if (s?.releaseCardBarrier) leftovers.push('card barrier hold');
       if (s?.checkAbort || s?.prepAbort) leftovers.push('runner work');
@@ -4491,10 +4495,13 @@ export class ShiftSupervisor {
           );
           this.active.delete(shiftId);
         }
-        if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`))) cleared.push('persisted record');
+        if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`)))
+          cleared.push('persisted record');
         this.forget(shiftId);
-        if (dropWorktreeHolder(shiftId).length && !cleared.includes('worktree hold')) cleared.push('worktree hold');
-        if (this.cardBarrier.drop(shiftId) && !cleared.includes('card barrier hold')) cleared.push('card barrier hold');
+        if (dropWorktreeHolder(shiftId).length && !cleared.includes('worktree hold'))
+          cleared.push('worktree hold');
+        if (this.cardBarrier.drop(shiftId) && !cleared.includes('card barrier hold'))
+          cleared.push('card barrier hold');
         this.log.info(`shift ${shiftId} cleared by DevOps: ${cleared.join(', ')}`);
         return { cleared };
       },
@@ -4542,7 +4549,10 @@ export class ShiftSupervisor {
         cardShiftActive: (ref, except) =>
           [...this.active.values()].some(
             (a) =>
-              a !== s && a.msg.kind !== 'devops' && a.msg.brief?.card?.ref === ref && !except?.has(a.msg.shiftId),
+              a !== s &&
+              a.msg.kind !== 'devops' &&
+              a.msg.brief?.card?.ref === ref &&
+              !except?.has(a.msg.shiftId),
           ),
         shifts: this.shiftControl(),
         ...(this.deps.runs

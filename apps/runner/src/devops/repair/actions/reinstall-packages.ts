@@ -169,13 +169,15 @@ export const reinstallPackages: RepairAction<P> = {
     const [lockName, tool] = found;
     const lockRel = sub ? `${sub}/${lockName}` : lockName;
     const tracked = await git(wt, ['ls-files', '--error-unmatch', '--', lockRel]);
-    if (tracked.exitCode !== 0) return { refused: refusal('lockfile_changed', `${lockRel} is not committed`) };
+    if (tracked.exitCode !== 0)
+      return { refused: refusal('lockfile_changed', `${lockRel} is not committed`) };
     const same = await git(wt, ['diff', '--quiet', 'HEAD', '--', lockRel]);
     if (same.exitCode !== 0) return { refused: refusal('lockfile_changed', lockRel) };
     if (ctx.deps.shifts?.installRunning?.(rootDir)) return { refused: refusal('install_running') };
     if (!ctx.deps.install) return { refused: refusal('unsupported', 'no installer on this runner') };
     mkdirSync(installsRoot(ctx.deps.dataDir), { recursive: true, mode: 0o700 });
-    if (statSync(installsRoot(ctx.deps.dataDir)).dev !== statSync(wt).dev) return { refused: refusal('other_disk') };
+    if (statSync(installsRoot(ctx.deps.dataDir)).dev !== statSync(wt).dev)
+      return { refused: refusal('other_disk') };
     const modules = findModuleDirs(wt);
     if (modules.length > MAX_MODULE_DIRS)
       return { refused: refusal('too_large', `more than ${MAX_MODULE_DIRS} node_modules folders`) };
@@ -252,7 +254,9 @@ export const reinstallPackages: RepairAction<P> = {
     if (bad)
       throw new Error(
         `${bad.label} failed: ${bad.output.trim().split('\n').slice(-5).join(' / ').slice(0, 600)}${
-          data.online ? '' : '; ask again with --online to fetch what the store lacks from the allowed registries'
+          data.online
+            ? ''
+            : '; ask again with --online to fetch what the store lacks from the allowed registries'
         }`,
       );
   },
@@ -311,7 +315,8 @@ export const reinstallPackages: RepairAction<P> = {
         missing.push(`${m.path}: ${(e as Error).message}`);
       }
     }
-    for (const m of extra.moved) if (!existsSync(join(wt, m.path)) && !isLink(join(wt, m.path))) missing.push(m.path);
+    for (const m of extra.moved)
+      if (!existsSync(join(wt, m.path)) && !isLink(join(wt, m.path))) missing.push(m.path);
     return [...new Set(missing)];
   },
 };

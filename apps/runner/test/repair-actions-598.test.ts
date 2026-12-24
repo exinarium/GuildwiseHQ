@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -111,7 +111,11 @@ describe('shift liveness and the stop rule', () => {
   ];
   it('finds the processes of a shift by AOM_SHIFT_ID or its env folder, with their descendants', () => {
     const env = (pid: number) =>
-      pid === 10 ? [`AOM_SHIFT_ID=${S}`] : pid === 20 ? ['AOM_SHIFT_ENV_FILE=/data/session-env/x.1/env.json'] : [];
+      pid === 10
+        ? [`AOM_SHIFT_ID=${S}`]
+        : pid === 20
+          ? ['AOM_SHIFT_ENV_FILE=/data/session-env/x.1/env.json']
+          : [];
     expect(shiftProcessPids(S, undefined, procs, env)).toEqual([10, 11, 12]);
     expect(shiftProcessPids('other', '/data/session-env/x.1', procs, env)).toEqual([20]);
     expect(shiftProcessPids('other', undefined, procs, env)).toEqual([]);
@@ -182,7 +186,7 @@ describe('leaked holds', () => {
 });
 
 describe('repair: clear-stopped-shift', () => {
-  it("clears a stopped shift despite its own leftover hold, audits, keeps the evidence, and cannot be undone", async () => {
+  it('clears a stopped shift despite its own leftover hold, audits, keeps the evidence, and cannot be undone', async () => {
     const f = fixture();
     const { c, cleared } = control();
     const release = holdWorktree(f.wt, S);
@@ -208,7 +212,10 @@ describe('repair: clear-stopped-shift', () => {
   it('is refused for a shift whose process is still alive, and changes nothing', async () => {
     const f = fixture();
     const { c, cleared } = control({ live: true });
-    const r = await runRepair({ ...f.deps, shifts: c }, { action: 'clear-stopped-shift', params: { shift: S } });
+    const r = await runRepair(
+      { ...f.deps, shifts: c },
+      { action: 'clear-stopped-shift', params: { shift: S } },
+    );
     expect(r.decision).toBe('refused');
     expect(r.refusal?.rule).toBe('shift_running');
     expect(cleared).toEqual([]);
@@ -241,7 +248,11 @@ describe('repair: clear-stopped-shift', () => {
 
 describe('repair: restart-check', () => {
   const checks = [
-    { name: 'typecheck', kind: 'check' as const, suite: { name: 'typecheck', cmd: ['tsc'], cwd: '.', timeoutMin: 5 } },
+    {
+      name: 'typecheck',
+      kind: 'check' as const,
+      suite: { name: 'typecheck', cmd: ['tsc'], cwd: '.', timeoutMin: 5 },
+    },
     { name: 'assistant pack', kind: 'pack' as const },
   ];
 
@@ -249,7 +260,13 @@ describe('repair: restart-check', () => {
     const f = fixture();
     const deps = { ...f.deps, card: { ...f.deps.card!, repairChecks: checks } } as RepairDeps;
     const r = await runRepair(
-      { ...deps, shifts: { ...control().c, runRepairCheck: async () => ({ status: 'passed', summary: '', durationMs: 1 }) } },
+      {
+        ...deps,
+        shifts: {
+          ...control().c,
+          runRepairCheck: async () => ({ status: 'passed', summary: '', durationMs: 1 }),
+        },
+      },
       { action: 'restart-check', params: { check: 'rm -rf /' } },
     );
     expect(r.refusal?.rule).toBe('unknown_check');
@@ -279,8 +296,9 @@ describe('repair: restart-check', () => {
     expect(r.report).toContain('TS2322');
     expect(r.report).toContain('not build evidence');
     expect(f.status()).toBe(before);
-    const m = readManifest(f.dataDir, r.id);
-    expect((m?.extra?.report as { restored: string[] }).restored.sort()).toEqual(['README.md', 'tsbuildinfo.out']);
+    const report = readManifest(f.dataDir, r.id)?.extra?.report as { restored: string[] } | undefined;
+    expect(report).toBeDefined();
+    expect([...(report?.restored ?? [])].sort()).toEqual(['README.md', 'tsbuildinfo.out']);
     const u = await runRepair(f.deps, { action: 'undo', params: { id: r.id } });
     expect(u.refusal?.rule).toBe('cannot_undo');
   });
@@ -290,7 +308,10 @@ describe('repair: restart-check', () => {
     const deps = {
       ...f.deps,
       card: { ...f.deps.card!, repairChecks: checks },
-      shifts: { ...control().c, runRepairCheck: async () => ({ status: 'passed' as const, summary: '', durationMs: 1 }) },
+      shifts: {
+        ...control().c,
+        runRepairCheck: async () => ({ status: 'passed' as const, summary: '', durationMs: 1 }),
+      },
     } as RepairDeps;
     const release = holdWorktree(f.wt, 'shift-builder-9');
     try {
@@ -309,11 +330,19 @@ const GWP581 = {
   'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
   'package.json': '{ "name": "root", "private": true }\n',
   'tsconfig.json': JSON.stringify({
-    compilerOptions: { strict: true, noEmit: true, moduleResolution: 'node', module: 'commonjs', target: 'es2020', types: [] },
+    compilerOptions: {
+      strict: true,
+      noEmit: true,
+      moduleResolution: 'node',
+      module: 'commonjs',
+      target: 'es2020',
+      types: [],
+    },
     include: ['src', 'packages/a/src'],
   }),
   'src/make.ts': "import { Box } from 'dup';\nexport const b: Box = new Box();\n",
-  'packages/a/src/x.ts': "import { Box } from 'dup';\nimport { b } from '../../../src/make';\nexport const c: Box = b;\n",
+  'packages/a/src/x.ts':
+    "import { Box } from 'dup';\nimport { b } from '../../../src/make';\nexport const c: Box = b;\n",
 };
 
 function dupInstall(wt: string, stray: boolean) {
@@ -352,7 +381,9 @@ describe('repair: reinstall-packages (GWP-581)', () => {
     expect(sha(join(f.wt, 'pnpm-lock.yaml'))).toBe(lock);
     expect(f.status()).toBe(status);
     expect(r.report).toContain('packages/a/node_modules (stray, not recreated)');
-    expect(existsSync(join(f.dataDir, 'repair-installs', r.id, 'moved', 'packages/a/node_modules/dup/marker'))).toBe(true);
+    expect(
+      existsSync(join(f.dataDir, 'repair-installs', r.id, 'moved', 'packages/a/node_modules/dup/marker')),
+    ).toBe(true);
     expect(f.audit().map((a) => a.action)).toEqual(['reinstall-packages']);
 
     const u = await runRepair(f.deps, { action: 'undo', params: { id: r.id } });
@@ -366,7 +397,9 @@ describe('repair: reinstall-packages (GWP-581)', () => {
     const r = await runRepair(
       {
         ...f.deps,
-        install: async () => [{ label: 'pnpm install', ok: false, ms: 1, output: 'ERR_PNPM_NO_OFFLINE_TARBALL dup' }],
+        install: async () => [
+          { label: 'pnpm install', ok: false, ms: 1, output: 'ERR_PNPM_NO_OFFLINE_TARBALL dup' },
+        ],
       },
       { action: 'reinstall-packages', params: {} },
     );
@@ -439,10 +472,21 @@ describe('the reinstall install runner', () => {
     expect(seen).toEqual([
       {
         projectPath: 'core',
-        steps: [{ name: 'core: pnpm install --frozen-lockfile --offline', cmd: 'pnpm', args: ['install', '--frozen-lockfile', '--offline'] }],
+        steps: [
+          {
+            name: 'core: pnpm install --frozen-lockfile --offline',
+            cmd: 'pnpm',
+            args: ['install', '--frozen-lockfile', '--offline'],
+          },
+        ],
       },
     ]);
-    const online = await run({ worktree: '/w', steps: [{ dir: '.', tool: 'npm', args: ['ci'] }], online: true, signal: new AbortController().signal });
+    const online = await run({
+      worktree: '/w',
+      steps: [{ dir: '.', tool: 'npm', args: ['ci'] }],
+      online: true,
+      signal: new AbortController().signal,
+    });
     expect(online[0]?.ok).toBe(false);
   });
 });

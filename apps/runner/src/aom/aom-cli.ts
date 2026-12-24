@@ -3230,7 +3230,9 @@ const VERBS: Record<string, Verb> = {
           return 1;
         }
         if (s.unknown || s.error) {
-          ctx.io.out(`${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted).`}\n`);
+          ctx.io.out(
+            `${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted).`}\n`,
+          );
           return 1;
         }
         ctx.io.out(`${s.report ?? JSON.stringify(s)}\n`);

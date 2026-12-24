@@ -100,7 +100,9 @@ export async function runRepair(
     const busy = otherHolders(target.worktree, HOLD_PREFIX, except);
     if (
       busy.length > 0 ||
-      (except.size ? deps.cardShiftActive?.(target.card.ref, except) : deps.cardShiftActive?.(target.card.ref))
+      (except.size
+        ? deps.cardShiftActive?.(target.card.ref, except)
+        : deps.cardShiftActive?.(target.card.ref))
     )
       return refused(
         action.name,
@@ -124,8 +126,9 @@ export async function runRepair(
       );
     const plan: RepairPlan = planned;
     const common =
-      plan.touches.files.some((f) => f.startsWith(`${target.common}/`) && !f.startsWith(`${target.admin}/`)) ||
-      plan.touches.refs.some((r) => r !== target.branchRef);
+      plan.touches.files.some(
+        (f) => f.startsWith(`${target.common}/`) && !f.startsWith(`${target.admin}/`),
+      ) || plan.touches.refs.some((r) => r !== target.branchRef);
     const rf = planRefusal(deps, target, plan, id, {
       anyRef: action.name === 'remove-empty-ref' || action.name === 'undo',
       ownHoldPrefix: HOLD_PREFIX,
@@ -212,7 +215,8 @@ export async function runRepair(
     }
     if (failure) {
       const left = await restoreBackup(deps.dataDir, manifest, target, deps.dataDir);
-      if (action.restoreExtra && manifest.extra) left.push(...(await action.restoreExtra(ctx, manifest.extra)));
+      if (action.restoreExtra && manifest.extra)
+        left.push(...(await action.restoreExtra(ctx, manifest.extra)));
       const decision = left.length ? 'failed' : 'failed_rolled_back';
       return finish(
         {

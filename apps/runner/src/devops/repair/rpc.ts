@@ -113,6 +113,7 @@ export async function repairRpc(h: RepairRpcHost, params: unknown): Promise<Repa
 /** `aom repair status --id`: the end result of a long repair, or that it still runs. */
 export function repairStatusRpc(params: unknown): ReturnType<typeof repairJobStatus> | { error: string } {
   const id = (params as { id?: unknown } | null)?.id;
-  if (typeof id !== 'string' || !REPAIR_ID.test(id)) return { error: 'usage: aom repair status --id <repair id>' };
+  if (typeof id !== 'string' || !REPAIR_ID.test(id))
+    return { error: 'usage: aom repair status --id <repair id>' };
   return repairJobStatus(id);
 }

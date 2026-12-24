@@ -26,7 +26,7 @@ export const clearStoppedShift: RepairAction<P> = {
   name: 'clear-stopped-shift',
   params: ClearStoppedShiftParamsSchema,
   summary:
-    "clear-stopped-shift [--shift <id>]: clear what a stopped shift of this card left, so the card can start a new shift (never a running one)",
+    'clear-stopped-shift [--shift <id>]: clear what a stopped shift of this card left, so the card can start a new shift (never a running one)',
   undoable: { reason: CLEAR_NOT_UNDOABLE },
   // only the target shift's own hold, and only once it is proven stopped, is not "a shift works in the folder"
   async busyExcept(deps, p) {
@@ -41,7 +41,9 @@ export const clearStoppedShift: RepairAction<P> = {
     const t = targetShift(ctx.deps, p);
     if ('none' in t) return { nothing: `no stopped shift of ${ctx.target.card.ref} is left on this runner` };
     if ('many' in t)
-      return { refused: refusal('bad_params', `several stopped shifts, name one with --shift: ${t.many.join(', ')}`) };
+      return {
+        refused: refusal('bad_params', `several stopped shifts, name one with --shift: ${t.many.join(', ')}`),
+      };
     const ev = shifts.stopEvidence(t.id);
     if (!ev.stopped) return { refused: refusal('shift_running', ev.why) };
     if (ev.kind !== 'card') return { refused: refusal('not_card_shift', `${t.id} is a ${ev.kind} shift`) };
@@ -68,8 +70,10 @@ export const clearStoppedShift: RepairAction<P> = {
   async verify(ctx, plan) {
     const id = (plan.data as { shiftId: string }).shiftId;
     if (worktreeHolders(ctx.target.worktree).includes(id)) return `shift ${id} still holds the worktree`;
-    if (ctx.deps.shifts?.stoppedShifts(ctx.target.card.ref).includes(id)) return `shift ${id} is still listed`;
-    if (ctx.deps.cardShiftActive?.(ctx.target.card.ref)) return `a shift of ${ctx.target.card.ref} is still active`;
+    if (ctx.deps.shifts?.stoppedShifts(ctx.target.card.ref).includes(id))
+      return `shift ${id} is still listed`;
+    if (ctx.deps.cardShiftActive?.(ctx.target.card.ref))
+      return `a shift of ${ctx.target.card.ref} is still active`;
     return null;
   },
   async after(ctx, plan) {

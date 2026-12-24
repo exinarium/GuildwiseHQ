@@ -68,16 +68,18 @@ export interface ShiftStopFacts {
 }
 
 /** Decides whether a shift is stopped, with the reason it still counts as running when it is not. */
-export function stopEvidenceOf(
-  f: ShiftStopFacts,
-  pids: number[] | null,
-  now: number,
-): StopEvidence {
+export function stopEvidenceOf(f: ShiftStopFacts, pids: number[] | null, now: number): StopEvidence {
   if (pids === null)
     return { stopped: false, why: "this workstation cannot prove the shift's processes are gone" };
-  if (pids.length) return { stopped: false, why: `shift ${f.shiftId} is still running (pids ${pids.slice(0, 10).join(', ')})` };
-  if (f.delegates > 0) return { stopped: false, why: `shift ${f.shiftId} still has ${f.delegates} delegate(s) at work` };
-  if (f.reportPending) return { stopped: false, why: `shift ${f.shiftId}: its report is still waiting for the server` };
+  if (pids.length)
+    return {
+      stopped: false,
+      why: `shift ${f.shiftId} is still running (pids ${pids.slice(0, 10).join(', ')})`,
+    };
+  if (f.delegates > 0)
+    return { stopped: false, why: `shift ${f.shiftId} still has ${f.delegates} delegate(s) at work` };
+  if (f.reportPending)
+    return { stopped: false, why: `shift ${f.shiftId}: its report is still waiting for the server` };
   if (f.inActive) {
     if (f.hasSession) {
       if (f.streamEndedAt === undefined)

@@ -1,5 +1,5 @@
 import type { CheckLaunch } from '../../checks/run.ts';
-import { prepareWorktree, type PrepareWorktreeInput } from '../../toolchain/prepare-worktree.ts';
+import { type PrepareWorktreeInput, prepareWorktree } from '../../toolchain/prepare-worktree.ts';
 import type { Platform } from '../../toolchain/types.ts';
 import type { InstallRunner } from './types.ts';
 
@@ -29,7 +29,8 @@ export function prepareInstallRunner(o: {
           label,
           ok: false,
           ms: 0,
-          output: 'an install from the registries cannot run in the repair sandbox; ask DevOps to run aom devops install',
+          output:
+            'an install from the registries cannot run in the repair sandbox; ask DevOps to run aom devops install',
         });
         break;
       }
@@ -55,7 +56,10 @@ export function prepareInstallRunner(o: {
         ms: now() - t,
         output: ok
           ? ''
-          : [mine?.status === 'skipped' ? mine.detail : undefined, ...failed.map((s) => `${s.name}: ${s.detail ?? s.status}`)]
+          : [
+              mine?.status === 'skipped' ? mine.detail : undefined,
+              ...failed.map((s) => `${s.name}: ${s.detail ?? s.status}`),
+            ]
               .filter(Boolean)
               .join('\n') || 'the install did not run',
       });

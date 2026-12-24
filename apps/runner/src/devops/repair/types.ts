@@ -21,7 +21,14 @@ export interface RepairCard {
 
 /** Evidence that a shift has stopped, or why it still counts as running (`clear-stopped-shift`). */
 export type StopEvidence =
-  | { stopped: true; cardRef: string; kind: string; projectKey?: string; leftovers: string[]; record: Record<string, unknown> }
+  | {
+      stopped: true;
+      cardRef: string;
+      kind: string;
+      projectKey?: string;
+      leftovers: string[];
+      record: Record<string, unknown>;
+    }
   | { stopped: false; why: string };
 
 /** The result of one restarted check (`restart-check`). */
