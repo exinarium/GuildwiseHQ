@@ -191,8 +191,7 @@ export async function advanceLanes(ctx: Ctx): Promise<string[]> {
   for (const l of lanes) {
     const lane = { orgId: l.org_id, projectId: l.project_id, repoId: l.repo_id, branch: l.branch };
     try {
-      const ws = await withAppendTx(ctx.pool, (tx) => advanceLane(ctx, tx, lane));
-      if (ws) sent.push(ws);
+      sent.push(...(await withAppendTx(ctx.pool, (tx) => advanceLane(ctx, tx, lane))));
     } catch (err) {
       ctx.log.warn({ err, lane }, 'merge-check lane not advanced');
     }
@@ -210,7 +209,7 @@ function deliver(ctx: Ctx, wss: string[]): void {
  * One step of a lane, under its lock: nothing while it is paused, a job runs or a landing is in flight; a green batch
  * lands; else the next batch of queued entries is sent to its home workstation's service.
  */
-export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string | null> {
+export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string[]> {
   await lockLane(tx, lane.repoId, lane.branch);
   const key = [lane.projectId, lane.repoId, lane.branch];
   const laneRow = await one(
@@ -218,15 +217,85 @@ export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string 
     'SELECT paused FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2 AND branch=$3',
     key,
   );
-  if (laneRow?.paused) return null;
-  if (
-    await one(
-      tx,
-      `SELECT 1 FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='running'`,
-      key,
-    )
-  )
-    return null;
+  if (laneRow?.paused) return [];
+  const running = await one(
+    tx,
+    `SELECT * FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='running'`,
+    key,
+  );
+  const sent: string[] = [];
+  if (running) {
+    // a job keeps running unless a card of it left the merge check: then the service drops it and the lane goes on
+    const cancelledAt = await cancelLeftJob(ctx, tx, lane, running);
+    if (!cancelledAt) return [];
+    sent.push(cancelledAt);
+  }
+  const next = await nextLaneJob(ctx, tx, lane, key);
+  if (next) sent.push(next);
+  return sent;
+}
+
+/**
+ * A running job of cards (or a confirm run) one of whose cards is no longer waiting for its merge check (back to Build,
+ * blocked, cancelled): that card leaves the queue, the other cards of the job go back with their places, the job is
+ * cancelled in the service and its late result is ignored. Returns the workstation to tell, or null when the job goes on.
+ */
+async function cancelLeftJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<string | null> {
+  if (batch.kind === 'base') return null;
+  const entries = (batch.entry_ids as string[]).length
+    ? await rows(
+        tx,
+        `SELECT * FROM merge_check_entries WHERE id = ANY($1::uuid[]) AND status='testing' ORDER BY position`,
+        [batch.entry_ids],
+      )
+    : [];
+  const left = await movedAwayEvents(tx, lane, entries);
+  if (left.events.length === 0) return null;
+  const at = ctx.clock.now().toISOString();
+  const events: AppendInput[] = [
+    event(lane, 'MergeCheckBatchFinished', {
+      batchId: batch.id,
+      projectId: lane.projectId,
+      status: 'cancelled',
+      verdict: 'cancelled',
+      baseSha: batch.base_sha ?? null,
+      baseTree: null,
+      tested: null,
+      suites: [],
+      reason: 'a card of the job left the merge check',
+      reasonKind: 'cancelled',
+      attempts: 0,
+      durationMs: 0,
+      baseResults: [],
+      at,
+    }),
+    ...left.events,
+  ];
+  for (const e of entries)
+    if (!left.ids.has(e.id))
+      events.push(
+        event(lane, 'MergeCheckEntryRequeued', {
+          entryId: e.id,
+          projectId: lane.projectId,
+          reason: 'batch_discarded',
+          batchCap: e.batch_cap ?? null,
+          attempts: Number(e.attempts ?? 0),
+          note: 'another card of the batch left the merge check',
+        }),
+      );
+  await ctx.store.append(events, { tx });
+  await enqueueRunnerCommand(
+    tx,
+    batch.workstation_id,
+    'mergecheck.cancel',
+    { jobId: batch.id },
+    new Date(ctx.clock.now().getTime() + MERGE_CHECK_DELIVERY_MS),
+  );
+  return batch.workstation_id as string;
+}
+
+/** The next job of a lane with no job running: a green batch lands, else the next batch of queued entries is tested. */
+async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise<string | null> {
   const open = await rows(
     tx,
     `SELECT * FROM merge_check_entries WHERE project_id=$1 AND repo_id=$2 AND branch=$3

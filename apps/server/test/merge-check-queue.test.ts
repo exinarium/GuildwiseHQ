@@ -443,3 +443,83 @@ describe('merge check queue: batches against a fake service', () => {
     expect(again).toEqual(bugs);
   });
 });
+
+/** The card was moved out of the merge check (back to Build, blocked, by hand) while its entry was open. */
+const leaveCheck = (cardId: string) =>
+  q(`UPDATE cards SET finalize_state=NULL, status='queued', stage='build' WHERE id=$1`, [cardId]);
+
+describe('merge check queue: a card that left the merge check', () => {
+  it('a queued entry whose card left is withdrawn before it is tested; the card is not touched', {
+    timeout: 120_000,
+  }, async () => {
+    await armLane();
+    await q('UPDATE merge_check_lanes SET paused=true');
+    await hireTeam(w);
+    const a = (await finalize('Stays A', sha('head:stay:a'), false)).card;
+    const b = (await finalize('Leaves B', sha('head:leave:b'), false)).card;
+    await leaveCheck(b.id);
+    await q('UPDATE merge_check_lanes SET paused=false');
+    await advanceLanes(ctx());
+
+    const [entryB] = await q('SELECT status, note FROM merge_check_entries WHERE card_id=$1', [b.id]);
+    expect(entryB).toMatchObject({ status: 'withdrawn', note: 'the card left the merge check' });
+    const rowB = await cardRow(b.id);
+    expect(rowB).toMatchObject({ stage: 'build', finalize_state: null });
+
+    const svc = fakeService(() => []);
+    await serve(svc);
+    expect(svc.jobs.map((j) => j.refs)).toEqual([[a.ref]]);
+    expect(landedRefs(svc)).toEqual([a.ref]);
+    expect((await cardRow(a.id)).status).toBe('done');
+  });
+
+  it('a running job whose card left is cancelled in the service; the other cards are tested again without it', {
+    timeout: 120_000,
+  }, async () => {
+    const [a, b] = await queueTogether(['Running A', 'Running B']);
+    const [first] = await q(
+      `SELECT id, type, payload FROM runner_commands WHERE type='mergecheck.run' AND status IN ('pending','sent')`,
+    );
+    expect(first.payload.job.merges.map((m: any) => m.ref)).toEqual([a.ref, b.ref]);
+    const [batch] = await q(`SELECT id FROM merge_check_batches WHERE status='running'`);
+
+    await leaveCheck(b.id);
+    await advanceLanes(ctx());
+
+    const cancels = await q(`SELECT payload FROM runner_commands WHERE type='mergecheck.cancel'`);
+    expect(cancels.map((c) => c.payload)).toEqual([{ jobId: batch.id }]);
+    const [old] = await q('SELECT status FROM merge_check_batches WHERE id=$1', [batch.id]);
+    expect(old.status).toBe('cancelled');
+    const [entryB] = await q('SELECT status FROM merge_check_entries WHERE card_id=$1', [b.id]);
+    expect(entryB.status).toBe('withdrawn');
+    const [retry] = await q(
+      `SELECT payload FROM runner_commands WHERE type='mergecheck.run' AND id<>$1 AND status IN ('pending','sent')`,
+      [first.id],
+    );
+    expect(retry.payload.job.merges.map((m: any) => m.ref)).toEqual([a.ref]);
+
+    // the cancelled job's answer arrives anyway: it is ignored, nothing lands from it
+    await applyMergeCheckResult(
+      ctx(),
+      w.workstationId,
+      first.id,
+      first.payload,
+      true,
+      result(
+        batch.id,
+        first.payload.job.merges.map((m: any) => ({ ref: m.ref, commit: m.commit })),
+      ),
+    );
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.land'`)).toHaveLength(0);
+
+    // a second advance does not cancel the job again
+    await advanceLanes(ctx());
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.cancel'`)).toHaveLength(1);
+
+    const svc = fakeService(() => []);
+    await serve(svc);
+    expect(landedRefs(svc)).toEqual([a.ref]);
+    expect((await cardRow(a.id)).status).toBe('done');
+    expect((await cardRow(b.id)).stage).toBe('build');
+  });
+});
