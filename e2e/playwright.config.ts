@@ -107,6 +107,8 @@ const config = defineConfig({
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
     { name: 'boardroom', testMatch: 'boardroom.spec.ts', dependencies: ['auth'] },
+    // Consultations (a read-only question to a colleague without a card): its own owner with Ada, a mock runner, two projects.
+    { name: 'consultations', testMatch: 'consultations.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
     { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },

@@ -1,5 +1,6 @@
 import { feedMaxItems } from '../cards/fields.ts';
 import type { CheckEvidence } from '../cards/lean-v6.ts';
+import { renderCardConsultations } from '../consultations/index.ts';
 import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { guardTestPath, HANDOFF_GUARDS } from '../runs/handoff-guards.ts';
@@ -592,6 +593,8 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   }
+  if (brief.consultations?.length)
+    parts.push(section('Consultations about this card', renderCardConsultations(brief.consultations)));
   if (brief.testGaps?.length)
     parts.push(
       section(

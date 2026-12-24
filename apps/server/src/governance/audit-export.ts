@@ -27,6 +27,9 @@ const SYSTEM_AUDIT_TYPES = [
   'OrgApiKeyRevoked',
   'OrgApiKeyExpired',
   'OrgApiKeyRefused',
+  // A consultation's start and end (who asked whom about what, and the outcome); the turns stay out of the export.
+  'ConsultationOpened',
+  'ConsultationEnded',
 ];
 const NOT_AUDIT = (col = 'e.type'): string =>
   `NOT (${col} = ANY(ARRAY['ThreadMessagePosted','ChatRead','UserWhatsNewSeen','UserDigestPreferenceSet','ChatThreadModelSet','ChatThreadDirsSet']) OR ${col} ~ '(Draft|Note|Seen|Read)(Updated|Saved|Added|Removed|Merged|Voted|Discarded)?$')`;

@@ -10,6 +10,7 @@ import {
   type AgentTestRunDto,
   agentTestRunText,
   type BaTaskShift,
+  ConsultationPart,
   cleanReasons,
   type DesignApprovalReviewData,
   DesignApprovalReviewSchema,
@@ -44,7 +45,9 @@ import {
   RISK_ANALYSIS_MAX,
   type RpcMethod,
   renderBaTaskPrompt,
+  renderConsultationParts,
   renderDevopsPrompt,
+  renderOrgText,
   renderQuestionPrompt,
   renderShiftPrompt,
   type ShiftBrief,
@@ -208,8 +211,11 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
         (key !== 'text' || argv[1 + i] === undefined || argv[1 + i]?.startsWith('--'))
       )
         value = 'true';
-      // `aom question --wait [10m]`: the duration is optional.
-      else if ((verb === 'question' || verb === 'ceo' || verb === 'test') && key === 'wait') {
+      // `aom question --wait [10m]` and `aom consult ask --wait [5m]`: the duration is optional.
+      else if (
+        (verb === 'question' || verb === 'ceo' || verb === 'test' || verb === 'consult') &&
+        key === 'wait'
+      ) {
         const next = argv[i + 1];
         if (next !== undefined && parseWaitDuration(next) !== null) {
           value = next;
@@ -496,6 +502,106 @@ interface QuestionStatusReply {
   remainingMs: number;
   answer?: string;
   keepBlockedUntil?: string;
+}
+
+/** One consultation turn as the server sends it (`consult.show`). */
+interface ConsultTurnWire {
+  round?: number;
+  role?: string;
+  kind?: string;
+  parts?: unknown;
+}
+
+/** One consultation as the server sends it (`consult.show`). */
+interface ConsultShowWire {
+  id?: string;
+  status?: string;
+  outcome?: string | null;
+  end_reason?: string | null;
+  end_detail?: string | null;
+  rounds_used?: number;
+  max_rounds?: number;
+  deadline_at?: string;
+  turns?: ConsultTurnWire[];
+}
+
+/**
+ * A turn's parts with the shared renderer, so outside text stays in its UNTRUSTED fence on this hop too. A part that is
+ * not a valid consultation part is shown as untrusted (fail closed), never as plain text.
+ */
+export function renderConsultTurn(parts: unknown, label: string): string {
+  const list: ConsultationPart[] = (Array.isArray(parts) ? parts : []).map((p: unknown) => {
+    const ok = ConsultationPart.safeParse(p);
+    if (ok.success) return ok.data;
+    const text = (p as { text?: unknown } | null)?.text;
+    return {
+      kind: 'untrusted',
+      label: 'Unreadable part',
+      text: typeof text === 'string' ? text : JSON.stringify(p),
+    };
+  });
+  return renderConsultationParts(list, label);
+}
+
+/** `aom consult show <id>`: the status, outcome and limits as plain fields, then every turn rendered part by part. */
+export function renderConsultShow(s: ConsultShowWire): string {
+  const fields = [
+    `Consultation ${s.id ?? ''}`.trim(),
+    `Status: ${s.status ?? 'unknown'}`,
+    ...(s.outcome ? [`Outcome: ${s.outcome}`] : []),
+    ...(s.end_reason ? [`End reason: ${s.end_reason}`] : []),
+    `Rounds: ${s.rounds_used ?? 0} of ${s.max_rounds ?? '?'}`,
+    ...(s.deadline_at ? [`Deadline: ${s.deadline_at}`] : []),
+  ];
+  const blocks = [fields.join('\n')];
+  if (s.end_detail) blocks.push(renderOrgText('End detail', s.end_detail));
+  for (const t of s.turns ?? []) {
+    const who = t.role === 'answerer' ? 'Answer' : t.role === 'asker' ? 'Asker' : (t.role ?? 'Turn');
+    const label = `${who}, round ${t.round ?? '?'}${t.kind ? ` (${t.kind})` : ''}`;
+    const body = renderConsultTurn(t.parts, label);
+    if (body) blocks.push(body);
+  }
+  blocks.push('This is advice, not an approval.');
+  return `${blocks.join('\n\n')}\n`;
+}
+
+/**
+ * `aom consult ask ... --wait <d>`: follows the consultation until it ends or the wait is over. A consultation that is not
+ * answered in time prints `pending`: the shift carries on with what does not depend on it (it never parks the card).
+ */
+export async function consultWait(
+  ctx: AomContext,
+  asked: { consultationId?: string },
+  minutes: number,
+): Promise<number> {
+  const id = asked.consultationId;
+  if (!id) {
+    ctx.io.out(`${JSON.stringify(asked, null, 2)}\n`);
+    return 0;
+  }
+  const waitMs = Math.min(minutes, QUESTION_WAIT.maxMinutes) * 60_000;
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = ctx.now ?? Date.now;
+  const started = now();
+  for (;;) {
+    const s = (await rpc(ctx, 'consult.show', { id })) as ConsultShowWire;
+    if (s.status === 'ended') {
+      const last = [...(s.turns ?? [])].reverse().find((t) => t.role === 'answerer');
+      const text = last ? renderConsultTurn(last.parts, 'Answer') : '';
+      ctx.io.out(
+        `Consultation ${id} ended: ${s.outcome ?? 'no_answer'}${s.end_reason ? ` (${s.end_reason})` : ''}.\n${text ? `${text}\n` : ''}This is advice, not an approval. Continue with your work.\n`,
+      );
+      return 0;
+    }
+    const left = waitMs - (now() - started);
+    if (left <= 0) {
+      ctx.io.out(
+        `Consultation ${id}: pending (${s.status ?? 'open'}). Carry on with the work that does not depend on it; the answer appears in a later brief or with \`aom consult show ${id}\`.\n`,
+      );
+      return 0;
+    }
+    await sleep(Math.min(QUESTION_WAIT.pollSeconds * 1000, left));
+  }
 }
 
 /**
@@ -2888,6 +2994,45 @@ const VERBS: Record<string, Verb> = {
       ...(optionId ? { optionId } : {}),
       ...(keep?.trim() ? { keepBlockedUntil: keep.trim() } : {}),
     });
+  },
+  /**
+   * GWP-614: `aom consult answer|decide|no-answer|clarify --text "..."` ends a consult shift (advice only);
+   * `aom consult ask --agent <name> --question "..."` and `aom consult show <id>` ask a colleague or follow up.
+   */
+  consult: async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom consult answer|decide|no-answer|clarify --text "<text>" | ask --agent <name> --question "<question>" [--wait 5m] | show <id>';
+    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify'> = {
+      answer: 'answer',
+      decide: 'decision',
+      'no-answer': 'no_answer',
+      clarify: 'clarify',
+    };
+    const print = (r: unknown): number => {
+      ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      return 0;
+    };
+    const op = sub ? ops[sub] : undefined;
+    if (op) return report(ctx, { kind: 'consult', op, text: textFlag(ctx, p, 'text', true) as string });
+    if (sub === 'ask') {
+      const agent = one(p, 'agent');
+      const question = textFlag(ctx, p, 'question', true) as string;
+      if (!agent || !question.trim()) throw new UsageError(usage);
+      const asked = await rpc(ctx, 'consult.ask', { agent, question: question.trim() });
+      const wait = one(p, 'wait');
+      if (wait === undefined) return print(asked);
+      const minutes = wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0);
+      if (minutes <= 0) throw new UsageError('--wait takes a duration like 5m, 90s or 1h');
+      return consultWait(ctx, asked as { consultationId?: string }, minutes);
+    }
+    if (sub === 'show') {
+      const id = p.positionals[1];
+      if (!id) throw new UsageError(usage);
+      ctx.io.out(renderConsultShow((await rpc(ctx, 'consult.show', { id })) as ConsultShowWire));
+      return 0;
+    }
+    throw new UsageError(usage);
   },
   escalate: async (ctx, p) => {
     const itemId = one(p, 'item');

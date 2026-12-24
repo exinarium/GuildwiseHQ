@@ -1,5 +1,6 @@
 import { LedgerSearchParamsSchema, type LedgerSearchResult } from '@aom/shared';
 import { agentActor } from '../commands/common.ts';
+import { consultContextProject } from '../commands/consultations.ts';
 import { retireLedgerEntryAs } from '../commands/ledger-retire.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
@@ -13,6 +14,24 @@ export async function ledgerSearchRpc(
 ): Promise<LedgerSearchResult> {
   const p = LedgerSearchParamsSchema.safeParse({ ...params, query: String(params.query ?? '') });
   if (!p.success) return { entries: [] };
+  // A consult shift searches the project that gives it its context (the consultation's, or one the answering agent may
+  // see); with none, nothing, since an unscoped search would return entries of every project of the organization.
+  if (shift.consultation_id) {
+    const c = await one(ctx.pool, 'SELECT org_id, project_id FROM consultations WHERE id=$1', [
+      shift.consultation_id,
+    ]);
+    const project = c
+      ? await consultContextProject(ctx.pool, c.org_id, c.project_id, shift.agent_id)
+      : undefined;
+    if (!project) return { entries: [] };
+    const entries = await searchLedger(ctx.pool, p.data.query, {
+      orgId: shift.org_id,
+      projectId: project.id,
+      scope: p.data.scope,
+      limit: 10,
+    });
+    return { entries };
+  }
   // A question shift searches the project of the question it answers.
   const card = shift.card_id
     ? await one(ctx.pool, 'SELECT project_id FROM cards WHERE id=$1', [shift.card_id])
