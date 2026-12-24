@@ -1,7 +1,8 @@
 import type { CeoActionName } from '@aom/shared';
 import { z } from 'zod';
-import { one } from '../db/sql.ts';
-import { requestDeployRun } from '../delivery/runs.ts';
+import { one, type Queryable } from '../db/sql.ts';
+import { environmentRoles } from '../delivery/environments.ts';
+import { envProductionCheck, requestDeployRun } from '../delivery/runs.ts';
 import { HttpError } from '../errors.ts';
 import { refuse, truncate } from './actions.ts';
 import type { ActionDef } from './types.ts';
@@ -23,6 +24,35 @@ const DeployP = z.object({
   target: z.string().max(80).optional(),
 });
 
+/**
+ * Whether a deploy reaches production or a live environment. Fails closed: an environment or target the recipe does not
+ * know, or a lookup that fails, counts as production.
+ */
+export async function deploysToProduction(
+  db: Queryable,
+  projectId: string,
+  envName: string,
+  target: string | undefined,
+): Promise<boolean> {
+  try {
+    const check = await envProductionCheck(db, projectId, envName);
+    if (check.known !== true || check.production) return true;
+    const role = (await environmentRoles(db, projectId)).find((e) => e.name === envName);
+    if (!role || role.role === 'live' || role.production) return true;
+    if (target) {
+      const t = await one(
+        db,
+        'SELECT production FROM deploy_targets WHERE project_id=$1 AND lower(name)=lower($2) LIMIT 1',
+        [projectId, target],
+      );
+      if (!t || t.production) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 const deploy: ActionDef<z.infer<typeof DeployP>> = {
   cls: 'deploy.run',
   schema: DeployP,
@@ -40,6 +70,8 @@ const deploy: ActionDef<z.infer<typeof DeployP>> = {
       subjectLabel: truncate(`${project.key} ${p.env}`, 120),
       // The recipe, approved by the Owner's button, is the delegation: no separate owner-reserved key applies.
       data: { project },
+      // A production or live release is always the owner's for a woken CEO (the owner-only floor in the engine).
+      production: await deploysToProduction(env.ctx.pool, project.id as string, p.env, p.target),
     };
   },
   async execute(env, p, pr) {

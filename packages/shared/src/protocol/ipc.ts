@@ -458,6 +458,8 @@ export const RpcMethodSchema = z.enum([
   'maintenance.benchmark.status',
   'maintenance.restore.list',
   'maintenance.restore',
+  /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
+  'devops.repair',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

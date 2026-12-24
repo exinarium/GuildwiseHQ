@@ -41,6 +41,7 @@ describe('involvementGovernedRows', () => {
     expect(find(p, 'class', 'agent.retire')).toMatchObject({ mode: 'recommend' });
     expect(find(p, 'class', 'devops.approve')).toMatchObject({ mode: 'decide' });
     expect(find(p, 'class', 'ci.fix_card')).toMatchObject({ mode: 'decide' });
+    expect(find(p, 'class', 'card.order')).toMatchObject({ mode: 'decide' });
     expect(find(p, 'class', 'delivery.pin_bump')).toMatchObject({ mode: 'decide' });
     for (const key of Object.keys(INVOLVEMENT_DESK_KIND)) expect(find(p, 'desk', key)).toBeDefined();
     expect(find(p, 'reserved', 'finalize_merge')).toMatchObject({ on: true });
@@ -65,6 +66,7 @@ describe('involvementGovernedRows', () => {
     const p = { ...clonePolicy(DEFAULT_CEO_POLICY), involvement: inv };
     expect(find(p, 'class', 'card.cancel')).toMatchObject({ mode: 'decide' });
     expect(find(p, 'class', 'ci.fix_card')).toBeUndefined();
+    expect(find(p, 'class', 'card.order')).toBeUndefined();
   });
 
   it('does not govern a class or desk row the owner stored as never', () => {
@@ -113,6 +115,7 @@ function legacyApply(p: CeoPolicy): CeoPolicy {
   setDelegated('definition_approval', ada('hiring'));
   if (loose) {
     setClass('ci.fix_card', 'decide');
+    setClass('card.order', 'decide');
     setClass('delivery.pin_bump', 'decide');
   }
   setDelegated('completion_action', inv.level !== 'hands_on');

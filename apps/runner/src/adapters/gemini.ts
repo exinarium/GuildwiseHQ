@@ -26,10 +26,12 @@ import { execa } from 'execa';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import {
   type HarnessBoxCli,
+  type HarnessModelRoute,
   harnessDevopsRefusal,
-  harnessOuterLacks,
   launchHarnessDevopsBox,
+  modelRouteProblem,
 } from '../box/harness-devops-box.ts';
+import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
 import { launchMacScopedBox, macHiddenReads } from '../box/macos-launch.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
@@ -216,6 +218,9 @@ export interface GeminiPolicyInput {
 const q = (s: string): string => JSON.stringify(s);
 
 /** The tools that take a path or a command, for the rule that keeps the login files out of reach of file tool calls. */
+/** GWP-576: the Gemini CLI's shell tool, as the model ledger records it. */
+export const GEMINI_SHELL_TOOLS: readonly string[] = ['run_shell_command'];
+
 const GEMINI_PATH_TOOLS = [
   'read_file',
   'read_many_files',
@@ -345,6 +350,11 @@ export interface GeminiCommandInput {
   bridgePort: number;
   /** GWP-570 (macOS): the per-session route bearer the CLI sends instead of the fixed stand-in. */
   keyStandIn?: string;
+  /**
+   * GWP-576 (the DevOps box): the audited model route (its prefix behind the bridge port) and the per-session bearer the CLI
+   * sends as its key, in place of the `/gemini` stand-in.
+   */
+  route?: { prefix: string; bearer: string };
 }
 
 /** A Gemini session id is a UUID. */
@@ -376,8 +386,8 @@ export function buildGeminiCommand(
   const provider: Record<string, string> = {};
   if (i.auth === 'key') {
     // the real key stays in the runner: the proxy adds it to the request
-    provider.GEMINI_API_KEY = i.keyStandIn ?? 'aom-key-is-added-by-the-runner';
-    provider.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${i.bridgePort}/gemini`;
+    provider.GEMINI_API_KEY = i.route?.bearer ?? i.keyStandIn ?? 'aom-key-is-added-by-the-runner';
+    provider.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${i.bridgePort}${i.route?.prefix ?? '/gemini'}`;
   }
   const env = agentEnv(i.sessionEnv, provider, parent, {
     GEMINI_CLI_HOME: i.ghome,
@@ -934,17 +944,41 @@ export class GeminiAdapter implements RuntimeAdapter {
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId, agent.account))
       return 'the Gemini CLI has no Google Gemini key on this workstation for DevOps: add one under Workstations > Model providers (the safety box never holds a Google login or a key)';
+    // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
+    const why = modelRouteProblem(this.devopsModelRoute(agent));
+    if (why) return `the Gemini CLI cannot be carried by the runner's audited model route for DevOps: ${why}`;
     return null;
+  }
+
+  /**
+   * GWP-576: the audited model route of a Gemini DevOps box: the `google` provider route (the session model's two generate
+   * paths, the Gemini request filter, the ledger reading `run_shell_command`), its key added outside the box.
+   */
+  private devopsModelRoute(agent: {
+    model: string;
+    orgId?: string | undefined;
+    account?: string | undefined;
+  }): HarnessModelRoute | { provider: string; problem: string } {
+    const key = this.devopsKey(agent.orgId, agent.account);
+    if (!key) return { provider: 'google', problem: 'no Google Gemini key on this workstation' };
+    return {
+      provider: 'google',
+      cred: {
+        kind: 'provider',
+        provider: 'google',
+        apiKey: key.apiKey,
+        baseUrl: this.host.upstream?.url ?? PROVIDER_UPSTREAMS.google,
+        model: agent.model,
+        source: key.source,
+      },
+      dialect: 'gemini',
+      shellTools: GEMINI_SHELL_TOOLS,
+    };
   }
 
   /** GWP-509: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
   guardShellMissing(): string | null {
     return (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
-  }
-
-  /** GWP-509: the Gemini CLI's outer box has no Docker gatekeeper and no tool-folder write yet. */
-  outerBoxLacks(): { docker?: string; toolWrite?: string } {
-    return harnessOuterLacks(GEMINI_SHORT);
   }
 
   private guardShellEnv(): RuntimeEnvironment {
@@ -986,6 +1020,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       installDirs: (real) => geminiInstallDirs(real),
       boxMissing: (agent) => this.boxMissing(agent),
       guardShellEnv: () => this.guardShellEnv(),
+      modelRoute: (input) =>
+        this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId, account: input.account }),
       command: (o) => {
         const dir = dotGemini(o.boxHome);
         mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -1008,21 +1044,15 @@ export class GeminiAdapter implements RuntimeAdapter {
             ghome: o.boxHome,
             auth: 'key',
             bridgePort: BRIDGE_PORT,
+            // GWP-576: the audited route and its per-session bearer (never the key)
+            route: { prefix: o.plan.route.prefix, bearer: o.plan.bearer },
           },
           this.cfg,
           this.parentEnv(),
         );
         return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [instructionsFile] };
       },
-      routes: (input) => [
-        {
-          prefix: '/gemini',
-          upstream: this.host.upstream?.url ?? 'https://generativelanguage.googleapis.com',
-          headers: { 'x-goog-api-key': route(input).apiKey },
-          ...(this.host.upstream ? { allowPrivateUpstream: true, orgSourced: false } : {}),
-        },
-      ],
-      session: (input, chat) => {
+      session: (input, chat, ledger) => {
         const parser = new GeminiStreamParser({
           model: input.agent.model,
           chat,
@@ -1033,8 +1063,10 @@ export class GeminiAdapter implements RuntimeAdapter {
           usage: () => parser.usage(),
           contextTokens: () => parser.contextTokens(),
           exitError: () => (parser.resultError ? `gemini: ${parser.resultError}` : undefined),
-          authFailure: () => parser.authFailure,
+          // GWP-576: the proxy's view (the upstream status, outside the box) first
+          authFailure: () => ledger.authFailed || parser.authFailure,
           usageLimit: (stderr) =>
+            ledger.usageLimit() ??
             geminiUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
             geminiUsageLimit(stderr, this.host.now?.()),
         };
@@ -1053,6 +1085,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
+      platform: this.host.platform,
     });
   }
 

@@ -78,6 +78,7 @@ import {
   SudoKeySchema,
 } from '../devops/environment.ts';
 import { DevopsShiftSchema } from '../devops/index.ts';
+import { RepairAuditSchema } from '../devops/repair.ts';
 import { Usage } from '../events/define.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { GuardViolation, ShiftKind } from '../events/shift.ts';
@@ -2453,7 +2454,7 @@ export const DevopsAuditEntrySchema = z
     /** The DevOps shift or chat the command ran in (`maintenance` for a switch of the maintenance permission). */
     sessionRef: z.string().max(100),
     /** `maintenance`: done under, or a switch of, the maintenance permission (only to a server with MAINTENANCE_FEATURE). */
-    kind: z.enum(['shift', 'chat', 'maintenance']),
+    kind: z.enum(['shift', 'chat', 'maintenance', 'repair']),
     /** The organization of a `maintenance` entry (required there). */
     orgId: z.uuid().optional(),
     /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
@@ -2468,9 +2469,14 @@ export const DevopsAuditEntrySchema = z
     targetIsDir: z.boolean().optional(),
     /** A `maintenance` entry of an action done under the permission (written by the runner itself, never by the hook). */
     maintenance: MaintenanceActionSchema.optional(),
+    /** GWP-597: a `repair` entry of a named repair action (written by the runner itself, only to a server with REPAIR_FEATURE). */
+    repair: RepairAuditSchema.optional(),
   })
   .refine((e) => e.kind !== 'maintenance' || !!e.orgId, {
     message: 'a maintenance entry names its organization',
+  })
+  .refine((e) => e.kind !== 'repair' || (!!e.orgId && !!e.repair), {
+    message: 'a repair entry names its organization and carries its record',
   });
 export type DevopsAuditEntry = z.infer<typeof DevopsAuditEntrySchema>;
 export const DevopsAuditSchema = msg('devops.audit', { entries: z.array(DevopsAuditEntrySchema).max(200) });

@@ -155,6 +155,12 @@ export const CardDtoSchema = z.object({
       stage: z.string().optional(),
       /** Its work is in the working branch (merged at Finalize), even while the card is in Manual QA or an approval step. */
       landed: z.boolean().optional(),
+      /** Who set this order and when (absent for orders older than the record). */
+      addedBy: z
+        .object({ kind: z.enum(['user', 'agent', 'system']), name: z.string().nullable() })
+        .nullable()
+        .optional(),
+      addedAt: IsoTime.nullable().optional(),
     }),
   ),
   /** Backlog items this card will close (they drop when it finishes). Only on the card detail, never on board lists. */

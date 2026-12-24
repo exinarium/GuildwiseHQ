@@ -58,6 +58,22 @@ const EDIT_LABELS: Record<string, string> = {
   dependencies: 'dependencies',
 };
 
+/** One order ("cardId waits for dep") with who set it (the event's actor) and when; an order that exists stays as it is. */
+async function insertOrder(tx: Tx, cardId: string, dep: string, e: StoredEvent) {
+  await exec(
+    tx,
+    `INSERT INTO card_dependencies (card_id, depends_on_card_id, added_by_kind, added_by_id, added_at)
+     VALUES ($1,$2,$3,$4,$5) ON CONFLICT (card_id, depends_on_card_id) DO NOTHING`,
+    [
+      cardId,
+      dep,
+      e.actor.kind === 'user' || e.actor.kind === 'agent' ? e.actor.kind : 'system',
+      e.actor.kind === 'user' || e.actor.kind === 'agent' ? e.actor.id : null,
+      e.createdAt,
+    ],
+  );
+}
+
 /** Timeline rows for a CardUpdated: a risk tier override, and/or a list of what was edited. */
 async function recordActivity(
   tx: Tx,
@@ -306,12 +322,7 @@ export const cardProjectors: Record<string, Projector> = {
         p.mergeMainFirst ?? null,
       ],
     );
-    for (const dep of p.dependencies) {
-      await exec(tx, 'INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES ($1,$2)', [
-        p.cardId,
-        dep,
-      ]);
-    }
+    for (const dep of p.dependencies) await insertOrder(tx, p.cardId, dep, e);
     await exec(tx, 'UPDATE projects SET next_card_number = GREATEST(next_card_number, $2) WHERE id=$1', [
       p.projectId,
       p.number + 1,
@@ -336,13 +347,13 @@ export const cardProjectors: Record<string, Projector> = {
     await exec(tx, `UPDATE cards SET ${[...sets, 'updated_at = $2'].join(', ')} WHERE id=$1`, params);
     await recordActivity(tx, e, p, before);
     if (p.changes.dependencies) {
-      await exec(tx, 'DELETE FROM card_dependencies WHERE card_id=$1', [p.cardId]);
-      for (const dep of p.changes.dependencies) {
-        await exec(tx, 'INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES ($1,$2)', [
-          p.cardId,
-          dep,
-        ]);
-      }
+      // A diff, so an order that did not change keeps who set it and when.
+      await exec(
+        tx,
+        'DELETE FROM card_dependencies WHERE card_id=$1 AND NOT (depends_on_card_id = ANY($2::uuid[]))',
+        [p.cardId, p.changes.dependencies],
+      );
+      for (const dep of p.changes.dependencies) await insertOrder(tx, p.cardId, dep, e);
     }
   },
 

@@ -68,7 +68,7 @@ describe('the one role x runtime table', () => {
     expect(opencode.includes('release prep refused')).toBe(
       devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep') !== null,
     );
-    // Gemini and Codex in the runner box: "no:" exactly when the runtime refuses DevOps (GWP-509: they do not)
+    // Gemini and Codex in the runner box: "no:" exactly when the runtime refuses DevOps (GWP-576: Codex does, for its tool form)
     expect(cells[4]?.startsWith('no:')).toBe(devopsRuntimeProblem(GEMINI_RUNTIME) !== null);
     expect(cells[2]?.startsWith('no:')).toBe(devopsRuntimeProblem(CODEX_RUNTIME, { harness: true }) !== null);
     for (const [cell, runtime, env] of [
