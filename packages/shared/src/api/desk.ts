@@ -256,6 +256,12 @@ export const DeskItemDtoSchema = z.object({
       /** `ci_blocked` items: the project the actions act on (with `env`) and each failing repository. */
       projectId: z.string().optional(),
       repos: z.array(DeskCiBlockedRepoSchema).max(50).optional().catch(undefined),
+      /** `ci_blocked` items: the open fix cards of the failing streak (live; absent: none). */
+      fixCards: z
+        .array(z.object({ ref: z.string(), title: z.string(), status: z.string() }))
+        .max(10)
+        .optional()
+        .catch(undefined),
       /** code v7 design gate (`approval_step` at the gate): the existing design report the owner approves. */
       design: z
         .object({ reportPath: z.string().nullable(), commit: z.string().nullable(), summary: z.string() })

@@ -690,7 +690,8 @@ test('each "What I did" link opens its place: the fix card, the DevOps request t
   for (let i = 0; i < n; i++) await expect(entries.nth(i)).toContainText('Why:');
 
   // the CI fix card Ada filed opens the card page
-  const fix = block.locator(`a[href$="/cards/${seeded.ciFix}"]`);
+  // (scoped to the CI entry: the fix card can also have a draft or spec-task entry that links to it, depending on timing)
+  const fix = entries.filter({ hasText: 'has failed' }).locator(`a[href$="/cards/${seeded.ciFix}"]`);
   await expect(fix).toHaveCount(1);
   await fix.click();
   await expect(page).toHaveURL(new RegExp(`/cards/${seeded.ciFix}$`));

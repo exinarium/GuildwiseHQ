@@ -3,6 +3,7 @@ import {
   CommitAsSchema,
   DESK_SUBKIND,
   DevOpsAccessSchema,
+  type EnvironmentReport,
   EnvironmentReportSchema,
   effectiveSignOff,
   type OfficeReason,
@@ -426,6 +427,38 @@ export async function environmentRequestEvents(
   ];
 }
 
+/**
+ * An empty-repository report counts only for the repositories this `env.ensure` asked about (the stored command
+ * payload, never the runner's word): any other repository is dropped before anything is recorded, and the asked
+ * repository keeps the server's name.
+ */
+export function onlyAskedEmptyRepos(
+  ctx: Pick<Ctx, 'log'>,
+  workstationId: string,
+  payload: Record<string, any>,
+  report: EnvironmentReport,
+): EnvironmentReport {
+  if (!report.emptyRepos) return report;
+  const asked = new Map<string, { name?: unknown }>(
+    (Array.isArray(payload.repos) ? payload.repos : [])
+      .filter((r: any) => typeof r?.repoId === 'string')
+      .map((r: any) => [r.repoId as string, r]),
+  );
+  const refused = report.emptyRepos.filter((e) => !asked.has(e.repoId));
+  if (refused.length)
+    ctx.log.warn(
+      { workstationId, projectId: payload.projectId, repoIds: refused.map((e) => e.repoId) },
+      'env.ensure reported empty repositories it was not asked about: ignored',
+    );
+  const emptyRepos = report.emptyRepos
+    .filter((e) => asked.has(e.repoId))
+    .map((e) => {
+      const name = asked.get(e.repoId)?.name;
+      return { ...e, name: typeof name === 'string' && name ? name : e.name };
+    });
+  return { ...report, emptyRepos };
+}
+
 /** `command.result` of `env.ensure`. */
 export async function applyEnvEnsureResult(
   ctx: Ctx,
@@ -438,8 +471,9 @@ export async function applyEnvEnsureResult(
   const parsed = ok ? EnvironmentReportSchema.safeParse(result) : null;
   // A runner that cannot do the check at all (too old, crashed) says nothing about the tools: it must not hold the
   // project's cards back. Only a real finding (a tool missing, an install failing) does.
-  const report = parsed?.success
-    ? parsed.data
+  const sent = parsed?.success ? onlyAskedEmptyRepos(ctx, workstationId, payload, parsed.data) : undefined;
+  const report = sent
+    ? sent
     : {
         state: 'ready' as const,
         stacks: [],
