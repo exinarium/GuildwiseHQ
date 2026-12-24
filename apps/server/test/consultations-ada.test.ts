@@ -1,8 +1,8 @@
 import { DEFAULT_CEO_LIMITS, hasUntrustedBlock, renderCardConsultations } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { consultationResultDetail, enqueueWake } from '../src/ceo/wakes.ts';
 import { recordAnswererReport, sweepConsultationDeadlines } from '../src/commands/consultations.ts';
 import { withAppendTx } from '../src/db/tx.ts';
-import { consultationResultDetail, enqueueWake } from '../src/ceo/wakes.ts';
 import { cardConsultations } from '../src/queries/consultations.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -208,7 +208,10 @@ describe('Ada is told the result', () => {
 
 describe('the record', () => {
   it('the audit export holds the start and the end of a consultation (AC7)', async () => {
-    const res = await act(r, shiftId, 'consult', { agent: 'Kim', question: 'Which tables does the pass read?' });
+    const res = await act(r, shiftId, 'consult', {
+      agent: 'Kim',
+      question: 'Which tables does the pass read?',
+    });
     const id = res.result.result.consultationId as string;
     const end = await act(r, shiftId, 'consult-reply', { id, end: 'no longer needed' });
     expect(end.ok, JSON.stringify(end)).toBe(true);
@@ -218,7 +221,9 @@ describe('the record', () => {
         headers: { 'x-aom-org': orgId },
       });
       expect(got.status, JSON.stringify(got.body)).toBe(200);
-      const list = (typeof got.body === 'string' ? JSON.parse(got.body) : got.body) as Array<Record<string, any>>;
+      const list = (typeof got.body === 'string' ? JSON.parse(got.body) : got.body) as Array<
+        Record<string, any>
+      >;
       return list.filter((x) => x.stream === `consultation-${id}`);
     };
     const opened = await exported('ConsultationOpened');
