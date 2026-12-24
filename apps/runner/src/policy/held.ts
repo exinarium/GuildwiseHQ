@@ -229,6 +229,8 @@ export const JOB_KEY_FIELDS = {
     'baTask',
     'releasePrep',
     'ceo',
+    // GWP-614: the whole consultation (question, turns, limits); a yes for one never covers another
+    'consultation',
   ],
   brief: 'all but the IDENTITY ids',
   devops: [

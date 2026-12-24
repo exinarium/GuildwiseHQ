@@ -1,6 +1,13 @@
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DevopsShiftSchema, PROTOCOL_VERSION, ShiftBriefSchema, ShiftStartSchema, uuidv7 } from '@aom/shared';
+import {
+  ConsultShiftSchema,
+  DevopsShiftSchema,
+  PROTOCOL_VERSION,
+  ShiftBriefSchema,
+  ShiftStartSchema,
+  uuidv7,
+} from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { sessionEnv } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings } from '../src/adapters/claude-policy.ts';
@@ -25,6 +32,7 @@ import {
   heldVersion,
   IDENTITY,
   JOB_KEY_FIELDS,
+  jobProjection,
   REBIND_FROM_APPROVED,
   REBIND_FROM_NEXT,
   r2Key,
@@ -54,6 +62,19 @@ import { makeDevopsStart, serverShapedRedispatch } from './vault-fixtures.ts';
 cleanupTmp();
 const quiet = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const ORG = '0190a000-0000-7000-8000-000000000001';
+// a schema-valid consultation (GWP-614): the whole object is in the job key
+const CONSULT = ConsultShiftSchema.parse({
+  id: '0190a000-0000-7000-8000-0000000000c1',
+  question: [{ kind: 'text', text: 'Is the cache key stable?' }],
+  turns: [],
+  askedBy: 'Kate',
+  subject: { project: 'TOY' },
+  deadlineAt: '2026-11-25T07:00:00.000Z',
+  roundsLeft: 3,
+  depth: 0,
+  maxDepth: 2,
+  slots: 1,
+});
 
 const policyOf = (over: Partial<Policy> = {}): Policy =>
   PolicySchema.parse({ ...DEFAULT_POLICY, setupDone: true, ...over });
@@ -1028,6 +1049,7 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
       kind: { ...m, kind: 'release_prep' },
       maxShiftMinutes: { ...m, maxShiftMinutes: 31 },
       postAs: { ...m, postAs: { repos: [] } },
+      consultation: { ...m, consultation: CONSULT },
     };
     for (const [family, body] of Object.entries(changed))
       expect(r2Key(body), `a change of ${family} must ask again`).not.toBe(k);
@@ -1461,40 +1483,71 @@ describe('p3 card 4 (T4a): a CEO request with the same jobRef is the same job, w
     expect(r2Key(plain)).not.toBe(k);
   });
 
+  // the pinned body of the key tests below: a devops shift start without a jobRef or a consultation
+  const fixed = {
+    v: 1,
+    id: '0190a000-0000-7000-8000-0000000000f1',
+    type: 'shift.start',
+    ts: '2026-11-29T06:00:01.000Z',
+    shiftId: '0190a000-0000-7000-8000-0000000000f2',
+    claimId: '0190a000-0000-7000-8000-0000000000f3',
+    kind: 'devops',
+    orgId: ORG,
+    agent: { agentId: '0190a000-0000-7000-8000-0000000000f4', name: 'Atlas', roleKey: 'devops' },
+    brief: {
+      shift: { id: '0190a000-0000-7000-8000-0000000000f2', kind: 'devops' },
+      card: { id: '0190a000-0000-7000-8000-0000000000f5', ref: 'DEVOPS', title: 'look at the logs' },
+      project: { id: '0190a000-0000-7000-8000-0000000000f5', key: 'DEVOPS' },
+    },
+    devops: {
+      requestId: '0190a000-0000-7000-8000-0000000000f5',
+      threadId: '0190a000-0000-7000-8000-0000000000f5',
+      summary: 'look at the logs',
+      requestedBy: { kind: 'user', id: 'u1', name: 'Pieter' },
+      workstationName: 'Studio',
+      access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+      history: [
+        { authorName: 'Pieter', kind: 'comment', body: 'look at the logs', at: '2026-11-29T06:00:00.000Z' },
+        { authorName: 'system', kind: 'system', body: 'lost', at: '2026-11-29T06:01:00.000Z' },
+      ],
+    },
+  };
+  // computed with the 1.10.0 runner (core 02e9fd4a) for this exact body
+  const V2 = '50b7b47d0851566edd2f59c66532acb1602857287df0bed1e5f3038009e8ac04';
+
   it('pin: without a jobRef (or with a non-uuid one) the v2 key is byte-identical to before', () => {
-    const fixed = {
-      v: 1,
-      id: '0190a000-0000-7000-8000-0000000000f1',
-      type: 'shift.start',
-      ts: '2026-11-29T06:00:01.000Z',
-      shiftId: '0190a000-0000-7000-8000-0000000000f2',
-      claimId: '0190a000-0000-7000-8000-0000000000f3',
-      kind: 'devops',
-      orgId: ORG,
-      agent: { agentId: '0190a000-0000-7000-8000-0000000000f4', name: 'Atlas', roleKey: 'devops' },
-      brief: {
-        shift: { id: '0190a000-0000-7000-8000-0000000000f2', kind: 'devops' },
-        card: { id: '0190a000-0000-7000-8000-0000000000f5', ref: 'DEVOPS', title: 'look at the logs' },
-        project: { id: '0190a000-0000-7000-8000-0000000000f5', key: 'DEVOPS' },
-      },
-      devops: {
-        requestId: '0190a000-0000-7000-8000-0000000000f5',
-        threadId: '0190a000-0000-7000-8000-0000000000f5',
-        summary: 'look at the logs',
-        requestedBy: { kind: 'user', id: 'u1', name: 'Pieter' },
-        workstationName: 'Studio',
-        access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
-        history: [
-          { authorName: 'Pieter', kind: 'comment', body: 'look at the logs', at: '2026-11-29T06:00:00.000Z' },
-          { authorName: 'system', kind: 'system', body: 'lost', at: '2026-11-29T06:01:00.000Z' },
-        ],
-      },
-    };
-    // computed with the 1.10.0 runner (core 02e9fd4a) for this exact body
-    const V2 = '50b7b47d0851566edd2f59c66532acb1602857287df0bed1e5f3038009e8ac04';
     expect(r2Key(fixed)).toBe(V2);
     expect(r2Key({ ...fixed, devops: { ...fixed.devops, jobRef: 'not-a-uuid' } })).toBe(V2);
     expect(r2Key({ ...fixed, devops: { ...fixed.devops, jobRef: 42 } })).toBe(V2);
+  });
+
+  it('GWP-642 pin: without a consultation the key is still V2; with one, the key is the whole consultation', () => {
+    // an absent (or undefined) consultation adds nothing to the projection: existing approvals stay valid
+    expect(r2Key({ ...fixed, consultation: undefined })).toBe(V2);
+    expect(jobProjection({ ...fixed, consultation: undefined })).not.toHaveProperty('consultation');
+    const k = r2Key({ ...fixed, consultation: CONSULT });
+    expect(k).not.toBe(V2);
+    // the same consultation (an identical copy) gives the same key: an approval covers the repeat
+    expect(r2Key({ ...fixed, consultation: structuredClone(CONSULT) })).toBe(k);
+    // any change of the consultation asks again: its id, question, a new turn, or the round budget
+    const changes = [
+      { ...CONSULT, id: '0190a000-0000-7000-8000-0000000000c2' },
+      { ...CONSULT, question: [{ kind: 'text', text: 'Is it stable under load?' }] },
+      {
+        ...CONSULT,
+        turns: [
+          {
+            round: 0,
+            role: 'answerer',
+            kind: 'answer',
+            author: 'Atlas',
+            parts: [{ kind: 'text', text: 'yes' }],
+          },
+        ],
+      },
+      { ...CONSULT, roundsLeft: 2 },
+    ];
+    for (const c of changes) expect(r2Key({ ...fixed, consultation: c })).not.toBe(k);
   });
 
   it('a reworded repeat runs the APPROVED body: the route takes only the dispatch ids and the request id from the new message', () => {
