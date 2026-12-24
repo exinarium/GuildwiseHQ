@@ -514,16 +514,37 @@ export interface CodexHarnessCommandInput {
 }
 
 /**
- * GWP-576: the `-c` overrides of a DevOps box that keep Codex to plain function tools, so every request passes the unchanged
- * request filter (no `custom` tool, no `additional_tools`) and the ledger sees each shell command: no JavaScript code mode,
- * no freeform `apply_patch`, no `local_shell`, no web search. `--strict-config` refuses a key this Codex does not know (the start
- * fails closed).
+ * GWP-576: the `-c` overrides of a DevOps box: no JavaScript code mode, no freeform `apply_patch`, no `local_shell`, no web search.
+ * GWP-622: Codex models whose catalogue entry says code mode (`gpt-6-*`) ignore `features.code_mode` and still send their commands
+ * through the `exec` custom tool, so these overrides no longer keep Codex on plain function tools; the route's Codex profile and
+ * response gate (`box/codex-exec-gate.ts`) read that form. They stay for every other model. `--strict-config` refuses a key this
+ * Codex does not know (the start fails closed).
  */
 export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
   // Codex 0.163 knows these two; `features.local_shell` and `include_apply_patch_tool` stop it under --strict-config
   ['features.code_mode', false],
   ['features.apply_patch_freeform', false],
+  // GWP-622: the keys Codex 0.163 and 0.180 accept under --strict-config that switch off tools the box does not allow
+  ['features.multi_agent', false],
+  ['features.sleep_tool', false],
+  ['features.goals', false],
 ];
+
+/**
+ * GWP-622: what the box's model route (not Codex) said when it refused a tool call: the session's exit error, so the shift ends
+ * with the reason. The guard audit and the model ledger hold the detail.
+ */
+export const CODEX_GATE_REFUSED = 'the runner refused a Codex tool call it cannot check or record';
+
+/** GWP-622: the paragraph a Codex DevOps box adds to its instructions: the one script form the route accepts. */
+export const CODEX_EXEC_FORM_NOTE = `
+
+## Scripts in this box
+Every exec script is checked before it runs. Write plain top-level statements, for example
+\`const r = await tools.exec_command({cmd: "<the whole shell command>"}); text(JSON.stringify(r));\`.
+Write tool arguments out literally (no variables or \`\${}\` in them) and call only exec_command, write_stdin (with chars: "",
+to read more output), apply_patch, update_plan and view_image. Use no functions, loops, if or try. Any other script ends the shift.
+`;
 
 /** GWP-576: the shell tools a Codex request offers in the DevOps box (the ledger records each call as `proxy:requested`). */
 export const CODEX_SHELL_TOOLS: readonly string[] = ['shell', 'shell_command', 'exec_command'];
@@ -1182,6 +1203,8 @@ export class CodexAdapter implements RuntimeAdapter {
       dialect: 'openai-responses',
       shellTools: CODEX_SHELL_TOOLS,
       commandOf: codexLedgerCommand,
+      // GWP-622: Codex's `exec` custom tool is read by the route's Codex profile and response gate
+      codex: true,
     };
   }
 
@@ -1238,7 +1261,9 @@ export class CodexAdapter implements RuntimeAdapter {
         const codexHome = join(o.configDir, 'codex');
         rmSync(codexHome, { recursive: true, force: true });
         mkdirSync(join(codexHome, 'rules'), { recursive: true, mode: 0o700 });
-        writeFileSync(join(codexHome, 'AGENTS.md'), o.instructions, { mode: 0o600 });
+        writeFileSync(join(codexHome, 'AGENTS.md'), `${o.instructions}${CODEX_EXEC_FORM_NOTE}`, {
+          mode: 0o600,
+        });
         // the role's denied prefixes, defence in depth (the box and the guard are the boundary)
         writeFileSync(
           join(codexHome, 'rules', 'aom.rules'),
@@ -1276,7 +1301,12 @@ export class CodexAdapter implements RuntimeAdapter {
           parseLine: (l) => parser.parseLine(l),
           usage: () => parser.usage(),
           contextTokens: () => parser.contextTokens(),
-          exitError: () => (parser.resultError ? `codex: ${parser.resultError}` : undefined),
+          exitError: () =>
+            ledger.refusal
+              ? `${CODEX_GATE_REFUSED}: ${ledger.refusal}`
+              : parser.resultError
+                ? `codex: ${parser.resultError}`
+                : undefined,
           // GWP-576: the proxy's view (the upstream status, outside the box) first
           authFailure: () => ledger.authFailed || parser.authFailure,
           usageLimit: (stderr) =>

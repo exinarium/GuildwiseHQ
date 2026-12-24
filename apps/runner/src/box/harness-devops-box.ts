@@ -30,6 +30,7 @@ import {
 } from '../sandbox/harness-sandbox.ts';
 import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
+import { CodexLatch, codexResponseGate } from './codex-exec-gate.ts';
 import { boxConfigDir } from './config-dir.ts';
 import {
   type BoxDockerGate,
@@ -108,6 +109,11 @@ export interface HarnessModelRoute {
   dialect: LedgerDialect;
   shellTools: readonly string[];
   commandOf?: LedgerCommandOf;
+  /**
+   * GWP-622: the Codex route: the Responses filter's Codex profile and a response gate that checks and records each tool call
+   * (the `exec` form) before the box gets it. Only Codex sets it.
+   */
+  codex?: boolean;
 }
 
 /** GWP-576: why the audited route of `m` cannot be built (a dry plan without an observer), or null. */
@@ -258,12 +264,18 @@ export async function launchHarnessDevopsBox(
     dialect: m.dialect,
     shellTools: m.shellTools,
     ...(m.commandOf ? { commandOf: m.commandOf } : {}),
+    ...(m.codex ? { gatedCalls: true } : {}),
   });
+  // GWP-622: the Codex route's filter profile and response gate share one latch: after a refusal nothing more goes upstream
+  const latch = m.codex ? new CodexLatch() : undefined;
   let plan: ModelProxyPlan;
   try {
     plan = modelProxyPlan(m.cred, m.upstream ?? MODEL_UPSTREAM, {
       serverTools: 'none',
       observe: ledger.observer(),
+      ...(latch
+        ? { profile: 'codex' as const, latch, responseGate: () => codexResponseGate({ ledger, latch }) }
+        : {}),
     });
   } catch (e) {
     throw modelRouteRefusal(

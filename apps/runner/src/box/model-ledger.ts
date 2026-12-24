@@ -17,7 +17,8 @@ import { JsonNumber, type JsonValue } from './strict-json.ts';
  *   carries a `tool_result` for that id adds `proxy:result-seen <id>`, which is the box's own claim and labelled so.
  *
  * Complete, not exact: no box action removes or edits an entry, but a box process can add one with a model call of its own.
- * One entry per Bash tool call (a script's inner commands are not listed). Every parse error is swallowed by the proxy.
+ * One entry per Bash tool call (a script's inner commands are not listed), except on the Codex route (GWP-622), where the
+ * response gate records each nested shell command of an `exec` script as `proxy:requested <id>#<n>`. Every parse error is swallowed by the proxy.
  */
 
 const TOOL_INPUT_CAP = 1024 * 1024;
@@ -39,6 +40,11 @@ export interface LedgerOptions {
    * the `command` string (Claude Code's, opencode's and the Gemini CLI's).
    */
   commandOf?: LedgerCommandOf;
+  /**
+   * GWP-622: the Codex DevOps route records its shell calls through `gated()` (the response gate checks each call before the
+   * box gets it), so the stream reader leaves the plain shell function calls alone: no double entry. Default off.
+   */
+  gatedCalls?: boolean;
 }
 
 /** GWP-576: the command text of a shell call's arguments, or undefined when there is none. */
@@ -94,6 +100,10 @@ export class ModelLedger {
   private readonly seen = new Set<string>();
   /** Every entry recorded so far (tests, diagnostics). */
   readonly entries: DevopsAuditEntry[] = [];
+  /** GWP-622: why the response gate refused a call of this session (the session's end reason), or undefined. */
+  refusal: string | undefined;
+  /** GWP-622: the number of shell entries recorded for each gated call id, for the box's `result-seen` claim. */
+  private readonly gatedCount = new Map<string, number>();
 
   private readonly dialect: LedgerDialect;
   private readonly shellTools: readonly string[];
@@ -109,10 +119,17 @@ export class ModelLedger {
   }
 
   /** A request-side tool result for a recorded shell call: the box's claim that it ran. */
-  private resultSeen(id: unknown): void {
-    if (typeof id !== 'string' || !this.requested.has(id) || this.seen.has(id)) return;
+  private resultSeen(id: unknown, gated = false): void {
+    if (typeof id !== 'string' || !(gated || this.requested.has(id)) || this.seen.has(id)) return;
     this.seen.add(id);
     this.record(`proxy:result-seen ${id}`, '');
+  }
+
+  /** GWP-622: a request-side `custom_tool_call_output` for a gated call: the box's claim that each of its commands ran. */
+  private gatedResultSeen(id: unknown): void {
+    if (typeof id !== 'string') return;
+    const n = this.gatedCount.get(id) ?? 0;
+    for (let i = 1; i <= n; i++) this.resultSeen(`${id}#${i}`, true);
   }
 
   get authFailed(): boolean {
@@ -142,14 +159,14 @@ export class ModelLedger {
     return this.o.now?.() ?? new Date();
   }
 
-  private record(rule: string, command: string): void {
+  private record(rule: string, command: string, decision: 'allowed' | 'refused' = 'allowed'): void {
     if (!this.o.audit) return;
     const e: DevopsAuditEntry = {
       at: this.now().toISOString(),
       sessionRef: (this.o.sessionRef ?? '').slice(0, 100),
       kind: 'shift',
       ...(this.o.shiftKind ? { shiftKind: this.o.shiftKind } : {}),
-      decision: 'allowed',
+      decision,
       rule: rule.slice(0, 80),
       command: redactCommand(command).slice(0, 2000),
     };
@@ -159,6 +176,33 @@ export class ModelLedger {
     } catch {
       // the sink's own failure never breaks the session
     }
+  }
+
+  /**
+   * GWP-622: the Codex response gate checked this call and lets it through: one entry per shell command, `proxy:requested
+   * <id>#<n>` (n counts from 1 in script order; a direct call keeps `proxy:requested <id>`), the same fields as a Claude Code
+   * `Bash` entry. Calls that run no shell command (a poll, a patch, a plan) have no entry. A throw means the call could not be
+   * recorded: the gate refuses it.
+   */
+  gated(callId: string, calls: Array<{ tool: string; command?: string }>, direct = false): void {
+    if (!callId) throw new Error('a call without an id cannot be recorded');
+    let n = 0;
+    for (const c of calls) {
+      if (c.command === undefined) continue;
+      n++;
+      const rule = direct ? `proxy:requested ${callId}` : `proxy:requested ${callId}#${n}`;
+      this.record(rule, c.command || '[no command]');
+    }
+    if (n) {
+      if (direct) this.requested.add(callId);
+      else this.gatedCount.set(callId, n);
+    }
+  }
+
+  /** GWP-622: the response gate refused a call: recorded as refused, and the session ends with `refusal`. */
+  refused(callId: string, what: string, why: string): void {
+    this.refusal = this.refusal ?? why;
+    this.record(`proxy:refused ${callId}`, what, 'refused');
   }
 
   private bash(id: string, input: string | Record<string, unknown> | undefined, tooLong: boolean): void {
@@ -234,7 +278,10 @@ export class ModelLedger {
    */
   private onProviderRequest(b: Rec): void {
     if (this.dialect === 'openai-responses') {
-      for (const it of recs(b.input)) if (it.type === 'function_call_output') this.resultSeen(it.call_id);
+      for (const it of recs(b.input)) {
+        if (it.type === 'function_call_output') this.resultSeen(it.call_id);
+        else if (it.type === 'custom_tool_call_output') this.gatedResultSeen(it.call_id);
+      }
     } else if (this.dialect === 'openai-chat') {
       for (const m of recs(b.messages)) if (m.role === 'tool') this.resultSeen(m.tool_call_id);
     } else {
@@ -245,7 +292,7 @@ export class ModelLedger {
 
   /** GWP-564: one response's (or one stream event's) Responses output item. */
   private responsesItem(it: Rec): void {
-    if (it.type !== 'function_call' || !this.isShell(it.name)) return;
+    if (this.o.gatedCalls || it.type !== 'function_call' || !this.isShell(it.name)) return;
     const id = typeof it.call_id === 'string' && it.call_id ? it.call_id : it.id;
     if (typeof id !== 'string') return;
     const args = typeof it.arguments === 'string' ? it.arguments : '';
