@@ -85,6 +85,10 @@ import {
   MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
+  MERGE_CHECK_CAPABILITY,
+  MERGE_CHECK_LAND_CAPABILITY,
+  type MergeCheckLandPayload,
+  type MergeCheckLandResult,
   normalizeRemoteUrl,
   OFFICE_ONLY_CAPABILITY,
   OFFICE_ONLY_ERROR,
@@ -100,10 +104,6 @@ import {
   POST_MERGE_IMAGES_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
   POST_MERGE_UNITS_CAPABILITY,
-  MERGE_CHECK_CAPABILITY,
-  MERGE_CHECK_LAND_CAPABILITY,
-  type MergeCheckLandPayload,
-  type MergeCheckLandResult,
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
@@ -378,9 +378,6 @@ import {
   setBranchMoveRecorder,
   setEmptyRefLog,
 } from './git/git.ts';
-import { MergeCheckClient } from './merge-check/client.ts';
-import { MergeCheckCommands } from './merge-check/command.ts';
-import { mergeCheckSocket } from './merge-check/service.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -452,8 +449,9 @@ import {
   type PluginMcpServer,
   reportOf,
 } from './mcp/plugins.ts';
-import { MergeCheckClient } from './merge-check/client.ts';
-import { mergeCheckSocket } from './merge-check/service.ts';
+import { MergeCheckClient, MergeCheckClient } from './merge-check/client.ts';
+import { MergeCheckCommands } from './merge-check/command.ts';
+import { mergeCheckSocket, mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
