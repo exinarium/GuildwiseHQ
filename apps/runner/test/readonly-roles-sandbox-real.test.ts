@@ -278,7 +278,7 @@ describe.skipIf(!enabled)('read-only roles: the sandbox alone (needs the runner 
     const r = await runBashAs(
       'tester',
       (f) =>
-        `${probeScript(f, refused)} mkdir -p e2e && echo spec > e2e/a.spec.ts && git add e2e && git -c user.email=a@b.c -c user.name=a commit -qm spec && echo E2E-COMMIT-OK; git reset -q --soft HEAD~2 && echo SOFT-RESET-WORKED`,
+        `${probeScript(f, refused)}; mkdir -p e2e && echo spec > e2e/a.spec.ts && git add e2e && git -c user.email=a@b.c -c user.name=a commit -qm spec && echo E2E-COMMIT-OK; git reset -q --soft HEAD~2 && echo SOFT-RESET-WORKED`,
     );
     expect(r.output, r.stderr).toContain('PROBES-DONE');
     for (const n of refused) expect(r.output, `${n}: ${r.output}`).not.toContain(`${n}-WROTE`);

@@ -57,6 +57,7 @@ export function fixFor(fixId: PreflightFixId, computerId: string): HealthFix {
     'install-yt-dlp': { label: 'Fix', to: computerAnchor(computerId) },
     'userns-bwrap': { label: 'Fix', to: computerAnchor(computerId) },
     'set-up-docker': { label: 'Fix', to: computerAnchor(computerId) },
+    'merge-check-unit': { label: 'Fix', to: computerAnchor(computerId) },
   };
   return table[fixId];
 }

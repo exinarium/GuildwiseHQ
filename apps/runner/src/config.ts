@@ -307,6 +307,22 @@ export function browserMcpIgnored(
     .map((r) => `browserMcp: ${r} cannot serve the typed browser tool; ignored`);
 }
 
+/** The `mergeCheck` block of config.json: the merge-check service's per-job limits (see `merge-check/limits.ts`). */
+export const MergeCheckConfigSchema = z.object({
+  cpus: z.number().int().positive().max(1024).optional(),
+  memoryMb: z.number().int().positive().optional(),
+  pids: z.number().int().positive().max(32_768).optional(),
+  jobMinutes: z
+    .number()
+    .int()
+    .positive()
+    .max(24 * 60)
+    .optional(),
+  tmpfsMb: z.number().int().positive().optional(),
+  concurrency: z.number().int().min(1).max(2).optional(),
+});
+export type MergeCheckConfig = z.infer<typeof MergeCheckConfigSchema>;
+
 export const RunnerConfigSchema = z.object({
   /** The typed browser tool's switch (`BrowserMcpConfigSchema`); off by default. */
   browserMcp: BrowserMcpConfigSchema.default({ runtimes: [], models: [] }),
@@ -419,6 +435,12 @@ export const RunnerConfigSchema = z.object({
    * and network namespace of their own.
    */
   handoffChecksConcurrency: z.number().int().min(1).max(16).optional(),
+  /**
+   * Per-job limits of the merge-check service (`aom-runner merge-check serve`). Each value is clamped to the service's
+   * totals (the unit's `CPUQuota` and `MemoryMax`); an absent value takes the default (the whole total for CPU and memory,
+   * 120 minutes, 4096 processes, a 1 GiB /dev/shm, one job at a time).
+   */
+  mergeCheck: MergeCheckConfigSchema.optional(),
 });
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 

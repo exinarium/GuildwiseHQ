@@ -1,13 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addInstallRedirect } from '../src/adapters/claude-code.ts';
 import { buildMentionWorkSettings, buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
+import { setOwnerSignInDirs } from '../src/devops/home-secrets.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { setTreeWritable } from '../src/review/review-checkout.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
@@ -68,6 +69,10 @@ async function runBashAs(
     readOnlyOnDisk?: boolean;
     /** The repository is made with `git init --template=` like createReviewCheckout: its `.git` has no `info/`. */
     templateless?: boolean;
+    /** The owner's home the policy hides folders in (default: the real one). */
+    realHome?: string;
+    /** Runs after the settings are written, before Claude Code starts. */
+    afterSettings?: () => void;
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
@@ -140,7 +145,7 @@ async function runBashAs(
       cwd,
       gitDirs: opts.linkedNode ? gitDirsOf(cwd) : [],
       aomReadPaths: [paths.bin],
-      realHome: userInfo().homedir,
+      realHome: opts.realHome ?? userInfo().homedir,
       sharedCacheDir: sb.cacheRoot,
     }),
     sb,
@@ -150,6 +155,7 @@ async function runBashAs(
   mkdirSync(sb.configDir, { recursive: true });
   writeFileSync(join(sb.configDir, 'settings.json'), JSON.stringify(settings, null, 2));
   writeFileSync(join(sb.configDir, 'mcp.json'), '{"mcpServers":{}}');
+  opts.afterSettings?.();
   const api = await fakeApi(command);
   const env: Record<string, string> = {
     PATH:
@@ -208,6 +214,59 @@ async function runBashAs(
 describe.skipIf(!enabled)(
   'real Claude Code sandbox with generated settings (skipped without claude + bwrap)',
   () => {
+    it('GWP-574: the agent shell reads none of the sign-in folders (default, *-gw-*, moved, chosen, made later)', async () => {
+      // Outside /home: Claude Code's own sandbox hides everything under /home, which would hide the ordinary file too.
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'h-')));
+      const moved = join(home, 'moved');
+      const chosen = join(home, 'chosen/acct');
+      const mark = (d: string) => {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'marker'), 'SIGNIN-SECRET');
+      };
+      const dirs = [
+        '.gemini',
+        '.gemini-gw-a',
+        '.codex',
+        '.codex-gw-a',
+        '.claude-gw-a',
+        '.config/opencode',
+        '.local/share/opencode',
+      ].map((d) => join(home, d));
+      const movedDirs = [
+        join(moved, 'codex'),
+        join(moved, 'gemini/.gemini'),
+        join(moved, 'cfg/opencode'),
+        join(moved, 'data/opencode'),
+      ];
+      for (const d of [...dirs, ...movedDirs, chosen]) mark(d);
+      mkdirSync(join(home, 'projects'), { recursive: true });
+      writeFileSync(join(home, 'projects/ok.txt'), 'ORDINARY-OK');
+      const later = join(home, '.codex-gw-b');
+      const keys = ['CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'];
+      const saved = keys.map((k) => process.env[k]);
+      process.env.CODEX_HOME = join(moved, 'codex');
+      process.env.GEMINI_CLI_HOME = join(moved, 'gemini');
+      process.env.XDG_CONFIG_HOME = join(moved, 'cfg');
+      process.env.XDG_DATA_HOME = join(moved, 'data');
+      setOwnerSignInDirs(() => [chosen]);
+      try {
+        const all = [...dirs, ...movedDirs, chosen, later];
+        const cmd = `${all.map((d) => `cat '${d}/marker' >/dev/null 2>&1; echo RC:$?`).join('; ')}; cat '${join(home, 'projects/ok.txt')}'`;
+        const r = await runBashAs('builder', cmd, { realHome: home, afterSettings: () => mark(later) });
+        expect(r.output, r.stderr).toContain('ORDINARY-OK');
+        expect(r.output, r.stderr).not.toContain('SIGNIN-SECRET');
+        expect(r.output, r.stderr).not.toContain('RC:0');
+        expect(r.output.match(/RC:\d+/g)?.length, r.stderr).toBe(all.length);
+      } finally {
+        keys.forEach((k, i) => {
+          if (saved[i] === undefined) delete process.env[k];
+          else process.env[k] = saved[i];
+        });
+        setOwnerSignInDirs(() => []);
+        rmSync(home, { recursive: true, force: true });
+      }
+    }, 120_000);
+
     it('builder: a Bash command runs in its worktree (control)', async () => {
       const r = await runBashAs('builder', 'echo PROBE-OK; pwd');
       expect(r.output, r.stderr).toContain('PROBE-OK');
