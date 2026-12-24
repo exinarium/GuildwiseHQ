@@ -2233,6 +2233,19 @@ Each agent runs with its own home directory and config, wiped when the agent is 
 On top of that, Claude Code sessions run inside Claude Code's own sandbox and permission system. Read
 [Threat model](#threat-model-and-residual-risk) for what this does and does not protect against.
 
+**Sign-in folders of the AI tools are hidden from every agent.** One list (`HOME_SECRET_ENTRIES`, `devops/home-secrets.ts`)
+feeds the Claude Code sandbox, the run sandbox, the reference-folder check, the macOS profiles and the DevOps guard. Besides
+the credential stores (`~/.ssh`, cloud tools, browsers) it holds `~/.claude`, `~/.claude-gw-*`, `~/.gemini`, `~/.gemini-gw-*`,
+`~/.codex`, `~/.codex-gw-*`, `~/.config/opencode` and `~/.local/share/opencode`. The runner also hides the folders its own
+environment moves (`CODEX_HOME`, `GEMINI_CLI_HOME`/`.gemini`, `XDG_CONFIG_HOME`/`opencode`, `XDG_DATA_HOME`/`opencode`,
+`CLAUDE_CONFIG_DIR`; a value that is the home folder or a parent of it hides only the login files), at the real path as well as
+the linked one, and the account folders you chose in the configuration. The variables are read from the runner's environment,
+never from an agent's. Each tool still signs in: a session starts from a copy of its login inside its own folder under the
+runner's data folder, never from the real folders. A new `*-gw-*` account folder made while a session runs is covered by
+Claude's permission rules and the guard, but a raw shell read in an already running Linux session is not blocked until the
+next session. The run sandbox and the DevOps guard now also hide `~/.pgpass`, `~/.my.cnf`, `~/.config/rclone` and the other
+credential files the guard already named.
+
 **Exception: the DevOps engineer.** The workstation's DevOps engineer (the agent with `isDevops`, built-in role `devops`)
 runs its shifts **and its chats** outside this sandbox by design, so that it can deploy to the local Docker stack
 (`docker compose -p myapp ... up -d --build`), to remote hosts (ssh, scp, docker contexts) and install stack tools in the runner's own home (it has no sudo).
