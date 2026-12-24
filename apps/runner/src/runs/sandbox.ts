@@ -4,7 +4,7 @@ import { delimiter, join, resolve as resolvePath, sep } from 'node:path';
 import {
   containerRuntimeMasks,
   DEVOPS_INHERITED_ENV,
-  HOME_SECRETS,
+  homeSecretsOf,
   onPath,
 } from '../adapters/claude-policy.ts';
 import { resolverMount } from '../box/resolver.ts';
@@ -61,6 +61,8 @@ export interface SandboxSpec {
   systemMasks?: string[];
   /** A unit run's private test root: `host` (inside `runTmp`) bound read-write at `inside`. */
   testRoot?: { host: string; inside: string };
+  /** Owner-chosen sign-in folders (account folders from the configuration): unreadable like the credential folders. */
+  signInDirs?: string[];
 }
 
 /** The variable a unit run reads its test root from (the runner tests' `test/tmp-root.ts`). */
@@ -74,7 +76,7 @@ export const CHECK_TEST_ROOT_NAME = 'check-test-root';
  * (a symlinked or missing data dir): bwrap could not create the mount point on the read-only root.
  */
 export function checkTestRootInside(
-  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks'>,
+  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks' | 'signInDirs'>,
 ): string | undefined {
   try {
     if (lstatSync(spec.runnerRoot).isSymbolicLink()) return undefined;
@@ -94,13 +96,13 @@ export const userSecretsDir = (realHome: string): string => join(realHome, '.mic
 
 /** Directories and files that stay out of reach, skipping the ones that do not exist (bwrap cannot create them). */
 export function maskedPaths(
-  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks'>,
+  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks' | 'signInDirs'>,
 ): string[] {
   const uid = spec.uid ?? process.getuid?.();
   const all = existingReal([
     ...(spec.extraMasked ?? []),
     spec.runnerRoot,
-    ...HOME_SECRETS.map((p) => join(spec.realHome, p)),
+    ...homeSecretsOf(spec.realHome, spec.signInDirs),
     ...(spec.systemMasks ?? containerRuntimeMasks()),
     ...(uid !== undefined ? [`/run/user/${uid}`] : []),
   ]);
@@ -166,7 +168,7 @@ function bwrapSetup(spec: SandboxSpec): { args: string[]; warning?: string } {
     const uid = spec.uid ?? process.getuid?.();
     const otherMasked = existingReal([
       spec.runnerRoot,
-      ...HOME_SECRETS.map((p) => join(spec.realHome, p)),
+      ...homeSecretsOf(spec.realHome, spec.signInDirs),
       ...(uid !== undefined ? [`/run/user/${uid}`] : []),
     ]);
     const m = resolverMount(spec.resolvConf ?? '/etc/resolv.conf', systemMasked, otherMasked);

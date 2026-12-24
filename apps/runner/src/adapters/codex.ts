@@ -63,6 +63,7 @@ import {
   agentEnv,
   BRANCH_MOVING_DENIED,
   GIT_PUSH_DENIED,
+  homeSecretsOf,
   inside,
   STASH_REMOVING_DENIED,
   shellDeny,
@@ -264,6 +265,8 @@ export interface CodexProfileInput {
    * creates nothing: always the whole fence. Kept for the record; it no longer changes the table.
    */
   shielded?: boolean;
+  /** The owner's real home (default: the OS user's): its secret paths are denied even inside a folder the table opens. */
+  realHome?: string;
 }
 
 /** `<repo>/.git/worktrees/<name>` of a linked worktree (read from its `.git` file), if `cwd` is one. */
@@ -333,6 +336,10 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
     const abs = resolve(p);
     if (fs[abs] !== 'deny') fs[abs] = 'read';
   }
+  // A secret folder or file inside a folder opened above stays hidden (a deny beats the wider read or write).
+  const opened = Object.keys(fs).filter((k) => k.startsWith('/') && fs[k] !== 'deny');
+  for (const s of homeSecretsOf(i.realHome ?? homedir(), undefined, [i.sandbox.home]))
+    if (opened.some((o) => o !== s && inside(s, o))) fs[resolve(s)] = 'deny';
   return fs;
 }
 
@@ -1900,7 +1907,10 @@ export class CodexAdapter implements RuntimeAdapter {
       const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
       harness = await (this.host.macLaunch ?? launchMacScopedBox)({
         ...rest,
-        hiddenReads: macHiddenReads(root, this.realHome(), process.env),
+        hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv(), [
+          codexMainFolder(this.cfg, this.realHome(), this.parentEnv()),
+          ...(this.host.accounts?.list().map((a) => a.folder) ?? []),
+        ]),
         home: this.realHome(),
         cmd: (port) => {
           const c = cmdFor(port);
