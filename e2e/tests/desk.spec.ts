@@ -110,7 +110,8 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
   await expect(item.getByRole('radio', { name: /yes/ })).toBeChecked(); // the recommended default is preselected
   await expect(item.getByRole('radio', { name: /no/ })).not.toBeChecked();
   await expect(item.getByText('Recommended', { exact: true })).toBeVisible(); // the badge on the choice
-  await expect(item.getByText('Recommended by Alan: yes.')).toBeVisible(); // the one-line recommendation (GWP-607)
+  // the one-line recommendation (GWP-607), by whichever builder asked
+  await expect(item.getByText(/Recommended by (Alan|Grace): yes\./)).toBeVisible();
   await expect(item.getByText('Blocking', { exact: true })).toBeVisible();
   await expect(item.getByTestId('affected-count')).toContainText('Affects 1 card');
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
