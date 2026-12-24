@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { CodexLatch } from '../src/box/codex-exec-gate.ts';
+import { providerRequestFilter } from '../src/box/model-filter.ts';
+import { strictParse } from '../src/box/strict-json.ts';
+
+/** GWP-622: the Codex profile of the Responses filter (additional_tools, the exec custom tool, the allow list). */
+
+const P = { maxDepth: 64, maxNodes: 2_000_000 };
+const parse = (v: unknown) => strictParse(Buffer.from(JSON.stringify(v)), P);
+
+const EXEC = { type: 'custom', name: 'exec', description: 'run js', format: { type: 'text' } };
+const WAIT = { type: 'function', name: 'wait', description: 'wait', parameters: { type: 'object', properties: {} } };
+const req = (tools: unknown[], extra: object = {}) => ({
+  model: 'gpt-6-sol',
+  stream: true,
+  input: [
+    { type: 'additional_tools', role: 'developer', tools },
+    { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+  ],
+  ...extra,
+});
+const run = (
+  body: unknown,
+  o: { profile?: 'codex'; latch?: CodexLatch } = { profile: 'codex' },
+  headers: Record<string, string> = {},
+) =>
+  providerRequestFilter({ dialect: 'openai-responses', ...o })(parse(body), headers, '/v1/responses');
+const refusal = (r: ReturnType<typeof run>): string => ('refuse' in r ? r.refuse : '');
+
+describe('codex profile: additional_tools', () => {
+  it('accepts exec and wait', () => {
+    expect(run(req([EXEC, WAIT]))).toHaveProperty('body');
+  });
+  it('refuses an extra function, a second custom tool, web_search, mcp, local_shell and a namespace', () => {
+    const cases: Array<[unknown, RegExp]> = [
+      [{ type: 'function', name: 'spawn_agent', parameters: {} }, /spawn_agent.*allow list/],
+      [{ type: 'custom', name: 'apply_patch' }, /custom tool "apply_patch"/],
+      [{ type: 'web_search' }, /web_search/],
+      [{ type: 'mcp', server_url: 'x' }, /mcp/],
+      [{ type: 'local_shell' }, /local_shell/],
+      [{ type: 'namespace', name: 'n', tools: [] }, /namespace/],
+    ];
+    for (const [tool, why] of cases) expect(refusal(run(req([EXEC, tool])))).toMatch(why);
+  });
+  it('refuses a non-developer role and an unknown key in the exec tool', () => {
+    expect(
+      refusal(run({ ...req([EXEC]), input: [{ type: 'additional_tools', role: 'user', tools: [EXEC] }] })),
+    ).toMatch(/developer/);
+    expect(refusal(run(req([{ ...EXEC, extra: 1 }])))).toMatch(/unknown field/);
+  });
+  it('checks top-level tools by the same list', () => {
+    expect(run({ model: 'm', tools: [WAIT], input: 'x' })).toHaveProperty('body');
+    expect(refusal(run({ model: 'm', tools: [{ type: 'custom', name: 'zzz' }], input: 'x' }))).toMatch(/zzz/);
+  });
+});
+
+describe('codex profile: history items', () => {
+  const hist = (items: unknown[]) => ({ model: 'm', input: items });
+  it('accepts an exec call and its output, refuses another custom call', () => {
+    const call = { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: 'text(1);' };
+    const out = { type: 'custom_tool_call_output', call_id: 'c1', output: 'ok' };
+    expect(run(hist([call, out]))).toHaveProperty('body');
+    expect(refusal(run(hist([{ ...call, name: 'exec2' }])))).toMatch(/exec call/);
+  });
+  it('refuses a function call outside the list', () => {
+    expect(
+      refusal(run(hist([{ type: 'function_call', call_id: 'c', name: 'shell', arguments: '{}' }]))),
+    ).toMatch(/allow list/);
+  });
+});
+
+describe('codex profile: header, latch and the unchanged default', () => {
+  it('forwards the Lite header only as true and only under the profile', () => {
+    const h = 'x-openai-internal-codex-responses-lite';
+    const body = { model: 'm', input: 'x' };
+    const ok = run(body, { profile: 'codex' }, { [h]: 'true' });
+    expect('headers' in ok && ok.headers[h]).toBe('true');
+    const bad = run(body, { profile: 'codex' }, { [h]: 'false' });
+    expect('headers' in bad && bad.headers[h]).toBeUndefined();
+    const plain = run(body, {}, { [h]: 'true' });
+    expect('headers' in plain && plain.headers[h]).toBeUndefined();
+  });
+  it('refuses every request once the latch is set', () => {
+    const latch = new CodexLatch();
+    const f = { profile: 'codex' as const, latch };
+    expect(run({ model: 'm', input: 'x' }, f)).toHaveProperty('body');
+    latch.reason = 'the runner refused a call';
+    expect(refusal(run({ model: 'm', input: 'x' }, f))).toBe('the runner refused a call');
+  });
+  it('without the profile the same request is refused as before', () => {
+    expect(refusal(run(req([EXEC, WAIT]), {}))).toMatch(/unknown input item "additional_tools"/);
+    expect(refusal(run({ model: 'm', tools: [EXEC], input: 'x' }, {}))).toMatch(/never allowed/);
+  });
+});

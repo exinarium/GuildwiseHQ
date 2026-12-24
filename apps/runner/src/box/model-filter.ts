@@ -1,3 +1,4 @@
+import { CODEX_DECLARED_TOOLS, type CodexLatch } from './codex-exec-gate.ts';
 import type { IncomingHttpHeaders } from 'node:http';
 import { JsonNumber, type JsonValue } from './strict-json.ts';
 
@@ -753,8 +754,23 @@ export function providerRequestFilter(o: {
   capture?: ModelCapture;
   /** Test only: a different list, still checked against `PROVIDER_NEVER` first. */
   testLists?: ProviderLists;
+  /**
+   * GWP-622: `codex` is the Codex DevOps route's profile of the Responses dialect: Codex's `additional_tools` item, its `exec`
+   * custom tool and the Lite header, with every tool name checked against the allow list. Absent: nothing changes.
+   */
+  profile?: 'codex';
+  /** GWP-622: the Codex response gate's latch; once it is set, every request on the route is refused. */
+  latch?: CodexLatch;
 }): (value: JsonValue, headers: IncomingHttpHeaders, path?: string) => FilterResult {
-  const L = o.testLists ?? PROVIDER_LISTS[o.dialect];
+  const base = o.testLists ?? PROVIDER_LISTS[o.dialect];
+  const codex = o.profile === 'codex' && o.dialect === 'openai-responses';
+  const L: ProviderLists = codex
+    ? {
+        ...base,
+        items: { ...base.items, ...CODEX_PROFILE_ITEMS },
+        headers: [...base.headers, CODEX_LITE_HEADER],
+      }
+    : base;
   return (value, headers, path = '') => {
     const ev: ModelCaptureEvent = {
       path,
@@ -776,13 +792,15 @@ export function providerRequestFilter(o: {
           continue;
         const vals = headerValues(raw);
         const listed = L.headers.includes(k) || L.headerPrefixes.some((p) => k.startsWith(p));
-        if (!listed || vals.length !== 1 || !PRINTABLE.test(vals[0] as string)) {
+        // the Lite header is forwarded only with the value `true`
+        if (!listed || (k === CODEX_LITE_HEADER && vals[0] !== 'true') || vals.length !== 1 || !PRINTABLE.test(vals[0] as string)) {
           note(ev.headers.dropped, k.slice(0, 60));
           continue;
         }
         out[k] = vals[0] as string;
         note(ev.headers.forwarded, k);
       }
+      if (o.latch?.reason) refuse(o.latch.reason);
       if (!isObj(value)) refuse('the request body is not an object');
       let body = value as Obj;
       for (const k of Object.keys(body))
@@ -802,7 +820,7 @@ export function providerRequestFilter(o: {
         if (!L.topKeys.includes(k)) refuse(`unknown request key "${k.slice(0, 60)}"`);
         note(ev.keys, k);
       }
-      const c: PCtx = { L, ev, note };
+      const c: PCtx = { L, ev, note, codex };
       if (o.dialect === 'openai-responses') checkResponses(body, c);
       else if (o.dialect === 'openai-chat') checkChat(body, c);
       else checkGemini(body, c);
@@ -825,6 +843,46 @@ interface PCtx {
   L: ProviderLists;
   ev: ModelCaptureEvent;
   note: (l: string[], v: string) => void;
+  /** GWP-622: the Codex DevOps profile of the Responses dialect. */
+  codex?: boolean;
+}
+
+/** GWP-622: the header Codex sends for Responses Lite models (forwarded only as `true`, only under the Codex profile). */
+const CODEX_LITE_HEADER = 'x-openai-internal-codex-responses-lite';
+
+/** GWP-622: the input items the Codex profile adds to the Responses list. */
+const CODEX_PROFILE_ITEMS: Readonly<Record<string, readonly string[]>> = {
+  additional_tools: ['role', 'tools'],
+  custom_tool_call: ['call_id', 'name', 'input', 'id', 'status'],
+  custom_tool_call_output: ['call_id', 'output', 'id', 'status'],
+};
+
+/**
+ * GWP-622: one tool entry of a Codex request (top-level `tools` or inside `additional_tools`): the custom `exec` tool, or a
+ * function tool whose name is on the allow list. Anything else (another custom tool, `web_search`, `mcp`, a namespace, an
+ * unlisted function) is refused with its name.
+ */
+function checkCodexTool(t: JsonValue, c: PCtx): void {
+  if (!isObj(t) || !isStr(t.type)) refuse('a tool must be an object with a type');
+  const o = t as Obj;
+  const type = o.type as string;
+  const name = isStr(o.name) ? o.name.slice(0, 60) : '';
+  if (type === 'custom') {
+    if (name !== 'exec') refuse(`custom tool "${name}" is not allowed from a DevOps box`);
+    exact(o, 'tool', ['type', 'name'], ['description', 'format']);
+    if (o.description !== undefined && !isStr(o.description)) refuse('tool.description');
+    if (o.format !== undefined) {
+      exact(o.format, 'tool.format', ['type'], ['syntax', 'definition']);
+      const f = o.format as Obj;
+      if (f.type !== 'text' && f.type !== 'grammar') refuse('tool.format.type');
+      for (const k of ['syntax', 'definition']) if (f[k] !== undefined && !isStr(f[k])) refuse(`tool.format.${k}`);
+    }
+    c.note(c.ev.toolTypes, 'custom');
+    return;
+  }
+  if (type !== 'function' || !CODEX_DECLARED_TOOLS.includes(name))
+    refuse(`tool "${name || type.slice(0, 60)}" (${type.slice(0, 40)}) is not on the Codex DevOps allow list`);
+  checkFunctionTool(t, c, false);
 }
 
 /** No field of `o` points the vendor at something outside the request. */
@@ -902,7 +960,10 @@ function checkToolChoice(x: JsonValue | undefined): void {
 function checkResponses(b: Obj, c: PCtx): void {
   if (b.tools !== undefined) {
     if (!Array.isArray(b.tools)) refuse('"tools" must be an array');
-    for (const t of b.tools as JsonValue[]) checkFunctionTool(t, c, false);
+    for (const t of b.tools as JsonValue[]) {
+      if (c.codex) checkCodexTool(t, c);
+      else checkFunctionTool(t, c, false);
+    }
   }
   checkToolChoice(b.tool_choice);
   if (b.instructions !== undefined && !isStr(b.instructions)) refuse('"instructions" must be a string');
@@ -929,10 +990,29 @@ function checkResponses(b: Obj, c: PCtx): void {
     }
     if (t === 'function_call' && (!isStr(o.name) || !isStr(o.arguments) || !isStr(o.call_id)))
       refuse('function_call needs call_id, name and arguments');
+    if (c.codex) checkCodexItem(t, o, c);
     if (t === 'function_call_output') {
       if (!isStr(o.call_id)) refuse('function_call_output.call_id');
       checkContent(o.output, c, 'function_call_output.output');
     }
+  }
+}
+
+/** GWP-622: the Codex-only input items, and the tool names its history may carry. */
+function checkCodexItem(t: string, o: Obj, c: PCtx): void {
+  if (t === 'additional_tools') {
+    if (o.role !== 'developer') refuse('additional_tools.role must be developer');
+    if (!Array.isArray(o.tools)) refuse('additional_tools.tools must be an array');
+    for (const tool of o.tools as JsonValue[]) checkCodexTool(tool, c);
+  } else if (t === 'custom_tool_call') {
+    if (o.name !== 'exec' || !isStr(o.input) || !isStr(o.call_id))
+      refuse('custom_tool_call must be an exec call with a call_id and a script');
+  } else if (t === 'custom_tool_call_output') {
+    if (!isStr(o.call_id)) refuse('custom_tool_call_output.call_id');
+    checkContent(o.output, c, 'custom_tool_call_output.output');
+  } else if (t === 'function_call') {
+    if (!CODEX_DECLARED_TOOLS.includes(o.name as string))
+      refuse(`function_call "${String(o.name).slice(0, 60)}" is not on the Codex DevOps allow list`);
   }
 }
 

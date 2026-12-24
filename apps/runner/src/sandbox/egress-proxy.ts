@@ -4,9 +4,11 @@ import { chmodSync, rmSync } from 'node:fs';
 import {
   createServer as createHttpServer,
   request as httpRequest,
+  type ClientRequest,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type Server,
+  type ServerResponse,
 } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP, connect as netConnect, type Socket } from 'node:net';
@@ -92,6 +94,12 @@ export interface EgressRoute {
   /** runner-bare-bin (B2): sees each checked request and tees each upstream response (outside the box). */
   observe?: RouteObserver;
   /**
+   * GWP-622: checks the model's streamed answer before the box gets it (filtered routes only; absent on every other route). It
+   * is called once per upstream 200 response; the gate holds what it cannot yet vouch for, and a refusal ends the answer with
+   * `response.failed`. Unlike an observer, a gate that throws is a refusal.
+   */
+  responseGate?: (status: number, headers: IncomingHttpHeaders) => ResponseGate;
+  /**
    * runner-bare-bin (S6): headers the auth mode needs, added after everything else; an `anthropic-beta` here is appended to the
    * filtered list instead of replacing it.
    */
@@ -108,6 +116,12 @@ export interface EgressRoute {
     body: Buffer;
     headers: Record<string, string>;
   }) => Record<string, string> | null | Promise<Record<string, string> | null>;
+}
+
+/** GWP-622: one response's gate: raw bytes in, the bytes to send on now (whole events, in order) or a refusal out. */
+export interface ResponseGate {
+  write(chunk: Buffer): { forward: Buffer[] } | { refuse: string };
+  end(): { forward: Buffer[] } | { refuse: string };
 }
 
 /** The query strings a filtered route forwards when it names none: none, or Claude Code's `?beta=true`. */
@@ -312,6 +326,87 @@ const guarded = (f: () => void): void => {
     // an observer error never breaks the response pipe
   }
 };
+
+/**
+ * GWP-622: the answer of a route with a response gate. The upstream answer must be an identity-encoded event stream (anything
+ * else is a 502: fail closed); the observer still gets the raw upstream bytes; the gate's output is what the box receives. A
+ * refusal (or a gate that throws) drops everything held, ends the answer with one `response.failed` event, and cuts the upstream.
+ */
+export function gatedResponse(
+  gateOf: NonNullable<EgressRoute['responseGate']>,
+  upRes: IncomingMessage,
+  res: ServerResponse,
+  up: ClientRequest,
+  sink: { write(chunk: Buffer): void; end(): void } | undefined,
+  fail: (code: number, text: string) => void,
+): void {
+  const ct = String(upRes.headers['content-type'] ?? '');
+  const enc = String(upRes.headers['content-encoding'] ?? '').toLowerCase();
+  if (!ct.includes('text/event-stream') || (enc && enc !== 'identity')) {
+    upRes.resume();
+    up.destroy();
+    fail(502, "the runner's Codex route takes streamed responses only");
+    return;
+  }
+  let gate: ResponseGate | undefined;
+  let done = false;
+  const refuseNow = (why: string): void => {
+    if (done) return;
+    done = true;
+    if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(
+      `event: response.failed\ndata: ${JSON.stringify({
+        type: 'response.failed',
+        response: { status: 'failed', error: { code: 'runner_refused', message: why.slice(0, 500) } },
+      })}\n\n`,
+    );
+    res.end();
+    up.destroy();
+    upRes.destroy();
+  };
+  const apply = (r: { forward: Buffer[] } | { refuse: string }): void => {
+    if ('refuse' in r) refuseNow(r.refuse);
+    else for (const b of r.forward) res.write(b);
+  };
+  const safe = (f: () => { forward: Buffer[] } | { refuse: string }): void => {
+    try {
+      apply(f());
+    } catch {
+      refuseNow('the runner could not check this response');
+    }
+  };
+  try {
+    gate = gateOf(upRes.statusCode ?? 200, upRes.headers);
+  } catch {
+    refuseNow('the runner could not check this response');
+    return;
+  }
+  const g = gate;
+  const headers = { ...upRes.headers };
+  delete headers['content-length'];
+  res.writeHead(200, headers);
+  upRes.on('data', (c: Buffer) => {
+    if (done) return;
+    guarded(() => sink?.write(c));
+    safe(() => g.write(c));
+  });
+  upRes.on('end', () => {
+    if (done) return;
+    guarded(() => sink?.end());
+    safe(() => g.end());
+    if (!done) {
+      done = true;
+      res.end();
+    }
+  });
+  // an answer cut off upstream: what is still held is never sent
+  upRes.on('close', () => {
+    if (!done) {
+      done = true;
+      res.end();
+    }
+  });
+}
 
 function observeResponse(
   o: RouteObserver,
@@ -582,6 +677,7 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     let routeHit = false;
     let testHit: string | undefined;
     let filtered: { body: Buffer; headers: Record<string, string>; observe?: RouteObserver } | undefined;
+    let gateOf: EgressRoute['responseGate'];
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
     for (const k of ['host', 'connection', 'proxy-connection', 'keep-alive', 'transfer-encoding', 'upgrade'])
@@ -646,6 +742,7 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
           return fail(r.fail, r.text);
         }
         filtered = r;
+        gateOf = route.responseGate;
       }
     } else {
       try {
@@ -711,8 +808,13 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         servername: target.hostname,
       },
       (upRes) => {
-        res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+        const status = upRes.statusCode ?? 502;
         const sink = filtered?.observe ? observeResponse(filtered.observe, upRes) : undefined;
+        if (gateOf && status === 200) {
+          gatedResponse(gateOf, upRes, res, up, sink, fail);
+          return;
+        }
+        res.writeHead(status, upRes.headers);
         if (sink) {
           upRes.on('data', (c: Buffer) => guarded(() => sink.write(c)));
           upRes.on('end', () => guarded(() => sink.end()));
