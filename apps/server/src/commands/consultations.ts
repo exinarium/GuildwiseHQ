@@ -295,6 +295,7 @@ export async function markConsultationDispatched(
   id: string,
   shiftId: string,
   agentId: string,
+  run: { workstationId?: string; accountKey?: string } = {},
 ): Promise<void> {
   const c = await lockRow(tx, id);
   step(c, { type: 'dispatched' });
@@ -303,7 +304,14 @@ export async function markConsultationDispatched(
       ev(
         c as never,
         'ConsultationDispatched',
-        { consultationId: id, shiftId, agentId, at: ctx.clock.now().toISOString() },
+        {
+          consultationId: id,
+          shiftId,
+          agentId,
+          ...(run.workstationId ? { workstationId: run.workstationId } : {}),
+          ...(run.accountKey ? { accountKey: run.accountKey } : {}),
+          at: ctx.clock.now().toISOString(),
+        },
         SYSTEM_ACTOR,
       ),
     ],
@@ -360,6 +368,45 @@ export async function recordAnswererReport(
     return { status: 'ended', outcome: t.outcome, reason: t.reason };
   }
   return { status: t.status };
+}
+
+/**
+ * The one report of a consult shift (`aom consult answer|decide|no-answer|clarify`). Nothing else is accepted: a consult
+ * shift reports no outcome on a card, raises no desk item and changes nothing.
+ */
+export async function applyConsultReport(
+  ctx: Ctx,
+  tx: Tx,
+  report: { kind: string; [k: string]: unknown },
+  shift: Row,
+): Promise<{ accepted: boolean; error?: string }> {
+  if (report.kind !== 'consult' || !shift.consultation_id) {
+    await recordConsultationRefusal(ctx, tx, {
+      consultationId: shift.consultation_id,
+      shiftId: shift.id,
+      rule: 'rpc',
+      detail: `report ${report.kind} is not available in a consultation (read-only)`,
+      agentId: shift.agent_id,
+    });
+    return {
+      accepted: false,
+      error:
+        'in a consultation you only answer: `aom consult answer|decide|no-answer|clarify --text "..."`; nothing else is accepted',
+    };
+  }
+  const op = report.op as 'answer' | 'decision' | 'no_answer' | 'clarify';
+  try {
+    await recordAnswererReport(ctx, tx, {
+      consultationId: shift.consultation_id,
+      shiftId: shift.id,
+      agentId: shift.agent_id,
+      op,
+      parts: [{ kind: 'text', text: String(report.text ?? '') }],
+    });
+  } catch (err) {
+    return { accepted: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  return { accepted: true };
 }
 
 /** The asker answers a `clarify` (a new round), or ends the consultation. */

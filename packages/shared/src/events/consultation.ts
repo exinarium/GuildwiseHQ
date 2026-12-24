@@ -48,7 +48,15 @@ export const consultationEvents = [
   ),
   defineEvent(
     'ConsultationDispatched',
-    z.object({ consultationId: Id, shiftId: Id, agentId: Id, at: IsoDate }),
+    z.object({
+      consultationId: Id,
+      shiftId: Id,
+      agentId: Id,
+      /** The workstation the consult shift runs on (the projection creates the shift row, like a question shift's). */
+      workstationId: Id.optional(),
+      accountKey: z.string().max(200).optional(),
+      at: IsoDate,
+    }),
   ),
   defineEvent(
     'ConsultationShiftMissed',

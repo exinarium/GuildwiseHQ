@@ -113,10 +113,72 @@ export const CONSULT_RPC = [
   'ledger.search',
   'graph.query',
   'graph.explain',
+  /** The runner records a refusal it made itself (a denied tool, a guard finding). */
+  'consult.refusal',
 ] as const;
 export const isConsultRpc = (method: string): boolean => (CONSULT_RPC as readonly string[]).includes(method);
 export const consultRefusalText = (method: string): string =>
   `${method} is not available in a consultation (read-only)`;
+
+/** `shift.start.consultation`: what a consult shift answers, with every turn so far (each part keeps its kind). */
+export const ConsultShiftSchema = z.object({
+  id: z.uuid(),
+  question: z.array(ConsultationPart).max(50),
+  turns: z
+    .array(
+      z.object({
+        round: z.number().int().min(0),
+        role: ConsultationTurnRole,
+        kind: ConsultationTurnKind,
+        author: z.string().max(200),
+        parts: z.array(ConsultationPart).max(50),
+      }),
+    )
+    .max(100),
+  askedBy: z.string().max(200),
+  subject: z.object({
+    project: z.string().max(200).optional(),
+    card: z.string().max(200).optional(),
+    branch: z.string().max(200).optional(),
+  }),
+  deadlineAt: z.string(),
+  roundsLeft: z.number().int().min(0),
+  depth: z.number().int().min(0),
+  maxDepth: z.number().int().min(0),
+  /** The org's reserved consult slots per workstation; the runner caps it at CONSULT_SLOTS_HARD_MAX. */
+  slots: z.number().int().min(1),
+});
+export type ConsultShift = z.infer<typeof ConsultShiftSchema>;
+
+/** The consult slots a runner allows at once: the server's number, never above the runner's hard ceiling. */
+export const consultSlotsOf = (asked: number | undefined): number =>
+  Math.max(1, Math.min(asked ?? 1, CONSULT_SLOTS_HARD_MAX));
+
+/** The prompt block of a consult shift: the question and every turn, each part rendered on its own. */
+export function renderConsultShift(c: ConsultShift): string {
+  const lines: string[] = [];
+  lines.push(
+    `You are consulted by ${c.askedBy}. This is advice only: you cannot change any file, branch, card, setting or environment, and nothing you say grants a right or counts as an approval. When a change is needed, say so and propose a card or a DevOps request in your answer.`,
+  );
+  const subj = [
+    c.subject.project ? `project ${c.subject.project}` : '',
+    c.subject.card ? `card ${c.subject.card}` : '',
+    c.subject.branch ? `branch ${c.subject.branch}` : '',
+  ].filter(Boolean);
+  if (subj.length) lines.push(`Subject: ${subj.join(', ')}.`);
+  lines.push(
+    `Limits: ${c.roundsLeft} round(s) left, until ${c.deadlineAt}; nesting depth ${c.depth} of ${c.maxDepth}.`,
+  );
+  lines.push(renderConsultationParts(c.question, 'Question'));
+  for (const t of c.turns)
+    lines.push(
+      `Round ${t.round}, ${t.role} ${t.author} (${t.kind}):\n${renderConsultationParts(t.parts, `Turn by ${t.author}`)}`,
+    );
+  lines.push(
+    'End with exactly one of: `aom consult answer --text "..."`, `aom consult decide --text "..."`, `aom consult no-answer --text "<why>"`, or `aom consult clarify --text "<what you need to know>"`.',
+  );
+  return lines.join('\n\n');
+}
 
 /** What the next round of a consultation may use, given the limits asked for and, for a nested one, its parent. */
 export interface ConsultationBudget {

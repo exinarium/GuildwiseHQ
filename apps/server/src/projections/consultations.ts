@@ -48,6 +48,17 @@ export const consultationProjectors: Record<string, Projector> = {
   },
   ConsultationDispatched: async (tx, e) => {
     const p = (e.event as EventOf<'ConsultationDispatched'>).payload;
+    // The shift row of a consult shift (no card claim, like a question shift).
+    if (p.workstationId)
+      await exec(
+        tx,
+        `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow,
+                             started_at, account_key, consultation_id)
+         SELECT $1, a.org_id, a.id, $3, NULL, 'consult', 'consult', 'starting', a.runtime, a.model, false, $4, $5, $6
+           FROM agents a WHERE a.id=$2
+         ON CONFLICT (id) DO NOTHING`,
+        [p.shiftId, p.agentId, p.workstationId, e.createdAt, p.accountKey ?? null, p.consultationId],
+      );
     await exec(
       tx,
       `UPDATE consultations SET status='running', current_shift_id=$2, updated_at=$3 WHERE id=$1 AND status='open'`,

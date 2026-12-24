@@ -102,6 +102,11 @@ import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
 import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
+import {
+  applyConsultReport,
+  recordConsultationRefusal,
+  recordConsultShiftMissed,
+} from './consultations.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import {
@@ -276,6 +281,7 @@ export async function applyShiftReport(
   if (shift.status === 'ended') return { accepted: false, error: 'this shift has already ended' };
   if (shift.kind === 'devops') return applyDevopsReport(ctx, tx, ws, msg, shift);
   if (shift.kind === 'question') return applyQuestionReport(ctx, tx, ws, msg.report, shift);
+  if (shift.kind === 'consult') return applyConsultReport(ctx, tx, msg.report, shift);
   if (shift.kind === 'ba_task') return applyBaTaskReport(ctx, tx, ws, msg, shift);
   if (shift.kind === 'ceo') return applyCeoReport(ctx, tx, ws, msg, shift);
   if (shift.kind === 'release_prep') return applyReleasePrepReport(ctx, tx, msg, shift);
@@ -1895,6 +1901,19 @@ export async function applyShiftRejected(
     await ctx.store.append(endQuestionShift(s, 'rejected'), { tx });
     return;
   }
+  if (s.kind === 'consult') {
+    await ctx.store.append(endQuestionShift(s, 'rejected'), { tx });
+    if (s.consultation_id) {
+      await recordConsultationRefusal(ctx, tx, {
+        consultationId: s.consultation_id,
+        shiftId: s.id,
+        rule: 'guard',
+        detail: `the runner refused the consult shift: ${msg.reason}${msg.detail ? ` (${msg.detail})` : ''}`,
+      });
+      await recordConsultShiftMissed(ctx, tx, s.consultation_id, s.id);
+    }
+    return;
+  }
   if (s.kind === 'ba_task') {
     await ctx.store.append(await endBaTaskShift(tx, s, 'rejected'), { tx });
     return;
@@ -2247,6 +2266,30 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
       }),
       { tx },
     );
+    return;
+  }
+  if (s.kind === 'consult') {
+    await ctx.store.append(
+      endQuestionShift(s, msg.outcome, {
+        durationMs: msg.durationMs,
+        usage: msg.usage,
+        exitCode: msg.exitCode,
+        guardViolations: msg.guardViolations,
+      }),
+      { tx },
+    );
+    if (s.consultation_id) {
+      // Every guard finding of the read-only checkout (a written file, a moved ref) is kept on the consultation.
+      for (const v of msg.guardViolations ?? [])
+        await recordConsultationRefusal(ctx, tx, {
+          consultationId: s.consultation_id,
+          shiftId: s.id,
+          rule: 'guard',
+          detail: `${v.rule}: ${v.detail}`,
+        });
+      // A shift that ends without its report uses a round (the state machine ends it at the limit).
+      await recordConsultShiftMissed(ctx, tx, s.consultation_id, s.id);
+    }
     return;
   }
   const events: AppendInput[] = [];

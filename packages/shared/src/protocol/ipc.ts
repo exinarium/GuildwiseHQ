@@ -68,6 +68,17 @@ export const CommentReportSchema = z.object({
   note: z.string().min(1).max(20000),
 });
 
+/**
+ * A consult shift's one report (`aom consult answer|decide|no-answer|clarify`): the text is advice only. It never
+ * changes a card, a right or a setting.
+ */
+export const ConsultReportSchema = z.object({
+  kind: z.literal('consult'),
+  op: z.enum(['answer', 'decision', 'no_answer', 'clarify']),
+  text: z.string().min(1).max(20000),
+});
+export type ConsultReport = z.infer<typeof ConsultReportSchema>;
+
 export const ShiftReportSchema = z.discriminatedUnion('kind', [
   OutcomeReportSchema,
   QuestionReportSchema,
@@ -76,6 +87,7 @@ export const ShiftReportSchema = z.discriminatedUnion('kind', [
   AnswerReportSchema,
   /** ... or passes it on along the escalation chain (`aom escalate`). */
   EscalateReportSchema,
+  ConsultReportSchema,
 ]);
 export type ShiftReport = z.infer<typeof ShiftReportSchema>;
 
@@ -84,6 +96,7 @@ export const isTerminalReport = (r: ShiftReport): boolean =>
   r.kind === 'outcome' ||
   r.kind === 'answer' ||
   r.kind === 'escalate' ||
+  r.kind === 'consult' ||
   (r.kind === 'question' && r.blocking);
 
 /** One assumption of a design made before the card's dependencies landed (owner decision #80). */
@@ -455,6 +468,10 @@ export const RpcMethodSchema = z.enum([
   'maintenance.benchmark.status',
   'maintenance.restore.list',
   'maintenance.restore',
+  /** `aom consult ask|show`: a read-only question to a colleague (nested from a consult shift, or from a card shift). */
+  'consult.ask',
+  'consult.show',
+  'consult.refusal',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

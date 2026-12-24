@@ -101,6 +101,7 @@ import {
 } from '../graph/index.ts';
 import { SWEEP_QUERY_MAX_PATHS, WorktreesSweepPayloadSchema } from '../hygiene/index.ts';
 import { PROTOCOL_VERSION, uuidv7 } from '../ids.ts';
+import { ConsultShiftSchema } from '../consultations/index.ts';
 import { IntakeContextSchema, QuestionShiftSchema } from '../intake/index.ts';
 import {
   IntegrationBeginPayloadSchema,
@@ -2824,7 +2825,7 @@ export const WelcomeSchema = msg('welcome', {
 export const ShiftStartSchema = msg('shift.start', {
   shiftId: z.uuid(),
   claimId: z.uuid(),
-  kind: z.enum(['card', 'question', 'devops', 'ba_task', 'ceo', 'release_prep']),
+  kind: z.enum(['card', 'question', 'devops', 'ba_task', 'ceo', 'release_prep', 'consult']),
   /** The Claude account this shift runs on; absent = 'main'. Only sent to runners with CLAUDE_ACCOUNTS_CAPABILITY. */
   account: z.object({ key: AccountKeySchema }).optional(),
   agent: AgentRuntimeSpecSchema,
@@ -2855,6 +2856,8 @@ export const ShiftStartSchema = msg('shift.start', {
   devops: DevopsShiftSchema.optional(),
   /** M7: for `kind: 'question'` the desk item to answer or escalate (the brief then carries the card in question). */
   question: QuestionShiftSchema.optional(),
+  /** GWP-614: for `kind: 'consult'` the consultation to answer (read-only; the brief carries the subject or a placeholder card). */
+  consultation: ConsultShiftSchema.optional(),
   /** Phases: for `kind: 'ba_task'` the background task (phase report, follow-up briefs, ...); the brief carries a placeholder card. */
   baTask: BaTaskShiftSchema.optional(),
   /** Release prep: for `kind: 'release_prep'` the prep task (a new video script, ...); the brief carries a placeholder card. */
