@@ -142,7 +142,18 @@ describe('Desk API: choices and a recommendation on every item that asks the own
 
   it.each(cases)('%s/%s: complete choices, kept after an Ada note', async (kind, subkind) => {
     const opts =
-      subkind === 'unmapped_ticket' || subkind === 'playbook_workstation' || subkind === 'tester_loop'
+      // these creators always store their options (the guard refuses them without)
+      subkind &&
+      [
+        'unmapped_ticket',
+        'playbook_workstation',
+        'tester_loop',
+        'needs_split',
+        'needs_split_question',
+        'backlog_triage',
+        'environment_problem',
+        'working_branch',
+      ].includes(subkind)
         ? {
             options: [
               { id: randomUUID(), label: 'First' },

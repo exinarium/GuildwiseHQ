@@ -1,7 +1,7 @@
 import {
+  DESK_DEFAULT_NOTE,
   type DecideDeskItemRequest,
   type DeskChoice,
-  DESK_DEFAULT_NOTE,
   OWN_JUDGEMENT_ANSWER,
   type ResolveDeskItemRequest,
 } from '@aom/shared';

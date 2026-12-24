@@ -36,7 +36,9 @@ export async function cardEscalationAnswered(
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
   if (!card || ['done', 'cancelled'].includes(card.status)) return;
   if (optionId === CARD_ESCALATION_OPTIONS.cancel) {
-    await cancelCardIn(ctx, tx, by.user, card, answer.trim() || 'cancelled from the Desk', { actor: by.actor });
+    await cancelCardIn(ctx, tx, by.user, card, answer.trim() || 'cancelled from the Desk', {
+      actor: by.actor,
+    });
     return;
   }
   const wf = await loadWorkflowById(tx, card.workflow_version_id);

@@ -337,7 +337,14 @@ const SPECS: DeskChoiceSpec[] = [
       const always = i.data?.allowAlways === true || switchOnly;
       const choices = [
         ...(once
-          ? [c('once', 'Allow once', { via: 'resolve', resolution: 'approved', scope: 'once' }, { passkey: !!i.passkey })]
+          ? [
+              c(
+                'once',
+                'Allow once',
+                { via: 'resolve', resolution: 'approved', scope: 'once' },
+                { passkey: !!i.passkey },
+              ),
+            ]
           : []),
         ...(always
           ? [

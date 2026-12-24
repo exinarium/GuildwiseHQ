@@ -10,11 +10,11 @@ import {
   streamId,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
-import { QUESTION_CHOICES_REQUIRED } from '../desk/choices-guard.ts';
 import { reportingOf } from '../ceo/prefs.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { QUESTION_CHOICES_REQUIRED } from '../desk/choices-guard.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { dedupMatches } from '../queries/ledger.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';

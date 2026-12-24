@@ -22,7 +22,8 @@ export function missingChoices(input: AppendInput): string | null {
   // An agent's own question: the universal "use your own judgement" and "not needed" do not count as its choices.
   if (kind === 'question' && p.askedBy?.kind === 'agent' && !subkind) {
     if (options.length < 2) return QUESTION_CHOICES_REQUIRED;
-    if (!p.recommendation || !options.some((o) => o.id === p.recommendation)) return QUESTION_CHOICES_REQUIRED;
+    if (!p.recommendation || !options.some((o) => o.id === p.recommendation))
+      return QUESTION_CHOICES_REQUIRED;
   }
   const decision = deskDecisionFor({
     kind,
