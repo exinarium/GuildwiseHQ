@@ -26,6 +26,7 @@ export function buildAssessment(
       text: cutTo(text, 300),
       status: a?.status ?? 'unclear',
       evidence: a ? cutTo(a.evidence, 500) : 'not assessed by the reviewer',
+      ...(a?.neverRan ? { neverRan: true } : {}),
     };
   });
   const roles = new Map((out.files ?? []).map((f) => [f.path, f]));

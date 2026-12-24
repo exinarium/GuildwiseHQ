@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { SocialClient } from './blog/social-client.ts';
 import type { BrowserGateway } from './browser-gateway/gateway.ts';
+import type { CheckRunLookup } from './ceo/check-runs.ts';
 import type { SignalSweep } from './ceo/signals.ts';
 import type { ChatRelay } from './chat/relay.ts';
 import type { Clock } from './clock.ts';
@@ -102,6 +103,8 @@ export interface Services {
   ciLog: CiLogHub;
   /** The write relay to a firm's own storage: streams a file to the runner that holds the connection and keeps nothing. */
   storage: StorageRelay;
+  /** The check runs (Card 69): unset until that service provides it, so a gap that needs a run is refused. */
+  checkRuns?: CheckRunLookup | undefined;
   /** Direct browser-to-storage uploads: reported upload hosts and open grants (memory only). */
   direct: DirectUploads;
   /** What a public form does when the firm's runner is offline (the offline flow replaces the default). */

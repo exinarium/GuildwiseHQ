@@ -19,8 +19,51 @@ export const ChecklistItemSchema = z.object({
   reason: z.string().trim().min(1).max(500),
   /** `deferred` only: the Desk item or ledger entry id of the owner's agreement. */
   agreement: z.string().max(64).optional(),
+  /** The reviewer or BA marks a security criterion (only makes the gap rules stricter). */
+  security: z.boolean().optional(),
+  /** No test, run or manual check exercised this item (only makes the gap rules stricter). */
+  neverRan: z.boolean().optional(),
 });
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+
+/**
+ * The only two reasons a card may be finished with an unmet required item by the CEO: the gap needs a real device, or
+ * its check runs elsewhere anyway.
+ */
+export const GAP_REASON_CLASSES = ['real_device', 'runs_elsewhere'] as const;
+export const GapReasonClass = z.enum(GAP_REASON_CLASSES);
+export type GapReasonClass = z.infer<typeof GapReasonClass>;
+export const GAP_REASON_LABEL: Record<GapReasonClass, string> = {
+  real_device: 'needs a real device',
+  runs_elsewhere: 'runs elsewhere anyway',
+};
+
+/** Words that make an item a security criterion (the card tag `[security]` matches too). */
+export const SECURITY_WORDING =
+  /\b(security|secure|secrets?|credentials?|tokens?|passwords?|passkeys?|auth|authentication|authori[sz]ation|permissions?|privileges?|rights|access control|owner only|owner's|sandbox|escape|injection|xss|csrf|ssrf|encrypt\w*|signature|signing|vulnerab\w*|exploit\w*|leak\w*|untrusted|redact\w*|mask\w*)\b/i;
+
+/** Words in a finalize reason that say the item's check never ran. */
+export const NEVER_RAN_WORDING =
+  /\b(never ran|not run|did not run|didn't run|was not run|not (been )?(tested|verified|checked|exercised)|untested|unverified|could not (run|test|verify)|skipped|no (test|check|run))\b/i;
+
+/** A security criterion: the flag OR the wording. Nothing can unmark it (fails closed). */
+export const isSecurityItem = (i: Pick<ChecklistItem, 'text' | 'security'>): boolean =>
+  i.security === true || SECURITY_WORDING.test(i.text);
+
+/** A check that never ran: the flag, a deferred item (not delivered), or the wording of its reason. */
+export const isNeverRan = (i: Pick<ChecklistItem, 'verdict' | 'reason' | 'neverRan'>): boolean =>
+  i.neverRan === true || i.verdict === 'deferred' || NEVER_RAN_WORDING.test(i.reason);
+
+/** One gap the CEO finishes with, per missing item (1-based index into the Desk item's `missing`). */
+export const GapFinishSchema = z.object({
+  item: z.number().int().min(1).max(60),
+  /** Kept a plain string on the wire, so a wrong class is refused with its reason, not a parse error. */
+  reasonClass: z.string().trim().min(1).max(40),
+  reason: z.string().trim().max(1000),
+  neverRan: z.boolean().optional(),
+  checkRun: z.string().trim().min(1).max(64).optional(),
+});
+export type GapFinish = z.infer<typeof GapFinishSchema>;
 
 export const RequirementChecklistSchema = z.object({
   items: z.array(ChecklistItemSchema).min(1).max(60),

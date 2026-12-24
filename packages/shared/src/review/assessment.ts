@@ -54,6 +54,8 @@ export const ReviewAssessmentSchema = z.object({
         text: z.string().max(300),
         status: CriterionStatusSchema,
         evidence: z.string().max(500),
+        /** Nothing ran or checked it (optional, so an older server drops it instead of refusing the run). */
+        neverRan: z.boolean().optional(),
       }),
     )
     .max(30),
@@ -155,7 +157,7 @@ export function renderAssessment(a: ReviewAssessment | null | undefined): string
   } else {
     for (const c of a.criteria)
       out.push(
-        `- ${STATUS_LABEL[c.status]}: ${c.id} ${oneLine(c.text, 300)}${c.evidence ? ` (${oneLine(c.evidence, 300)})` : ''}`,
+        `- ${STATUS_LABEL[c.status]}${c.neverRan ? ' (never ran)' : ''}: ${c.id} ${oneLine(c.text, 300)}${c.evidence ? ` (${oneLine(c.evidence, 300)})` : ''}`,
       );
   }
 

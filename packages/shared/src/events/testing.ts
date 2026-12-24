@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ChecklistItemSchema } from '../cards/requirement-checklist.ts';
+import { ChecklistItemSchema, GapReasonClass } from '../cards/requirement-checklist.ts';
 import { StoredCompletionAction, TestEvidence } from '../cards/types.ts';
 import { CiComparisonReportSchema } from '../runs/ci-compare.ts';
 import { defineEvent, Id } from './define.ts';
@@ -272,6 +272,8 @@ export const testingEvents = [
       cardId: Id,
       deskItemId: Id,
       acceptedBy: Id,
+      /** Who decided: the owner on the Desk, or the CEO under the gap rules (older events: the owner). */
+      decidedBy: z.object({ kind: z.enum(['owner', 'ceo']), agentId: Id.optional() }).optional(),
       items: z
         .array(
           z.object({
@@ -279,6 +281,13 @@ export const testingEvents = [
             kind: z.enum(['requirement', 'acceptance']),
             reason: z.string(),
             backlogItemId: Id,
+            /** The row of the daily report's "Finished with a gap" (absent on older events). */
+            gapId: Id.optional(),
+            reasonClass: GapReasonClass.optional(),
+            reasonText: z.string().max(1000).optional(),
+            security: z.boolean().optional(),
+            neverRan: z.boolean().optional(),
+            checkRun: z.object({ id: z.string().max(64), status: z.string().max(20) }).optional(),
           }),
         )
         .max(60),

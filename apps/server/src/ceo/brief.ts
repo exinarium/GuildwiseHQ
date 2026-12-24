@@ -346,7 +346,7 @@ export async function buildCeoBrief(
     const topics = await topicsBriefSection(ctx, ceo.orgId);
     if (topics) parts.push(topics);
     parts.push(
-      `## Your task\nWrite the owner's daily report in markdown, with these headings in this order (say "none" under an empty one). Lead with what needs the owner. Be brief: it is read at breakfast. Do not invent facts, and do not repeat the facts digest (the server appends it).\n${REVIEW_HEADINGS.join('\n')}\nBefore you write, handle what you can with \`aom ceo act\`. Then write the file in your scratch directory and finish with \`aom ceo report --summary-file <file>\`.`,
+      `## Your task\nWrite the owner's daily report in markdown, with these headings in this order (say "none" under an empty one). Lead with what needs the owner. Be brief: it is read at breakfast. Do not invent facts, and do not repeat the facts digest (the server appends it). The server adds the sections "What I did" and "Finished with a gap" itself: do not write them.\n${REVIEW_HEADINGS.join('\n')}\nBefore you write, handle what you can with \`aom ceo act\`. Then write the file in your scratch directory and finish with \`aom ceo report --summary-file <file>\`.`,
     );
   } else {
     const review = await decisionReviewBrief(ctx, wakes);
