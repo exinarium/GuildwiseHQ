@@ -40,7 +40,14 @@ describe('route lines in the chat', () => {
   it('shows who does the request and its state as one compact line', () => {
     list([
       msg('→ DevOps on devbox: the test site is an environment matter.', {
-        delegation: { id: 'd1', taskId: 't1', attempt: 1, route: 'devops', who: 'DevOps on devbox', status: 'active' },
+        delegation: {
+          id: 'd1',
+          taskId: 't1',
+          attempt: 1,
+          route: 'devops',
+          who: 'DevOps on devbox',
+          status: 'active',
+        },
       }),
     ]);
     const line = screen.getByTestId('chat-route-line');

@@ -8,7 +8,9 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => s.stop()));
 });
 
-async function cli(answer: unknown = { status: 'executed', message: '→ DevOps on devbox: an environment matter.' }) {
+async function cli(
+  answer: unknown = { status: 'executed', message: '→ DevOps on devbox: an environment matter.' },
+) {
   const calls: IpcRpcRequest[] = [];
   const ipc = new IpcServer();
   servers.push(ipc);
@@ -74,7 +76,19 @@ describe('aom ceo delegate', () => {
 
   it('a refusal exits 1', async () => {
     const t = await cli({ status: 'refused', message: 'no re-routes left' });
-    const code = await t.run('ceo', 'delegate', '--task', 't1', '--route', 'self', '--why', 'mine', '--result', 'x', ...base);
+    const code = await t.run(
+      'ceo',
+      'delegate',
+      '--task',
+      't1',
+      '--route',
+      'self',
+      '--why',
+      'mine',
+      '--result',
+      'x',
+      ...base,
+    );
     expect(code).toBe(1);
   });
 
@@ -87,13 +101,53 @@ describe('aom ceo delegate', () => {
 
   it('consult: one --agent becomes a list; repair wraps the action; owner names the matter', () => {
     expect(
-      rpcOf('--task', 't1', '--route', 'consult', '--agent', 'Mary', '--question', 'What would it affect?', '--why', 'an architect knows', ...base),
-    ).toMatchObject({ task: 't1', route: 'consult', params: { agent: ['Mary'], question: 'What would it affect?' } });
+      rpcOf(
+        '--task',
+        't1',
+        '--route',
+        'consult',
+        '--agent',
+        'Mary',
+        '--question',
+        'What would it affect?',
+        '--why',
+        'an architect knows',
+        ...base,
+      ),
+    ).toMatchObject({
+      task: 't1',
+      route: 'consult',
+      params: { agent: ['Mary'], question: 'What would it affect?' },
+    });
     expect(
-      rpcOf('--task', 't1', '--route', 'repair', '--action', 'release', '--card', 'TOY-3', '--why', 'the claim is stale', ...base),
+      rpcOf(
+        '--task',
+        't1',
+        '--route',
+        'repair',
+        '--action',
+        'release',
+        '--card',
+        'TOY-3',
+        '--why',
+        'the claim is stale',
+        ...base,
+      ),
     ).toMatchObject({ route: 'repair', params: { action: 'release', params: { card: 'TOY-3' } } });
     expect(
-      rpcOf('--task', 't1', '--route', 'owner', '--matter', 'budget', '--question', 'A bigger server?', '--why', 'costs money', ...base),
+      rpcOf(
+        '--task',
+        't1',
+        '--route',
+        'owner',
+        '--matter',
+        'budget',
+        '--question',
+        'A bigger server?',
+        '--why',
+        'costs money',
+        ...base,
+      ),
     ).toMatchObject({ route: 'owner', params: { matter: { kind: 'budget' }, question: 'A bigger server?' } });
     expect(rpcOf('--task', 't1', '--route', 'self', '--why', 'mine', '--dry-run', ...base)).toMatchObject({
       dryRun: true,

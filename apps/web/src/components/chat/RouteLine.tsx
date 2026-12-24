@@ -55,7 +55,8 @@ export function RouteLine({
 }) {
   const status = delegation.exhausted ? 'waiting_owner' : (delegation.status ?? 'active');
   const s = STATUS[status] ?? { label: status, tone: 'text-subtle' };
-  const from = delegation.route === 'consult' ? `Advice from ${delegation.who ?? 'a colleague'}` : 'Reported by DevOps';
+  const from =
+    delegation.route === 'consult' ? `Advice from ${delegation.who ?? 'a colleague'}` : 'Reported by DevOps';
   return (
     <li
       data-testid="chat-route-line"

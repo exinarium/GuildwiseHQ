@@ -144,7 +144,15 @@ export async function updateTask(
                 authorAgentId: actor.id,
                 kind: 'chat',
                 body: patch.note,
-                data: { delegation: { id: String(last.id), taskId, attempt: last.attempt, status: 'done', final: true } },
+                data: {
+                  delegation: {
+                    id: String(last.id),
+                    taskId,
+                    attempt: last.attempt,
+                    status: 'done',
+                    final: true,
+                  },
+                },
               },
             },
             actor: agentActor(actor.id),

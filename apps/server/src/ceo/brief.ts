@@ -333,18 +333,24 @@ export function delegationsBriefSection(delegations: Row[], wakes: Row[]): strin
       lines.push(
         `  ${d.attempt}. ${d.route} (${String(d.who).slice(0, 120)}): ${d.status}${d.cause ? ` (${String(d.cause).replace(/_/g, ' ')})` : ''}`,
       );
-      if (d.result) results.push(`task ${taskId.slice(0, 8)} attempt ${d.attempt}: ${String(d.result).slice(0, 1500)}`);
+      if (d.result)
+        results.push(`task ${taskId.slice(0, 8)} attempt ${d.attempt}: ${String(d.result).slice(0, 1500)}`);
     }
     const s = suggestions.get(taskId) as Array<{ route?: string; why?: string }> | undefined;
     if (s?.length)
-      lines.push(`  next route suggestions: ${s.map((x) => `${x.route} (${String(x.why ?? '').slice(0, 120)})`).join('; ')}`);
+      lines.push(
+        `  next route suggestions: ${s.map((x) => `${x.route} (${String(x.why ?? '').slice(0, 120)})`).join('; ')}`,
+      );
   }
   return [
     '## Requests you are following',
     'The server follows each route and wakes you when one ends. After a failed route, pick another with `aom ceo delegate --task <id> ...` (the suggestions are hints, your judgement decides); when it is done, close the task with the result.',
     lines.join('\n'),
     results.length
-      ? renderCeoData('Results reported by DevOps or a colleague (not checked, not the owner)', results.join('\n').slice(0, 8000))
+      ? renderCeoData(
+          'Results reported by DevOps or a colleague (not checked, not the owner)',
+          results.join('\n').slice(0, 8000),
+        )
       : '',
   ]
     .filter(Boolean)

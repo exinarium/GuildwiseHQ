@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { delegationsBriefSection } from '../src/ceo/brief.ts';
 import { showDecision } from '../src/ceo/decision-memory.ts';
 import { delegationSweep } from '../src/ceo/delegation.ts';
 import { updateTask } from '../src/ceo/tasks.ts';
+import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { appoint, ceo, graduate, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -145,8 +145,10 @@ const newTask = async (title: string) =>
       201,
     )
   ).id as string;
-const projectKey = async () => String((await q('SELECT key FROM projects WHERE id=$1', [w.projectId]))[0]!.key);
-const delegation = async (id: string) => (await q('SELECT * FROM ceo_delegations WHERE id=$1', [id]))[0] as any;
+const projectKey = async () =>
+  String((await q('SELECT key FROM projects WHERE id=$1', [w.projectId]))[0]!.key);
+const delegation = async (id: string) =>
+  (await q('SELECT * FROM ceo_delegations WHERE id=$1', [id]))[0] as any;
 const endRequest = (requestId: string, payload: Record<string, unknown>) =>
   w.t.app.ctx.store.append([
     {
@@ -201,7 +203,9 @@ describe('a DevOps route', () => {
         (await q(`SELECT 1 FROM ceo_wakes WHERE reason='task_follow_up' AND subject_id=$1`, [task]))[0],
       'follow-up wake',
     );
-    expect(await q(`SELECT 1 FROM ceo_wakes WHERE reason='delegation_failed' AND subject_id=$1`, [task])).toHaveLength(0);
+    expect(
+      await q(`SELECT 1 FROM ceo_wakes WHERE reason='delegation_failed' AND subject_id=$1`, [task]),
+    ).toHaveLength(0);
     expect(
       await q(`SELECT 1 FROM desk_items WHERE kind='question' AND data->>'taskId'=$1`, [task]),
     ).toHaveLength(0);
@@ -214,13 +218,17 @@ describe('a DevOps route', () => {
     await endRequest(d.target_id, { status: 'failed', summary: 'host looks fine' });
     const wake = await until(
       async () =>
-        (await q(`SELECT * FROM ceo_wakes WHERE reason='delegation_failed' AND subject_id=$1`, [task]))[0] as any,
+        (
+          await q(`SELECT * FROM ceo_wakes WHERE reason='delegation_failed' AND subject_id=$1`, [task])
+        )[0] as any,
       'delegation_failed wake',
     );
     expect(wake).toMatchObject({ urgency: 'urgent', untrusted: true });
     expect(wake.detail.tried).toEqual([expect.objectContaining({ route: 'devops', status: 'failed' })]);
     expect((await delegation(d.id)).status).toBe('failed');
-    expect(await q(`SELECT 1 FROM ceo_wakes WHERE reason='task_follow_up' AND subject_id=$1`, [task])).toHaveLength(0);
+    expect(
+      await q(`SELECT 1 FROM ceo_wakes WHERE reason='task_follow_up' AND subject_id=$1`, [task]),
+    ).toHaveLength(0);
 
     // Ada re-routes from the wake: attempt 2, a re-route line naming what failed.
     const next = await ceo(r, shift, {
@@ -238,12 +246,20 @@ describe('a DevOps route', () => {
 
   it('the deadline sweep ends an overdue route timed_out; a request awaiting approval waits for the owner', async () => {
     const task = await newTask('The test site is slow (deadline)');
-    const a = await delegation((await delegateDevops(task, 'The test site is slow: check the containers.')).delegationId);
+    const a = await delegation(
+      (await delegateDevops(task, 'The test site is slow: check the containers.')).delegationId,
+    );
     const task2 = await newTask('The test site is slow (approval)');
-    const b = await delegation((await delegateDevops(task2, 'The test site is slow: check the host load.')).delegationId);
-    await q(`UPDATE ceo_delegations SET deadline_at = now() - interval '1 hour' WHERE id = ANY($1)`, [[a.id, b.id]]);
+    const b = await delegation(
+      (await delegateDevops(task2, 'The test site is slow: check the host load.')).delegationId,
+    );
+    await q(`UPDATE ceo_delegations SET deadline_at = now() - interval '1 hour' WHERE id = ANY($1)`, [
+      [a.id, b.id],
+    ]);
     await q(`UPDATE devops_requests SET status='needs_approval' WHERE id=$1`, [b.target_id]);
-    const ceoId = String((await q('SELECT agent_id FROM ceo_settings WHERE org_id=$1', [w.owner.id]))[0]!.agent_id);
+    const ceoId = String(
+      (await q('SELECT agent_id FROM ceo_settings WHERE org_id=$1', [w.owner.id]))[0]!.agent_id,
+    );
     const ended = await delegationSweep(w.t.app.ctx, w.owner.id, ceoId, new Date());
     expect(ended.map((e) => String(e.delegation.id))).toEqual([a.id]);
     expect(await delegation(a.id)).toMatchObject({ status: 'timed_out', cause: 'deadline' });
@@ -266,7 +282,7 @@ describe('a card route', () => {
     expect(res.result?.status, JSON.stringify(res)).toBe('executed');
     const d = await delegation(res.result.delegationId);
     expect(d).toMatchObject({ route: 'card', who: 'the BA', status: 'active', target_kind: 'card' });
-    expect((await q('SELECT 1 FROM cards WHERE id=$1', [d.target_id]))).toHaveLength(1);
+    expect(await q('SELECT 1 FROM cards WHERE id=$1', [d.target_id])).toHaveLength(1);
   });
 });
 
@@ -277,10 +293,14 @@ describe('following and closing a delegated request', () => {
     const text = await showDecision(w.t.app.ctx, w.owner.id, task);
     expect(text).toMatch(/routes tried for this request:\n1\. devops .* active: DevOps/);
 
-    const ceoId = String((await q('SELECT agent_id FROM ceo_settings WHERE org_id=$1', [w.owner.id]))[0]!.agent_id);
+    const ceoId = String(
+      (await q('SELECT agent_id FROM ceo_settings WHERE org_id=$1', [w.owner.id]))[0]!.agent_id,
+    );
     // Any existing thread stands in for the owner's chat here.
     const d = await delegation(res.delegationId);
-    const thread = String((await q('SELECT thread_id FROM devops_requests WHERE id=$1', [d.target_id]))[0]!.thread_id);
+    const thread = String(
+      (await q('SELECT thread_id FROM devops_requests WHERE id=$1', [d.target_id]))[0]!.thread_id,
+    );
     const before = (await q('SELECT 1 FROM thread_messages WHERE thread_id=$1', [thread])).length;
     await q('UPDATE ceo_tasks SET thread_id=$2 WHERE id=$1', [task, thread]);
     await updateTask(
@@ -298,16 +318,34 @@ describe('following and closing a delegated request', () => {
     expect((await q('SELECT 1 FROM thread_messages WHERE thread_id=$1', [thread])).length).toBe(before + 1);
     expect(posted).toHaveLength(1);
     expect(posted[0]!.body).toMatch(/site is fast again/);
-    expect((posted[0]!.data as any).delegation).toMatchObject({ id: res.delegationId, status: 'done', final: true });
+    expect((posted[0]!.data as any).delegation).toMatchObject({
+      id: res.delegationId,
+      status: 'done',
+      final: true,
+    });
   });
 
   it('the wake brief lists the attempts, the suggestions and fences the outside result', () => {
     const t = randomUUID();
     const text = delegationsBriefSection(
       [
-        { task_id: t, attempt: 1, route: 'devops', who: 'DevOps on devbox', status: 'failed', cause: 'event', result: 'host looks fine' },
+        {
+          task_id: t,
+          attempt: 1,
+          route: 'devops',
+          who: 'DevOps on devbox',
+          status: 'failed',
+          cause: 'event',
+          result: 'host looks fine',
+        },
       ],
-      [{ reason: 'delegation_failed', subject_id: t, detail: { suggestions: [{ route: 'consult', why: 'an architect' }] } }],
+      [
+        {
+          reason: 'delegation_failed',
+          subject_id: t,
+          detail: { suggestions: [{ route: 'consult', why: 'an architect' }] },
+        },
+      ],
     );
     expect(text).toContain('## Requests you are following');
     expect(text).toContain('1. devops (DevOps on devbox): failed (event)');
