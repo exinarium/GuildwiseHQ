@@ -224,7 +224,8 @@ export async function detectUnclaimed(ctx: Ctx, now: Date): Promise<Detected[]> 
   const out: Detected[] = [];
   for (const c of cards) {
     const v = verdicts.get(c.id);
-    if (!v || v.ok) continue;
+    // A card an order holds is a state Ada knows (she set it, or the owner did): it is not news, so no wake.
+    if (!v || v.ok || v.waitsFor?.length) continue;
     out.push({
       orgId: c.org_id,
       projectId: c.project_id,

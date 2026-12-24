@@ -260,7 +260,17 @@ export async function loadTurn(db: Queryable, id: string): Promise<Row | undefin
 }
 
 /** Cards, requests and deploys the CEO started in this turn: the turn used the board, so no off-board job is logged. */
-const BOARD_ACTIONS = ['intake', 'draft-cards', 'specify', 'devops', 'deploy', 'invoke-order'];
+const BOARD_ACTIONS = [
+  'intake',
+  'draft-cards',
+  'specify',
+  'devops',
+  'deploy',
+  'invoke-order',
+  'depend-add',
+  'depend-change',
+  'depend-remove',
+];
 
 /**
  * The server backstop of the off-system job log (docs section 4.2): an owner turn that used tools, created no board object

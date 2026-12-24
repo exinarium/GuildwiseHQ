@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ConflictMoveSchema } from '../devops/conflict-move.ts';
+import { RepairRequestSchema } from '../devops/repair.ts';
 import { DevOpsRuntimeRefusalSchema } from '../devops/runtime-refusal.ts';
 import { HygieneSpecSchema } from '../hygiene/index.ts';
 import { defineEvent, Id } from './define.ts';
@@ -121,6 +122,8 @@ export const devopsEvents = [
       jobRef: Id.optional(),
       /** The environment problem this request is about (`env:<workstation>:<target>:<signature>`), additive. */
       problemKey: z.string().max(500).optional(),
+      /** GWP-597: a repair action the requester named for the card (DevOps runs it with `aom repair`), additive. */
+      repair: RepairRequestSchema.optional(),
     }),
   ),
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */

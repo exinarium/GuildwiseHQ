@@ -70,6 +70,7 @@ import {
   PREP_TASK_KINDS,
   type PublishRequest,
   postAsFor,
+  REPAIR_RPC,
   type ReadableFolder,
   type RebaseErrorInfo,
   type RepoReport,
@@ -237,6 +238,8 @@ import {
   maintenanceRemovalText,
   maintenanceSweepLine,
 } from '../devops/maintenance-actions.ts';
+import { markWorktree } from '../devops/repair/marks.ts';
+import { repairRpc } from '../devops/repair/rpc.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -717,6 +720,8 @@ export interface SupervisorDeps {
   maintenanceRefusal?: (orgId: string, kind: string) => string | null;
   /** Whether this pairing's server stores maintenance log entries (MAINTENANCE_FEATURE). */
   serverTakesMaintenance?: () => boolean;
+  /** GWP-597: the server stores `devops.audit` entries of kind `repair` (REPAIR_FEATURE). */
+  serverTakesRepair?: () => boolean;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
   dockerUnavailable?: () => string | null;
   /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
@@ -3745,6 +3750,9 @@ export class ShiftSupervisor {
         );
       }
     }
+    // GWP-597: what this agent session left uncommitted in the card worktree (clean-stray-files keeps exactly that)
+    if (s.worktree && msg.brief?.card?.ref)
+      await markWorktree(this.deps.paths.root, s.worktree.path, msg.shiftId, msg.brief.card.ref);
     // the branch is signed and recorded: the next shift of the card may start
     s.releaseCardBarrier?.();
     if (s.worktree && msg.agent.permissions.mayCommit)
@@ -4328,6 +4336,57 @@ export class ShiftSupervisor {
     return { ok: true, result: body } as IpcRpcResponse;
   }
 
+  /**
+   * GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (worktree and branch). The runner checks,
+   * backs up, acts, audits and reports; the card fence is checked first and restarted after the repair.
+   */
+  private async repairRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
+    const { msg } = s;
+    const result = await repairRpc(
+      {
+        msg,
+        dataDir: this.deps.paths.root,
+        worktreesRoot: this.deps.paths.worktrees,
+        policyRoot: localPolicyDir(),
+        ledger: this.ledger,
+        readOnlyScan: isReadOnlyScan(msg),
+        cardShiftActive: (ref) =>
+          [...this.active.values()].some(
+            (a) => a !== s && a.msg.kind !== 'devops' && a.msg.brief?.card?.ref === ref,
+          ),
+        fenceCheck: () => this.checkCardFence(s),
+        fenceRefresh: async () => {
+          if (!s.cardFence) return;
+          s.cardFence.before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+          s.cardFence.startedAtMs = Date.now() + 1;
+        },
+        ...(this.deps.serverTakesRepair?.() === true
+          ? {
+              sendAudit: (entry: Record<string, unknown>) => {
+                const full = { at: new Date().toISOString(), ...entry };
+                try {
+                  appendFileSync(
+                    join(this.deps.paths.logs, 'devops-audit.jsonl'),
+                    `${JSON.stringify(full)}\n`,
+                    {
+                      mode: 0o600,
+                    },
+                  );
+                } catch {}
+                void this.deps.transport.send('devops.audit', { entries: [full] });
+              },
+            }
+          : {}),
+        comment: async (note) => {
+          if (msg.kind === 'devops' && msg.devops?.card)
+            await this.deps.rpc(msg.shiftId, 'card.comment', { note });
+        },
+      },
+      params ?? {},
+    );
+    return { ok: true, result } as IpcRpcResponse;
+  }
+
   private handlerFor(s: ActiveShift): ShiftIpcHandler {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
@@ -4361,6 +4420,9 @@ export class ShiftSupervisor {
             req.method,
             req.params ?? {},
           );
+        // GWP-597: `aom repair` is answered by the runner itself (also in the box and in a scan: the service lets a scan
+        // reach only `list` and dry-runs, and refuses every caller that is not a DevOps shift)
+        if (req.method === REPAIR_RPC) return this.repairRpc(s, req.params);
         // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
         if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
           return { ok: false, error: scanRpcRefusal(req.method) } as IpcRpcResponse;

@@ -246,6 +246,7 @@ WHERE c.status = 'queued'
            -- Order is a hard rule (Lean Team v3): at every stage except planning and design a card waits for its dependencies
            -- to have LANDED (done, cancelled or finalized with a merge: dependencies.ts). The design stage waits only while
            -- it would have to cut a card branch (no worktree yet), as before; the exception below keeps it going read-only.
+           -- orderHoldsStage (dependencies.ts) mirrors this rule for the board's verdict: change both together.
            AND c.stage <> 'planning'
            AND (c.stage NOT LIKE 'investigate%'
                 OR (c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL))

@@ -38,6 +38,7 @@ import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { assertOrder, currentPrerequisites, orderAuthor, orderNotes } from './card-order.ts';
 import { needsRepoScoping, singleRepoDefault } from './card-repo.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
@@ -154,18 +155,6 @@ async function assertRepoInProject(tx: Tx, projectId: string, repoId: string) {
     [repoId, projectId],
   );
   if (!r) throw badRequest('invalid_repo', 'repository does not belong to this project');
-}
-
-async function assertDependencies(tx: Tx, projectId: string, deps: string[], selfId?: string) {
-  if (deps.length === 0) return;
-  if (selfId && deps.includes(selfId))
-    throw badRequest('invalid_dependency', 'a card cannot depend on itself');
-  const found = await rows(tx, 'SELECT id FROM cards WHERE project_id=$1 AND id = ANY($2::uuid[])', [
-    projectId,
-    deps,
-  ]);
-  if (found.length !== new Set(deps).size)
-    throw badRequest('invalid_dependency', 'dependencies must be cards of the same project');
 }
 
 /** Who a card command acts as, and where the card comes from: the BA's intake chat creates cards as `intake`. */
@@ -329,7 +318,7 @@ export async function createCardIn(
   // deliberate override is stored on the card.
   const completionAction: CompletionAction | undefined = req.completionAction;
   const dependencies = req.dependencies ?? [];
-  await assertDependencies(tx, project.id, dependencies);
+  await assertOrder(tx, { projectId: project.id, next: dependencies });
 
   const number = Number(
     (await one(tx, 'SELECT next_card_number FROM projects WHERE id=$1 FOR UPDATE', [project.id]))
@@ -588,7 +577,11 @@ export async function patchCardIn(
     changes.fields = parsed.data;
   }
   if (patch.dependencies !== undefined) {
-    await assertDependencies(tx, card.project_id, patch.dependencies, card.id);
+    await assertOrder(tx, {
+      projectId: card.project_id,
+      card: { id: card.id, ref: card.ref, status: card.status },
+      next: patch.dependencies,
+    });
     changes.dependencies = patch.dependencies;
   }
   if (patch.integrationTests !== undefined) {
@@ -605,6 +598,18 @@ export async function patchCardIn(
     }
   }
   if (Object.keys(changes).length === 0) return card.id as string;
+  // An order that changes shows in both card threads, whoever sets it.
+  const orderThread = changes.dependencies
+    ? (
+        await orderNotes(
+          tx,
+          card,
+          await currentPrerequisites(tx, card.id),
+          changes.dependencies,
+          await orderAuthor(tx, user, acting.actor),
+        )
+      ).notes
+    : [];
   await ctx.store.append(
     [
       {
@@ -620,6 +625,7 @@ export async function patchCardIn(
         actor: acting.actor ?? userActor(user.id),
         scope: projectScope(card.org_id, card.project_id),
       },
+      ...orderThread,
     ],
     { tx },
   );
