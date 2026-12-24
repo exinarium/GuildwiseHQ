@@ -306,7 +306,17 @@ describe('what was left alone (AC3) and the audit record (AC4)', () => {
         ...conflictResult(payload),
         runId: randomUUID(),
       });
-      expect(await conflictDesk()).toHaveLength(1);
+      const again = await conflictDesk();
+      expect(again).toHaveLength(1);
+      // the reason the owner has to act is kept: not rewritten to "DevOps tried 2 times"
+      expect(again[0]).toMatchObject({ id: items[0]?.id, title: items[0]?.title, body: items[0]?.body });
+      expect(again[0]?.body).toContain('no DevOps engineer');
+      expect(again[0]?.body).not.toContain('DevOps tried');
+      expect(await conflictRequests()).toHaveLength(0);
+      const updates = await q(`SELECT 1 FROM events WHERE stream_id=$1 AND type='DeskItemUpdated'`, [
+        `desk-${items[0]?.id}`,
+      ]);
+      expect(updates).toHaveLength(0);
     } finally {
       await devops(true);
     }

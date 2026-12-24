@@ -199,8 +199,10 @@ export async function hygieneConflictEvents(
   const scope = project ? projectScope(project.org_id, repo.projectId) : orgScope(req.org_id);
   const orgId: string = project?.org_id ?? req.org_id;
   const open = await openRepoConflictItem(tx, orgId, repo.repoId);
-  if (attempt > MAX_CONFLICT_ATTEMPTS || open?.subkind === DESK_SUBKIND.conflictUnresolved) {
-    // An open escalation is the decision point: a person decides on it, DevOps does not start again meanwhile.
+  // An open escalation is the decision point: a person decides on it, DevOps does not start again meanwhile. Below the
+  // attempt limit it was raised for another reason (no DevOps engineer, for one), so its text stays as it is.
+  if (open?.subkind === DESK_SUBKIND.conflictUnresolved && attempt <= MAX_CONFLICT_ATTEMPTS) return [];
+  if (attempt > MAX_CONFLICT_ATTEMPTS) {
     return repoConflictItemEvents(open, scope, repo, {
       kind: 'escalation',
       subkind: DESK_SUBKIND.conflictUnresolved,
@@ -272,7 +274,7 @@ export const repoConflictSubject = (repoId: string) => `housekeeping_conflict:${
 /** The old name, kept for callers that still use it. */
 export const housekeepingConflictSubject = repoConflictSubject;
 
-type OpenConflictItem = { id: string; subkind: string };
+type OpenConflictItem = { id: string; subkind: string; title: string; body: string };
 
 async function openRepoConflictItem(
   tx: Tx,
@@ -281,11 +283,18 @@ async function openRepoConflictItem(
 ): Promise<OpenConflictItem | undefined> {
   const row = await one(
     tx,
-    `SELECT id, subkind FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open'
+    `SELECT id, subkind, title, body FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open'
       ORDER BY created_at DESC LIMIT 1`,
     [orgId, repoConflictSubject(repoId)],
   );
-  return row?.id ? { id: String(row.id), subkind: String(row.subkind) } : undefined;
+  return row?.id
+    ? {
+        id: String(row.id),
+        subkind: String(row.subkind),
+        title: String(row.title),
+        body: String(row.body ?? ''),
+      }
+    : undefined;
 }
 
 /**
@@ -307,6 +316,8 @@ function repoConflictItemEvents(
   },
 ): AppendInput[] {
   if (open && open.subkind === next.subkind) {
+    // Nothing new to say: no event, so each hygiene run does not add a no-op update.
+    if (open.title === next.title && open.body === next.body) return [];
     return [
       {
         streamId: streamId.desk(open.id),
