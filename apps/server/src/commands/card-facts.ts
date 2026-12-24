@@ -3,7 +3,10 @@ import {
   CARD_FACTS_OVERLAP_PATHS_MAX,
   type CardFactsOverlap,
   cardBranchName,
+  DEFAULT_DEPENDENCY_KIND,
   DEFAULT_STOP_LOSS,
+  DEPENDENCY_KIND_LABEL,
+  DependencyKind,
   streamId,
   workReference,
 } from '@aom/shared';
@@ -13,7 +16,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { devopsQueuePosition, devopsQueueText } from '../dispatcher/devops.ts';
 import { HttpError } from '../errors.ts';
-import { changeCardOrderIn, currentPrerequisites, lockCard } from './card-order.ts';
+import { changeCardOrderIn, changeOrderKindIn, currentOrders, lockCard } from './card-order.ts';
 import { cardSize, cardUsage, stopLossBudget } from './stop-loss.ts';
 
 type RpcResult = [boolean, unknown?, string?];
@@ -128,6 +131,18 @@ export async function cardFactsRpc(
   const budget = await stopLossBudget(ctx.pool, card);
   const overlaps = await cardOverlaps(ctx.pool, card, wcard);
   const unlanded = deps.filter((d) => !d.landed).map((d) => d.ref);
+  const unlandedCode = deps.filter((d) => !d.landed && d.actsAs === 'code').map((d) => d.ref);
+  const unlandedOrder = deps.filter((d) => !d.landed && d.actsAs === 'order').map((d) => d.ref);
+  const waitingFor = [
+    ...(unlandedCode.length
+      ? [`${unlandedCode.join(', ')} to merge: only the design may run until then`]
+      : []),
+    ...(unlandedOrder.length
+      ? [
+          `${unlandedOrder.join(', ')} to merge before this card's Finalize; design, build, review and test run now`,
+        ]
+      : []),
+  ].join('; ');
   // The card's own ticket (a bug child keeps its own work reference, not its worktree card's).
   const wr = workReference({ ref: card.ref as string, fields: card.fields });
   return [
@@ -171,12 +186,11 @@ export async function cardFactsRpc(
         status: d.status,
         stage: d.stage,
         merged: d.landed,
+        kind: d.kind,
         ...(d.landedEarly ? { note: 'merged; the card itself is not done yet' } : {}),
       })),
       allDependenciesMerged: unlanded.length === 0,
-      ...(unlanded.length
-        ? { waitingFor: `${unlanded.join(', ')} to merge: only the design may run until then` }
-        : {}),
+      ...(waitingFor ? { waitingFor } : {}),
       dependents: dependents.map((d) => ({ ref: d.ref, title: d.title, status: d.status, stage: d.stage })),
       blockers: blockers.map((b) => ({
         kind: b.kind,
@@ -226,23 +240,56 @@ export async function cardDependRpc(
   if (dep.id === card.id) return [false, undefined, 'a card cannot depend on itself'];
   if (card.status === 'done' || card.status === 'cancelled')
     return [false, undefined, `${card.ref} is ${card.status}: dependencies are recorded on open cards`];
+  const kindParam =
+    params.kind === undefined || params.kind === null ? undefined : DependencyKind.safeParse(params.kind);
+  if (kindParam && !kindParam.success) return [false, undefined, '--kind is code or order'];
+  const kind = kindParam?.data;
   try {
     return await withAppendTx(ctx.pool, async (tx): Promise<RpcResult> => {
       const fresh = await lockCard(tx, card.id);
-      const existing = await currentPrerequisites(tx, card.id);
-      if (existing.includes(dep.id))
-        return [true, { added: false, message: `${card.ref} already depends on ${dep.ref}.` }];
+      const existing = await currentOrders(tx, card.id);
+      const author = { kind: 'agent' as const, agentId: agent.id, name: agent.name };
+      const had = existing.get(dep.id);
+      if (had !== undefined) {
+        if (kind && kind !== had) {
+          await changeOrderKindIn(ctx, tx, { card: fresh, dep, kind, author });
+          return [
+            true,
+            {
+              added: false,
+              changed: true,
+              kind,
+              message: `${card.ref} now depends on ${dep.ref} with '${DEPENDENCY_KIND_LABEL[kind]}'${kind === 'order' ? ': it is built now and merges after it' : ': only design may run until it has merged'}.`,
+            },
+          ];
+        }
+        return [
+          true,
+          {
+            added: false,
+            kind: had,
+            message: `${card.ref} already depends on ${dep.ref} (${DEPENDENCY_KIND_LABEL[had]}).`,
+          },
+        ];
+      }
+      const k = kind ?? DEFAULT_DEPENDENCY_KIND;
       await changeCardOrderIn(ctx, tx, {
         card: fresh,
-        next: [...existing, dep.id],
-        author: { kind: 'agent', agentId: agent.id, name: agent.name },
-        note: `Only its design may run until ${dep.ref} has merged.`,
+        next: [...existing.keys(), dep.id],
+        author,
+        kinds: { [dep.id]: k },
+        note:
+          k === 'order'
+            ? `It is built now and merges after ${dep.ref}.`
+            : `Only its design may run until ${dep.ref} has merged.`,
       });
+      const merged = dep.status === 'done' || dep.merged_into_working_at;
       return [
         true,
         {
           added: true,
-          message: `${card.ref} now depends on ${dep.ref}${dep.status === 'done' || dep.merged_into_working_at ? ' (already merged)' : '; only design may run until it has merged'}.`,
+          kind: k,
+          message: `${card.ref} now depends on ${dep.ref} (${DEPENDENCY_KIND_LABEL[k]})${merged ? ' (already merged)' : k === 'order' ? '; it is built now and merges after it' : '; only design may run until it has merged'}.`,
         },
       ];
     });

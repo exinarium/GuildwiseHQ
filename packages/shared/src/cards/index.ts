@@ -1,5 +1,6 @@
 export * from './card-facts.ts';
 export * from './columns.ts';
+export * from './dependency-kind.ts';
 export * from './design-approval.ts';
 export * from './e2e-changes.ts';
 export * from './fields.ts';
