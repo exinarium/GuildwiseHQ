@@ -6,7 +6,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { adaHold, cardThreadNote, isAdaRequest } from './devops-ada.ts';
-import { nextRoute } from './escalation.ts';
+import { nextRoute, type Route } from './escalation.ts';
 import type { WsRef } from './shifts.ts';
 
 /**
@@ -114,7 +114,7 @@ export async function devopsQuestionEvents(
   agent: Row,
   data: DevopsApprovalData,
   project: Row | undefined,
-): Promise<{ deskItemId: string; events: AppendInput[] }> {
+): Promise<{ deskItemId: string; events: AppendInput[]; route: Route }> {
   const deskItemId = randomUUID();
   const text = data.action.replace(/^\s*question:\s*/i, '').trim() || data.action;
   // Ada's own request: a question is held for her first (switch "environment problem" at Ada), off the owner's Desk.
@@ -123,8 +123,8 @@ export async function devopsQuestionEvents(
     : undefined;
   const card =
     hold && req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : undefined;
-  const route = hold
-    ? ({ routedTo: 'manager', level: 'desk' } as const)
+  const route: Route = hold
+    ? { routedTo: 'manager', level: 'desk' }
     : req.card_id
       ? await nextRoute(ctx, tx, {
           orgId: req.org_id,
@@ -135,10 +135,11 @@ export async function devopsQuestionEvents(
           from: 'raise',
           tried: [],
         })
-      : ({ routedTo: 'manager', level: 'desk' } as const);
+      : { routedTo: 'manager', level: 'desk' };
   const scope = project ? projectScope(req.org_id, project.id as string) : orgScope(req.org_id);
   return {
     deskItemId,
+    route,
     events: [
       {
         streamId: streamId.desk(deskItemId),

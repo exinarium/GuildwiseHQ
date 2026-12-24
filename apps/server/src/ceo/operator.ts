@@ -37,6 +37,7 @@ import {
   type TriageRunInput,
   type TriageRunResult,
 } from './backlog-triage.ts';
+import { delegationSweep } from './delegation.ts';
 import { type CallOrigin, makeEnv, ownerPrincipal, runAction } from './engine.ts';
 import { releaseHeldEvents } from './held-release.ts';
 import {
@@ -55,7 +56,7 @@ import {
 import { detectQueueConditions } from './operator-queues.ts';
 import { type CeoState, ceoActive } from './state.ts';
 import { countWake, pruneWakeCounts } from './wake-counts.ts';
-import { enqueueWake } from './wakes.ts';
+import { delegationWake, enqueueWake } from './wakes.ts';
 
 /**
  * The operator loop (GWP-420): once per organization every few minutes, inside the existing signal sweep, Ada checks the
@@ -152,6 +153,13 @@ export async function operatorStep(ctx: Ctx, now: Date): Promise<OperatorRun> {
     const ceo = await ceoActive(ctx.pool, orgId);
     if (!ceo?.agentId) continue;
     run.orgs++;
+    // The owner asked for this work: a delegated route past its deadline ends whatever the involvement level.
+    try {
+      for (const end of await delegationSweep(ctx, orgId, ceo.agentId, now))
+        await delegationWake(ctx, orgId, end, undefined, now);
+    } catch (err) {
+      ctx.log.error({ err, orgId }, 'delegation sweep failed');
+    }
     try {
       const r = await operatorPass(ctx, ceo, now);
       run.acted += r.acted;

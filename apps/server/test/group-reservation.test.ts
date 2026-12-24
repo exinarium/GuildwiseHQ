@@ -81,13 +81,14 @@ const caps = async (agent: Record<string, any>) =>
     ])
   )[0]?.capabilities ?? [];
 const view = async (agent: Record<string, any>) => agentView(await fresh(agent.id), await caps(agent));
+// The server's clock, so hasQueuedWork (which reads it) sees the same instant as the candidate query.
 const offered = async (agent: Record<string, any>) =>
-  (await candidateCards(ctx().pool, await view(agent), new Date())).map((c) => c.id);
+  (await candidateCards(ctx().pool, await view(agent), ctx().clock.now())).map((c) => c.id);
 
 /** candidateCards and isCandidate agree on whether `agent` may take `cardId`; returns that answer. */
 async function agree(agent: Record<string, any>, cardId: string): Promise<boolean> {
   const listed = (await offered(agent)).includes(cardId);
-  expect(await isCandidate(ctx().pool, await view(agent), cardId)).toBe(listed);
+  expect(await isCandidate(ctx().pool, await view(agent), cardId, ctx().clock.now())).toBe(listed);
   return listed;
 }
 
@@ -220,5 +221,144 @@ describe('group reservation', () => {
     expect(await claimFor(s.holder, s.g1)).not.toBeNull();
     // the claim came through the card affinity while Bob's reservation held: Bob keeps the group
     expect((await holderOf(s.projectId)).builder_agent_id).toBe(s.other.id);
+  });
+});
+
+// A free holder whose workstation has not been heard from for more than GROUP_HOLD_OFFLINE_GRACE_MS (10 minutes) no
+// longer holds the group's cards; within the grace, and while it builds in the group, it does.
+describe('group reservation, holder offline', () => {
+  const MIN = 60_000;
+
+  /** Moves `agent` to a workstation of its own (a copy of its current one: same user, repos, capabilities). */
+  async function ownWorkstation(agent: Record<string, any>): Promise<string> {
+    const id = (await q('SELECT gen_random_uuid() AS id'))[0]!.id as string;
+    await q(
+      `INSERT INTO workstations SELECT (jsonb_populate_record(w, jsonb_build_object(
+         'id', $2::uuid, 'name', w.name || ' (holder)', 'token_hash', md5($2::text)))).*
+         FROM workstations w WHERE w.id = $1`,
+      [agent.workstation_id, id],
+    );
+    for (const table of ['workstation_repos', 'workstation_capabilities', 'project_environments'])
+      await q(
+        `INSERT INTO ${table} SELECT (jsonb_populate_record(x, jsonb_build_object(
+           'workstation_id', $2::uuid, 'id', gen_random_uuid()))).* FROM ${table} x WHERE x.workstation_id = $1`,
+        [agent.workstation_id, id],
+      );
+    await q('UPDATE agents SET workstation_id=$2 WHERE id=$1', [agent.id, id]);
+    agent.workstation_id = id;
+    return id;
+  }
+  /** The workstation was last heard from `msAgo` before the server's clock (online only within 45 s). */
+  const seen = (wsId: string, msAgo: number | null) =>
+    q('UPDATE workstations SET last_seen_at=$2, connected=$3 WHERE id=$1', [
+      wsId,
+      msAgo === null ? null : new Date(ctx().clock.now().getTime() - msAgo),
+      msAgo !== null && msAgo <= 45_000,
+    ]);
+  /** Ann (the holder) on her own workstation; Bob stays on the world's connected one. */
+  async function offlineSetup() {
+    const s = await setup();
+    const ws = await ownWorkstation(s.holder);
+    return { ...s, ws };
+  }
+
+  it('free and offline for 11 minutes: Bob gets the card on the next pass and becomes the holder (AC1, AC6)', async () => {
+    const s = await offlineSetup();
+    await seen(s.ws, 11 * MIN);
+    expect(await agree(s.other, s.g2)).toBe(true);
+    expect(await agree(s.other, s.g1)).toBe(true);
+    expect(await hasQueuedWork(ctx(), s.other.workstation_id)).toBe(true);
+    expect(await reservationOf(s, s.g2)).toBeUndefined();
+    // only the group's cards are queued: the pass gives Bob one of them, and the reservation moves to him
+    await q(`UPDATE cards SET status='done', stage='done' WHERE id=$1`, [s.outside]);
+    const before = Date.now();
+    await ctx().services.dispatcher.runPass();
+    const taken = await q(`SELECT id FROM cards WHERE claimed_by_agent_id=$1 AND claim_id IS NOT NULL`, [
+      s.other.id,
+    ]);
+    expect(taken.map((c) => c.id)).toEqual([expect.toBeOneOf([s.g1, s.g2])]);
+    const g = await holderOf(s.projectId);
+    expect(g.builder_agent_id).toBe(s.other.id);
+    expect(new Date(g.until).getTime()).toBeGreaterThan(before + 23 * 3_600_000);
+  });
+
+  it('free and offline for 5 minutes: still held, Bob cannot claim it, the board says until when (AC2, AC6, AC8)', async () => {
+    const s = await offlineSetup();
+    await seen(s.ws, 5 * MIN);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    expect(await agree(s.holder, s.g2)).toBe(true);
+    const lastSeen = new Date(
+      (await q('SELECT last_seen_at FROM workstations WHERE id=$1', [s.ws]))[0]!.last_seen_at,
+    );
+    expect(await reservationOf(s, s.g2)).toMatchObject({
+      name: 'Ann',
+      workingOn: null,
+      online: false,
+      waitsUntil: new Date(lastSeen.getTime() + 10 * MIN).toISOString(),
+    });
+    expect(await claimFor(s.other, s.g2)).toBeNull();
+    expect((await q('SELECT status FROM cards WHERE id=$1', [s.g2]))[0]!.status).toBe('queued');
+    expect((await holderOf(s.projectId)).builder_agent_id).toBe(s.holder.id);
+    // the reservation ends before the grace: the board names that time instead
+    const until = new Date(ctx().clock.now().getTime() + 2 * MIN);
+    await q('UPDATE card_groups SET until=$2 WHERE project_id=$1', [s.projectId, until]);
+    expect((await reservationOf(s, s.g2))?.waitsUntil).toBe(until.toISOString());
+  });
+
+  it('boundary: exactly 10 minutes still holds, 10 minutes and 1 second releases', async () => {
+    const s = await offlineSetup();
+    // one fixed instant for both queries (the server clock runs on between statements)
+    const at = ctx().clock.now();
+    const agreeAt = async (msAgo: number) => {
+      await q('UPDATE workstations SET last_seen_at=$2, connected=false WHERE id=$1', [
+        s.ws,
+        new Date(at.getTime() - msAgo),
+      ]);
+      const listed = (await candidateCards(ctx().pool, await view(s.other), at)).some((c) => c.id === s.g2);
+      expect(await isCandidate(ctx().pool, await view(s.other), s.g2, at)).toBe(listed);
+      return listed;
+    };
+    expect(await agreeAt(10 * MIN)).toBe(false);
+    expect(await agreeAt(10 * MIN + 1_000)).toBe(true);
+    // a workstation never heard from holds nothing
+    await seen(s.ws, null);
+    expect(await agree(s.other, s.g2)).toBe(true);
+  });
+
+  it('online holder: held as before, free or building in the group (AC3, AC6)', async () => {
+    const s = await offlineSetup();
+    await seen(s.ws, 0);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    expect(await reservationOf(s, s.g2)).toMatchObject({ online: true, waitsUntil: null });
+    await busyWith(s.holder, s.g1);
+    expect(await agree(s.other, s.g2)).toBe(false);
+  });
+
+  it('building in the group while offline for 11 minutes: still held, the board gives no wait time (AC4, AC6)', async () => {
+    const s = await offlineSetup();
+    await busyWith(s.holder, s.g1);
+    await seen(s.ws, 11 * MIN);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    expect(await reservationOf(s, s.g2)).toMatchObject({
+      online: false,
+      workingOn: { id: s.g1 },
+      waitsUntil: null,
+    });
+    expect(await claimFor(s.other, s.g2)).toBeNull();
+  });
+
+  it('stopped Codespace holder: queued work for it during the grace, released to Bob after (AC5, AC6)', async () => {
+    const s = await offlineSetup();
+    // nothing on Bob's workstation but the group's cards
+    await q(`UPDATE cards SET status='done', stage='done' WHERE id=$1`, [s.outside]);
+    await seen(s.ws, 5 * MIN);
+    // the cloud tick wakes a stopped Codespace when it has queued work: the held card counts for the holder only
+    expect(await hasQueuedWork(ctx(), s.ws)).toBe(true);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    expect(await agree(s.other, s.g1)).toBe(false);
+    expect(await hasQueuedWork(ctx(), s.other.workstation_id)).toBe(false);
+    await seen(s.ws, 11 * MIN);
+    expect(await agree(s.other, s.g2)).toBe(true);
+    expect(await hasQueuedWork(ctx(), s.other.workstation_id)).toBe(true);
   });
 });

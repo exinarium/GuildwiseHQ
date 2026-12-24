@@ -4,6 +4,7 @@ import {
   CONSULT_SHIFT_MAX_MINUTES,
   type ConsultationPart,
   type ConsultShift,
+  groupTurnCap,
   mentionToolsFor,
   type ServerToRunnerOf,
   type ShiftBrief,
@@ -14,7 +15,7 @@ import { loadRole } from '../catalogue/loader.ts';
 import { consultationLimits, consultContextProject } from '../commands/consultations.ts';
 import { graphScopeFor } from '../commands/graph.ts';
 import type { Ctx } from '../context.ts';
-import { one, rows } from '../db/sql.ts';
+import { one, type Row, rows } from '../db/sql.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent, shiftVaults } from './brief.ts';
 import { projectReadRepos, referenceReadRepos } from './read-repos.ts';
@@ -44,6 +45,38 @@ export function consultAgentSpec(spec: AgentRuntimeSpec): AgentRuntimeSpec {
       mayCommit: false,
       browser: false,
       readOrgRepos: spec.permissions.readOrgRepos === true,
+    },
+  };
+}
+
+/** A group or file-order consultation: who takes part, the turns left for the whole group and the current proposal. */
+async function groupOf(ctx: Ctx, c: Row): Promise<Pick<ConsultShift, 'group'>> {
+  if (c.kind !== 'group' && c.kind !== 'order') return {};
+  const members = await rows(
+    ctx.pool,
+    `SELECT a.id, a.name, ca.stance FROM consultation_answerers ca JOIN agents a ON a.id = ca.agent_id
+      WHERE ca.consultation_id=$1 ORDER BY ca.position`,
+    [c.id],
+  );
+  const proposal = c.proposal as {
+    kind?: string;
+    text?: string;
+    order?: { first: string; after: string };
+  } | null;
+  const cap = groupTurnCap(Number(c.max_rounds), members.length);
+  return {
+    group: {
+      participants: members.map((m) => String(m.name)),
+      turnsLeft: Math.max(0, cap - Number(c.rounds_used)),
+      proposal: proposal?.text
+        ? `(${proposal.kind ?? 'answer'}) ${proposal.text}${proposal.order ? ` [order: ${proposal.order.first} first, then ${proposal.order.after}]` : ''}`.slice(
+            0,
+            2400,
+          )
+        : null,
+      agreed: members
+        .filter((m) => (m.stance as { agree?: boolean } | null)?.agree === true)
+        .map((m) => String(m.name)),
     },
   };
 }
@@ -111,6 +144,7 @@ export async function buildConsultShiftStart(
     depth: Number(c.depth),
     maxDepth: limits.maxDepth,
     slots: limits.slotsPerWorkstation,
+    ...(await groupOf(ctx, c)),
   };
   const repos = await projectReadRepos(ctx.pool, project.id);
   const own = repos[0];

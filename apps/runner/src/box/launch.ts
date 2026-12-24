@@ -17,6 +17,7 @@ import { type EgressRoute, RouteCredentialError, type RouteObserver } from '../s
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { registerSecret, unregisterSecret } from '../secrets/redact.ts';
 import { signV4, uriEncode } from '../storage/s3-sign.ts';
+import type { CodexLatch } from './codex-exec-gate.ts';
 import type { BoxLevel } from './config-dir.ts';
 import {
   anthropicRequestFilter,
@@ -411,6 +412,12 @@ export interface ModelRouteOptions {
   observe?: RouteObserver;
   /** B6: a constructor test hook only; it reports and never changes what is refused or stripped. */
   capture?: ModelCapture;
+  /** GWP-622: the Codex DevOps route's profile of the Responses filter (provider `openai` routes only). */
+  profile?: 'codex';
+  /** GWP-622: the latch the Codex profile filter and the response gate share. */
+  latch?: CodexLatch;
+  /** GWP-622: checks the model's answer before the box gets it (provider routes only; absent everywhere else). */
+  responseGate?: EgressRoute['responseGate'];
   /** GWP-560 test hook: the Bedrock bearer header (default `BEDROCK_BOX_AUTH`). Never set by production callers. */
   bedrockAuth?: BedrockBoxAuth;
 }
@@ -577,7 +584,13 @@ function providerProxyPlan(
       upstream,
       allowPaths,
       ...(allowQuery ? { allowQuery } : {}),
-      requestFilter: providerRequestFilter({ dialect, ...capture }),
+      requestFilter: providerRequestFilter({
+        dialect,
+        ...capture,
+        ...(o.profile ? { profile: o.profile } : {}),
+        ...(o.latch ? { latch: o.latch } : {}),
+      }),
+      ...(o.responseGate ? { responseGate: o.responseGate } : {}),
       ...(o.observe ? { observe: o.observe } : {}),
       headers,
       bearer,

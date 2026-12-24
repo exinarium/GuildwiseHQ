@@ -10,6 +10,7 @@ import {
   ConsultationTurnKind,
   ConsultationTurnRole,
 } from '../consultations/index.ts';
+import { ConsultationKind, RoutingReasonSchema } from '../consultations/routing.ts';
 import { defineEvent, Id, IsoDate } from './define.ts';
 
 /** Consultations (appended to the consultation stream; the projection keeps `consultations` and its child tables). */
@@ -27,6 +28,18 @@ export const consultationEvents = [
       limits: z.object({ maxRounds: z.number().int().min(1), deadlineAt: IsoDate }),
       parentId: Id.optional(),
       depth: z.number().int().nonnegative(),
+      /** GWP-615: advice (GWP-614), the colleague step of a card question, a file order or a group. */
+      kind: ConsultationKind.optional(),
+      /** GWP-615: the asking shift's card (the consultation shows on its brief, also when it is about another card). */
+      askerCardId: Id.optional(),
+      /** GWP-615: the card question this consultation carries (kind `question`). */
+      deskItemId: Id.optional(),
+      /** GWP-615: `--about-file`. */
+      file: z.string().min(1).max(500).optional(),
+      /** GWP-615: why each answerer was chosen, aligned with `answererAgentIds`. */
+      routing: z.array(RoutingReasonSchema.nullable()).max(10).optional(),
+      /** GWP-615: the proposal the opening counts as (a file order: the asker proposes and agrees). */
+      proposal: z.record(z.string(), z.unknown()).optional(),
       at: IsoDate,
     }),
   ),
@@ -44,6 +57,14 @@ export const consultationEvents = [
       /** The status the turn leaves the consultation in (the state machine's result). */
       status: z.enum(['open', 'running', 'awaiting_asker']).optional(),
       roundsUsed: z.number().int().nonnegative().optional(),
+      /** GWP-615: a group turn's state after it (the current proposal and who agrees or voted no answer). */
+      group: z
+        .object({
+          proposal: z.record(z.string(), z.unknown()).nullable(),
+          agreed: z.array(Id).max(10),
+          noAnswer: z.array(Id).max(10),
+        })
+        .optional(),
       at: IsoDate,
     }),
   ),
@@ -87,6 +108,28 @@ export const consultationEvents = [
       reason: ConsultationEndReason,
       detail: z.string().max(2000).optional(),
       roundsUsed: z.number().int().nonnegative().optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** GWP-615: a consultation that ended without an answer went on to the next step of the chain (Ada, or the owner). */
+  defineEvent(
+    'ConsultationEscalated',
+    z.object({
+      consultationId: Id,
+      toStep: z.enum(['ada', 'owner']),
+      deskItemId: Id,
+      at: IsoDate,
+    }),
+  ),
+  /** GWP-615: the order two agents agreed on was applied as a card dependency (or could not be, with the reason). */
+  defineEvent(
+    'ConsultationOrderApplied',
+    z.object({
+      consultationId: Id,
+      firstCardId: Id,
+      thenCardId: Id,
+      applied: z.boolean(),
+      reason: z.string().max(500).optional(),
       at: IsoDate,
     }),
   ),

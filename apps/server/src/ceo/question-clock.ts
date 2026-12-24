@@ -7,10 +7,12 @@ import {
   QUESTION_CLOCK,
   streamId,
 } from '@aom/shared';
-import { cardMessage } from '../commands/common.ts';
+import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { isOwnerOnlyItem, nextRoute, triedAgents } from '../commands/escalation.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import { escalateStalled } from '../dispatcher/questions.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
 import { releaseHeldEvents } from './held-release.ts';
@@ -316,14 +318,100 @@ async function passOn(
     // A design approval kept for Ada at Hands-off is not a question and never goes to the owner this way.
     if ((await designHoldsKeptForAda(ctx.pool, [item.id])).size > 0) return null;
     const why = `Ada could not take it within ${QUESTION_CLOCK.firstActionMinutes} minutes: ${await ceoBusyReason(ctx, orgId, ceoAgentId, now)}`;
-    const n = await withAppendTx(ctx.pool, async (tx) => {
-      const events = await releaseHeldEvents(tx, [item.id], why);
+    return withAppendTx(ctx.pool, async (tx) => {
+      // GWP-615 (4.10, the owner's note): the colleague who knows most is asked before the owner. Owner-only questions
+      // and questions nobody can take are released to the Desk as before.
+      const rerouted = await rerouteHeldToColleague(ctx, tx, item, ceoAgentId, why, now);
+      if (rerouted) return rerouted;
+      const events = await releaseHeldEvents(
+        tx,
+        [item.id],
+        isOwnerOnlyItem(item) ? why : `${why}; no colleague could take it`,
+      );
       await ctx.store.append(events, { tx });
-      return events.length;
+      return events.length > 0 ? why : null;
     });
-    return n > 0 ? why : null;
   }
   return null;
+}
+
+/**
+ * A question held for Ada that she missed goes to a colleague (4.10): the hold ends (`released`) and the question is
+ * passed on to the colleague in the same transaction, marked `adaMissed` so a colleague's failure goes straight to the
+ * owner's Desk. Returns the reason, or null when it stays for the Desk (owner-only, or no colleague).
+ */
+async function rerouteHeldToColleague(
+  ctx: Ctx,
+  tx: Tx,
+  item: Row,
+  ceoAgentId: string,
+  why: string,
+  now: Date,
+): Promise<string | null> {
+  if (isOwnerOnlyItem(item)) return null;
+  const route = await nextRoute(ctx, tx, {
+    orgId: item.org_id,
+    projectId: item.project_id ?? null,
+    cardId: item.card_id ?? null,
+    askerAgentId: item.asked_by_agent_id ?? null,
+    askerRole: item.asked_by_role ?? null,
+    from: 'raise',
+    tried: [ceoAgentId, ...triedAgents(item)],
+    topic: item.topic ?? null,
+    subkind: item.subkind ?? null,
+  });
+  if (route.level !== 'peer' || !route.routedAgentId) return null;
+  const released = await releaseHeldEvents(tx, [item.id], why);
+  if (!released.length) return null;
+  const reason = route.reason ? ` (${route.reason.text})` : '';
+  const note = `${why}; asked ${route.agentName} (${route.agentRole}) at ${now.toISOString().slice(11, 16)}${reason}`;
+  const card = item.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]) : undefined;
+  await ctx.store.append(
+    [
+      ...released,
+      {
+        streamId: streamId.desk(item.id),
+        event: {
+          type: 'QuestionEscalated',
+          payload: {
+            deskItemId: item.id,
+            routedTo: 'agent',
+            routedAgentId: route.routedAgentId,
+            note,
+            chainLevel: 'peer',
+            adaMissed: {
+              at: now.toISOString(),
+              colleagueAgentId: route.routedAgentId,
+              ...(route.agentName ? { colleagueName: route.agentName } : {}),
+            },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id),
+      },
+      ...(card
+        ? [
+            cardMessage(card, { kind: 'system' }, 'system', `The question went to a colleague: ${note}`, {
+              deskItemId: item.id,
+            }),
+          ]
+        : []),
+    ],
+    { tx },
+  );
+  if (item.asked_by_agent_id)
+    await startColleagueStep(ctx, tx, {
+      orgId: item.org_id,
+      projectId: item.project_id ?? null,
+      cardId: item.card_id ?? null,
+      deskItemId: item.id,
+      askerAgentId: item.asked_by_agent_id,
+      colleagueAgentId: route.routedAgentId,
+      question: String(item.body || item.title),
+      options: ((item.options ?? []) as Array<{ label?: string }>).flatMap((o) => (o.label ? [o.label] : [])),
+      routing: route.reason ?? null,
+    });
+  return note;
 }
 
 async function ceoBusyReason(ctx: Ctx, orgId: string, ceoAgentId: string, now: Date): Promise<string> {

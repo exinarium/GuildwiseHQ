@@ -170,6 +170,7 @@ const BOOLEAN_FLAGS = new Set([
   'dev',
   'shell-check',
   'no-wait',
+  'group',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -364,6 +365,18 @@ function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): s
   if (required && (text === undefined || !text.trim()))
     throw new UsageError(`--${key} "<text>" or --${key}-file <path> is required`);
   return text;
+}
+
+/**
+ * A card order given as `--<key> FIRST THEN` (the second ref is the next positional) or `--<key> FIRST,THEN`:
+ * `first` goes before `after`.
+ */
+function consultOrderOf(p: Parsed, key: string, usage: string): { first: string; after: string } | undefined {
+  const v = one(p, key);
+  if (v === undefined) return undefined;
+  const [first, after] = v.includes(',') ? v.split(',', 2) : [v, p.positionals[1]];
+  if (!first?.trim() || !after?.trim() || v === 'true') throw new UsageError(usage);
+  return { first: first.trim(), after: after.trim() };
 }
 
 function ipc(ctx: AomContext): { url: string; token: string } {
@@ -1418,6 +1431,7 @@ const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostic
        aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)
        aom ceo recommend --item <desk id> [--option <o1>|--text "..."] --reason "..." --confidence 0.0-1.0  |  --action <name> [--<param> <value>]... --reason "..." --confidence ...
        aom ceo notify --kind needs_you|urgent|task_done --text "..." [--title "..."] [--task <id>] [--item <id>] [--request <devops request id>]
+       aom ceo delegate (--title "..." [--request "<owner's words>"] | --task <id>) --route devops|consult|card|repair|self|owner --why "<one line>" [route flags] --reason "..." --confidence <0-1> [--dry-run]
        aom ceo task create --title "..." [--request "..."] [--due <iso>] | task update --id <id> [--status s] [--note "..."] [--watch card:<id>]... | task list
        aom ceo memory propose --text "..." --source owner_chat|desk:<item id> [--kind rule|preference|fact] [--quote "..."]
        aom ceo review-reply --item <desk item id> --agree|--disagree --reflection "<what you got wrong and why>" --lesson "<rule for next time>" [--card-changes "<comments on the BA's proposed cards>"]   (a decision_review wake)
@@ -1487,6 +1501,54 @@ function readCommands(text: string): string[] {
 
 const sleepOf = (ctx: AomContext) =>
   ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+
+/** The flags of `aom ceo delegate` itself; every other flag is a param of the route's action. */
+const DELEGATE_FLAGS = new Set(['task', 'title', 'request', 'route', 'who', 'why', 'text-file']);
+
+/**
+ * `aom ceo delegate`: who does an owner's request. The route's own flags become its action's params (devops: the `devops`
+ * flags; consult: `--agent`, `--question`, ...; card: the `intake` flags; repair: `--action` plus that action's flags;
+ * owner: `--matter`, `--key`, `--question`; self: `--result`). The server posts the one-line route and follows it.
+ */
+export function delegateRpc(p: Parsed, text?: string): Record<string, unknown> {
+  const route = one(p, 'route');
+  const why = one(p, 'why');
+  if (!route || !why)
+    throw new UsageError(
+      '--route <devops|consult|card|repair|self|owner> and --why "<one line>" are required',
+    );
+  if (!one(p, 'task') && !one(p, 'title'))
+    throw new UsageError('--task <id> or --title "<request>" is required');
+  const rest = ceoParams(p, new Set([...CEO_CONTROL_FLAGS, ...DELEGATE_FLAGS]));
+  if (text !== undefined) rest.text = text;
+  let params: Record<string, unknown> = rest;
+  if (route === 'repair') {
+    const { action, ...actionParams } = rest;
+    params = { action, params: actionParams };
+  } else if (route === 'owner') {
+    const { matter, key, question } = rest;
+    params = { matter: { kind: matter, ...(key ? { key } : {}) }, question };
+  } else if (route === 'consult' && typeof rest.agent === 'string') params = { ...rest, agent: [rest.agent] };
+  return {
+    op: 'delegate',
+    ...(one(p, 'task') ? { task: one(p, 'task') } : {}),
+    ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+    ...(one(p, 'request') ? { request: one(p, 'request') } : {}),
+    route,
+    ...(one(p, 'who') ? { who: one(p, 'who') } : {}),
+    why,
+    params,
+    ...ceoReasonedOr(p, why),
+    dryRun: has(p, 'dry-run'),
+  };
+}
+
+async function ceoDelegate(ctx: AomContext, p: Parsed): Promise<number> {
+  const text = textFlag(ctx, p, 'text', false) as string | undefined;
+  const r = (await rpc(ctx, 'ceo', delegateRpc(p, text))) as { status?: string };
+  ceoPrint(ctx, p, r);
+  return r.status === 'refused' ? 1 : 0;
+}
 
 /**
  * `aom ceo devops ... [--wait <sec>]` (docs/design/ceo-front-door.md section 8): files the DevOps request through the `devops`
@@ -1848,6 +1910,8 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
     }
     case 'devops':
       return ceoDevops(ctx, p);
+    case 'delegate':
+      return ceoDelegate(ctx, p);
     case 'draft-cards': {
       const project = one(p, 'project');
       const file = one(p, 'file');
@@ -3006,24 +3070,52 @@ const VERBS: Record<string, Verb> = {
   consult: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom consult answer|decide|no-answer|clarify --text "<text>" | ask --agent <name> --question "<question>" [--wait 5m] | show <id>';
-    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify'> = {
+      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
+    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree'> = {
       answer: 'answer',
       decide: 'decision',
       'no-answer': 'no_answer',
       clarify: 'clarify',
+      agree: 'agree',
     };
     const print = (r: unknown): number => {
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
       return 0;
     };
     const op = sub ? ops[sub] : undefined;
-    if (op) return report(ctx, { kind: 'consult', op, text: textFlag(ctx, p, 'text', true) as string });
+    if (op) {
+      const order = consultOrderOf(p, 'order', usage);
+      return report(ctx, {
+        kind: 'consult',
+        op,
+        text: textFlag(ctx, p, 'text', op !== 'agree') ?? 'Agreed.',
+        ...(order ? { order } : {}),
+      });
+    }
+    if (sub === 'reply') {
+      const id = one(p, 'id');
+      const text = textFlag(ctx, p, 'text', true) as string;
+      if (!id || !text.trim()) throw new UsageError(usage);
+      return print(await rpc(ctx, 'consult.reply', { id, text: text.trim() }));
+    }
     if (sub === 'ask') {
       const agent = one(p, 'agent');
       const question = textFlag(ctx, p, 'question', true) as string;
-      if (!agent || !question.trim()) throw new UsageError(usage);
-      const asked = await rpc(ctx, 'consult.ask', { agent, question: question.trim() });
+      if (!question.trim()) throw new UsageError(usage);
+      const proposeOrder = consultOrderOf(p, 'propose-order', usage);
+      const params: Record<string, unknown> = { question: question.trim() };
+      if (agent) params.agent = agent;
+      for (const [flag, key] of [
+        ['about-card', 'aboutCard'],
+        ['about-branch', 'aboutBranch'],
+        ['about-file', 'aboutFile'],
+        ['topic', 'topic'],
+      ] as const) {
+        const v = one(p, flag);
+        if (v?.trim()) params[key] = v.trim();
+      }
+      if (proposeOrder) params.proposeOrder = proposeOrder;
+      const asked = await rpc(ctx, 'consult.ask', params);
       const wait = one(p, 'wait');
       if (wait === undefined) return print(asked);
       const minutes = wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0);

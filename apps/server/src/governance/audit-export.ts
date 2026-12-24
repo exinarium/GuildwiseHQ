@@ -30,6 +30,9 @@ const SYSTEM_AUDIT_TYPES = [
   // A consultation's start and end (who asked whom about what, and the outcome); the turns stay out of the export.
   'ConsultationOpened',
   'ConsultationEnded',
+  // Where a question went next after a consultation, and a card order agreed in one.
+  'ConsultationEscalated',
+  'ConsultationOrderApplied',
 ];
 const NOT_AUDIT = (col = 'e.type'): string =>
   `NOT (${col} = ANY(ARRAY['ThreadMessagePosted','ChatRead','UserWhatsNewSeen','UserDigestPreferenceSet','ChatThreadModelSet','ChatThreadDirsSet']) OR ${col} ~ '(Draft|Note|Seen|Read)(Updated|Saved|Added|Removed|Merged|Voted|Discarded)?$')`;

@@ -80,6 +80,8 @@ const config = defineConfig({
     // DevOps on every runtime and backend: its own Owner and a paired mock workstation (no runner process) whose runtimes the
     // spec writes; opencode and a gateway are accepted, the rest refused naming the guarantees.
     { name: 'devops-runtimes', testMatch: 'devops-runtimes.spec.ts', dependencies: ['auth'] },
+    // DevOps on Codex stays refused (the exec tool form): its own Owner and a paired mock workstation with a runner process.
+    { name: 'devops-codex-refused', testMatch: 'devops-codex-refused.spec.ts', dependencies: ['auth'] },
     { name: 'sharing', testMatch: 'sharing.spec.ts', dependencies: ['devops'] },
     { name: 'test-loop', testMatch: 'test-loop.spec.ts', dependencies: ['sharing'] },
     { name: 'research', testMatch: 'research.spec.ts', dependencies: ['sharing'] },
@@ -109,6 +111,8 @@ const config = defineConfig({
     { name: 'boardroom', testMatch: 'boardroom.spec.ts', dependencies: ['auth'] },
     // Consultations (a read-only question to a colleague without a card): its own owner with Ada, a mock runner, two projects.
     { name: 'consultations', testMatch: 'consultations.spec.ts', dependencies: ['auth'] },
+    // Agents ask each other: routing to who knows most, colleague → Ada → owner, a file order, a group, owner-only asks.
+    { name: 'consultation-chain', testMatch: 'consultation-chain.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
     { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },

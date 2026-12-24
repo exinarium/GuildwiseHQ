@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { sealLarge } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
-import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import {
   buildOpencodeCommand,
   DUMMY_KEY,
@@ -1199,6 +1199,21 @@ describe('GWP-625: the CEO read box on opencode', () => {
     expect(l.replaceShell).toBe(true);
     expect(l.noShellHosts).toBe(true);
     expect(l.extraHosts).toEqual([]);
+    // GWP-638: the CLI of the read box gets no variable that makes bash run a startup file or an imported function
+    const cliEnv = harnessCliEnv({
+      ...l,
+      cmd: {
+        ...l.cmd,
+        env: {
+          ...l.cmd.env,
+          BASH_ENV: '/h/x',
+          ENV: '/h/y',
+          SHELLOPTS: 'xtrace',
+          'BASH_FUNC_aom%%': '() { :; }',
+        },
+      },
+    });
+    for (const k of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASH_FUNC_aom%%']) expect(cliEnv[k], k).toBeUndefined();
     const cfg = JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
     expect(cfg.permission.external_directory).toMatchObject({
       '*': 'deny',
