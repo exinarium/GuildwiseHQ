@@ -53,7 +53,7 @@ class FakeService implements MergeCheckService {
   views: MergeCheckJobView[] = [];
   known = false;
   down = false;
-  logs: Record<string, string> = {};
+  logTexts: Record<string, string> = {};
   constructor(private readonly final: MergeCheckResult) {}
   private view(state: MergeCheckJobView['state']): MergeCheckJobView {
     return {
@@ -82,8 +82,8 @@ class FakeService implements MergeCheckService {
     this.cancelled.push(id);
     return true;
   }
-  async log(_id: string, name: string) {
-    return this.logs[name] ?? null;
+  async logs(_id: string, name: string) {
+    return this.logTexts[name] ?? null;
   }
 }
 
@@ -136,7 +136,7 @@ describe('mergecheck.run', () => {
         suites: [failed, { ...failed, name: 'web', outcome: 'passed', failed: 0, log: 'web.log' }] as never,
       }),
     );
-    s.logs = { 'unit.log': 'x'.repeat(10) + 'END', 'web.log': 'passing' };
+    s.logTexts = { 'unit.log': 'x'.repeat(10) + 'END', 'web.log': 'passing' };
     const r = await commands(s).run(payload());
     expect(r.logs).toEqual([{ suite: 'unit', text: 'xxxxxxxxxxEND' }]);
   });
@@ -168,7 +168,7 @@ describe('mergecheck.run', () => {
       ...s,
       submit: (j) => s.submit(j),
       cancel: (id) => s.cancel(id),
-      log: (id, n) => s.log(id, n),
+      logs: (id, n) => s.logs(id, n),
       get: async () => {
         polls++;
         if (polls === 1) return null;
