@@ -16,6 +16,7 @@ import {
   DESIGN_GATE_REASON_TEXT,
   type DesignGateReason,
   designApprovalDto,
+  type GroupReservation,
   getStage,
   isBusinessWorkflowKey,
   movableStages,
@@ -52,6 +53,12 @@ import {
   spendBriefs,
 } from '../costs/index.ts';
 import { escapeLike, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
+import {
+  affinityInForceSql,
+  groupHoldSql,
+  ONLINE_WINDOW_MS,
+  stageRoleSql,
+} from '../dispatcher/candidates.ts';
 import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { notFound } from '../errors.ts';
 import { delegationSteps } from '../sessions/delegate-grants.ts';
@@ -480,8 +487,9 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
 
 /**
  * What the board cards say beyond workability and back-off (T1): the reason behind "Blocked" (the desk item holding
- * the card), open hygiene findings on the card's repository, and the project's budget when it is at the warning level
- * or beyond. Each map is keyed by card id and holds only cards that have something to say.
+ * the card), the group reservation holding a queued build card for its builder, open hygiene findings on the card's
+ * repository, and the project's budget when it is at the warning level or beyond. Each map is keyed by card id and holds
+ * only cards that have something to say.
  */
 export async function boardNotices(
   ctx: Ctx,
@@ -490,6 +498,7 @@ export async function boardNotices(
   cards: Row[],
 ): Promise<{
   blocked: Map<string, BlockedReason>;
+  reserved: Map<string, GroupReservation>;
   hygiene: Map<string, CardHygiene[]>;
   budget: CardBudget | null;
 }> {
@@ -509,6 +518,10 @@ export async function boardNotices(
       else blocked.set(h.card_id, { deskItemId: h.id, kind: h.kind, title: h.title, others: 0 });
     }
   }
+  const reserved = await groupReservations(
+    ctx,
+    cards.filter((c) => c.status === 'queued' && c.group_id).map((c) => c.id as string),
+  );
   const hygiene = new Map<string, CardHygiene[]>();
   const repoIds = [
     ...new Set(cards.filter((c) => c.repo_id && c.status !== 'done').map((c) => c.repo_id as string)),
@@ -548,7 +561,47 @@ export async function boardNotices(
     if (b.state === 'warning' || b.state === 'paused' || b.state === 'overridden')
       budget = { state: b.state, percent, resetsAt: b.resetsAt, canEdit: b.canEdit };
   }
-  return { blocked, hygiene, budget };
+  return { blocked, reserved, hygiene, budget };
+}
+
+/**
+ * The queued build cards (of `cardIds`) a group reservation holds for its builder, with the same SQL as the dispatcher
+ * (candidates.ts groupHoldSql), so the board names the builder exactly while the dispatcher waits for it: who, the card
+ * of the same group it is building (none when free) and whether it is online.
+ */
+async function groupReservations(ctx: Ctx, cardIds: string[]): Promise<Map<string, GroupReservation>> {
+  const out = new Map<string, GroupReservation>();
+  if (cardIds.length === 0) return out;
+  const now = ctx.clock.now();
+  const held = await rows(
+    ctx.pool,
+    `SELECT c.id AS card_id, h.agent_id, h.name, h.until, h.online, w.id AS working_id, w.ref AS working_ref
+       FROM cards c
+       JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+       CROSS JOIN LATERAL (
+         SELECT ga.id AS agent_id, ga.name, g.until,
+                EXISTS (SELECT 1 FROM workstations ws WHERE ws.id = ga.workstation_id AND ws.connected
+                          AND ws.last_seen_at > $3) AS online
+           FROM ${groupHoldSql('$2::timestamptz')}) h
+       LEFT JOIN LATERAL (
+         SELECT hc.id, hc.ref FROM cards hc
+          WHERE hc.claimed_by_agent_id = h.agent_id AND hc.claim_id IS NOT NULL AND hc.id <> c.id
+            AND hc.project_id = c.project_id AND hc.group_id = c.group_id
+          ORDER BY hc.claimed_at DESC LIMIT 1) w ON true
+      WHERE c.id = ANY($1::uuid[]) AND c.status = 'queued' AND c.claim_id IS NULL AND c.group_id IS NOT NULL
+        AND ${stageRoleSql('c', 'st')} = 'builder'
+        AND NOT ${affinityInForceSql('$2::timestamptz')}`,
+    [cardIds, now, new Date(now.getTime() - ONLINE_WINDOW_MS)],
+  );
+  for (const h of held)
+    out.set(h.card_id, {
+      agentId: h.agent_id,
+      name: h.name,
+      workingOn: h.working_id ? { id: h.working_id, ref: h.working_ref } : null,
+      online: !!h.online,
+      until: iso(h.until) as string,
+    });
+  return out;
 }
 
 /** Cards finished before this moment are archived: they are off the board and listed in the project's archive. */
@@ -799,6 +852,9 @@ export async function getBoard(
       ...(heldIds.includes(c.id) ? { designHeld: { waitingFor: heldRefs.get(c.id) ?? [] } } : {}),
       phase: c.phase_id ? { id: c.phase_id, ref: c.phase_ref, assignment: c.phase_assignment } : null,
       ...(notices.blocked.has(c.id) ? { blockedReason: notices.blocked.get(c.id) as BlockedReason } : {}),
+      ...(notices.reserved.has(c.id)
+        ? { groupReservation: notices.reserved.get(c.id) as GroupReservation }
+        : {}),
       waitingOnYou: waitingOnYou.get(c.id) ?? [],
       ...(notices.hygiene.has(c.id) ? { hygiene: notices.hygiene.get(c.id) as CardHygiene[] } : {}),
       // A paused budget holds back what is still queued; a warning or override matters to anything not finished.

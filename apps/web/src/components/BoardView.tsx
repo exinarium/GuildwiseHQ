@@ -11,6 +11,7 @@ import { BackoffBadge } from './BackoffBadge.tsx';
 import {
   BlockedReasonNotice,
   BudgetNotice,
+  GroupReservationNotice,
   HygieneNotice,
   WaitingOnYouNotice,
   waitingIdsOf,
@@ -202,6 +203,7 @@ export function CardTile({
       <DesignHeldBadge held={card.designHeld} />
       <WaitingOnYouNotice card={card} />
       <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
+      <GroupReservationNotice reservation={card.groupReservation} />
       <BudgetNotice budget={card.budget} projectId={projectId} />
       <HygieneNotice findings={card.hygiene} projectId={projectId} />
       <BackoffBadge backoff={card.backoff} banner />

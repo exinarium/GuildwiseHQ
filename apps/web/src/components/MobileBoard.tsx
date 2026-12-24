@@ -6,7 +6,12 @@ import { BRAND } from '../brand.ts';
 import { DEFAULT_PRIORITY, priorityLabel, priorityLevel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
 import { ageLabel } from '../lib/time.ts';
-import { BlockedReasonNotice, WaitingOnYouNotice, waitingIdsOf } from './BoardCardNotices.tsx';
+import {
+  BlockedReasonNotice,
+  GroupReservationNotice,
+  WaitingOnYouNotice,
+  waitingIdsOf,
+} from './BoardCardNotices.tsx';
 import { MoveToSheet } from './cards/MoveToSheet.tsx';
 import { DesignHeldBadge } from './DesignHeldBadge.tsx';
 import { AgentAvatar } from './Face.tsx';
@@ -107,10 +112,11 @@ function CardRow({
           </div>
           <DesignHeldBadge held={card.designHeld} />
         </Link>
-        {((card.waitingOnYou?.length ?? 0) > 0 || !!card.blockedReason) && (
+        {((card.waitingOnYou?.length ?? 0) > 0 || !!card.blockedReason || !!card.groupReservation) && (
           <div className="px-3 pb-3">
             <WaitingOnYouNotice card={card} />
             <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
+            <GroupReservationNotice reservation={card.groupReservation} />
           </div>
         )}
       </div>

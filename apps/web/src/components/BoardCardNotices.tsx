@@ -1,5 +1,6 @@
 import { type BoardCard, HYGIENE_PROBLEM_LABEL, type HygieneProblemKind } from '@aom/shared';
 import { Link } from 'react-router';
+import { formatDateTime } from '../lib/time.ts';
 import { CardNotice } from './CardNotice.tsx';
 
 const FIX = 'font-medium underline';
@@ -55,6 +56,25 @@ export function BlockedReasonNotice({
           Answer on the desk
         </Link>
       }
+    />
+  );
+}
+
+/** A queued build card held for its group's builder: who, and what that builder is doing. */
+export function GroupReservationNotice({ reservation }: { reservation: BoardCard['groupReservation'] }) {
+  if (!reservation) return null;
+  const { name, workingOn } = reservation;
+  const summary = workingOn
+    ? `Reserved for ${name}, who works on ${workingOn.ref} of the same group`
+    : reservation.online
+      ? `Reserved for ${name} (free, will be offered next)`
+      : `Reserved for ${name}, who is offline (until ${formatDateTime(reservation.until)} at the latest)`;
+  return (
+    <CardNotice
+      testId="group-reservation"
+      level="warning"
+      summary={summary}
+      detail={`The group's cards go to one builder in order. If ${name} starts other work, any builder who may take this card can claim it.`}
     />
   );
 }

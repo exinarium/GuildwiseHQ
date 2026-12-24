@@ -179,10 +179,36 @@ const E = eligibility(PARAM_AGENT);
  * claim it: a large card reserved for a junior (small only) waited until the reservation expired while every free
  * builder was turned away.
  */
-const reserveHolderCanTake = (a: string): string =>
+export const reserveHolderCanTake = (a: string): string =>
   `(st.claim_role = 'builder' OR NOT (${a}.id = ANY (c.excluded_agent_ids)))
    AND (c.risk_tier IS NULL OR c.risk_tier = ANY (ARRAY(SELECT jsonb_array_elements_text(
          COALESCE(${a}.permissions->'riskTiers', '["small","large"]'::jsonb)))))`;
+
+/**
+ * Card affinity in force on card `c` at `now`: valid, and its agent is active, unpaused and may take the card. The
+ * affinity clause then decides alone who claims the card (it is more specific than a group reservation).
+ */
+export const affinityInForceSql = (now: string): string =>
+  `(c.affinity_agent_id IS NOT NULL AND c.affinity_until IS NOT NULL AND c.affinity_until > ${now}
+    AND EXISTS (SELECT 1 FROM agents aa WHERE aa.id = c.affinity_agent_id AND aa.status = 'active'
+                 AND aa.paused_at IS NULL AND ${reserveHolderCanTake('aa')}))`;
+
+/**
+ * The group reservation that holds build card `c` (stage `st`) for its holder at `now`: a `FROM`/`WHERE` body naming the
+ * reservation `g` and its holder `ga`. It holds while it is valid, the holder is active, unpaused and may take the card,
+ * and the holder is free (no open claim) or building a card of the same group. A holder busy outside the group does not
+ * hold it. Shared by the candidate query, the claim's hand-over guard and the board's reservation notice, so the three
+ * never disagree.
+ */
+export const groupHoldSql = (now: string): string => `card_groups g
+  JOIN agents ga ON ga.id = g.builder_agent_id AND ga.status = 'active' AND ga.paused_at IS NULL
+ WHERE g.project_id = c.project_id AND g.group_id = c.group_id AND g.until > ${now}
+   AND ${reserveHolderCanTake('ga')}
+   AND (NOT EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
+                     AND hc.id <> c.id
+                     AND (hc.project_id <> c.project_id OR hc.group_id IS DISTINCT FROM c.group_id))
+        OR EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
+                     AND hc.id <> c.id AND hc.project_id = c.project_id AND hc.group_id = c.group_id))`;
 
 /**
  * The builder who most recently worked card `c` at a build stage (its card shifts; a shift the runner turned away does
@@ -228,13 +254,14 @@ WHERE c.status = 'queued'
        OR c.affinity_agent_id = $1
        OR NOT EXISTS (SELECT 1 FROM agents aa WHERE aa.id = c.affinity_agent_id AND aa.status = 'active'
                        AND aa.paused_at IS NULL AND ${reserveHolderCanTake('aa')}))
-  -- Group builder affinity (lean team): the first builder of a group keeps the rest of its build cards, a hard clause, until it
-  -- is gone or paused or the assignment expired. Review, test and the other roles are not held back.
-  AND (c.group_id IS NULL OR ${stageRoleSql('c', 'st')} IS DISTINCT FROM 'builder' OR NOT EXISTS (
-        SELECT 1 FROM card_groups g JOIN agents ga ON ga.id = g.builder_agent_id AND ga.status = 'active' AND ga.paused_at IS NULL
-         WHERE g.project_id = c.project_id AND g.group_id = c.group_id AND g.until > $9::timestamptz
-           AND ${reserveHolderCanTake('ga')}
-           AND g.builder_agent_id <> $1))
+  -- Group reservation (lean team): the group's builder (the last one to claim one of its cards at a build stage) keeps its
+  -- queued build cards, a hard clause, while the reservation is valid, the builder is active, unpaused and may take the
+  -- card, and the builder is free or building a card of the same group (groupHoldSql). A builder busy outside the group
+  -- holds nothing: any builder the other clauses allow may claim the card, and that claim moves the reservation (claim.ts).
+  -- A card affinity in force decides alone. Review, test and the other roles are not held back.
+  AND (c.group_id IS NULL OR ${stageRoleSql('c', 'st')} IS DISTINCT FROM 'builder'
+       OR ${affinityInForceSql('$9::timestamptz')}
+       OR NOT EXISTS (SELECT 1 FROM ${groupHoldSql('$9::timestamptz')} AND g.builder_agent_id <> $1))
   -- A project over its monthly budget or paused by an Owner/Admin starts nothing new (running shifts finish):
   -- dispatcher/project-hold.ts. This one query also guards the claim (isCandidate), so a claim for a paused project is refused.
   AND NOT ${projectHeldSql('p', '$9')}
