@@ -9,6 +9,8 @@ import {
   DESK_SUBKIND,
   type FinishWithGapParams,
   FinishWithGapParamsSchema,
+  GAP_LIST_CHANGED,
+  GAP_LIST_UNCONFIRMED,
   type GapReasonClass,
   gapFinishRefusal,
   gapNeedsCheckRun,
@@ -25,7 +27,13 @@ import {
   openConsultation,
   recordAskerReply,
 } from '../commands/consultations.ts';
-import { type GapDecision, resolveRequirementGapIn } from '../commands/finalize.ts';
+import {
+  type GapDecision,
+  gapListedAt,
+  gapListKey,
+  gapListOf,
+  resolveRequirementGapIn,
+} from '../commands/finalize.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentByName, cardOf, ceoBy, itemScope, refuse, truncate } from './actions.ts';
@@ -254,11 +262,18 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       involvement: { matter: 'finish_without', basis: switchBasis(stored, 'finish_without') },
     };
     if (p.decision === 'keep_open') return { ...routed, data: { item, gaps: [] } };
-    const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+    const missing = gapListOf(item);
+    // The list she read (or, without one, the list at her call, pinned into the stored params) is the list execute and
+    // a later accept act on: resolveRequirementGapIn refuses another one under the item lock.
+    const listKey = gapListKey(missing);
+    if (p.listKey && p.listKey !== listKey) return { ...base, refuse: GAP_LIST_CHANGED };
+    if (!p.listKey && env.acceptedFrom) return { ...base, refuse: GAP_LIST_UNCONFIRMED };
     const rule = gapFinishRefusal(missing, p.gaps);
     if (rule) return { ...base, refuse: rule };
     // A security item or a check that never ran: the recorded check run must exist, never skipped.
     const runs = new Map<string, CheckRunRecord>();
+    // A run must finish after the list was last set: a rewrite raises the gap again.
+    const raisedAt = await gapListedAt(env.ctx.pool, item);
     for (const g of p.gaps) {
       const m = missing[g.item - 1] as ChecklistItem;
       if (!gapNeedsCheckRun(m, g)) continue;
@@ -269,7 +284,7 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       const bad = checkRunRefusal(run, {
         runId,
         cardId: card.id as string,
-        raisedAt: new Date(item.created_at as string | Date),
+        raisedAt,
         headSha: (card.head_sha as string | null) ?? null,
       });
       if (bad) return { ...base, refuse: `item ${g.item}: ${bad}` };
@@ -286,7 +301,7 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
           checkRun: run ? { id: run.id, status: run.status } : null,
         };
       });
-    return { ...routed, data: { item, gaps } };
+    return { ...routed, ...(p.listKey ? {} : { pinParams: { listKey } }), data: { item, gaps, listKey } };
   },
   async execute(env, p, pr) {
     const item = pr.data?.item as { id: string };
@@ -300,19 +315,32 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       ]);
       if (!locked) return;
       closed = true;
-      ws = await resolveRequirementGapIn(env.ctx, tx, env.owner, locked, resolution, p.note, {
-        kind: 'ceo',
-        agentId: env.agentId,
-        agentName: env.agentName,
-        gaps,
-      });
+      const listKey = resolution === 'approved' ? ((pr.data?.listKey as string | undefined) ?? null) : null;
+      // The owner who accepted her recommendation decides as the owner, with her gaps (as actions12 does).
+      ws = await resolveRequirementGapIn(
+        env.ctx,
+        tx,
+        env.owner,
+        locked,
+        resolution,
+        p.note,
+        listKey,
+        env.acceptedFrom
+          ? { kind: 'owner', gaps, recommendedBy: env.agentName }
+          : { kind: 'ceo', agentId: env.agentId, agentName: env.agentName, gaps },
+      );
       await env.ctx.store.append(
         [
           {
             streamId: streamId.desk(item.id),
             event: {
               type: 'DeskItemResolved',
-              payload: { deskItemId: item.id, resolution, note: p.note, by: ceoBy(env) },
+              payload: {
+                deskItemId: item.id,
+                resolution,
+                note: p.note,
+                by: env.acceptedFrom ? { kind: 'user', userId: env.owner.id } : ceoBy(env),
+              },
             },
             actor: userActor(env.owner.id),
             scope: itemScope(locked),

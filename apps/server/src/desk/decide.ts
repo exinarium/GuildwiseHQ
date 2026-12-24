@@ -52,7 +52,7 @@ export async function decideDeskChoice(
   const choice = decision.choices.find((ch) => ch.id === req.choiceId);
   if (!choice) throw notFound(`'${req.choiceId}' is not one of this item's choices`);
   const note = req.note?.trim() || undefined;
-  await carryOut(ctx, user, item, choice, note, resolve);
+  await carryOut(ctx, user, item, choice, note, resolve, req.gapListKey);
   return { choice };
 }
 
@@ -63,6 +63,7 @@ async function carryOut(
   choice: DeskChoice,
   note: string | undefined,
   resolve: ResolveThroughRoute,
+  gapListKey?: string,
 ): Promise<void> {
   const e = choice.effect;
   const data = (item.data ?? {}) as Record<string, unknown>;
@@ -82,6 +83,7 @@ async function carryOut(
         ...(note ? { note } : {}),
         ...(e.scope ? { scope: e.scope } : {}),
         ...(e.workstationId ? { workstationId: e.workstationId } : {}),
+        ...(gapListKey ? { gapListKey } : {}),
       });
       return;
     case 'dismiss':

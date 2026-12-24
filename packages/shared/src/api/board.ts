@@ -31,6 +31,23 @@ export const BlockedReasonSchema = z.object({
 });
 export type BlockedReason = z.infer<typeof BlockedReasonSchema>;
 
+/** A queued build card the group's reservation holds for its builder: who, and what that builder works on. */
+export const GroupReservationSchema = z.object({
+  agentId: z.uuid(),
+  name: z.string(),
+  /** The card of the same group the builder is building; null when the builder is free (it is offered the card next). */
+  workingOn: z.object({ id: z.uuid(), ref: z.string() }).nullable(),
+  /** Free but its workstation is offline: the card waits until it is back, at most until `waitsUntil`. */
+  online: z.boolean(),
+  until: IsoTime,
+  /**
+   * The latest time the card waits for this holder: set while the holder is free and its workstation is offline (the
+   * offline grace ends then, or the reservation if that is sooner); null or absent otherwise.
+   */
+  waitsUntil: IsoTime.nullable().optional(),
+});
+export type GroupReservation = z.infer<typeof GroupReservationSchema>;
+
 /** An open repository hygiene finding on the card's repository (a conflict, failed auth, an unconfirmed branch, ...). */
 export const CardHygieneSchema = z.object({
   kind: z.string(),
@@ -126,6 +143,8 @@ export const BoardCardSchema = z.object({
   designHeld: z.object({ waitingFor: z.array(z.string()) }).optional(),
   /** Present on a `blocked` card: the reason, so the card can say it. */
   blockedReason: BlockedReasonSchema.nullable().optional(),
+  /** Present on a queued build card a group reservation holds for its builder (absent when nothing holds it). */
+  groupReservation: GroupReservationSchema.optional(),
   /** Open Desk items waiting on the viewer that hold this card, in Desk order. The server always sends it (empty when none). */
   waitingOnYou: z.array(WaitingOnYouSchema).optional(),
   /** Open hygiene findings on this card's repository (absent when none). */

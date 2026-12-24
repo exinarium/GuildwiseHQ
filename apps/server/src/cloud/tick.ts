@@ -11,7 +11,7 @@ import { problem, stopRow, wakeRow } from './service.ts';
 const MIN = 60_000;
 
 /** Is a card waiting that an agent on this workstation could take? (The dispatcher's own eligibility test.) */
-async function hasQueuedWork(ctx: Ctx, workstationId: string): Promise<boolean> {
+export async function hasQueuedWork(ctx: Ctx, workstationId: string): Promise<boolean> {
   const agents = await rows(
     ctx.pool,
     `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts, ws.model_override AS ws_model_override FROM agents a JOIN workstations ws ON ws.id = a.workstation_id

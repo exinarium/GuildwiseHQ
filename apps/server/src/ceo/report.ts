@@ -69,11 +69,17 @@ export function placeOperatorSection(report: string, section: string): string {
 
 /**
  * Puts the "Finished with a gap" section after "What I did" (before Decided for you), else at the end. A report that
- * already carries it is left alone.
+ * already carries one gets the server's list in its place: the server's list is the record, the CEO's words under that
+ * heading are dropped.
  */
 export function placeGapSection(report: string, section: string): string {
-  if (/^## Finished with a gap\b/m.test(report)) return report;
-  return insertBeforeDecided(report, section);
+  const at = report.search(/^## Finished with a gap\b/m);
+  if (at < 0) return insertBeforeDecided(report, section);
+  const next = report.slice(at + 3).search(/^## /m);
+  const end = next < 0 ? report.length : at + 3 + next;
+  const head = report.slice(0, at).trimEnd();
+  const tail = report.slice(end).trimStart();
+  return `${head}${head ? '\n\n' : ''}${section}${tail ? `\n\n${tail}` : ''}`;
 }
 
 /** Inserts a server-written section before "Decided for you" (or "Handled by the team"), else at the end. */

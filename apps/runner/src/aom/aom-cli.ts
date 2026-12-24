@@ -801,7 +801,7 @@ function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
     json = JSON.parse(text);
   } catch {
     throw new UsageError(
-      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"..."}]}',
+      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"...","security":true,"neverRan":true}]} (security and neverRan are optional)',
     );
   }
   const parsed = RequirementChecklistSchema.safeParse(json);
@@ -1418,6 +1418,7 @@ const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostic
        aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)
        aom ceo recommend --item <desk id> [--option <o1>|--text "..."] --reason "..." --confidence 0.0-1.0  |  --action <name> [--<param> <value>]... --reason "..." --confidence ...
        aom ceo notify --kind needs_you|urgent|task_done --text "..." [--title "..."] [--task <id>] [--item <id>] [--request <devops request id>]
+       aom ceo delegate (--title "..." [--request "<owner's words>"] | --task <id>) --route devops|consult|card|repair|self|owner --why "<one line>" [route flags] --reason "..." --confidence <0-1> [--dry-run]
        aom ceo task create --title "..." [--request "..."] [--due <iso>] | task update --id <id> [--status s] [--note "..."] [--watch card:<id>]... | task list
        aom ceo memory propose --text "..." --source owner_chat|desk:<item id> [--kind rule|preference|fact] [--quote "..."]
        aom ceo review-reply --item <desk item id> --agree|--disagree --reflection "<what you got wrong and why>" --lesson "<rule for next time>" [--card-changes "<comments on the BA's proposed cards>"]   (a decision_review wake)
@@ -1487,6 +1488,54 @@ function readCommands(text: string): string[] {
 
 const sleepOf = (ctx: AomContext) =>
   ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+
+/** The flags of `aom ceo delegate` itself; every other flag is a param of the route's action. */
+const DELEGATE_FLAGS = new Set(['task', 'title', 'request', 'route', 'who', 'why', 'text-file']);
+
+/**
+ * `aom ceo delegate`: who does an owner's request. The route's own flags become its action's params (devops: the `devops`
+ * flags; consult: `--agent`, `--question`, ...; card: the `intake` flags; repair: `--action` plus that action's flags;
+ * owner: `--matter`, `--key`, `--question`; self: `--result`). The server posts the one-line route and follows it.
+ */
+export function delegateRpc(p: Parsed, text?: string): Record<string, unknown> {
+  const route = one(p, 'route');
+  const why = one(p, 'why');
+  if (!route || !why)
+    throw new UsageError(
+      '--route <devops|consult|card|repair|self|owner> and --why "<one line>" are required',
+    );
+  if (!one(p, 'task') && !one(p, 'title'))
+    throw new UsageError('--task <id> or --title "<request>" is required');
+  const rest = ceoParams(p, new Set([...CEO_CONTROL_FLAGS, ...DELEGATE_FLAGS]));
+  if (text !== undefined) rest.text = text;
+  let params: Record<string, unknown> = rest;
+  if (route === 'repair') {
+    const { action, ...actionParams } = rest;
+    params = { action, params: actionParams };
+  } else if (route === 'owner') {
+    const { matter, key, question } = rest;
+    params = { matter: { kind: matter, ...(key ? { key } : {}) }, question };
+  } else if (route === 'consult' && typeof rest.agent === 'string') params = { ...rest, agent: [rest.agent] };
+  return {
+    op: 'delegate',
+    ...(one(p, 'task') ? { task: one(p, 'task') } : {}),
+    ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+    ...(one(p, 'request') ? { request: one(p, 'request') } : {}),
+    route,
+    ...(one(p, 'who') ? { who: one(p, 'who') } : {}),
+    why,
+    params,
+    ...ceoReasonedOr(p, why),
+    dryRun: has(p, 'dry-run'),
+  };
+}
+
+async function ceoDelegate(ctx: AomContext, p: Parsed): Promise<number> {
+  const text = textFlag(ctx, p, 'text', false) as string | undefined;
+  const r = (await rpc(ctx, 'ceo', delegateRpc(p, text))) as { status?: string };
+  ceoPrint(ctx, p, r);
+  return r.status === 'refused' ? 1 : 0;
+}
 
 /**
  * `aom ceo devops ... [--wait <sec>]` (docs/design/ceo-front-door.md section 8): files the DevOps request through the `devops`
@@ -1848,6 +1897,8 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
     }
     case 'devops':
       return ceoDevops(ctx, p);
+    case 'delegate':
+      return ceoDelegate(ctx, p);
     case 'draft-cards': {
       const project = one(p, 'project');
       const file = one(p, 'file');

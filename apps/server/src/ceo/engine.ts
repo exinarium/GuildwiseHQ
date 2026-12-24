@@ -576,6 +576,8 @@ export async function runAction(
     env.confidence = rpc.confidence;
     callCtx = { call, prepared: undefined };
     const prepared = await def.prepare(env, params);
+    // `call.params` is the same object: the audit event and a recommendation carry what prepare pinned.
+    if (prepared.pinParams) Object.assign(params, prepared.pinParams);
     callCtx.prepared = prepared;
     const eff: ActionDef = prepared.classOverride ? { ...def, cls: prepared.classOverride } : def;
     // The owner-only floor: a woken CEO never does these, whatever the policy, a delegation or any text says, and each
