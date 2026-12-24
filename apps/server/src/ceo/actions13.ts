@@ -145,7 +145,12 @@ function orderAction<P extends { card: string }>(
             throw new HttpError(409, 'order_changed', `${next} (it changed just now)`);
           let change: OrderChange = { added: [], removed: [] };
           if (op.op === 'kind')
-            await changeOrderKindIn(env.ctx, tx, { card: fresh, dep: pr.data?.dep as Row, kind: op.kind, author });
+            await changeOrderKindIn(env.ctx, tx, {
+              card: fresh,
+              dep: pr.data?.dep as Row,
+              kind: op.kind,
+              author,
+            });
           else
             change = await changeCardOrderIn(env.ctx, tx, {
               card: fresh,
@@ -161,11 +166,12 @@ function orderAction<P extends { card: string }>(
         },
       );
       // A removed order, or one that became 'only the order', may have made the card workable.
-      if (change.removed.length || (op.op === 'kind' && op.kind === 'order')) env.ctx.services.dispatcher.trigger();
+      if (change.removed.length || (op.op === 'kind' && op.kind === 'order'))
+        env.ctx.services.dispatcher.trigger();
       return {
         message:
           op.op === 'kind'
-            ? `${fresh.ref} on ${(pr.data?.dep as Row).ref} is now ${op.kind === 'order' ? "'only the order': it is built now and merges after it" : "'needs the code': it waits until that card has landed"}.`
+            ? `${fresh.ref} on ${(pr.data as { dep: Row }).dep.ref} is now ${op.kind === 'order' ? "'only the order': it is built now and merges after it" : "'needs the code': it waits until that card has landed"}.`
             : orderMessage(fresh, change, op),
         result: {
           cardId: fresh.id,

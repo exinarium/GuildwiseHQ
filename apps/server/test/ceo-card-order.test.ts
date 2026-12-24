@@ -233,12 +233,12 @@ describe('Ada sets, changes and removes the order between cards', () => {
   });
 });
 
-describe('the kind of an order in Ada\'s actions, and its undo', () => {
+describe("the kind of an order in Ada's actions, and its undo", () => {
   const kinds = async (cardId: string) =>
     Object.fromEntries(
-      (await q('SELECT depends_on_card_id AS id, kind FROM card_dependencies WHERE card_id=$1', [cardId])).map(
-        (d) => [d.id as string, d.kind as string],
-      ),
+      (
+        await q('SELECT depends_on_card_id AS id, kind FROM card_dependencies WHERE card_id=$1', [cardId])
+      ).map((d) => [d.id as string, d.kind as string]),
     );
 
   it('depend-add writes the kind it is given, and needs the code without one', async () => {
@@ -261,9 +261,9 @@ describe('the kind of an order in Ada\'s actions, and its undo', () => {
     const b = await w.card({ title: 'Kind change B' });
     const c = await w.card({ title: 'Kind change C' });
     await order('depend-add', { card: a.ref, on: b.ref });
-    expect((await order('depend-change', { card: a.ref, from: b.ref, to: c.ref, kind: 'order' })).status).toBe(
-      'executed',
-    );
+    expect(
+      (await order('depend-change', { card: a.ref, from: b.ref, to: c.ref, kind: 'order' })).status,
+    ).toBe('executed');
     expect(await kinds(a.id)).toEqual({ [c.id]: 'order' });
     const flip = await order('depend-change', { card: a.ref, on: c.ref, kind: 'code' });
     expect(flip.status, JSON.stringify(flip)).toBe('executed');
@@ -275,7 +275,7 @@ describe('the kind of an order in Ada\'s actions, and its undo', () => {
     expect(await kinds(a.id)).toEqual({ [c.id]: 'code' });
   });
 
-  it('the undo of a removed \'only the order\' order brings it back with its kind', async () => {
+  it("the undo of a removed 'only the order' order brings it back with its kind", async () => {
     const a = await w.card({ title: 'Undo kind A' });
     const b = await w.card({ title: 'Undo kind B' });
     await order('depend-add', { card: a.ref, on: b.ref, kind: 'order' });
@@ -317,7 +317,9 @@ describe('the kind of an order in Ada\'s actions, and its undo', () => {
   it('draft-cards takes { on, kind } items; a bare position or ref needs the code', async () => {
     const existing = await w.card({ title: 'Kind batch existing' });
     // the earlier batches of this file count against Ada's per-subject daily limit: age them out
-    await q(`UPDATE ceo_actions SET created_at = created_at - interval '2 days' WHERE action = 'draft-cards'`);
+    await q(
+      `UPDATE ceo_actions SET created_at = created_at - interval '2 days' WHERE action = 'draft-cards'`,
+    );
     const res = await order('draft-cards', {
       project: 'TOY',
       cards: [

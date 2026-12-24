@@ -390,6 +390,19 @@ export const WorktreeSpecSchema = z.object({
   path: z.string().optional(),
   /** The repository's main branch: a missing working branch is created from it (absent: the default branch). */
   mainBranch: z.string().optional(),
+  /**
+   * Build ahead: the card is built on another card's branch (its base card), which passed review but has not landed.
+   * `create` cuts the card branch at `baseSha`; every shift checks that the card branch contains it.
+   */
+  stack: z
+    .object({
+      baseCardRef: z.string(),
+      baseBranch: z.string(),
+      baseSha: z.string().min(7).max(64),
+      /** The base card landed: the branch must contain origin's working tip instead (the conflict build). */
+      landed: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type WorktreeSpec = z.infer<typeof WorktreeSpecSchema>;
 
@@ -1671,6 +1684,8 @@ export type ShiftCapacity = z.infer<typeof ShiftCapacitySchema>;
  * a detached, read-only checkout of the working branch). The server offers an unlanded-dependency design only to these.
  */
 export const READONLY_DESIGN_CAPABILITY = 'design-ro:1';
+/** A runner that builds a card on another card's branch (build ahead on 'needs the code'). */
+export const STACK_CAPABILITY = 'stack:1';
 
 export const RunnerCommandNameSchema = z.enum([
   'agent.wipe',

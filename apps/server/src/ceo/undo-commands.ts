@@ -1,6 +1,7 @@
 // The commands the undo paths run, apart from `commands.ts` so that file stays free of these imports.
-import type { AuthSession } from '../auth/sessions.ts';
+
 import type { DependencyKind } from '@aom/shared';
+import type { AuthSession } from '../auth/sessions.ts';
 import { changeCardOrderIn, changeOrderKindIn, currentOrders, lockCard } from '../commands/card-order.ts';
 import { dismissDeskItem } from '../commands/desk.ts';
 import type { Ctx } from '../context.ts';

@@ -27,6 +27,8 @@ export async function orderGatePass(ctx: Ctx): Promise<number> {
     ctx.pool,
     `SELECT c.id FROM cards c
       WHERE c.stage = 'finalize' AND c.status = 'queued' AND c.claim_id IS NULL
+        -- A card built on another card's branch is moved only by its own update (it is checked again there).
+        AND c.stack_base_card_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
                          WHERE d.card_id = c.id AND NOT ${landedSql('dc')})
         AND ${orderRecheckDueSql('c')}
@@ -44,7 +46,7 @@ export async function orderGatePass(ctx: Ctx): Promise<number> {
       ).rows[0];
       if (!card) return false;
       const gate = await orderGate(tx, card);
-      if (gate.waitingFor.length || !gate.recheck.length) return false;
+      if (gate.stackedOn || gate.waitingFor.length || !gate.recheck.length) return false;
       const builder = (card.original_builder_agent_id ?? card.last_agent_id) as string | null;
       const events: AppendInput[] = [
         {
