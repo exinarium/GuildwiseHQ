@@ -21,7 +21,8 @@ export type DelegationStatus = (typeof DELEGATION_STATUS)[number];
 
 /** The ends that count as a failed route: Ada picks another one (or the server reports to the owner at the limit). */
 export const DELEGATION_FAILED: readonly DelegationStatus[] = ['failed', 'no_answer', 'timed_out'];
-export const isDelegationFailed = (s: string): boolean => (DELEGATION_FAILED as readonly string[]).includes(s);
+export const isDelegationFailed = (s: string): boolean =>
+  (DELEGATION_FAILED as readonly string[]).includes(s);
 
 export const DELEGATION = {
   deadlineMinutes: { devops: 180, consultGrace: 10, consultDefault: 60, repair: 15 },
@@ -93,7 +94,11 @@ export function suggestRoutes(text: string, facts: DelegationFacts): RouteSugges
     add({ route: 'self', why: 'a question about the organisation you can answer from the board' });
   if (env) {
     if (facts.devopsReachable)
-      add({ route: 'devops', who: 'DevOps', why: 'an environment matter: DevOps checks the host and containers' });
+      add({
+        route: 'devops',
+        who: 'DevOps',
+        why: 'an environment matter: DevOps checks the host and containers',
+      });
     if (facts.consultAvailable)
       add({ route: 'consult', who: 'a DevOps or architect agent', why: 'advice on the cause before acting' });
     if (devopsFailed || !facts.devopsReachable)
@@ -105,16 +110,23 @@ export function suggestRoutes(text: string, facts: DelegationFacts): RouteSugges
   }
   if (design) {
     if (facts.consultAvailable)
-      add({ route: 'consult', who: 'an architect', why: 'a design or impact question: the architect reads the code' });
+      add({
+        route: 'consult',
+        who: 'an architect',
+        why: 'a design or impact question: the architect reads the code',
+      });
     add({ route: 'card', who: 'the BA', why: 'an investigation card when the question needs real work' });
   }
-  if (WORK_WORDS.test(text)) add({ route: 'card', who: 'the BA', why: 'work on the product goes on the board' });
+  if (WORK_WORDS.test(text))
+    add({ route: 'card', who: 'the BA', why: 'work on the product goes on the board' });
   if (!out.length) {
     add({ route: 'self', why: 'nothing points elsewhere: answer it yourself' });
     add({ route: 'card', who: 'the BA', why: 'when it needs work, a card' });
   }
   // Inside a wake `self` is an answer only, never tool work: keep it, but behind the routes that act.
-  const ranked = facts.inWake ? [...out.filter((o) => o.route !== 'self'), ...out.filter((o) => o.route === 'self')] : out;
+  const ranked = facts.inWake
+    ? [...out.filter((o) => o.route !== 'self'), ...out.filter((o) => o.route === 'self')]
+    : out;
   // Routes that already failed go last.
   return [...ranked.filter((o) => !failed(o.route)), ...ranked.filter((o) => failed(o.route))];
 }
@@ -195,7 +207,8 @@ export function resultLine(d: {
 }): string {
   const who = d.route === 'self' ? 'I' : d.who;
   const cause = d.cause && !['event', 'self'].includes(d.cause) ? ` (${d.cause.replace(/_/g, ' ')})` : '';
-  const mark = d.status === 'done' ? '✓' : d.status === 'waiting_owner' ? '?' : d.status === 'cancelled' ? '–' : '✗';
+  const mark =
+    d.status === 'done' ? '✓' : d.status === 'waiting_owner' ? '?' : d.status === 'cancelled' ? '–' : '✗';
   return oneLine(`${mark} ${who}: ${STATUS_WORD[d.status]}${cause}.`);
 }
 
@@ -206,13 +219,19 @@ export function endOfEvent(
 ): { status: DelegationStatus; cause: string } | null {
   switch (type) {
     case 'DevOpsRequestCompleted':
-      return payload.status === 'done' ? { status: 'done', cause: 'event' } : { status: 'failed', cause: 'event' };
+      return payload.status === 'done'
+        ? { status: 'done', cause: 'event' }
+        : { status: 'failed', cause: 'event' };
     case 'DevOpsRequestCancelled':
       return { status: 'failed', cause: 'cancelled' };
     case 'ConsultationEnded': {
       if (payload.reason === 'asker_ended') return { status: 'cancelled', cause: 'asker_ended' };
-      if (payload.outcome === 'answer' || payload.outcome === 'decision') return { status: 'done', cause: 'event' };
-      return { status: 'no_answer', cause: typeof payload.reason === 'string' ? payload.reason : 'no_answer' };
+      if (payload.outcome === 'answer' || payload.outcome === 'decision')
+        return { status: 'done', cause: 'event' };
+      return {
+        status: 'no_answer',
+        cause: typeof payload.reason === 'string' ? payload.reason : 'no_answer',
+      };
     }
     case 'CardFinalized':
       return { status: 'done', cause: 'event' };

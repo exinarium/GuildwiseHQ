@@ -280,7 +280,9 @@ export const ceoEvents = [
       why: z.string().max(200),
       reason: z.string().max(2000),
       status: z.enum(['active', 'done', 'failed', 'waiting_owner']).default('active'),
-      target: z.object({ kind: z.enum(['devops', 'consultation', 'card', 'action']), id: z.string().min(1) }).optional(),
+      target: z
+        .object({ kind: z.enum(['devops', 'consultation', 'card', 'action']), id: z.string().min(1) })
+        .optional(),
       actionId: Id.optional(),
       deadlineAt: IsoDate.optional(),
       threadId: Id.optional(),

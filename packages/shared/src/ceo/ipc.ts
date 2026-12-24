@@ -205,7 +205,12 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
     note: z.string().max(4000).optional(),
     due: z.iso.datetime().optional(),
     watch: z
-      .array(z.object({ kind: z.enum(['card', 'devops', 'desk', 'agent', 'consultation']), id: z.string().min(1) }))
+      .array(
+        z.object({
+          kind: z.enum(['card', 'devops', 'desk', 'agent', 'consultation']),
+          id: z.string().min(1),
+        }),
+      )
       .optional(),
   }),
   /**

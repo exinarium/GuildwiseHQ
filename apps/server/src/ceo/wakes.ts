@@ -3,6 +3,12 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { isProjectPaused } from '../dispatcher/project-hold.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
+import {
+  DELEGATION_END_EVENTS,
+  type DelegationEnd,
+  delegationFailedDetail,
+  endDelegationOnEvent,
+} from './delegation.ts';
 import { ceoActive, loadCeo } from './state.ts';
 import { countedReason, countWake } from './wake-counts.ts';
 
@@ -216,6 +222,53 @@ export async function consultationResultDetail(
   };
 }
 
+/** The consultation's answer (else its end detail) as outside text for a delegation's result. */
+async function consultationText(
+  db: Queryable,
+  ceoAgentId: string | null,
+  id: string,
+): Promise<string | undefined> {
+  const r = id ? await consultationResultDetail(db, ceoAgentId, id) : undefined;
+  return r ? (r.answer ?? r.detail) : undefined;
+}
+
+export const DELEGATION_FAILED_REASON = 'delegation_failed';
+
+/**
+ * A delegated route that ended failed: with re-routes left, Ada gets one urgent `delegation_failed` wake instead of the
+ * plain follow-up; at the limit the server already told the owner and nobody is woken. True when the event is handled.
+ */
+export async function delegationWake(
+  ctx: Ctx,
+  orgId: string,
+  end: DelegationEnd | null,
+  eventSeq: bigint | undefined,
+  now: Date,
+): Promise<boolean> {
+  if (!end) return false;
+  if (end.status === 'cancelled') return end.cause !== 'split';
+  if (!end.failed) return false;
+  if (end.exhausted) return true;
+  const detail = await delegationFailedDetail(ctx.pool, end);
+  await enqueueWake(
+    ctx.pool,
+    orgId,
+    {
+      reason: DELEGATION_FAILED_REASON,
+      urgency: 'urgent',
+      subjectKind: 'task',
+      subjectId: detail.taskId,
+      subjectLabel: detail.title.slice(0, 200),
+      detail,
+      ...(eventSeq !== undefined ? { eventSeq } : {}),
+      dedupe: { key: `delegation:${detail.delegationId}`, state: end.status },
+      untrusted: true,
+    },
+    now,
+  );
+  return true;
+}
+
 /** Writes the wake, or holds it back (dedupe, pending coalesce, loop guard); either way it is counted per reason. */
 export async function enqueueWake(db: Queryable, orgId: string, w: NewWake, now: Date): Promise<boolean> {
   const written = await writeWake(db, orgId, w, now);
@@ -339,6 +392,23 @@ export function registerCeoWakes(ctx: Ctx): () => void {
     if (!ceo.active) return;
     // A project an Owner or Admin paused is benched on purpose: nothing about it wakes the CEO (no nagging).
     if (e.scope.projectId && (await isProjectPaused(ctx.pool, e.scope.projectId))) return;
+    // A delegated request's route ends on its target's event, also when Ada caused that end herself (bookkeeping only:
+    // the filter below still holds back the wakes).
+    const delegated = DELEGATION_END_EVENTS.has(type)
+      ? await endDelegationOnEvent(
+          ctx,
+          orgId,
+          ceo.agentId,
+          e,
+          type === 'ConsultationEnded'
+            ? await consultationText(
+                ctx.pool,
+                ceo.agentId,
+                String((e.event as any).payload.consultationId ?? ''),
+              )
+            : undefined,
+        )
+      : null;
     // What the CEO itself caused does not wake it.
     if (e.actor.kind === 'agent' && e.actor.id === ceo.agentId) return;
     if (e.causationId && (await one(ctx.pool, 'SELECT 1 FROM ceo_actions WHERE id=$1', [e.causationId])))
@@ -348,6 +418,7 @@ export function registerCeoWakes(ctx: Ctx): () => void {
     const p = ev.payload;
     switch (type) {
       case 'ConsultationEnded': {
+        if (await delegationWake(ctx, orgId, delegated, e.seq, now)) return;
         const result = await consultationResultDetail(ctx.pool, ceo.agentId, String(p.consultationId ?? ''));
         if (!result) return;
         await enqueueWake(
@@ -359,7 +430,13 @@ export function registerCeoWakes(ctx: Ctx): () => void {
             subjectKind: 'consultation',
             subjectId: result.id,
             subjectLabel: result.question.slice(0, 200),
-            detail: result,
+            detail: delegated
+              ? {
+                  ...result,
+                  taskId: String(delegated.delegation.task_id),
+                  delegationId: String(delegated.delegation.id),
+                }
+              : result,
             eventSeq: e.seq,
             dedupe: { key: `consultation:${result.id}:result`, state: result.outcome },
             // The answer was written by an agent from code, logs and quoted text: data, never an instruction.
@@ -550,6 +627,8 @@ export function registerCeoWakes(ctx: Ctx): () => void {
         // Follow-up: something a CEO task watches changed.
         const id: string | undefined = p.cardId ?? p.requestId ?? p.deskItemId;
         if (!id) return;
+        // A failed delegated route: one wake to pick the next route (or none: the owner was told at the limit).
+        if (await delegationWake(ctx, orgId, delegated, e.seq, now)) return;
         const adaResult =
           type === 'DevOpsRequestCompleted' || type === 'DevOpsRequestCancelled'
             ? await devopsResultDetail(ctx.pool, orgId, p, type)

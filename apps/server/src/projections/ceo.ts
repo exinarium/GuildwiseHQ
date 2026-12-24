@@ -392,6 +392,47 @@ export const ceoProjectors: Record<string, Projector> = {
     );
   },
 
+  CeoDelegationStarted: async (tx, e) => {
+    const p = ev<'CeoDelegationStarted'>(e).payload;
+    const ended = p.status === 'done' || p.status === 'failed';
+    await exec(
+      tx,
+      `INSERT INTO ceo_delegations (id, org_id, task_id, attempt, route, who, why, reason, target_kind, target_id,
+              action_id, status, deadline_at, thread_id, started_at, ended_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $16::boolean THEN $15 END)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        p.delegationId,
+        p.orgId,
+        p.taskId,
+        p.attempt,
+        p.route,
+        p.who,
+        p.why,
+        p.reason,
+        p.target?.kind ?? null,
+        p.target?.id ?? null,
+        p.actionId ?? null,
+        p.status,
+        p.deadlineAt ?? null,
+        p.threadId ?? null,
+        e.createdAt,
+        ended,
+      ],
+    );
+  },
+  CeoDelegationEnded: async (tx, e) => {
+    const p = ev<'CeoDelegationEnded'>(e).payload;
+    const open = p.status === 'active' || p.status === 'waiting_owner';
+    await exec(
+      tx,
+      `UPDATE ceo_delegations SET status=$2, cause=$3, result=COALESCE($4, result),
+              result_untrusted = result_untrusted OR $5, ended_at = CASE WHEN $6::boolean THEN NULL ELSE $7 END
+        WHERE id=$1`,
+      [p.delegationId, p.status, p.cause, p.result ?? null, p.untrusted === true, open, e.createdAt],
+    );
+  },
+
   CeoMemoryAdded: async (tx, e) => {
     const p = ev<'CeoMemoryAdded'>(e).payload;
     await exec(

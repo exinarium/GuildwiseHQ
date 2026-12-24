@@ -51,15 +51,17 @@ export async function createTask(
   ctx: Ctx,
   orgId: string,
   input: {
+    /** A caller that must know the id before the task exists (a delegation opens the task and its first route at once). */
+    id?: string | undefined;
     title: string;
     request?: string | undefined;
     threadId?: string | undefined;
     due?: string | undefined;
-    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent'; id: string }> | undefined;
+    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent' | 'consultation'; id: string }> | undefined;
     by: { kind: 'ceo'; agentId: string } | { kind: 'owner'; userId: string };
   },
 ): Promise<string> {
-  const taskId = randomUUID();
+  const taskId = input.id ?? randomUUID();
   await ctx.store.append([
     {
       streamId: streamId.ceoTask(taskId),
@@ -92,7 +94,7 @@ export async function updateTask(
     status?: CeoTaskStatus | undefined;
     note?: string | undefined;
     title?: string | undefined;
-    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent'; id: string }> | undefined;
+    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent' | 'consultation'; id: string }> | undefined;
     due?: string | null | undefined;
   },
   by: 'ceo' | 'owner' | 'system',

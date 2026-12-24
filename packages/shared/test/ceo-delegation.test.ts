@@ -8,8 +8,8 @@ import {
   isRepairAction,
   ownerMatterProblem,
   REPAIR_ACTIONS,
-  resultLine,
   reroutesLeft,
+  resultLine,
   routeLine,
   suggestRoutes,
 } from '../src/index.ts';
@@ -44,7 +44,10 @@ describe('suggestRoutes (advisory)', () => {
   });
 
   it('a failed DevOps attempt moves DevOps last and offers a repair', () => {
-    const r = suggestRoutes('the test site is slow', facts({ tried: [{ route: 'devops', status: 'failed' }] }));
+    const r = suggestRoutes(
+      'the test site is slow',
+      facts({ tried: [{ route: 'devops', status: 'failed' }] }),
+    );
     expect(r.at(-1)?.route).toBe('devops');
     expect(r.map((x) => x.route)).toContain('repair');
   });
@@ -98,7 +101,12 @@ describe('reroutesLeft', () => {
 
 describe('routeLine and resultLine', () => {
   it('a route line names who and why on one line', () => {
-    const l = routeLine({ route: 'devops', who: 'DevOps on devbox', why: 'the test site is an environment matter', attempt: 1 });
+    const l = routeLine({
+      route: 'devops',
+      who: 'DevOps on devbox',
+      why: 'the test site is an environment matter',
+      attempt: 1,
+    });
     expect(l).toBe('→ DevOps on devbox: the test site is an environment matter');
   });
   it('a re-route line says what ended and the attempt', () => {
@@ -114,27 +122,45 @@ describe('routeLine and resultLine', () => {
     expect(l).toMatch(/Attempt 2 of 3\.$/);
   });
   it('an owner line says it needs the owner', () => {
-    expect(routeLine({ route: 'owner', who: 'budget', why: 'a bigger server costs money', attempt: 1 })).toMatch(
-      /^\? This needs you \(budget\)/,
-    );
+    expect(
+      routeLine({ route: 'owner', who: 'budget', why: 'a bigger server costs money', attempt: 1 }),
+    ).toMatch(/^\? This needs you \(budget\)/);
   });
   it('lines are at most 200 characters with no newline, also for a long why', () => {
     const why = `${'very long reason\n'.repeat(40)}`;
     for (const l of [
       routeLine({ route: 'devops', who: 'DevOps', why, attempt: 1 }),
-      routeLine({ route: 'card', who: 'the BA', why, attempt: 3, maxAttempts: 3, previous: { route: 'devops', status: 'timed_out' } }),
+      routeLine({
+        route: 'card',
+        who: 'the BA',
+        why,
+        attempt: 3,
+        maxAttempts: 3,
+        previous: { route: 'devops', status: 'timed_out' },
+      }),
       resultLine({ route: 'consult', who: `x${'y'.repeat(300)}`, status: 'no_answer', cause: 'time_limit' }),
     ]) {
       expect(l.length).toBeLessThanOrEqual(200);
       expect(l).not.toContain('\n');
     }
-    expect(routeLine({ route: 'card', who: 'the BA', why, attempt: 3, maxAttempts: 3 , previous: { route: 'devops', status: 'failed' } })).toMatch(/Attempt 3 of 3\.$/);
+    expect(
+      routeLine({
+        route: 'card',
+        who: 'the BA',
+        why,
+        attempt: 3,
+        maxAttempts: 3,
+        previous: { route: 'devops', status: 'failed' },
+      }),
+    ).toMatch(/Attempt 3 of 3\.$/);
   });
   it('a result line uses server words and the cause', () => {
-    expect(resultLine({ route: 'consult', who: 'architect Mary', status: 'no_answer', cause: 'time_limit' })).toBe(
-      '✗ architect Mary: no answer (time limit).',
+    expect(
+      resultLine({ route: 'consult', who: 'architect Mary', status: 'no_answer', cause: 'time_limit' }),
+    ).toBe('✗ architect Mary: no answer (time limit).');
+    expect(resultLine({ route: 'devops', who: 'DevOps', status: 'done', cause: 'event' })).toBe(
+      '✓ DevOps: done.',
     );
-    expect(resultLine({ route: 'devops', who: 'DevOps', status: 'done', cause: 'event' })).toBe('✓ DevOps: done.');
   });
 });
 
@@ -154,7 +180,9 @@ describe('endOfEvent', () => {
     expect(endOfEvent(type, payload)?.status).toBe(status);
   });
   it('keeps the consultation reason as the cause', () => {
-    expect(endOfEvent('ConsultationEnded', { outcome: 'no_answer', reason: 'round_limit' })?.cause).toBe('round_limit');
+    expect(endOfEvent('ConsultationEnded', { outcome: 'no_answer', reason: 'round_limit' })?.cause).toBe(
+      'round_limit',
+    );
   });
   it('a split card does not end the route; other events do not either', () => {
     expect(endOfEvent('CardCancelled', { cause: 'split' })).toBeNull();
@@ -184,6 +212,8 @@ describe('repair actions and the re-route limit', () => {
       confidence: 0.8,
     });
     expect(ok.success).toBe(true);
-    expect(CeoRpcSchema.safeParse({ op: 'delegate', route: 'devops', reason: 'x y z', confidence: 1 }).success).toBe(false);
+    expect(
+      CeoRpcSchema.safeParse({ op: 'delegate', route: 'devops', reason: 'x y z', confidence: 1 }).success,
+    ).toBe(false);
   });
 });
