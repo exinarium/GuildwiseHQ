@@ -3231,7 +3231,7 @@ const VERBS: Record<string, Verb> = {
         }
         if (s.unknown || s.error) {
           ctx.io.out(
-            `${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted).`}\n`,
+            `${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted). A long repair cut short by a restart is put back with aom repair undo --id ${id}.`}\n`,
           );
           return 1;
         }

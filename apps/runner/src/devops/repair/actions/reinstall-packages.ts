@@ -15,6 +15,7 @@ import { ReinstallPackagesParamsSchema } from '@aom/shared';
 import type { z } from 'zod';
 import { statusLinesWithoutStubs } from '../../../adapters/sandbox-placeholders.ts';
 import { git } from '../../../git/git.ts';
+import { submoduleInstallDirs } from '../../../toolchain/prepare-worktree.ts';
 import { secretPathOf } from '../../guard.ts';
 import { readManifest, saveManifest } from '../backup.ts';
 import type { InstallStep, RepairAction, RepairContext } from '../types.ts';
@@ -59,7 +60,7 @@ export function frozenInstallArgs(tool: Tool, yarnBerry = false): string[] {
  * action; it goes through the locked-dependency install, which fetches from the allowed registries.
  */
 const OFFLINE_FAILED =
-  'the package store may lack a package; a registry install is not a repair action: the card\'s next shift asks for the locked install from the allowed registries with `aom devops install <tool>`';
+  "the package store may lack a package; a registry install is not a repair action: the card's next shift asks for the locked install from the allowed registries with `aom devops install <tool>`";
 
 export const installsRoot = (dataDir: string): string => join(dataDir, 'repair-installs');
 
@@ -95,6 +96,22 @@ export function findModuleDirs(root: string, limit = MAX_MODULE_DIRS + 1): strin
   };
   walk(root);
   return out.sort();
+}
+
+/**
+ * The filled submodules (`git submodule status`: not `-`) that need their own install: a manifest of their own and not
+ * covered by the root's workspace (`submoduleInstallDirs`, as at a worktree's preparation).
+ */
+async function submoduleRoots(wt: string): Promise<string[]> {
+  if (!existsSync(join(wt, '.gitmodules'))) return [];
+  const st = await git(wt, ['submodule', 'status']);
+  if (st.exitCode !== 0) return [];
+  const filled = st.stdout
+    .split('\n')
+    .filter((l) => l.length > 1 && l[0] !== '-')
+    .map((l) => l.slice(1).trim().split(' ')[1] ?? '')
+    .filter(Boolean);
+  return submoduleInstallDirs(wt, filled);
 }
 
 /** Drops install backups older than 24 h, and every other one of `worktree` when `exceptId` is a newer reinstall. */
@@ -171,17 +188,28 @@ export const reinstallPackages: RepairAction<P> = {
     const wt = ctx.target.worktree;
     const sub = (ctx.target.card.projectPath ?? '').replace(/^\.?\/*/, '').replace(/\/+$/, '');
     if (sub.split('/').includes('..')) return { refused: refusal('other_project', sub) };
-    const rootDir = sub ? join(wt, sub) : wt;
-    const found = LOCKFILES.find(([f]) => existsSync(join(rootDir, f)));
-    if (!found) return { refused: refusal('not_node', sub || '.') };
-    const [lockName, tool] = found;
-    const lockRel = sub ? `${sub}/${lockName}` : lockName;
-    const tracked = await git(wt, ['ls-files', '--error-unmatch', '--', lockRel]);
-    if (tracked.exitCode !== 0)
-      return { refused: refusal('lockfile_changed', `${lockRel} is not committed`) };
-    const same = await git(wt, ['diff', '--quiet', 'HEAD', '--', lockRel]);
-    if (same.exitCode !== 0) return { refused: refusal('lockfile_changed', lockRel) };
-    if (ctx.deps.shifts?.installRunning?.(rootDir)) return { refused: refusal('install_running') };
+    // the project folder, then every filled submodule the root workspace does not cover (the preparation's own rule)
+    const dirs = [sub, ...(await submoduleRoots(wt)).filter((d) => d !== sub)];
+    const roots: Data['roots'] = [];
+    const lockAbs: string[] = [];
+    for (const dir of dirs) {
+      const rootDir = dir ? join(wt, dir) : wt;
+      const found = LOCKFILES.find(([f]) => existsSync(join(rootDir, f)));
+      if (!found) continue;
+      const [lockName, tool] = found;
+      const lockRel = dir ? `${dir}/${lockName}` : lockName;
+      // a submodule's lockfile is committed in the submodule's own repository
+      const tracked = await git(rootDir, ['ls-files', '--error-unmatch', '--', lockName]);
+      if (tracked.exitCode !== 0)
+        return { refused: refusal('lockfile_changed', `${lockRel} is not committed`) };
+      const same = await git(rootDir, ['diff', '--quiet', 'HEAD', '--', lockName]);
+      if (same.exitCode !== 0) return { refused: refusal('lockfile_changed', lockRel) };
+      if (ctx.deps.shifts?.installRunning?.(rootDir)) return { refused: refusal('install_running') };
+      const berry = tool === 'yarn' && existsSync(join(rootDir, '.yarnrc.yml'));
+      roots.push({ dir: dir || '.', tool, lockfile: lockRel, sha256: sha256(join(wt, lockRel)), berry });
+      lockAbs.push(join(wt, lockRel));
+    }
+    if (!roots.length) return { refused: refusal('not_node', sub || '.') };
     if (!ctx.deps.install) return { refused: refusal('unsupported', 'no installer on this runner') };
     mkdirSync(installsRoot(ctx.deps.dataDir), { recursive: true, mode: 0o700 });
     if (statSync(installsRoot(ctx.deps.dataDir)).dev !== statSync(wt).dev)
@@ -194,16 +222,16 @@ export const reinstallPackages: RepairAction<P> = {
       const ls = await git(wt, ['ls-files', '--', m]);
       if (ls.stdout.trim()) return { refused: refusal('tracked_modules', m) };
     }
-    const berry = tool === 'yarn' && existsSync(join(rootDir, '.yarnrc.yml'));
-    const lockAbs = join(wt, lockRel);
     const data: Data = {
-      roots: [{ dir: sub || '.', tool, lockfile: lockRel, sha256: sha256(lockAbs), berry }],
+      roots,
       modules,
       status: await statusOf(wt),
     };
     return {
-      touches: { refs: [], head: false, index: false, worktreeFiles: false, files: [lockAbs] },
-      describe: `reinstall the packages of ${sub || 'the worktree'} from ${lockRel} with ${tool}, frozen and offline, after moving ${modules.length} node_modules folder(s) aside`,
+      touches: { refs: [], head: false, index: false, worktreeFiles: false, files: lockAbs },
+      describe: `reinstall the packages of ${roots.map((r) => (r.dir === '.' ? 'the worktree' : r.dir)).join(', ')} from ${roots
+        .map((r) => `${r.lockfile} with ${r.tool}`)
+        .join(', ')}, frozen and offline, after moving ${modules.length} node_modules folder(s) aside`,
       data: data as unknown as Record<string, unknown>,
     };
   },

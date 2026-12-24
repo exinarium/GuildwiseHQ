@@ -1338,9 +1338,11 @@ export async function devopsCardBrief(
   const card = await one(ctx.pool, 'SELECT * FROM cards WHERE id=$1 AND org_id=$2', [cardId, orgId]);
   if (!card) return undefined;
   // integration_tests: the restartable checks (repairChecksOf); nothing else of the project row reaches the brief
-  const project = await one(ctx.pool, 'SELECT key, name, working_branch, integration_tests FROM projects WHERE id=$1', [
-    card.project_id,
-  ]);
+  const project = await one(
+    ctx.pool,
+    'SELECT key, name, working_branch, integration_tests FROM projects WHERE id=$1',
+    [card.project_id],
+  );
   const repo = card.repo_id
     ? await one(
         ctx.pool,

@@ -1,6 +1,7 @@
 import { UndoParamsSchema } from '@aom/shared';
 import type { z } from 'zod';
 import { type RepairManifest, readManifest, restoreBackup, saveManifest } from '../backup.ts';
+import { repairJobRunning } from '../jobs.ts';
 import { captureState, stateDiff } from '../state.ts';
 import type { RepairAction } from '../types.ts';
 import { refusal } from '../words.ts';
@@ -23,10 +24,21 @@ export const undo: RepairAction<P> = {
       return { refused: refusal('other_project', `${p.id} belongs to another card`) };
     if (m.notUndoable) return { refused: refusal('cannot_undo', m.notUndoable) };
     if (m.undoneBy) return { refused: refusal('already_undone', `by ${m.undoneBy}`) };
-    if (!m.after) return { refused: refusal('not_undoable', p.id) };
-    const now = await captureState(ctx.target, m.touches, ctx.deps.dataDir);
-    const diff = stateDiff(m.after, now);
-    if (diff.length) return { refused: refusal('changed_since', diff.join('; ')) };
+    // a long repair the runner stopped in the middle of (it never recorded its end state): its backup is put back as is
+    const interrupted = !m.after && m.running === true && !repairJobRunning(m.id);
+    if (!m.after && m.running && !interrupted) return { refused: refusal('repair_running', p.id) };
+    if (!m.after && !interrupted) return { refused: refusal('not_undoable', p.id) };
+    if (m.after) {
+      const now = await captureState(ctx.target, m.touches, ctx.deps.dataDir);
+      const diff = stateDiff(m.after, now);
+      if (diff.length) return { refused: refusal('changed_since', diff.join('; ')) };
+    }
+    if (interrupted)
+      return {
+        touches: m.touches,
+        describe: `undo ${p.id} (${m.action}, cut short when the runner stopped): put back what it moved aside and ${m.files.length} file(s)`,
+        data: { manifestId: p.id },
+      };
     return {
       touches: m.touches,
       describe: `undo ${p.id} (${m.action}): put back ${Object.keys(m.before.refs).length} ref(s), ${m.files.length} file(s)${m.touches.head ? ', HEAD' : ''}`,
@@ -71,6 +83,7 @@ export const undo: RepairAction<P> = {
       ctx.deps.dataDir,
       (plan.data as { manifestId: string }).manifestId,
     ) as RepairManifest;
-    saveManifest(ctx.deps.dataDir, { ...m, undoneBy: ctx.id });
+    const { running: _, ...rest } = m;
+    saveManifest(ctx.deps.dataDir, { ...rest, undoneBy: ctx.id });
   },
 };

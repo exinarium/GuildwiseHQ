@@ -98,7 +98,12 @@ describe('devopsCardBrief', () => {
         if (text.includes('FROM projects'))
           return {
             rows: [
-              { key: 'GWP', name: 'Guild', working_branch: 'main', ...project([suite('typecheck', 'check')]) },
+              {
+                key: 'GWP',
+                name: 'Guild',
+                working_branch: 'main',
+                ...project([suite('typecheck', 'check')]),
+              },
             ],
           };
         if (text.includes('FROM project_repos'))

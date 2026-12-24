@@ -37,3 +37,9 @@ export function repairJobStatus(
   if (j.result) return j.result;
   return { id, running: true, since: new Date(j.since).toISOString() };
 }
+
+/** A long repair of this runner that has not ended yet (a restarted runner knows none). */
+export const repairJobRunning = (id: string): boolean => {
+  const j = jobs.get(id);
+  return !!j && !j.result;
+};

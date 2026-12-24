@@ -429,7 +429,9 @@ describe('repair: reinstall-packages (GWP-581)', () => {
     expect(r.refusal?.text).toContain('aom devops install');
     expect(ran).toBe(0);
     expect(existsSync(join(f.wt, 'packages/a/node_modules/dup/index.d.ts'))).toBe(true);
-    expect(existsSync(join(f.dataDir, 'repair-installs')) ? readdirSync(join(f.dataDir, 'repair-installs')) : []).toEqual([]);
+    expect(
+      existsSync(join(f.dataDir, 'repair-installs')) ? readdirSync(join(f.dataDir, 'repair-installs')) : [],
+    ).toEqual([]);
   });
 
   it('refuses an uncommitted lockfile and another install in the folder, and while a shift works there', async () => {
@@ -466,6 +468,131 @@ describe('repair: reinstall-packages (GWP-581)', () => {
       { action: 'reinstall-packages', params: {} },
     );
     expect(secret.refusal?.rule).toBe('secret_path');
+  });
+});
+
+describe('repair: reinstall-packages, submodules and a runner stopped in the middle', () => {
+  it('reinstalls a filled submodule with its own lockfile too, each lockfile unchanged', async () => {
+    const f = fixture(GWP581);
+    const lib = join(f.root, 'lib-src');
+    mkdirSync(lib, { recursive: true });
+    sh(f.root, 'git', ['init', '-q', '-b', 'main', lib]);
+    writeFileSync(join(lib, '.gitignore'), 'node_modules\n');
+    writeFileSync(join(lib, 'package.json'), '{ "name": "lib", "private": true }\n');
+    writeFileSync(join(lib, 'package-lock.json'), '{ "lockfileVersion": 3 }\n');
+    sh(lib, 'git', ['add', '-A']);
+    sh(lib, 'git', ['commit', '-q', '-m', 'lib']);
+    sh(f.wt, 'git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib']);
+    sh(f.wt, 'git', ['commit', '-q', '-m', 'add lib']);
+    dupInstall(f.wt, false);
+    mkdirSync(join(f.wt, 'lib/node_modules/old'), { recursive: true });
+    const libLock = sha(join(f.wt, 'lib/package-lock.json'));
+    const seen: Array<{ dir: string; tool: string; args: string[] }> = [];
+    const r = await runRepair(
+      {
+        ...f.deps,
+        install: async ({ worktree, steps }) => {
+          for (const st of steps) {
+            seen.push(st);
+            mkdirSync(join(worktree, st.dir, 'node_modules'), { recursive: true });
+          }
+          return steps.map((st) => ({ label: `${st.dir}: ${st.tool}`, ok: true, ms: 1, output: '' }));
+        },
+      },
+      { action: 'reinstall-packages', params: {} },
+    );
+    expect(r.decision).toBe('done');
+    expect(seen).toEqual([
+      { dir: '.', tool: 'pnpm', args: ['install', '--frozen-lockfile', '--offline'] },
+      { dir: 'lib', tool: 'npm', args: ['ci', '--offline'] },
+    ]);
+    expect(sha(join(f.wt, 'lib/package-lock.json'))).toBe(libLock);
+    expect(existsSync(join(f.wt, 'lib/node_modules'))).toBe(true);
+    expect(existsSync(join(f.wt, 'lib/node_modules/old'))).toBe(false);
+  });
+
+  it('refuses a submodule lockfile with uncommitted changes before anything moves', async () => {
+    const f = fixture(GWP581);
+    const lib = join(f.root, 'lib-src');
+    mkdirSync(lib, { recursive: true });
+    sh(f.root, 'git', ['init', '-q', '-b', 'main', lib]);
+    writeFileSync(join(lib, 'package.json'), '{ "name": "lib" }\n');
+    writeFileSync(join(lib, 'yarn.lock'), '# yarn\n');
+    sh(lib, 'git', ['add', '-A']);
+    sh(lib, 'git', ['commit', '-q', '-m', 'lib']);
+    sh(f.wt, 'git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib']);
+    sh(f.wt, 'git', ['commit', '-q', '-m', 'add lib']);
+    writeFileSync(join(f.wt, 'lib/yarn.lock'), '# changed\n');
+    dupInstall(f.wt, false);
+    const r = await runRepair(
+      { ...f.deps, install: async () => [{ label: 'x', ok: true, ms: 1, output: '' }] },
+      { action: 'reinstall-packages', params: {} },
+    );
+    expect(r.refusal?.rule).toBe('lockfile_changed');
+    expect(r.refusal?.text).toContain('lib/yarn.lock');
+    expect(existsSync(join(f.wt, 'node_modules/dup/index.d.ts'))).toBe(true);
+  });
+
+  it('a reinstall the runner stopped in the middle stays marked, and undo puts the old folders back', async () => {
+    const f = fixture(GWP581);
+    dupInstall(f.wt, true);
+    writeFileSync(join(f.wt, 'packages/a/node_modules/dup/marker'), 'old');
+    let id = '';
+    let half: () => void = () => {};
+    const halfDone = new Promise<void>((r) => {
+      half = r;
+    });
+    // the install makes half a tree and never ends: the runner "stops" here
+    void runRepair(
+      {
+        ...f.deps,
+        install: async ({ worktree }) => {
+          mkdirSync(join(worktree, 'node_modules/partial'), { recursive: true });
+          half();
+          return new Promise(() => {});
+        },
+      },
+      { action: 'reinstall-packages', params: {} },
+      {
+        onStarted: (i) => {
+          id = i;
+        },
+      },
+    );
+    await halfDone;
+    expect(readManifest(f.dataDir, id)?.running).toBe(true);
+    expect(readManifest(f.dataDir, id)?.after).toBeUndefined();
+    // a restarted runner holds nothing and knows no job of that id
+    for (const h of worktreeHolders(f.wt)) dropWorktreeHolder(h);
+    const u = await runRepair(f.deps, { action: 'undo', params: { id } });
+    expect(u.decision).toBe('done');
+    expect(u.report).toContain('cut short');
+    expect(readFileSync(join(f.wt, 'packages/a/node_modules/dup/marker'), 'utf8')).toBe('old');
+    expect(existsSync(join(f.wt, 'node_modules/dup/index.d.ts'))).toBe(true);
+    expect(existsSync(join(f.wt, 'node_modules/partial'))).toBe(false);
+    expect(readManifest(f.dataDir, id)?.running).toBeUndefined();
+    const again = await runRepair(f.deps, { action: 'undo', params: { id } });
+    expect(again.refusal?.rule).toBe('already_undone');
+  });
+
+  it('a finished reinstall carries no running mark, and a rolled-back one is not undoable', async () => {
+    const f = fixture(GWP581);
+    dupInstall(f.wt, false);
+    const ok = await runRepair(
+      { ...f.deps, install: async () => [{ label: 'x', ok: true, ms: 1, output: '' }] },
+      { action: 'reinstall-packages', params: {} },
+    );
+    expect(ok.decision).toBe('done');
+    expect(readManifest(f.dataDir, ok.id)?.running).toBeUndefined();
+    dupInstall(f.wt, false);
+    const bad = await runRepair(
+      { ...f.deps, install: async () => [{ label: 'x', ok: false, ms: 1, output: 'boom' }] },
+      { action: 'reinstall-packages', params: {} },
+    );
+    expect(bad.decision).toBe('failed_rolled_back');
+    expect(readManifest(f.dataDir, bad.id)?.running).toBeUndefined();
+    const u = await runRepair(f.deps, { action: 'undo', params: { id: bad.id } });
+    expect(u.refusal?.rule).toBe('not_undoable');
   });
 });
 

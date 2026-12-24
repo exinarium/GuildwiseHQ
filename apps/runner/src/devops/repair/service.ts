@@ -283,8 +283,18 @@ export async function runRepair(
         entered = true;
         const p = await withRepoLock(target.clone, prepare);
         if (isResult(p)) return p;
+        // marked as running on disk: a runner that stops in the middle leaves the mark, and undo then puts it back
+        saveManifest(deps.dataDir, { ...p.manifest, running: true });
         opts.onStarted?.(id);
-        return act(p);
+        try {
+          return await act(p);
+        } finally {
+          const m = readManifest(deps.dataDir, id);
+          if (m?.running) {
+            const { running: _, ...rest } = m;
+            saveManifest(deps.dataDir, rest);
+          }
+        }
       });
     }
   } finally {
