@@ -152,12 +152,44 @@ export async function fetchBase(input: CompletionInput, cwd: string, base: strin
  * already merged reports its merge commit again.
  */
 export async function executeCompletion(input: CompletionInput): Promise<FinalizeResult> {
+  const prepared = await prepareCard(input, 'finalize');
+  if ('done' in prepared) return prepared.done;
+  const { wt, sha } = prepared;
+  const { payload: p } = input;
+  const action = p.action;
+  if (action === 'merge')
+    return merge(input, wt, sha).catch((err) => {
+      if (err instanceof NoCommitIdentityError) return fail(action, err.message);
+      if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
+      throw err;
+    });
+  const remote = await hasRemote(wt);
+  if (!remote) return fail(action, 'cannot open a PR: the repository has no origin remote');
+  return openChangePath(input, wt, sha).catch((err) => {
+    if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
+    throw err;
+  });
+}
+
+/** A prepared card: its worktree and the checked (rebased, sealed) head; or the answer when it stops here. */
+export type PreparedCard = { done: FinalizeResult } | { wt: string; sha: string };
+
+/**
+ * Every check of a landing before the merge: refs, worktree, reviewed head, recorded tip, local-only commits, already
+ * landed, intake ref, then the rebase and the sign-off seal. In mode `'queue'` (a merge-check landing) nothing is
+ * rebased: the service tested the card's commits as they are, and the seal only rewrites messages, so every tree stays
+ * as tested.
+ */
+export async function prepareCard(input: CompletionInput, mode: 'finalize' | 'queue'): Promise<PreparedCard> {
+  const done = (r: FinalizeResult): PreparedCard => ({ done: r });
   const { payload: p } = input;
   const action = p.action;
   if (action !== 'merge' && action !== 'pr')
-    return fail(
-      action,
-      `the completion action ${JSON.stringify(action)} is retired: a card branch is only pushed for a pull request. Choose merge or pr`,
+    return done(
+      fail(
+        action,
+        `the completion action ${JSON.stringify(action)} is retired: a card branch is only pushed for a pull request. Choose merge or pr`,
+      ),
     );
   // Owner-controlled refs: refuse anything git could parse as an option or an odd refspec.
   for (const ref of [
@@ -167,7 +199,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
     ...(p.remoteBranch ? [p.remoteBranch] : []),
     ...(p.prBranchPrefix && p.ticket ? [`${p.prBranchPrefix}/${p.ticket}`] : []),
   ])
-    if (!isSafeGitRef(ref)) return fail(action, `refusing unsafe branch name ${JSON.stringify(ref)}`);
+    if (!isSafeGitRef(ref)) return done(fail(action, `refusing unsafe branch name ${JSON.stringify(ref)}`));
   let wt: string;
   try {
     const w = await ensureWorktree({
@@ -185,29 +217,29 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
     });
     wt = w.path;
   } catch (err) {
-    return fail(action, `the card worktree is not available: ${errMsg(err)}`);
+    return done(fail(action, `the card worktree is not available: ${errMsg(err)}`));
   }
 
   const dirty = (await statusLinesWithoutStubs(wt)).lines.join('\n').trim();
-  if (dirty) return fail(action, `the card worktree has uncommitted changes:\n${dirty.slice(0, 500)}`);
+  if (dirty) return done(fail(action, `the card worktree has uncommitted changes:\n${dirty.slice(0, 500)}`));
 
   // lean team: the review and the owner's approval were for one commit; another one is not landed.
   // gate-fixes-2 Rule D (P1b): the head is read once; it must also be the runner's latest record of this branch (the
   // card's own shift end or a runner move), else another session moved it: back to Build, nothing merged or sent.
   const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
   if (p.expectedSha && head && head !== p.expectedSha)
-    return {
+    return done({
       ok: false,
       action,
       headMoved: true,
       headSha: head,
       error: `the card branch is at ${head.slice(0, 10)} but ${p.expectedSha.slice(0, 10)} was reviewed`,
-    };
+    });
   {
     await knowClone(wt);
     const rec = await latestTip(wt, `refs/heads/${p.branchName}`);
     if (!rec || rec.sha !== head)
-      return {
+      return done({
         ok: false,
         action,
         headMoved: true,
@@ -215,7 +247,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
         error: !rec
           ? 'this runner has no record of the card branch (its last shift ran elsewhere); send the card back to Build so a shift here records it'
           : `the card branch is at ${head.slice(0, 10)}, but this runner last recorded ${rec.sha.slice(0, 10)}: it was changed outside this card's shifts`,
-      };
+      });
   }
   // origin's tip of the base as the check below read it (one fetch, one ls-remote); the internal-ref check reuses it
   let baseRead: BaseRead;
@@ -226,45 +258,53 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
     baseRead = atFinalize.base;
     const local = atFinalize.local;
     if (local.length)
-      return {
+      return done({
         ok: false,
         action,
         headMoved: true,
         headSha: head,
         error: `the card branch carries ${localOnlyRefusal(p.baseBranch, local)}. Nothing was landed`,
-      };
+      });
   }
 
   // Already on the working branch (merged by hand, or an earlier finalize whose answer was lost): nothing to rebase or
   // merge, the card is done. Checked before the rebase so a landed branch is never sent back as a "conflict".
   if (action === 'merge') {
     const landed = await withRepoLock(input.repoPath, () => alreadyLanded(input, wt));
-    if (landed) return { ok: true, action, mergeCommit: landed };
+    if (landed) return done({ ok: true, action, mergeCommit: landed });
   }
 
   // An intake card's commits must name its client ticket, never its internal ref. Checked before the rebase, so nothing
   // has changed, been pushed, merged or opened when the card goes back to the builder.
   const refused = await internalRefPreflight(input, wt, baseRead);
-  if (refused) return refused;
+  if (refused) return done(refused);
 
-  try {
-    await rebaseOntoBase(
-      wt,
-      p.baseBranch,
-      p.commitAs,
-      boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
-      p.postAs ? input.auth : undefined,
-      { why: 'finalize', dropLocalOnly: false, signOff: signOffFor(p.postAs, p.remoteUrlNormalized) },
-    );
-  } catch (err) {
-    if (err instanceof RebaseConflictError)
-      return { ok: false, action, conflict: true, conflictedFiles: err.conflictedFiles, error: err.message };
-    // Not a conflict: a workstation problem with git's own message; never `conflict`.
-    if (err instanceof RebaseError) return { ok: false, action, error: err.message, rebaseError: err.info };
-    if (err instanceof NoCommitIdentityError) return fail(action, err.message);
-    if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
-    return fail(action, `rebase failed: ${errMsg(err)}`);
-  }
+  if (mode === 'finalize')
+    try {
+      await rebaseOntoBase(
+        wt,
+        p.baseBranch,
+        p.commitAs,
+        boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
+        p.postAs ? input.auth : undefined,
+        { why: 'finalize', dropLocalOnly: false, signOff: signOffFor(p.postAs, p.remoteUrlNormalized) },
+      );
+    } catch (err) {
+      if (err instanceof RebaseConflictError)
+        return done({
+          ok: false,
+          action,
+          conflict: true,
+          conflictedFiles: err.conflictedFiles,
+          error: err.message,
+        });
+      // Not a conflict: a workstation problem with git's own message; never `conflict`.
+      if (err instanceof RebaseError)
+        return done({ ok: false, action, error: err.message, rebaseError: err.info });
+      if (err instanceof NoCommitIdentityError) return done(fail(action, err.message));
+      if (err instanceof AppIdentityError) return done(fail(action, appIdentityWire(err)));
+      return done(fail(action, `rebase failed: ${errMsg(err)}`));
+    }
 
   // "Sign off commits (DCO)", the safety net: a commit that reached the card branch unsigned (outside a shift, or by an
   // older runner) is signed before anything lands or is pushed, with the identity of this landing; normally nothing to do
@@ -287,30 +327,21 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
       if (sealed.rewritten > 0 && trusted)
         await recordTip(wt, ref, (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim(), 'rebased');
     } catch (err) {
-      if (err instanceof NoCommitIdentityError) return fail(action, err.message);
-      if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
-      return fail(action, `could not sign off the commits: ${errMsg(err)}`);
+      if (err instanceof NoCommitIdentityError) return done(fail(action, err.message));
+      if (err instanceof AppIdentityError) return done(fail(action, appIdentityWire(err)));
+      return done(fail(action, `could not sign off the commits: ${errMsg(err)}`));
     }
   }
 
   const sha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
   if ((await latestTip(wt, `refs/heads/${p.branchName}`))?.sha !== sha)
-    return fail(
-      action,
-      `the card branch moved during the runner's rebase (now ${sha.slice(0, 10)}): nothing was landed`,
+    return done(
+      fail(
+        action,
+        `the card branch moved during the runner's rebase (now ${sha.slice(0, 10)}): nothing was landed`,
+      ),
     );
-  if (action === 'merge')
-    return merge(input, wt, sha).catch((err) => {
-      if (err instanceof NoCommitIdentityError) return fail(action, err.message);
-      if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
-      throw err;
-    });
-  const remote = await hasRemote(wt);
-  if (!remote) return fail(action, 'cannot open a PR: the repository has no origin remote');
-  return openChangePath(input, wt, sha).catch((err) => {
-    if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
-    throw err;
-  });
+  return { wt, sha };
 }
 
 /**
@@ -727,3 +758,246 @@ async function viaChange(
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** One card of a merge-check landing: its completion input and the tested card commit. */
+export interface ChainCard {
+  input: CompletionInput;
+  sha: string;
+}
+
+export interface ChainLanding {
+  /** origin's tip of the working branch the chain was tested on. */
+  baseSha: string;
+  /** The tested final tree: what is pushed must have exactly this tree. */
+  tree: string;
+  cards: ChainCard[];
+  /** Holds a card's worktree while it is prepared (the runner's own work on it); absent in tests. */
+  hold?: <T>(card: ChainCard, fn: () => Promise<T>) => Promise<T>;
+}
+
+export interface ChainResult {
+  /** origin's base is not the tested one (or the push was not a fast-forward): nothing landed. */
+  baseMoved?: boolean;
+  baseNow?: string;
+  /** The composed tree differed from the tested one: nothing was pushed. */
+  treeMismatch?: boolean;
+  /** Per card, in order; a card that failed its preparation ends the list (nothing was pushed). */
+  cards: FinalizeResult[];
+}
+
+/**
+ * Lands a merge-check tested chain (GWP-592 section 4.7): origin's base must still be `baseSha` before any card is
+ * touched; each card is prepared without a rebase (sealed only), merged with `--no-ff` onto the tip in order in the
+ * private merge repository, and the last merge commit is pushed once, fast-forward only, and only when its tree is the
+ * tested tree. A chain already on origin (a redelivered command) reports its merge commits again and pushes nothing.
+ */
+export async function landChain(chain: ChainLanding): Promise<ChainResult> {
+  const first = chain.cards[0];
+  if (!first) return { cards: [] };
+  const repoPath = first.input.repoPath;
+  const base = first.input.payload.baseBranch;
+  const hold = chain.hold ?? (<T>(_c: ChainCard, fn: () => Promise<T>) => fn());
+  const moved = (baseNow?: string): ChainResult => ({
+    baseMoved: true,
+    ...(baseNow ? { baseNow } : {}),
+    cards: chain.cards.map((c) =>
+      fail('merge', `the working branch ${base} moved since the merge check: nothing was landed`),
+    ),
+  });
+  for (const c of chain.cards)
+    if (
+      c.input.payload.action !== 'merge' ||
+      c.input.payload.baseBranch !== base ||
+      c.input.repoPath !== repoPath
+    )
+      return {
+        cards: [fail(c.input.payload.action, 'a merge-check landing takes merges into one working branch')],
+      };
+
+  // 1. origin's base, before any card is touched
+  const now = await originBaseNow(first.input);
+  if ('why' in now) return { cards: [fail('merge', now.why)] };
+  if (now.sha !== chain.baseSha) {
+    const landed = await chainOnOrigin(chain, now.sha, hold);
+    return landed ?? moved(now.sha);
+  }
+
+  // 2. every card prepared in order (no rebase); one that stops ends the chain and nothing is pushed
+  const prepared: { card: ChainCard; wt: string; sha: string }[] = [];
+  const results: FinalizeResult[] = [];
+  for (const card of chain.cards) {
+    const r = await hold(card, () =>
+      prepareCard({ ...card.input, payload: { ...card.input.payload } }, 'queue'),
+    );
+    if ('done' in r) {
+      results.push(r.done);
+      return { cards: results };
+    }
+    prepared.push({ card, ...r });
+    results.push({ ok: true, action: 'merge' });
+  }
+
+  // 3. the merges and the single push
+  return withRepoLock(repoPath, () => mergeChainLocked(chain, prepared)).catch((err) => {
+    const why =
+      err instanceof NoCommitIdentityError
+        ? err.message
+        : err instanceof AppIdentityError
+          ? appIdentityWire(err)
+          : `landing failed: ${errMsg(err)}`;
+    return { cards: [fail('merge', why)] };
+  });
+}
+
+/** origin's tip of the working branch (the local branch without a remote). */
+async function originBaseNow(input: CompletionInput): Promise<{ sha: string } | { why: string }> {
+  const { payload: p, repoPath } = input;
+  if (!(await hasRemote(repoPath))) {
+    const sha = await revParse(repoPath, `refs/heads/${p.baseBranch}`);
+    return sha ? { sha } : { why: `base branch ${p.baseBranch} not found` };
+  }
+  try {
+    const a = await originAuth(repoPath, p.postAs ? input.auth : undefined);
+    const sha = await originTip(repoPath, p.baseBranch, a ?? undefined);
+    return sha ? { sha } : { why: baseMissingOnOrigin(p.baseBranch) };
+  } catch (err) {
+    return { why: firstLine(errMsg(err)) };
+  }
+}
+
+/** The chain is already on origin (a redelivered landing): each card's merge commit again, else null. */
+async function chainOnOrigin(
+  chain: ChainLanding,
+  tip: string,
+  hold: NonNullable<ChainLanding['hold']>,
+): Promise<ChainResult | null> {
+  const cards: FinalizeResult[] = [];
+  for (const card of chain.cards) {
+    const wt = card.input.payload.worktreePath ?? card.input.worktreePath;
+    const landed = await hold(card, () =>
+      withRepoLock(card.input.repoPath, () => alreadyLanded(card.input, wt)).catch(() => null),
+    );
+    if (landed !== tip) return null;
+    cards.push({ ok: true, action: 'merge', mergeCommit: tip });
+  }
+  return { cards };
+}
+
+async function mergeChainLocked(
+  chain: ChainLanding,
+  prepared: { card: ChainCard; wt: string; sha: string }[],
+): Promise<ChainResult> {
+  const first = prepared[0]!.card.input;
+  const { repoPath } = first;
+  const base = first.payload.baseBranch;
+  const remote = await hasRemote(repoPath);
+  if (remote && first.rules) {
+    const rules = await first.rules(repoPath, base, first.payload.forge).catch(() => null);
+    if (rules && !rules.directPushAllowed) return { cards: await viaChanges(prepared, base) };
+  }
+  return withMergeRepo(repoPath, async (mr): Promise<ChainResult> => {
+    const baseRes = await baseSha(first, mr, base);
+    if (!('sha' in baseRes)) return { cards: [fail('merge', baseRes.why)] };
+    if (baseRes.sha !== chain.baseSha)
+      return {
+        baseMoved: true,
+        baseNow: baseRes.sha,
+        cards: prepared.map(() => fail('merge', `the working branch ${base} moved since the merge check`)),
+      };
+    const expectedOld = await revParse(repoPath, `refs/heads/${base}`);
+    let tip = baseRes.sha;
+    const commits: string[] = [];
+    for (const { card, wt, sha } of prepared) {
+      const p = card.input.payload;
+      const rec = (await latestTip(wt, `refs/heads/${p.branchName}`))?.sha ?? null;
+      const got = await ingest(mr, sha, { recorded: rec, what: 'the card branch' });
+      if (!got.ok) return { cards: [fail('merge', got.reason)] };
+      const merged = await mergeTrees(mr, tip, sha);
+      // the service merged this chain cleanly: anything else here is a difference in composition, never pushed
+      if (merged.kind !== 'clean')
+        return {
+          treeMismatch: true,
+          cards: prepared.map(() => fail('merge', `the tested chain did not merge again at ${p.ref}`)),
+        };
+      const env = commitEnv(
+        await requireCommitIdentity(
+          repoPath,
+          p.commitAs,
+          boundPostAsFor(p.postAs, p.remoteUrlNormalized, card.input.appProbe),
+        ),
+      );
+      try {
+        tip = await commitMerge(mr, {
+          tree: merged.tree,
+          parents: [tip, sha],
+          message: mergeMessage(p),
+          signOff: signOffFor(p.postAs, p.remoteUrlNormalized),
+          env,
+        });
+      } catch (err) {
+        if (err instanceof MergeRepoError) return { cards: [fail('merge', err.message)] };
+        throw err;
+      }
+      commits.push(tip);
+    }
+    const tree = (await gitIn(mr, ['rev-parse', `${tip}^{tree}`])).stdout.trim();
+    if (tree !== chain.tree)
+      return {
+        treeMismatch: true,
+        cards: prepared.map(() =>
+          fail(
+            'merge',
+            `the composed tree ${tree.slice(0, 10)} is not the tested ${chain.tree.slice(0, 10)}`,
+          ),
+        ),
+      };
+    if (remote) {
+      const push = await pushFrom(mr, tip, `refs/heads/${base}`, pushCreds(first));
+      if (push.exitCode !== 0) {
+        const why = (push.stderr || push.stdout).trim();
+        if (isProtectedBranchRejection(why)) return { cards: await viaChanges(prepared, base, why) };
+        if (/non-fast-forward|fetch first|rejected/i.test(why)) {
+          const now = await originBaseNow(first);
+          return {
+            baseMoved: true,
+            ...('sha' in now ? { baseNow: now.sha } : {}),
+            cards: prepared.map(() => fail('merge', `the working branch ${base} moved during the landing`)),
+          };
+        }
+        return { cards: [fail('merge', pushFailure(first.payload, `pushing ${base} failed`, why))] };
+      }
+      await fetchBase(first, repoPath, base);
+    }
+    const back = await bringBack(mr, tip);
+    let skipped: string | null = null;
+    if (back.exitCode !== 0)
+      skipped = `could not be brought into the local clone: ${(back.stderr || back.stdout).trim()}`;
+    else if (expectedOld) {
+      const casMoved = await casLocalRef(mr, base, tip, expectedOld, `merge-check landing into ${base}`);
+      if (!casMoved.ok) skipped = casMoved.reason;
+    }
+    return {
+      cards: commits.map((mergeCommit, i) => ({
+        ok: true,
+        action: 'merge' as const,
+        mergeCommit,
+        ...(skipped && i === commits.length - 1
+          ? {
+              notice: `landed ${tip.slice(0, 10)} on ${base}, but the local ${base} branch was left as it is: ${skipped}`,
+            }
+          : {}),
+      })),
+    };
+  });
+}
+
+/** A protected working branch: each card opens its pull request, as a single finalize would. */
+async function viaChanges(
+  prepared: { card: ChainCard; wt: string; sha: string }[],
+  base: string,
+  reason?: string,
+): Promise<FinalizeResult[]> {
+  const out: FinalizeResult[] = [];
+  for (const { card, wt, sha } of prepared) out.push(await viaChange(card.input, wt, base, sha, reason));
+  return out;
+}
