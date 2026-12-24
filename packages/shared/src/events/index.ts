@@ -42,6 +42,7 @@ import { journeyEvents } from './journey.ts';
 import { journeyWaitEvents } from './journey-waits.ts';
 import { ledgerEvents } from './ledger.ts';
 import { mailEvents } from './mail.ts';
+import { mergeCheckEvents } from './merge-check.ts';
 import { orgEvents } from './org.ts';
 import { outboundEvents } from './outbound.ts';
 import { ownerPendingEvents } from './owner-pending.ts';
@@ -122,6 +123,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...apiKeyEvents,
   ...videoEvents,
   ...runEvents,
+  ...mergeCheckEvents,
   ...qaEvents,
   ...approvalEvents,
   ...releaseEvents,

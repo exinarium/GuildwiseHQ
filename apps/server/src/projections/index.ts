@@ -40,6 +40,7 @@ import { interestProjectors } from './interests.ts';
 import { journeyWaitProjectors } from './journey-waits.ts';
 import { journeyProjectors } from './journeys.ts';
 import { ledgerProjectors } from './ledger.ts';
+import { mergeCheckProjectors } from './merge-check.ts';
 import { orgProjectors } from './orgs.ts';
 import { outboundProjectors } from './outbound.ts';
 import { ownerPendingProjectors } from './owner-pending.ts';
@@ -144,6 +145,7 @@ const domains: Array<Record<string, Projector>> = [
   interestProjectors,
   interestRunProjectors,
   runProjectors,
+  mergeCheckProjectors,
   commitAsProjectors,
   postAsProjectors,
   ceoProjectors,
@@ -388,6 +390,10 @@ export const PROJECTION_TABLES = [
   'ci_secret_grants',
   'ci_runs',
   'post_merge_runs',
+  'merge_check_entries',
+  'merge_check_batches',
+  'merge_check_base_results',
+  'merge_check_lanes',
   'suite_jobs',
   'card_test_runs',
   'regression_catalogs',
