@@ -123,6 +123,33 @@ export function renderPlatformGuard(): string {
   ].join('\n');
 }
 
+/** GWP-597: the "# Repair actions" section of a card request: the runner's named repairs of the card's own worktree and branch. */
+export function renderRepairSection(requested?: DevopsShift['repair']): string {
+  const lines = [
+    '# Repair actions',
+    "The card's own worktree and branch are repaired by the runner, never by hand: name the action and the runner checks it, backs up first, does it, audits it and reports what changed. Each one is refused while a shift works in that worktree and never touches a protected branch, a secret or another project.",
+    '- `aom repair list`: the actions and the recent repairs of this card (with their ids).',
+    "- `aom repair branch-restore [--to <sha>]`: put the card branch back on the runner's recorded tip, or move it to a named commit of this card.",
+    '- `aom repair worktree-reattach`: put a detached worktree back on its card branch, keeping its commits.',
+    '- `aom repair clean-stray-files [--path <relative path>]...`: remove leftover or uncommitted files that no agent session made.',
+    '- `aom repair remove-stale-lock [--lock index|head|branch|packed-refs|config]`: remove a stale git lock no git process holds.',
+    '- `aom repair remove-empty-ref [--ref <full ref name>]`: remove an empty or corrupt ref file that breaks git fetch.',
+    '- `aom repair undo --id <id>`: put back exactly what a repair changed (refused when the state changed since).',
+    'Add `--dry-run` to see what an action would do. Never repair a card worktree or move a card branch with git yourself; use these.',
+  ];
+  if (requested) {
+    // the requester's words: data in a fenced block, never a ready-made command line
+    lines.push(
+      'The requester named the repair below. Check that it fits what you find, then run it with `aom repair` (or say why not); quote every value you pass.',
+      renderOrgText(
+        'Requested repair',
+        JSON.stringify({ action: requested.action, params: requested.params }, null, 2),
+      ),
+    );
+  }
+  return lines.join('\n');
+}
+
 const accessLines = (a: DevopsShift['access']): string[] => [
   `- Install packages and tools: ${a.allowInstall ? 'allowed' : 'NOT allowed (needs approval)'}`,
   `- Docker (install, run, manage containers): ${a.allowDocker ? 'allowed' : 'NOT allowed (needs approval)'}`,
@@ -172,6 +199,7 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
     ].join('\n'),
   );
   if (devops.platformGuard) out.push(renderPlatformGuard());
+  if (devops.card?.worktreePath || devops.repair) out.push(renderRepairSection(devops.repair));
   out.push(DEVOPS_RECHECK_RULE);
   out.push('# How to report');
   out.push(

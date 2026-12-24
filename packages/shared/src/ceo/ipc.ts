@@ -53,6 +53,10 @@ export const CEO_ACTIONS = [
   'intake',
   'specify',
   'draft-cards',
+  /** `aom ceo act depend-add|depend-change|depend-remove`: set, change or remove the order between two cards (A waits for B). */
+  'depend-add',
+  'depend-change',
+  'depend-remove',
   /** The project backlog (`aom ceo backlog add|update|send`): wanted work outside development. */
   'backlog-add',
   'backlog-update',

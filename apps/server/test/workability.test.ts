@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { detectUnclaimed } from '../src/ceo/detectors.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { approve, cardRow, DIFF_LARGE, DIFF_SMALL, handoff, hireTeam, pipeline } from './helpers/pipeline.ts';
@@ -185,5 +186,43 @@ describe('card workability (could any agent ever take the current stage)', () =>
     await until(async () => (await cardRow(card.id)).status !== 'draft', 1000, 'queued').catch(() => {});
     await q(`UPDATE cards SET status='done' WHERE id=$1`, [card.id]);
     expect(await detail(card.id)).toBeUndefined();
+  });
+});
+
+describe('an order between cards (a card waits for another card to land)', () => {
+  it('is blocked while the prerequisite is open, and workable again when the order is removed or the prerequisite is done', async () => {
+    await freshState();
+    await hireTeam(w);
+    const base = await w.card({ title: 'Prerequisite' });
+    const card = await w.card({ title: 'Waits', dependencies: [base.id] });
+    const wk = await detail(card.id);
+    expect(wk).toMatchObject({ ok: false, level: 'blocked', waitsFor: [base.ref] });
+    expect(wk.reason).toContain(`Waiting for ${base.ref} to land`);
+    expect((await tile(card.id)).workability).toMatchObject({ level: 'blocked', waitsFor: [base.ref] });
+    // the order is removed: workable
+    await ok(
+      w.t.req('PATCH', `/api/cards/${card.id}`, { cookie: w.owner.cookie, body: { dependencies: [] } }),
+    );
+    expect((await detail(card.id))?.waitsFor).toBeUndefined();
+    // set again, then the prerequisite is done: workable
+    await ok(
+      w.t.req('PATCH', `/api/cards/${card.id}`, {
+        cookie: w.owner.cookie,
+        body: { dependencies: [base.id] },
+      }),
+    );
+    expect((await detail(card.id)).waitsFor).toEqual([base.ref]);
+    await q(`UPDATE cards SET status='done' WHERE id=$1`, [base.id]);
+    expect((await detail(card.id))?.waitsFor).toBeUndefined();
+  });
+
+  it('raises no unclaimed wake for a card an order holds', async () => {
+    await freshState();
+    await hireTeam(w);
+    const base = await w.card({ title: 'Prerequisite 2' });
+    const card = await w.card({ title: 'Waits 2', dependencies: [base.id] });
+    await q(`UPDATE cards SET queued_at = now() - interval '3 hours' WHERE id=$1`, [card.id]);
+    const found = await detectUnclaimed(w.t.app.ctx, new Date());
+    expect(found.map((f) => f.subject.cardRef)).not.toContain(card.ref);
   });
 });

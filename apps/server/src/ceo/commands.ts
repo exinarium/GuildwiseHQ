@@ -302,6 +302,17 @@ async function pre(
     if (!c) return 'the card is gone';
     if (c.priority !== pc.priority) return `the priority was changed again (it is ${c.priority} now)`;
   }
+  if (name === 'depend-restore') {
+    const c = await one(tx, 'SELECT status FROM cards WHERE id=$1 AND org_id=$2', [params.card, orgId]);
+    if (!c) return 'the card is gone';
+    if (c.status === 'done' || c.status === 'cancelled') return 'the card is closed';
+    const now = (
+      await rows(tx, 'SELECT depends_on_card_id AS id FROM card_dependencies WHERE card_id=$1', [params.card])
+    ).map((r) => r.id as string);
+    const expected = (pc.dependencies ?? []) as string[];
+    if (now.length !== expected.length || !expected.every((id) => now.includes(id)))
+      return 'the order of the card was changed again since';
+  }
   if (name === 'model' || name === 'seniority') {
     const a = await one(tx, 'SELECT model, seniority, status FROM agents WHERE id=$1 AND org_id=$2', [
       params.agent,
@@ -354,7 +365,9 @@ async function runInverse(
   user: AuthSession['user'],
   inv: { action: string; params: Record<string, any> },
 ): Promise<string> {
-  const { cancelCard, dismissInto, patchCard, reopenCard } = await import('./undo-commands.ts');
+  const { cancelCard, dismissInto, patchCard, reopenCard, restoreCardOrder } = await import(
+    './undo-commands.ts'
+  );
   const { fireAgent, patchAgent, setAgentAllowedProjects } = await import('../commands/agents.ts');
   const p = inv.params;
   const unhire = async (agentId: string) => {
@@ -374,6 +387,9 @@ async function runInverse(
     case 'priority':
       await patchCard(ctx, user, p.card, { priority: p.to });
       return 'The priority is back.';
+    case 'depend-restore':
+      await restoreCardOrder(ctx, user, p.card, p.dependencies);
+      return 'The order is back.';
     case 'model':
       await patchAgent(ctx, user, p.agent, { model: p.to, ...(p.effort ? { effort: p.effort } : {}) });
       return 'The model is back.';
@@ -413,6 +429,7 @@ async function runInverse(
 const OUTSIDE_TX = new Set([
   'backlog-reopen',
   'priority',
+  'depend-restore',
   'model',
   'seniority',
   'allow-restore',

@@ -3206,3 +3206,19 @@ The CEO asks the owner to let an over-budget pull request stay as one. This is t
 - **Two exemption hooks** in `commands/pr-size-check.ts`, both calling `sizeExemptionOf` (`commands/size-exemption.ts`): `evaluateRepoSizes` (every poll) and `onPrReviewTimedOut`. An approval covers the approved size only; growth supersedes it (`SizeExceptionWithdrawn{grew}`). GWP-211 reads the same helper.
 - **No reminder**: the subkind is in `FOLLOW_UP_SKIP_SUBKINDS`, the sweep never uses `notifyUsers`, `DeskItemNudged` or `owner_pending_timers` (`registerOwnerPending` refuses the kind).
 - **Web**: `SizeExceptionDeskItem` (reason, size against budget, Approve and Reject, no snooze), `SizeCheckInfo` states, `SizeExceptionHistory` on Pull requests.
+
+### The order between cards (card.order)
+
+One module holds the rules for "card A waits for card B": `apps/server/src/commands/card-order.ts` (`assertOrder`,
+`findOrderCycle`, `changeCardOrderIn`). The owner's create and PATCH, the BA's intake, an agent's `aom block --on dependency`
+and Ada's `depend-add`, `depend-change` and `depend-remove` (`ceo/actions13.ts`) all go through it, so a card that waits for
+itself, a card of another project, a closed waiting card and a cycle (refused with its path, before anything is written) are
+refused the same way for everyone. A change is one `CardUpdated{dependencies}` plus a thread note on the waiting card and on each
+prerequisite that was added or removed; `card_dependencies` records who set each order and when (`added_by_kind`, `added_by_id`,
+`added_at`), and the projection writes a diff so an unchanged order keeps them. `draft-cards` items take `dependsOn` (a 1-based
+position in the file, or the ref of an existing card); the cards and their orders are created in one transaction, gated by the
+stricter of `card.create_via_ba` and `card.order`. The class `card.order` recommends by default (Hands-on); at Check-ins and Hands-off the
+involvement row (`INVOLVEMENT_WRITES`, like `ci.fix_card`) makes it decided (it can always be undone with `depend-restore`), and a
+stored `never` refuses it. `queries/workability.ts` reports a card an order holds as
+`blocked` with `waitsFor` (the rule mirrors `dispatcher/candidates.ts` in `orderHoldsStage`), and `detectUnclaimed` raises no wake
+for it.

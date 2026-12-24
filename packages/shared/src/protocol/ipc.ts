@@ -472,6 +472,8 @@ export const RpcMethodSchema = z.enum([
   'consult.ask',
   'consult.show',
   'consult.refusal',
+  /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
+  'devops.repair',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

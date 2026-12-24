@@ -42,7 +42,9 @@ export type TipHow =
   | 'user'
   | 'seed'
   /** origin's tip as the runner read it (ls-remote), kept under a `refs/guildwise/origin-read/*` key, never pushed. */
-  | 'origin-read';
+  | 'origin-read'
+  /** a named DevOps repair action moved the branch (devops/repair). */
+  | 'repair';
 const HOWS: readonly TipHow[] = [
   'created',
   'conflict-ff',
@@ -56,6 +58,7 @@ const HOWS: readonly TipHow[] = [
   'user',
   'seed',
   'origin-read',
+  'repair',
 ];
 
 export interface TipRecord {
