@@ -430,4 +430,8 @@ export const PROJECTION_TABLES = [
   'agent_action_gates',
   'gated_actions',
   'offboarding_purges',
+  'consultations',
+  'consultation_answerers',
+  'consultation_turns',
+  'consultation_refusals',
 ];

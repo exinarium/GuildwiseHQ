@@ -10,6 +10,8 @@ import {
   sweepConsultationDeadlines,
 } from '../src/commands/consultations.ts';
 import { withAppendTx } from '../src/db/tx.ts';
+import { PROJECTION_TABLES } from '../src/projections/index.ts';
+import { rebuildProjections, unsavedCascadeTargets } from '../src/projections/rebuild.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
@@ -256,5 +258,41 @@ describe('advice only', () => {
     expect(
       await q('SELECT rule FROM consultation_refusals WHERE consultation_id=$1', [r.consultationId]),
     ).toEqual([{ rule: 'rpc' }]);
+  });
+});
+
+describe('the permanent record survives a projection rebuild', () => {
+  it('consultations, answerers, turns and refusals are projections and come back the same from the events', async () => {
+    expect(PROJECTION_TABLES).toEqual(
+      expect.arrayContaining([
+        'consultations',
+        'consultation_answerers',
+        'consultation_turns',
+        'consultation_refusals',
+      ]),
+    );
+    expect(await unsavedCascadeTargets(w.t.app.ctx.pool)).toEqual([]);
+    const snap = async () =>
+      JSON.parse(
+        JSON.stringify({
+          c: await q(
+            `SELECT id, status, outcome, end_reason, rounds_used, max_rounds, depth, parent_id, card_id, project_id
+               FROM consultations WHERE org_id=$1 ORDER BY id`,
+            [orgId],
+          ),
+          a: await q('SELECT consultation_id, agent_id, position FROM consultation_answerers ORDER BY 1, 3'),
+          t: await q(
+            'SELECT consultation_id, role, kind, parts FROM consultation_turns ORDER BY consultation_id, id',
+          ),
+          r: await q(
+            'SELECT consultation_id, rule, detail FROM consultation_refusals ORDER BY consultation_id, id',
+          ),
+        }),
+      );
+    const before = await snap();
+    expect(before.c.length).toBeGreaterThan(0);
+    expect(before.r.length).toBeGreaterThan(0);
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store, w.t.clock.now());
+    expect(await snap()).toEqual(before);
   });
 });
