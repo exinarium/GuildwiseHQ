@@ -255,12 +255,20 @@ export const deskProjectors: Record<string, Projector> = {
 
   QuestionEscalated: async (tx, e) => {
     const p = ev<'QuestionEscalated'>(e).payload;
-    await exec(tx, 'UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4 WHERE id=$1', [
-      p.deskItemId,
-      p.routedTo,
-      p.routedAgentId ?? null,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4,
+              data = CASE WHEN $5::jsonb IS NULL THEN data
+                          ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('adaMissed', $5::jsonb) END
+        WHERE id=$1`,
+      [
+        p.deskItemId,
+        p.routedTo,
+        p.routedAgentId ?? null,
+        e.createdAt,
+        p.adaMissed ? JSON.stringify(p.adaMissed) : null,
+      ],
+    );
   },
 
   QuestionAnswered: async (tx, e) => {

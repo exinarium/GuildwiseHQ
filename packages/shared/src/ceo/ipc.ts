@@ -90,10 +90,12 @@ export const CEO_ACTIONS = [
   'devops-close',
   /** `aom ceo act repair --request <id> --action <name> [--params '<json>']`: run a repair yourself, only when DevOps is stuck, offline or the problem (the server measures it). */
   'repair',
-  /** `aom ceo act consult --agent <name|id> [--agent ...] --question "<text>" [--quote "<outside text>"] [--project KEY] [--card REF] [--branch NAME] [--rounds N] [--minutes N]`: ask agents a read-only question without a card (advice only). */
+  /** `aom ceo act consult --agent <name|id> [--agent ...] --question "<text>" [--quote "<outside text>"] [--project KEY] [--card REF] [--branch NAME] [--rounds N] [--minutes N] [--group]`: ask agents a read-only question without a card (advice only); `--group` makes it one shared conversation of 2 to 5 agents with one outcome. */
   'consult',
   /** `aom ceo act consult-reply --id <consultation id> (--text "<reply>" | --end "<why>")`: answer a colleague's clarifying question, or end the consultation. */
   'consult-reply',
+  /** `aom ceo act consult-close --id <consultation id> --outcome answer|decision|no_answer --text "..."`: close a group consultation you opened with one outcome. */
+  'consult-close',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;

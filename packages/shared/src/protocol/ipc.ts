@@ -76,8 +76,11 @@ export const CommentReportSchema = z.object({
  */
 export const ConsultReportSchema = z.object({
   kind: z.literal('consult'),
-  op: z.enum(['answer', 'decision', 'no_answer', 'clarify']),
+  /** GWP-615: `agree` agrees with a group's current proposal; in a group `answer`/`decision` propose. */
+  op: z.enum(['answer', 'decision', 'no_answer', 'clarify', 'agree']),
   text: z.string().min(1).max(20000),
+  /** GWP-615: a proposed file order (card refs): `first` goes before `after`. */
+  order: z.object({ first: z.string().min(1).max(50), after: z.string().min(1).max(50) }).optional(),
 });
 export type ConsultReport = z.infer<typeof ConsultReportSchema>;
 
@@ -476,6 +479,8 @@ export const RpcMethodSchema = z.enum([
   /** `aom consult ask|show`: a read-only question to a colleague (nested from a consult shift, or from a card shift). */
   'consult.ask',
   'consult.show',
+  /** `aom consult reply`: an agent asker answers a colleague's clarifying question (not from a consult shift). */
+  'consult.reply',
   'consult.refusal',
   /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
   'devops.repair',

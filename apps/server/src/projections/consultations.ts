@@ -14,8 +14,9 @@ export const consultationProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO consultations (id, org_id, project_id, card_id, branch, asker_kind, asker_agent_id, asker_shift_id,
-                                  parent_id, depth, status, max_rounds, deadline_at, opened_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$13)
+                                  parent_id, depth, status, max_rounds, deadline_at, opened_at, updated_at, kind,
+                                  asker_card_id, desk_item_id, subject_file, proposal)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$13,$14,$15,$16,$17,$18::jsonb)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.consultationId,
@@ -31,14 +32,30 @@ export const consultationProjectors: Record<string, Projector> = {
         p.limits.maxRounds,
         p.limits.deadlineAt,
         p.at,
+        p.kind ?? 'advice',
+        p.askerCardId ?? null,
+        p.deskItemId ?? null,
+        p.file ?? null,
+        p.proposal ? JSON.stringify(p.proposal) : null,
       ],
     );
-    for (const [i, agentId] of p.answererAgentIds.entries())
+    for (const [i, agentId] of p.answererAgentIds.entries()) {
+      const routing = p.routing?.[i] ?? null;
       await exec(
         tx,
-        `INSERT INTO consultation_answerers (consultation_id, agent_id, position) VALUES ($1,$2,$3)
+        `INSERT INTO consultation_answerers (consultation_id, agent_id, position, routing) VALUES ($1,$2,$3,$4::jsonb)
          ON CONFLICT DO NOTHING`,
-        [p.consultationId, agentId, i],
+        [p.consultationId, agentId, i, routing ? JSON.stringify(routing) : null],
+      );
+    }
+    // A file order's opening is the asker's proposal: the asker agrees with it.
+    const by = (p.proposal as { by?: unknown } | undefined)?.by;
+    if (typeof by === 'string')
+      await exec(
+        tx,
+        `UPDATE consultation_answerers SET stance = '{"agree":true,"noAnswer":false}'::jsonb
+          WHERE consultation_id=$1 AND agent_id=$2`,
+        [p.consultationId, by],
       );
     await exec(
       tx,
@@ -87,6 +104,19 @@ export const consultationProjectors: Record<string, Projector> = {
         e.seq.toString(),
       ],
     );
+    if (p.group) {
+      await exec(tx, 'UPDATE consultations SET proposal=$2::jsonb WHERE id=$1', [
+        p.consultationId,
+        p.group.proposal ? JSON.stringify(p.group.proposal) : null,
+      ]);
+      await exec(
+        tx,
+        `UPDATE consultation_answerers
+            SET stance = jsonb_build_object('agree', agent_id = ANY($2::uuid[]), 'noAnswer', agent_id = ANY($3::uuid[]))
+          WHERE consultation_id=$1`,
+        [p.consultationId, p.group.agreed, p.group.noAnswer],
+      );
+    }
     if (p.status)
       await exec(
         tx,
@@ -122,6 +152,25 @@ export const consultationProjectors: Record<string, Projector> = {
         WHERE id=$1 AND status <> 'ended'`,
       [p.consultationId, p.outcome, p.reason, p.detail ?? null, p.roundsUsed ?? null, p.at],
     );
+  },
+  ConsultationEscalated: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationEscalated'>).payload;
+    await exec(tx, 'UPDATE consultations SET escalated_desk_item_id=$2 WHERE id=$1', [
+      p.consultationId,
+      p.deskItemId,
+    ]);
+  },
+  ConsultationOrderApplied: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationOrderApplied'>).payload;
+    await exec(tx, 'UPDATE consultations SET order_applied=$2::jsonb WHERE id=$1', [
+      p.consultationId,
+      JSON.stringify({
+        firstCardId: p.firstCardId,
+        thenCardId: p.thenCardId,
+        applied: p.applied,
+        ...(p.reason ? { reason: p.reason } : {}),
+      }),
+    ]);
   },
   ConsultationLimitsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ConsultationLimitsSet'>).payload;

@@ -1598,6 +1598,8 @@ export type ShiftLimitSetting = z.infer<typeof ShiftLimitSettingSchema>;
 export const UNLIMITED_SHIFTS = 100_000;
 /** Announced in `hello.capabilities` by a runner that keeps a shift going after `shift.report.result{continueShift}`. */
 export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
+/** Announced by a runner that knows the consultation routing flags, the group stances and `aom consult reply` (GWP-615). */
+export const CONSULT_CHAIN_CAPABILITY = 'consult-chain:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
 /** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */

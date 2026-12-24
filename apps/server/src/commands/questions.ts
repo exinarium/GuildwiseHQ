@@ -6,11 +6,13 @@ import {
   getStage,
   type LedgerMatch,
   optionId,
+  ownerOnlyOfQuestion,
   type ShiftReport,
   streamId,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { reportingOf } from '../ceo/prefs.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
@@ -163,7 +165,12 @@ export async function raiseQuestion(
   // time limit at each step (`QUESTION_STALL_MS`), exactly as with routing off; only approvals and pinned items go
   // straight to the manager (owner decision, 2026-10-06).
   const viaBa = (await reportingOf(tx, card.org_id)).routeViaBa && !report.blocking;
+  // GWP-615: a decision only the owner may take goes straight to the owner's Desk; no agent answers it.
+  const ownerOnly = envPlan
+    ? null
+    : ownerOnlyOfQuestion({ topic: report.topic ?? null, text: report.text, options: report.options });
   const route = await nextRoute(ctx, tx, {
+    ...(ownerOnly ? { ownerOnly: true } : {}),
     orgId: card.org_id,
     projectId: card.project_id,
     cardId: card.id,
@@ -228,7 +235,9 @@ export async function raiseQuestion(
                 ...(envPlan.recurrenceOf ? { recurrenceOf: envPlan.recurrenceOf.id } : {}),
               },
             }
-          : {}),
+          : ownerOnly
+            ? { data: { ownerOnly: { category: ownerOnly } } }
+            : {}),
       },
     },
     actor: agentActor(agent.id),
@@ -270,6 +279,20 @@ export async function raiseQuestion(
   } else {
     await ctx.store.append([raised, thread, ...merged, ...loop], { tx });
   }
+  // GWP-615: a question for a colleague is asked as a read-only consultation linked to the item; when it cannot be one,
+  // today's question shift carries the step. The consultation's end answers the item or sends it on to Ada / the owner.
+  if (!duplicate && !envPlan && route.level === 'peer' && route.routedTo === 'agent' && route.routedAgentId)
+    await startColleagueStep(ctx, tx, {
+      orgId: card.org_id,
+      projectId: card.project_id,
+      cardId: card.id,
+      deskItemId,
+      askerAgentId: agent.id,
+      colleagueAgentId: route.routedAgentId,
+      question: questionText,
+      options: options.map((o) => o.label),
+      routing: route.reason ?? null,
+    });
   const seen = matches.length
     ? `\nThe ledger has similar entries; the manager sees them next to your question:\n${formatLedgerMatches(matches)}`
     : '';
