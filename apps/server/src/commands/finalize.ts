@@ -426,6 +426,21 @@ export const gapListOf = (item: Row): ChecklistItem[] =>
   ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
 
 /**
+ * When the item's gap list was last set: its creation, or the last rewrite (`DeskItemUpdated`, which only the
+ * requirement-gap rewrite emits for this item). Never `updated_at`, which an annotation or an escalation also moves.
+ */
+export async function gapListedAt(db: Queryable, item: Row): Promise<Date> {
+  const created = new Date(item.created_at as string | Date);
+  const last = await one(
+    db,
+    `SELECT max(created_at) AS at FROM events WHERE stream_id=$1 AND type='DeskItemUpdated'`,
+    [streamId.desk(item.id as string)],
+  );
+  const at = last?.at ? new Date(last.at as string | Date) : null;
+  return at && at > created ? at : created;
+}
+
+/**
  * The one Desk item that asks the owner whether a card may finish without its missing required items, with
  * `RequirementGapRaised` (the card waits) and a thread note. An item already open for the card is reused: no duplicate.
  */

@@ -17,7 +17,13 @@ import {
   switchBasis,
 } from '@aom/shared';
 import { userActor } from '../commands/common.ts';
-import { type GapDecision, gapListKey, gapListOf, resolveRequirementGapIn } from '../commands/finalize.ts';
+import {
+  type GapDecision,
+  gapListedAt,
+  gapListKey,
+  gapListOf,
+  resolveRequirementGapIn,
+} from '../commands/finalize.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { ceoBy, itemScope, refuse, truncate } from './actions.ts';
@@ -76,6 +82,8 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
     if (rule) return { ...base, refuse: rule };
     // A security item or a check that never ran: the recorded check run must exist, never skipped.
     const runs = new Map<string, CheckRunRecord>();
+    // A run must finish after the list was last set: a rewrite raises the gap again.
+    let raisedAt: Date | null = null;
     for (const g of p.gaps) {
       const m = missing[g.item - 1] as ChecklistItem;
       if (!gapNeedsCheckRun(m, g)) continue;
@@ -86,7 +94,7 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       const bad = checkRunRefusal(run, {
         runId,
         cardId: card.id as string,
-        raisedAt: new Date(item.created_at as string | Date),
+        raisedAt: (raisedAt ??= await gapListedAt(env.ctx.pool, item)),
         headSha: (card.head_sha as string | null) ?? null,
       });
       if (bad) return { ...base, refuse: `item ${g.item}: ${bad}` };

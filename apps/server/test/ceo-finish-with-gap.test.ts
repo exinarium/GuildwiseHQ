@@ -517,3 +517,42 @@ describe('finish-with-gap: the owner accepting the recommendation decides as the
     );
   });
 });
+
+describe('finish-with-gap: a check run must finish after the gap list was last set', () => {
+  it('refuses a run older than the last rewrite of the list, and accepts one after it', async () => {
+    const { card, deskItemId } = await heldCard([gapItem({ security: true })]);
+    // the item was raised an hour ago; the list was rewritten (unchanged here) just now
+    await q(`UPDATE desk_items SET created_at = created_at - interval '1 hour' WHERE id=$1`, [deskItemId]);
+    await seed(w, [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemUpdated',
+          payload: { deskItemId, title: 'rewritten', body: '', data: { missing: [gapItem({ security: true })] } },
+        },
+        actor: { kind: 'system', id: null },
+        scope: { orgId, projectId: w.projectId, audience: 'project' },
+      },
+    ]);
+    const [rewrite] = await q(
+      `SELECT max(created_at) AS at FROM events WHERE stream_id=$1 AND type='DeskItemUpdated'`,
+      [streamId.desk(deskItemId)],
+    );
+    const rewrittenAt = new Date(rewrite!.at).getTime();
+    const finish = (checkRun: string) =>
+      fileAda({
+        item: deskItemId,
+        decision: 'finish',
+        gaps: [{ item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the keychain', checkRun }],
+        note: 'device only',
+      });
+
+    const before = await finish(run(card.id, { finishedAt: new Date(rewrittenAt - 30 * 60_000) }));
+    expect(executed(before), refusal(before)).toBe(false);
+    expect(refusal(before)).toMatch(/finished before this gap was raised/);
+    expect(await itemStatus(deskItemId)).toBe('open');
+
+    const after = await finish(run(card.id, { finishedAt: new Date(rewrittenAt + 60_000) }));
+    expect(executed(after), refusal(after)).toBe(true);
+  });
+});
