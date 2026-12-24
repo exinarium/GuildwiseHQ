@@ -117,6 +117,46 @@ export function ownerOnlyOf(f: OwnerOnlyFacts): OwnerOnly | null {
   return null;
 }
 
+/** Word-boundary keywords per category for a free-text question (a false hit only sends the question to the owner). */
+const OWNER_ONLY_QUESTION_WORDS: ReadonlyArray<[OwnerOnly, RegExp]> = [
+  [
+    'spending',
+    /\b(budgets?|spend(?:ing)? (?:money|more)|pay for|payments?|invoices?|plan upgrade|upgrade (?:the|our) plan)\b/i,
+  ],
+  [
+    'secrets',
+    /\b(secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|private keys?)\b/i,
+  ],
+  [
+    'members',
+    /\b(permissions?|grant (?:\w+ )?access|access to grant|invite (?:a |an )?(?:member|user|person)|role of (?:a|the) (?:person|member|user))\b/i,
+  ],
+  [
+    'production_release',
+    /\b(release to production|deploy(?:ing)? to (?:production|live)|production (?:release|deploy(?:ment)?)|go live)\b/i,
+  ],
+  [
+    'deletion',
+    /\b(delete the (?:repository|repo|project)|drop (?:the )?(?:data|database|table)|cannot be undone)\b/i,
+  ],
+  ['own_rights', /\b(ada'?s (?:policy|involvement|rights)|involvement level)\b/i],
+];
+
+/**
+ * The owner-only category of a free-text question (`aom question`, `aom consult ask`), or null. Topic `owner` always
+ * makes it owner-only (category by keyword, else `members`). Pure.
+ */
+export function ownerOnlyOfQuestion(q: {
+  topic?: string | null | undefined;
+  text: string;
+  options?: readonly string[] | undefined;
+}): OwnerOnly | null {
+  const all = [q.text, ...(q.options ?? [])].join('\n');
+  const hit = OWNER_ONLY_QUESTION_WORDS.find(([, re]) => re.test(all))?.[0] ?? null;
+  if (q.topic === 'owner') return hit ?? 'members';
+  return hit;
+}
+
 /** The fixed "Always the owner's" section of a CEO brief; the brief and the gate share one list. */
 export function ownerOnlyBriefText(): string {
   const lines = OWNER_ONLY.map((c) => `- ${OWNER_ONLY_LABEL[c]}`);

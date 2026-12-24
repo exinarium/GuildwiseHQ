@@ -52,6 +52,8 @@ export const ConsultationTurnKind = z.enum([
   'answer',
   'decision',
   'no_answer',
+  /** GWP-615: a group participant agrees with the current proposal. */
+  'agree',
 ]);
 export type ConsultationTurnKind = z.infer<typeof ConsultationTurnKind>;
 

@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  consensusOf,
+  type GroupState,
+  GroupStanceError,
+  groupTurnCap,
+  stepGroupConsultation,
+} from '../src/consultations/group.ts';
+
+const base = (over: Partial<GroupState> = {}): GroupState => ({
+  participants: ['a', 'b', 'c'],
+  maxRounds: 3,
+  roundsUsed: 0,
+  proposal: null,
+  agreed: [],
+  noAnswer: [],
+  ...over,
+});
+
+describe('group consultation reducer', () => {
+  it('turn cap is rounds × participants', () => {
+    expect(groupTurnCap(3, 3)).toBe(9);
+    expect(groupTurnCap(2, 2)).toBe(4);
+    expect(groupTurnCap(0, 0)).toBe(1);
+  });
+
+  it('ends with the proposal when every participant agrees', () => {
+    let s = base();
+    const t1 = stepGroupConsultation(s, 'a', { type: 'propose', kind: 'decision', text: 'A first' });
+    expect(t1.status).toBe('open');
+    s = { ...s, ...t1 };
+    const t2 = stepGroupConsultation(s, 'b', { type: 'agree' });
+    expect(t2.status).toBe('open');
+    s = { ...s, ...t2 };
+    const t3 = stepGroupConsultation(s, 'c', { type: 'agree' });
+    expect(t3).toMatchObject({ status: 'ended', outcome: 'decision', reason: 'answered', roundsUsed: 3 });
+    expect(t3.proposal?.text).toBe('A first');
+  });
+
+  it('a counter-proposal resets the agreement to its proposer', () => {
+    let s = base({ participants: ['a', 'b'] });
+    s = {
+      ...s,
+      ...stepGroupConsultation(s, 'a', {
+        type: 'propose',
+        kind: 'decision',
+        text: 'x',
+        order: { first: 'GWP-1', then: 'GWP-2' },
+      }),
+    };
+    const t = stepGroupConsultation(s, 'b', {
+      type: 'propose',
+      kind: 'decision',
+      text: 'y',
+      order: { first: 'GWP-2', then: 'GWP-1' },
+    });
+    expect(t).toMatchObject({ status: 'open', agreed: ['b'] });
+    expect(t.proposal?.order).toEqual({ first: 'GWP-2', then: 'GWP-1' });
+    const t2 = stepGroupConsultation({ ...s, ...t }, 'a', { type: 'agree' });
+    expect(t2).toMatchObject({ status: 'ended', outcome: 'decision' });
+    expect(t2.proposal?.order?.first).toBe('GWP-2');
+  });
+
+  it('ends with no answer when every participant voted no answer', () => {
+    let s = base({ participants: ['a', 'b'] });
+    s = { ...s, ...stepGroupConsultation(s, 'a', { type: 'no_answer' }) };
+    const t = stepGroupConsultation(s, 'b', { type: 'no_answer' });
+    expect(t).toMatchObject({ status: 'ended', outcome: 'no_answer', reason: 'no_answer' });
+  });
+
+  it('refuses agree without a proposal and a non-participant', () => {
+    expect(() => stepGroupConsultation(base(), 'a', { type: 'agree' })).toThrow(GroupStanceError);
+    expect(() => stepGroupConsultation(base(), 'z', { type: 'no_answer' })).toThrow(GroupStanceError);
+  });
+
+  it('stops at the shared turn cap with the last proposal in the detail', () => {
+    const s = base({ participants: ['a', 'b'], maxRounds: 1, roundsUsed: 1 });
+    const t = stepGroupConsultation(s, 'b', { type: 'propose', kind: 'answer', text: 'maybe' });
+    expect(t).toMatchObject({ status: 'ended', outcome: 'no_answer', reason: 'round_limit' });
+    if (t.status === 'ended') expect(t.detail).toContain('maybe');
+  });
+
+  it('consensusOf needs the full group', () => {
+    expect(
+      consensusOf({
+        participants: ['a', 'b'],
+        proposal: { kind: 'answer', text: 't', by: 'a', turn: 1 },
+        agreed: ['a'],
+        noAnswer: [],
+      }),
+    ).toBeNull();
+  });
+});

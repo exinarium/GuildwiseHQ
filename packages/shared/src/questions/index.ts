@@ -16,6 +16,8 @@ export const QUESTION_TOPICS = [
   'requirements',
   'design',
   'code',
+  /** A decision only the owner may take (approvals, budgets, rights): it goes straight to the owner's Desk. */
+  'owner',
 ] as const;
 export const QuestionTopicSchema = z.enum(QUESTION_TOPICS);
 export type QuestionTopic = z.infer<typeof QuestionTopicSchema>;

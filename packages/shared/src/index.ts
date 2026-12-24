@@ -21,6 +21,8 @@ export * from './chat/history.ts';
 export * from './claude/accounts.ts';
 export * from './cloud/index.ts';
 export * from './consultations/index.ts';
+export * from './consultations/group.ts';
+export * from './consultations/routing.ts';
 export * from './copy-address/index.ts';
 export * from './costs/index.ts';
 export * from './crews/index.ts';
