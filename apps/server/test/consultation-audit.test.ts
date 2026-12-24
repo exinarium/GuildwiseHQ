@@ -142,15 +142,21 @@ describe('visibility and search', () => {
     expect(ids).toContain(inA);
     expect(ids).not.toContain(inAandB);
     expect(ids).not.toContain(noProject);
-    expect((await w.t.req('GET', `/api/consultations/${inAandB}`, { cookie: member.cookie })).status).toBe(404);
-    expect((await w.t.req('GET', `/api/consultations/${noProject}`, { cookie: member.cookie })).status).toBe(404);
+    expect((await w.t.req('GET', `/api/consultations/${inAandB}`, { cookie: member.cookie })).status).toBe(
+      404,
+    );
+    expect((await w.t.req('GET', `/api/consultations/${noProject}`, { cookie: member.cookie })).status).toBe(
+      404,
+    );
     // Text search does not leak a hidden one either.
     const s = await ok<any>(list(member.cookie, `?q=${encodeURIComponent('billing export')}`));
     expect(s.rows).toHaveLength(0);
   });
 
   it('hides everything from someone of another organization', async () => {
-    expect((await w.t.req('GET', `/api/consultations/${inA}`, { cookie: otherOwner.cookie })).status).toBe(404);
+    expect((await w.t.req('GET', `/api/consultations/${inA}`, { cookie: otherOwner.cookie })).status).toBe(
+      404,
+    );
     const r = await list(otherOwner.cookie);
     if (r.status === 200) expect(r.body.rows.map((x: any) => x.id)).not.toContain(inA);
     else expect(r.status).toBe(403);
@@ -208,7 +214,12 @@ describe('visibility and search', () => {
   });
 
   it('pages with a cursor bound to its filters', async () => {
-    const first = await searchConsultations(ctx().pool, orgId, { kind: 'user', userId: admin.id }, { limit: 1 });
+    const first = await searchConsultations(
+      ctx().pool,
+      orgId,
+      { kind: 'user', userId: admin.id },
+      { limit: 1 },
+    );
     expect(first.rows).toHaveLength(1);
     expect(first.next).not.toBeNull();
     const second = await ok<any>(list(admin.cookie, `?limit=1&cursor=${encodeURIComponent(first.next!)}`));
@@ -238,7 +249,9 @@ describe('outcomes in the ledger', () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]!.project_id).toBe(w.projectId);
     expect(entries[0]!.body).toContain('BullMQ');
-    const page = await ok<any>(w.t.req('GET', `/api/ledger?projectId=${w.projectId}`, { cookie: w.owner.cookie }));
+    const page = await ok<any>(
+      w.t.req('GET', `/api/ledger?projectId=${w.projectId}`, { cookie: w.owner.cookie }),
+    );
     expect(page.entries.find((e: any) => e.id === entries[0]!.id).consultationId).toBe(id);
     // The link works: the consultation opens for the same reader.
     await ok(w.t.req('GET', `/api/consultations/${id}`, { cookie: w.owner.cookie }));
@@ -255,12 +268,19 @@ describe('outcomes in the ledger', () => {
     const { shareConsultationOutcomeIn } = await import('../src/consultations/share.ts');
     const auto = await tx((t) => shareConsultationOutcomeIn(ctx(), t, id, SYSTEM_ACTOR, 'end'));
     expect(auto).toEqual({ entryIds: [], refused: 'many_projects' });
-    const shared = await ok<any>(w.t.req('POST', `/api/consultations/${id}/share`, { cookie: admin.cookie, headers: inOrg() }));
+    const shared = await ok<any>(
+      w.t.req('POST', `/api/consultations/${id}/share`, { cookie: admin.cookie, headers: inOrg() }),
+    );
     expect(shared.entryIds).toHaveLength(2);
     // Idempotent.
-    const again = await ok<any>(w.t.req('POST', `/api/consultations/${id}/share`, { cookie: admin.cookie, headers: inOrg() }));
+    const again = await ok<any>(
+      w.t.req('POST', `/api/consultations/${id}/share`, { cookie: admin.cookie, headers: inOrg() }),
+    );
     expect(again.entryIds.sort()).toEqual(shared.entryIds.sort());
-    expect((await w.t.req('POST', `/api/consultations/${id}/share`, { cookie: member.cookie, headers: inOrg() })).status).toBe(403);
+    expect(
+      (await w.t.req('POST', `/api/consultations/${id}/share`, { cookie: member.cookie, headers: inOrg() }))
+        .status,
+    ).toBe(403);
   });
 
   it('refuses to record a consultation without an answer', async () => {
@@ -274,8 +294,14 @@ describe('outcomes in the ledger', () => {
         projectId: w.projectId,
       }),
     );
-    await tx((t) => endConsultation(ctx(), t, r.consultationId, 'no_answer', 'asker_ended', undefined, undefined, { shared: true }));
-    expect(await q('SELECT 1 FROM ledger_entries WHERE source_consultation_id=$1', [r.consultationId])).toHaveLength(0);
+    await tx((t) =>
+      endConsultation(ctx(), t, r.consultationId, 'no_answer', 'asker_ended', undefined, undefined, {
+        shared: true,
+      }),
+    );
+    expect(
+      await q('SELECT 1 FROM ledger_entries WHERE source_consultation_id=$1', [r.consultationId]),
+    ).toHaveLength(0);
     expect(
       (
         await w.t.req('POST', `/api/consultations/${r.consultationId}/share`, {
@@ -309,7 +335,11 @@ describe('the duplicate check before a new consultation', () => {
 
   it('does not refuse an unrelated question only because a loose match came from a consultation', async () => {
     const other = 'Should the workers log in JSON or plain text?';
-    const matches = await consultationLedgerMatches(ctx().pool, { orgId, projectId: w.projectId, question: other });
+    const matches = await consultationLedgerMatches(ctx().pool, {
+      orgId,
+      projectId: w.projectId,
+      question: other,
+    });
     expect(consultationDuplicateRefusal(other, matches, false)).toBeNull();
   });
 
@@ -325,7 +355,10 @@ describe('the duplicate check before a new consultation', () => {
 
 describe("the owner's report", () => {
   it('lists outcomes only, never the turns, and each consultation once', async () => {
-    const id = await answered('What would the cache change affect?', 'Only the reader module. SECRET-TURN-TEXT-XYZ');
+    const id = await answered(
+      'What would the cache change affect?',
+      'Only the reader module. SECRET-TURN-TEXT-XYZ',
+    );
     // A turn between the question and the answer (a clarifying exchange) never reaches the report.
     await q(
       `INSERT INTO consultation_turns (id, consultation_id, round, author_agent_id, role, kind, parts, created_at, event_seq)

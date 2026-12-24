@@ -24,8 +24,8 @@ export function ConsultationsAudit() {
     <Panel title="Consultations">
       <div className="flex flex-col gap-4" data-testid="audit-consultations">
         <p className="text-sm text-muted">
-          Every conversation agents had with each other or with Ada: the question, every turn and the outcome. You
-          see the consultations of the projects you may see; anything that looks like a secret is masked.
+          Every conversation agents had with each other or with Ada: the question, every turn and the outcome.
+          You see the consultations of the projects you may see; anything that looks like a secret is masked.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
           <Select label="Project" value={f.projectId ?? ''} onChange={set('projectId')}>

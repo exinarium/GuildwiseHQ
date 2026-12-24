@@ -53,7 +53,10 @@ export function consultationRoutes(ctx: Ctx) {
         shareConsultationOutcomeIn(ctx, tx, req.params.id, userActor(a.session.user.id), 'admin'),
       );
       if (r.refused === 'no_outcome')
-        throw conflict('no_outcome', 'only an ended consultation with an answer or a decision goes to the ledger');
+        throw conflict(
+          'no_outcome',
+          'only an ended consultation with an answer or a decision goes to the ledger',
+        );
       return { entryIds: r.entryIds };
     });
   };

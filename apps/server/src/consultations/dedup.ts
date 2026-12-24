@@ -10,7 +10,12 @@ import { dedupMatches } from '../queries/ledger.ts';
  */
 export async function consultationLedgerMatches(
   db: Queryable,
-  input: { orgId: string; projectId: string | null; question: string; agentAllowedProjectIds?: string[] | null },
+  input: {
+    orgId: string;
+    projectId: string | null;
+    question: string;
+    agentAllowedProjectIds?: string[] | null;
+  },
 ): Promise<LedgerMatch[]> {
   let matches = await dedupMatches(db, input.orgId, input.projectId, input.question);
   // A project-less ask searches the whole organization: drop entries of projects the agent may not work on.

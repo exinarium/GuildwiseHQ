@@ -73,7 +73,7 @@ export const ConsultationDetailDtoSchema = ConsultationSummaryDtoSchema.extend({
   }),
   routing: z.array(z.object({ agentName: z.string(), text: z.string() })),
   order: z
-    .object({ first: z.string(), then: z.string(), applied: z.boolean(), reason: z.string().nullable() })
+    .object({ first: z.string(), after: z.string(), applied: z.boolean(), reason: z.string().nullable() })
     .nullable(),
   outcomeDetail: z
     .object({

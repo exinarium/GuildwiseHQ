@@ -217,7 +217,9 @@ function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['c
   );
 }
 
-type ConsultationEntry = NonNullable<NonNullable<DeskItemDto['ceoReport']>['consultations']>['entries'][number];
+type ConsultationEntry = NonNullable<
+  NonNullable<DeskItemDto['ceoReport']>['consultations']
+>['entries'][number];
 
 const CONSULT_OUTCOME = { answer: 'Answer', decision: 'Decision', no_answer: 'No answer' } as const;
 
@@ -239,7 +241,10 @@ export function TeamConsultationsSection({ entries, more }: { entries: Consultat
               </span>
             </div>
             {e.outcome.summary && <p className="text-muted">{e.outcome.summary}</p>}
-            <Link to={`/consultations/${e.consultationId}`} className="text-xs text-brand-text hover:underline">
+            <Link
+              to={`/consultations/${e.consultationId}`}
+              className="text-xs text-brand-text hover:underline"
+            >
               Read the conversation
             </Link>
           </li>

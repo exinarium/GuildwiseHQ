@@ -50,7 +50,8 @@ export async function afterConsultationEnded(
   } else if (end.outcome === 'no_answer' && end.reason !== 'asker_ended' && adviceForAda(c))
     await askAdaAfterNoAnswer(ctx, tx, c, end);
   // Flagged shared by the one who ended it: the outcome goes to the ledger (never a no-answer).
-  if (end.shared && end.outcome !== 'no_answer') await shareConsultationOutcomeIn(ctx, tx, id, SYSTEM_ACTOR, 'end');
+  if (end.shared && end.outcome !== 'no_answer')
+    await shareConsultationOutcomeIn(ctx, tx, id, SYSTEM_ACTOR, 'end');
 }
 
 /** An agent's own consultation (advice or a group it opened, not a nested one): Ada is the next step on no answer. */

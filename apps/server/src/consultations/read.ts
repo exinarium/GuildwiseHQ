@@ -75,7 +75,9 @@ const textOf = (parts: readonly ConsultationPart[]) =>
     .trim();
 
 /** The columns of a summary: question and outcome are derived from the turns (there is no text column). */
-const SUMMARY_COLS = (c: string) => `${c}.id, ${c}.kind, ${c}.status, ${c}.outcome, ${c}.end_reason, ${c}.end_detail,
+const SUMMARY_COLS = (
+  c: string,
+) => `${c}.id, ${c}.kind, ${c}.status, ${c}.outcome, ${c}.end_reason, ${c}.end_detail,
   ${c}.opened_at, ${c}.ended_at, ${c}.asker_kind, ${c}.asker_agent_id, ${c}.branch, ${c}.subject_file,
   ${c}.max_rounds, ${c}.rounds_used, ${c}.deadline_at, ${c}.depth, ${c}.parent_id, ${c}.order_applied, ${c}.org_id,
   (SELECT name FROM agents WHERE id = ${c}.asker_agent_id) AS asker_name,
@@ -142,7 +144,8 @@ export function toSummary(r: Row): ConsultationSummaryDto {
 const hasWord = (q: string) => /[\p{L}\p{N}]{3,}/u.test(q);
 const likeOf = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 
-const invalidCursor = () => new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
+const invalidCursor = () =>
+  new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
 
 /**
  * Searches the organization's consultations the reader may read, newest first, paged by `(opened_at, id)`. The
@@ -240,7 +243,9 @@ export async function searchConsultations(
   return {
     rows: page.map(toSummary),
     next:
-      list.length > limit && last ? encodeCursor([last.pos as string, last.id as string, filterHash(filters)]) : null,
+      list.length > limit && last
+        ? encodeCursor([last.pos as string, last.id as string, filterHash(filters)])
+        : null,
   };
 }
 
@@ -297,7 +302,7 @@ export async function getConsultation(
     order: order
       ? {
           first: refOf(order.firstCardId),
-          then: refOf(order.thenCardId),
+          after: refOf(order.thenCardId),
           applied: !!order.applied,
           reason: redact(order.reason ?? null),
         }

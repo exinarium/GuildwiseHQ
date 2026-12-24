@@ -498,7 +498,9 @@ export async function recordAnswererReport(
     { tx },
   );
   if (t.status === 'ended') {
-    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail, t.roundsUsed, { shared: !!input.share });
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, t.detail, t.roundsUsed, {
+      shared: !!input.share,
+    });
     return { status: 'ended', outcome: t.outcome, reason: t.reason };
   }
   return { status: t.status };
@@ -608,7 +610,9 @@ async function recordGroupTurn(
   );
   if (t.status === 'ended') {
     const detail = t.detail ?? (t.outcome !== 'no_answer' && t.proposal ? t.proposal.text : undefined);
-    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, detail, t.roundsUsed, { shared: !!input.share });
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, detail, t.roundsUsed, {
+      shared: !!input.share,
+    });
     return { status: 'ended', outcome: t.outcome, reason: t.reason };
   }
   return { status: 'open' };

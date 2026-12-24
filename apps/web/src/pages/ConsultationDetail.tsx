@@ -17,9 +17,7 @@ function Parts({ parts }: { parts: ConsultationPart[] }) {
           className={p.kind === 'untrusted' ? 'rounded border border-amber-300 p-2' : ''}
           data-testid={p.kind === 'untrusted' ? 'consultation-untrusted' : undefined}
         >
-          {p.kind === 'untrusted' && (
-            <Badge tone="amber">outside text{p.label ? `: ${p.label}` : ''}</Badge>
-          )}
+          {p.kind === 'untrusted' && <Badge tone="amber">outside text{p.label ? `: ${p.label}` : ''}</Badge>}
           <p className="whitespace-pre-wrap text-sm">{p.text}</p>
         </div>
       ))}
@@ -67,7 +65,8 @@ export function ConsultationDetail() {
             {d.subjects.branch && <span>branch {d.subjects.branch}</span>}
             {d.subjects.file && <span>file {d.subjects.file}</span>}
             <span>
-              {d.limits.roundsUsed} of {d.limits.maxRounds} rounds, until {formatDateTime(d.limits.deadlineAt)}
+              {d.limits.roundsUsed} of {d.limits.maxRounds} rounds, until{' '}
+              {formatDateTime(d.limits.deadlineAt)}
             </span>
           </div>
           {d.routing.map((r) => (
@@ -77,8 +76,10 @@ export function ConsultationDetail() {
           ))}
           {d.order && (
             <p className="text-xs" data-testid="consultation-order">
-              Agreed order: {d.order.first} first, then {d.order.then}
-              {d.order.applied ? ' (applied)' : ` (not applied${d.order.reason ? `: ${d.order.reason}` : ''})`}
+              Agreed order: {d.order.first} first, then {d.order.after}
+              {d.order.applied
+                ? ' (applied)'
+                : ` (not applied${d.order.reason ? `: ${d.order.reason}` : ''})`}
             </p>
           )}
         </div>
@@ -119,7 +120,11 @@ export function ConsultationDetail() {
                   : 'every project of the organization'}
                 .
               </p>
-              <Button loading={share.isPending} onClick={() => share.mutate()} data-testid="consultation-share">
+              <Button
+                loading={share.isPending}
+                onClick={() => share.mutate()}
+                data-testid="consultation-share"
+              >
                 Record in the ledger
               </Button>
               <ErrorBox error={share.error} />

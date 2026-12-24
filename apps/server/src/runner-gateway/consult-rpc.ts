@@ -110,7 +110,9 @@ export async function consultAskRpc(
   // The same question should not be asked twice: a ledger entry that is practically the same question is offered first
   // (outcomes of earlier consultations at the top). Not for a file order; `--force` opens it anyway.
   if (!proposeOrder && params.force !== true) {
-    const allowed = await one(ctx.pool, 'SELECT allowed_project_ids FROM agents WHERE id=$1', [shift.agent_id]);
+    const allowed = await one(ctx.pool, 'SELECT allowed_project_ids FROM agents WHERE id=$1', [
+      shift.agent_id,
+    ]);
     const dup = await consultationLedgerCheck(ctx.pool, {
       orgId: shift.org_id as string,
       projectId: projectId ?? null,
