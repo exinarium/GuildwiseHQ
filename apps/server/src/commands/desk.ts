@@ -40,6 +40,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
+import { deskDecisionOf } from '../desk/choices.ts';
 import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '../queries/desk.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
@@ -50,6 +51,7 @@ import {
   PLAYBOOK_WORKSTATION_SUBKIND,
   resolvePlaybookRunIn,
 } from '../sessions/playbooks.ts';
+import { cardEscalationAnswered } from './card-escalation.ts';
 import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
 import { plannedVaultPath } from './decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
@@ -102,6 +104,14 @@ async function lockItem(
   return { item, mayAct: canAnswerItem(item, user.id, role, await orgRoleOf(tx, user.id, item.org_id)) };
 }
 
+/** The option id is an `answer` choice of the item's decision (the registry's choices for its kind). */
+function isAnswerChoice(item: Row, optionId: string): boolean {
+  const decision = deskDecisionOf(item);
+  return !!decision?.choices.some(
+    (ch) => ch.id === optionId && ch.effect.via === 'answer' && ch.effect.optionId === optionId,
+  );
+}
+
 const truncate = (s: string, n: number) => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
@@ -151,7 +161,13 @@ export async function answerDeskItem(
     // An outside answer (a public API key) is always a plain decision: no standing order, nothing remembered.
     if (hooks.outside && (req.ledger.scope !== 'decision' || req.remember))
       throw badRequest('validation_error', 'an API key answer is recorded as a decision only');
-    if (req.optionId && !(item.options as Array<{ id: string }>).some((o) => o.id === req.optionId))
+    // An option id is one of the item's stored options, or an answer choice of the item's registry entry (so items
+    // that waited with no options, such as a parked loop, answer through their choices).
+    if (
+      req.optionId &&
+      !(item.options as Array<{ id: string }>).some((o) => o.id === req.optionId) &&
+      !isAnswerChoice(item, req.optionId)
+    )
       throw badRequest('unknown_option', 'optionId is not one of the item options');
 
     const entryId = randomUUID();
@@ -282,6 +298,12 @@ export async function answerDeskItem(
     await ctx.store.append(events, { tx });
     // The tester loop: each option of that question performs its action (bug card, back to the tester, cancel).
     await testerLoopAnswered(ctx, tx, item, req.optionId, req.answer, {
+      user,
+      actor: userActor(user.id),
+      author: { kind: 'user', userId: user.id },
+    });
+    // A card escalation (parked loop, repeated question, conflict, stop-loss): to the BA or cancel the card.
+    await cardEscalationAnswered(ctx, tx, item, req.optionId, req.answer, {
       user,
       actor: userActor(user.id),
       author: { kind: 'user', userId: user.id },

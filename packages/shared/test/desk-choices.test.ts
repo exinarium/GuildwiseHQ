@@ -202,13 +202,32 @@ describe('deskDecisionFor', () => {
     expect(withKey?.choices.find((c) => c.id === 'approved')?.passkey).toBe(true);
   });
 
-  it('offers a CI fix card only when the environment offers it', () => {
+  it('always offers run CI, a CI fix card and leave it; recommends the fix card when the streak offers it', () => {
     const repos = [{ repoName: 'web', commit: 'abc', state: 'failed', link: '' }];
     const off = deskDecisionFor(input('alert', 'ci_blocked', { isDecision: true, data: { repos } }));
-    expect(off?.choices.map((c) => c.id)).toEqual(['run_ci', 'acknowledged']);
+    expect(off?.choices.map((c) => c.id)).toEqual(['run_ci', 'fix_card', 'acknowledged']);
+    expect(off?.recommended.choiceId).toBe('run_ci');
     expect(off?.recommended.reason).toContain('web');
     const on = deskDecisionFor(input('alert', 'ci_blocked', { isDecision: true, ciFixCard: true }));
     expect(on?.recommended.choiceId).toBe('fix_card');
+  });
+
+  it('gives a DevOps request Allow once, Always allow (when offered) and Reject', () => {
+    const plain = deskDecisionFor(input('approval', 'devops'));
+    expect(plain?.choices.map((c) => c.id)).toEqual(['once', 'rejected']);
+    expect(plain?.recommended.choiceId).toBe('once');
+    const both = deskDecisionFor(input('approval', 'devops', { data: { allowAlways: true } }));
+    expect(both?.choices.map((c) => c.id)).toEqual(['once', 'always', 'rejected']);
+    expect(both?.choices.find((c) => c.id === 'always')?.effect).toEqual({
+      via: 'resolve',
+      resolution: 'approved',
+      scope: 'always',
+    });
+    const docker = deskDecisionFor(
+      input('approval', 'devops', { data: { allowOnce: false, devopsSwitch: 'allowDocker' } }),
+    );
+    expect(docker?.choices.map((c) => c.label)).toEqual(['Turn on Docker', 'Reject']);
+    expect(docker?.recommended.choiceId).toBe('always');
   });
 
   it('recommends a tool on the trusted list and declines one off it', () => {

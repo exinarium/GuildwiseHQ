@@ -596,6 +596,21 @@ export const ResolveDeskItemRequestSchema = z.object({
 });
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
 
+/**
+ * `POST /api/desk/:id/decide`: one choice of the item's `decision`, carried out through the existing command of its
+ * effect (the same command its button calls). The passkey and the release are passed on as on `/resolve`.
+ */
+export const DecideDeskItemRequestSchema = z.object({
+  choiceId: z.string().min(1).max(80),
+  /** Always optional: without one the command records its fixed default. */
+  note: z.string().max(2000).optional(),
+  release: ShipReleaseApprovalSchema.optional(),
+  passkey: DeskPasskeyAssertionSchema.optional(),
+});
+export type DecideDeskItemRequest = z.infer<typeof DecideDeskItemRequestSchema>;
+export const DecideDeskItemResponseSchema = z.object({ item: DeskItemDtoSchema });
+export type DecideDeskItemResponse = z.infer<typeof DecideDeskItemResponseSchema>;
+
 export const DismissDeskItemRequestSchema = z.object({ note: z.string().max(2000).optional() });
 
 /** `POST /api/desk/mark-read` and `POST /api/desk/restore`: the items shown (each is checked again on the server). */

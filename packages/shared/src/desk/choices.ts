@@ -69,13 +69,6 @@ export const DeskItemDecisionSchema = z.object({
 });
 export type DeskItemDecision = z.infer<typeof DeskItemDecisionSchema>;
 
-/** POST /api/desk/:id/decide: carry out one choice of the item through its existing command. */
-export const DecideDeskItemRequestSchema = z.object({
-  choiceId: z.string().min(1).max(80),
-  note: z.string().max(2000).optional(),
-});
-export type DecideDeskItemRequest = z.infer<typeof DecideDeskItemRequestSchema>;
-
 /** Option ids of the card escalations (a parked loop, a repeated question, an unresolved conflict, stop-loss). */
 export const CARD_ESCALATION_OPTIONS = {
   toBa: 'to_ba',
@@ -334,12 +327,38 @@ const SPECS: DeskChoiceSpec[] = [
       };
     },
   },
-  approveReject(
-    'devops',
-    ['Allow once', 'Reject'],
-    'approved',
-    'Runs this one command; nothing else changes.',
-  ),
+  {
+    // A DevOps request: Allow once / Always allow (the switch goes on) when the request offers them, and Reject.
+    key: 'devops',
+    min: 2,
+    build: (i) => {
+      const once = i.data?.allowOnce !== false;
+      const switchOnly = !once && i.data?.devopsSwitch === 'allowDocker';
+      const always = i.data?.allowAlways === true || switchOnly;
+      const choices = [
+        ...(once
+          ? [c('once', 'Allow once', { via: 'resolve', resolution: 'approved', scope: 'once' }, { passkey: !!i.passkey })]
+          : []),
+        ...(always
+          ? [
+              c(
+                'always',
+                switchOnly ? 'Turn on Docker' : 'Always allow',
+                { via: 'resolve', resolution: 'approved', scope: 'always' },
+                { passkey: !!i.passkey },
+              ),
+            ]
+          : []),
+        rejected('Reject'),
+      ];
+      return {
+        choices,
+        recommended: once
+          ? rec('once', 'Runs this one command; nothing else changes.')
+          : rec('always', 'Only the switch lets this request go on.'),
+      };
+    },
+  },
   approveReject('ceo_permission', ['Allow', 'Deny'], 'rejected', 'Nothing runs until you allow it.'),
   approveReject(
     'size_exception',
@@ -432,7 +451,8 @@ const SPECS: DeskChoiceSpec[] = [
       return {
         choices: [
           c('run_ci', 'Run CI again', { via: 'ci', action: 'run_ci' }),
-          ...(i.ciFixCard ? [c('fix_card', 'Create a fix card', { via: 'ci', action: 'fix_card' })] : []),
+          // A second press returns the streak's existing fix card, so the choice is always safe to offer.
+          c('fix_card', 'Create a card to fix CI', { via: 'ci', action: 'fix_card' }),
           acknowledged('Leave it: it closes when CI passes'),
         ],
         recommended: rec(i.ciFixCard ? 'fix_card' : 'run_ci', reason),
