@@ -1,0 +1,310 @@
+import { randomUUID } from 'node:crypto';
+import { HOUSEKEEPING_CAPABILITY } from '@aom/shared';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { applyHousekeepingResult, enqueueHousekeeping } from '../src/commands/housekeeping.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
+import type { FakeRunner } from './helpers/fake-runner.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
+
+let w: World;
+let r: FakeRunner;
+beforeAll(async () => {
+  w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
+  r = await w.connectRunner();
+});
+afterAll(async () => {
+  r.close();
+  await w.t.close();
+  await closeAdminPool();
+});
+
+const ctx = () => w.t.app.ctx;
+const setNow = (at: Date) => ctx().clock.setOffset(at.getTime() - Date.now());
+const runs = () =>
+  q(
+    `SELECT * FROM runner_commands WHERE workstation_id=$1 AND type='housekeeping.run' ORDER BY created_at, id`,
+    [w.workstationId],
+  );
+const capable = (on: boolean) =>
+  q(
+    `INSERT INTO workstation_capabilities (workstation_id, capabilities, updated_at) VALUES ($1,$2,now())
+     ON CONFLICT (workstation_id) DO UPDATE SET capabilities = EXCLUDED.capabilities`,
+    [w.workstationId, on ? [HOUSEKEEPING_CAPABILITY] : []],
+  );
+/** Takes the DevOps engineers of the workstation away (and back): routine housekeeping must not need one. */
+const devops = (on: boolean) =>
+  q(`UPDATE agents SET is_devops=$2 WHERE workstation_id=$1 AND role_key='devops'`, [w.workstationId, on]);
+const clone = () =>
+  q(
+    `INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at)
+     VALUES ($1,$2,'/tmp/toy',now()) ON CONFLICT DO NOTHING`,
+    [w.workstationId, w.repoId],
+  );
+
+beforeEach(async () => {
+  ctx().clock.setOffset(0);
+  await q(`DELETE FROM runner_commands WHERE workstation_id=$1 AND type='housekeeping.run'`, [
+    w.workstationId,
+  ]);
+  await clone();
+  await capable(true);
+});
+
+describe('schedule (AC1)', () => {
+  it('queues housekeeping.run on the cadence with no DevOps engineer, once while one is pending', async () => {
+    await devops(false);
+    const hasEngineer = await q(
+      `SELECT 1 FROM agents WHERE workstation_id=$1 AND is_devops AND status='active'`,
+      [w.workstationId],
+    );
+    expect(hasEngineer).toHaveLength(0);
+    await q(`UPDATE workstations SET housekeeping_last_at=NULL, hygiene_interval_hours=24 WHERE id=$1`, [
+      w.workstationId,
+    ]);
+    const paired = new Date(
+      (await q('SELECT paired_at FROM workstations WHERE id=$1', [w.workstationId]))[0]!.paired_at,
+    );
+    setNow(new Date(paired.getTime() + 23 * 3600_000));
+    expect(await ctx().services.scheduler.runHousekeeping()).toEqual([]);
+    setNow(new Date(paired.getTime() + 25 * 3600_000));
+    expect(await ctx().services.scheduler.runHousekeeping()).toEqual([w.workstationId]);
+    const [cmd] = await runs();
+    expect(cmd?.payload).toMatchObject({ trigger: 'schedule', spec: { trigger: 'schedule' } });
+    expect(cmd?.payload.spec.repos.map((x: any) => x.repoId)).toContain(w.repoId);
+    expect(cmd?.payload.runId).toBeTruthy();
+    // delivered to the runner
+    await r.waitFor('command', (f) => f.command === 'housekeeping.run', 5000);
+    // not piled up while one is on its way
+    expect(await ctx().services.scheduler.runHousekeeping()).toEqual([]);
+    expect(await runs()).toHaveLength(1);
+    await devops(true);
+  });
+
+  it('is not sent to a runner without the capability, nor when the cadence is off', async () => {
+    await q(`UPDATE workstations SET housekeeping_last_at=NULL, hygiene_interval_hours=24 WHERE id=$1`, [
+      w.workstationId,
+    ]);
+    setNow(new Date(Date.now() + 400 * 3600_000));
+    await capable(false);
+    expect(await ctx().services.scheduler.runHousekeeping()).toEqual([]);
+    await capable(true);
+    await q(`UPDATE workstations SET hygiene_interval_hours=0 WHERE id=$1`, [w.workstationId]);
+    expect(await ctx().services.scheduler.runHousekeeping()).toEqual([]);
+    await q(`UPDATE workstations SET hygiene_interval_hours=24 WHERE id=$1`, [w.workstationId]);
+    expect(await runs()).toHaveLength(0);
+  });
+});
+
+describe('after a card is finalized (AC1)', () => {
+  it('a cancelled card queues a card_finalized run scoped to its repository, after its worktree.remove', async () => {
+    const card = await w.card({ title: 'Goes away' });
+    await q(
+      `UPDATE cards SET worktree_path='/work/GOES', home_workstation_id=$2, branch_name='b/goes' WHERE id=$1`,
+      [card.id, w.workstationId],
+    );
+    await ok(
+      w.t.req('POST', `/api/cards/${card.id}/cancel`, {
+        cookie: w.owner.cookie,
+        body: { reason: 'not needed' },
+      }),
+    );
+    const list = await q(
+      `SELECT type, payload FROM runner_commands WHERE workstation_id=$1 AND type IN ('worktree.remove','housekeeping.run')
+        AND (payload->>'path' = '/work/GOES' OR payload->>'cardId' = $2) ORDER BY created_at, id`,
+      [w.workstationId, card.id],
+    );
+    expect(list.map((c) => c.type)).toEqual(['worktree.remove', 'housekeeping.run']);
+    expect(list[1]?.payload).toMatchObject({ trigger: 'card_finalized', cardId: card.id });
+    expect(list[1]?.payload.spec.repos.map((x: any) => x.repoId)).toEqual([w.repoId]);
+    expect(list[1]?.payload.spec.focusCardId).toBe(card.id);
+  });
+
+  it('a finalize run is queued even while a scheduled run is pending, but only once per card', async () => {
+    expect(await enqueueHousekeeping(ctx().pool, w.workstationId, { trigger: 'schedule' })).toBeTruthy();
+    const cardId = randomUUID();
+    const a = await enqueueHousekeeping(ctx().pool, w.workstationId, {
+      trigger: 'card_finalized',
+      cardId,
+      repoIds: [w.repoId],
+    });
+    expect(a).toBeTruthy();
+    expect(
+      await enqueueHousekeeping(ctx().pool, w.workstationId, {
+        trigger: 'card_finalized',
+        cardId,
+        repoIds: [w.repoId],
+      }),
+    ).toBeNull();
+    expect(await enqueueHousekeeping(ctx().pool, w.workstationId, { trigger: 'schedule' })).toBeNull();
+  });
+});
+
+async function specNow() {
+  const runId = await enqueueHousekeeping(ctx().pool, w.workstationId, { trigger: 'schedule' });
+  const [cmd] = await q(`SELECT payload FROM runner_commands WHERE payload->>'runId' = $1`, [runId]);
+  return cmd!.payload;
+}
+
+function result(payload: any, repo: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  const at = new Date().toISOString();
+  return {
+    runId: payload.runId,
+    trigger: 'schedule',
+    startedAt: at,
+    finishedAt: at,
+    report: { repos: [{ repoId: w.repoId, ...repo }] },
+    ...extra,
+  };
+}
+
+const housekeepingRequests = () =>
+  q(`SELECT * FROM devops_requests WHERE origin='housekeeping' AND workstation_id=$1 ORDER BY created_at`, [
+    w.workstationId,
+  ]);
+
+describe('what was left alone (AC3) and the audit record (AC4)', () => {
+  it('an unpushed worktree becomes one DevOps request naming card, branch and reason; the same skip again files none', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='housekeeping'`);
+    const card = await w.card({ title: 'Has local work' });
+    const payload = await specNow();
+    const skip = {
+      kind: 'worktree',
+      cardId: card.id,
+      ref: card.ref,
+      branch: 'b/local-work',
+      path: '/work/LOCAL',
+      rule: 'unpushed',
+      detail: '2 commit(s) not on origin: abc1234 first',
+      needsPerson: true,
+    };
+    const res = result(payload, { actions: ['fetched'], skipped: [skip] });
+    await applyHousekeepingResult(ctx(), w.workstationId, payload, true, res);
+    const reqs = await housekeepingRequests();
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0]?.summary).toContain(card.ref);
+    expect(reqs[0]?.summary).toContain('b/local-work');
+    expect(reqs[0]?.summary).toContain('commits that are not on origin');
+    expect(reqs[0]?.context).toMatchObject({ repoId: w.repoId, rule: 'unpushed', path: '/work/LOCAL' });
+    expect(reqs[0]?.card_id).toBe(card.id);
+    // deduped
+    await applyHousekeepingResult(ctx(), w.workstationId, payload, true, { ...res, runId: randomUUID() });
+    expect(await housekeepingRequests()).toHaveLength(1);
+    // the audit row of this organization's repositories
+    const [row] = await q(`SELECT * FROM housekeeping_runs WHERE id=$1`, [payload.runId]);
+    expect(row).toMatchObject({ workstation_id: w.workstationId, trigger: 'schedule', error: null });
+    expect(row?.data.repos[0]).toMatchObject({ repoId: w.repoId, synced: ['fetched'] });
+    expect(row?.data.repos[0].skipped[0]).toMatchObject({ rule: 'unpushed', path: '/work/LOCAL' });
+    const ws = (await q('SELECT housekeeping_last_at FROM workstations WHERE id=$1', [w.workstationId]))[0];
+    expect(ws?.housekeeping_last_at).toBeTruthy();
+  });
+
+  it('a skip that needs no person files nothing; removed branches are in the audit record', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='housekeeping'`);
+    const card = await w.card({ title: 'Done one' });
+    const payload = await specNow();
+    await applyHousekeepingResult(
+      ctx(),
+      w.workstationId,
+      payload,
+      true,
+      result(payload, {
+        cleaned: [
+          {
+            cardId: card.id,
+            ref: card.ref,
+            branch: 'b/done',
+            reason: 'merged into main',
+            local: true,
+            worktree: true,
+          },
+        ],
+        skipped: [
+          {
+            kind: 'worktree',
+            path: '/work/HELD',
+            rule: 'held_by_shift',
+            detail: 'a shift works in this folder',
+            needsPerson: false,
+          },
+        ],
+      }),
+    );
+    expect(await housekeepingRequests()).toHaveLength(0);
+    const [row] = await q(`SELECT * FROM housekeeping_runs WHERE id=$1`, [payload.runId]);
+    expect(row?.data.repos[0].removed[0]).toMatchObject({ kind: 'branch', branch: 'b/done' });
+    expect(row?.data.repos[0].skipped[0]).toMatchObject({ rule: 'held_by_shift' });
+  });
+
+  it('a sync conflict becomes the conflict DevOps request (no request row, no agent behind the run)', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='conflict'`);
+    const payload = await specNow();
+    await applyHousekeepingResult(
+      ctx(),
+      w.workstationId,
+      payload,
+      true,
+      result(payload, {
+        problem: { kind: 'conflict', detail: 'CONFLICT (content): src/a.ts' },
+        skipped: [
+          { kind: 'sync', rule: 'sync_conflict', branch: 'main', detail: 'conflict', needsPerson: true },
+        ],
+      }),
+    );
+    const conflicts = await q(`SELECT * FROM devops_requests WHERE origin='conflict' AND workstation_id=$1`, [
+      w.workstationId,
+    ]);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.summary).toContain('CONFLICT (content): src/a.ts');
+    // and no second housekeeping request for the same thing
+    expect((await housekeepingRequests()).filter((x) => x.context?.rule === 'sync_conflict')).toHaveLength(0);
+  });
+
+  it('with no DevOps engineer the unsafe removal becomes one pinned Desk item instead', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='housekeeping'`);
+    await devops(false);
+    try {
+      const payload = await specNow();
+      const skip = {
+        kind: 'worktree',
+        path: '/work/DIRTY',
+        branch: 'b/dirty',
+        rule: 'uncommitted',
+        detail: '1 uncommitted file(s): a.txt',
+        needsPerson: true,
+      };
+      await applyHousekeepingResult(
+        ctx(),
+        w.workstationId,
+        payload,
+        true,
+        result(payload, { skipped: [skip] }),
+      );
+      await applyHousekeepingResult(ctx(), w.workstationId, payload, true, {
+        ...result(payload, { skipped: [skip] }),
+        runId: randomUUID(),
+      });
+      expect(await housekeepingRequests()).toHaveLength(0);
+      const items = await q(
+        `SELECT * FROM desk_items WHERE subkind='housekeeping_skipped' AND subject_key LIKE $1`,
+        [`housekeeping:${w.repoId}:uncommitted:%`],
+      );
+      expect(items).toHaveLength(1);
+      expect(items[0]?.pinned).toBe(true);
+      expect(items[0]?.body).toContain('b/dirty');
+    } finally {
+      await devops(true);
+    }
+  });
+
+  it('a failed run is recorded with its error', async () => {
+    const payload = await specNow();
+    await applyHousekeepingResult(ctx(), w.workstationId, payload, false, undefined, 'runner exploded');
+    await until(
+      async () => (await q(`SELECT 1 FROM housekeeping_runs WHERE id=$1`, [payload.runId]))[0],
+      3000,
+      'audit row',
+    );
+    const [row] = await q(`SELECT * FROM housekeeping_runs WHERE id=$1`, [payload.runId]);
+    expect(row?.error).toContain('runner exploded');
+  });
+});

@@ -400,13 +400,11 @@ export async function applyHousekeepingResult(
                   branch: c.branch.slice(0, 300),
                   reason: c.reason.slice(0, 400),
                 })),
-                ...(res.sweep?.removed ?? [])
-                  .filter(inRepo)
-                  .map((p) => ({
-                    kind: 'worktree' as const,
-                    path: p.slice(0, 1000),
-                    reason: 'finished card',
-                  })),
+                ...(res.sweep?.removed ?? []).filter(inRepo).map((p) => ({
+                  kind: 'worktree' as const,
+                  path: p.slice(0, 1000),
+                  reason: 'finished card',
+                })),
               ].slice(0, 200),
               skipped: [
                 ...(r.skipped ?? []),
