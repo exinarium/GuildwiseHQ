@@ -211,12 +211,83 @@ export async function closeCleared(
   liveKeys: string[],
   now: Date,
 ): Promise<void> {
+  // Question rows are kept by the question clock (every sweep), not by the pass: the pass never closes them.
   await exec(
     db,
     `UPDATE ceo_operator_log SET status='closed', closed_at=$3
-      WHERE org_id=$1 AND status='open' AND NOT (key = ANY($2::text[]))`,
+      WHERE org_id=$1 AND status='open' AND NOT (key = ANY($2::text[])) AND kind <> 'question'`,
     [orgId, liveKeys, now],
   );
+}
+
+/** The open rows of one kind (the question clock's, the standing-still board's). */
+export async function openRowsOfKind(db: Queryable, orgId: string, kind: OperatorKind) {
+  return rows<{
+    id: string;
+    key: string;
+    subject_kind: string | null;
+    subject_id: string | null;
+    project_id: string | null;
+    first_seen_at: Date;
+    due_at: Date | null;
+    first_action_at: Date | null;
+    first_action: string | null;
+    wake_state: string | null;
+    woke_at: Date | null;
+  }>(
+    db,
+    `SELECT id, key, subject_kind, subject_id, project_id, first_seen_at, due_at, first_action_at, first_action, wake_state, woke_at
+       FROM ceo_operator_log WHERE org_id=$1 AND kind=$2 AND status='open' ORDER BY first_seen_at, key`,
+    [orgId, kind],
+  );
+}
+
+/** Sets the question clock's (or the board's) deadline columns on a row; null leaves a column as it is. */
+export async function setDeadlineColumns(
+  db: Queryable,
+  id: string,
+  c: {
+    now: Date;
+    dueAt?: Date | null;
+    firstActionAt?: Date | null;
+    firstAction?: string | null;
+    movedAt?: Date | null;
+    wakeState?: string | null;
+    wokeAt?: Date | null;
+    outcome?: OperatorOutcome | null;
+    did?: string | null;
+    why?: string | null;
+  },
+): Promise<void> {
+  await exec(
+    db,
+    `UPDATE ceo_operator_log SET last_seen_at=$2,
+       due_at=COALESCE($3, due_at), first_action_at=COALESCE($4, first_action_at), first_action=COALESCE($5, first_action),
+       moved_at=COALESCE($6, moved_at), wake_state=COALESCE($7, wake_state), woke_at=COALESCE($8, woke_at),
+       outcome=COALESCE($9, outcome), did=COALESCE($10, did), why=COALESCE($11, why)
+     WHERE id=$1`,
+    [
+      id,
+      c.now,
+      c.dueAt ?? null,
+      c.firstActionAt ?? null,
+      c.firstAction ?? null,
+      c.movedAt ?? null,
+      c.wakeState ?? null,
+      c.wokeAt ?? null,
+      c.outcome ?? null,
+      c.did ?? null,
+      c.why ?? null,
+    ],
+  );
+}
+
+/** Closes one row (a question that is no longer open or no longer blocks). */
+export async function closeRow(db: Queryable, id: string, now: Date): Promise<void> {
+  await exec(db, `UPDATE ceo_operator_log SET status='closed', closed_at=$2 WHERE id=$1 AND status='open'`, [
+    id,
+    now,
+  ]);
 }
 
 /** The entries of the period (default: the last 24 hours), oldest first, for the "What I did" section. */

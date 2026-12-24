@@ -201,8 +201,8 @@ export async function blockedQuestionPass(ctx: Ctx): Promise<number> {
   return n;
 }
 
-/** The item goes on to the next step (the system passes it on). */
-async function escalateStalled(
+/** The item goes on to the next step (the system passes it on). Also the question clock's guard (`ceo/question-clock.ts`). */
+export async function escalateStalled(
   ctx: Ctx,
   deskItemId: string,
   why: string,
