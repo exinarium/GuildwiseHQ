@@ -9,6 +9,7 @@ import {
   type DevopsGuarantee,
   isSafeGitRef,
   normalizeRemoteUrl,
+  REPAIR_ACTION_NAMES,
   SWITCH_PLACES,
 } from '@aom/shared';
 import { type AccessRead, type GuardGitHubLimit, readGuardLimit } from '../forge/github-access.ts';
@@ -2823,7 +2824,30 @@ const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = [
   { path: ['devops-question'], spec: { valueLongs: ['question', 'message'], maxPositionals: 6 } },
 ];
 
+/** `aom repair <action>` flags; a scan may run `aom repair list` and any action only with `--dry-run` (it plans, never acts). */
+const SCAN_REPAIR_SPEC: FlagSpec = {
+  longs: ['dry-run'],
+  valueLongs: ['to', 'path', 'lock', 'ref', 'id', 'shift', 'check'],
+  maxPositionals: 0,
+};
+
+function scanRepair(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict | null {
+  const action = args[0] ?? '';
+  if (!(REPAIR_ACTION_NAMES as readonly string[]).includes(action))
+    return refuseScan(`\`aom repair ${action}\``.trim());
+  const p = parseFlags(args.slice(1), SCAN_REPAIR_SPEC);
+  if (p.bad) return refuseScan(`\`aom repair ${action} ${p.bad}\``);
+  if (action !== 'list' && !p.flags.includes('dry-run'))
+    return refuseScan(`\`aom repair ${action}\` without --dry-run`);
+  for (const w of p.values) {
+    const bad = secretPath(w, cwd, cfg, false);
+    if (bad) return refuseSecret(bad);
+  }
+  return null;
+}
+
 function scanAom(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict | null {
+  if (args[0] === 'repair') return scanRepair(args.slice(1), cwd, cfg);
   const m = AOM_SPECS.find((s) => s.path.every((x, i) => args[i] === x));
   if (!m) return refuseScan(`\`aom ${args[0] ?? ''}\``.trim());
   const p = parseFlags(args.slice(m.path.length), m.spec);

@@ -179,6 +179,8 @@ export const DeskItemDtoSchema = z.object({
     .object({
       workstationId: z.string().optional(),
       key: z.string().optional(),
+      /** A `requirement_gap` item: the identity of the missing list shown, sent back with Finish anyway. */
+      gapListKey: z.string().max(80).optional(),
       /** A `playbook_input_needed` notice: the guided session that waits for the owner's answers. */
       threadId: z.uuid().optional(),
       /** A `tool` item (install a tool on a computer): what is asked and whether it is on the trusted list. */
@@ -256,6 +258,12 @@ export const DeskItemDtoSchema = z.object({
       /** `ci_blocked` items: the project the actions act on (with `env`) and each failing repository. */
       projectId: z.string().optional(),
       repos: z.array(DeskCiBlockedRepoSchema).max(50).optional().catch(undefined),
+      /** `ci_blocked` items: the open fix cards of the failing streak (live; absent: none). */
+      fixCards: z
+        .array(z.object({ ref: z.string(), title: z.string(), status: z.string() }))
+        .max(10)
+        .optional()
+        .catch(undefined),
       /** code v7 design gate (`approval_step` at the gate): the existing design report the owner approves. */
       design: z
         .object({ reportPath: z.string().nullable(), commit: z.string().nullable(), summary: z.string() })
@@ -593,6 +601,8 @@ export const ResolveDeskItemRequestSchema = z.object({
    * ignored for other items.
    */
   scope: z.enum(['once', 'always']).optional(),
+  /** Finish anyway on a requirement gap: the `data.gapListKey` of the list shown; a changed list is refused (409). */
+  gapListKey: z.string().min(8).max(80).optional(),
 });
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
 
@@ -606,6 +616,8 @@ export const DecideDeskItemRequestSchema = z.object({
   note: z.string().max(2000).optional(),
   release: ShipReleaseApprovalSchema.optional(),
   passkey: DeskPasskeyAssertionSchema.optional(),
+  /** Finish anyway on a requirement gap: the `data.gapListKey` of the list shown, as on `/resolve`. */
+  gapListKey: z.string().min(8).max(80).optional(),
 });
 export type DecideDeskItemRequest = z.infer<typeof DecideDeskItemRequestSchema>;
 export const DecideDeskItemResponseSchema = z.object({ item: DeskItemDtoSchema });

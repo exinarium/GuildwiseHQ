@@ -347,6 +347,7 @@ async function mergeCheckServe(opts: { dataDir?: string }): Promise<void> {
   await service.listen();
   service.watchUpdates();
   log.info(`merge-check ${RUNNER_VERSION} serving (${service.healthView().unavailable ?? 'ready'})`);
+  void service.runProbes();
   const stop = () => void service.stop().then(() => process.exit(0));
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);

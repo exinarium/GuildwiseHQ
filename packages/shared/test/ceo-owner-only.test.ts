@@ -91,6 +91,51 @@ describe('ownerOnlyOf', () => {
     // ownerOnlyOf takes no policy at all: its input has no level, switch or delegation field.
     expect(ownerOnlyOf.length).toBe(1);
   });
+
+  it('gives reserved DevOps work that names production its own reason; the fact alone makes nothing owner-only', () => {
+    expect(
+      ownerOnlyOf({ cls: 'devops.request', reservedKey: 'devops_destructive', devopsProduction: true }),
+    ).toBe('production_devops');
+    expect(ownerOnlyOf({ cls: 'devops.request', reservedKey: 'devops_destructive' })).toBe('deletion');
+    expect(
+      ownerOnlyOf({ cls: 'devops.request', reservedKey: 'devops_destructive', devopsProduction: false }),
+    ).toBe('deletion');
+    expect(ownerOnlyOf({ cls: 'devops.request', devopsProduction: true })).toBeNull();
+    expect(
+      ownerOnlyOf({ cls: 'devops.request', reservedKey: 'outbound', devopsProduction: true }),
+    ).toBeNull();
+    // the fact never moves another reserved key to another category, nor one that is not owner-only into the floor
+    for (const k of OWNER_RESERVED_KEYS) {
+      if (k === 'devops_destructive') continue;
+      expect(ownerOnlyOf({ cls: 'desk.answer', reservedKey: k, devopsProduction: true }), k).toBe(
+        ownerOnlyOf({ cls: 'desk.answer', reservedKey: k }),
+      );
+    }
+    // the earlier rules still come first
+    expect(
+      ownerOnlyOf({
+        cls: 'devops.request',
+        reservedKey: 'devops_destructive',
+        devopsProduction: true,
+        production: true,
+      }),
+    ).toBe('production_release');
+  });
+});
+
+describe('OWNER_ONLY_LABEL', () => {
+  it('names the real reason of each category', () => {
+    expect(OWNER_ONLY_LABEL).toEqual({
+      production_release: 'Releases and deploys to production or a live environment',
+      production_devops: 'DevOps work that destroys or changes production',
+      secrets: 'Reading or changing secrets, sign-ins and keys',
+      spending: 'Spending money or changing a budget',
+      deletion: 'Deleting projects, data or anything that cannot be brought back',
+      members: 'Members, permissions and who can act',
+      own_rights: "Ada's own rights, policy and involvement level",
+    });
+    expect([...OWNER_ONLY].sort()).toEqual(Object.keys(OWNER_ONLY_LABEL).sort());
+  });
 });
 
 describe('ownerOnlyBriefText', () => {

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   type ChecklistItem,
   type CompletionAction,
@@ -10,6 +10,8 @@ import {
   type FinalizeExecutePayload,
   type FinalizeResult,
   FinalizeResultSchema,
+  GAP_LIST_CHANGED,
+  GAP_LIST_UNCONFIRMED,
   GAP_REASON_LABEL,
   type GapReasonClass,
   gapReasonText,
@@ -435,9 +437,33 @@ function requirementGapBody(ref: string, missing: ChecklistItem[]): string {
   ].join('\n');
 }
 
-/** Identity of a missing list, to tell whether an open Desk item still asks about the same items. */
-function gapKey(missing: ChecklistItem[]): string {
-  return JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
+/**
+ * Identity of a missing list, to tell whether an open Desk item still asks about the same items: a gap added, removed,
+ * reordered or reworded gives another key. Computed from the stored list, never stored itself; short enough for a URL
+ * or a CLI flag. "Finish anyway" and the CEO's finish with a gap send the key of the list they decided on.
+ */
+export function gapListKey(missing: readonly ChecklistItem[]): string {
+  const id = JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
+  return createHash('sha256').update(id).digest('hex').slice(0, 24);
+}
+
+/** The missing list a requirement-gap Desk item asks about. */
+export const gapListOf = (item: Row): ChecklistItem[] =>
+  ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+
+/**
+ * When the item's gap list was last set: its creation, or the last rewrite (`DeskItemUpdated`, which only the
+ * requirement-gap rewrite emits for this item). Never `updated_at`, which an annotation or an escalation also moves.
+ */
+export async function gapListedAt(db: Queryable, item: Row): Promise<Date> {
+  const created = new Date(item.created_at as string | Date);
+  const last = await one(
+    db,
+    `SELECT max(created_at) AS at FROM events WHERE stream_id=$1 AND type='DeskItemUpdated'`,
+    [streamId.desk(item.id as string)],
+  );
+  const at = last?.at ? new Date(last.at as string | Date) : null;
+  return at && at > created ? at : created;
 }
 
 /**
@@ -466,8 +492,7 @@ export async function requirementGapEvents(
     // Re-hold the card on the item that is still open (the manager may have moved it meanwhile): no second item. When
     // the missing items changed (a rework, a new checklist), the item is rewritten first: the owner decides on the
     // current list, and "Finish anyway" files and agrees to exactly that list.
-    const before = ((open.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
-    const changed = gapKey(before) !== gapKey(missing);
+    const changed = gapListKey(gapListOf(open)) !== gapListKey(missing);
     return {
       deskItemId: open.id as string,
       events: [
@@ -900,15 +925,19 @@ export interface GapDecision {
   checkRun: { id: string; status: string } | null;
 }
 
-/** Who decides a requirement gap: the owner on the Desk (no gap rules), or the CEO with one gap decision per missing item. */
+/**
+ * Who decides a requirement gap: the owner on the Desk (no gap rules), or the CEO with one gap decision per missing item.
+ * The owner who accepts the CEO's recommendation decides as the owner, with her gaps and her name (`recommendedBy`).
+ */
 export type GapDecider =
-  | { kind: 'owner' }
+  | { kind: 'owner'; gaps?: readonly GapDecision[]; recommendedBy?: string }
   | { kind: 'ceo'; agentId: string; agentName: string; gaps: readonly GapDecision[] };
 
 /**
  * Desk resolution of a requirement gap (inside the desk resolve transaction). "Finish anyway" (`approved`) records the
  * owner's agreement, files one linked backlog item per missing item, then finalizes as usual. "Keep it open"
- * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone.
+ * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone. "Finish
+ * anyway" names the list it was decided on (`expectedListKey`, `gapListKey`): none, or another list, is a 409.
  */
 export async function resolveRequirementGapIn(
   ctx: Ctx,
@@ -916,7 +945,8 @@ export async function resolveRequirementGapIn(
   user: AuthSession['user'],
   item: Row,
   resolution: 'approved' | 'rejected',
-  note?: string,
+  note: string | undefined,
+  expectedListKey: string | null,
   decider: GapDecider = { kind: 'owner' },
 ): Promise<string | null> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
@@ -929,7 +959,7 @@ export async function resolveRequirementGapIn(
     return null;
   const scope = projectScope(card.org_id, card.project_id);
   const who = decider.kind === 'ceo' ? decider.agentName : (user.displayName ?? 'The owner');
-  const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+  const missing = gapListOf(item);
   if (resolution === 'rejected') {
     const builder = (card.original_builder_agent_id ?? card.last_agent_id) as string | null;
     await ctx.store.append(
@@ -960,6 +990,10 @@ export async function resolveRequirementGapIn(
     );
     return null;
   }
+  // The list decided on must be the list of the locked item (a finalize in between rewrites it): checked before any
+  // write, so a refusal leaves no follow-up, no gap finish and the item open.
+  if (!expectedListKey) throw conflict('gap_list_unconfirmed', GAP_LIST_UNCONFIRMED);
+  if (expectedListKey !== gapListKey(missing)) throw conflict('gap_list_changed', GAP_LIST_CHANGED);
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const held = await orderGateRefusal(tx, card);
   if (held) {
@@ -968,6 +1002,7 @@ export async function resolveRequirementGapIn(
     });
     return null;
   }
+  const gaps: readonly GapDecision[] = decider.gaps ?? [];
   const created: {
     text: string;
     kind: 'requirement' | 'acceptance';
@@ -982,7 +1017,7 @@ export async function resolveRequirementGapIn(
   }[] = [];
   for (const [i, m] of missing.entries()) {
     const label = m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement';
-    const gap = decider.kind === 'ceo' ? decider.gaps[i] : undefined;
+    const gap = gaps[i];
     const gapText = gap
       ? `\n\nFinished with a gap: ${GAP_REASON_LABEL[gap.reasonClass]}. ${gap.reason}${gap.checkRun ? `\nCheck run: ${gap.checkRun.id} (${gap.checkRun.status})` : ''}`
       : '';
@@ -1032,10 +1067,14 @@ export async function resolveRequirementGapIn(
       actor: userActor(user.id),
       scope,
     },
-    decider.kind === 'ceo'
-      ? cardMessage(card, { kind: 'system' }, 'system', gapFinishNote(card.ref, who, created), {
-          gaps: created,
-        })
+    gaps.length > 0
+      ? cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          gapFinishNote(card.ref, who, created, decider.kind === 'owner' ? decider.recommendedBy : undefined),
+          { gaps: created },
+        )
       : cardMessage(
           card,
           { kind: 'system' },
@@ -1074,8 +1113,8 @@ export async function resolveRequirementGapIn(
 }
 
 /**
- * The thread note of a finish with a gap by the CEO: one line per item with the criterion, the reason class, her reason
- * and the check run (or why none was needed).
+ * The thread note of a finish with a gap by the CEO (or by the owner on her recommendation, `recommendedBy`): one line per
+ * item with the criterion, the reason class, her reason and the check run (or why none was needed).
  */
 export function gapFinishNote(
   ref: string,
@@ -1089,9 +1128,10 @@ export function gapFinishNote(
     reasonText?: string;
     checkRun?: { id: string; status: string };
   }[],
+  recommendedBy?: string,
 ): string {
   return [
-    `${who} finished ${ref} with a gap.`,
+    `${who} finished ${ref} with a gap${recommendedBy ? `, on ${recommendedBy}'s recommendation` : ''}.`,
     ...items.map((c) => {
       const line = gapReasonText({
         reasonClass: c.reasonClass ?? null,

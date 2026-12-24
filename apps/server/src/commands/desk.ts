@@ -377,6 +377,7 @@ export async function resolveDeskItem(
     workstationId: req.workstationId,
     release: req.release,
     scope: req.scope,
+    gapListKey: req.gapListKey,
   });
 }
 
@@ -424,6 +425,8 @@ interface CloseOptions {
   withinTx?: DeskTxHooks['withinTx'];
   /** Closed through a public API key: the closing event carries the mark. */
   outside?: DeskTxHooks['outside'];
+  /** Finish anyway on a requirement gap: the key of the missing list the person decided on. */
+  gapListKey?: string | undefined;
 }
 
 /** A desk item the person may see, for the passkey challenge (the same visibility and rules as resolving it). */
@@ -597,7 +600,8 @@ async function closeLockedItemIn(
     if (resolution === 'dismissed' || resolution === 'acknowledged')
       throw badRequest('wrong_resolution', 'decide it: Finish anyway or Keep it open');
     after.workstationToDeliver =
-      (await resolveRequirementGapIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+      (await resolveRequirementGapIn(ctx, tx, user, item, resolution, note, opts.gapListKey ?? null)) ??
+      undefined;
   } else if (item.kind === 'approval' && item.subkind === SIZE_EXCEPTION_SUBKIND) {
     // A size exception: approved keeps the over-budget pull request as one, rejected sends it back to its author.
     await resolveSizeExceptionIn(ctx, tx, user, item, resolution, note);

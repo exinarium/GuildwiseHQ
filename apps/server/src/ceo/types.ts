@@ -48,6 +48,11 @@ export interface Prepared {
   limitReached?: string | undefined;
   /** What to remember for `execute` (looked-up rows). */
   data?: Record<string, any> | undefined;
+  /**
+   * Values `prepare` adds to the call's params before it is recorded: the audit and a recommendation store them, and an
+   * accepted recommendation runs again with them.
+   */
+  pinParams?: Record<string, unknown> | undefined;
   /** The policy class this call really belongs to (applying an HR recommendation may be a hire, a model change or a firing). */
   classOverride?: ActionClass | undefined;
   /** An order turn's call whose wake the order's scope pre-filter already bounded: not "triggered by outside text". */
@@ -81,6 +86,11 @@ export interface Prepared {
   recommendKey?: string | undefined;
   /** The call deploys to a production target or a live environment (owner-only for a wake). */
   production?: boolean | undefined;
+  /**
+   * A DevOps request that names production work (production, a deploy, a release or a rollback). It only picks the
+   * reason of an owner-only refusal: it counts only together with reservedKey 'devops_destructive'.
+   */
+  devopsProduction?: boolean | undefined;
   /**
    * The call acts on the CEO agent herself (owner-only for a wake). Set before any own refusal, so the owner-only floor
    * records the attempt.

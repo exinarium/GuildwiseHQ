@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { DESK_SUBKIND, WORKING_BRANCH_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { hasOpenEmptyRepoItem } from '../src/commands/workstation-setup.ts';
+import { applyEnvEnsureResult, hasOpenEmptyRepoItem } from '../src/commands/workstation-setup.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { FakeRunner } from './helpers/fake-runner.ts';
@@ -196,6 +197,63 @@ describe('an empty repository', () => {
       workstationId: w.workstationId,
     });
     expect(notEmpty.status).toBe(409);
+  });
+});
+
+describe('an empty-repository report counts only for the repositories that were asked about', () => {
+  const OTHER = '00000000-0000-4000-8000-00000000e0e0';
+  const ensurePayload = () => ({
+    requestId: randomUUID(),
+    projectId: w.projectId,
+    repos: [{ repoId: w.repoId, name: 'toy', workingBranch: 'main' }],
+  });
+  const recorded = async (requestId: string) =>
+    (
+      await q(`SELECT payload FROM events WHERE type='EnvironmentPrepared' AND payload->>'requestId'=$1`, [
+        requestId,
+      ])
+    )[0]?.payload;
+
+  it('a report naming only a repository that was not asked about opens nothing and records no such entry', async () => {
+    await reset();
+    const payload = ensurePayload();
+    await applyEnvEnsureResult(
+      w.t.app.ctx,
+      w.workstationId,
+      payload,
+      true,
+      { ...emptyReport(), emptyRepos: [{ repoId: OTHER, name: 'elsewhere', branch: 'main' }] },
+      undefined,
+    );
+    expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
+    expect((await recorded(payload.requestId))?.report.emptyRepos).toEqual([]);
+  });
+
+  it('an open item of an asked repository is not closed by a report about another one; a mixed report keeps the asked one', async () => {
+    await reset();
+    await applyEnvEnsureResult(w.t.app.ctx, w.workstationId, ensurePayload(), true, emptyReport(), undefined);
+    const [open] = await items(DESK_SUBKIND.repoEmpty);
+    expect(open).toMatchObject({ title: 'toy has no commits yet' });
+    const payload = ensurePayload();
+    await applyEnvEnsureResult(
+      w.t.app.ctx,
+      w.workstationId,
+      payload,
+      true,
+      {
+        ...emptyReport(),
+        emptyRepos: [
+          { repoId: w.repoId, name: 'renamed by the runner', branch: 'main' },
+          { repoId: OTHER, name: 'elsewhere', branch: 'main' },
+        ],
+      },
+      undefined,
+    );
+    const after = await items(DESK_SUBKIND.repoEmpty);
+    expect(after.map((i) => i.id)).toEqual([open?.id]);
+    expect((await recorded(payload.requestId))?.report.emptyRepos).toEqual([
+      { repoId: w.repoId, name: 'toy', branch: 'main' },
+    ]);
   });
 });
 

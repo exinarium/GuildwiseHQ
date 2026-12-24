@@ -93,17 +93,23 @@ describe('GWP-584: the macOS release prep profile', () => {
 });
 
 describe('GWP-584: a DevOps release prep on Claude Code is no longer refused on macOS', () => {
-  it('reaches the Seatbelt start (fails on the missing sandbox-exec here), not the old refusal', async () => {
+  // host-independent: platform, home and the Seatbelt check are injected, so Linux CI and a Mac give the same result
+  it('reaches the Seatbelt start (stops at the injected Seatbelt check), not the old refusal', async () => {
     const t = tmp();
     const adapter = new ClaudeCodeAdapter(
-      ClaudeRuntimeConfigSchema.parse({ bin: '/usr/bin/true' }),
+      // never looked up: the checked binary is stubbed below
+      ClaudeRuntimeConfigSchema.parse({ bin: '/nonexistent/claude' }),
       runnerPaths(t),
       {
         platform: 'darwin',
+        home: join(t, 'home'),
+        macBoxMissing: () => 'stub: no sandbox-exec',
       } as never,
     );
     // the checked binary is not what is tested here (a root-owned path is needed on a real computer)
-    Object.assign(adapter, { boxedBin: () => ({ path: '/usr/bin/true', real: '/usr/bin/true' }) });
+    Object.assign(adapter, {
+      boxedBin: () => ({ path: '/nonexistent/claude', real: '/nonexistent/claude' }),
+    });
     const dir = join(t, 'worktrees', 'prep');
     mkdirSync(dir, { recursive: true });
     const input = {
@@ -123,6 +129,6 @@ describe('GWP-584: a DevOps release prep on Claude Code is no longer refused on 
       (e: Error) => e.message,
     );
     expect(err).not.toMatch(/release prep runs only in the runner's safety box on Linux/);
-    expect(err).toMatch(/sandbox-exec is missing/);
+    expect(err).toBe('the DevOps safety box cannot start on this computer: stub: no sandbox-exec');
   });
 });

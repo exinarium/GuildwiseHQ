@@ -1,9 +1,11 @@
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { REPAIR_ID, type ServerToRunnerOf } from '@aom/shared';
 import type { BranchLedger } from '../../git/branch-ledger.ts';
 import { branchMoves } from '../../git/branch-moves.ts';
 import { tipStore } from '../../git/pushable-tips.ts';
+import { detectLayout } from '../../update/layout.ts';
 import { repairJobStatus, trackRepairJob } from './jobs.ts';
 import { runRepair } from './service.ts';
 import type { InstallRunner, RepairCard, RepairDeps, RepairResult, ShiftControl } from './types.ts';
@@ -30,6 +32,23 @@ export interface RepairRpcHost {
   /** Sends one audit entry to the server; absent when the server does not store `repair` entries. */
   sendAudit?: (entry: Record<string, unknown>) => void;
   comment?: (text: string) => Promise<void>;
+  /** The runner's own installation folders (default `runnerInstallRoots()`): never a repair target. */
+  installRoots?: string[];
+}
+
+/**
+ * The runner's own installation folder: the install root holding every version (`<root>/<version>/aom-runner`, with
+ * `current` and `previous`) when this process runs from an installed layout, else the package folder it runs from.
+ */
+export function runnerInstallRoots(entryFile: string | undefined = process.argv[1]): string[] {
+  if (!entryFile) return [];
+  const layout = detectLayout(entryFile);
+  if (layout) return [layout.root];
+  try {
+    return [dirname(dirname(realpathSync(entryFile)))];
+  } catch {
+    return [];
+  }
 }
 
 /** The card a DevOps shift's request is for, as the server sent it; null when it is not a card request. */
@@ -68,7 +87,7 @@ export function repairDepsFor(h: RepairRpcHost): RepairDeps {
       home: homedir(),
       secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(h.dataDir, d)),
     },
-    privateRoots: [h.dataDir, h.policyRoot],
+    privateRoots: [h.dataDir, h.policyRoot, ...(h.installRoots ?? runnerInstallRoots())],
     protectedBranches: [msg.brief.project.workingBranch, msg.worktree?.baseBranch].filter(
       (b): b is string => !!b,
     ),
