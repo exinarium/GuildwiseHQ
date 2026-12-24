@@ -215,10 +215,9 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     );
   });
 
-  it('devopsPrepInBox: only opencode runs release prep in its outer box among the guarantee runtimes', () => {
-    expect(devopsPrepInBox('opencode')).toBe(true);
-    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown'])
-      expect(devopsPrepInBox(r)).toBe(false);
+  it('devopsPrepInBox: opencode, the Gemini CLI and Codex run release prep in their outer box (GWP-576)', () => {
+    for (const r of ['opencode', 'gemini', 'codex']) expect(devopsPrepInBox(r)).toBe(true);
+    for (const r of ['claude-code', 'mock', 'unknown']) expect(devopsPrepInBox(r)).toBe(false);
   });
 
   it('opencode on a workstation where the guard shell cannot run: the outer box is refused, naming the approval ceiling and the reason', () => {
@@ -241,13 +240,12 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(devopsWorkProblem('opencode', 'qwen3', 'prep', env)).toMatch(/release prep needs/);
   });
 
-  it('devopsScanInBox: only opencode runs its scans in the inner box', () => {
-    expect(devopsScanInBox('opencode')).toBe(true);
-    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown'])
-      expect(devopsScanInBox(r)).toBe(false);
+  it('devopsScanInBox: opencode, the Gemini CLI and Codex run their scans in the inner box (GWP-576)', () => {
+    for (const r of ['opencode', 'gemini', 'codex']) expect(devopsScanInBox(r)).toBe(true);
+    for (const r of ['claude-code', 'mock', 'unknown']) expect(devopsScanInBox(r)).toBe(false);
   });
 
-  it('Gemini and Codex in the harness sandbox: the inner and the outer box; scan and release prep keep their named refusals', () => {
+  it('GWP-576: Gemini and Codex in the harness sandbox: the inner and the outer box, scans and release prep; refused only where the guard shell is missing', () => {
     expect(RUNTIME_GUARANTEES.gemini?.devopsBox).toBe(true);
     expect(RUNTIME_GUARANTEES.gemini?.devopsGuardShell).toBe(true);
     expect(RUNTIME_GUARANTEES.codex?.devopsBox).toBe(true);
@@ -260,14 +258,16 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
       expect(devopsRuntimeProblem(runtime, env)).toBeNull();
       expect(devopsWorkProblem(runtime, 'm', 'box', env)).toBeNull();
       expect(devopsWorkProblem(runtime, 'm', 'outer', env)).toBeNull();
-      const short = RUNTIME_GUARANTEES[runtime]?.short as string;
-      const scan = devopsWorkProblem(runtime, 'm', 'scan', env);
-      expect(scan).toMatch(/approval ceiling, worktree protection, grant folders.*read-only scan/);
-      expect(scan).toContain(short);
-      const prep = devopsWorkProblem(runtime, 'm', 'prep', env);
-      expect(prep).toBe(
-        `DevOps needs its approval ceiling, which cannot be held here: ${short}'s safety box cannot narrow itself for release prep yet (no git credentials, the release work as its only writable folder): use Claude Code or opencode for the DevOps engineer that prepares releases`,
-      );
+      expect(devopsWorkProblem(runtime, 'm', 'scan', env)).toBeNull();
+      expect(devopsWorkProblem(runtime, 'm', 'prep', env)).toBeNull();
+      const why = 'it has not yet been checked that every command goes through the guard shell';
+      const missing = { ...env, guardShellMissing: why };
+      for (const w of ['outer', 'scan', 'prep'] as const) {
+        const p = devopsWorkProblem(runtime, 'm', w, missing);
+        expect(p).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: /);
+        expect(p).toContain(why);
+      }
+      expect(devopsWorkProblem(runtime, 'm', 'box', missing)).toBeNull();
     }
   });
 
