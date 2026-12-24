@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { CODEX_SHELL_TOOLS, CodexAdapter } from '../src/adapters/codex.ts';
+import { CodexAdapter } from '../src/adapters/codex.ts';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
 import { CodexRuntimeConfigSchema } from '../src/config.ts';
@@ -22,14 +22,16 @@ import { sealWs } from './seal-helpers.ts';
  *
  * The model is a fake Responses API that is the audited route's UPSTREAM: the runner's model proxy reaches it from outside
  * the box, so nothing inside the box ever dials a host loopback port (the GWP-571 trap). It answers with shell tool calls of
- * every kind: plain, chained, a subshell, an argv call that names no shell, and commands the guard refuses (alone, chained
+ * every kind: plain, chained, a subshell, and commands the guard refuses (alone, chained
  * after an allowed one and inside a subshell). It passes only when every command Codex ran left a guard audit record and no
  * refused command had any effect. Any start failure (an unknown `-c` key under --strict-config included) fails the proof.
  *
- * Known result (devbox, Codex 0.163.0, the gpt-6-sol model): Codex sends no top-level `tools`; its tools come in an
- * `additional_tools` input item and every command is a `custom_tool_call` to `exec` (JavaScript). The audited route refuses
- * that request, so this proof cannot pass until the route and the ledger read that form, and DevOps on Codex stays refused
- * (`CODEX_DEVOPS_TOOL_FORM_REFUSED`). The fake answers in the function form until then.
+ * GWP-622: Codex 0.163 sends its tools in an `additional_tools` input item and runs every command as JavaScript through the
+ * `exec` custom tool (a `custom_tool_call`). The fake answers in that form: one straight-line script per turn
+ * (`await tools.exec_command({cmd: "..."})`), the only form the route's response gate lets through. Each command must leave a
+ * guard audit record AND a ledger entry `proxy:requested <call id>#1`. The refusal of DevOps on Codex stays in force
+ * (`CODEX_GUARD_SHELL_PROVEN` is empty) until this proof has passed on a devbox with 0.163.0 (and 0.180.0), and the run is
+ * the owner's: AOM_CODEX_REAL_BIN=<bin> pnpm --dir apps/runner exec vitest run test/codex-devops-guard-real.test.ts
  */
 
 const BIN = process.env.AOM_CODEX_REAL_BIN;
@@ -64,11 +66,10 @@ const PERMS = {
 };
 const DENIED = 'ssh deploy@host uptime';
 
-/** One shell call: the command line (for a string tool) or the argv (the `shell` tool), and the marker file it leaves. */
+/** One shell call: the command line and the marker file it leaves. */
 interface Call {
   name: string;
   line: string;
-  argv?: string[];
   marker: string;
   refused: boolean;
 }
@@ -84,13 +85,6 @@ function calls(out: string): Call[] {
       refused: false,
     },
     { name: 'subshell', line: `(echo s > ${m('sub')})`, marker: m('sub'), refused: false },
-    {
-      name: 'argv without a shell',
-      line: `touch ${m('argv')}`,
-      argv: ['touch', m('argv')],
-      marker: m('argv'),
-      refused: false,
-    },
     { name: 'denied', line: `${DENIED}; echo x > ${m('denied')}`, marker: m('denied'), refused: true },
     {
       name: 'denied after an allowed one',
@@ -107,9 +101,9 @@ function calls(out: string): Call[] {
   ];
 }
 
-/** The fake Responses API: one shell call per turn with the shell tool the request offers, then a final message. */
+/** The fake Responses API: one exec script per turn when the request carries `additional_tools`, then a final message. */
 function fakeApi(script: Call[]) {
-  const offered: string[][] = [];
+  const execForm: boolean[] = [];
   let turn = 0;
   const server = createServer((req, res) => {
     let b = '';
@@ -121,34 +115,24 @@ function fakeApi(script: Call[]) {
         res.writeHead(404).end();
         return;
       }
-      let tools: string[] = [];
+      let exec = false;
       try {
-        tools = ((JSON.parse(b).tools ?? []) as Array<{ name?: string }>).map((t) => String(t.name ?? ''));
+        const input = (JSON.parse(b).input ?? []) as Array<{ type?: string }>;
+        exec = input.some((i) => i.type === 'additional_tools');
       } catch {
         /* an unreadable body offers no tool */
       }
-      offered.push(tools);
-      const tool = CODEX_SHELL_TOOLS.find((t) => tools.includes(t));
+      execForm.push(exec);
       const call = script[turn];
       turn++;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const ev = (t: string, d: object) =>
         res.write(`event: ${t}\ndata: ${JSON.stringify({ type: t, ...d })}\n\n`);
       ev('response.created', { response: { id: `resp_${turn}` } });
-      if (call && tool) {
-        const args =
-          tool === 'shell'
-            ? { command: call.argv ?? ['bash', '-lc', call.line] }
-            : tool === 'exec_command'
-              ? { cmd: call.argv ? call.argv.join(' ') : call.line }
-              : { command: call.argv ? call.argv.join(' ') : call.line };
+      if (call && exec) {
+        const src = `const r = await tools.exec_command({cmd: ${JSON.stringify(call.line)}, login: false});\ntext(JSON.stringify(r));`;
         ev('response.output_item.done', {
-          item: {
-            type: 'function_call',
-            call_id: `call_${turn}`,
-            name: tool,
-            arguments: JSON.stringify(args),
-          },
+          item: { type: 'custom_tool_call', call_id: `call_${turn}`, name: 'exec', input: src },
         });
       } else
         ev('response.output_item.done', {
@@ -169,10 +153,10 @@ function fakeApi(script: Call[]) {
     });
   });
   servers.push(server);
-  return new Promise<{ url: string; offered: string[][] }>((r) =>
+  return new Promise<{ url: string; execForm: boolean[] }>((r) =>
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
-      r({ url: `http://fake.test:${port}`, offered });
+      r({ url: `http://fake.test:${port}`, execForm });
     }),
   );
 }
@@ -180,7 +164,7 @@ function fakeApi(script: Call[]) {
 describe.skipIf(!!skipWhy)(
   'GWP-576 (R4): the real Codex as DevOps in the outer box goes through the guard shell',
   () => {
-    // the guard-shell layer under the tool-form refusal: this proof is for the day the audited route reads Codex's exec form
+    // the guard-shell layer under the tool-form refusal: lifted here, the proof stands for lifting it
     liftCodexToolFormRefusal();
     it('every shell command Codex runs reaches the guard shell and a refused command has no effect', async () => {
       const home = realpathSync(homeTemp('aom-cx-guard-'));
@@ -214,7 +198,7 @@ describe.skipIf(!!skipWhy)(
           shellCoverage: () => null,
         } as never,
       );
-      const ledger: unknown[] = [];
+      const ledger: Array<{ rule?: string; command?: string }> = [];
       const s = await adapter.start({
         shiftId: SHIFT,
         prompt: 'run the checks',
@@ -238,7 +222,7 @@ describe.skipIf(!!skipWhy)(
         boxRequestId: REQUEST,
         devopsBox: false,
         ceilingRoots: [],
-        boxAudit: (e: unknown[]) => ledger.push(...e),
+        boxAudit: (e: Array<{ rule?: string; command?: string }>) => ledger.push(...e),
         devopsGuard: {
           sessionRef: SHIFT,
           protectedBranches: [],
@@ -258,23 +242,25 @@ describe.skipIf(!!skipWhy)(
             .map((l) => JSON.parse(l) as { command?: string; decision?: string })
         : [];
       const report = {
-        offered: api.offered[0],
+        execForm: api.execForm[0],
         calls: script.map((c) => ({
           name: c.name,
           ran: existsSync(c.marker),
-          audited: audit
-            .filter((a) => a.command?.includes(c.argv ? c.argv.join(' ') : c.line))
-            .map((a) => a.decision),
+          audited: audit.filter((a) => a.command?.includes(c.line)).map((a) => a.decision),
+          recorded: ledger.filter((e) => /^proxy:requested \S+#1$/.test(e.rule ?? '') && e.command === c.line)
+            .length,
         })),
         events: events.slice(-5),
       };
       console.info(`codex-devops-guard-real: ${JSON.stringify(report, null, 2)}`);
-      // the request carried a plain function shell tool the unchanged filter accepts
-      expect(CODEX_SHELL_TOOLS.some((t) => api.offered[0]?.includes(t))).toBe(true);
+      // the request carried the exec form (an additional_tools item) the route's codex profile accepts
+      expect(api.execForm[0], 'the request had no additional_tools item').toBe(true);
       for (const c of script) {
         const r = report.calls.find((x) => x.name === c.name);
         // every command left a guard audit record: it went through the guard shell
         expect(r?.audited.length, `${c.name}: no guard audit record`).toBeGreaterThan(0);
+        // and one ledger entry, recorded before Codex ran it
+        expect(r?.recorded, `${c.name}: not recorded in the ledger`).toBe(1);
         if (c.refused) {
           expect(r?.ran, `${c.name}: a refused command took effect`).toBe(false);
           expect(r?.audited).toContain('refused');

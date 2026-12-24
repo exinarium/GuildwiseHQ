@@ -428,6 +428,11 @@ describe('GWP-576: DevOps on Codex refused for its tool form', () => {
     await expect(w.chat()).rejects.toThrow(CODEX_DEVOPS_TOOL_FORM_REFUSED);
     expect(w.launches).toHaveLength(0);
   });
+  it('GWP-622: the refusal names the exec tool form and stays until the real-program proof has passed', async () => {
+    const { CODEX_GUARD_SHELL_PROVEN } = await import('../src/adapters/codex.ts');
+    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).toMatch(/JavaScript .*exec tool/);
+    expect(CODEX_GUARD_SHELL_PROVEN).toEqual([]);
+  });
 });
 
 describe('GWP-509: Codex in its own sandbox and its login shell', () => {
