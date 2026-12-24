@@ -92,6 +92,10 @@ export const CEO_ACTIONS = [
   'consult-reply',
   /** `aom ceo act consult-close --id <consultation id> --outcome answer|decision|no_answer --text "..."`: close a group consultation you opened with one outcome. */
   'consult-close',
+  /** `aom ceo act consult-approve --id <consultation id>`: let a group an agent asked for start (it grants no right, budget or permission). */
+  'consult-approve',
+  /** `aom ceo act consult-refuse --id <consultation id> --reason "<why>"`: refuse a group an agent asked for; the asker gets the reason. */
+  'consult-refuse',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;

@@ -22,6 +22,10 @@ export const ConsultationEndReason = z.enum([
   'agent_gone',
   'refused',
   'no_answer',
+  /** GWP-644: Ada refused a group an agent asked for. */
+  'group_refused',
+  /** GWP-644: a group an agent asked for was not approved; its first colleague was asked alone. */
+  'group_not_approved',
 ]);
 export type ConsultationEndReason = z.infer<typeof ConsultationEndReason>;
 

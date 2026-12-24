@@ -8,6 +8,23 @@ import type { Projector } from '../eventstore/types.ts';
  * `organizations.consultation_limits`. It writes nothing else: a consultation outcome never changes a card, an agent, a
  * setting or a right (advice only).
  */
+/** GWP-644: the first decision on a pending group (a replay never changes a decided row). */
+const decideApproval = (
+  tx: Parameters<Projector>[0],
+  id: string,
+  status: 'approved' | 'refused' | 'fallback',
+  at: string,
+  fields: Record<string, unknown>,
+  deadlineAt?: string,
+) =>
+  exec(
+    tx,
+    `UPDATE consultations SET approval_status=$2, updated_at=$3, deadline_at=COALESCE($4::timestamptz, deadline_at),
+            approval = COALESCE(approval, '{}'::jsonb) || $5::jsonb
+      WHERE id=$1 AND approval_status='pending'`,
+    [id, status, at, deadlineAt ?? null, JSON.stringify({ status, decidedAt: at, ...fields })],
+  );
+
 export const consultationProjectors: Record<string, Projector> = {
   ConsultationOpened: async (tx, e) => {
     const p = (e.event as EventOf<'ConsultationOpened'>).payload;
@@ -15,8 +32,9 @@ export const consultationProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO consultations (id, org_id, project_id, card_id, branch, asker_kind, asker_agent_id, asker_shift_id,
                                   parent_id, depth, status, max_rounds, deadline_at, opened_at, updated_at, kind,
-                                  asker_card_id, desk_item_id, subject_file, proposal)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$13,$14,$15,$16,$17,$18::jsonb)
+                                  asker_card_id, desk_item_id, subject_file, proposal, approval_status,
+                                  approval_deadline_at, approval, fallback_of)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21::jsonb,$22)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.consultationId,
@@ -37,6 +55,12 @@ export const consultationProjectors: Record<string, Projector> = {
         p.deskItemId ?? null,
         p.file ?? null,
         p.proposal ? JSON.stringify(p.proposal) : null,
+        p.approval ? 'pending' : null,
+        p.approval?.deadlineAt ?? null,
+        p.approval
+          ? JSON.stringify({ status: 'pending', requestedAt: p.at, deadlineAt: p.approval.deadlineAt })
+          : null,
+        p.fallbackOf ?? null,
       ],
     );
     for (const [i, agentId] of p.answererAgentIds.entries()) {
@@ -171,6 +195,39 @@ export const consultationProjectors: Record<string, Projector> = {
         ...(p.reason ? { reason: p.reason } : {}),
       }),
     ]);
+  },
+  // GWP-644: the approval of a group an agent asked for. Each decision is applied once (decideGroup checks the status
+  // under the row lock); the guards below keep a replay from changing a decided row.
+  ConsultationGroupApproved: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationGroupApproved'>).payload;
+    await decideApproval(tx, p.consultationId, 'approved', p.at, { by: p.by }, p.deadlineAt);
+  },
+  ConsultationGroupRefused: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationGroupRefused'>).payload;
+    await decideApproval(tx, p.consultationId, 'refused', p.at, { by: p.by, reason: p.reason });
+  },
+  ConsultationGroupFellBack: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationGroupFellBack'>).payload;
+    await decideApproval(tx, p.consultationId, 'fallback', p.at, {
+      by: 'system',
+      fallback: {
+        reason: p.reason,
+        why: p.why,
+        consultationId: p.fallbackConsultationId,
+        ...(p.refused ? { refused: p.refused } : {}),
+      },
+    });
+  },
+  ConsultationGroupDecisionIgnored: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationGroupDecisionIgnored'>).payload;
+    await exec(
+      tx,
+      `UPDATE consultations
+          SET approval = jsonb_set(COALESCE(approval, '{}'::jsonb), '{ignored}',
+                (COALESCE(approval->'ignored', '[]'::jsonb) || $2::jsonb))
+        WHERE id=$1 AND jsonb_array_length(COALESCE(approval->'ignored', '[]'::jsonb)) < 10`,
+      [p.consultationId, JSON.stringify([{ by: p.by, at: p.at, attempted: p.attempted }])],
+    );
   },
   ConsultationLimitsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ConsultationLimitsSet'>).payload;

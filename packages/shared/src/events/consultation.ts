@@ -40,6 +40,10 @@ export const consultationEvents = [
       routing: z.array(RoutingReasonSchema.nullable()).max(10).optional(),
       /** GWP-615: the proposal the opening counts as (a file order: the asker proposes and agrees). */
       proposal: z.record(z.string(), z.unknown()).optional(),
+      /** GWP-644: a group an agent asked for waits for Ada's approval until `deadlineAt` (no turn runs before). */
+      approval: z.object({ status: z.literal('pending'), deadlineAt: IsoDate }).optional(),
+      /** GWP-644: the group this two-party consultation replaces (it was not approved). */
+      fallbackOf: Id.optional(),
       at: IsoDate,
     }),
   ),
@@ -130,6 +134,51 @@ export const consultationEvents = [
       thenCardId: Id,
       applied: z.boolean(),
       reason: z.string().max(500).optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** GWP-644: a pending group asks Ada for approval (wakes her once). Only appended when an Ada is active. */
+  defineEvent(
+    'ConsultationGroupApprovalRequested',
+    z.object({
+      consultationId: Id,
+      askerAgentId: Id,
+      participantIds: z.array(Id).min(2).max(10),
+      deadlineAt: IsoDate,
+      at: IsoDate,
+    }),
+  ),
+  /** GWP-644: Ada approved the group: it runs from now on, with a fresh time window. */
+  defineEvent(
+    'ConsultationGroupApproved',
+    z.object({ consultationId: Id, by: Id, deadlineAt: IsoDate, at: IsoDate }),
+  ),
+  /** GWP-644: Ada refused the group (it ends with no turn). */
+  defineEvent(
+    'ConsultationGroupRefused',
+    z.object({ consultationId: Id, by: Id, reason: z.string().min(1).max(2000), at: IsoDate }),
+  ),
+  /** GWP-644: no decision in time (or no active Ada): the first colleague is asked alone. */
+  defineEvent(
+    'ConsultationGroupFellBack',
+    z.object({
+      consultationId: Id,
+      reason: z.literal('group_not_approved'),
+      why: z.enum(['timeout', 'no_ada']),
+      firstColleagueId: Id,
+      fallbackConsultationId: Id.nullable(),
+      refused: z.string().max(2000).optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** GWP-644: an approve or refuse after the first decision: logged, nothing changed. */
+  defineEvent(
+    'ConsultationGroupDecisionIgnored',
+    z.object({
+      consultationId: Id,
+      by: Id,
+      attempted: z.enum(['approve', 'refuse']),
+      decidedAs: z.enum(['approved', 'refused', 'fallback']),
       at: IsoDate,
     }),
   ),

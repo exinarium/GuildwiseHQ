@@ -574,6 +574,7 @@ export async function runAction(
     const call = { ...rpc, params };
     env.evidence = rpc.evidence;
     env.confidence = rpc.confidence;
+    env.reason = rpc.reason;
     callCtx = { call, prepared: undefined };
     const prepared = await def.prepare(env, params);
     // `call.params` is the same object: the audit event and a recommendation carry what prepare pinned.

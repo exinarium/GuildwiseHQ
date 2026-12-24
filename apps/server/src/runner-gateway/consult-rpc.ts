@@ -3,6 +3,7 @@ import {
   CONSULT_CHAIN,
   type ConsultationPart,
   consultRefusalText,
+  GROUP_NOT_APPROVED,
   isConsultRpc,
   OWNER_ONLY_LABEL,
   type OwnerOnly,
@@ -15,12 +16,15 @@ import {
 } from '@aom/shared';
 import { agentActor, orgScope, projectScope } from '../commands/common.ts';
 import {
+  ev,
   isOpenRefused,
   openConsultation,
   recordAskerReply,
   recordConsultationRefusal,
+  safeParts,
 } from '../commands/consultations.ts';
 import { orderCardsOf } from '../consultations/chain.ts';
+import { adaCanDecide, decideGroup } from '../consultations/group-approval.ts';
 import { routeConsultation } from '../consultations/routing.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -104,12 +108,33 @@ export async function consultAskRpc(
         ])
       : undefined;
   if (aboutCard && !subjectCardRow) return [false, undefined, `no card ${aboutCard} in this project`];
+  // GWP-644: `--with A --with B` asks Ada for a group; a single `--with` is `--agent` (today's two-party consultation).
+  const withNames = [
+    ...new Set(
+      (Array.isArray(params.with) ? params.with : [params.with])
+        .map(str)
+        .filter((v): v is string => v !== undefined),
+    ),
+  ];
+  if (withNames.length > 0 && to)
+    return [false, undefined, 'name the colleagues with --with (or one with --agent), not both'];
+  if (withNames.length >= 2) {
+    if (proposeOrder) return [false, undefined, 'a file order is between two cards: name one colleague'];
+    return askForGroup(ctx, shift, withNames, text, {
+      projectId,
+      subjectCardId: (subjectCardRow?.id as string | undefined) ?? undefined,
+      parent,
+      aboutBranch,
+      aboutFile,
+    });
+  }
+  const named = to ?? withNames[0];
   let answererId: string;
   let routing: RoutingReason | null = null;
   let answererName: string;
-  if (to) {
-    const target = await agentOf(ctx, shift.org_id, to);
-    if (!target) return [false, undefined, `no active agent "${to}" in this organization`];
+  if (named) {
+    const target = await agentOf(ctx, shift.org_id, named);
+    if (!target) return [false, undefined, `no active agent "${named}" in this organization`];
     answererId = target.id as string;
     answererName = target.name as string;
     routing = { code: 'named', text: `${target.name} was named by the asker` };
@@ -212,6 +237,158 @@ export async function consultAskRpc(
 }
 
 /**
+ * GWP-644: an agent asks for a group with two or more colleagues. It waits for Ada's approval (`pending`: no turn runs
+ * and no colleague is woken); without an active, reachable Ada it falls back at once to the first colleague named. The
+ * same ask retried from the same shift returns the pending group (Ada is woken once). The owner-only check ran before.
+ */
+async function askForGroup(
+  ctx: Ctx,
+  shift: Row,
+  names: string[],
+  text: string,
+  subject: {
+    projectId: string | undefined;
+    subjectCardId: string | undefined;
+    parent: Row | undefined;
+    aboutBranch: string | undefined;
+    aboutFile: string | undefined;
+  },
+): Promise<RpcResult> {
+  if (shift.kind === 'consult')
+    return [false, undefined, 'a group is asked for from a work shift, not from inside a consultation'];
+  const colleagues: Row[] = [];
+  for (const n of names) {
+    const a = await agentOf(ctx, shift.org_id, n);
+    if (!a) return [false, undefined, `no active agent "${n}" in this organization`];
+    if (a.id === shift.agent_id || colleagues.some((c) => c.id === a.id)) continue;
+    colleagues.push(a);
+  }
+  if (colleagues.length < CONSULT_CHAIN.groupMinParticipants)
+    return [false, undefined, 'a group needs two colleagues other than you; ask one with --agent'];
+  if (colleagues.length + 1 > CONSULT_CHAIN.groupMaxParticipants)
+    return [
+      false,
+      undefined,
+      `a group has at most ${CONSULT_CHAIN.groupMaxParticipants} participants (you and ${CONSULT_CHAIN.groupMaxParticipants - 1} colleagues)`,
+    ];
+  const ids = colleagues.map((c) => c.id as string);
+  const list = colleagues.map((c) => c.name as string).join(', ');
+  const first = colleagues[0]?.name as string;
+  const question: ConsultationPart[] = splitUntrustedParts(text, 'Question');
+  const { projectId, subjectCardId, parent, aboutBranch, aboutFile } = subject;
+  try {
+    const r = await withAppendTx(ctx.pool, async (tx) => {
+      // The same ask retried (same shift, colleagues and question) while it waits: the pending group, nothing new.
+      const same = await one(
+        tx,
+        `SELECT c.id, c.approval_deadline_at FROM consultations c
+          WHERE c.asker_shift_id=$1 AND c.approval_status='pending' AND c.status <> 'ended'
+            AND (SELECT array_agg(a.agent_id ORDER BY a.position) FROM consultation_answerers a
+                  WHERE a.consultation_id=c.id) = $2::uuid[]
+            AND (SELECT t.parts FROM consultation_turns t WHERE t.consultation_id=c.id AND t.kind='question'
+                  ORDER BY t.event_seq LIMIT 1) = $3::jsonb
+          LIMIT 1`,
+        [
+          shift.id,
+          [...ids, shift.agent_id],
+          JSON.stringify(safeParts(question).filter((p) => p.text.trim())),
+        ],
+      );
+      if (same)
+        return {
+          reused: true as const,
+          consultationId: same.id as string,
+          approvalDeadlineAt: new Date(same.approval_deadline_at),
+        };
+      const opened = await openConsultation(ctx, tx, {
+        orgId: shift.org_id,
+        askerKind: 'agent',
+        askerAgentId: shift.agent_id,
+        askerShiftId: shift.id,
+        answererAgentIds: ids,
+        question,
+        ...(projectId ? { projectId } : {}),
+        ...(subjectCardId
+          ? { cardId: subjectCardId }
+          : shift.card_id
+            ? { cardId: shift.card_id }
+            : parent?.card_id
+              ? { cardId: parent.card_id }
+              : {}),
+        ...(aboutBranch ? { branch: aboutBranch } : parent?.branch ? { branch: parent.branch } : {}),
+        ...(aboutFile ? { file: aboutFile } : {}),
+        ...(shift.card_id ? { askerCardId: shift.card_id as string } : {}),
+        routing: colleagues.map((c) => ({
+          code: 'named' as const,
+          text: `${c.name} was named by the asker`,
+        })),
+        kind: 'group',
+        askerTakesTurns: true,
+        approval: 'pending',
+      });
+      if (isOpenRefused(opened)) return opened;
+      const row = await one(tx, 'SELECT approval_deadline_at FROM consultations WHERE id=$1', [
+        opened.consultationId,
+      ]);
+      const approvalDeadlineAt = new Date(row?.approval_deadline_at);
+      if (!(await adaCanDecide(ctx, tx, shift.org_id))) {
+        const d = await decideGroup(ctx, tx, opened.consultationId, { kind: 'fallback', why: 'no_ada' });
+        return { reused: false as const, consultationId: opened.consultationId, approvalDeadlineAt, fell: d };
+      }
+      await ctx.store.append(
+        [
+          ev(
+            { id: opened.consultationId, org_id: shift.org_id, project_id: projectId ?? null },
+            'ConsultationGroupApprovalRequested',
+            {
+              consultationId: opened.consultationId,
+              askerAgentId: shift.agent_id,
+              participantIds: [...ids, shift.agent_id],
+              deadlineAt: approvalDeadlineAt.toISOString(),
+              at: ctx.clock.now().toISOString(),
+            },
+            agentActor(shift.agent_id),
+          ),
+        ],
+        { tx },
+      );
+      return { reused: false as const, consultationId: opened.consultationId, approvalDeadlineAt };
+    });
+    if (isOpenRefused(r)) return [false, undefined, `refused: ${r.detail}`];
+    if ('fell' in r && r.fell) {
+      const fallbackId = r.fell.applied ? r.fell.fallbackId : null;
+      return [
+        true,
+        {
+          consultationId: r.consultationId,
+          status: 'ended',
+          approval: 'fallback',
+          reason: GROUP_NOT_APPROVED,
+          ...(fallbackId ? { fallbackId } : {}),
+          message: fallbackId
+            ? `No active Ada to approve a group: asked ${first} alone (consultation ${fallbackId}).`
+            : `No active Ada to approve a group, and ${first} could not be asked alone: ${(r.fell.applied && r.fell.refused) || 'refused'}.`,
+        },
+      ];
+    }
+    const until = r.approvalDeadlineAt.toISOString();
+    return [
+      true,
+      {
+        consultationId: r.consultationId,
+        status: 'pending',
+        approval: 'pending',
+        approvalDeadlineAt: until,
+        ...(r.reused ? { reused: true } : {}),
+        message: `Asked Ada to approve a group with ${list}. If she has not decided by ${until}, ${first} alone is asked.`,
+      },
+    ];
+  } catch (err) {
+    return [false, undefined, errorOf(err)];
+  }
+}
+
+/**
  * An owner-only `consult.ask` (approval, budget, rights...): a non-blocking question on the owner's Desk, asked by the
  * agent, about its card or project. No agent is routed and none may answer it (`isOwnerOnlyItem`).
  */
@@ -302,7 +479,8 @@ export async function consultShowRpc(
   if (!/^[0-9a-f-]{36}$/i.test(id)) return [false, undefined, 'give the consultation id'];
   const c = await one(
     ctx.pool,
-    `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at
+    `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at,
+            c.kind, c.approval_status, c.approval, c.fallback_of
        FROM consultations c
       WHERE c.id=$1 AND c.org_id=$2
         AND (c.asker_agent_id=$3 OR EXISTS (SELECT 1 FROM consultation_answerers a
@@ -315,7 +493,10 @@ export async function consultShowRpc(
     'SELECT round, role, kind, parts FROM consultation_turns WHERE consultation_id=$1 ORDER BY event_seq',
     [id],
   );
-  return [true, { ...c, turns }];
+  // GWP-644: a group that fell back points to the two-party consultation that replaced it.
+  const fallbackId = (c.approval as { fallback?: { consultationId?: string | null } } | null)?.fallback
+    ?.consultationId;
+  return [true, { ...c, ...(fallbackId ? { fallbackId } : {}), turns }];
 }
 
 /**

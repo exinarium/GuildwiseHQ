@@ -286,3 +286,124 @@ describe('aom consult ask --wait', () => {
     expect(t.out.join('')).toContain('ended: no_answer (time_limit)');
   });
 });
+
+describe('aom consult ask --with (a group Ada approves)', () => {
+  const FALLBACK_ID = '22222222-2222-4222-8222-222222222222';
+  const approval = (over: Record<string, unknown>) => ({
+    requestedAt: '2026-12-24T14:00:00.000Z',
+    deadlineAt: '2026-12-24T14:15:00.000Z',
+    ...over,
+  });
+
+  it('two or more --with send a list; one --with sends exactly what --agent sends today', async () => {
+    const t = await setup();
+    expect(
+      await t.run('consult', 'ask', '--with', 'Ivan', '--with', 'Kim', '--question', 'Which cache?'),
+    ).toBe(0);
+    expect(await t.run('consult', 'ask', '--with', 'Ivan', '--question', 'Which cache?')).toBe(0);
+    expect(t.rpcs).toEqual([
+      { method: 'consult.ask', params: { question: 'Which cache?', with: ['Ivan', 'Kim'] } },
+      { method: 'consult.ask', params: { question: 'Which cache?', agent: 'Ivan' } },
+    ]);
+    expect(parseArgs(['ask', '--with', 'A', '--with', 'B'], 'consult').flags.get('with')).toEqual(['A', 'B']);
+  });
+
+  it('refuses --agent together with --with', async () => {
+    const t = await setup();
+    expect(await t.run('consult', 'ask', '--agent', 'Ivan', '--with', 'Kim', '--question', 'x')).not.toBe(0);
+    expect(t.rpcs).toHaveLength(0);
+  });
+
+  it('show prints each approval step: pending, refused with the reason, fallback and an ignored late decision', async () => {
+    const t = await setup([
+      {
+        id: ID,
+        status: 'ended',
+        end_reason: 'group_not_approved',
+        approval: approval({
+          status: 'fallback',
+          fallback: { reason: 'group_not_approved', why: 'timeout', consultationId: FALLBACK_ID },
+          ignored: [{ by: 'ada', at: '2026-12-24T14:20:00.000Z', attempted: 'approve' }],
+        }),
+        fallbackId: FALLBACK_ID,
+        turns: [],
+      },
+    ]);
+    expect(await t.run('consult', 'show', ID)).toBe(0);
+    const out = t.out.join('');
+    expect(out).toContain('Group approval: fallback');
+    expect(out).toContain("waiting for Ada's approval until 2026-12-24T14:15:00.000Z");
+    expect(out).toContain(`asked alone in consultation ${FALLBACK_ID}`);
+    expect(out).toContain('A late approve by ada at 2026-12-24T14:20:00.000Z was ignored');
+
+    const r = await setup([
+      {
+        id: ID,
+        status: 'ended',
+        end_reason: 'group_refused',
+        approval: approval({ status: 'refused', reason: 'Ask Kim alone' }),
+        turns: [],
+      },
+    ]);
+    expect(await r.run('consult', 'show', ID)).toBe(0);
+    expect(r.out.join('')).toContain('Ada refused the group: Ask Kim alone');
+  });
+
+  it('--wait waits for the approval, then follows the fallback consultation once and prints its answer', async () => {
+    const t = await setup([
+      { status: 'open', approval_status: 'pending', approval: approval({ status: 'pending' }), turns: [] },
+      {
+        status: 'ended',
+        end_reason: 'group_not_approved',
+        approval_status: 'fallback',
+        approval: approval({
+          status: 'fallback',
+          fallback: { reason: 'group_not_approved', why: 'timeout', consultationId: FALLBACK_ID },
+        }),
+        fallbackId: FALLBACK_ID,
+        turns: [],
+      },
+      ENDED,
+    ]);
+    expect(
+      await t.run(
+        'consult',
+        'ask',
+        '--with',
+        'Ivan',
+        '--with',
+        'Kim',
+        '--question',
+        'Which cache?',
+        '--wait',
+        '30m',
+      ),
+    ).toBe(0);
+    const out = t.out.join('');
+    expect(out).toContain("waiting for Ada's approval");
+    expect(out).toContain(`asked alone in consultation ${FALLBACK_ID}`);
+    expect(out).toContain('ended: decision');
+    expect(t.rpcs.filter((x) => x.method === 'consult.show').map((x) => x.params)).toEqual([
+      { id: ID },
+      { id: ID },
+      { id: FALLBACK_ID },
+    ]);
+  });
+
+  it('--wait on a refused group prints the reason and stops', async () => {
+    const t = await setup([
+      {
+        status: 'ended',
+        end_reason: 'group_refused',
+        approval: approval({ status: 'refused', reason: 'Not needed' }),
+        turns: [],
+      },
+    ]);
+    expect(
+      await t.run('consult', 'ask', '--with', 'Ivan', '--with', 'Kim', '--question', 'x', '--wait'),
+    ).toBe(0);
+    const out = t.out.join('');
+    expect(out).toContain('Not needed');
+    expect(out).toContain('No colleague was asked');
+  });
+});

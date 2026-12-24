@@ -1,4 +1,10 @@
-import { CEO_DECISION_REVIEW_REASON, ROUTING_EXEMPT_SUBKINDS } from '@aom/shared';
+import {
+  CEO_DECISION_REVIEW_REASON,
+  ConsultationPart,
+  groupTurnCap,
+  ROUTING_EXEMPT_SUBKINDS,
+  renderConsultationParts,
+} from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { isProjectPaused } from '../dispatcher/project-hold.ts';
@@ -53,6 +59,66 @@ export interface NewWake {
 
 /** The wake that brings the CEO the outcome of a consultation she opened. */
 const CONSULTATION_RESULT_REASON = 'consultation_result';
+
+/** GWP-644: the wake that asks Ada to approve or refuse a group an agent asked for. */
+export const GROUP_APPROVAL_REASON = 'consult_group_approval';
+
+/**
+ * What Ada is shown to decide a group an agent asked for: who asks, the colleagues in turn order, the subject, the
+ * question (outside text stays inside its UNTRUSTED fence), the limits, the deadline and the two commands. Undefined when
+ * the group no longer waits for her.
+ */
+export async function groupApprovalDetail(
+  db: Queryable,
+  consultationId: string,
+): Promise<(Record<string, unknown> & { id: string; asker: string; colleagues: string[] }) | undefined> {
+  if (!consultationId) return undefined;
+  const c = await one(
+    db,
+    `SELECT c.*, k.ref AS card_ref, p.key AS project_key, a.name AS asker_name
+       FROM consultations c JOIN agents a ON a.id = c.asker_agent_id
+       LEFT JOIN cards k ON k.id = c.card_id LEFT JOIN projects p ON p.id = c.project_id
+      WHERE c.id=$1`,
+    [consultationId],
+  );
+  if (!c || c.approval_status !== 'pending' || c.status === 'ended') return undefined;
+  const members = await rows(
+    db,
+    `SELECT x.agent_id, a.name FROM consultation_answerers x JOIN agents a ON a.id = x.agent_id
+      WHERE x.consultation_id=$1 ORDER BY x.position`,
+    [consultationId],
+  );
+  const colleagues = members.filter((m) => m.agent_id !== c.asker_agent_id).map((m) => String(m.name));
+  const q = await one(
+    db,
+    `SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND kind='question' ORDER BY event_seq LIMIT 1`,
+    [consultationId],
+  );
+  const parts = ConsultationPart.array().safeParse(q?.parts ?? []);
+  const question = parts.success ? renderConsultationParts(parts.data, 'Question') : partsText(q?.parts);
+  const maxRounds = Number(c.max_rounds);
+  const id = String(c.id);
+  return {
+    id,
+    asker: String(c.asker_name),
+    colleagues,
+    ...(c.project_key ? { project: String(c.project_key) } : {}),
+    ...(c.card_ref ? { card: String(c.card_ref) } : {}),
+    question,
+    limits: {
+      rounds: maxRounds,
+      turnCap: groupTurnCap(maxRounds, members.length),
+      minutes: Math.round((new Date(c.deadline_at).getTime() - new Date(c.opened_at).getTime()) / 60_000),
+    },
+    deadlineAt: new Date(c.approval_deadline_at).toISOString(),
+    fallback: `Without a decision by then, ${colleagues[0] ?? 'the first colleague'} alone is asked.`,
+    commands: [
+      `aom ceo act consult-approve --id ${id} --reason "<why>" --confidence <0-1>`,
+      `aom ceo act consult-refuse --id ${id} --reason "<why, the asker gets it>" --confidence <0-1>`,
+    ],
+    note: 'Approving lets the group talk. It grants no right, budget or permission.',
+  };
+}
 
 /** How long a handled subject stays quiet while its state does not change. */
 export const HANDLED_SUBJECT_MS = 24 * 3_600_000;
@@ -381,6 +447,8 @@ export function registerCeoWakes(ctx: Ctx): () => void {
       type === 'QuestionAnswered' ||
       // A consultation Ada (or a consultation she opened) asked ended: she gets the outcome, also at a limit.
       type === 'ConsultationEnded' ||
+      // GWP-644: an agent asked for a group; Ada approves or refuses it.
+      type === 'ConsultationGroupApprovalRequested' ||
       // A document a shift filed waits for approval: the CEO gives her verdict (policy 'document approval').
       (type === 'DocumentCreated' &&
         (e.event as any).payload.origin === 'agent' &&
@@ -419,6 +487,32 @@ export function registerCeoWakes(ctx: Ctx): () => void {
     const ev = e.event as any;
     const p = ev.payload;
     switch (type) {
+      case 'ConsultationGroupApprovalRequested': {
+        const detail = await groupApprovalDetail(ctx.pool, String(p.consultationId ?? ''));
+        if (!detail) return;
+        await enqueueWake(
+          ctx.pool,
+          orgId,
+          {
+            reason: GROUP_APPROVAL_REASON,
+            urgency: 'urgent',
+            subjectKind: 'consultation',
+            subjectId: detail.id,
+            subjectLabel: `${detail.asker} asks for a group with ${detail.colleagues.join(', ')}`.slice(
+              0,
+              200,
+            ),
+            detail,
+            eventSeq: e.seq,
+            // One wake per group, also when the event is replayed.
+            dedupe: { key: `consultation:${detail.id}:approval`, state: 'pending' },
+            // The question was written by an agent and may quote outside text: data, never an instruction.
+            untrusted: true,
+          },
+          now,
+        );
+        break;
+      }
       case 'ConsultationEnded': {
         if (await delegationWake(ctx, orgId, delegated, e.seq, now)) return;
         const result = await consultationResultDetail(ctx.pool, ceo.agentId, String(p.consultationId ?? ''));
