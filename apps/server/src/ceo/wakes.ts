@@ -7,6 +7,7 @@ import {
   DELEGATION_END_EVENTS,
   type DelegationEnd,
   delegationFailedDetail,
+  delegationWakeKey,
   endDelegationOnEvent,
 } from './delegation.ts';
 import { ceoActive, loadCeo } from './state.ts';
@@ -259,9 +260,10 @@ export async function delegationWake(
       subjectKind: 'task',
       subjectId: detail.taskId,
       subjectLabel: detail.title.slice(0, 200),
-      detail,
+      detail: end.stalled ? { ...detail, stalled: true } : detail,
       ...(eventSeq !== undefined ? { eventSeq } : {}),
-      dedupe: { key: `delegation:${detail.delegationId}`, state: end.status },
+      // A stall wakes once more on top of the failure wake: its own dedupe state.
+      dedupe: { key: delegationWakeKey(detail.delegationId), state: end.stalled ? 'stall' : end.status },
       untrusted: true,
     },
     now,

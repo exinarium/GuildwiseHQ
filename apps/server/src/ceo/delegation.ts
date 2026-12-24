@@ -3,6 +3,7 @@ import {
   type CeoRpc,
   ceoLimitText,
   DELEGATION,
+  DELEGATION_FAILED,
   type DelegationRoute,
   type DelegationStatus,
   endOfEvent,
@@ -428,6 +429,8 @@ export interface DelegationEnd {
   failed: boolean;
   /** No re-route left: the server reported to the owner; Ada is not woken to try again. */
   exhausted: boolean;
+  /** Found by the stall sweep: the route failed earlier and Ada has not picked the next one yet. */
+  stalled?: boolean | undefined;
 }
 
 /**
@@ -523,43 +526,67 @@ export async function finishDelegation(
         },
       ),
     );
-  if (exhausted && task) {
-    const tried = attempts.map((a) => String(a.who)).join(', ');
-    if (threadId && ceoAgentId)
-      events.push(
-        threadLine(
-          orgId,
-          ceoAgentId,
-          threadId,
-          `? I tried ${tried}; none of them solved it (${cause.replace(/_/g, ' ')}). Tell me how you want to go on.`.slice(
-            0,
-            DELEGATION.lineMaxChars,
-          ),
-          { ...data, exhausted: true },
-        ),
-      );
-    events.push({
-      streamId: streamId.ceoTask(String(d.task_id)),
-      event: {
-        type: 'CeoTaskUpdated',
-        payload: { taskId: String(d.task_id), orgId, status: 'waiting_owner', by: 'system' },
-      },
-      actor: { kind: 'system', id: null },
-      scope: orgScope(orgId),
-    } as AppendInput);
-  }
-  await ctx.store.append(events);
   if (exhausted && task)
-    await notifyOwner(ctx, orgId, {
-      kind: 'needs_you',
-      title: `Not solved: ${String(task.title).slice(0, 150)}`,
-      text: `Ada tried ${attempts.length} way(s) to handle "${task.title}" and none of them solved it. Tell her how to go on.`,
-      taskId: String(d.task_id),
-      subject: `task:${d.task_id}`,
-      once: { key: `task:${d.task_id}:exhausted`, state: '1' },
-    });
+    events.push(
+      ...ownerReportEvents(orgId, ceoAgentId, threadId, d, attempts, cause, { ...data, exhausted: true }),
+    );
+  await ctx.store.append(events);
+  if (exhausted && task) await notifyOwnerNotSolved(ctx, orgId, task, attempts.length, 'exhausted');
   return { delegation: d, status, cause, failed, exhausted };
 }
+
+/** The owner report when Ada cannot go on by herself: one line in the thread and the task waits for the owner. */
+function ownerReportEvents(
+  orgId: string,
+  ceoAgentId: string | null,
+  threadId: string | undefined,
+  d: Row,
+  attempts: Row[],
+  cause: string,
+  data: Record<string, unknown>,
+): AppendInput[] {
+  const events: AppendInput[] = [];
+  const tried = attempts.map((a) => String(a.who)).join(', ');
+  if (threadId && ceoAgentId)
+    events.push(
+      threadLine(
+        orgId,
+        ceoAgentId,
+        threadId,
+        `? I tried ${tried}; none of them solved it (${cause.replace(/_/g, ' ')}). Tell me how you want to go on.`.slice(
+          0,
+          DELEGATION.lineMaxChars,
+        ),
+        data,
+      ),
+    );
+  events.push({
+    streamId: streamId.ceoTask(String(d.task_id)),
+    event: {
+      type: 'CeoTaskUpdated',
+      payload: { taskId: String(d.task_id), orgId, status: 'waiting_owner', by: 'system' },
+    },
+    actor: { kind: 'system', id: null },
+    scope: orgScope(orgId),
+  } as AppendInput);
+  return events;
+}
+
+const notifyOwnerNotSolved = (
+  ctx: Ctx,
+  orgId: string,
+  task: Row,
+  tried: number,
+  why: 'exhausted' | 'stalled',
+): Promise<unknown> =>
+  notifyOwner(ctx, orgId, {
+    kind: 'needs_you',
+    title: `Not solved: ${String(task.title).slice(0, 150)}`,
+    text: `Ada tried ${tried} way(s) to handle "${task.title}" and none of them solved it. Tell her how to go on.`,
+    taskId: String(task.id),
+    subject: `task:${task.id}`,
+    once: { key: `task:${task.id}:${why}`, state: '1' },
+  });
 
 /** The wake that asks Ada to pick the next route after a failed one (re-routes left). */
 export async function delegationFailedDetail(
@@ -597,8 +624,8 @@ export async function delegationFailedDetail(
 
 /**
  * Deadlines: an active route past its deadline ends `timed_out` (a DevOps request that waits for the owner's approval
- * waits for the owner instead). Called from the operator step for each org, outside the involvement gate: the owner
- * asked for this work.
+ * waits for the owner instead; one that already ended ends from the request). Then the stalls (see `stallSweep`).
+ * Called from the operator step for each org, outside the involvement gate: the owner asked for this work.
  */
 export async function delegationSweep(
   ctx: Ctx,
@@ -614,13 +641,93 @@ export async function delegationSweep(
   const ended: DelegationEnd[] = [];
   for (const d of due) {
     if (d.target_kind === 'devops') {
-      const r = await one(ctx.pool, 'SELECT status FROM devops_requests WHERE id=$1', [d.target_id]);
+      const r = await one(ctx.pool, 'SELECT status, result_summary FROM devops_requests WHERE id=$1', [
+        d.target_id,
+      ]);
       if (r?.status === 'needs_approval') {
         await ctx.store.append([endedEvent(orgId, null, d, 'waiting_owner', 'policy')]);
+        continue;
+      }
+      // A request that already ended (its event was missed): end the route from the request, not as a time-out.
+      const end =
+        r?.status === 'cancelled'
+          ? endOfEvent('DevOpsRequestCancelled', {})
+          : r?.status === 'done' || r?.status === 'failed'
+            ? endOfEvent('DevOpsRequestCompleted', { status: r.status })
+            : null;
+      if (end) {
+        const text = typeof r?.result_summary === 'string' ? r.result_summary : undefined;
+        ended.push(await finishDelegation(ctx, orgId, ceoAgentId, d, end.status, end.cause, text));
         continue;
       }
     }
     ended.push(await finishDelegation(ctx, orgId, ceoAgentId, d, 'timed_out', 'deadline'));
   }
+  ended.push(...(await stallSweep(ctx, orgId, ceoAgentId, now)));
   return ended;
+}
+
+/** The wake dedupe key of a delegation (its failure wake and its stall wake). */
+export const delegationWakeKey = (delegationId: string): string => `delegation:${delegationId}`;
+
+/**
+ * Stalls: a failed route, the newest on a still open task, with no newer attempt after `DELEGATION.stallMinutes`. The
+ * first stall wakes Ada once more (returned with `stalled`); a second stall reports to the owner, as at the limit.
+ */
+async function stallSweep(
+  ctx: Ctx,
+  orgId: string,
+  ceoAgentId: string | null,
+  now: Date,
+): Promise<DelegationEnd[]> {
+  const stallMs = DELEGATION.stallMinutes * 60_000;
+  const before = new Date(now.getTime() - stallMs);
+  const stalled = await rows(
+    ctx.pool,
+    `SELECT d.* FROM ceo_delegations d JOIN ceo_tasks t ON t.id = d.task_id
+      WHERE d.org_id=$1 AND d.status = ANY($2) AND d.ended_at < $3
+        AND t.status IN ('open','in_progress','waiting_work')
+        AND NOT EXISTS (SELECT 1 FROM ceo_delegations n WHERE n.task_id = d.task_id AND n.attempt > d.attempt)`,
+    [orgId, [...DELEGATION_FAILED], before],
+  );
+  const out: DelegationEnd[] = [];
+  for (const d of stalled) {
+    const woken = await one(
+      ctx.pool,
+      `SELECT created_at FROM ceo_wakes WHERE org_id=$1 AND dedupe_key=$2 AND dedupe_state='stall'
+        ORDER BY created_at DESC LIMIT 1`,
+      [orgId, delegationWakeKey(String(d.id))],
+    );
+    const end: DelegationEnd = {
+      delegation: d,
+      status: d.status as DelegationStatus,
+      cause: String(d.cause ?? 'stalled'),
+      failed: true,
+      exhausted: false,
+      stalled: true,
+    };
+    if (!woken) {
+      out.push(end);
+      continue;
+    }
+    if (new Date(String(woken.created_at)).getTime() > before.getTime()) continue;
+    // Second stall: Ada was woken again and still picked no route. The owner decides now.
+    const task = await one(ctx.pool, 'SELECT * FROM ceo_tasks WHERE id=$1', [d.task_id]);
+    if (!task) continue;
+    const attempts = await delegationsOf(ctx.pool, String(d.task_id));
+    const threadId = d.thread_id ? String(d.thread_id) : await threadOf(ctx.pool, orgId, task);
+    await ctx.store.append(
+      ownerReportEvents(orgId, ceoAgentId, threadId, d, attempts, 'stalled', {
+        id: String(d.id),
+        taskId: String(d.task_id),
+        attempt: d.attempt,
+        route: d.route,
+        who: d.who,
+        status: d.status,
+        stalled: true,
+      }),
+    );
+    await notifyOwnerNotSolved(ctx, orgId, task, attempts.length, 'stalled');
+  }
+  return out;
 }
