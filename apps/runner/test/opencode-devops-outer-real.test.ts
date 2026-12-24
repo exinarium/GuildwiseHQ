@@ -10,6 +10,7 @@ import {
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { DevopsAuditEntry } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { OpencodeAdapter } from '../src/adapters/opencode.ts';
@@ -68,6 +69,10 @@ async function outerRun(o: {
   probes: (x: { tc: string; out: string; realSocket: string }) => string;
   toolWrite?: boolean;
   dockerUpstream?: string;
+  /** `false`: the box is started without the model-call audit (the runner always attaches it). */
+  audit?: false;
+  /** Filled before the start: the probe's output file, so a test can look at it after a refused start. */
+  where?: { out?: string };
 }) {
   const home = realpathSync(tmp('aom-oc7-home-'));
   const policy = join(home, '.config', 'aom-runner');
@@ -87,6 +92,8 @@ async function outerRun(o: {
   const cwd = join(sb.root, 'devops', REQUEST);
   mkdirSync(cwd, { recursive: true });
   const out = join(cwd, 'out.txt');
+  if (o.where) o.where.out = out;
+  const audits: DevopsAuditEntry[] = [];
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
   store.set({
@@ -136,6 +143,14 @@ async function outerRun(o: {
       toolchainReadDirs: [tc],
       maxShiftMinutes: 5,
       boxRequestId: REQUEST,
+      // the model-call audit the supervisor attaches next to boxRequestId (ShiftSupervisor.boxAudit)
+      ...(o.audit === false
+        ? {}
+        : {
+            boxAudit: (entries: DevopsAuditEntry[]) => {
+              audits.push(...entries);
+            },
+          }),
       ceilingRoots: [],
       ...(o.toolWrite === false ? {} : { toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] } }),
       ...(o.dockerUpstream
@@ -203,6 +218,15 @@ describe.skipIf(!bwrapOk)("GWP-565: opencode's outer DevOps box with the real bu
     expect(readFileSync(join(r.pinned, 'tool'), 'utf8')).toBe('v1\n');
     expect(r.lockDuring).toContain(SHIFT);
     expect(r.lockAfter).toBe(false);
+  }, 90_000);
+
+  it('without the model-call audit the outer box does not start: refused with the reason, the CLI never runs', async () => {
+    const where: { out?: string } = {};
+    await expect(
+      outerRun({ probes: ({ out }) => `echo RAN >> ${out}`, audit: false, where }),
+    ).rejects.toThrow(/runtime_role_refused: .*the runner did not attach the model-call audit to this box/);
+    expect(where.out).toBeTruthy();
+    expect(existsSync(where.out as string)).toBe(false);
   }, 90_000);
 
   it('without the tool-folder write the whole tool folder is read-only in the box', async () => {
