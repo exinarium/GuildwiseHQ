@@ -25,7 +25,7 @@ import type { OrgAccess } from '../auth/org-context.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
-import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
+import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -111,6 +111,57 @@ export function consultRecommendKey(
   return `consult:${createHash('sha256').update(canonical).digest('hex').slice(0, 32)}`;
 }
 
+/**
+ * The project that gives a consultation shift its context (repositories, vault, standing orders and ledger scope): the
+ * consultation's project, or without a project subject the oldest active project of the organization that the answering
+ * agent may see (agents.allowed_project_ids). Undefined when the agent may see no project.
+ */
+export async function consultContextProject(
+  db: Queryable,
+  orgId: string,
+  projectId: string | null | undefined,
+  agentId: string,
+): Promise<Row | undefined> {
+  if (projectId)
+    return one(
+      db,
+      `SELECT p.* FROM projects p JOIN agents a ON a.id=$2
+        WHERE p.id=$1 AND p.org_id=a.org_id
+          AND (a.allowed_project_ids IS NULL OR p.id = ANY (a.allowed_project_ids))`,
+      [projectId, agentId],
+    );
+  return one(
+    db,
+    `SELECT p.* FROM projects p JOIN agents a ON a.id=$2
+      WHERE p.org_id=$1 AND p.status='active' AND p.kind <> 'interest'
+        AND (a.allowed_project_ids IS NULL OR p.id = ANY (a.allowed_project_ids))
+      ORDER BY p.created_at, p.id LIMIT 1`,
+    [orgId, agentId],
+  );
+}
+
+/**
+ * Why these agents cannot be consulted about this subject, or null when they can. Visibility follows the agent's project
+ * allowance (agents.allowed_project_ids, as for mentions and escalation): an agent limited to some projects answers only
+ * about one of them, and without a project subject it needs at least one active project it may see.
+ */
+export async function consultAllowanceProblem(
+  db: Queryable,
+  orgId: string,
+  agentIds: string[],
+  projectId: string | null | undefined,
+): Promise<string | null> {
+  for (const id of new Set(agentIds)) {
+    if (await consultContextProject(db, orgId, projectId, id)) continue;
+    const a = await one(db, 'SELECT name FROM agents WHERE id=$1', [id]);
+    const name = (a?.name as string | undefined) ?? 'an agent';
+    return projectId
+      ? `${name} may not work on that project, so it cannot be consulted about it`
+      : `${name} may see no active project of this organization, so it cannot be consulted`;
+  }
+  return null;
+}
+
 /** A nested consultation the budget refuses: recorded on the parent and returned (not thrown, so the record commits). */
 export type OpenRefused = { refused: 'nesting' | 'limit'; code: string; detail: string };
 export const isOpenRefused = (r: object): r is OpenRefused => 'refused' in r;
@@ -155,6 +206,8 @@ export async function openConsultation(
       throw badRequest('card_project', 'the card is not in that project');
     input = { ...input, projectId: card.project_id as string };
   }
+  const notAllowed = await consultAllowanceProblem(tx, input.orgId, answerers, input.projectId);
+  if (notAllowed) throw new HttpError(403, 'answerer_project_not_allowed', notAllowed);
   const question = safeParts(input.question).filter((p) => p.text.trim());
   if (question.length === 0) throw badRequest('question_required', 'a consultation needs a question');
 

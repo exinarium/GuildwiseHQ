@@ -19,6 +19,7 @@ import {
 import { z } from 'zod';
 import { userActor } from '../commands/common.ts';
 import {
+  consultAllowanceProblem,
   consultRecommendKey,
   isOpenRefused,
   openConsultation,
@@ -96,8 +97,10 @@ const consult: ActionDef<ConsultP> = {
       if (projectId && projectId !== proj.id) return refuse('the card is not in that project');
       projectId = proj.id as string;
     }
-    const label = agents.map((a) => `${a.name} (${a.role_key})`).join(', ');
     const agentIds = agents.map((a) => a.id as string);
+    const notAllowed = await consultAllowanceProblem(db, env.orgId, agentIds, projectId);
+    if (notAllowed) return refuse(notAllowed);
+    const label = agents.map((a) => `${a.name} (${a.role_key})`).join(', ');
     // Every consultation is its own subject, and its own round limit and deadline bound what Ada does on it: the
     // per-subject daily cap does not apply (the org's open limit and the hourly cap still do). The owner's corrections
     // stay per agent through `situation`; a recommendation made again (same agents, question and subject) is matched

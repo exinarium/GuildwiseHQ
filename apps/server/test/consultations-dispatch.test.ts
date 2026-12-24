@@ -7,7 +7,7 @@ import { consultationPass } from '../src/dispatcher/consultations.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { freshState } from './helpers/shifts.ts';
-import { createWorld, until, type World } from './helpers/world.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /**
  * Consult shifts through the gateway (docs/investigations/GWP-614-*.md 4.2): the pass dispatches them in a reserved
@@ -251,5 +251,97 @@ describe('a card shift that asks', () => {
     const shown = await rpc(shiftId, 'consult.show', { id: res.result.consultationId });
     expect(shown.ok).toBe(true);
     expect(shown.result.status).toBe('open');
+  });
+});
+
+describe('an agent limited to some projects', () => {
+  /** A second project of the org, created once (projects survive `freshState`). */
+  let projB: string | undefined;
+  const otherProject = async () => {
+    if (projB) return projB;
+    const p = await ok<any>(
+      w.t.req('POST', '/api/projects', { cookie: w.owner.cookie, body: { key: 'BEE', name: 'Bee' } }),
+      201,
+    );
+    projB = p.project.id as string;
+    return projB;
+  };
+  const restrict = (agentId: string, projectIds: string[]) =>
+    q('UPDATE agents SET allowed_project_ids = $2::uuid[] WHERE id=$1', [agentId, projectIds]);
+
+  it('cannot be consulted about another project, from a card shift either (consult.ask)', async () => {
+    await restrict(arch, [await otherProject()]);
+    await expect(open(arch)).rejects.toMatchObject({ status: 403, code: 'answerer_project_not_allowed' });
+    const card = await w.card();
+    const shiftId = randomUUID();
+    await q(
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, status, runtime, model, started_at)
+       VALUES ($1,$2,$3,$4,$5,'card','running','mock','mock',now())`,
+      [shiftId, orgId, tester, w.workstationId, card.id],
+    );
+    const res = await rpc(shiftId, 'consult.ask', { agent: 'Kim', question: 'Who goes first on brief.ts?' });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('may not work on that project');
+    expect(await q('SELECT 1 FROM consultations')).toHaveLength(0);
+    // allowed on the card's project: the same question opens
+    await restrict(arch, [w.projectId, await otherProject()]);
+    const again = await rpc(shiftId, 'consult.ask', {
+      agent: 'Kim',
+      question: 'Who goes first on brief.ts?',
+    });
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+  });
+
+  it('without a project subject gets the context of a project it may see, and none it may not', async () => {
+    const b = await otherProject();
+    await restrict(arch, [b]);
+    const c = await open(arch, { projectId: undefined });
+    await r.barrier();
+    const from = r.received.length;
+    const started = await consultationPass(ctx());
+    expect(started).toHaveLength(1);
+    const start = (await r.waitFor(
+      'shift.start',
+      (f) => f.shiftId === started[0]!.shiftId,
+      5000,
+      from,
+    )) as any;
+    expect(start.consultation.id).toBe(c.consultationId);
+    expect(start.consultation.subject.project).toBe('BEE');
+    await restrict(arch, []);
+    await expect(open(arch, { projectId: undefined })).rejects.toMatchObject({
+      code: 'answerer_project_not_allowed',
+    });
+  });
+
+  it("a consult shift's ledger search returns no project-scoped entry of another project", async () => {
+    const b = await otherProject();
+    const entry = (id: string, projectId: string | null, title: string) =>
+      q(
+        `INSERT INTO ledger_entries (id, org_id, project_id, scope, title, body, tags, created_by_kind, created_by_id, created_at)
+         VALUES ($1, $2, $3, 'decision', $4, 'the dispatcher pass order', '{}', 'user', $5, now())`,
+        [id, orgId, projectId, title, w.owner.id],
+      );
+    const mine = randomUUID();
+    const other = randomUUID();
+    const orgWide = randomUUID();
+    await entry(mine, w.projectId, 'Dispatcher order here');
+    await entry(other, b, 'Dispatcher order elsewhere');
+    await entry(orgWide, null, 'Dispatcher order for all');
+    const { start } = await dispatchOne();
+    r.accepted(start.shiftId);
+    r.started(start.shiftId);
+    await until(
+      async () =>
+        (await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0]?.status === 'running',
+      3000,
+      'shift running',
+    );
+    const res = await rpc(start.shiftId, 'ledger.search', { query: 'dispatcher pass order' });
+    expect(res.ok).toBe(true);
+    const ids = (res.result.entries as Array<{ id: string }>).map((e) => e.id);
+    expect(ids).toContain(mine);
+    expect(ids).toContain(orgWide);
+    expect(ids).not.toContain(other);
   });
 });

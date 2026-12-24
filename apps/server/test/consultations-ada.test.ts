@@ -11,7 +11,7 @@ import { cardConsultations } from '../src/queries/consultations.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import { createWorld, until, type World } from './helpers/world.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /**
  * Ada and consultations (docs/investigations/GWP-614-*.md 4.2, 4.5): she opens one without a card and replies or ends
@@ -89,6 +89,34 @@ describe('Ada opens a consultation', () => {
     );
     expect(audit.length).toBeGreaterThan(0);
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('refuses an agent about a project it may not work on, and opens nothing', async () => {
+    await ok(
+      w.t.req('POST', '/api/projects', { cookie: w.owner.cookie, body: { key: 'ADB', name: 'Other' } }),
+      201,
+    );
+    const bea = (await w.hire('Bea', 'architect', 'senior')).id;
+    await q('UPDATE agents SET allowed_project_ids = $2::uuid[] WHERE id=$1', [bea, [w.projectId]]);
+    const before = await q('SELECT count(*)::int AS n FROM consultations');
+    const res = await act(r, shiftId, 'consult', {
+      agent: 'Bea',
+      question: 'What would changing the dispatcher affect?',
+      project: 'ADB',
+    });
+    expect(JSON.stringify(res)).toMatch(/Bea may not work on that project/);
+    expect(await q('SELECT count(*)::int AS n FROM consultations')).toEqual(before);
+    // the project it is allowed on is fine
+    const allowed = await act(r, shiftId, 'consult', {
+      agent: 'Bea',
+      question: 'What would changing the dispatcher affect?',
+      project: await projectKey(),
+    });
+    expect(allowed.ok && allowed.result?.result?.consultationId, JSON.stringify(allowed)).toBeTruthy();
+    // an agent that may see no project cannot be consulted without a project subject either
+    await q("UPDATE agents SET allowed_project_ids = '{}' WHERE id=$1", [bea]);
+    const none = await act(r, shiftId, 'consult', { agent: 'Bea', question: 'Anything about the code?' });
+    expect(JSON.stringify(none)).toMatch(/may see no active project/);
   });
 
   it('refuses an unknown agent, and Ada cannot consult herself', async () => {

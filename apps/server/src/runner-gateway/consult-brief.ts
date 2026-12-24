@@ -11,7 +11,7 @@ import {
 } from '@aom/shared';
 import { effectiveAgentSkills } from '../capabilities/agent-skills.ts';
 import { loadRole } from '../catalogue/loader.ts';
-import { consultationLimits } from '../commands/consultations.ts';
+import { consultationLimits, consultContextProject } from '../commands/consultations.ts';
 import { graphScopeFor } from '../commands/graph.ts';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
@@ -48,16 +48,6 @@ export function consultAgentSpec(spec: AgentRuntimeSpec): AgentRuntimeSpec {
   };
 }
 
-/** The project a consultation is about; without a project subject, the organization's oldest active project gives context. */
-async function contextProject(ctx: Ctx, orgId: string, projectId: string | null) {
-  if (projectId) return one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [projectId]);
-  return one(
-    ctx.pool,
-    `SELECT * FROM projects WHERE org_id=$1 AND status='active' AND kind <> 'interest' ORDER BY created_at, id LIMIT 1`,
-    [orgId],
-  );
-}
-
 /**
  * The `shift.start` of a consult shift (docs/investigations/GWP-614-*.md 4.2): a read-only checkout of the subject branch
  * (or the project's working branch), the project's other repositories to read, the vaults read-only, no claim on any
@@ -74,7 +64,8 @@ export async function buildConsultShiftStart(
   const agent = await one(ctx.pool, 'SELECT * FROM agents WHERE id=$1', [shift.agent_id]);
   if (!agent) return null;
   const role = await loadRole(ctx.pool, agent.org_id, agent.role_key, agent.role_version);
-  const project = await contextProject(ctx, c.org_id, c.project_id);
+  // Only a project the answering agent may see gives the shift its repositories, vault and standing orders.
+  const project = await consultContextProject(ctx.pool, c.org_id, c.project_id, agent.id);
   if (!role || !project) return null;
   const card = c.card_id
     ? await one(ctx.pool, 'SELECT id, ref, title, fields, branch_name FROM cards WHERE id=$1', [c.card_id])
