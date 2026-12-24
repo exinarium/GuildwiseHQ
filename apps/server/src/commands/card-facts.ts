@@ -4,8 +4,8 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { devopsQueuePosition, devopsQueueText } from '../dispatcher/devops.ts';
-import { agentActor, cardMessage, projectScope } from './common.ts';
-import { dependencyCycle } from './intake.ts';
+import { HttpError } from '../errors.ts';
+import { changeCardOrderIn, currentPrerequisites, lockCard } from './card-order.ts';
 import { cardSize, cardUsage, stopLossBudget } from './stop-loss.ts';
 
 type RpcResult = [boolean, unknown?, string?];
@@ -183,38 +183,16 @@ export async function cardDependRpc(
     return [false, undefined, `${card.ref} is ${card.status}: dependencies are recorded on open cards`];
   try {
     return await withAppendTx(ctx.pool, async (tx): Promise<RpcResult> => {
-      const fresh = (await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [card.id])) as Row;
-      const existing = (
-        await rows<{ depends_on_card_id: string }>(
-          tx,
-          'SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1',
-          [card.id],
-        )
-      ).map((r) => r.depends_on_card_id);
+      const fresh = await lockCard(tx, card.id);
+      const existing = await currentPrerequisites(tx, card.id);
       if (existing.includes(dep.id))
         return [true, { added: false, message: `${card.ref} already depends on ${dep.ref}.` }];
-      await ctx.store.append(
-        [
-          {
-            streamId: streamId.card(card.id),
-            event: {
-              type: 'CardUpdated',
-              payload: { cardId: card.id, changes: { dependencies: [...existing, dep.id] } },
-            },
-            actor: agentActor(agent.id),
-            scope: projectScope(fresh.org_id, fresh.project_id),
-          },
-          cardMessage(
-            fresh,
-            { kind: 'agent', agentId: agent.id },
-            'comment',
-            `${agent.name} recorded that ${card.ref} depends on ${dep.ref} (${dep.title}). Only its design may run until ${dep.ref} has merged.`,
-          ),
-        ],
-        { tx },
-      );
-      const cycle = await dependencyCycle(tx, card.id);
-      if (cycle) throw new DependencyCycleError(`${card.ref} -> ${dep.ref}`);
+      await changeCardOrderIn(ctx, tx, {
+        card: fresh,
+        next: [...existing, dep.id],
+        author: { kind: 'agent', agentId: agent.id, name: agent.name },
+        note: `Only its design may run until ${dep.ref} has merged.`,
+      });
       return [
         true,
         {
@@ -224,10 +202,8 @@ export async function cardDependRpc(
       ];
     });
   } catch (err) {
-    if (err instanceof DependencyCycleError)
-      return [false, undefined, `that would make a dependency cycle (${err.message}); nothing was recorded`];
+    // A refused order (a cycle) appended nothing: the reason is the answer.
+    if (err instanceof HttpError && err.code === 'invalid_dependency') return [false, undefined, err.message];
     throw err;
   }
 }
-
-class DependencyCycleError extends Error {}

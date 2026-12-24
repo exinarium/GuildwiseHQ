@@ -16,6 +16,16 @@ export function dependencyLine(d: Dependency): { text: string; landed: boolean }
   return { text: `waiting for ${d.ref} to land`, landed: false };
 }
 
+/** "set by Ada · 24 Dec": who set the order and when (nothing for orders older than the record). */
+export function setByText(d: Dependency): string {
+  if (!d.addedBy) return '';
+  const who = d.addedBy.name ?? (d.addedBy.kind === 'system' ? 'the system' : d.addedBy.kind);
+  const when = d.addedAt
+    ? ` · ${new Date(d.addedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`
+    : '';
+  return `set by ${who}${when}`;
+}
+
 /**
  * Dependencies on the card page (backlog #80): a dependency has landed once its work is in the working branch, even
  * while it waits in Manual QA. Also the design review: a design made before the dependencies landed records its
@@ -36,6 +46,11 @@ export function DependenciesPanel({ card }: { card: CardDto }) {
                 <Badge tone={line.landed ? 'green' : 'amber'}>{line.landed ? 'Landed' : 'Waiting'}</Badge>
                 <span>{line.text}</span>
                 <span className="text-muted">{d.title}</span>
+                {d.addedBy && (
+                  <span className="text-muted" data-testid="dependency-set-by">
+                    {setByText(d)}
+                  </span>
+                )}
               </li>
             );
           })}

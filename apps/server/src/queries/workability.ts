@@ -4,6 +4,7 @@ import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
+import { landedSql, orderHoldsStage } from '../dispatcher/dependencies.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
 
@@ -93,6 +94,16 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     return endpointLoad;
   };
 
+  // The cards an order holds back: the refs of their prerequisites that have not landed.
+  const waits = new Map<string, string[]>();
+  for (const w of await rows(
+    ctx.pool,
+    `SELECT d.card_id, dc.ref FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
+      WHERE d.card_id = ANY($1::uuid[]) AND NOT ${landedSql('dc')} ORDER BY dc.number`,
+    [open.map((c) => c.id)],
+  ))
+    waits.set(w.card_id, [...(waits.get(w.card_id) ?? []), w.ref]);
+
   const roleNames = new Map<string, string>();
   const roleName = async (orgId: string, key: string): Promise<string> => {
     const k = `${orgId}/${key}`;
@@ -106,6 +117,18 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     if (!stage || stage.kind !== 'agent' || !stage.claimRole) continue; // a manual or terminal stage: nobody claims it
     const project = (await rows(ctx.pool, 'SELECT status FROM projects WHERE id=$1', [c.project_id]))[0];
     if (project?.status !== 'active') continue;
+    // An order holds it: nothing moves until the prerequisite lands or the order is removed, whoever is hired. This is
+    // amber (waiting), not red: nothing is wrong, and the card moves on its own.
+    const holding = waits.get(c.id);
+    if (holding?.length && orderHoldsStage(c as Parameters<typeof orderHoldsStage>[0])) {
+      out.set(c.id, {
+        ok: false,
+        level: 'waiting',
+        reason: `Waiting for ${nameList(holding)} to land (an order set on this card). It moves on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`,
+        waitsFor: holding,
+      });
+      continue;
+    }
     const verdict = await judge(c, stage, byCard.get(c.id) ?? [], now);
     // Someone could take it, but the runner turned the last attempt away: say why (it is the more useful news).
     if (verdict.level !== 'blocked' && c.last_rejection) out.set(c.id, rejected(c.last_rejection));

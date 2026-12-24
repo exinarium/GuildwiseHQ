@@ -39,6 +39,20 @@ describe('dependencies on the card page', () => {
     expect(lines[1]).toContain('P5-20 landed (in manual QA)');
   });
 
+  it('shows who set an order, and when', () => {
+    render(
+      <DependenciesPanel
+        card={card([
+          dep({ addedBy: { kind: 'agent', name: 'Ada' }, addedAt: '2026-12-24T08:00:00.000Z' }),
+          dep({ cardId: ID(2), ref: 'P5-20' }),
+        ])}
+      />,
+    );
+    const marks = screen.getAllByTestId('dependency-set-by');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveTextContent('set by Ada · 24 Dec');
+  });
+
   it('shows the design made before the dependencies landed, then the review', () => {
     const assumptions = [{ assumption: 'greet() is sync', dependency: 'P5-14', ifWrong: 'await it' }];
     const { rerender } = render(
