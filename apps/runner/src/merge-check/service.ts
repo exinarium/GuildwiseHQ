@@ -43,6 +43,8 @@ export interface MergeCheckServiceDeps {
   run(job: MergeCheckJob, o: { attempts: number; signal: AbortSignal }): Promise<MergeCheckResult>;
   /** Kills and removes what a cut job left: checkout, box folder, cgroup. */
   cleanupLeft(jobId: string, job: MergeCheckJob): Promise<void>;
+  /** Drops what a pruned job keeps in the clone (its `refs/merge-check/<jobId>` pin). */
+  pruned?(jobs: MergeCheckJob[]): Promise<void>;
   /** Why jobs cannot run here (no delegated cgroup, not Linux); null: they can. */
   unavailable(): string | null;
   health(): Omit<MergeCheckHealth, 'version' | 'packageDir' | 'unavailable' | 'queue'>;
@@ -154,7 +156,11 @@ export class MergeCheckService {
         job.jobId,
         this.current.why === 'cancel' ? { ...result, status: 'cancelled' } : result,
       );
-      this.store.prune();
+      const gone = this.store.pruneJobs();
+      if (gone.length && this.deps.pruned)
+        await this.deps
+          .pruned(gone)
+          .catch((err) => this.log.warn(`merge-check: dropping pruned pins: ${String(err)}`));
     } catch (err) {
       this.log.warn(`merge-check ${job.jobId}: ${String(err)}`);
       if (this.current.why === 'stop') this.store.requeue(job.jobId);

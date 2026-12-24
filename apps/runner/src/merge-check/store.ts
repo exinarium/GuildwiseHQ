@@ -261,15 +261,20 @@ export class JobStore {
 
   /** Done jobs older than the keep time or beyond the last `keep`: their folders go; returns their ids. */
   prune(keepDays = MERGE_CHECK_KEEP_DAYS, keep = MERGE_CHECK_KEEP_JOBS): string[] {
+    return this.pruneJobs(keepDays, keep).map((j) => j.jobId);
+  }
+
+  /** As `prune`, returning the pruned jobs (their repository is needed to drop the tested-commit pin). */
+  pruneJobs(keepDays = MERGE_CHECK_KEEP_DAYS, keep = MERGE_CHECK_KEEP_JOBS): MergeCheckJob[] {
     const done = [...this.jobs.values()].filter((s) => s.state === 'done').sort((a, b) => b.seq - a.seq);
     const cut = this.now() - keepDays * 86_400_000;
-    const gone: string[] = [];
+    const gone: MergeCheckJob[] = [];
     done.forEach((s, i) => {
       const at = s.result?.finishedAt ?? s.acceptedAt;
       if (i < keep && at >= cut) return;
       rmSync(this.dir(s.job.jobId), { recursive: true, force: true });
       this.jobs.delete(s.job.jobId);
-      gone.push(s.job.jobId);
+      gone.push(s.job);
     });
     return gone;
   }

@@ -186,6 +186,23 @@ export function boxToolchains(
 }
 
 /**
+ * The approved programs the box may bind: a program with a folder `boxBindRefusal` refuses (for example one installed
+ * under a credential folder of the real home) is left out and named in `refused`, so it cannot stop every launch.
+ */
+export function boxPrograms(
+  programs: ApprovedProgram[],
+  f: BoxForbidden,
+): { programs: ApprovedProgram[]; refused: string[] } {
+  const refused: string[] = [];
+  const kept = programs.filter((p) => {
+    const bad = p.dirs.find((d) => boxBindRefusal(d, f));
+    if (bad) refused.push(`${p.id} (${bad})`);
+    return !bad;
+  });
+  return { programs: kept, refused };
+}
+
+/**
  * Refuses a box that would show a secret: a bound path equal to, inside or holding a credential folder of the real home,
  * the real home itself, the runner data dir (except the allowed folders), or an extra forbidden folder; a bound program
  * folder holding a secret-looking file. Throws with the reason.

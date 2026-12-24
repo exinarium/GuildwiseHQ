@@ -3297,17 +3297,21 @@ plain code in its own process (`aom-runner merge-check serve`), started by a sec
   weights, so shifts keep their share. Each job gets its own cgroup below them (`Delegate=cpu memory pids`); the runner
   config block `mergeCheck` (`cpus`, `memoryMb`, `pids`, `jobMinutes`, `tmpfsMb`, `concurrency`; whole numbers,
   checked when the config is read) narrows a job, never above the
-  totals. A job over its time is killed as a whole (`cgroup.kill`) and reported `timed_out`, never green.
+  totals. A job over its time is killed as a whole (`cgroup.kill`) and reported `timed_out`, never green. A job that
+  runs out of memory is killed in its own cgroup and the service goes on (`OOMPolicy=continue`).
 - **Queue.** Jobs are kept under `<data>/merge-check/jobs/`. After a stop, crash or update the queue resumes and the job
-  that was running runs again from the start (after three cut attempts it ends `interrupted`). A result is written only
-  when the job is done, so a half-run is never green.
+  that was running runs again from the start (after three cut attempts it ends `interrupted`); before that, what the cut
+  run left is removed: its cgroup, the box folder, and the checkout with its worktree entry in the clone. A result is
+  written only when the job is done, so a half-run is never green. Done jobs are kept 14 days (at most 500); a pruned
+  job's `refs/merge-check/<jobId>` pin is dropped from the clone.
 - **The box.** Merges run outside the box with hooks off; the tested commit is kept as `refs/merge-check/<jobId>`. The
   tests run in a bubblewrap box built from an allow-list: system folders read-only, a throw-away checkout, a throw-away
   `/tmp` and HOME (removed after each job), the toolchains and the package cache (writable only while dependencies are
   installed). The toolchains are the agents' list (see "Agent toolchains": detected, `toolchainPaths`, `dotnetRoot`,
   and DevOps-registered ones once pinned; never the DevOps tool prefix): their folders are bound read-only at the same
   path, their bin folders go on `PATH` and their variables into the environment. A toolchain folder the box may not show
-  (a credential folder, the home itself, the runner data) is left out and named in the service log. The home folder, sign-ins, SSH keys, the runner data and secrets are not there at all, the environment
+  (a credential folder, the home itself, the runner data) is left out and named in the service log; so is an approved
+  program installed in such a folder. The home folder, sign-ins, SSH keys, the runner data and secrets are not there at all, the environment
   carries no tokens, and there is no network except the project's declared test services. Inside, tests may start a
   nested bubblewrap, use Unix sockets, start a throw-away Postgres and nginx, and run the approved `claude`, `codex`,
   `gemini` and `opencode` programs (no sign-in). A program that is not installed is listed as missing in

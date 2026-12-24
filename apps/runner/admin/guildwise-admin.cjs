@@ -675,6 +675,8 @@ function mergeCheckUnitText(u, runnerRoot, caFile, L, noNewPrivileges, totals) {
     `CPUQuota=${totals.cpu}`,
     `MemoryMax=${totals.memory}`,
     'MemorySwapMax=0',
+    // a job that runs out of memory is killed in its own cgroup; the service goes on with the next job
+    'OOMPolicy=continue',
     'TasksMax=8192',
     'StandardOutput=journal',
     'StandardError=journal',

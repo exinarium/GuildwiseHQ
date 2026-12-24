@@ -6,6 +6,7 @@ import type { MergeCheckJob, MergeCheckResult } from '@aom/shared';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { scanCloneEntries } from '../adapters/read-only-dirs.ts';
 import { underRoot } from '../box/folder-check.ts';
+import { type CloneGit, removeLeftCheckout } from '../checks/left-checkouts.ts';
 import { OFFLINE_ENV } from '../checks/offline-env.ts';
 import { prepareAdapter } from '../checks/prepare-adapter.ts';
 import type { RunnerConfig } from '../config.ts';
@@ -18,10 +19,18 @@ import { PolicyStore, policyDir } from '../policy/store.ts';
 import { cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { allowedServices, decidePostMergeServices } from '../sandbox/test-services.ts';
 import { ToolchainRegistry } from '../toolchain/registry.ts';
-import { type BoxForbidden, type BoxSpec, boxEnv, boxLaunch, boxToolchains, prepareBoxDir } from './box.ts';
+import {
+  type BoxForbidden,
+  type BoxSpec,
+  boxEnv,
+  boxLaunch,
+  boxPrograms,
+  boxToolchains,
+  prepareBoxDir,
+} from './box.ts';
 import { runJob } from './job.ts';
 import { CgroupTree, defaultTotals, jobMinutesFor, resolveLimits } from './limits.ts';
-import type { GitRun } from './merge.ts';
+import { type GitRun, unpinTested } from './merge.ts';
 import { type ApprovedProgram, approvedPrograms } from './programs.ts';
 import { MergeCheckService, mergeCheckDir } from './service.ts';
 
@@ -83,6 +92,43 @@ export function mergeCheckToolchains(o: {
   };
   reg.treeOk = (d) => !underRoot(resolve(d), join(paths.root, 'devops-tools'));
   return reg;
+}
+
+/**
+ * What a job cut by a stop or crash left behind, removed before it runs again: its cgroup, the throw-away checkout with
+ * its worktree entry in the clone (else `git worktree add` refuses the same path on the re-run) and the box folder.
+ */
+export function mergeCheckCleanupLeft(o: {
+  dataDir: string;
+  findRepo(remoteUrlNormalized: string): Promise<{ localPath: string } | undefined>;
+  removeJobCgroup(jobId: string): void;
+  log: Logger;
+  git?: CloneGit;
+}): (jobId: string, job: MergeCheckJob) => Promise<void> {
+  return async (jobId, job) => {
+    const jobs = join(mergeCheckDir(o.dataDir), 'jobs');
+    o.removeJobCgroup(jobId);
+    await removeLeftCheckout(jobs, jobId, job.repo.remoteUrlNormalized, {
+      findRepo: o.findRepo,
+      log: o.log,
+      label: 'merge-check',
+      ...(o.git ? { git: o.git } : {}),
+    });
+    rmSync(join(jobs, jobId, 'box'), { recursive: true, force: true });
+  };
+}
+
+/** Drops the tested-commit pins (`refs/merge-check/<jobId>`) of pruned jobs from their clones. */
+export function mergeCheckDropPins(o: {
+  findRepo(remoteUrlNormalized: string): Promise<{ localPath: string } | undefined>;
+  git: GitRun;
+}): (jobs: MergeCheckJob[]) => Promise<void> {
+  return async (jobs) => {
+    for (const j of jobs) {
+      const repo = await o.findRepo(j.repo.remoteUrlNormalized).catch(() => undefined);
+      if (repo) await unpinTested(o.git, repo.localPath, j.jobId);
+    }
+  };
 }
 
 export const realGit: GitRun = (cwd, args, o) =>
@@ -156,12 +202,13 @@ export function createMergeCheckService(o: {
       limits: { ...limits },
       capabilities: Object.fromEntries(programs.map((p) => [p.id, p.state])),
     }),
-    cleanupLeft: async (jobId) => {
-      const jobDir = join(mergeCheckDir(o.dataDir), 'jobs', jobId);
-      avail.tree?.removeJob(jobId);
-      rmSync(join(jobDir, 'checkout'), { recursive: true, force: true });
-      rmSync(join(jobDir, 'box'), { recursive: true, force: true });
-    },
+    cleanupLeft: mergeCheckCleanupLeft({
+      dataDir: o.dataDir,
+      findRepo,
+      removeJobCgroup: (jobId) => avail.tree?.removeJob(jobId),
+      log: o.log,
+    }),
+    pruned: mergeCheckDropPins({ findRepo, git: realGit }),
     run: async (job: MergeCheckJob, r): Promise<MergeCheckResult> => {
       const jobDir = join(mergeCheckDir(o.dataDir), 'jobs', job.jobId);
       const boxDir = join(jobDir, 'box');
@@ -178,8 +225,11 @@ export function createMergeCheckService(o: {
         },
         jobMinutes: jobMinutesFor(limits, job.jobMinutes),
         launch: async (l) => {
-          if (!existsSync(join(boxDir, 'tmp'))) prepareBoxDir(boxDir, programs);
           const fb = forbidden(jobDir, l.clonePath);
+          const bp = boxPrograms(programs, fb);
+          if (bp.refused.length)
+            o.log.warn(`merge check ${job.jobId}: programs left out of the box: ${bp.refused.join(', ')}`);
+          if (!existsSync(join(boxDir, 'tmp'))) prepareBoxDir(boxDir, bp.programs);
           const tc = boxToolchains(toolchains.resolve(), fb);
           if (tc.refused.length)
             o.log.warn(
@@ -192,7 +242,7 @@ export function createMergeCheckService(o: {
             toolchainDirs: tc.toolchainDirs,
             cacheRoot,
             mode: l.mode,
-            programs,
+            programs: bp.programs,
             tmpfsMb: limits.tmpfsMb,
             cwd: l.cwd,
           };

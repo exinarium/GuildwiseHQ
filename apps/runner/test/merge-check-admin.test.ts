@@ -27,6 +27,7 @@ describe('merge-check unit: installed, removed and controlled with the runner', 
       'CPUQuota=400%',
       'MemoryMax=8192M',
       'MemorySwapMax=0',
+      'OOMPolicy=continue',
       'WantedBy=guildwise-runner.service',
     ])
       expect(unit).toContain(`${line}\n`);
