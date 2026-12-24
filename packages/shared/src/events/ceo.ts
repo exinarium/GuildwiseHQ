@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CompensationKind } from '../ceo/compensation.ts';
+import { DELEGATION_ROUTES, DELEGATION_STATUS } from '../ceo/delegation.ts';
 import { CeoPolicySchema, OwnerReservedKey } from '../ceo/policy.ts';
 import { FixCardSchema } from '../ceo/review.ts';
 import { CeoSettingsSchema, CeoTrainingSchema, NotifyKind, RecommendationResponse } from '../ceo/settings.ts';
@@ -39,7 +40,7 @@ export const CeoTaskStatus = z.enum([
 export type CeoTaskStatus = z.infer<typeof CeoTaskStatus>;
 
 export const CeoTaskWatch = z.object({
-  kind: z.enum(['card', 'devops', 'desk', 'agent']),
+  kind: z.enum(['card', 'devops', 'desk', 'agent', 'consultation']),
   id: z.string().min(1),
 });
 
@@ -264,6 +265,40 @@ export const ceoEvents = [
       watch: z.array(CeoTaskWatch).optional(),
       due: IsoDate.nullable().optional(),
       by: z.enum(['ceo', 'owner', 'system']),
+    }),
+  ),
+  /** Ada picked who does an owner's request (one route attempt on a task). */
+  defineEvent(
+    'CeoDelegationStarted',
+    z.object({
+      delegationId: Id,
+      taskId: Id,
+      orgId: Id,
+      attempt: z.number().int().min(1),
+      route: z.enum(DELEGATION_ROUTES),
+      who: z.string().max(120),
+      why: z.string().max(200),
+      reason: z.string().max(2000),
+      status: z.enum(['active', 'done', 'failed', 'waiting_owner']).default('active'),
+      target: z.object({ kind: z.enum(['devops', 'consultation', 'card', 'action']), id: z.string().min(1) }).optional(),
+      actionId: Id.optional(),
+      deadlineAt: IsoDate.optional(),
+      threadId: Id.optional(),
+      by: z.literal('ceo').default('ceo'),
+    }),
+  ),
+  /** A route ended: its target's event, its deadline, a refusal, a re-route, or Ada's own answer. */
+  defineEvent(
+    'CeoDelegationEnded',
+    z.object({
+      delegationId: Id,
+      taskId: Id,
+      orgId: Id,
+      status: z.enum(DELEGATION_STATUS),
+      cause: z.string().max(40),
+      /** Masked; outside text (DevOps summary, consultation answer) is marked untrusted. */
+      result: z.string().max(2000).optional(),
+      untrusted: z.boolean().optional(),
     }),
   ),
   defineEvent(
