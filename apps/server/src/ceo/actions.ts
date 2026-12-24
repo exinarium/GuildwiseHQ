@@ -764,6 +764,7 @@ function agentPrepare(
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active') return { ...base, refuse: `${a.name} is ${a.status}` };
     if (a.is_devops) return { ...base, refuse: 'the DevOps engineer is not managed this way' };

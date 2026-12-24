@@ -8,6 +8,7 @@ import {
   involvementOf,
   ledgerToday,
   OWNER_RESERVED_LABEL,
+  ownerOnlyBriefText,
   renderCeoData,
   renderFloorReportFallback,
   sumScores,
@@ -311,6 +312,8 @@ export async function buildCeoBrief(
   });
   if (past) parts.push(past);
   parts.push(`## What you may do\n${policyInWords(ceo.effectivePolicy)}`);
+  // The fixed owner-only floor: the same text for every batch, from no record (the engine enforces the same list).
+  parts.push(ownerOnlyBriefText());
   const orders = await ordersBriefSection(ctx.pool, ceo.orgId);
   if (orders) parts.push(orders);
   const reviewDue = await reviewDueBriefSection(ctx.pool, ceo.orgId, ledgerToday(ctx.clock.now()));

@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import {
   BacklogFilter,
   CEO_ROLE_KEY,
   type CeoRpc,
   CeoRpcSchema,
+  ownerOnlyOf,
   type RunnerDiagnosticsRequest,
   renderCeoData,
   streamId,
@@ -26,6 +28,7 @@ import {
   type CallOrigin,
   defaultKey,
   makeEnv,
+  ownerOnlyReason,
   ownerPrincipal,
   recommendOnItem,
   runAction,
@@ -358,6 +361,8 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
       }
       case 'diag': {
         // Full power only: the owner's own turn, on the Owner's own workstation with the opt-in on. Read-only and masked.
+        // A wake that asks is recorded: environment and server logs are owner-only reads.
+        if (kind === 'wake') await recordOwnerOnlyRead(ctx, orgId, agent.id as string, origin, rpc);
         if (kind !== 'owner' || !turn)
           return [
             false,
@@ -767,6 +772,54 @@ async function taskOp(
     agentActor(agentId),
   );
   return { status: 'executed', message: 'Task updated.' };
+}
+
+/**
+ * A woken CEO asked for diagnostics: environment, server, runner and service logs cover secrets and every organization
+ * the server or runner serves, so they are owner-only reads. The refusal is recorded like any owner-only action.
+ */
+export async function recordOwnerOnlyRead(
+  ctx: Ctx,
+  orgId: string,
+  agentId: string,
+  origin: CallOrigin,
+  rpc: Extract<CeoRpc, { op: 'diag' }>,
+): Promise<void> {
+  const cat = ownerOnlyOf({ cls: rpc.kind === 'env' ? 'secrets' : 'org.security', secretRead: true });
+  if (!cat) return;
+  const actionId = randomUUID();
+  const ceo = await loadCeo(ctx.pool, orgId);
+  await ctx.store.append([
+    {
+      streamId: streamId.ceo(orgId),
+      event: {
+        type: 'CeoActionTaken',
+        payload: {
+          actionId,
+          orgId,
+          class: rpc.kind === 'env' ? 'secrets' : 'org.security',
+          action: 'diag',
+          mode: 'refused',
+          subjectKind: rpc.target === 'server' ? 'server' : 'workstation',
+          subjectId: (rpc.ref ?? rpc.target).slice(0, 200),
+          subjectLabel: `${rpc.target} ${rpc.kind || 'status'}`.slice(0, 120),
+          params: { target: rpc.target, kind: rpc.kind, ...(rpc.name ? { name: rpc.name } : {}) },
+          reason: 'diagnostics read from a wake',
+          confidence: 1,
+          evidence: [],
+          policyVersion: ceo?.policyVersion ?? 0,
+          verdictReason: ownerOnlyReason(cat),
+          cause: 'owner_only',
+          ...(origin.batchId ? { wakeBatchId: origin.batchId } : {}),
+          origin: { untrusted: origin.untrusted, eventIds: [] },
+          idemKey: `owner-only:diag:${actionId}`,
+          result: { ownerOnly: cat },
+        },
+      },
+      actor: agentActor(agentId),
+      scope: orgScope(orgId),
+    },
+  ]);
 }
 
 async function memoryOp(

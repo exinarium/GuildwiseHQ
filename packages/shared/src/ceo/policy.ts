@@ -443,7 +443,16 @@ export interface PolicyInput {
 export interface PolicyVerdict {
   verdict: 'allow' | 'recommend' | 'deny';
   reason: string;
-  cause?: 'mode' | 'reserved' | 'confidence' | 'evidence' | 'limit' | 'untrusted' | 'desk' | 'never' | 'owner_only';
+  cause?:
+    | 'mode'
+    | 'reserved'
+    | 'confidence'
+    | 'evidence'
+    | 'limit'
+    | 'untrusted'
+    | 'desk'
+    | 'never'
+    | 'owner_only';
   /** An owner turn: this recommendation is an inline confirmation card in the chat, answered by the Owner's session. */
   inline?: boolean;
   /** The recommendation cause "Go with your recommendations" lifted (the decision is taken for the owner). */

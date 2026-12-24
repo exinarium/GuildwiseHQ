@@ -237,6 +237,7 @@ const modelAction: ActionDef<z.infer<typeof ModelP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s model is not changed this way` };
@@ -301,6 +302,7 @@ const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s seniority is not changed this way` };
@@ -343,6 +345,7 @@ const allow: ActionDef<z.infer<typeof AllowP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s projects are not set this way` };
@@ -382,6 +385,7 @@ const bench: ActionDef<z.infer<typeof AgentOnlyP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name} cannot be benched` };
@@ -418,6 +422,7 @@ const retire: ActionDef<z.infer<typeof AgentOnlyP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name} cannot be retired this way` };

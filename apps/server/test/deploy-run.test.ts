@@ -427,7 +427,7 @@ describe('who releases (the recipe decides; the CEO is never the default)', () =
 });
 
 describe('the CEO verb', () => {
-  it('a wake-mode CEO cannot release production unless the recipe allows it; with the recipe naming the CEO it does', async () => {
+  it('a wake-mode CEO never releases production, even with the recipe naming the CEO (the owner-only floor)', async () => {
     // clean slate: nothing waits or runs for production
     await q(
       `UPDATE deploy_runs SET status='cancelled' WHERE status IN ('waiting_release','queued','running')`,
@@ -454,17 +454,24 @@ describe('the CEO verb', () => {
       target: 'p5-prod',
     });
     expect(first.ok, JSON.stringify(first)).toBe(true);
-    expect(first.result.status).toBe('executed');
-    expect(first.result.result.runs[0]).toMatchObject({ status: 'waiting_release', waitingFor: 'owner' });
+    expect(first.result.status).toBe('refused');
     expect(execs()).toHaveLength(before);
-    // the audit row names the class
+    // the audit row names the class and the owner-only cause
     expect(
       (
-        await q(`SELECT class, mode FROM ceo_actions WHERE action='deploy' ORDER BY created_at DESC LIMIT 1`)
+        await q(
+          `SELECT class, mode, cause, result FROM ceo_actions WHERE action='deploy' ORDER BY created_at DESC LIMIT 1`,
+        )
       )[0],
-    ).toMatchObject({ class: 'deploy.run', mode: 'decided' });
+    ).toMatchObject({
+      class: 'deploy.run',
+      mode: 'refused',
+      cause: 'owner_only',
+      result: { ownerOnly: 'production_release' },
+    });
 
-    // the Owner changes the recipe: production is released by the CEO; he approves that exact version
+    // the Owner changes the recipe: production is released by the CEO; he approves that exact version. A woken CEO
+    // still does not release it: production releases stay the owner's (his own chat keeps the recipe's route).
     const ceoRecipe = {
       version: 1 as const,
       environments: parseFixture().environments.map((e) =>
@@ -480,11 +487,8 @@ describe('the CEO verb', () => {
       { project: 'TOY', env: 'production', commit: COMMIT, target: 'p5-prod' },
       { key: 'second-try' },
     );
-    expect(second.result.result.runs[0]).toMatchObject({ status: 'queued' });
-    await until(async () => execs().length === before + 1, 4000, 'the CEO released it');
-    expect(execs().at(-1)!.payload).toMatchObject({ hash: o.hash, env: 'production' });
-    const [g] = (await ev('DeployGateSatisfied')).slice(-1);
-    expect(g!.payload).toMatchObject({ releasedBy: { kind: 'ceo', name: 'Ada Prime' }, recipeHash: o.hash });
+    expect(second.result.status).toBe('refused');
+    expect(execs()).toHaveLength(before);
     approvedHash = o.hash;
     // end the wake
     const { reportId } = r.report(start.shiftId, {
@@ -524,8 +528,8 @@ describe('the CEO verb', () => {
       { project: 'TOY', env: 'production', commit: COMMIT, target: 'p5-prod' },
       { key: 'untrusted' },
     );
-    // an untrusted origin turns a deploy into a recommendation for the Owner (the policy), and nothing runs
-    expect(res.result.status).toBe('recommended');
+    // a production release is owner-only for any wake: refused and recorded, and nothing runs
+    expect(res.result.status).toBe('refused');
     expect(execs()).toHaveLength(before);
     const { reportId } = r.report(start.shiftId, {
       kind: 'outcome',

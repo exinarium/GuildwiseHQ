@@ -75,7 +75,12 @@ export interface OwnerOnlyFacts {
 function ownerOnlyOfItem(item: NonNullable<OwnerOnlyFacts['item']>): OwnerOnly | null {
   let reason: string;
   try {
-    reason = deskLevelOf({ kind: item.kind, subkind: item.subkind, data: item.data, dismissOnlyCloses: false }).reason;
+    reason = deskLevelOf({
+      kind: item.kind,
+      subkind: item.subkind,
+      data: item.data,
+      dismissOnlyCloses: false,
+    }).reason;
   } catch {
     reason = 'unreadable';
   }
@@ -83,7 +88,8 @@ function ownerOnlyOfItem(item: NonNullable<OwnerOnlyFacts['item']>): OwnerOnly |
   if (byLevel) return byLevel;
   if (reason === 'release') {
     const d = (item.data ?? null) as { ownerOnly?: unknown } | null;
-    const testRelease = item.subkind === 'deploy_release' && d !== null && typeof d === 'object' && d.ownerOnly === false;
+    const testRelease =
+      item.subkind === 'deploy_release' && d !== null && typeof d === 'object' && d.ownerOnly === false;
     return testRelease ? null : 'production_release';
   }
   if (item.subkind && OWN_RIGHTS_SUBKINDS.includes(item.subkind)) return 'own_rights';

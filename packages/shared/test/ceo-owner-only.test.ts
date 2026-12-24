@@ -57,21 +57,29 @@ describe('ownerOnlyOf', () => {
 
   it('leaves the test release the owner hands over (deploy_release, ownerOnly false) to the policy', () => {
     expect(
-      ownerOnlyOf({ cls: 'desk.answer', item: { kind: 'approval', subkind: 'deploy_release', data: { ownerOnly: false } } }),
+      ownerOnlyOf({
+        cls: 'desk.answer',
+        item: { kind: 'approval', subkind: 'deploy_release', data: { ownerOnly: false } },
+      }),
     ).toBeNull();
     expect(
-      ownerOnlyOf({ cls: 'desk.answer', item: { kind: 'approval', subkind: 'deploy_release', data: { ownerOnly: true } } }),
+      ownerOnlyOf({
+        cls: 'desk.answer',
+        item: { kind: 'approval', subkind: 'deploy_release', data: { ownerOnly: true } },
+      }),
     ).toBe('production_release');
-    expect(ownerOnlyOf({ cls: 'desk.answer', item: { kind: 'approval', subkind: 'deploy_release', data: null } })).toBe(
-      'production_release',
-    );
+    expect(
+      ownerOnlyOf({ cls: 'desk.answer', item: { kind: 'approval', subkind: 'deploy_release', data: null } }),
+    ).toBe('production_release');
   });
 
   it('is null for ordinary work', () => {
     expect(ownerOnlyOf({ cls: 'agent.hire' })).toBeNull();
     expect(ownerOnlyOf({ cls: 'card.cancel' })).toBeNull();
     expect(ownerOnlyOf({ cls: 'deploy.run', production: false })).toBeNull();
-    expect(ownerOnlyOf({ cls: 'desk.answer', item: { kind: 'question', subkind: null, data: null } })).toBeNull();
+    expect(
+      ownerOnlyOf({ cls: 'desk.answer', item: { kind: 'question', subkind: null, data: null } }),
+    ).toBeNull();
   });
 
   it('never changes with the delegated reserved keys (the floor is not part of the policy)', () => {
