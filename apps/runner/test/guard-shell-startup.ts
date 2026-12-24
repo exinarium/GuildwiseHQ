@@ -23,7 +23,8 @@ if (/\\bssh\\b/.test(cmd)) {
 process.exit(0);
 `;
 
-const STARTUP_FILES = [
+/** The files a bash may read at its start (or exit) in `home`; `bashenv.sh` and `env.sh` are for BASH_ENV and ENV. */
+export const STARTUP_FILES = [
   '.bash_profile',
   '.bash_login',
   '.profile',
@@ -32,6 +33,15 @@ const STARTUP_FILES = [
   'bashenv.sh',
   'env.sh',
 ];
+
+/** Writes every startup file into `home`; each one that runs leaves `ran-<name>` in `markerDir` and breaks PATH. */
+export function plantStartupFiles(home: string, markerDir: string, before = ''): void {
+  for (const name of STARTUP_FILES)
+    writeFileSync(
+      join(home, name),
+      `${before}touch ${join(markerDir, `ran-${name}`)}\nexport PATH=/nowhere\n`,
+    );
+}
 
 /** Runs the captured guard shell on this host and asserts no startup file, BASH_ENV/ENV file or imported function ran. */
 export function expectNoStartupFilesRun(captured: string): void {
@@ -54,8 +64,7 @@ export function expectNoStartupFilesRun(captured: string): void {
 
   const home = join(dir, 'home');
   mkdirSync(home);
-  for (const name of STARTUP_FILES)
-    writeFileSync(join(home, name), `ssh h; touch ${join(dir, `ran-${name}`)}\nexport PATH=/nowhere\n`);
+  plantStartupFiles(home, dir, 'ssh h; ');
   const tc = join(dir, 'tc', 'bin');
   mkdirSync(tc, { recursive: true });
   writeFileSync(join(tc, 'aom'), '#!/bin/sh\necho aom-stub "$@"\n');

@@ -190,67 +190,502 @@ interface Segment {
   redirects: string[];
 }
 
-/** Splits a command line into simple commands at `;`, `&&`, `||`, `|`, `&` and newlines (quotes and escapes respected). */
-export function splitSegments(line: string): Segment[] {
-  const segs: Segment[] = [];
+/** A simple command of a parsed line, with the subshells it runs in and what else it runs. */
+export interface ShellSegment extends Segment {
+  /** Ids of the enclosing `( )` subshells, outermost first; empty at the top level. */
+  scopes: number[];
+  /** Command lines this segment runs as substitutions: `$( )`, `$(( ))`, backticks, `<( )` and `>( )`. */
+  subs: string[];
+  /** Heredoc bodies fed to this segment. */
+  heredocs: Array<{ body: string; quoted: boolean }>;
+}
+
+export interface ParsedShellLine {
+  segments: ShellSegment[];
+  /** Set when the line cannot be read with confidence: what is wrong with it (for the refusal). */
+  error: string | null;
+  /** The line has a subshell, a group, a shell keyword, a function definition or a case. */
+  compound: boolean;
+}
+
+/**
+ * Shell reserved words that only introduce what follows at command position: dropped, the next word is the command.
+ * `time` and `coproc` are dropped too, with what belongs to them (`time -p`, `coproc NAME {`).
+ */
+const LEADING_WORDS = new Set(['!', '{', 'then', 'do', 'else', 'elif', 'if', 'while', 'until']);
+/** Shell reserved words that end a construct at command position: dropped, what follows is a new segment. */
+const CLOSING_WORDS = new Set(['}', 'fi', 'done', 'esac']);
+const FUNC_HEADER = /^[A-Za-z_][\w.:-]*\(\)$/;
+const FUNC_NAME = /^[A-Za-z_][\w.:-]*$/;
+/** Words that are never a function name. */
+const RESERVED = new Set([
+  ...LEADING_WORDS,
+  ...CLOSING_WORDS,
+  'time',
+  'coproc',
+  'function',
+  'case',
+  'for',
+  'select',
+  'in',
+]);
+/** `NAME=(` / `NAME+=(` / `NAME[i]=(`: the `(` opens an array, not a subshell. */
+const ARRAY_ASSIGN = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=$/;
+const MAX_SHELL_NESTING = 32;
+
+interface PendingHeredoc {
+  delim: string;
+  strip: boolean;
+  quoted: boolean;
+  into: ShellSegment['heredocs'];
+}
+
+/**
+ * The guard's shell lexer. Reads `text` from `start`; `nested` reads the inside of a `$( )` / `<( )` and stops at its
+ * closing `)` (`end` is its index). Strict mode reports the first thing it cannot read in `error`; lenient mode never does.
+ */
+function lexShell(
+  text: string,
+  start: number,
+  nested: boolean,
+  lenient: boolean,
+  depth: number,
+): ParsedShellLine & { end: number } {
+  if (depth > MAX_SHELL_NESTING)
+    return {
+      segments: [],
+      error: lenient ? null : 'too many nested substitutions',
+      compound: true,
+      end: text.length,
+    };
+  const segs: ShellSegment[] = [];
+  let error: string | null = null;
+  let compound = false;
+  const fail = (what: string) => {
+    if (!lenient && error === null) error = what;
+  };
   let words: string[] = [];
   let redirects: string[] = [];
+  let subs: string[] = [];
+  let heredocs: ShellSegment['heredocs'] = [];
   let cur = '';
   let curQuoted = false;
+  let inWord = false;
+  let wordRawStart = 0;
   let raw = '';
-  let q: '"' | "'" | null = null;
   let redirectNext = false;
+  let expectFuncName = false;
+  /** After the `time` keyword (`time`) or `time -p` (`p`): bash also takes `-p` and then `--`, both dropped. */
+  let afterTime: 'time' | 'p' | false = false;
+  /** After the `coproc` keyword: a NAME in front of `{` or `(` is the coprocess name, not the command. */
+  let afterCoproc = false;
+  /** Index of the character being read (where the word that ends now ends). */
+  let pos = start;
+  let closeAfter = false;
+  const scopes: number[] = [];
+  let nextScope = 1;
+  const cases: Array<'header' | 'pattern' | 'body'> = [];
+  const pending: PendingHeredoc[] = [];
+
+  const begin = () => {
+    if (!inWord) {
+      inWord = true;
+      wordRawStart = raw.length;
+    }
+  };
+  const atCommand = () => words.length === 0 && !inWord && !redirectNext;
+  /** A `{ ` group or a `(` subshell starts at `p` (after blanks). */
+  const groupFollows = (p: number): boolean => {
+    let j = p;
+    while (text[j] === ' ' || text[j] === '\t') j++;
+    return (
+      text[j] === '(' || (text[j] === '{' && (j + 1 >= text.length || /[\s(]/.test(text[j + 1] as string)))
+    );
+  };
+  /** A word at command position: true when it is a reserved word that is dropped. */
+  const reserved = (w: string): boolean => {
+    if (expectFuncName) {
+      expectFuncName = false;
+      return true;
+    }
+    if (afterTime) {
+      const was = afterTime;
+      afterTime = false;
+      if (w === '-p' && was === 'time') {
+        afterTime = 'p';
+        return true;
+      }
+      // `time -- cmd`, `time -p -- cmd`: `--` only ends the options of time
+      if (w === '--') return true;
+    }
+    if (afterCoproc) {
+      afterCoproc = false;
+      // `coproc NAME { ...; }` / `coproc NAME ( ... )`: NAME only names the coprocess
+      if (FUNC_NAME.test(w) && groupFollows(pos)) return true;
+    }
+    if (w === 'time') {
+      compound = true;
+      afterTime = 'time';
+      return true;
+    }
+    if (w === 'coproc') {
+      compound = true;
+      afterCoproc = true;
+      return true;
+    }
+    if (LEADING_WORDS.has(w) || FUNC_HEADER.test(w)) {
+      compound = true;
+      return true;
+    }
+    if (w === 'function') {
+      compound = true;
+      expectFuncName = true;
+      return true;
+    }
+    if (CLOSING_WORDS.has(w)) {
+      compound = true;
+      if (w === 'esac') cases.pop();
+      closeAfter = true;
+      return true;
+    }
+    if (w === 'case') {
+      compound = true;
+      cases.push('header');
+    }
+    return false;
+  };
+  const pushSeg = () => {
+    if (
+      words.length > 0 ||
+      redirects.length > 0 ||
+      subs.length > 0 ||
+      heredocs.length > 0 ||
+      pending.some((p) => p.into === heredocs)
+    )
+      segs.push({ words, raw: raw.trim(), redirects, scopes: [...scopes], subs, heredocs });
+    words = [];
+    redirects = [];
+    subs = [];
+    heredocs = [];
+    raw = '';
+  };
   const endWord = () => {
-    if (cur !== '' || curQuoted) {
-      if (redirectNext) redirects.push(cur);
-      else words.push(cur);
-      redirectNext = false;
+    if (inWord && (cur !== '' || curQuoted)) {
+      if (redirectNext) {
+        redirects.push(cur);
+        redirectNext = false;
+      } else if (!curQuoted && words.length === 0 && reserved(cur)) {
+        raw = raw.slice(0, wordRawStart);
+      } else if (!curQuoted && cur === '()' && words.length === 1 && FUNC_NAME.test(words[0] as string)) {
+        // `f () { ...; }`: a function header, the body follows at command position
+        compound = true;
+        words = [];
+        raw = '';
+      } else {
+        words.push(cur);
+        if (!curQuoted && cur === 'in' && words[0] === 'case' && cases[cases.length - 1] === 'header') {
+          cases[cases.length - 1] = 'pattern';
+          closeAfter = true;
+        }
+      }
     }
     cur = '';
     curQuoted = false;
+    inWord = false;
+    if (closeAfter) {
+      closeAfter = false;
+      pushSeg();
+    }
   };
   const endSeg = () => {
     endWord();
-    if (words.length > 0 || redirects.length > 0) segs.push({ words, raw: raw.trim(), redirects });
-    words = [];
-    redirects = [];
-    raw = '';
+    pushSeg();
   };
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i] as string;
-    if (q) {
+  /** `$(`, `<(` or `>(` with `(` at `open`: records the inner command line, returns the index of its `)`. */
+  const readSub = (open: number): number => {
+    const inner = lexShell(text, open + 1, true, lenient, depth + 1);
+    if (inner.error) fail(inner.error);
+    subs.push(text.slice(open + 1, inner.end));
+    return inner.end;
+  };
+  /** A backtick substitution opened at `open`: records the inner command line, returns the index of the closing backtick. */
+  const readTick = (open: number): number => {
+    let inner = '';
+    let j = open + 1;
+    for (; j < text.length; j++) {
+      const ch = text[j] as string;
+      if (ch === '`') break;
+      if (ch === '\\' && j + 1 < text.length) {
+        const nx = text[j + 1] as string;
+        inner += nx === '`' || nx === '\\' || nx === '$' ? nx : ch + nx;
+        j++;
+        continue;
+      }
+      inner += ch;
+    }
+    if (j >= text.length) fail('an unterminated backtick');
+    subs.push(inner);
+    return j;
+  };
+  /** A `( ... )` inside a word (`arr=(a b)`, `f()`, `for ((;;))`, `[[ ( -f a ) ]]`): returns the index of its `)`. */
+  const readGroupWord = (open: number): number => {
+    let d = 0;
+    let q2: string | null = null;
+    for (let j = open; j < text.length; j++) {
+      const ch = text[j] as string;
+      if (q2 === "'") {
+        if (ch === "'") q2 = null;
+        continue;
+      }
+      if (ch === '\\') {
+        j++;
+        continue;
+      }
+      if (ch === '`') {
+        j = readTick(j);
+        continue;
+      }
+      if (ch === '$' && text[j + 1] === '(') {
+        j = readSub(j + 1);
+        continue;
+      }
+      if (q2 === '"') {
+        if (ch === '"') q2 = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        q2 = ch;
+        continue;
+      }
+      if ((ch === '<' || ch === '>') && text[j + 1] === '(') {
+        j = readSub(j + 1);
+        continue;
+      }
+      if (ch === '(') d++;
+      else if (ch === ')' && --d === 0) return j;
+    }
+    fail('an unbalanced (');
+    return text.length;
+  };
+  /** The heredoc bodies that start after the newline at `nl`: returns the index of the last character they use. */
+  const readBodies = (nl: number): number => {
+    let j = nl + 1;
+    for (const h of pending) {
+      const body: string[] = [];
+      while (j < text.length) {
+        const next = text.indexOf('\n', j);
+        const lineEnd = next < 0 ? text.length : next;
+        let ln = text.slice(j, lineEnd);
+        j = next < 0 ? text.length : next + 1;
+        if (h.strip) ln = ln.replace(/^\t+/, '');
+        if (ln === h.delim) break;
+        body.push(ln);
+      }
+      h.into.push({ body: body.join('\n'), quoted: h.quoted });
+    }
+    pending.length = 0;
+    return j - 1;
+  };
+  /** Appends text[from..to] to the current word and the raw text. */
+  const take = (from: number, to: number) => {
+    begin();
+    const part = text.slice(from, to + 1);
+    cur += part;
+    raw += part;
+  };
+
+  let q: '"' | "'" | null = null;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i] as string;
+    pos = i;
+    if (q === "'") {
       raw += c;
       if (c === q) q = null;
-      else if (q === '"' && c === '\\' && i + 1 < line.length) {
-        cur += line[i + 1];
-        raw += line[i + 1];
+      else cur += c;
+      continue;
+    }
+    if (q === '"') {
+      if (c === '"') {
+        raw += c;
+        q = null;
+      } else if (c === '\\' && i + 1 < text.length) {
+        if (text[i + 1] !== '\n') {
+          cur += text[i + 1];
+          raw += c + text[i + 1];
+        }
         i++;
-      } else cur += c;
+      } else if (c === '$' && text[i + 1] === '(') {
+        const e = readSub(i + 1);
+        take(i, e);
+        i = e;
+      } else if (c === '`') {
+        const e = readTick(i);
+        take(i, e);
+        i = e;
+      } else {
+        cur += c;
+        raw += c;
+      }
+      continue;
+    }
+    // `case WORD in`: a pattern list up to its `)` (or `esac`) comes before each branch
+    if (cases[cases.length - 1] === 'pattern' && atCommand()) {
+      if (/\s/.test(c)) continue;
+      if (/^esac(?=[\s;&|)]|$)/.test(text.slice(i, i + 5))) {
+        cases.pop();
+        i += 3;
+        continue;
+      }
+      let j = c === '(' ? i + 1 : i;
+      let d = 0;
+      let q2: string | null = null;
+      for (; j < text.length; j++) {
+        const ch = text[j] as string;
+        if (q2) {
+          if (q2 === '"' && ((ch === '$' && text[j + 1] === '(') || ch === '`'))
+            fail('a command substitution in a case pattern');
+          if (ch === q2) q2 = null;
+          else if (q2 === '"' && ch === '\\') j++;
+          continue;
+        }
+        if (ch === '\\') j++;
+        else if (ch === "'" || ch === '"') q2 = ch;
+        else if ((ch === '$' && text[j + 1] === '(') || ch === '`')
+          fail('a command substitution in a case pattern');
+        else if (ch === '(') d++;
+        else if (ch === ')') {
+          if (d === 0) break;
+          d--;
+        }
+      }
+      if (j >= text.length) fail('an unterminated case');
+      cases[cases.length - 1] = 'body';
+      i = j;
       continue;
     }
     if (c === "'" || c === '"') {
+      begin();
       q = c;
       curQuoted = true;
       raw += c;
       continue;
     }
-    if (c === '\\' && i + 1 < line.length) {
-      cur += line[i + 1];
-      raw += c + line[i + 1];
+    if (c === '\\' && i + 1 < text.length) {
+      // `\` + newline continues the line
+      if (text[i + 1] !== '\n') {
+        begin();
+        cur += text[i + 1];
+        raw += c + text[i + 1];
+      }
       i++;
       continue;
     }
-    if (c === '\n' || c === ';') {
+    if (c === '#' && !inWord) {
+      // a comment never runs
+      const nl = text.indexOf('\n', i);
+      i = (nl < 0 ? text.length : nl) - 1;
+      continue;
+    }
+    if (c === '$' && text[i + 1] === '(') {
+      const e = readSub(i + 1);
+      take(i, e);
+      i = e;
+      continue;
+    }
+    if (c === '`') {
+      const e = readTick(i);
+      take(i, e);
+      i = e;
+      continue;
+    }
+    if ((c === '<' || c === '>') && text[i + 1] === '(') {
+      // process substitution: runs a command, the word is a /dev/fd path
+      const e = readSub(i + 1);
+      take(i, e);
+      i = e;
+      continue;
+    }
+    if (c === '(') {
+      // in bash an unquoted ( always ends the word in front of it: `if(`, `!(`, `time(`, `coproc NAME(` and `{(`
+      // drop a reserved word and open a subshell, `f()` is a function header; only `NAME=(` keeps it (an array)
+      if (inWord && words.length === 0 && !redirectNext && !(!curQuoted && ARRAY_ASSIGN.test(cur))) {
+        const close = /^\(\s*\)/.exec(text.slice(i));
+        if (close && !curQuoted && FUNC_NAME.test(cur) && !RESERVED.has(cur)) {
+          // `f()` / `function f()` / `f( )`: the body follows at command position
+          compound = true;
+          expectFuncName = false;
+          afterCoproc = false;
+          afterTime = false;
+          cur = '';
+          inWord = false;
+          raw = raw.slice(0, wordRawStart);
+          i += close[0].length - 1;
+          continue;
+        }
+        endWord();
+      }
+      if (atCommand()) {
+        endSeg();
+        scopes.push(nextScope++);
+        compound = true;
+        continue;
+      }
+      // what may hold a ( inside a word: `NAME=(a b)`, `for ((;;))`, `[[ ( -f a ) ]]` and `f ()`; anything else is
+      // a syntax error in bash and is refused rather than guessed
+      const first = words[0] ?? '';
+      const inWordOk = inWord && !curQuoted && ARRAY_ASSIGN.test(cur);
+      const spacedOk =
+        !inWord &&
+        !redirectNext &&
+        ((first === 'for' && words.length === 1 && text[i + 1] === '(') ||
+          (words.length === 1 && FUNC_NAME.test(first) && /^\(\s*\)/.test(text.slice(i))));
+      // `[[ ( -f a ) ]]`, `[[ $x == @(a|b) ]]`
+      if (!inWordOk && !spacedOk && !(first === '[[' && !words.includes(']]'))) fail('an unexpected (');
+      const e = readGroupWord(i);
+      take(i, e);
+      i = e;
+      // `)` ends the word: `f ()(ssh h)` opens a new subshell after the header
+      endWord();
+      continue;
+    }
+    if (c === ')') {
+      if (scopes.length > 0) {
+        endSeg();
+        scopes.pop();
+        continue;
+      }
+      if (nested) {
+        endSeg();
+        if (cases.length > 0) fail('an unterminated case');
+        return { segments: segs, error, compound, end: i };
+      }
+      fail('an unbalanced )');
+      endSeg();
+      continue;
+    }
+    if (c === '\n') {
+      endSeg();
+      if (pending.length > 0) i = readBodies(i);
+      continue;
+    }
+    if (c === ';') {
+      // `;;`, `;&` and `;;&` end a case branch
+      if (cases[cases.length - 1] === 'body' && (text[i + 1] === ';' || text[i + 1] === '&')) {
+        i += text[i + 1] === ';' && text[i + 2] === '&' ? 2 : 1;
+        endSeg();
+        cases[cases.length - 1] = 'pattern';
+        continue;
+      }
       endSeg();
       continue;
     }
     if (c === '|' || c === '&') {
       // `&&`, `||`, `|&`, `&>` and `2>&1`
-      const next = line[i + 1];
+      const next = text[i + 1];
       if (c === '&' && next === '>') {
         endWord();
         redirectNext = true;
-        i += next === '>' && line[i + 2] === '>' ? 2 : 1;
+        i += text[i + 2] === '>' ? 2 : 1;
         continue;
       }
       if (c === '&' && cur.endsWith('>')) {
@@ -262,18 +697,59 @@ export function splitSegments(line: string): Segment[] {
       endSeg();
       continue;
     }
+    if (c === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      // a heredoc: its body starts after the next newline and is not part of the line
+      endWord();
+      let j = i + 2;
+      const strip = text[j] === '-';
+      if (strip) j++;
+      while (text[j] === ' ' || text[j] === '\t') j++;
+      let delim = '';
+      let quoted = false;
+      while (j < text.length && !/[\s;&|<>()]/.test(text[j] as string)) {
+        const ch = text[j] as string;
+        if (ch === "'" || ch === '"') {
+          quoted = true;
+          const e = text.indexOf(ch, j + 1);
+          if (e < 0) {
+            fail('an unterminated quote');
+            j = text.length;
+            break;
+          }
+          delim += text.slice(j + 1, e);
+          j = e + 1;
+          continue;
+        }
+        if (ch === '\\') {
+          quoted = true;
+          delim += text[j + 1] ?? '';
+          j += 2;
+          continue;
+        }
+        delim += ch;
+        j++;
+      }
+      if (delim === '') fail('a heredoc without a delimiter');
+      else pending.push({ delim, strip, quoted, into: heredocs });
+      raw += text.slice(i, j);
+      i = j - 1;
+      continue;
+    }
     if (c === '>' || c === '<') {
       if (c === '>') {
         // `2>`, `>>`: the digit before belongs to the redirect, not to a word
-        if (/^\d+$/.test(cur)) cur = '';
+        if (/^\d+$/.test(cur)) {
+          cur = '';
+          inWord = false;
+        }
         endWord();
-        if (line[i + 1] === '>') i++;
-        if (line[i + 1] === '&') {
+        if (text[i + 1] === '>') i++;
+        if (text[i + 1] === '&') {
           i++;
           raw += '>&';
           // `>&2` and `>&-` name a descriptor; `>&out.txt` writes a FILE (bash treats it like `&>out.txt`)
-          if (/[\d-]/.test(line[i + 1] ?? '')) {
-            while (/\d|-/.test(line[i + 1] ?? '')) i++;
+          if (/[\d-]/.test(text[i + 1] ?? '')) {
+            while (/\d|-/.test(text[i + 1] ?? '')) i++;
           } else redirectNext = true;
           continue;
         }
@@ -290,40 +766,41 @@ export function splitSegments(line: string): Segment[] {
       raw += c;
       continue;
     }
+    begin();
     cur += c;
     raw += c;
   }
+  if (q) fail('an unterminated quote');
+  pos = text.length;
   endSeg();
-  return segs;
+  if (nested) fail('an unterminated $(');
+  if (scopes.length > 0) fail('an unbalanced (');
+  if (cases.length > 0) fail('an unterminated case');
+  return { segments: segs, error, compound, end: text.length };
 }
 
-/** Command substitutions (`$( )` and backticks) of a line: each inner command line, recursively flat. */
-export function substitutions(line: string): string[] {
+/**
+ * Parses a command line into its simple commands the way the shell runs them: subshells `( )`, groups `{ }`, shell
+ * keywords, function bodies and case branches are opened up, substitutions and heredoc bodies are kept with the segment
+ * that runs them. `error` says what the guard cannot read (an unbalanced `(`, an unterminated quote or `$(`); with
+ * `lenient` it is never set and the line is read as well as it goes.
+ */
+export function parseShellLine(line: string, opts: { lenient?: boolean } = {}): ParsedShellLine {
+  const { segments, error, compound } = lexShell(line, 0, false, opts.lenient === true, 0);
+  return { segments, error, compound };
+}
+
+/** Splits a command line into simple commands at `;`, `&&`, `||`, `|`, `&` and newlines (quotes and escapes respected). */
+export function splitSegments(line: string): ShellSegment[] {
+  return parseShellLine(line, { lenient: true }).segments;
+}
+
+/** Command substitutions (`$( )`, `$(( ))`, backticks, `<( )`, `>( )`) of a line: each inner command line, recursively flat. */
+export function substitutions(line: string, depth = 0): string[] {
+  if (depth > MAX_SHELL_NESTING) return [];
   const out: string[] = [];
-  let inSingle = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i] as string;
-    if (c === "'") inSingle = !inSingle;
-    if (inSingle) continue;
-    if (c === '$' && line[i + 1] === '(' && line[i + 2] !== '(') {
-      let depth = 1;
-      let j = i + 2;
-      for (; j < line.length && depth > 0; j++) {
-        if (line[j] === '(') depth++;
-        else if (line[j] === ')') depth--;
-      }
-      const inner = line.slice(i + 2, j - 1);
-      out.push(inner, ...substitutions(inner));
-      i = j - 1;
-    } else if (c === '`') {
-      const end = line.indexOf('`', i + 1);
-      if (end > i) {
-        const inner = line.slice(i + 1, end);
-        out.push(inner, ...substitutions(inner));
-        i = end;
-      }
-    }
-  }
+  for (const seg of splitSegments(line))
+    for (const inner of seg.subs) out.push(inner, ...substitutions(inner, depth + 1));
   return out;
 }
 
@@ -470,7 +947,8 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 
 const normWs = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const baseName = (w: string): string => w.slice(w.lastIndexOf('/') + 1);
-const isAssign = (w: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
+/** `X=v`, `X+=v`, `X[i]=v` in front of a command (or on their own). */
+const isAssign = (w: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/.test(w);
 
 /** What a refused root step says since 1.10.0 (no `aom sudo`, no sudo grant). */
 const OWNER_TEXT = 'this runner has no root (1.10.0): tell the machine owner the exact command to run';
@@ -857,9 +1335,13 @@ export function writeTargetsOf(
       opaque = true;
       return;
     }
-    for (const inner of substitutions(line)) walk(inner, depth + 1);
+    const parsed = parseShellLine(line);
+    // GWP-636: a line the guard cannot read writes where the guard cannot see
+    if (parsed.error) opaque = true;
     let here = cwd;
-    for (const seg of splitSegments(line)) {
+    for (const seg of parsed.segments) {
+      for (const inner of seg.subs) walk(inner, depth + 1);
+      for (const h of seg.heredocs) walk(h.body, depth + 1);
       const words = [...seg.words];
       while (words.length && isAssign(words[0] as string)) words.shift();
       let cmd = baseName(words[0] ?? '');
@@ -877,7 +1359,8 @@ export function writeTargetsOf(
       }
       if (cmd === 'cd' || cmd === 'pushd') {
         const next = words[1] !== undefined ? resolveArg(words[1], here, cfg.home) : null;
-        if (next === null) opaque = true;
+        // GWP-636: after a `( )` the shell is back where it was; the walk does not follow that
+        if (next === null || seg.scopes.length > 0) opaque = true;
         else here = next;
         continue;
       }
@@ -1830,7 +2313,7 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
   while (words.length > 0 && isAssign(words[0] as string)) {
     const w = words.shift() as string;
-    const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)=(.*)$/.exec(w);
+    const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)\+?=(.*)$/.exec(w);
     if (
       m &&
       !(m[1] === 'DOCKER_HOST' && m[2]?.startsWith('unix://')) &&
@@ -1839,13 +2322,17 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     )
       return offWorkstation(c, seg, `Pointing ${m[1]} elsewhere`);
   }
-  if (words.length === 0) return ok();
+  if (words.length === 0) {
+    if (seg.redirects.length === 0) return ok();
+    // GWP-636: `(echo x) > f`, `} > f`, `> f`: the redirects are judged like those of the no-op command `:`
+    words.push(':');
+  }
   let cmd = baseName(words[0] as string);
 
   // `export DOCKER_HOST=tcp://...`
   if (cmd === 'export' || cmd === 'declare' || cmd === 'set') {
     for (const w of words.slice(1)) {
-      const m = /^(DOCKER_HOST|DOCKER_CONTEXT)=(.*)$/.exec(w);
+      const m = /^(DOCKER_HOST|DOCKER_CONTEXT)\+?=(.*)$/.exec(w);
       if (
         m &&
         !(m[1] === 'DOCKER_HOST' && m[2]?.startsWith('unix://')) &&
@@ -1890,6 +2377,14 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     words.splice(0, words.length, ...rest);
     cmd = baseName(words[0] as string);
   }
+
+  // GWP-636: a command word that is a lone brace or holds a ( ) or backtick means the line was not read the way the
+  // shell reads it (a group, a subshell or a substitution would hide the command): refused, never guessed
+  const head = words[0] as string;
+  if (head === '{' || head === '}' || /[()`]/.test(head))
+    return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
+  // GWP-636: a command word that looks like an option (`--`, `-p`) means a keyword or a wrapper was not read: refused
+  if (head.startsWith('-')) return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
 
   const policyFenced = policyFence(cmd, words, seg, c);
   if (policyFenced) return policyFenced;
@@ -2060,16 +2555,59 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
 
 const shellQuote = (w: string): string => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
 
-function judgeLine(line: string, c: Ctx): GuardVerdict {
-  const nested = substitutions(line);
-  for (const inner of nested) {
-    const v = judgeLine(inner, c);
-    if (v.decision === 'refused') return v;
-  }
+/** GWP-636: a line the lexer cannot read is never run: the guard cannot tell what it would run. */
+const shellSyntaxText = (what: string): string =>
+  `The DevOps guard cannot read this command line (${what}), so it cannot tell what it runs and it was not run. ` +
+  'Write it as plain commands joined by && or ; and close every quote, ( and $( it opens.';
+
+/** Where the shell is: what a `( )` subshell restores when it ends. */
+interface CwdState {
+  cwd: string;
+  tildeCwd: boolean | undefined;
+  unknownCwd: boolean | undefined;
+  homeVars: Set<string>;
+}
+
+const saveCwd = (c: Ctx): CwdState => ({
+  cwd: c.cwd,
+  tildeCwd: c.tildeCwd,
+  unknownCwd: c.unknownCwd,
+  homeVars: new Set(c.homeVars ?? []),
+});
+
+function restoreCwd(c: Ctx, s: CwdState): void {
+  c.cwd = s.cwd;
+  c.tildeCwd = s.tildeCwd;
+  c.unknownCwd = s.unknownCwd;
+  c.homeVars = new Set(s.homeVars);
+}
+
+function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
+  const parsed = parseShellLine(line, { lenient });
+  if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));
   let verdict: GuardVerdict = ok();
   // `cd x && rm -rf y`: the following commands run where the `cd` went (unknown places count as outside)
   const here: Ctx = { ...c, homeVars: new Set(c.homeVars ?? []) };
-  for (const seg of splitSegments(line)) {
+  // GWP-636: the `( )` subshells open at the current segment, with where the shell was at their `(`
+  const open: Array<{ id: number; state: CwdState }> = [];
+  for (const seg of parsed.segments) {
+    let keep = 0;
+    while (keep < open.length && keep < seg.scopes.length && open[keep]?.id === seg.scopes[keep]) keep++;
+    // leaving a subshell: a `cd` inside it does not move the shell outside it
+    if (open.length > keep) {
+      restoreCwd(here, (open[keep] as { state: CwdState }).state);
+      open.length = keep;
+    }
+    for (const id of seg.scopes.slice(keep)) open.push({ id, state: saveCwd(here) });
+    // substitutions and heredoc bodies run where this segment runs
+    for (const inner of seg.subs) {
+      const v = judgeLine(inner, here, lenient);
+      if (v.decision === 'refused') return v;
+    }
+    for (const h of seg.heredocs) {
+      const v = judgeLine(h.body, here, true);
+      if (v.decision === 'refused') return v;
+    }
     const first = baseName(seg.words[0] ?? '');
     // gate-fixes-5 Rework 2: `D=~/x` (also after export/local/declare/readonly): remember whether D may name the box home
     if (c.cfg.pathGrant) {
@@ -2078,8 +2616,11 @@ function judgeLine(line: string, c: Ctx): GuardVerdict {
         : seg.words;
       if (assigns.length && assigns.every((w) => isAssign(w) || /^-[a-zA-Z]+$/.test(w))) {
         for (const w of assigns.filter((x) => isAssign(x))) {
-          const name = w.slice(0, w.indexOf('='));
+          const lhs = w.slice(0, w.indexOf('='));
+          const name = lhs.replace(/(\[.*\])?\+?$/, '');
           const value = w.slice(w.indexOf('=') + 1);
+          // `D+=x` and `D[1]=x` keep what D may already name
+          if (lhs !== name && here.homeVars?.has(name)) continue;
           if (mayBeHome(value, here.homeVars)) here.homeVars?.add(name);
           else here.homeVars?.delete(name);
         }
@@ -2972,7 +3513,11 @@ function scanSegment(seg: Segment, cwd: string, cfg: GuardConfig): GuardVerdict 
 export function scanVerdict(command: string, cfg: GuardConfig, cwd: string, _depth = 0): GuardVerdict | null {
   const hidden = hiddenExpansion(command);
   if (hidden) return refuseScan(`${hidden}`);
-  for (const seg of splitSegments(command)) {
+  const parsed = parseShellLine(command);
+  if (parsed.error) return refuseScan(`A line the guard cannot read (${parsed.error})`);
+  if (parsed.compound)
+    return refuseScan('A subshell, group or shell keyword (( ), { }, if, for, while, case)');
+  for (const seg of parsed.segments) {
     const v = scanSegment(seg, cwd, cfg);
     if (v) return v;
     for (const target of seg.redirects) {

@@ -238,6 +238,11 @@ describe('a read-only scan', () => {
     'npm outdated',
     'npm ls --prefix /tmp',
     'cat a | tee b',
+    // GWP-636: subshells, groups and shell keywords, and lines the guard cannot read
+    '(ls)',
+    '{ ls; }',
+    'if true; then ls; fi',
+    '(ls',
   ];
   it.each(bypasses)('refuses the bypass %s', (command) => {
     const v = run(command, cfg({ secretRoots: ['/home/u/.aom-runner/secrets', '/home/u/.aom-runner/keys'] }));

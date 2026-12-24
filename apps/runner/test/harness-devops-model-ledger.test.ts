@@ -87,10 +87,13 @@ describe('codexLedgerCommand', () => {
     expect(codexLedgerCommand({ command: 42 })).toBeUndefined();
   });
 
-  it('the box overrides hold only keys Codex 0.163 knows (strict-config stops on local_shell and include_apply_patch_tool)', () => {
+  it('the box overrides hold only keys Codex 0.163 and 0.180 know (strict-config stops on local_shell and include_apply_patch_tool)', () => {
     expect(CODEX_BOX_OVERRIDES.map(([k]) => k)).toEqual([
       'features.code_mode',
       'features.apply_patch_freeform',
+      'features.multi_agent',
+      'features.sleep_tool',
+      'features.goals',
     ]);
     expect(CODEX_BOX_OVERRIDES.every(([, v]) => v === false)).toBe(true);
   });

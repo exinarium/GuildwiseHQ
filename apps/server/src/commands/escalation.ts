@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { type ChainLevel, DESK_SUBKIND, type DeskActor, streamId } from '@aom/shared';
+import {
+  type ChainLevel,
+  DESK_SUBKIND,
+  type DeskActor,
+  ownerOnlyOf,
+  type RoutingReason,
+  streamId,
+} from '@aom/shared';
 import { ceoDecisionItemEvents } from '../ceo/decisions.ts';
 import { ceoActive, ceoReachable } from '../ceo/state.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
+import { routeConsultation } from '../consultations/routing.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
@@ -30,6 +39,8 @@ export interface Route {
   /** For messages: who it went to. */
   agentName?: string;
   agentRole?: string;
+  /** GWP-615: why this colleague was picked (stored on the colleague-step consultation). */
+  reason?: RoutingReason;
 }
 
 export interface RouteInput {
@@ -51,10 +62,16 @@ export interface RouteInput {
   subkind?: string | null;
   /** An environment problem: only the owner can fix a host, so it goes straight to the desk. */
   environment?: boolean;
+  /** GWP-615: an owner-only decision (approvals, budgets, rights) is never routed to an agent. */
+  ownerOnly?: boolean;
 }
 
 /** Active, non-DevOps agents of the org on a connected workstation whose runtime is available, least recently busy first. */
-async function onlineAgents(ctx: Ctx, db: Queryable, i: RouteInput): Promise<Row[]> {
+export async function onlineAgents(
+  ctx: Ctx,
+  db: Queryable,
+  i: Pick<RouteInput, 'orgId' | 'projectId' | 'tried' | 'askerAgentId'>,
+): Promise<Row[]> {
   const since = new Date(ctx.clock.now().getTime() - ONLINE_WINDOW_MS);
   const list = await rows(
     db,
@@ -186,34 +203,52 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
   const desk: Route = { routedTo: 'manager', level: 'desk' };
   if (i.from === 'desk' || i.from === 'ceo' || i.askerRole === 'ceo') return desk;
   if (i.environment || i.subkind === DESK_SUBKIND.environmentProblem) return desk;
+  if (i.ownerOnly) return desk;
   if (i.subkind === DESK_SUBKIND.stopLoss && i.from !== 'raise') return desk;
   const agents = await onlineAgents(ctx, db, i);
   const { route: ceo, unreachable } = await ceoRoute(ctx, db, i);
   if (i.from === 'ba' || i.askerRole === 'ba') return ceo ?? desk;
-  if (i.from === 'raise') {
+  if (i.from === 'raise' && i.topic === 'requirements') {
+    // Requirements go to the BA as its own step (then the CEO), unless an active CEO decides in the BA's place.
     const topic = await topicRoute(db, i, agents, !!ceo || !!unreachable);
     if (topic) return topic;
   }
   if (i.from === 'raise' && i.via !== 'ba') {
-    // The card's previous holder (someone else's last handoff), then seniors of the asker's role.
-    const prev = i.cardId
-      ? await one<{ agent_id: string }>(
-          db,
-          `SELECT agent_id FROM card_handoffs WHERE card_id=$1 AND agent_id IS NOT NULL AND agent_id IS DISTINCT FROM $2
-            ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
-          [i.cardId, i.askerAgentId],
-        )
-      : undefined;
-    const holder = agents.find((a) => a.id === prev?.agent_id && a.role_key !== 'ba');
-    if (holder) return asRoute(holder, 'peer');
-    const senior = agents.find((a) => a.seniority === 'senior' && a.role_key === i.askerRole);
-    if (senior) return asRoute(senior, 'peer');
+    // GWP-615: the colleague who knows most (who designed, built, reviewed or tested the card; then the card's previous
+    // holder; then a senior of the fitting role), through the one router of consultations.
+    const route = await routeConsultation(ctx, db, {
+      orgId: i.orgId,
+      askerAgentId: i.askerAgentId,
+      askerRole: i.askerRole,
+      askerCardId: i.cardId,
+      subject: i.cardId ? { cardId: i.cardId } : {},
+      topic: i.topic ?? null,
+      ceoDecides: !!ceo || !!unreachable,
+      exclude: i.tried,
+    });
+    // Only a senior steps in for nobody on the card (today's rule): any agent of the role is left to the next step.
+    const picked = route && route.reason.code !== 'any_of_role' ? route : null;
+    const agent = picked ? agents.find((a) => a.id === picked.agentId) : undefined;
+    // With an active CEO the BA is skipped (the CEO decides what the BA used to answer).
+    if (picked && agent && !(agent.role_key === 'ba' && (ceo || unreachable)))
+      return { ...asRoute(agent, agent.role_key === 'ba' ? 'ba' : 'peer'), reason: picked.reason };
   }
   // With an active CEO the BA is skipped: the CEO decides what the BA used to answer from the ledger.
   if (ceo) return ceo;
   if (unreachable) return desk;
   const ba = agents.find((a) => a.role_key === 'ba');
   return ba ? asRoute(ba, 'ba') : desk;
+}
+
+/** A desk item only the owner may decide: marked owner-only when raised, an approval, or owner-only by its level. */
+export function isOwnerOnlyItem(item: Row): boolean {
+  const data = (item.data ?? {}) as { ownerOnly?: unknown };
+  if (data.ownerOnly) return true;
+  if (item.kind === 'approval') return true;
+  return (
+    ownerOnlyOf({ cls: '', item: { kind: item.kind, subkind: item.subkind ?? null, data: item.data } }) !==
+    null
+  );
 }
 
 /** Ids of the agents already in the item's trail (they are not asked again). */
@@ -345,6 +380,24 @@ const truncate = (s: string, n: number): string => {
 const where = (r: Route): string =>
   r.routedTo === 'manager' ? "the manager's desk" : `${r.agentName} (${r.agentRole})`;
 
+/** The question clock's record that Ada missed the question and a colleague was asked instead (4.10). */
+export interface AdaMissed {
+  at: string;
+  colleagueAgentId: string;
+  colleagueName?: string;
+}
+
+export const adaMissedOf = (item: Row): AdaMissed | null =>
+  ((item.data ?? {}) as { adaMissed?: AdaMissed }).adaMissed ?? null;
+
+const hhmm = (d: Date): string => d.toISOString().slice(11, 16);
+
+/** "Ada could not take it at 10:12; Ivan was asked at 10:12 and did not answer by 10:32". */
+export const adaMissedNote = (m: AdaMissed, now: Date): string => {
+  const at = hhmm(new Date(m.at));
+  return `Ada could not take it at ${at}; ${m.colleagueName ?? 'a colleague'} was asked at ${at} and did not answer by ${hhmm(now)}`;
+};
+
 /** `QuestionEscalated` plus a note on the card thread. `by` is the agent passing it on (null: the system). */
 export async function escalateEvents(
   ctx: Ctx,
@@ -364,19 +417,25 @@ export async function escalateEvents(
         : item.routed_agent_id
           ? await currentLevel(tx, item.routed_agent_id)
           : 'desk';
-  const route: Route = opts.toDesk
-    ? { routedTo: 'manager', level: 'desk' }
-    : await nextRoute(ctx, tx, {
-        orgId: item.org_id,
-        projectId: item.project_id,
-        cardId: item.card_id,
-        askerAgentId: item.asked_by_agent_id,
-        askerRole: item.asked_by_role,
-        from: at,
-        tried: triedAgents(item),
-        topic: item.topic ?? null,
-        subkind: item.subkind ?? null,
-      });
+  // GWP-615 (4.10): Ada already missed this question and a colleague was asked in her place; when the colleague passes
+  // it on, it goes straight to the owner's Desk (not back to Ada), naming who was asked and when.
+  const missed = adaMissedOf(item);
+  const text = missed && !opts.toDesk ? `${note} (${adaMissedNote(missed, ctx.clock.now())})` : note;
+  const route: Route =
+    opts.toDesk || missed
+      ? { routedTo: 'manager', level: 'desk' }
+      : await nextRoute(ctx, tx, {
+          orgId: item.org_id,
+          projectId: item.project_id,
+          cardId: item.card_id,
+          askerAgentId: item.asked_by_agent_id,
+          askerRole: item.asked_by_role,
+          from: at,
+          tried: triedAgents(item),
+          topic: item.topic ?? null,
+          subkind: item.subkind ?? null,
+          ownerOnly: isOwnerOnlyItem(item),
+        });
   // A question reaching the BA or the desk that matches an open one is attached to it, not asked a second time.
   if (route.level !== 'peer') {
     const dup = await findOpenDuplicate(tx, {
@@ -397,7 +456,7 @@ export async function escalateEvents(
           ...(by ? { fromAgentId: by.id } : {}),
           routedTo: route.routedTo,
           ...(route.routedAgentId ? { routedAgentId: route.routedAgentId } : {}),
-          note,
+          note: text,
           chainLevel: route.level,
         },
       },
@@ -411,10 +470,24 @@ export async function escalateEvents(
         card,
         { kind: 'system' },
         'system',
-        `${by ? `${by.name} (${by.role_key})` : 'The question'} passed the question on to ${where(route)}: ${note}`,
+        `${by ? `${by.name} (${by.role_key})` : 'The question'} passed the question on to ${where(route)}: ${text}`,
         { deskItemId: item.id },
       ),
     );
+  // GWP-615: a question passed on to a colleague is asked as a linked read-only consultation when it can be (the same
+  // colleague step as a new question); else today's question shift carries it.
+  if (route.level === 'peer' && route.routedAgentId && item.asked_by_agent_id)
+    await startColleagueStep(ctx, tx, {
+      orgId: item.org_id,
+      projectId: item.project_id ?? null,
+      cardId: item.card_id ?? null,
+      deskItemId: item.id,
+      askerAgentId: item.asked_by_agent_id,
+      colleagueAgentId: route.routedAgentId,
+      question: String(item.body || item.title),
+      options: ((item.options ?? []) as Array<{ label?: string }>).flatMap((o) => (o.label ? [o.label] : [])),
+      routing: route.reason ?? null,
+    });
   return { events, route };
 }
 
@@ -458,6 +531,104 @@ export function endQuestionShift(
 }
 
 /**
+ * The events of answering a desk question: `QuestionAnswered` (cards it blocks go back to the queue unless `keep`), the
+ * feature-scope ledger entry, the card thread note and, for the CEO, the decision item. Used by `aom answer` and by a
+ * consultation that answered the question it carries (GWP-615).
+ */
+export async function answerQuestionEvents(
+  tx: Tx,
+  item: Row,
+  agent: Row,
+  a: { text: string; optionId?: string; keep?: string },
+): Promise<AppendInput[]> {
+  const blocked = await rows<{ card_id: string }>(
+    tx,
+    `SELECT b.card_id FROM card_blockers b JOIN cards c ON c.id = b.card_id
+      WHERE b.desk_item_id = $1 AND c.status = 'blocked'
+        AND NOT EXISTS (SELECT 1 FROM card_blockers o WHERE o.card_id = b.card_id AND o.desk_item_id <> $1)`,
+    [item.id],
+  );
+  const by: DeskActor = { kind: 'agent', agentId: agent.id, role: agent.role_key };
+  // A CEO answer says so wherever it shows: the card thread, the ledger entry (tag) and the desk item.
+  const isCeo = agent.role_key === 'ceo';
+  const threadText = isCeo ? `CEO decision: ${a.text}` : a.text;
+  const entryId = randomUUID();
+  const events: AppendInput[] = [
+    {
+      streamId: streamId.desk(item.id),
+      event: {
+        type: 'QuestionAnswered',
+        payload: {
+          deskItemId: item.id,
+          answer: a.text,
+          ...(a.optionId ? { answerOption: a.optionId } : {}),
+          answeredBy: by,
+          ledgerEntryId: entryId,
+          unblockedCardIds: a.keep ? [] : blocked.map((b) => b.card_id),
+          ...(a.keep ? { keepBlockedUntil: a.keep } : {}),
+        },
+      },
+      actor: agentActor(agent.id),
+      scope: itemScope(item),
+    },
+    {
+      streamId: streamId.ledger(entryId),
+      event: {
+        type: 'LedgerEntryAdded',
+        payload: {
+          entryId,
+          scope: 'feature',
+          ...(item.project_id ? { projectId: item.project_id } : {}),
+          ...(item.card_id ? { cardId: item.card_id } : {}),
+          title: truncate(item.title, 120),
+          body: `Question: ${String(item.title).trim()}\n\n${isCeo ? `Answer (CEO decision, ${agent.name})` : 'Answer'}: ${a.text.trim()}`,
+          tags: isCeo ? ['ceo-decision'] : [],
+          sourceDeskItemId: item.id,
+        },
+      },
+      actor: agentActor(agent.id),
+      scope: itemScope(item),
+    },
+  ];
+  const card = item.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]) : undefined;
+  if (card)
+    events.push(
+      cardMessage(card, { kind: 'agent', agentId: agent.id }, 'answer', threadText, {
+        deskItemId: item.id,
+        answeredBy: `${agent.name} (${agent.role_key})`,
+      }),
+    );
+  events.push(
+    ...(await mergedAnswerNotes(
+      tx,
+      item,
+      blocked.map((b) => b.card_id),
+      { kind: 'agent', agentId: agent.id },
+      threadText,
+      { answeredBy: `${agent.name} (${agent.role_key})` },
+    )),
+  );
+  // The CEO's answer shows on the owner's desk as a decision to acknowledge or correct (informational, no push).
+  if (isCeo)
+    events.push(
+      ...ceoDecisionItemEvents({
+        orgId: item.org_id,
+        projectId: item.project_id ?? null,
+        cardId: item.card_id ?? null,
+        ceoAgentId: agent.id,
+        ceoName: agent.name,
+        cls: 'desk.answer_question',
+        source: 'chain',
+        question: item.title,
+        questionItemId: item.id,
+        decision: a.text,
+        reason: 'The question was routed to the CEO, which answered it.',
+      }),
+    );
+  return events;
+}
+
+/**
  * `aom answer` / `aom escalate` in a question shift. Answering closes the item for every card it blocks and is
  * recorded once as a feature-scope ledger entry attached to the card, attributed to the answering agent, so ledger
  * search and the duplicate check find it (only the manager's answers also become vault decision files);
@@ -490,6 +661,12 @@ export async function applyQuestionReport(
   if (item.routed_agent_id !== agent.id)
     return { accepted: false, error: 'this question is no longer routed to you. Finish now.' };
 
+  if (report.kind === 'answer' && isOwnerOnlyItem(item))
+    return {
+      accepted: false,
+      error:
+        'only the owner decides this (approvals, budgets, rights): pass it on with `aom escalate`. Nobody else may answer it.',
+    };
   if (report.kind === 'answer') {
     const optionId = report.optionId as string | undefined;
     const keep = (report.keepBlockedUntil as string | undefined)?.trim() || undefined;
@@ -501,90 +678,11 @@ export async function applyQuestionReport(
         error:
           'an environment problem is decided by the owner (whether it is fixed or DevOps should fix it): escalate it with `aom escalate`.',
       };
-    const blocked = await rows<{ card_id: string }>(
-      tx,
-      `SELECT b.card_id FROM card_blockers b JOIN cards c ON c.id = b.card_id
-        WHERE b.desk_item_id = $1 AND c.status = 'blocked'
-          AND NOT EXISTS (SELECT 1 FROM card_blockers o WHERE o.card_id = b.card_id AND o.desk_item_id <> $1)`,
-      [item.id],
-    );
-    const by: DeskActor = { kind: 'agent', agentId: agent.id, role: agent.role_key };
-    // A CEO answer says so wherever it shows: the card thread, the ledger entry (tag) and the desk item.
-    const isCeo = agent.role_key === 'ceo';
-    const threadText = isCeo ? `CEO decision: ${report.text as string}` : (report.text as string);
-    const entryId = randomUUID();
-    const events: AppendInput[] = [
-      {
-        streamId: streamId.desk(item.id),
-        event: {
-          type: 'QuestionAnswered',
-          payload: {
-            deskItemId: item.id,
-            answer: report.text as string,
-            ...(optionId ? { answerOption: optionId } : {}),
-            answeredBy: by,
-            ledgerEntryId: entryId,
-            unblockedCardIds: keep ? [] : blocked.map((b) => b.card_id),
-            ...(keep ? { keepBlockedUntil: keep } : {}),
-          },
-        },
-        actor: agentActor(agent.id),
-        scope: itemScope(item),
-      },
-      {
-        streamId: streamId.ledger(entryId),
-        event: {
-          type: 'LedgerEntryAdded',
-          payload: {
-            entryId,
-            scope: 'feature',
-            ...(item.project_id ? { projectId: item.project_id } : {}),
-            ...(item.card_id ? { cardId: item.card_id } : {}),
-            title: truncate(item.title, 120),
-            body: `Question: ${String(item.title).trim()}\n\n${isCeo ? `Answer (CEO decision, ${agent.name})` : 'Answer'}: ${String(report.text).trim()}`,
-            tags: isCeo ? ['ceo-decision'] : [],
-            sourceDeskItemId: item.id,
-          },
-        },
-        actor: agentActor(agent.id),
-        scope: itemScope(item),
-      },
-    ];
-    const card = item.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]) : undefined;
-    if (card)
-      events.push(
-        cardMessage(card, { kind: 'agent', agentId: agent.id }, 'answer', threadText, {
-          deskItemId: item.id,
-          answeredBy: `${agent.name} (${agent.role_key})`,
-        }),
-      );
-    events.push(
-      ...(await mergedAnswerNotes(
-        tx,
-        item,
-        blocked.map((b) => b.card_id),
-        { kind: 'agent', agentId: agent.id },
-        threadText,
-        { answeredBy: `${agent.name} (${agent.role_key})` },
-      )),
-    );
-    // The CEO's answer shows on the owner's desk as a decision to acknowledge or correct (informational, no push).
-    if (isCeo)
-      events.push(
-        ...ceoDecisionItemEvents({
-          orgId: item.org_id,
-          projectId: item.project_id ?? null,
-          cardId: item.card_id ?? null,
-          ceoAgentId: agent.id,
-          ceoName: agent.name,
-          cls: 'desk.answer_question',
-          source: 'chain',
-          question: item.title,
-          questionItemId: item.id,
-          decision: report.text as string,
-          reason: 'The question was routed to the CEO, which answered it.',
-        }),
-      );
+    const events = await answerQuestionEvents(tx, item, agent, {
+      text: report.text as string,
+      ...(optionId ? { optionId } : {}),
+      ...(keep ? { keep } : {}),
+    });
     // A paused merge check: the lane goes on (the delivery sweep sends its next job).
     if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) events.push(...(await laneResumedEvents(tx, item)));
     await ctx.store.append(events, { tx });

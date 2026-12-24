@@ -6,7 +6,7 @@ import {
 } from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
-import { landedSql } from './dependencies.ts';
+import { actsAsSql, holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
 import { projectHeldSql } from './project-hold.ts';
 
 /** A runner that has not been heard from for this long counts as offline. */
@@ -288,8 +288,10 @@ WHERE c.status = 'queued'
            -- Order is a hard rule (Lean Team v3): at every stage except planning and design a card waits for its dependencies
            -- to have LANDED (done, cancelled or finalized with a merge: dependencies.ts). The design stage waits only while
            -- it would have to cut a card branch (no worktree yet), as before; the exception below keeps it going read-only.
-           -- orderHoldsStage (dependencies.ts) mirrors this rule for the board's verdict: change both together.
+           -- dependencyHoldsStage (dependencies.ts) mirrors this rule for the board's verdict: change both together.
+           -- An 'only the order' dependency holds only at Finalize (holdsAtStageSql): the card is built ahead.
            AND c.stage <> 'planning'
+           AND ${holdsAtStageSql('d', 'c')}
            AND (c.stage NOT LIKE 'investigate%'
                 OR (c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL))
            AND NOT ${landedSql('dc')}
@@ -300,16 +302,18 @@ WHERE c.status = 'queued'
                     AND c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL
                     AND EXISTS (SELECT 1 FROM workstation_capabilities wc
                                  WHERE wc.workstation_id = $6 AND '${READONLY_DESIGN_CAPABILITY}' = ANY (wc.capabilities))))
+  -- A card verified before an 'only the order' dependency landed goes back for its re-check (order-gate.ts), never to the merge.
+  AND NOT (c.stage = 'finalize' AND ${orderRecheckDueSql('c')})
   -- A design review (code v9) goes only to runners whose CLI can report it (an older one has no aom design-review).
   AND (c.stage <> '${DESIGN_REVIEW_STAGE}' OR EXISTS (SELECT 1 FROM workstation_capabilities wc
                                      WHERE wc.workstation_id = $6 AND '${DESIGN_REVIEW_CAPABILITY}' = ANY (wc.capabilities)))
   -- A project that posts as an app goes only to runners that understand post-as (an older one would commit as the owner).
   AND (p.post_as IS NULL OR EXISTS (SELECT 1 FROM workstation_capabilities wc
                                      WHERE wc.workstation_id = $6 AND '${POST_AS_CAPABILITY}' = ANY (wc.capabilities)))
-  -- A design held until its dependencies land (assumption review pending) waits for all of them.
+  -- A design held until its dependencies land (assumption review pending) waits for all its 'needs the code' ones.
   AND NOT (COALESCE(c.design_review->>'state', '') = 'waiting' AND EXISTS (
         SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-         WHERE d.card_id = c.id AND NOT ${landedSql('dc')}))
+         WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')}))
   ${cardFilter}
 ORDER BY
   -- 0. cards this agent holds affinity to resume before any new work

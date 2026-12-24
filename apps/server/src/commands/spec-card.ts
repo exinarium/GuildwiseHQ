@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   type CreateCardRequest,
+  type DependencyKind,
+  dependencyKindOf,
   emptyFields,
   fieldCatalogue,
   graphRepoKey,
@@ -14,6 +16,7 @@ import {
   SpecCardDataSchema,
   type SpecCardSplitChild,
   type SpecCardTask,
+  splitDependsOn,
   streamId,
   workflowHasDesignStage,
   workflowSupportsInvestigationOnly,
@@ -395,7 +398,7 @@ async function planSplit(
       problems.push(`${at}: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }
-    for (const d of child.dependsOn ?? [])
+    for (const { child: d } of splitDependsOn(child))
       if (d > i) problems.push(`${at}: dependsOn ${d} is not an earlier child (children before it: ${i})`);
     const cardType = child.cardType ?? card.card_type;
     const sameType = cardType === card.card_type;
@@ -466,6 +469,13 @@ async function planSplit(
   return problems.length ? { problems } : { plans };
 }
 
+/** The 'only the order' entries of a list of orders, for `dependencyKinds` (a missing entry is 'code'). */
+function kindsOf(orders: Array<[string, unknown]>): Record<string, DependencyKind> {
+  return Object.fromEntries(
+    orders.filter(([, k]) => dependencyKindOf(k) === 'order').map(([id]) => [id, 'order']),
+  );
+}
+
 /** Origins that mean something to the code that reads `parent_card_id`: a split child is a plain card of its parent's origin. */
 const PARENT_LINK_ORIGINS = new Set(['test_failure', 'full_suite', 'regression', 'subworkflow']);
 
@@ -519,13 +529,23 @@ async function applySplit(
   // The parent's own prerequisites move to the children that start the work (the roots), and what waited on the parent
   // waits on the children that end it (the leaves): a cancelled card counts as landed, so without this a split would
   // start the children early and free the parent's dependents at once.
-  const parentDeps = (
-    await rows(tx, 'SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [card.id])
-  ).map((d) => d.depends_on_card_id as string);
+  const parentOrders = await rows(
+    tx,
+    'SELECT depends_on_card_id, kind FROM card_dependencies WHERE card_id=$1',
+    [card.id],
+  );
+  const parentDeps = parentOrders.map((d) => d.depends_on_card_id as string);
+  const parentKinds = kindsOf(parentOrders.map((d) => [d.depends_on_card_id as string, d.kind]));
   await tx.query('SAVEPOINT spec_split');
   try {
     const made: Array<{ id: string; ref: string; title: string; repo: string }> = [];
     for (const [i, plan] of planned.plans.entries()) {
+      const own = splitDependsOn(plan.child).map((d) => ({
+        id: (made[d.child - 1] as { id: string }).id,
+        kind: d.kind,
+      }));
+      // A root inherits the parent's orders with their kinds; a child that waits on earlier children has the BA's kinds.
+      const dependencyKinds = own.length ? kindsOf(own.map((d) => [d.id, d.kind])) : parentKinds;
       const made1 = await createCardIn(
         ctx,
         tx,
@@ -545,9 +565,8 @@ async function applySplit(
             : {}),
           ...(card.completion_action ? { completionAction: card.completion_action } : {}),
           ...(plan.workflowKey ? { workflowKey: plan.workflowKey } : {}),
-          dependencies: (plan.child.dependsOn ?? []).length
-            ? [...new Set(plan.child.dependsOn ?? [])].map((d) => (made[d - 1] as { id: string }).id)
-            : parentDeps,
+          dependencies: own.length ? own.map((d) => d.id) : parentDeps,
+          ...(Object.keys(dependencyKinds).length ? { dependencyKinds } : {}),
           specify: true,
         },
         {
@@ -568,11 +587,11 @@ async function applySplit(
       );
       made.push({ id: made1.cardId, ref: made1.ref, title: plan.child.title, repo: plan.child.repo });
     }
-    const dependedOn = new Set(planned.plans.flatMap((p) => p.child.dependsOn ?? []));
+    const dependedOn = new Set(planned.plans.flatMap((p) => splitDependsOn(p.child).map((d) => d.child)));
     const leaves = made.filter((_, i) => !dependedOn.has(i + 1)).map((c) => c.id);
     const downstream = await rows(
       tx,
-      `SELECT c.id, c.org_id, c.project_id FROM card_dependencies d JOIN cards c ON c.id = d.card_id
+      `SELECT c.id, c.org_id, c.project_id, d.kind FROM card_dependencies d JOIN cards c ON c.id = d.card_id
         WHERE d.depends_on_card_id=$1 AND c.status NOT IN ('done','cancelled')`,
       [card.id],
     );
@@ -580,6 +599,8 @@ async function applySplit(
       const current = (
         await rows(tx, 'SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [down.id])
       ).map((d) => d.depends_on_card_id as string);
+      // Each leaf takes the kind the downstream card had on the parent (a leaf it already waited on keeps its own row).
+      const leafKinds = kindsOf(leaves.filter((l) => !current.includes(l)).map((l) => [l, down.kind]));
       await ctx.store.append(
         [
           {
@@ -588,7 +609,10 @@ async function applySplit(
               type: 'CardUpdated',
               payload: {
                 cardId: down.id,
-                changes: { dependencies: [...new Set([...current.filter((d) => d !== card.id), ...leaves])] },
+                changes: {
+                  dependencies: [...new Set([...current.filter((d) => d !== card.id), ...leaves])],
+                  ...(Object.keys(leafKinds).length ? { dependencyKinds: leafKinds } : {}),
+                },
               },
             },
             actor,

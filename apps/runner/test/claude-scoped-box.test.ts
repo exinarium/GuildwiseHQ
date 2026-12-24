@@ -23,7 +23,7 @@ import {
   scopedClaudeEnv,
   scopedClaudeSandbox,
 } from '../src/adapters/claude-scoped-box.ts';
-import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { modelProxyPlan, vertexUpstream } from '../src/box/launch.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
@@ -632,6 +632,15 @@ describe('Claude Code: chats of a path-limited agent run in the runner box', () 
           expect(l.sandbox.writeScope).toEqual({ dirs: [], files: [] });
           expect(l.sandbox.mayCommit).toBe(false);
           expect(l.aomOnlyShell).toBe(true);
+          // GWP-638: the CLI of the chat gets no variable that makes bash run a startup file or an imported function
+          const env = harnessCliEnv({
+            ...l,
+            cmd: {
+              ...l.cmd,
+              env: { ...l.cmd.env, BASH_ENV: '/h/x', ENV: '/h/y', 'BASH_FUNC_aom%%': '() { :; }' },
+            },
+          });
+          for (const k of ['BASH_ENV', 'ENV', 'BASH_FUNC_aom%%']) expect(env[k], k).toBeUndefined();
         }
       });
 

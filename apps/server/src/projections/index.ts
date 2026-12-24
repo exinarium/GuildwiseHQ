@@ -8,7 +8,7 @@ import { blogProjectors } from './blog.ts';
 import { boardProjectors } from './board.ts';
 import { bootstrapProjectors } from './bootstrap.ts';
 import { capabilityProjectors } from './capabilities.ts';
-import { cardProjectors, releaseHeldDesigns } from './cards.ts';
+import { cardProjectors, markLanded, releaseHeldDesigns } from './cards.ts';
 import { catalogueProjectors } from './catalogue.ts';
 import { ceoProjectors } from './ceo.ts';
 import { ceoFrontDoorProjectors } from './ceo-front-door.ts';
@@ -206,6 +206,8 @@ export function buildProjectors(): ProjectorMap {
       map[type] = list;
     }
   }
+  // Every event may land a card (done, cancelled, merged): stamp `landed_at` before the held designs are released.
+  for (const type of Object.keys(map)) map[type]?.push((tx, e) => markLanded(tx, e));
   for (const type of RELEASES_HELD_DESIGNS) {
     const list = map[type] ?? [];
     list.push((tx, e) => releaseHeldDesigns(tx, e));

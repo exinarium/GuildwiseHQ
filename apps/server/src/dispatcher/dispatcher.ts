@@ -7,6 +7,7 @@ import { withCommitAs } from '../commands/commit-as.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
 import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { testEnvironmentPass } from '../commands/test-environments.ts';
+import { consultChainPass } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { DISPATCH_LOCK_ID } from '../db/tx.ts';
@@ -36,6 +37,7 @@ import { type ClaimResult, claim } from './claim.ts';
 import { consultationPass } from './consultations.ts';
 import { devopsPass } from './devops.ts';
 import { EndpointLoad } from './endpoint-load.ts';
+import { orderGatePass } from './order-gate.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';
@@ -74,6 +76,7 @@ const TRIGGER_TYPES = new Set([
   'RebaseConflict',
   'InternalRefInHistory',
   'RequirementGapKeptOpen',
+  'DependencyRecheckDue',
   'CardMovedByManager',
   'CardReopened',
   'CardFinalized',
@@ -297,6 +300,8 @@ export class Dispatcher {
     const nowMs = this.ctx.clock.now().getTime();
     // Phases first: the requests, cards and tasks it creates are dispatched in this same pass.
     await this.safely('phase', () => phasePass(this.ctx), undefined);
+    // 'Only the order' cards whose dependency landed after they were verified go back to be checked again with it.
+    await this.safely('order-gate', () => orderGatePass(this.ctx), 0);
     await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);
     // The regression loop files its DevOps requests and reruns before the claims, so they are dispatched in this pass.
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);
@@ -462,6 +467,8 @@ export class Dispatcher {
     );
     await this.safely('ceo', () => ceoPass(this.ctx), undefined);
     // Consultations run in their own reserved capacity: never given the build limit (`full`) and never counted.
+    // The chain's time limit per step: a colleague step nobody took up goes on to Ada, then the owner.
+    await this.safely('consultation-chain', () => consultChainPass(this.ctx), []);
     await this.safely('consultation', () => consultationPass(this.ctx, cooling, endpoints), []);
     // Delivery: merge triggers that are due become deploy requests; deploys nobody collected expire (never throws).
     await deliveryPass(this.ctx).catch((err) => this.ctx.log.error({ err }, 'delivery pass failed'));

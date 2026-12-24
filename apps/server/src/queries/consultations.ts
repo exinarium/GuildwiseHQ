@@ -29,7 +29,7 @@ export async function cardConsultations(
             (SELECT a.name FROM consultation_turns t JOIN agents a ON a.id = t.author_agent_id
               WHERE t.consultation_id = c.id AND t.role = 'answerer' ORDER BY t.event_seq DESC LIMIT 1) AS answered_by
        FROM consultations c
-      WHERE c.card_id = $1
+      WHERE (c.card_id = $1 OR c.asker_card_id = $1)
       ORDER BY (c.status = 'ended'), c.opened_at DESC, c.id
       LIMIT $2`,
     [cardId, limit],

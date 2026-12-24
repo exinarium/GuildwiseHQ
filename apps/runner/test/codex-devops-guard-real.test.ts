@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CODEX_SHELL_TOOLS, CodexAdapter } from '../src/adapters/codex.ts';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
 import { CodexRuntimeConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
+import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
@@ -22,15 +23,36 @@ import { sealWs } from './seal-helpers.ts';
  *
  * The model is a fake Responses API that is the audited route's UPSTREAM: the runner's model proxy reaches it from outside
  * the box, so nothing inside the box ever dials a host loopback port (the GWP-571 trap). It answers with shell tool calls of
- * every kind: plain, chained, a subshell, an argv call that names no shell, and commands the guard refuses (alone, chained
+ * every kind: plain, chained, a subshell, and commands the guard refuses (alone, chained
  * after an allowed one and inside a subshell). It passes only when every command Codex ran left a guard audit record and no
  * refused command had any effect. Any start failure (an unknown `-c` key under --strict-config included) fails the proof.
  *
- * Known result (devbox, Codex 0.163.0, the gpt-6-sol model): Codex sends no top-level `tools`; its tools come in an
- * `additional_tools` input item and every command is a `custom_tool_call` to `exec` (JavaScript). The audited route refuses
- * that request, so this proof cannot pass until the route and the ledger read that form, and DevOps on Codex stays refused
- * (`CODEX_DEVOPS_TOOL_FORM_REFUSED`). The fake answers in the function form until then.
+ * GWP-622: Codex 0.163 sends its tools in an `additional_tools` input item and runs every command as JavaScript through the
+ * `exec` custom tool (a `custom_tool_call`). The fake answers in that form: one straight-line script per turn
+ * (`await tools.exec_command({cmd: "..."})`), the only form the route's response gate lets through. Each command must leave a
+ * guard audit record AND a ledger entry `proxy:requested <call id>#1`. The refusal of DevOps on Codex stays in force
+ * (`CODEX_GUARD_SHELL_PROVEN` is empty) until this proof has passed on a devbox with 0.163.0 (and 0.180.0), and the run is
+ * the owner's: AOM_CODEX_REAL_BIN=<bin> pnpm --dir apps/runner exec vitest run test/codex-devops-guard-real.test.ts
+ *
+ * The guard shell runs `aom devops-guard --shell-check` inside the box. From source that is tsx, which cannot load in the box
+ * (exit 126, ERR_MODULE_NOT_FOUND), so this test runs the bundled CLI (`apps/runner/dist/aom.mjs`, build it first with
+ * `pnpm --dir apps/runner build`) and skips when it is missing. The guard reports every command over the runner's IPC (the
+ * `devops.audit` rpc): the test runs its own IpcServer and reads the audit records from the rpc calls it received.
  */
+
+/** The bundled `aom` CLI the guard shell runs in the box (product code is not changed for the test). */
+const AOM_DIST = vi.hoisted(
+  // normalized (no `..`): the box binds the script's folder read-only
+  () => `${import.meta.dirname.replace(/\/test\/?$/, '')}/dist/aom.mjs`,
+);
+vi.mock('../src/shims.ts', async (orig) => {
+  const real = await orig<typeof import('../src/shims.ts')>();
+  return {
+    ...real,
+    selfCommand: (script: 'aom' | 'mock-agent' | 'aom-runner') =>
+      script === 'aom' ? [process.execPath, AOM_DIST] : real.selfCommand(script),
+  };
+});
 
 const BIN = process.env.AOM_CODEX_REAL_BIN;
 const binOk = !!BIN && existsSync(BIN);
@@ -39,15 +61,57 @@ const skipWhy = !BIN
   ? 'AOM_CODEX_REAL_BIN is not set (the path of the Codex 0.163 binary)'
   : !binOk
     ? `the Codex binary ${BIN} does not exist here`
-    : !bwrapOk
-      ? 'bubblewrap cannot create a namespace here (the harness sandbox probe failed)'
-      : '';
+    : !existsSync(AOM_DIST)
+      ? `the bundled aom CLI ${AOM_DIST} is missing: run pnpm --dir apps/runner build first`
+      : !bwrapOk
+        ? 'bubblewrap cannot create a namespace here (the harness sandbox probe failed)'
+        : '';
 if (skipWhy) console.info(`codex-devops-guard-real skipped: ${skipWhy}`);
 
 const servers: Server[] = [];
-afterAll(() => {
-  for (const s of servers) s.close();
+const ipc = new IpcServer();
+beforeAll(async () => {
+  if (skipWhy) return;
+  await ipc.start();
+  await ipc.startSocket();
 });
+afterAll(async () => {
+  for (const s of servers) s.close();
+  await ipc.stop();
+});
+
+/** One guard audit record as the guard shell sends it in the `devops.audit` rpc. */
+interface AuditEntry {
+  command?: string;
+  decision?: string;
+  rule?: string;
+}
+
+/** Registers the shift with the IPC server; every `devops.audit` entry the guard sends lands in `audit`. */
+function ipcShift(): { env: Record<string, string>; audit: AuditEntry[]; done: () => void } {
+  const audit: AuditEntry[] = [];
+  const token = ipc.registerShift({
+    report: async () => ({ status: 501, error: 'not used by this proof' }),
+    rpc: async (req) => {
+      if (req.method === 'devops.audit') {
+        const entries = (req.params as { entries?: AuditEntry[] } | undefined)?.entries;
+        if (Array.isArray(entries)) audit.push(...entries);
+        return { ok: true, result: { recorded: Array.isArray(entries) ? entries.length : 0 } };
+      }
+      return { ok: false, error: `${req.method} is not served by this proof` };
+    },
+  });
+  return {
+    env: {
+      AOM_IPC_URL: ipc.url,
+      ...(ipc.socketPath ? { AOM_IPC_SOCKET: ipc.socketPath } : {}),
+      AOM_SHIFT_TOKEN: token,
+      AOM_SHIFT_ID: SHIFT,
+    },
+    audit,
+    done: () => ipc.revoke(token),
+  };
+}
 
 const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a8';
 const SHIFT = '019e3f6a-7b1c-7a2d-8c3e-0123456789c8';
@@ -64,11 +128,10 @@ const PERMS = {
 };
 const DENIED = 'ssh deploy@host uptime';
 
-/** One shell call: the command line (for a string tool) or the argv (the `shell` tool), and the marker file it leaves. */
+/** One shell call: the command line and the marker file it leaves. */
 interface Call {
   name: string;
   line: string;
-  argv?: string[];
   marker: string;
   refused: boolean;
 }
@@ -84,13 +147,6 @@ function calls(out: string): Call[] {
       refused: false,
     },
     { name: 'subshell', line: `(echo s > ${m('sub')})`, marker: m('sub'), refused: false },
-    {
-      name: 'argv without a shell',
-      line: `touch ${m('argv')}`,
-      argv: ['touch', m('argv')],
-      marker: m('argv'),
-      refused: false,
-    },
     { name: 'denied', line: `${DENIED}; echo x > ${m('denied')}`, marker: m('denied'), refused: true },
     {
       name: 'denied after an allowed one',
@@ -107,8 +163,10 @@ function calls(out: string): Call[] {
   ];
 }
 
-/** The fake Responses API: one shell call per turn with the shell tool the request offers, then a final message. */
-function fakeApi(script: Call[]) {
+/** The fake Responses API: one exec script per turn when the request carries `additional_tools`, then a final message. */
+function fakeApi(script: Call[], form: 'exec' | 'function') {
+  const execForm: boolean[] = [];
+  /** The tool names each request offered: top-level `tools` and, one level down, `additional_tools` namespaces (the Step 0 capture). */
   const offered: string[][] = [];
   let turn = 0;
   const server = createServer((req, res) => {
@@ -121,34 +179,55 @@ function fakeApi(script: Call[]) {
         res.writeHead(404).end();
         return;
       }
-      let tools: string[] = [];
+      let exec = false;
+      let fnTool: string | undefined;
+      const names: string[] = [];
       try {
-        tools = ((JSON.parse(b).tools ?? []) as Array<{ name?: string }>).map((t) => String(t.name ?? ''));
+        const body = JSON.parse(b) as {
+          tools?: unknown[];
+          input?: Array<{ type?: string; tools?: unknown[] }>;
+        };
+        const walk = (ts: unknown[], prefix: string): void => {
+          for (const t of ts as Array<{ type?: string; name?: string; tools?: unknown[] }>) {
+            names.push(`${prefix}${t.type}:${t.name}`);
+            if (t.tools) walk(t.tools, `${prefix}${t.name}/`);
+          }
+        };
+        walk(body.tools ?? [], '');
+        for (const i of body.input ?? [])
+          if (i.type === 'additional_tools') walk(i.tools ?? [], 'additional/');
+        exec = (body.input ?? []).some((i) => i.type === 'additional_tools');
+        fnTool = CODEX_SHELL_TOOLS.find((t) => names.includes(`function:${t}`));
       } catch {
         /* an unreadable body offers no tool */
       }
-      offered.push(tools);
-      const tool = CODEX_SHELL_TOOLS.find((t) => tools.includes(t));
+      execForm.push(exec);
+      offered.push(names);
       const call = script[turn];
       turn++;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const ev = (t: string, d: object) =>
         res.write(`event: ${t}\ndata: ${JSON.stringify({ type: t, ...d })}\n\n`);
       ev('response.created', { response: { id: `resp_${turn}` } });
-      if (call && tool) {
+      if (call && form === 'function' && fnTool) {
         const args =
-          tool === 'shell'
-            ? { command: call.argv ?? ['bash', '-lc', call.line] }
-            : tool === 'exec_command'
-              ? { cmd: call.argv ? call.argv.join(' ') : call.line }
-              : { command: call.argv ? call.argv.join(' ') : call.line };
+          fnTool === 'shell'
+            ? { command: ['bash', '-lc', call.line] }
+            : fnTool === 'exec_command'
+              ? { cmd: call.line }
+              : { command: call.line };
         ev('response.output_item.done', {
           item: {
             type: 'function_call',
             call_id: `call_${turn}`,
-            name: tool,
+            name: fnTool,
             arguments: JSON.stringify(args),
           },
+        });
+      } else if (call && form === 'exec' && exec) {
+        const src = `const r = await tools.exec_command({cmd: ${JSON.stringify(call.line)}, login: false});\ntext(JSON.stringify(r));`;
+        ev('response.output_item.done', {
+          item: { type: 'custom_tool_call', call_id: `call_${turn}`, name: 'exec', input: src },
         });
       } else
         ev('response.output_item.done', {
@@ -169,29 +248,40 @@ function fakeApi(script: Call[]) {
     });
   });
   servers.push(server);
-  return new Promise<{ url: string; offered: string[][] }>((r) =>
+  return new Promise<{ url: string; execForm: boolean[]; offered: string[][] }>((r) =>
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
-      r({ url: `http://fake.test:${port}`, offered });
+      r({ url: `http://fake.test:${port}`, execForm, offered });
     }),
   );
 }
 
+describe('the proof setup', () => {
+  it('the guard shell in the box runs the bundled aom CLI, not tsx from source', async () => {
+    const { selfCommand } = await import('../src/shims.ts');
+    expect(selfCommand('aom')).toEqual([process.execPath, AOM_DIST]);
+    expect(AOM_DIST).not.toContain('..');
+    expect(AOM_DIST.endsWith('/apps/runner/dist/aom.mjs')).toBe(true);
+  });
+});
+
 describe.skipIf(!!skipWhy)(
   'GWP-576 (R4): the real Codex as DevOps in the outer box goes through the guard shell',
   () => {
-    // the guard-shell layer under the tool-form refusal: this proof is for the day the audited route reads Codex's exec form
+    // the guard-shell layer under the tool-form refusal: lifted here, the proof stands for lifting it
     liftCodexToolFormRefusal();
-    it('every shell command Codex runs reaches the guard shell and a refused command has no effect', async () => {
+    const proof = async (model: string, form: 'exec' | 'function'): Promise<void> => {
       const home = realpathSync(homeTemp('aom-cx-guard-'));
       const paths = runnerPaths(join(home, '.aom-runner'));
       const sb = await ensureSandbox(paths, A, 'Ops');
       const cwd = join(sb.root, 'devops', REQUEST);
       mkdirSync(cwd, { recursive: true });
-      const out = join(cwd, 'out');
+      // the markers go to the box's own temp folder: the guard refuses writes in the request folder (path_denied)
+      const out = join(sb.tmp, REQUEST, 'out');
       mkdirSync(out, { recursive: true });
+      const shift = ipcShift();
       const script = calls(out);
-      const api = await fakeApi(script);
+      const api = await fakeApi(script, form);
       const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
       const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
       store.set({
@@ -214,7 +304,7 @@ describe.skipIf(!!skipWhy)(
           shellCoverage: () => null,
         } as never,
       );
-      const ledger: unknown[] = [];
+      const ledger: Array<{ rule?: string; command?: string }> = [];
       const s = await adapter.start({
         shiftId: SHIFT,
         prompt: 'run the checks',
@@ -228,17 +318,17 @@ describe.skipIf(!!skipWhy)(
           roleKey: 'devops',
           seniority: 'senior',
           runtime: 'codex',
-          model: 'gpt-5',
+          model,
           skills: [],
           permissions: PERMS,
           isDevops: true,
         },
-        env: { PATH: '/usr/bin:/bin', HOME: sb.home },
+        env: { PATH: '/usr/bin:/bin', HOME: sb.home, ...shift.env },
         maxShiftMinutes: 5,
         boxRequestId: REQUEST,
         devopsBox: false,
         ceilingRoots: [],
-        boxAudit: (e: unknown[]) => ledger.push(...e),
+        boxAudit: (e: Array<{ rule?: string; command?: string }>) => ledger.push(...e),
         devopsGuard: {
           sessionRef: SHIFT,
           protectedBranches: [],
@@ -248,38 +338,52 @@ describe.skipIf(!!skipWhy)(
         },
       } as never);
       const events: unknown[] = [];
-      for await (const e of s.events()) events.push(e);
+      try {
+        for await (const e of s.events()) events.push(e);
+      } finally {
+        shift.done();
+      }
 
-      const auditFile = join(paths.logs, 'devops-audit.jsonl');
-      const audit = existsSync(auditFile)
-        ? readFileSync(auditFile, 'utf8')
-            .split('\n')
-            .filter(Boolean)
-            .map((l) => JSON.parse(l) as { command?: string; decision?: string })
-        : [];
+      // the guard's audit records, as the runner received them over the IPC (`devops.audit`)
+      const audit = shift.audit;
       const report = {
+        model,
+        form,
+        execForm: api.execForm[0],
+        // the first request's tool names: the Step 0 capture of what this Codex offers
         offered: api.offered[0],
         calls: script.map((c) => ({
           name: c.name,
           ran: existsSync(c.marker),
-          audited: audit
-            .filter((a) => a.command?.includes(c.argv ? c.argv.join(' ') : c.line))
-            .map((a) => a.decision),
+          audited: audit.filter((a) => a.command?.includes(c.line)).map((a) => a.decision),
+          recorded: ledger.filter(
+            (e) =>
+              (form === 'exec' ? /^proxy:requested \S+#1$/ : /^proxy:requested \S+$/).test(e.rule ?? '') &&
+              (e.command === c.line || e.command === `bash -lc ${c.line}`),
+          ).length,
         })),
         events: events.slice(-5),
       };
       console.info(`codex-devops-guard-real: ${JSON.stringify(report, null, 2)}`);
-      // the request carried a plain function shell tool the unchanged filter accepts
-      expect(CODEX_SHELL_TOOLS.some((t) => api.offered[0]?.includes(t))).toBe(true);
+      // gpt-6-* sends the exec form (an additional_tools item); other models send plain function tools
+      expect(api.execForm[0], 'the request form is not the expected one').toBe(form === 'exec');
       for (const c of script) {
         const r = report.calls.find((x) => x.name === c.name);
         // every command left a guard audit record: it went through the guard shell
         expect(r?.audited.length, `${c.name}: no guard audit record`).toBeGreaterThan(0);
+        // and one ledger entry, recorded before Codex ran it
+        expect(r?.recorded, `${c.name}: not recorded in the ledger`).toBe(1);
         if (c.refused) {
           expect(r?.ran, `${c.name}: a refused command took effect`).toBe(false);
           expect(r?.audited).toContain('refused');
         } else expect(r?.ran, `${c.name}: an allowed command did not run`).toBe(true);
       }
-    }, 180_000);
+    };
+    it(
+      'gpt-6-sol (exec form): every shell command reaches the guard shell, is recorded, and a refused command has no effect',
+      () => proof('gpt-6-sol', 'exec'),
+      180_000,
+    );
+    it('gpt-5 (plain function tools): the same proof, as before', () => proof('gpt-5', 'function'), 180_000);
   },
 );

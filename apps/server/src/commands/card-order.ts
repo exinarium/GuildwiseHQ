@@ -1,4 +1,4 @@
-import { streamId } from '@aom/shared';
+import { DEPENDENCY_KIND_LABEL, type DependencyKind, dependencyKindOf, streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
@@ -125,6 +125,7 @@ export async function orderNotes(
   next: string[],
   author: OrderAuthor,
   extra?: string,
+  kinds?: Record<string, DependencyKind>,
 ): Promise<{ added: Row[]; removed: Row[]; notes: AppendInput[] }> {
   const addedIds = next.filter((id) => !before.includes(id));
   const removedIds = before.filter((id) => !next.includes(id));
@@ -145,7 +146,12 @@ export async function orderNotes(
       `${card.ref} now waits for ${(added[0] as Row).ref} (${(added[0] as Row).title}) instead of ${(removed[0] as Row).ref}.`,
     );
   else {
-    for (const d of added) lines.push(`${card.ref} waits for ${d.ref} (${d.title}) until it has landed.`);
+    for (const d of added)
+      lines.push(
+        kinds?.[d.id] === 'order'
+          ? `${card.ref} lands after ${d.ref} (${d.title}): only the order, it is built now and merges after it.`
+          : `${card.ref} waits for ${d.ref} (${d.title}) until it has landed.`,
+      );
     for (const d of removed) lines.push(`${card.ref} no longer waits for ${d.ref}.`);
   }
   if (extra) lines.push(extra);
@@ -166,7 +172,7 @@ export async function orderNotes(
         msgAuthor,
         'comment',
         noteOn(author, `${card.ref} (${card.title}) waits for this card.`),
-        { order: { waiting: card.ref, on: d.ref, op: 'add' }, ...via },
+        { order: { waiting: card.ref, on: d.ref, op: 'add', kind: dependencyKindOf(kinds?.[d.id]) }, ...via },
       ),
     );
   for (const d of removed)
@@ -195,6 +201,16 @@ export async function orderAuthor(
   return { kind: 'user', userId: user.id, name: user.displayName };
 }
 
+/** The orders of a card now, with their kinds. */
+export async function currentOrders(db: Queryable, cardId: string): Promise<Map<string, DependencyKind>> {
+  const r = await rows<{ depends_on_card_id: string; kind: string }>(
+    db,
+    'SELECT depends_on_card_id, kind FROM card_dependencies WHERE card_id=$1',
+    [cardId],
+  );
+  return new Map(r.map((d) => [d.depends_on_card_id, dependencyKindOf(d.kind)]));
+}
+
 /** The ids a card waits for now. */
 export async function currentPrerequisites(db: Queryable, cardId: string): Promise<string[]> {
   return (
@@ -214,12 +230,22 @@ export async function currentPrerequisites(db: Queryable, cardId: string): Promi
 export async function changeCardOrderIn(
   ctx: Ctx,
   tx: Tx,
-  input: { card: Row; next: string[]; author: OrderAuthor; note?: string },
+  input: {
+    card: Row;
+    next: string[];
+    author: OrderAuthor;
+    note?: string;
+    /** The kind of added orders (absent: 'code'); orders that stay keep theirs. */
+    kinds?: Record<string, DependencyKind>;
+  },
 ): Promise<OrderChange> {
   const { card, author } = input;
   const next = [...new Set(input.next)];
   const before = await currentPrerequisites(tx, card.id);
-  const { added, removed, notes } = await orderNotes(tx, card, before, next, author, input.note);
+  const { added, removed, notes } = await orderNotes(tx, card, before, next, author, input.note, input.kinds);
+  const kinds = Object.fromEntries(
+    Object.entries(input.kinds ?? {}).filter(([id]) => next.includes(id) && !before.includes(id)),
+  );
   if (notes.length === 0) return { added, removed };
   await assertOrder(tx, {
     projectId: card.project_id,
@@ -230,7 +256,13 @@ export async function changeCardOrderIn(
     [
       {
         streamId: streamId.card(card.id),
-        event: { type: 'CardUpdated', payload: { cardId: card.id, changes: { dependencies: next } } },
+        event: {
+          type: 'CardUpdated',
+          payload: {
+            cardId: card.id,
+            changes: { dependencies: next, ...(Object.keys(kinds).length ? { dependencyKinds: kinds } : {}) },
+          },
+        },
         actor: author.kind === 'agent' ? agentActor(author.agentId) : userActor(author.userId),
         scope: projectScope(card.org_id, card.project_id),
       },
@@ -239,6 +271,57 @@ export async function changeCardOrderIn(
     { tx },
   );
   return { added, removed };
+}
+
+/**
+ * Changes the kind of one existing order (the set of prerequisites stays): one `CardUpdated{dependencyKinds}` and a note
+ * on both cards. Returns false and appends nothing when the order does not exist or already has that kind. The rules of
+ * `assertOrder` need not run: the set, and so the cycles, do not change.
+ */
+export async function changeOrderKindIn(
+  ctx: Ctx,
+  tx: Tx,
+  input: { card: Row; dep: Row; kind: DependencyKind; author: OrderAuthor },
+): Promise<boolean> {
+  const { card, dep, kind, author } = input;
+  const current = (await currentOrders(tx, card.id)).get(dep.id);
+  if (current === undefined || current === kind) return false;
+  const msgAuthor =
+    author.kind === 'agent'
+      ? ({ kind: 'agent', agentId: author.agentId } as const)
+      : ({ kind: 'user', userId: author.userId } as const);
+  const via = author.kind === 'agent' ? { viaCeo: true } : {};
+  const label = DEPENDENCY_KIND_LABEL[kind];
+  const meta = { order: { waiting: card.ref, on: dep.ref, op: 'kind', kind }, ...via };
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.card(card.id),
+        event: {
+          type: 'CardUpdated',
+          payload: { cardId: card.id, changes: { dependencyKinds: { [dep.id]: kind } } },
+        },
+        actor: author.kind === 'agent' ? agentActor(author.agentId) : userActor(author.userId),
+        scope: projectScope(card.org_id, card.project_id),
+      },
+      cardMessage(
+        card,
+        msgAuthor,
+        'comment',
+        noteOn(author, `${card.ref} on ${dep.ref} is now '${label}'.`),
+        meta,
+      ),
+      cardMessage(
+        dep,
+        msgAuthor,
+        'comment',
+        noteOn(author, `${card.ref} on this card is now '${label}'.`),
+        meta,
+      ),
+    ],
+    { tx },
+  );
+  return true;
 }
 
 /** The card row, locked for the change (the order is checked against what is true now). */

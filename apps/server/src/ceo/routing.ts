@@ -114,7 +114,9 @@ export function createRoutingInterceptor(ctx: Ctx) {
       if (ev.type === 'QuestionRaised') {
         const p = ev.payload;
         const inv = await routeOf(orgId, 'question', p.subkind, p.data, p.addresseeUserId);
-        if (inv?.route === 'ada') {
+        // GWP-615: an owner-only question is never held for Ada: it is the owner's decision.
+        const ownerOnly = Boolean((p.data as { ownerOnly?: unknown } | undefined)?.ownerOnly);
+        if (inv?.route === 'ada' && !ownerOnly) {
           out.push(heldForAda(input, ev, p.subkind ?? 'question', involvementDeadline()));
           continue;
         }

@@ -170,6 +170,7 @@ const BOOLEAN_FLAGS = new Set([
   'dev',
   'shell-check',
   'no-wait',
+  'group',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -364,6 +365,18 @@ function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): s
   if (required && (text === undefined || !text.trim()))
     throw new UsageError(`--${key} "<text>" or --${key}-file <path> is required`);
   return text;
+}
+
+/**
+ * A card order given as `--<key> FIRST THEN` (the second ref is the next positional) or `--<key> FIRST,THEN`:
+ * `first` goes before `after`.
+ */
+function consultOrderOf(p: Parsed, key: string, usage: string): { first: string; after: string } | undefined {
+  const v = one(p, key);
+  if (v === undefined) return undefined;
+  const [first, after] = v.includes(',') ? v.split(',', 2) : [v, p.positionals[1]];
+  if (!first?.trim() || !after?.trim() || v === 'true') throw new UsageError(usage);
+  return { first: first.trim(), after: after.trim() };
 }
 
 function ipc(ctx: AomContext): { url: string; token: string } {
@@ -946,7 +959,7 @@ async function cardDraft(ctx: AomContext, p: Parsed, sub: 'create' | 'update' | 
 const REPORT_USAGE = `usage: aom report brief --summary-file <report.md>   # the CEO's analysis request (read-only)
        aom report mail-draft --text-file <reply.txt> [--subject "<subject>"]
        aom report mail-draft-fail --note "<why no reply can be written>"
-       aom report spec-card --file <fields.json>      # { "fields": { "<missing field key>": "<text>" } } | { "repo": "<name>", "fields": {...} } | { "split": [ { "title", "repo", "fields", "dependsOn" } ] } | { "confirm": true }
+       aom report spec-card --file <fields.json>      # { "fields": { "<missing field key>": "<text>" } } | { "repo": "<name>", "fields": {...} } | { "split": [ { "title", "repo", "fields", "dependsOn": [1 | { "child": 1, "kind": "code|order" }] } ] } | { "confirm": true }
        aom report spec-card-fail --note "<why the card cannot be specified>"`;
 
 /**
@@ -2403,7 +2416,7 @@ const VERBS: Record<string, Verb> = {
     );
   },
   block: async (ctx, p) => {
-    const usage = 'usage: aom block --on dependency <card-ref> [--card <REF>]';
+    const usage = 'usage: aom block --on dependency <card-ref> [--kind code|order] [--card <REF>]';
     const on = one(p, 'on');
     if (on === undefined) throw new UsageError(usage);
     if (on !== 'dependency')
@@ -2412,8 +2425,12 @@ const VERBS: Record<string, Verb> = {
       );
     const ref = p.positionals[0];
     if (!ref) throw new UsageError(usage);
+    const kind = one(p, 'kind');
+    if (kind !== undefined && kind !== 'code' && kind !== 'order')
+      throw new UsageError(`--kind is code or order (got: ${kind}). ${usage}`);
     const r = (await rpc(ctx, 'card.depend', {
       on: ref,
+      ...(kind ? { kind } : {}),
       ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
     })) as { message?: string } | undefined;
     ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
@@ -3053,24 +3070,52 @@ const VERBS: Record<string, Verb> = {
   consult: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom consult answer|decide|no-answer|clarify --text "<text>" | ask --agent <name> --question "<question>" [--wait 5m] | show <id>';
-    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify'> = {
+      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
+    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree'> = {
       answer: 'answer',
       decide: 'decision',
       'no-answer': 'no_answer',
       clarify: 'clarify',
+      agree: 'agree',
     };
     const print = (r: unknown): number => {
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
       return 0;
     };
     const op = sub ? ops[sub] : undefined;
-    if (op) return report(ctx, { kind: 'consult', op, text: textFlag(ctx, p, 'text', true) as string });
+    if (op) {
+      const order = consultOrderOf(p, 'order', usage);
+      return report(ctx, {
+        kind: 'consult',
+        op,
+        text: textFlag(ctx, p, 'text', op !== 'agree') ?? 'Agreed.',
+        ...(order ? { order } : {}),
+      });
+    }
+    if (sub === 'reply') {
+      const id = one(p, 'id');
+      const text = textFlag(ctx, p, 'text', true) as string;
+      if (!id || !text.trim()) throw new UsageError(usage);
+      return print(await rpc(ctx, 'consult.reply', { id, text: text.trim() }));
+    }
     if (sub === 'ask') {
       const agent = one(p, 'agent');
       const question = textFlag(ctx, p, 'question', true) as string;
-      if (!agent || !question.trim()) throw new UsageError(usage);
-      const asked = await rpc(ctx, 'consult.ask', { agent, question: question.trim() });
+      if (!question.trim()) throw new UsageError(usage);
+      const proposeOrder = consultOrderOf(p, 'propose-order', usage);
+      const params: Record<string, unknown> = { question: question.trim() };
+      if (agent) params.agent = agent;
+      for (const [flag, key] of [
+        ['about-card', 'aboutCard'],
+        ['about-branch', 'aboutBranch'],
+        ['about-file', 'aboutFile'],
+        ['topic', 'topic'],
+      ] as const) {
+        const v = one(p, flag);
+        if (v?.trim()) params[key] = v.trim();
+      }
+      if (proposeOrder) params.proposeOrder = proposeOrder;
+      const asked = await rpc(ctx, 'consult.ask', params);
       const wait = one(p, 'wait');
       if (wait === undefined) return print(asked);
       const minutes = wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0);
@@ -3863,7 +3908,7 @@ export const USAGE = `usage: aom <verb> [options]
   comment --note "<text>"                    post a note without ending the shift
   question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
-  block --on dependency <REF> [--card <REF>]   architect/planner/BA: this card waits for another card (only its design may run until that one has merged)
+  block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note
   group set <id> [--card <REF>] | group clear [--card <REF>]   planner/architect/BA: put an open card in a group (one builder works a group in order) or take it out

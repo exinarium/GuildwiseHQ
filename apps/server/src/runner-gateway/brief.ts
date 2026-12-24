@@ -508,7 +508,13 @@ export async function buildBrief(
       docsNeeded: card.docs_needed,
       designNeeded: card.design_needed ?? false,
       investigationOnly: card.investigation_only ?? false,
-      dependencies: deps.map((d) => ({ ref: d.ref, title: d.title, status: d.status, landed: d.landed })),
+      dependencies: deps.map((d) => ({
+        ref: d.ref,
+        title: d.title,
+        status: d.status,
+        landed: d.landed,
+        kind: d.kind,
+      })),
       attachments: await briefAttachments(ctx.pool, card.id),
       parent: parent ? { ref: parent.ref, title: parent.title } : undefined,
       ...(outsideMark ? { untrusted: outsideMark } : {}),
@@ -546,7 +552,7 @@ export async function buildBrief(
             opts.readOnly
               ? await unlandedForDesign(
                   ctx.pool,
-                  deps.filter((d) => !d.landed),
+                  deps.filter((d) => !d.landed && d.actsAs === 'code'),
                 )
               : undefined,
           ),
