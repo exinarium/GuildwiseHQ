@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { reopenPhase } from '../src/commands/phases.ts';
+import { HttpError } from '../src/errors.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { addMember, type Member } from './helpers/members.ts';
@@ -342,6 +344,33 @@ describe('reopen and merge confirmation', () => {
     expect(r.status).toBe('open');
     await q(`UPDATE phases SET status='running_followups' WHERE id=$1`, [p.id]);
     expect((await owner('POST', `/api/phases/${p.id}/reopen`, { reason: 'x' })).status).toBe(409);
+  });
+
+  it("reopen is refused while the phase's organization has the phases feature off", async () => {
+    const p = await mkPhase('Reopen without phases', { followups: [] });
+    await q(`UPDATE phases SET status='awaiting_approval', completed_at=now() WHERE id=$1`, [p.id]);
+    const orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]!.org_id;
+    const reopened = () =>
+      q(`SELECT 1 FROM events WHERE stream_id=$1 AND type='PhaseReopened'`, [`phase-${p.id}`]);
+    await q(`UPDATE organizations SET features = features || '{"phases": false}'::jsonb WHERE id=$1`, [
+      orgId,
+    ]);
+    try {
+      const refused = await owner('POST', `/api/phases/${p.id}/reopen`, { reason: 'x' });
+      expect(refused.status).toBe(403);
+      expect(refused.body.error.code).toBe('feature_disabled');
+      // the command itself checks the phase's organization, whatever organization the request came from
+      const direct = await reopenPhase(w.t.app.ctx, { id: w.owner.id } as any, p.id, 'x').catch((e) => e);
+      expect(direct).toBeInstanceOf(HttpError);
+      expect(direct).toMatchObject({ status: 403, code: 'feature_disabled' });
+      expect(direct.message).toMatch(/Phases are not enabled for the organization of \S+/);
+      expect((await q('SELECT status FROM phases WHERE id=$1', [p.id]))[0]?.status).toBe('awaiting_approval');
+      expect(await reopened()).toHaveLength(0);
+    } finally {
+      await q(`UPDATE organizations SET features = features - 'phases' WHERE id=$1`, [orgId]);
+    }
+    const r = await ok<any>(owner('POST', `/api/phases/${p.id}/reopen`, { reason: 'one more card' }));
+    expect(r.status).toBe('open');
   });
 
   it('a member confirms by hand that a finalized pr card is in the working branch', async () => {

@@ -117,6 +117,34 @@ describe('Desk: UAT is blocked because CI fails', () => {
     ]);
   });
 
+  it('recommends the open fix card with a link when the server names one, and nothing without', () => {
+    const repos = [{ repoName: 'cloud', commit: HOST, state: 'failed', link: '', jobs: [] }];
+    const { unmount } = render(
+      <MemoryRouter>
+        <CiBlockedBlock
+          data={{
+            projectId: 'p',
+            env: 'uat',
+            repos,
+            fixCards: [{ ref: 'GWC-12', title: 'Fix CI: unit tests', status: 'in_build' }],
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('desk-ci-fix-recommendation').textContent).toBe(
+      'Recommended: work on the open fix card GWC-12 "Fix CI: unit tests" (in build).',
+    );
+    expect(screen.getByTestId('desk-ci-fix-recommended').getAttribute('href')).toBe('/cards/GWC-12');
+    unmount();
+    render(
+      <MemoryRouter>
+        <CiBlockedBlock data={{ projectId: 'p', env: 'uat', repos }} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId('desk-ci-fix-recommendation')).toBeNull();
+    expect(screen.getByTestId('desk-ci-repo').textContent).toContain('CI fails on this commit.');
+  });
+
   it('shows nothing without repositories', () => {
     const { container } = render(
       <MemoryRouter>

@@ -824,6 +824,7 @@ export async function listDesk(
       ),
     );
   if (holds) await attachHolds(db, holds.runners, items);
+  await attachCiFixCards(db, items);
   if (opts.snoozed)
     return { items, counts: { open: 0, blocking: 0, urgent: 0, snoozed: items.length, waiting: 0, fyi: 0 } };
   const snoozedCount =
@@ -1014,6 +1015,37 @@ async function attachHolds(db: Queryable, runners: RunnerRegistry, items: DeskIt
   for (const i of items) if (holds.has(i.id)) i.hold = holds.get(i.id) ?? null;
 }
 
+/**
+ * An open "<Env> is blocked: CI fails" item recommends the open fix cards of the environment's failing streak (live: a
+ * card that is done or cancelled is no longer recommended). Items without one are left as they are.
+ */
+export async function attachCiFixCards(db: Queryable, items: DeskItemDto[]): Promise<void> {
+  const blocked = items.filter(
+    (i) =>
+      i.subkind === CI_BLOCKED_SUBKIND &&
+      i.status === 'open' &&
+      typeof i.data?.projectId === 'string' &&
+      typeof i.data?.env === 'string',
+  );
+  if (!blocked.length) return;
+  const list = await rows(
+    db,
+    `SELECT s.project_id, s.env, c.ref, c.title, c.status
+       FROM ci_streaks s JOIN ci_fix_cards f ON f.streak_id = s.streak_id JOIN cards c ON c.id = f.card_id
+      WHERE s.closed_at IS NULL AND c.status NOT IN ('done','cancelled')
+        AND (s.project_id::text, s.env) IN (SELECT * FROM unnest($1::text[], $2::text[]))
+      ORDER BY f.created_at, c.ref`,
+    [blocked.map((i) => i.data?.projectId), blocked.map((i) => i.data?.env)],
+  );
+  for (const i of blocked) {
+    const cards = list
+      .filter((c) => String(c.project_id) === i.data?.projectId && c.env === i.data?.env)
+      .slice(0, 10)
+      .map((c) => ({ ref: String(c.ref), title: String(c.title ?? ''), status: String(c.status) }));
+    if (cards.length && i.data) i.data.fixCards = cards;
+  }
+}
+
 export async function getDeskDto(
   db: Queryable,
   userId: string,
@@ -1041,6 +1073,7 @@ export async function getDeskDto(
     r,
   );
   if (runners) await attachHolds(db, runners, [dto]);
+  await attachCiFixCards(db, [dto]);
   return withDecision(dto, r);
 }
 

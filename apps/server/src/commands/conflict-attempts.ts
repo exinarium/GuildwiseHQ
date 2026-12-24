@@ -173,7 +173,9 @@ export async function cardConflictAttemptEvents(
 
 /**
  * G-Q2 for hygiene: a repository's working branch and its remote could not be combined. DevOps gets a follow-up request
- * to resolve it on a branch (tests first); after two attempts in a day it becomes a desk escalation.
+ * to resolve it on a branch (tests first); after two attempts in a day it becomes a desk escalation. A repository has one
+ * working branch, so it has at most one conflict at a time: no new request while one of its conflict requests is still
+ * open, and at most one open working-branch conflict Desk item (keyed {@link repoConflictSubject}), updated in place.
  */
 export async function hygieneConflictEvents(
   ctx: Ctx,
@@ -184,39 +186,31 @@ export async function hygieneConflictEvents(
 ): Promise<AppendInput[]> {
   const prior = await one(
     tx,
-    `SELECT count(*)::int AS n FROM devops_requests
-      WHERE origin='conflict' AND context->>'repoId' = $1 AND created_at > now() - interval '24 hours'`,
+    `SELECT count(*) FILTER (WHERE created_at > now() - interval '24 hours')::int AS n,
+            count(*) FILTER (WHERE status IN ('queued','needs_approval','running'))::int AS open
+       FROM devops_requests WHERE origin='conflict' AND context->>'repoId' = $1`,
     [repo.repoId],
   );
+  // The same conflict is still being worked on: no second request and no second Desk item.
+  if (Number(prior?.open ?? 0) > 0) return [];
   const attempt = Number(prior?.n ?? 0) + 1;
   const wb = repo.workingBranch ?? 'the working branch';
-  const deskItemId = randomUUID();
   const project = await one(tx, 'SELECT org_id FROM projects WHERE id=$1', [repo.projectId]);
   const scope = project ? projectScope(project.org_id, repo.projectId) : orgScope(req.org_id);
+  const orgId: string = project?.org_id ?? req.org_id;
+  const open = await openRepoConflictItem(tx, orgId, repo.repoId);
+  // An open escalation is the decision point: a person decides on it, DevOps does not start again meanwhile. Below the
+  // attempt limit it was raised for another reason (no DevOps engineer, for one), so its text stays as it is.
+  if (open?.subkind === DESK_SUBKIND.conflictUnresolved && attempt <= MAX_CONFLICT_ATTEMPTS) return [];
   if (attempt > MAX_CONFLICT_ATTEMPTS) {
-    return [
-      {
-        streamId: streamId.desk(deskItemId),
-        event: {
-          type: 'DeskItemCreated',
-          payload: {
-            deskItemId,
-            kind: 'escalation',
-            subkind: DESK_SUBKIND.conflictUnresolved,
-            title: `${repo.name}: ${wb} and its remote still conflict`,
-            body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the runner could not recognise. Someone has to combine them in ${repo.localPath}.`,
-            ...repoConflictChoices(),
-            blocking: false,
-            pinned: true,
-            projectId: repo.projectId,
-            affectedCardIds: [],
-            askedBy: { kind: 'system' },
-          },
-        },
-        actor: SYSTEM_ACTOR,
-        scope,
-      },
-    ];
+    return repoConflictItemEvents(open, scope, repo, {
+      kind: 'escalation',
+      subkind: DESK_SUBKIND.conflictUnresolved,
+      title: `${repo.name}: ${wb} and its remote still conflict`,
+      body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the runner could not recognise. Someone has to combine them in ${repo.localPath}.`,
+      pinned: true,
+      choices: repoConflictChoices(),
+    });
   }
   // Routine housekeeping (no request, no agent): only the organization's own engineer takes the conflict (a shared
   // workstation never hands one tenant's repository to another's), and with none a pinned Desk item asks a person.
@@ -225,31 +219,15 @@ export async function hygieneConflictEvents(
     await createConflictRequest(ctx, tx, req, repo, attempt, wb, detail, routine);
   } catch (err) {
     if (!routine || !(err instanceof HttpError) || err.code !== 'no_devops_agent') throw err;
-    return noEngineerConflictEvents(tx, repo, wb, detail, scope, project?.org_id ?? req.org_id);
+    return noEngineerConflictEvents(tx, repo, wb, detail, scope, orgId);
   }
-  return [
-    {
-      streamId: streamId.desk(deskItemId),
-      event: {
-        type: 'DeskItemCreated',
-        payload: {
-          deskItemId,
-          kind: 'alert',
-          subkind: DESK_SUBKIND.conflictAttempt,
-          title: `DevOps is resolving a conflict in ${repo.name}`,
-          body: `${wb} and its remote could not be combined during hygiene. DevOps tries on a separate branch and runs the tests first (attempt ${attempt} of ${MAX_CONFLICT_ATTEMPTS}).`,
-          options: [],
-          blocking: false,
-          pinned: false,
-          projectId: repo.projectId,
-          affectedCardIds: [],
-          askedBy: { kind: 'system' },
-        },
-      },
-      actor: SYSTEM_ACTOR,
-      scope,
-    },
-  ];
+  return repoConflictItemEvents(open, scope, repo, {
+    kind: 'alert',
+    subkind: DESK_SUBKIND.conflictAttempt,
+    title: `DevOps is resolving a conflict in ${repo.name}`,
+    body: `${wb} and its remote could not be combined during hygiene. DevOps tries on a separate branch and runs the tests first (attempt ${attempt} of ${MAX_CONFLICT_ATTEMPTS}).`,
+    pinned: false,
+  });
 }
 
 type ConflictRepo = Parameters<typeof hygieneConflictEvents>[3];
@@ -291,12 +269,113 @@ async function createConflictRequest(
   });
 }
 
-/** Desk subject of a working-branch conflict that routine housekeeping found and nobody could be asked about. */
-export const housekeepingConflictSubject = (repoId: string) => `housekeeping_conflict:${repoId}`;
+/** Desk subject of a repository's working-branch conflict: one open item per repository, whatever its subkind. */
+export const repoConflictSubject = (repoId: string) => `housekeeping_conflict:${repoId}`;
+/** The old name, kept for callers that still use it. */
+export const housekeepingConflictSubject = repoConflictSubject;
+
+type OpenConflictItem = { id: string; subkind: string; title: string; body: string };
+
+async function openRepoConflictItem(
+  tx: Tx,
+  orgId: string,
+  repoId: string,
+): Promise<OpenConflictItem | undefined> {
+  const row = await one(
+    tx,
+    `SELECT id, subkind, title, body FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open'
+      ORDER BY created_at DESC LIMIT 1`,
+    [orgId, repoConflictSubject(repoId)],
+  );
+  return row?.id
+    ? {
+        id: String(row.id),
+        subkind: String(row.subkind),
+        title: String(row.title),
+        body: String(row.body ?? ''),
+      }
+    : undefined;
+}
+
+/**
+ * Raise or update the one working-branch conflict Desk item of a repository: none open -> create it; one open with the
+ * same subkind -> update its title and body; an open attempt alert when the escalation is due -> close the alert and
+ * create the escalation in the same append (an alert cannot turn into a pinned escalation by an update).
+ */
+function repoConflictItemEvents(
+  open: OpenConflictItem | undefined,
+  scope: AppendInput['scope'],
+  { repoId, projectId: repoProjectId }: { repoId: string; projectId: string },
+  next: {
+    kind: 'alert' | 'escalation';
+    subkind: string;
+    title: string;
+    body: string;
+    pinned: boolean;
+    choices?: ReturnType<typeof repoConflictChoices>;
+  },
+): AppendInput[] {
+  if (open && open.subkind === next.subkind) {
+    // Nothing new to say: no event, so each hygiene run does not add a no-op update.
+    if (open.title === next.title && open.body === next.body) return [];
+    return [
+      {
+        streamId: streamId.desk(open.id),
+        event: {
+          type: 'DeskItemUpdated',
+          payload: { deskItemId: open.id, title: next.title, body: next.body },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      },
+    ];
+  }
+  const events: AppendInput[] = [];
+  if (open) {
+    events.push({
+      streamId: streamId.desk(open.id),
+      event: {
+        type: 'DeskItemResolved',
+        payload: {
+          deskItemId: open.id,
+          resolution: 'acknowledged',
+          note: 'Replaced by the newer item about the same conflict.',
+          by: { kind: 'system' },
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope,
+    });
+  }
+  const deskItemId = randomUUID();
+  events.push({
+    streamId: streamId.desk(deskItemId),
+    event: {
+      type: 'DeskItemCreated',
+      payload: {
+        deskItemId,
+        kind: next.kind,
+        subkind: next.subkind,
+        title: next.title,
+        body: next.body,
+        ...(next.choices ?? { options: [] }),
+        blocking: false,
+        pinned: next.pinned,
+        projectId: repoProjectId,
+        affectedCardIds: [],
+        askedBy: { kind: 'system' },
+        subjectKey: repoConflictSubject(repoId),
+      },
+    },
+    actor: SYSTEM_ACTOR,
+    scope,
+  });
+  return events;
+}
 
 /**
  * Routine housekeeping found a conflict and the organization has no DevOps engineer on that workstation: one pinned
- * Desk escalation, not repeated while it is open (the next runs find the same conflict).
+ * Desk escalation, updated (not repeated) while it is open (the next runs find the same conflict).
  */
 async function noEngineerConflictEvents(
   tx: Tx,
@@ -306,36 +385,12 @@ async function noEngineerConflictEvents(
   scope: AppendInput['scope'],
   orgId: string,
 ): Promise<AppendInput[]> {
-  const subjectKey = housekeepingConflictSubject(repo.repoId);
-  const open = await one(
-    tx,
-    `SELECT 1 AS x FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open' LIMIT 1`,
-    [orgId, subjectKey],
-  );
-  if (open) return [];
-  const deskItemId = randomUUID();
-  return [
-    {
-      streamId: streamId.desk(deskItemId),
-      event: {
-        type: 'DeskItemCreated',
-        payload: {
-          deskItemId,
-          kind: 'escalation',
-          subkind: DESK_SUBKIND.conflictUnresolved,
-          title: `${repo.name}: ${wb} and its remote conflict`,
-          body: `Routine repository housekeeping could not combine ${wb} with its remote and forced nothing.\n\n${detail}\n\nThere is no DevOps engineer for this organization on that workstation, so nobody was asked. Someone has to combine them in ${repo.localPath}; the next routine run syncs again once it is resolved.`,
-          options: [],
-          blocking: false,
-          pinned: true,
-          projectId: repo.projectId,
-          affectedCardIds: [],
-          askedBy: { kind: 'system' },
-          subjectKey,
-        },
-      },
-      actor: SYSTEM_ACTOR,
-      scope,
-    },
-  ];
+  const open = await openRepoConflictItem(tx, orgId, repo.repoId);
+  return repoConflictItemEvents(open, scope, repo, {
+    kind: 'escalation',
+    subkind: DESK_SUBKIND.conflictUnresolved,
+    title: `${repo.name}: ${wb} and its remote conflict`,
+    body: `Routine repository housekeeping could not combine ${wb} with its remote and forced nothing.\n\n${detail}\n\nThere is no DevOps engineer for this organization on that workstation, so nobody was asked. Someone has to combine them in ${repo.localPath}; the next routine run syncs again once it is resolved.`,
+    pinned: true,
+  });
 }

@@ -143,8 +143,8 @@ async function openQuestionRow(ctx: Ctx, orgId: string, item: Row, level: string
   await exec(
     ctx.pool,
     `INSERT INTO ceo_operator_log (id, org_id, project_id, key, kind, status, verdict, outcome, saw, did,
-       subject_kind, subject_id, link_label, level, first_seen_at, last_seen_at, due_at, why)
-     VALUES ($1,$2,$3,$4,'question','open','wake','reported',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       subject_kind, subject_id, link_label, level, first_seen_at, last_seen_at, due_at, why, desk_item_id)
+     VALUES ($1,$2,$3,$4,'question','open','wake','reported',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      ON CONFLICT (org_id, key) WHERE status = 'open' DO NOTHING`,
     [
       id,
@@ -161,6 +161,7 @@ async function openQuestionRow(ctx: Ctx, orgId: string, item: Row, level: string
       now,
       new Date(asked.getTime() + QUESTION_CLOCK.firstActionMinutes * 60_000),
       QUESTION_RULE_WHY,
+      item.id,
     ],
   );
   return (await openRowsOfKind(ctx.pool, orgId, 'question')).find((r) => r.key === `question:${item.id}`);
