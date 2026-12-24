@@ -472,3 +472,23 @@ Build status (steps 1-5 of section 9 are in; the refusal is kept):
 - openai/codex #23411 (hooks and code mode `exec`): https://github.com/openai/codex/issues/23411
 - openai/codex #37825 (function-backed exec for providers without custom tools): https://github.com/openai/codex/issues/37825
 - Ledger aa1498fc, 2f9dc1b0 (GWP-571 devbox runs), GWP-576 report and commit `f52be2652`.
+
+## Step 0 capture (devbox, Codex 0.163.0 and 0.180.0, gpt-6-sol) and the changes it caused
+
+The first real run failed before any command ran. What the real request looks like:
+
+- There is no top-level `tools`. The first input item is `additional_tools` (with an `id`), whose `tools` are **namespaces**
+  (`functions`, `clock`, `collaboration`); each holds `function` tools and, in `functions`, the custom `exec` tool. 0.163.0 adds
+  `request_user_input` to `functions`; 0.180.0 adds `list_agent_models`. The nested tools named in the `exec` description are
+  `apply_patch, exec_command, write_stdin, view_image` and others the route does not allow (MCP resources, `clock__curr_time`,
+  and the goal tools in 0.163.0).
+- Other request keys: `parallel_tool_calls`, `client_metadata` (already dropped), and in 0.180.0 `stream_options`. Every
+  `message` item carries `internal_chat_message_metadata_passthrough`.
+
+Changes: the Codex profile accepts the namespace form (each tool in it is checked like a top-level one); a `function` tool that is
+not on the allow list is stripped from the request instead of refusing the whole request (the model is never offered it, and a
+call to it is still refused by the response gate); a namespace left empty is dropped; any other tool type (web search, MCP, another
+custom tool) still refuses the request. The profile drops `stream_options` (an object is required) and the internal message key.
+`features.multi_agent`, `features.sleep_tool` and `features.goals` are switched off in the box overrides. The response gate now
+refuses a bare-CR line ending, reads JSON argument keys without a prototype (`__proto__` is an ordinary unknown key), and gates every
+2xx or event-stream answer. DevOps on Codex stays refused until the proof passes on devbox.

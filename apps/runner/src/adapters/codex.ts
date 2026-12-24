@@ -524,6 +524,10 @@ export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
   // Codex 0.163 knows these two; `features.local_shell` and `include_apply_patch_tool` stop it under --strict-config
   ['features.code_mode', false],
   ['features.apply_patch_freeform', false],
+  // GWP-622: the keys Codex 0.163 and 0.180 accept under --strict-config that switch off tools the box does not allow
+  ['features.multi_agent', false],
+  ['features.sleep_tool', false],
+  ['features.goals', false],
 ];
 
 /**

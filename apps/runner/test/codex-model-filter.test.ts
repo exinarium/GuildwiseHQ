@@ -35,14 +35,14 @@ describe('codex profile: additional_tools', () => {
   it('accepts exec and wait', () => {
     expect(run(req([EXEC, WAIT]))).toHaveProperty('body');
   });
-  it('refuses an extra function, a second custom tool, web_search, mcp, local_shell and a namespace', () => {
+  it('refuses a second custom tool, web_search, mcp, local_shell and a bad namespace', () => {
     const cases: Array<[unknown, RegExp]> = [
-      [{ type: 'function', name: 'spawn_agent', parameters: {} }, /spawn_agent.*allow list/],
       [{ type: 'custom', name: 'apply_patch' }, /custom tool "apply_patch"/],
       [{ type: 'web_search' }, /web_search/],
       [{ type: 'mcp', server_url: 'x' }, /mcp/],
       [{ type: 'local_shell' }, /local_shell/],
-      [{ type: 'namespace', name: 'n', tools: [] }, /namespace/],
+      [{ type: 'namespace', name: 'n', tools: [{ type: 'mcp', server_url: 'x' }] }, /mcp/],
+      [{ type: 'namespace', name: 'n', tools: [{ type: 'namespace', name: 'm', tools: [] }] }, /namespace/],
     ];
     for (const [tool, why] of cases) expect(refusal(run(req([EXEC, tool])))).toMatch(why);
   });
@@ -55,6 +55,91 @@ describe('codex profile: additional_tools', () => {
   it('checks top-level tools by the same list', () => {
     expect(run({ model: 'm', tools: [WAIT], input: 'x' })).toHaveProperty('body');
     expect(refusal(run({ model: 'm', tools: [{ type: 'custom', name: 'zzz' }], input: 'x' }))).toMatch(/zzz/);
+  });
+});
+
+const fn = (name: string) => ({
+  type: 'function',
+  name,
+  description: 'd',
+  strict: false,
+  parameters: { type: 'object' },
+});
+const tools = (r: ReturnType<typeof run>) =>
+  (('body' in r ? r.body : {}) as { input: Array<{ type: string; tools?: unknown[] }> }).input[0]?.tools;
+
+describe('codex profile: the real Codex 0.163 / 0.180 request shape (namespaces)', () => {
+  const real = [
+    {
+      type: 'namespace',
+      name: 'functions',
+      description: 'd',
+      tools: [EXEC, WAIT, fn('request_user_input'), fn('list_agent_models')],
+    },
+    { type: 'namespace', name: 'clock', description: 'd', tools: [fn('sleep')] },
+    {
+      type: 'namespace',
+      name: 'collaboration',
+      description: 'd',
+      tools: [
+        {
+          ...fn('spawn_agent'),
+          parameters: { type: 'object', properties: { message: { type: 'string', encrypted: true } } },
+        },
+      ],
+    },
+  ];
+  it('keeps exec and wait, strips the other function tools and the empty namespaces', () => {
+    const r = run({
+      ...req([]),
+      input: [{ type: 'additional_tools', id: 'at_1', role: 'developer', tools: real }],
+    });
+    expect(tools(r)).toEqual([
+      { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] },
+    ]);
+  });
+  it('still refuses a non-function tool inside a namespace', () => {
+    const bad = [{ type: 'namespace', name: 'functions', tools: [EXEC, { type: 'web_search' }] }];
+    expect(refusal(run(req(bad)))).toMatch(/web_search/);
+  });
+  it('drops the internal message key and stream_options (an object only)', () => {
+    const msg = {
+      type: 'message',
+      id: 'm1',
+      role: 'user',
+      content: [{ type: 'input_text', text: 'hi' }],
+      internal_chat_message_metadata_passthrough: { a: 1 },
+    };
+    const r = run({
+      model: 'gpt-6-sol',
+      stream: true,
+      stream_options: { include_obfuscation: false },
+      input: [msg],
+    });
+    const b = ('body' in r ? r.body : {}) as Record<string, unknown>;
+    expect(b.stream_options).toBeUndefined();
+    expect(JSON.stringify(b.input)).not.toContain('internal_chat_message');
+    expect(refusal(run({ model: 'm', stream_options: 'x', input: 'x' }))).toMatch(/stream_options/);
+  });
+  it('a plain function-tool request (gpt-5) keeps its allowed tools and loses the others', () => {
+    const r = run({
+      model: 'gpt-5',
+      tools: [fn('shell_command'), fn('apply_patch'), fn('weird')],
+      input: 'x',
+    });
+    const t = ('body' in r ? r.body : {}) as { tools: Array<{ name: string }> };
+    expect(t.tools.map((x) => x.name)).toEqual(['shell_command', 'apply_patch']);
+  });
+  it('a function call may carry a namespace string', () => {
+    const call = {
+      type: 'function_call',
+      call_id: 'c',
+      name: 'wait',
+      arguments: '{}',
+      namespace: 'functions',
+    };
+    expect(run({ model: 'm', input: [call] })).toHaveProperty('body');
+    expect(refusal(run({ model: 'm', input: [{ ...call, namespace: 1 }] }))).toMatch(/namespace/);
   });
 });
 

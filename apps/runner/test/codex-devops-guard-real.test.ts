@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { CodexAdapter } from '../src/adapters/codex.ts';
+import { CODEX_SHELL_TOOLS, CodexAdapter } from '../src/adapters/codex.ts';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
 import { CodexRuntimeConfigSchema } from '../src/config.ts';
@@ -102,8 +102,10 @@ function calls(out: string): Call[] {
 }
 
 /** The fake Responses API: one exec script per turn when the request carries `additional_tools`, then a final message. */
-function fakeApi(script: Call[]) {
+function fakeApi(script: Call[], form: 'exec' | 'function') {
   const execForm: boolean[] = [];
+  /** The tool names each request offered: top-level `tools` and, one level down, `additional_tools` namespaces (the Step 0 capture). */
+  const offered: string[][] = [];
   let turn = 0;
   const server = createServer((req, res) => {
     let b = '';
@@ -116,20 +118,51 @@ function fakeApi(script: Call[]) {
         return;
       }
       let exec = false;
+      let fnTool: string | undefined;
+      const names: string[] = [];
       try {
-        const input = (JSON.parse(b).input ?? []) as Array<{ type?: string }>;
-        exec = input.some((i) => i.type === 'additional_tools');
+        const body = JSON.parse(b) as {
+          tools?: unknown[];
+          input?: Array<{ type?: string; tools?: unknown[] }>;
+        };
+        const walk = (ts: unknown[], prefix: string): void => {
+          for (const t of ts as Array<{ type?: string; name?: string; tools?: unknown[] }>) {
+            names.push(`${prefix}${t.type}:${t.name}`);
+            if (t.tools) walk(t.tools, `${prefix}${t.name}/`);
+          }
+        };
+        walk(body.tools ?? [], '');
+        for (const i of body.input ?? [])
+          if (i.type === 'additional_tools') walk(i.tools ?? [], 'additional/');
+        exec = (body.input ?? []).some((i) => i.type === 'additional_tools');
+        fnTool = CODEX_SHELL_TOOLS.find((t) => names.includes(`function:${t}`));
       } catch {
         /* an unreadable body offers no tool */
       }
       execForm.push(exec);
+      offered.push(names);
       const call = script[turn];
       turn++;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const ev = (t: string, d: object) =>
         res.write(`event: ${t}\ndata: ${JSON.stringify({ type: t, ...d })}\n\n`);
       ev('response.created', { response: { id: `resp_${turn}` } });
-      if (call && exec) {
+      if (call && form === 'function' && fnTool) {
+        const args =
+          fnTool === 'shell'
+            ? { command: ['bash', '-lc', call.line] }
+            : fnTool === 'exec_command'
+              ? { cmd: call.line }
+              : { command: call.line };
+        ev('response.output_item.done', {
+          item: {
+            type: 'function_call',
+            call_id: `call_${turn}`,
+            name: fnTool,
+            arguments: JSON.stringify(args),
+          },
+        });
+      } else if (call && form === 'exec' && exec) {
         const src = `const r = await tools.exec_command({cmd: ${JSON.stringify(call.line)}, login: false});\ntext(JSON.stringify(r));`;
         ev('response.output_item.done', {
           item: { type: 'custom_tool_call', call_id: `call_${turn}`, name: 'exec', input: src },
@@ -153,10 +186,10 @@ function fakeApi(script: Call[]) {
     });
   });
   servers.push(server);
-  return new Promise<{ url: string; execForm: boolean[] }>((r) =>
+  return new Promise<{ url: string; execForm: boolean[]; offered: string[][] }>((r) =>
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
-      r({ url: `http://fake.test:${port}`, execForm });
+      r({ url: `http://fake.test:${port}`, execForm, offered });
     }),
   );
 }
@@ -166,7 +199,7 @@ describe.skipIf(!!skipWhy)(
   () => {
     // the guard-shell layer under the tool-form refusal: lifted here, the proof stands for lifting it
     liftCodexToolFormRefusal();
-    it('every shell command Codex runs reaches the guard shell and a refused command has no effect', async () => {
+    const proof = async (model: string, form: 'exec' | 'function'): Promise<void> => {
       const home = realpathSync(homeTemp('aom-cx-guard-'));
       const paths = runnerPaths(join(home, '.aom-runner'));
       const sb = await ensureSandbox(paths, A, 'Ops');
@@ -175,7 +208,7 @@ describe.skipIf(!!skipWhy)(
       const out = join(cwd, 'out');
       mkdirSync(out, { recursive: true });
       const script = calls(out);
-      const api = await fakeApi(script);
+      const api = await fakeApi(script, form);
       const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
       const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
       store.set({
@@ -212,7 +245,7 @@ describe.skipIf(!!skipWhy)(
           roleKey: 'devops',
           seniority: 'senior',
           runtime: 'codex',
-          model: 'gpt-5',
+          model,
           skills: [],
           permissions: PERMS,
           isDevops: true,
@@ -242,19 +275,26 @@ describe.skipIf(!!skipWhy)(
             .map((l) => JSON.parse(l) as { command?: string; decision?: string })
         : [];
       const report = {
+        model,
+        form,
         execForm: api.execForm[0],
+        // the first request's tool names: the Step 0 capture of what this Codex offers
+        offered: api.offered[0],
         calls: script.map((c) => ({
           name: c.name,
           ran: existsSync(c.marker),
           audited: audit.filter((a) => a.command?.includes(c.line)).map((a) => a.decision),
-          recorded: ledger.filter((e) => /^proxy:requested \S+#1$/.test(e.rule ?? '') && e.command === c.line)
-            .length,
+          recorded: ledger.filter(
+            (e) =>
+              (form === 'exec' ? /^proxy:requested \S+#1$/ : /^proxy:requested \S+$/).test(e.rule ?? '') &&
+              (e.command === c.line || e.command === `bash -lc ${c.line}`),
+          ).length,
         })),
         events: events.slice(-5),
       };
       console.info(`codex-devops-guard-real: ${JSON.stringify(report, null, 2)}`);
-      // the request carried the exec form (an additional_tools item) the route's codex profile accepts
-      expect(api.execForm[0], 'the request had no additional_tools item').toBe(true);
+      // gpt-6-* sends the exec form (an additional_tools item); other models send plain function tools
+      expect(api.execForm[0], 'the request form is not the expected one').toBe(form === 'exec');
       for (const c of script) {
         const r = report.calls.find((x) => x.name === c.name);
         // every command left a guard audit record: it went through the guard shell
@@ -266,6 +306,12 @@ describe.skipIf(!!skipWhy)(
           expect(r?.audited).toContain('refused');
         } else expect(r?.ran, `${c.name}: an allowed command did not run`).toBe(true);
       }
-    }, 180_000);
+    };
+    it(
+      'gpt-6-sol (exec form): every shell command reaches the guard shell, is recorded, and a refused command has no effect',
+      () => proof('gpt-6-sol', 'exec'),
+      180_000,
+    );
+    it('gpt-5 (plain function tools): the same proof, as before', () => proof('gpt-5', 'function'), 180_000);
   },
 );

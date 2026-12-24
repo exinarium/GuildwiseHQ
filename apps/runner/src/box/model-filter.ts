@@ -820,6 +820,11 @@ export function providerRequestFilter(o: {
         }
         body = rest;
       }
+      let sanitized = false;
+      if (codex) {
+        body = codexSanitize(body);
+        sanitized = true;
+      }
       const keys = Object.keys(body);
       for (const k of keys) {
         if (!L.topKeys.includes(k)) refuse(`unknown request key "${k.slice(0, 60)}"`);
@@ -830,7 +835,7 @@ export function providerRequestFilter(o: {
       else if (o.dialect === 'openai-chat') checkChat(body, c);
       else checkGemini(body, c);
       o.capture?.(ev);
-      return { body: dropped.length ? (body as JsonValue) : value, headers: out };
+      return { body: dropped.length || sanitized ? (body as JsonValue) : value, headers: out };
     } catch (err) {
       const why = err instanceof Refuse ? err.message : 'the request could not be checked';
       ev.refused = why;
@@ -857,7 +862,8 @@ const CODEX_LITE_HEADER = 'x-openai-internal-codex-responses-lite';
 
 /** GWP-622: the input items the Codex profile adds to the Responses list. */
 const CODEX_PROFILE_ITEMS: Readonly<Record<string, readonly string[]>> = {
-  additional_tools: ['role', 'tools'],
+  additional_tools: ['role', 'tools', 'id'],
+  function_call: ['call_id', 'name', 'arguments', 'id', 'status', 'namespace'],
   custom_tool_call: ['call_id', 'name', 'input', 'id', 'status'],
   custom_tool_call_output: ['call_id', 'output', 'id', 'status'],
 };
@@ -867,11 +873,20 @@ const CODEX_PROFILE_ITEMS: Readonly<Record<string, readonly string[]>> = {
  * function tool whose name is on the allow list. Anything else (another custom tool, `web_search`, `mcp`, a namespace, an
  * unlisted function) is refused with its name.
  */
-function checkCodexTool(t: JsonValue, c: PCtx): void {
+function checkCodexTool(t: JsonValue, c: PCtx, nested = false): void {
   if (!isObj(t) || !isStr(t.type)) refuse('a tool must be an object with a type');
   const o = t as Obj;
   const type = o.type as string;
   const name = isStr(o.name) ? o.name.slice(0, 60) : '';
+  if (type === 'namespace' && !nested) {
+    // the Codex form: tools grouped in a namespace; every tool in it is checked like a top-level one
+    exact(o, 'namespace', ['type', 'name', 'tools'], ['description']);
+    if (!isStr(o.name)) refuse('namespace.name');
+    if (o.description !== undefined && !isStr(o.description)) refuse('namespace.description');
+    if (!Array.isArray(o.tools)) refuse('namespace.tools must be an array');
+    for (const inner of o.tools as JsonValue[]) checkCodexTool(inner, c, true);
+    return;
+  }
   if (type === 'custom') {
     if (name !== 'exec') refuse(`custom tool "${name}" is not allowed from a DevOps box`);
     exact(o, 'tool', ['type', 'name'], ['description', 'format']);
@@ -891,6 +906,59 @@ function checkCodexTool(t: JsonValue, c: PCtx): void {
       `tool "${name || type.slice(0, 60)}" (${type.slice(0, 40)}) is not on the Codex DevOps allow list`,
     );
   checkFunctionTool(t, c, false);
+}
+
+/** The one field of a Codex `message` item the vendor does not need (an internal passthrough): removed, never forwarded. */
+const CODEX_DROPPED_MESSAGE_KEY = 'internal_chat_message_metadata_passthrough';
+
+/**
+ * GWP-622: a function tool whose name is not on the allow list is removed from the request (never offered to the model), so
+ * the model cannot pick it; if it calls one anyway the response gate refuses the call. Any other tool type that is not the
+ * allowed custom `exec` is left in place, so the checks refuse the request with its name.
+ */
+function stripTools(tools: JsonValue[], nested: boolean): JsonValue[] {
+  const out: JsonValue[] = [];
+  for (const t of tools) {
+    if (!isObj(t) || !isStr(t.type)) {
+      out.push(t);
+      continue;
+    }
+    if (t.type === 'namespace' && !nested && Array.isArray(t.tools)) {
+      const kept = stripTools(t.tools as JsonValue[], true);
+      if (kept.length) out.push({ ...(t as Obj), tools: kept } as JsonValue);
+    } else if (t.type === 'function' && !(isStr(t.name) && CODEX_DECLARED_TOOLS.includes(t.name))) continue;
+    else out.push(t);
+  }
+  return out;
+}
+
+/**
+ * GWP-622: what the Codex profile removes before the checks: function tools off the allow list (see `stripTools`), the
+ * `stream_options` object (Codex 0.180 sends it; the route sets nothing from it), and the internal passthrough key of each
+ * message item. The result is what goes upstream. Everything left is checked.
+ */
+function codexSanitize(body: Obj): Obj {
+  const out: Obj = { ...body };
+  if ('stream_options' in out) {
+    if (!isObj(out.stream_options)) refuse('"stream_options" must be an object');
+    delete out.stream_options;
+  }
+  if (Array.isArray(out.tools)) out.tools = stripTools(out.tools as JsonValue[], false);
+  if (Array.isArray(out.input))
+    out.input = (out.input as JsonValue[]).map((it) => {
+      if (!isObj(it)) return it;
+      if (it.type === 'additional_tools' && Array.isArray(it.tools))
+        return { ...(it as Obj), tools: stripTools(it.tools as JsonValue[], false) } as JsonValue;
+      if (
+        (it.type === 'message' || (it.type === undefined && isStr(it.role))) &&
+        CODEX_DROPPED_MESSAGE_KEY in it
+      ) {
+        const { [CODEX_DROPPED_MESSAGE_KEY]: _dropped, ...rest } = it as Obj;
+        return rest as JsonValue;
+      }
+      return it;
+    });
+  return out;
 }
 
 /** No field of `o` points the vendor at something outside the request. */
@@ -1019,6 +1087,7 @@ function checkCodexItem(t: string, o: Obj, c: PCtx): void {
     if (!isStr(o.call_id)) refuse('custom_tool_call_output.call_id');
     checkContent(o.output, c, 'custom_tool_call_output.output');
   } else if (t === 'function_call') {
+    if (o.namespace !== undefined && !isStr(o.namespace)) refuse('function_call.namespace');
     if (!CODEX_DECLARED_TOOLS.includes(o.name as string))
       refuse(`function_call "${String(o.name).slice(0, 60)}" is not on the Codex DevOps allow list`);
   }

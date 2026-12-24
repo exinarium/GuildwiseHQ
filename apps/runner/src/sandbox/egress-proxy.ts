@@ -810,7 +810,12 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
       (upRes) => {
         const status = upRes.statusCode ?? 502;
         const sink = filtered?.observe ? observeResponse(filtered.observe, upRes) : undefined;
-        if (gateOf && status === 200) {
+        // every success answer, and any answer that claims to be an event stream, goes through the gate
+        if (
+          gateOf &&
+          ((status >= 200 && status < 300) ||
+            String(upRes.headers['content-type'] ?? '').includes('text/event-stream'))
+        ) {
           gatedResponse(gateOf, upRes, res, up, sink, fail);
           return;
         }

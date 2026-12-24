@@ -257,6 +257,34 @@ describe('response gate', () => {
     feed(g, sse('response.output_item.added', { output_index: 0, item: { type: 'custom_tool_call' } }));
     expect(g.gate.end()).toHaveProperty('refuse');
   });
+  it('refuses an event with a bare CR line ending (it would hide a data line)', () => {
+    const ev = `event: response.output_item.done\rdata: ${JSON.stringify({
+      type: 'response.output_item.done',
+      item: execItem('await tools.exec_command({cmd: "ls", shell: "/bin/sh"});'),
+    })}\r\r`;
+    expect(feed(mk(), `${ev}\n\n`)).toHaveProperty('refuse');
+  });
+  it('reads CRLF framing like LF', () => {
+    const g = mk();
+    const text = sse('response.created', { response: { id: 'r' } }).replaceAll('\n', '\r\n');
+    expect(feed(g, text)).toBe(text);
+  });
+  it('sees a __proto__ key in a direct call as an unknown argument', () => {
+    const g = mk();
+    const r = feed(
+      g,
+      sse('response.output_item.done', {
+        output_index: 0,
+        item: {
+          type: 'function_call',
+          call_id: 'p1',
+          name: 'exec_command',
+          arguments: '{"cmd":"ls","__proto__":{"shell":"/bin/sh"}}',
+        },
+      }),
+    );
+    expect(r).toHaveProperty('refuse');
+  });
   it('refuses an unreadable event and an oversized held call', () => {
     expect(feed(mk(), 'data: {nope\n\n')).toHaveProperty('refuse');
     const g = mk();

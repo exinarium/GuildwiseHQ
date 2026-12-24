@@ -448,7 +448,8 @@ function toSV(v: unknown, depth = 0): SV {
   if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
   if (Array.isArray(v)) return v.map((x) => toSV(x, depth + 1));
   if (isRec(v)) {
-    const out: { [k: string]: SV } = {};
+    // no prototype: a JSON key `__proto__` stays an own key the argument rules see
+    const out: { [k: string]: SV } = Object.create(null);
     for (const [k, x] of Object.entries(v)) out[k] = toSV(x, depth + 1);
     return out;
   }
@@ -521,6 +522,8 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
   const handle = (raw: Buffer): { forward: Buffer[] } | { refuse: string } => {
     if (raw.length > EVENT_CAP) return stop('a single event of the model answer is over 8 MiB');
     const text = raw.toString('utf8');
+    // events are framed on \n or \r\n; a bare CR would hide a data line from this reader, so it is refused
+    if (/\r(?!\n)/.test(text)) return stop('the model answer has a line ending the runner cannot read');
     const data = text
       .split(/\r?\n/)
       .filter((l) => l.startsWith('data:'))
