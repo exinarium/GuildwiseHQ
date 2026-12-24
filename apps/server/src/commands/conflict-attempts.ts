@@ -274,7 +274,11 @@ export const housekeepingConflictSubject = repoConflictSubject;
 
 type OpenConflictItem = { id: string; subkind: string };
 
-async function openRepoConflictItem(tx: Tx, orgId: string, repoId: string): Promise<OpenConflictItem | undefined> {
+async function openRepoConflictItem(
+  tx: Tx,
+  orgId: string,
+  repoId: string,
+): Promise<OpenConflictItem | undefined> {
   const row = await one(
     tx,
     `SELECT id, subkind FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open'
@@ -306,7 +310,10 @@ function repoConflictItemEvents(
     return [
       {
         streamId: streamId.desk(open.id),
-        event: { type: 'DeskItemUpdated', payload: { deskItemId: open.id, title: next.title, body: next.body } },
+        event: {
+          type: 'DeskItemUpdated',
+          payload: { deskItemId: open.id, title: next.title, body: next.body },
+        },
         actor: SYSTEM_ACTOR,
         scope,
       },

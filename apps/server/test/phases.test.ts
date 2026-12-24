@@ -352,7 +352,9 @@ describe('reopen and merge confirmation', () => {
     const orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]!.org_id;
     const reopened = () =>
       q(`SELECT 1 FROM events WHERE stream_id=$1 AND type='PhaseReopened'`, [`phase-${p.id}`]);
-    await q(`UPDATE organizations SET features = features || '{"phases": false}'::jsonb WHERE id=$1`, [orgId]);
+    await q(`UPDATE organizations SET features = features || '{"phases": false}'::jsonb WHERE id=$1`, [
+      orgId,
+    ]);
     try {
       const refused = await owner('POST', `/api/phases/${p.id}/reopen`, { reason: 'x' });
       expect(refused.status).toBe(403);

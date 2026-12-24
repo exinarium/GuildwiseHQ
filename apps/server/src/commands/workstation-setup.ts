@@ -471,9 +471,7 @@ export async function applyEnvEnsureResult(
   const parsed = ok ? EnvironmentReportSchema.safeParse(result) : null;
   // A runner that cannot do the check at all (too old, crashed) says nothing about the tools: it must not hold the
   // project's cards back. Only a real finding (a tool missing, an install failing) does.
-  const sent = parsed?.success
-    ? onlyAskedEmptyRepos(ctx, workstationId, payload, parsed.data)
-    : undefined;
+  const sent = parsed?.success ? onlyAskedEmptyRepos(ctx, workstationId, payload, parsed.data) : undefined;
   const report = sent
     ? sent
     : {
