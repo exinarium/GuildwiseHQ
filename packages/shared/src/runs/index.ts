@@ -2,6 +2,7 @@ export * from './ci-compare.ts';
 export * from './docker.ts';
 export * from './handoff-guards.ts';
 export * from './integration.ts';
+export * from './merge-check.ts';
 export * from './plan.ts';
 export * from './port-vars.ts';
 export * from './post-merge.ts';
