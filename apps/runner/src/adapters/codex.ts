@@ -59,6 +59,7 @@ import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { type BinLookup, lookupBin } from './bin-lookup.ts';
+import { ceoReadBoxFallback } from './ceo-read-box.ts';
 import {
   agentEnv,
   BRANCH_MOVING_DENIED,
@@ -923,6 +924,11 @@ export class CodexAdapter implements RuntimeAdapter {
    * Does Codex's sandbox work here? `codex sandbox -- true` under the same kind of profile the sessions use, in a scratch
    * CODEX_HOME. Cached for ten minutes. A failure is the reason shown to the owner (no bubblewrap, no user namespaces, ...).
    */
+  /** GWP-625: Codex reads files only through its shell, and a woken CEO's shell runs only aom: the read box would give no read. */
+  ceoReadBoxMissing(): string | null {
+    return "Codex reads files only through its shell, and a woken CEO's shell runs only aom: the read box would give no read here";
+  }
+
   async probeSandbox(): Promise<{ ok: boolean; reason: string }> {
     if (this.sandboxKind() === 'harness') {
       if (this.host.harnessProbe) return this.host.harnessProbe();
@@ -1314,6 +1320,8 @@ export class CodexAdapter implements RuntimeAdapter {
    * sandbox always gives a full shell, so the CEO is refused there naming that guarantee (the shared rule's text).
    */
   private startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    // GWP-625: Codex gets no read box (see ceoReadBoxMissing); an input that carries one is started restricted
+    if ('ceoReadBox' in input && input.ceoReadBox) input = ceoReadBoxFallback(input);
     const harness = this.sandboxKind() === 'harness';
     const problem = codexRoleProblem(
       { roleKey: input.agent.roleKey, permissions: input.agent.permissions },
