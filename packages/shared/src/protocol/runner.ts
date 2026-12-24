@@ -511,6 +511,8 @@ export const ShiftBriefSchema = z.object({
         reason: z.string().optional(),
         answer: z.array(ConsultationPart).max(50).optional(),
         answeredBy: z.string().optional(),
+        /** An agreed file order: whether it was applied, and why not (GWP-649). */
+        order: z.object({ applied: z.boolean(), reason: z.string().max(500).optional() }).optional(),
       }),
     )
     .max(20)

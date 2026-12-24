@@ -359,7 +359,8 @@ export async function consultShowRpc(
   if (!/^[0-9a-f-]{36}$/i.test(id)) return [false, undefined, 'give the consultation id'];
   const c = await one(
     ctx.pool,
-    `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at
+    `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at,
+            c.kind, c.order_applied
        FROM consultations c
       WHERE c.id=$1 AND c.org_id=$2
         AND (c.asker_agent_id=$3 OR EXISTS (SELECT 1 FROM consultation_answerers a
