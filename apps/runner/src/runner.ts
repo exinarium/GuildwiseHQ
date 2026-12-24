@@ -14,6 +14,7 @@ import {
 import { homedir, hostname, platform } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
+  AGENT_TEST_RUN_CAPABILITY,
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
@@ -251,6 +252,7 @@ import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
+import { AgentTestRuns } from './checks/agent-test-run.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
 import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
 import { prepareAdapter } from './checks/prepare-adapter.ts';
@@ -433,6 +435,8 @@ import {
   type PluginMcpServer,
   reportOf,
 } from './mcp/plugins.ts';
+import { MergeCheckClient } from './merge-check/client.ts';
+import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
@@ -522,6 +526,7 @@ import { allowedServices, decidePostMergeServices } from './sandbox/test-service
 import { WriteLimitReport } from './sandbox/write-limit-report.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
+import { redactSecrets } from './secrets/redact.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { isLiveSessionEnv, sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
@@ -852,6 +857,8 @@ export class Runner {
   readonly ciExec: CiExecutor;
   /** The full unit suites after a merge (`postmerge.run`): one at a time, waits while busy, never holds a restart. */
   readonly postMerge: PostMergeRuns;
+  /** An agent's named test files through the merge-check service (`testrun.request`). */
+  readonly agentTestRuns: AgentTestRuns;
   /** A regression's whole end-to-end suite in batches (`suite.run`): one at a time, outside the agent sandbox. */
   readonly suiteJobs: SuiteJobs;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
@@ -1823,6 +1830,13 @@ export class Runner {
     });
     this.ciExec = this.createCiExecutor();
     this.postMerge = this.createPostMergeRuns();
+    this.agentTestRuns = new AgentTestRuns({
+      client: () => new MergeCheckClient(mergeCheckSocket(this.paths.root)),
+      findRepo: (n) => this.findRepo(n),
+      git: (cwd, args) => git(cwd, args),
+      redact: redactSecrets,
+      send: (type, payload) => void this.client.send(type as never, payload as never),
+    });
     this.suiteJobs = this.createSuiteJobs();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
@@ -3642,6 +3656,8 @@ export class Runner {
           : []),
         // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
         POST_MERGE_UNITS_CAPABILITY,
+        // Runs an agent's named test files of its card in the merge-check service (`testrun.request`)
+        AGENT_TEST_RUN_CAPABILITY,
         // Runs a regression's whole end-to-end suite in batches (`suite.run`) in a test copy, Linux and macOS (run-step sandbox)
         ...(platform() === 'linux' || platform() === 'darwin'
           ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY]
@@ -6961,6 +6977,12 @@ export class Runner {
       } else if (command === 'postmerge.run') {
         // The full unit suites after a merge; whatever happens is an answer, never an exception.
         done(true, await this.postMerge.run(CommandPayloadSchemas['postmerge.run'].parse(payload)));
+      } else if (command === 'testrun.request') {
+        // An agent's named test files through the merge-check service; whatever happens is an answer.
+        done(true, await this.agentTestRuns.run(CommandPayloadSchemas['testrun.request'].parse(payload)));
+      } else if (command === 'testrun.cancel') {
+        const { runId } = CommandPayloadSchemas['testrun.cancel'].parse(payload);
+        done(true, { cancelled: await this.agentTestRuns.cancel(runId) });
       } else if (command === 'suite.run') {
         // A regression's whole end-to-end suite in batches; whatever happens is an answer, never an exception.
         done(true, await this.suiteJobs.run(CommandPayloadSchemas['suite.run'].parse(payload)));
@@ -7638,6 +7660,7 @@ export const OFFICE_REFUSED_COMMANDS: readonly string[] = [
   'recipe.',
   'ci.',
   'postmerge.',
+  'testrun.',
   'suite.',
   'graph.',
   'rights.',

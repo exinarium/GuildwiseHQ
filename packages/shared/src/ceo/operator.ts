@@ -16,6 +16,14 @@ export const OPERATOR_KINDS = [
   'pin_lag',
   'draft_ready',
   'release_backlog',
+  // Every queue keeps moving (GWP-602).
+  'question',
+  'blocked',
+  'design_wait',
+  'merge_conflict',
+  'merge_check',
+  'draft_ba',
+  'board_still',
 ] as const;
 export type OperatorKind = (typeof OPERATOR_KINDS)[number];
 
@@ -30,7 +38,67 @@ export const OPERATOR = {
   stopLossWaitMinutes: 30,
   handoffRefusals: 2,
   draftQuietMinutes: 30,
+  /** A board with movable open cards, no running shift and no progress this long stands still. */
+  stillMinutes: 30,
+  /** A board that still stands still this long after it was found wakes Ada again (once). */
+  stillDueMinutes: 15,
+  /** A blocked card that no open item holds is a stall after this long. */
+  blockedWaitMinutes: 15,
+  /** A design held for Ada, an idle merge check and a queued BA spec task are stalls after this long. */
+  queueWaitMinutes: 30,
 } as const;
+
+/** The order a pass handles its conditions in (deadline kinds first). */
+export const OPERATOR_ORDER: readonly OperatorKind[] = [
+  'question',
+  'board_still',
+  'ci_red',
+  'environment',
+  'merge_conflict',
+  'merge_check',
+  'blocked',
+  'design_wait',
+  'pin_lag',
+  'stuck',
+  'draft_ba',
+  'draft_ready',
+  'release_backlog',
+];
+
+/** A question that stops a card gets a first action within 15 minutes, at any hour (quiet hours are never read). */
+export const QUESTION_CLOCK = {
+  /** The rule: a first action within this many minutes of the question being asked. */
+  firstActionMinutes: 15,
+  /** No first action yet: Ada gets a deadline wake. */
+  nudgeMinutes: 5,
+  /** Still no first action: the system passes it on, so the rule holds even when Ada cannot run. */
+  guardMinutes: 12,
+  /** After the first action, still open and still blocking: one more wake for Ada. */
+  followUpMinutes: 60,
+} as const;
+
+export type QuestionClockStep = 'nudge' | 'guard' | 'follow_up' | 'none';
+
+/**
+ * What the question clock does now for one open blocking question (pure). `askedAt` is T0; `firstActionAt` the earliest
+ * first action seen (or null); `nudged`/`followedUp` whether that wake was already written.
+ */
+export function questionClockStep(q: {
+  askedAt: Date;
+  now: Date;
+  firstActionAt: Date | null;
+  nudged: boolean;
+  followedUp: boolean;
+}): QuestionClockStep {
+  const age = q.now.getTime() - q.askedAt.getTime();
+  if (q.firstActionAt) {
+    const since = q.now.getTime() - q.firstActionAt.getTime();
+    return !q.followedUp && since >= QUESTION_CLOCK.followUpMinutes * 60_000 ? 'follow_up' : 'none';
+  }
+  if (age >= QUESTION_CLOCK.guardMinutes * 60_000) return 'guard';
+  if (!q.nudged && age >= QUESTION_CLOCK.nudgeMinutes * 60_000) return 'nudge';
+  return 'none';
+}
 
 /** CI and pins are never asked of the owner at Hands-off and Check-ins (GW2-07 section 3). */
 export const OPERATOR_SECTION3_KINDS: readonly OperatorKind[] = ['ci_red', 'pin_lag'];

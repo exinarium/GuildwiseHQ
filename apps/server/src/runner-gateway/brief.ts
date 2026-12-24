@@ -3,6 +3,7 @@ import {
   AFFINITY_HOURS,
   AgentPermissionsSchema,
   type AgentRuntimeSpec,
+  ASSISTANT_PACK_CHECK_NAME,
   allowedOutcomes,
   briefE2eChanges,
   CHECKS_MAX,
@@ -39,6 +40,7 @@ import {
   packAgentBriefOf,
   type ReadRepo,
   RegressionScopeReportSchema,
+  type RepairCheck,
   type RepairRequest,
   RepairRequestSchema,
   regressionUnitSuites,
@@ -1325,6 +1327,19 @@ async function shiftReadRepos(
 
 const DEVOPS_MAX_SHIFT_MINUTES = 30;
 
+/**
+ * What `restart-check` may run for a card (GWP-598): the repository's confirmed checks, its unit suites and the built-in
+ * assistant pack check, from the same functions as the handoff checks. Never E2E or integration suites.
+ */
+export function repairChecksOf(project: Record<string, unknown>, repoId: string): RepairCheck[] {
+  const s = integrationTestsOf(project);
+  return [
+    ...checkSuites(s, repoId).map((suite) => ({ name: suite.name, kind: 'check' as const, suite })),
+    ...unitSuites(s, repoId).map((suite) => ({ name: suite.name, kind: 'unit' as const, suite })),
+    { name: ASSISTANT_PACK_CHECK_NAME, kind: 'pack' as const },
+  ].slice(0, 50);
+}
+
 /** The card a DevOps request was filed for: fields, project, repository and the latest comments (oldest first). */
 export async function devopsCardBrief(
   ctx: Ctx,
@@ -1333,13 +1348,16 @@ export async function devopsCardBrief(
 ): Promise<DevopsShift['card'] | undefined> {
   const card = await one(ctx.pool, 'SELECT * FROM cards WHERE id=$1 AND org_id=$2', [cardId, orgId]);
   if (!card) return undefined;
-  const project = await one(ctx.pool, 'SELECT key, name, working_branch FROM projects WHERE id=$1', [
-    card.project_id,
-  ]);
+  // integration_tests: the restartable checks (repairChecksOf); nothing else of the project row reaches the brief
+  const project = await one(
+    ctx.pool,
+    'SELECT key, name, working_branch, integration_tests FROM projects WHERE id=$1',
+    [card.project_id],
+  );
   const repo = card.repo_id
     ? await one(
         ctx.pool,
-        'SELECT name, remote_url_normalized, working_branch FROM project_repos WHERE id=$1',
+        'SELECT name, remote_url_normalized, working_branch, project_path FROM project_repos WHERE id=$1',
         [card.repo_id],
       )
     : undefined;
@@ -1376,6 +1394,8 @@ export async function devopsCardBrief(
     ...(card.worktree_path ? { worktreePath: String(card.worktree_path).slice(0, 4000) } : {}),
     ...(repo?.remote_url_normalized ? { remoteUrlNormalized: repo.remote_url_normalized as string } : {}),
     ...(workingBranch ? { workingBranch: String(workingBranch).slice(0, 200) } : {}),
+    ...(repo?.project_path ? { projectPath: String(repo.project_path).slice(0, 400) } : {}),
+    ...(card.repo_id && project ? { repairChecks: repairChecksOf(project, card.repo_id) } : {}),
     attachments: await briefAttachments(ctx.pool, card.id),
     comments: comments.reverse().map((m) => ({
       authorName: m.user_name ?? m.agent_name ?? 'system',

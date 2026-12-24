@@ -1,5 +1,5 @@
 import type { spawn as nodeSpawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   LocalTestService,
@@ -75,6 +75,20 @@ export function testArgv(t: MergeCheckTest): { argv: string[] } | { problem: str
   if (t.files.some((f) => !f || !isSafeRelativeDir(f)))
     return { problem: 'a named test file must stay inside the suite folder' };
   return { argv: withFiles(h, t.files) };
+}
+
+/** The first named file that is not a regular file in the merged checkout (a reason), or null. */
+export function missingNamedFile(checkoutPath: string, t: MergeCheckTest): string | null {
+  for (const f of t.files ?? []) {
+    let ok = false;
+    try {
+      ok = lstatSync(join(checkoutPath, t.suite.cwd, f)).isFile();
+    } catch {
+      ok = false;
+    }
+    if (!ok) return `named test file not in the merged checkout: ${f}`;
+  }
+  return null;
 }
 
 export async function runJob(job: MergeCheckJob, deps: RunJobDeps): Promise<MergeCheckResult> {
@@ -176,11 +190,12 @@ export async function runJob(job: MergeCheckJob, deps: RunJobDeps): Promise<Merg
       if (left <= 0) return limitEnd(end, tested, suites, deps.jobMinutes);
       const a = testArgv(t);
       const files = t.files ? { files: t.files } : {};
-      if ('problem' in a) {
+      const problem = 'problem' in a ? a.problem : missingNamedFile(checkout.path, t);
+      if ('problem' in a || problem) {
         suites.push({
           name: t.suite.name,
           outcome: 'could_not_run',
-          reason: a.problem,
+          reason: problem,
           passed: 0,
           failed: 0,
           skipped: 0,

@@ -70,6 +70,8 @@ const config = defineConfig({
     { name: 'involvement-routing', testMatch: 'involvement-routing.spec.ts', dependencies: ['auth'] },
     // Ada as the operator: the watch loop acts within the involvement level and lists it in the daily report
     { name: 'operator-loop', testMatch: 'operator-loop.spec.ts', dependencies: ['auth'] },
+    // Every queue keeps moving: a blocking question at night gets a first action in 15 minutes, a still board moves again
+    { name: 'operator-floor', testMatch: 'operator-floor.spec.ts', dependencies: ['auth'] },
     // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },

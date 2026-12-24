@@ -8,6 +8,7 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import { designer, roleInput } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
 /**
@@ -153,7 +154,7 @@ const raise = async (
           subkind,
           title: `Item ${subkind}`,
           body: '',
-          options: [],
+          ...twoStoredOptions(),
           blocking: true,
           pinned: true,
           affectedCardIds: [],

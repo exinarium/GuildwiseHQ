@@ -28,7 +28,7 @@ export function QaDeskItem({ item }: { item: DeskItemDto }) {
         to see the test steps, or answer here.
       </p>
       <TextArea
-        label={failing ? 'What failed? (required)' : 'Note (optional)'}
+        label={failing ? 'What failed? (optional)' : 'Note (optional)'}
         value={note}
         onChange={(e) => setNote(e.target.value)}
         rows={failing ? 4 : 2}
@@ -86,11 +86,11 @@ export function QaDeskItem({ item }: { item: DeskItemDto }) {
             <Button
               variant="danger"
               loading={sendBack.isPending}
-              disabled={!note.trim() || busy}
+              disabled={busy}
               data-testid="qa-desk-send-back"
               onClick={() => sendBack.mutate({ comment: note.trim() })}
             >
-              Send back with this comment
+              {note.trim() ? 'Send back with this comment' : 'Send back'}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => setFailing(false)}>
               Cancel

@@ -1,3 +1,4 @@
+export * from './agent-test-run.ts';
 export * from './ci-compare.ts';
 export * from './docker.ts';
 export * from './handoff-guards.ts';

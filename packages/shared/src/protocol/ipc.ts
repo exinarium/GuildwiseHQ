@@ -46,6 +46,8 @@ export const QuestionReportSchema = z.object({
   options: z.array(z.string().min(1)).default([]),
   /** Zero-based index into `options`. */
   recommend: z.number().int().nonnegative().optional(),
+  /** One line: why the recommended option (`aom question --why`). */
+  recommendWhy: z.string().max(200).optional(),
   doing: z.string().default(''),
   blocking: z.boolean().default(true),
   /** Ask even though the ledger already has a matching entry (non-blocking questions need this). */
@@ -405,6 +407,9 @@ export const RpcMethodSchema = z.enum([
   'env.suites.propose',
   /** `aom test suite`: the runner parses the report, attaches the log and sends the result to the server. */
   'test.suite',
+  /** `aom test run <file>...`: named test files of the shift's own card through the merge-check service, and its runs. */
+  'test.files',
+  'test.files.status',
   /** `aom runner restart`: answered by the runner itself (owner turns and DevOps shifts); the restart waits for the reply. */
   'runner.restart',
   /** `aom runner status|logs`: answered by the runner itself, in the CEO's full-power owner turn only (docs/investigations/ceo-full-power.md). */
@@ -474,6 +479,7 @@ export const RpcMethodSchema = z.enum([
   'consult.refusal',
   /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
   'devops.repair',
+  'devops.repair.status',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

@@ -73,6 +73,31 @@ describe('the requirement gap on the desk', () => {
     );
   });
 
+  it('shows which named test the test service cannot run, and the run of one that ran', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })),
+    );
+    const gap = {
+      ...item(),
+      body: [
+        '- [acceptance criterion] Login works: not met, e2e/login.spec.ts (the test service cannot run this: no confirmed unit suite runs this file) was not run',
+        '- [requirement] Queue order kept: not met, no proof (tests: apps/runner/test/store.test.ts (T-000000aa: FAILED in the test service))',
+      ].join('\n'),
+    } as DeskItemDto;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <MemoryRouter>
+            <DeskItem item={gap} bare />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/e2e\/login\.spec\.ts \(the test service cannot run this: /)).toBeInTheDocument();
+    expect(screen.getByText(/T-000000aa: FAILED in the test service/)).toBeInTheDocument();
+  });
+
   it('finishes anyway with one click', async () => {
     const user = userEvent.setup();
     const calls = renderItem();

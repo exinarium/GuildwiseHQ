@@ -21,7 +21,7 @@ import { clientWorkRef, workRefLine } from './work-ref.ts';
 /** Appended by the runner to the instructions of card shifts (kept out of `renderInstructions` on purpose). */
 export const ENVIRONMENT_HELP_SECTION = `# Environment help
 
-Need the app started, a tool installed or the environment fixed? Run \`aom devops "<request>"\`: it asks this workstation's DevOps engineer and does not end your shift. Do not change the machine yourself.
+Need the app started, a tool installed or the environment fixed? Run \`aom devops "<request>"\`: it asks this workstation's DevOps engineer and does not end your shift. Do not change the machine yourself. To run a test, use \`aom test run <test file>...\`, not \`aom devops\`.
 
 Need a project package installed, added or removed (npm, pnpm, yarn or bun)? Your shell cannot write package.json, the lockfiles or node_modules/.bin, so DevOps runs it in your worktree: \`aom devops install <npm|pnpm|yarn|bun>\` (the locked dependencies), \`aom devops install <tool> add <pkg>[@range]... [--dev]\` or \`aom devops install <tool> remove <pkg>...\`. It answers when done (package.json and the lockfile are then updated in your worktree; commit them with your change). Only registry packages; install scripts do not run unless the workstation owner allowed them for the repository.
 
@@ -134,6 +134,10 @@ export function renderRepairSection(requested?: DevopsShift['repair']): string {
     '- `aom repair clean-stray-files [--path <relative path>]...`: remove leftover or uncommitted files that no agent session made.',
     '- `aom repair remove-stale-lock [--lock index|head|branch|packed-refs|config]`: remove a stale git lock no git process holds.',
     '- `aom repair remove-empty-ref [--ref <full ref name>]`: remove an empty or corrupt ref file that breaks git fetch.',
+    '- `aom repair reinstall-packages`: move every node_modules aside and reinstall from the committed lockfile, frozen and offline from the package store (refused when the lockfile has uncommitted changes or another install runs there). It runs in the background: follow it with `aom repair status --id <id> --wait 10`.',
+    '- `aom repair clear-stopped-shift [--shift <id>]`: clear what a stopped shift of this card left so the card can start a new shift (refused while any process of that shift is alive or its report is still in flight; cannot be undone).',
+    "- `aom repair restart-check --check <name>`: re-run one of the card's checks (a confirmed check, a unit suite or the assistant pack check) and report its result; for information only, never build evidence. An unknown name is refused with the valid ones.",
+    '- `aom repair status --id <id> [--wait <minutes>]`: the result of a repair that runs in the background.',
     '- `aom repair undo --id <id>`: put back exactly what a repair changed (refused when the state changed since).',
     'Add `--dry-run` to see what an action would do. Never repair a card worktree or move a card branch with git yourself; use these.',
   ];

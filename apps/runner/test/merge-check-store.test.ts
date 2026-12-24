@@ -77,6 +77,22 @@ describe('JobStore', () => {
     expect(b.view(id(2))?.position).toBe(1);
   });
 
+  it('starts merge and baseline jobs before an earlier request job, in order inside a class, also after a restart', () => {
+    const root = tmp();
+    const a = new JobStore(root);
+    a.submit({ ...job(1), purpose: 'request' });
+    a.submit(job(2));
+    a.submit({ ...job(3), purpose: 'request' });
+    a.submit({ ...job(4), purpose: 'baseline' });
+    const order = [id(2), id(4), id(1), id(3)];
+    expect(a.queued().map((j) => j.jobId)).toEqual(order);
+    expect(a.view(id(1))?.position).toBe(2);
+    expect(a.view(id(2))?.position).toBe(0);
+    const b = new JobStore(root);
+    b.load();
+    expect(b.queued().map((j) => j.jobId)).toEqual(order);
+  });
+
   it('queues a job that was running again with one more attempt and no result', () => {
     const root = tmp();
     const a = new JobStore(root);

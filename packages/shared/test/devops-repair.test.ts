@@ -20,6 +20,9 @@ describe('RepairRequestSchema', () => {
       { action: 'remove-empty-ref', params: { ref: 'refs/heads/guildwise/x' } },
       { action: 'undo', params: { id: 'rp-20261224-7f3a9c1e' } },
       { action: 'list', params: {} },
+      { action: 'reinstall-packages', params: {} },
+      { action: 'clear-stopped-shift', params: {} },
+      { action: 'restart-check', params: { check: 'lint' } },
     ];
     for (const r of ok) expect(RepairRequestSchema.safeParse(r).success, JSON.stringify(r)).toBe(true);
     expect(new Set(ok.map((r) => r.action))).toEqual(new Set(REPAIR_ACTION_NAMES));
@@ -40,6 +43,25 @@ describe('RepairRequestSchema', () => {
       { action: 'undo', params: { id: 'rp-1' } },
     ];
     for (const r of bad) expect(RepairRequestSchema.safeParse(r).success, JSON.stringify(r)).toBe(false);
+  });
+
+  it('accepts the package, stopped-shift and check repairs by name, and refuses a command or a path in them', () => {
+    for (const ok of [
+      { action: 'reinstall-packages', params: {} },
+      { action: 'reinstall-packages', params: { online: true } },
+      { action: 'clear-stopped-shift', params: {} },
+      { action: 'clear-stopped-shift', params: { shift: '0190a000-0000-7000-8000-000000000001' } },
+      { action: 'restart-check', params: { check: 'typecheck' } },
+    ])
+      expect(RepairRequestSchema.safeParse(ok).success).toBe(true);
+    for (const bad of [
+      { action: 'reinstall-packages', params: { command: 'pnpm i' } },
+      { action: 'reinstall-packages', params: { dir: '../x' } },
+      { action: 'clear-stopped-shift', params: { shift: 'not-an-id' } },
+      { action: 'restart-check', params: {} },
+      { action: 'restart-check', params: { check: 'typecheck', cmd: 'rm -rf /' } },
+    ])
+      expect(RepairRequestSchema.safeParse(bad).success).toBe(false);
   });
 
   it('confines relative paths', () => {

@@ -40,6 +40,12 @@ import { announceRestart } from '../ceo/restart.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import type { ChatTerminal } from '../chat/relay.ts';
 import {
+  agentTestRunRequestRpc,
+  agentTestRunStatusRpc,
+  applyAgentTestRunProgress,
+  applyAgentTestRunResult,
+} from '../commands/agent-test-runs.ts';
+import {
   appIdentityAlertEvents,
   appIdentityFailureText,
   commandProject,
@@ -654,6 +660,9 @@ export class RunnerHandlers {
       case 'postmerge.progress':
         await applyPostMergeRunProgress(this.ctx, conn.workstationId, msg);
         return;
+      case 'testrun.progress':
+        await applyAgentTestRunProgress(this.ctx, conn.workstationId, msg);
+        return;
       case 'suite.progress':
         await applySuiteJobProgress(this.ctx, conn.workstationId, msg);
         return;
@@ -1098,6 +1107,17 @@ export class RunnerHandlers {
     } else if (cmd?.type === 'postmerge.run') {
       // Terminal: the suites of the post-merge unit run are recorded and the waiting run (if any) goes next.
       await applyPostMergeRunResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'testrun.request') {
+      // Terminal: an agent's test run ended; its result and logs become proof on the card.
+      await applyAgentTestRunResult(
         this.ctx,
         conn.workstationId,
         msg.commandId,
@@ -2266,6 +2286,10 @@ export class RunnerHandlers {
       if (msg.method === 'card.e2e_change') return reply(...(await cardE2eChangeRpc(ctx, shift, msg.params)));
       if (msg.method === 'question.status') return reply(true, await questionStatus(ctx, shift));
       if (msg.method === 'test.suite') return reply(...(await recordSuiteResult(ctx, shift, msg.params)));
+      if (msg.method === 'test.files')
+        return reply(...(await agentTestRunRequestRpc(ctx, shift, msg.params)));
+      if (msg.method === 'test.files.status')
+        return reply(...(await agentTestRunStatusRpc(ctx, shift, msg.params)));
       if (msg.method === 'env.suites') return reply(...(await suitesFor(ctx.pool, shift)));
       if (msg.method === 'env.suites.propose') return reply(...(await proposeSuites(ctx, shift, msg.params)));
       if (msg.method === 'investigation.record')

@@ -367,4 +367,47 @@ export const testingEvents = [
       at: z.string(),
     }),
   ),
+  /** An agent asked in its shift for named test files of its card (`aom test run`); sent to its workstation. */
+  defineEvent(
+    'CardTestRunRequested',
+    z.object({
+      runId: Id,
+      cardId: Id,
+      projectId: Id,
+      repoId: Id,
+      shiftId: Id,
+      agentId: Id.nullable(),
+      workstationId: Id,
+      files: z.array(z.string().max(300)).max(20),
+      headSha: z.string().max(64),
+      at: z.string(),
+    }),
+  ),
+  /** The run waits in the merge-check queue (its place) or runs. */
+  defineEvent(
+    'CardTestRunProgress',
+    z.object({
+      runId: Id,
+      cardId: Id,
+      state: z.enum(['queued', 'running']),
+      place: z.number().int().min(0).nullable(),
+      at: z.string(),
+    }),
+  ),
+  /** The run ended. `result` is the service's result (per suite); the logs are card attachments. */
+  defineEvent(
+    'CardTestRunFinished',
+    z.object({
+      runId: Id,
+      cardId: Id,
+      status: z.enum(['passed', 'failed', 'conflict', 'no_verdict', 'error', 'cancelled']),
+      reason: z.string().max(500).nullable(),
+      baseSha: z.string().max(64).nullable(),
+      testedSha: z.string().max(64).nullable(),
+      durationMs: z.number().int().min(0).nullable(),
+      result: z.record(z.string(), z.unknown()).nullable(),
+      logAttachmentIds: z.record(z.string(), z.string()),
+      at: z.string(),
+    }),
+  ),
 ] as const;

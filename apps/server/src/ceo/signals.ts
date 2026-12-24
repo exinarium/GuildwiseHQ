@@ -8,8 +8,10 @@ import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
 import { type Detected, detectAll } from './detectors.ts';
+import { releaseHeldEvents } from './held-release.ts';
 import { operatorStep } from './operator.ts';
 import { queueCeoReviews } from './pass.ts';
+import { questionClockStep } from './question-clock.ts';
 import { sameJson } from './same-json.ts';
 import { ceoActive, ceoReachable } from './state.ts';
 import { sweepTopics } from './topics-handoff.ts';
@@ -146,6 +148,8 @@ export async function sweep(ctx: Ctx): Promise<SignalSweepRun> {
   const sig = await reconcileSignals(ctx, now);
   // Ada as the operator (GWP-420): once per organization every few minutes, no timer of its own, no tokens.
   await operatorStep(ctx, now).catch((err) => ctx.log.error({ err }, 'operator step failed'));
+  // The question clock (GWP-602): every sweep, at any hour; a question that stops a card gets a first action in 15 min.
+  await questionClockStep(ctx, now).catch((err) => ctx.log.error({ err }, 'question clock failed'));
   const reviews = await queueCeoReviews(ctx, now);
   // Research topics (problem notes, expiry, the one-way hand-off to the blog queue): never blocks the sweep.
   await sweepTopics(ctx, now).catch((err) => ctx.log.error({ err }, 'ceo topics sweep failed'));
@@ -153,29 +157,8 @@ export async function sweep(ctx: Ctx): Promise<SignalSweepRun> {
   return { released, raised: sig.raised, resolved: sig.resolved, reviews };
 }
 
-const itemScope = (item: Row) =>
-  item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id);
-
-/** `DeskItemTriaged released` for every listed item that is still held: the owner sees it unchanged. */
-export async function releaseHeldEvents(
-  db: Queryable,
-  ids: string[],
-  note: string,
-  by: DeskActor = systemBy,
-): Promise<AppendInput[]> {
-  if (ids.length === 0) return [];
-  const held = await rows(
-    db,
-    `SELECT * FROM desk_items WHERE id = ANY($1::uuid[]) AND triage='pending' AND status='open'`,
-    [ids],
-  );
-  return held.map((item) => ({
-    streamId: streamId.desk(item.id),
-    event: { type: 'DeskItemTriaged', payload: { deskItemId: item.id, outcome: 'released', note, by } },
-    actor: actorOf(by),
-    scope: itemScope(item),
-  }));
-}
+// `releaseHeldEvents` lives in its own module so the operator and the question clock use it without an import cycle.
+export { releaseHeldEvents } from './held-release.ts';
 
 /** Step 1: a hold the CEO did not resolve in time ends here, unchanged. */
 async function releaseExpired(ctx: Ctx, now: Date): Promise<number> {

@@ -4,6 +4,7 @@ import { questionShiftCount } from '../src/commands/loop-breaker.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
 /**
@@ -96,7 +97,7 @@ const parkMe = (shiftId: string, b: { ref: string }, topic: string) =>
     kind: 'question',
     topic,
     text: `This card has to wait until ${b.ref} has merged, its events are not there yet. Please park it until then.`,
-    options: [],
+    ...twoOptions(),
     doing: 'checking the dependency before building',
     blocking: true,
   });

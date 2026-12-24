@@ -6,6 +6,9 @@ import { request as httpRequest } from 'node:http';
 import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  AGENT_TEST_RUN_JOB_MINUTES,
+  type AgentTestRunDto,
+  agentTestRunText,
   type BaTaskShift,
   ConsultationPart,
   cleanReasons,
@@ -89,17 +92,18 @@ import {
 /** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
 function repairParamsOf(p: Parsed): Record<string, unknown> {
   const params: Record<string, unknown> = {};
-  for (const k of ['to', 'lock', 'ref', 'id']) {
+  for (const k of ['to', 'lock', 'ref', 'id', 'shift', 'check']) {
     const v = p.flags.get(k)?.[0];
     if (v !== undefined) params[k] = v;
   }
+  if (p.flags.has('online')) params.online = true;
   const paths = p.flags.get('path');
   if (paths?.length) params.paths = paths;
   return params;
 }
 
 const REPAIR_USAGE =
-  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id>  [--dry-run]';
+  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages |clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, max 10>]  [--dry-run]';
 
 export interface AomIo {
   out(s: string): void;
@@ -149,6 +153,7 @@ const BOOLEAN_FLAGS = new Set([
   'wait',
   'docker',
   'dry-run',
+  'online',
   'keep-card',
   'investigation',
   'agree',
@@ -164,6 +169,7 @@ const BOOLEAN_FLAGS = new Set([
   'tests-only',
   'dev',
   'shell-check',
+  'no-wait',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -206,7 +212,10 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
       )
         value = 'true';
       // `aom question --wait [10m]` and `aom consult ask --wait [5m]`: the duration is optional.
-      else if ((verb === 'question' || verb === 'ceo' || verb === 'consult') && key === 'wait') {
+      else if (
+        (verb === 'question' || verb === 'ceo' || verb === 'test' || verb === 'consult') &&
+        key === 'wait'
+      ) {
         const next = argv[i + 1];
         if (next !== undefined && parseWaitDuration(next) !== null) {
           value = next;
@@ -334,6 +343,17 @@ class NotAvailable extends Error {}
 const one = (p: Parsed, key: string): string | undefined => p.flags.get(key)?.at(-1);
 const many = (p: Parsed, key: string): string[] => p.flags.get(key) ?? [];
 const has = (p: Parsed, key: string): boolean => p.flags.has(key);
+
+/** `--why "<one line>"` of a question: why the recommended option (at most 200 characters, one line). */
+function recommendWhy(p: Parsed): string | undefined {
+  const raw = one(p, 'why');
+  if (raw === undefined) return undefined;
+  const why = raw.replace(/\s+/g, ' ').trim();
+  if (!why || why === 'true') throw new UsageError('--why takes "<one line>": why you recommend that option');
+  if (why.length > 200)
+    throw new UsageError(`--why is one line of at most 200 characters (this one has ${why.length})`);
+  return why;
+}
 
 function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): string | undefined {
   const inline = one(p, key);
@@ -656,6 +676,77 @@ async function questionWait(
     if (left <= 0) return convert('timeout');
     await sleep(Math.min(QUESTION_WAIT.pollSeconds * 1000, left));
   }
+}
+
+const TEST_RUN_USAGE =
+  'usage: aom test run <test file> [<test file>...] [--wait <duration>] [--no-wait] | aom test runs [<run id>]';
+/** How often `aom test run` asks for the result while it waits. */
+const TEST_RUN_POLL_MS = 15_000;
+
+/**
+ * `aom test run <file>...`: named test files of this shift's card, its committed branch merged onto the newest working
+ * branch, run in the sealed test box. Only files: the card and the repository come from the shift, the command from the
+ * project's confirmed suites. Waits for the result (exit 0 passed, 1 otherwise); the result is proof on the card.
+ * `aom test runs [<id>]` lists this card's runs (or one).
+ */
+async function testRun(ctx: AomContext, p: Parsed, sub: 'run' | 'runs'): Promise<number> {
+  const allowed = sub === 'run' ? ['wait', 'no-wait'] : [];
+  const extra = [...p.flags.keys()].filter((k) => !allowed.includes(k));
+  if (extra.length)
+    throw new UsageError(
+      `aom test ${sub} does not take --${extra.join(', --')}: it runs this card's own test files only. ${TEST_RUN_USAGE}`,
+    );
+  const say = (t: string) => ctx.io.out(t.endsWith('\n') ? t : `${t}\n`);
+  if (sub === 'runs') {
+    const id = p.positionals[1];
+    const r = (await rpc(ctx, 'test.files.status', id ? { runId: id } : {})) as {
+      runs?: AgentTestRunDto[];
+    } | null;
+    const runs = r?.runs ?? [];
+    if (!runs.length) say('No test runs on this card yet.');
+    for (const run of runs) say(agentTestRunText(run));
+    return 0;
+  }
+  const files = p.positionals.slice(1);
+  if (!files.length) throw new UsageError(TEST_RUN_USAGE);
+  const rawWait = one(p, 'wait');
+  const minutes =
+    rawWait === undefined || rawWait === 'true' ? AGENT_TEST_RUN_JOB_MINUTES : parseWaitDuration(rawWait);
+  if (minutes === null) throw new UsageError('--wait takes a duration like 10m, 90s or 1h');
+  const sent = (await rpc(ctx, 'test.files', { files })) as { runId: string; message?: string };
+  const short = `T-${sent.runId.slice(-8)}`;
+  if (one(p, 'no-wait') === 'true') {
+    say(
+      `Test run ${short} queued. Check it with \`aom test runs ${sent.runId}\`; the result goes on the card.`,
+    );
+    return 0;
+  }
+  say(`Test run ${short} queued. Waiting for the result (keep this command running).`);
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = ctx.now ?? Date.now;
+  const until = now() + Math.min(minutes, AGENT_TEST_RUN_JOB_MINUTES * 3) * 60_000;
+  let last: AgentTestRunDto | undefined;
+  for (;;) {
+    const r = (await rpc(ctx, 'test.files.status', { runId: sent.runId })) as {
+      runs?: AgentTestRunDto[];
+    } | null;
+    last = r?.runs?.[0] ?? last;
+    if (last && last.status !== 'queued' && last.status !== 'running') {
+      say(agentTestRunText(last));
+      return last.status === 'passed' ? 0 : 1;
+    }
+    const left = until - now();
+    if (left <= 0) break;
+    await sleep(Math.min(TEST_RUN_POLL_MS, left));
+  }
+  const where =
+    last?.status === 'running'
+      ? 'running'
+      : `still queued${last?.place != null ? ` (place ${last.place + 1})` : ''}`;
+  say(
+    `Test run ${short}: ${where}. The result will appear on the card; check it with \`aom test runs ${sent.runId}\`.`,
+  );
+  return 0;
 }
 
 const outcome = (outcomeId: string, note: string, data: Record<string, unknown> = {}): ShiftReport => ({
@@ -2227,6 +2318,7 @@ const VERBS: Record<string, Verb> = {
   comment: async (ctx, p) => report(ctx, { kind: 'comment', note: textFlag(ctx, p, 'note', true) as string }),
   question: async (ctx, p) => {
     const rec = one(p, 'recommend');
+    const why = recommendWhy(p);
     const topic = one(p, 'topic');
     if (topic !== undefined && !(QUESTION_TOPICS as readonly string[]).includes(topic))
       throw new UsageError(`--topic must be one of ${QUESTION_TOPICS.join(', ')}`);
@@ -2244,6 +2336,7 @@ const VERBS: Record<string, Verb> = {
         })(),
       options: many(p, 'option'),
       ...(rec !== undefined ? { recommend: Number(rec) } : {}),
+      ...(why ? { recommendWhy: why } : {}),
       doing: one(p, 'doing') ?? '',
       blocking: !has(p, 'non-blocking'),
       force: has(p, 'force'),
@@ -2471,7 +2564,8 @@ const VERBS: Record<string, Verb> = {
       ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
       return 0;
     }
-    throw new UsageError('usage: aom test pass|fail|suite ...');
+    if (sub === 'run' || sub === 'runs') return testRun(ctx, p, sub);
+    throw new UsageError('usage: aom test pass|fail|suite|run|runs ...');
   },
   /** `aom env info|logs|restart|suites` (tester): the running environment of the card and the project's suites. */
   env: async (ctx, p) => {
@@ -2960,9 +3054,10 @@ const VERBS: Record<string, Verb> = {
   batch: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom batch done --note "<cards created>" | ask --text "<question>" [--option "<a>"]... [--recommend <n, from 0>] | skip --note "<why>" | fail --note "<why>"';
+      'usage: aom batch done --note "<cards created>" | ask --text "<question>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" | skip --note "<why>" | fail --note "<why>"';
     if (sub === 'ask') {
       const rec = one(p, 'recommend');
+      const why = recommendWhy(p);
       return report(
         ctx,
         outcome('batch_ask', one(p, 'text') ?? '', {
@@ -2973,6 +3068,7 @@ const VERBS: Record<string, Verb> = {
             })(),
           options: many(p, 'option'),
           ...(rec !== undefined ? { recommend: Number(rec) } : {}),
+          ...(why ? { why } : {}),
         }),
       );
     }
@@ -3254,12 +3350,47 @@ const VERBS: Record<string, Verb> = {
   repair: async (ctx, p) => {
     const action = p.positionals[0];
     if (!action) throw new UsageError(REPAIR_USAGE);
+    if (action === 'status') {
+      const id = one(p, 'id');
+      if (!id) throw new UsageError(REPAIR_USAGE);
+      const waitMin = Math.min(10, Math.max(0, Number(one(p, 'wait') ?? 0) || 0));
+      const now = ctx.now ?? Date.now;
+      const sleep = ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+      const until = now() + waitMin * 60_000;
+      for (;;) {
+        const s = (await rpc(ctx, 'devops.repair.status', { id })) as {
+          running?: boolean;
+          unknown?: boolean;
+          since?: string;
+          decision?: string;
+          report?: string;
+          error?: string;
+        };
+        if (s.running && now() < until) {
+          await sleep(5000);
+          continue;
+        }
+        if (s.running) {
+          ctx.io.out(`${id} is still running (since ${s.since}).\n`);
+          return 1;
+        }
+        if (s.unknown || s.error) {
+          ctx.io.out(
+            `${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted). A long repair cut short by a restart is put back with aom repair undo --id ${id}.`}\n`,
+          );
+          return 1;
+        }
+        ctx.io.out(`${s.report ?? JSON.stringify(s)}\n`);
+        return s.decision === 'done' || s.decision === 'nothing_to_do' ? 0 : 1;
+      }
+    }
     const r = (await rpc(ctx, 'devops.repair', {
       action,
       params: repairParamsOf(p),
       ...(has(p, 'dry-run') ? { dryRun: true } : {}),
-    })) as { id?: string; decision?: string; report?: string };
+    })) as { id?: string; decision?: string; report?: string; started?: boolean };
     ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
+    if (r.started) return 0;
     if (r.id && r.decision && r.decision !== 'refused' && action !== 'list')
       ctx.io.out(`Repair id: ${r.id}\n`);
     return r.decision === 'done' || r.decision === 'nothing_to_do' ? 0 : 1;
@@ -3679,7 +3810,7 @@ export const USAGE = `usage: aom <verb> [options]
   bug triage --invalid --reason "<why>" | --severity critical|degraded|minor [--size small|medium|large]   platform architect: close a platform bug card as invalid, or rate it (critical pauses the affected scope until it is fixed)
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
   comment --note "<text>"                    post a note without ending the shift
-  question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
+  question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
   block --on dependency <REF> [--card <REF>]   architect/planner/BA: this card waits for another card (only its design may run until that one has merged)
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
@@ -3692,6 +3823,7 @@ export const USAGE = `usage: aom <verb> [options]
   review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
   design-review approve --note "<why>" [--checklist-file <criteria.json>] | design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]   architect: review another architect's design (change nothing)
   test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]   tester: report one suite run (a pass after a failure counts as flaky)
+  test run <test file> [<test file>...] [--wait <duration>] [--no-wait] | test runs [<run id>]   run named test files of this card (committed branch merged onto the newest working branch) in the sealed test box; the result is proof on the card
   env info | logs <service> | restart | suites [propose ...]   tester: the running environment (use \`aom-env --timeout <min> -- <cmd>\` to reach it) and the project's suites
   e2e-change --path <spec> [--path <spec>]... --change "<what to change>"   planner/architect/reviewers: record a change to an existing E2E spec; the tester makes it in the Test stage
   test pass --evidence "<text>" [--command "<cmd>"]... [--e2e-change-made <n>]... [--e2e-change-not-made "<n>: <why>"]...

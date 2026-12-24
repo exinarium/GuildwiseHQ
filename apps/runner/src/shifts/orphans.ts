@@ -9,12 +9,13 @@ import { resolve, sep } from 'node:path';
  * commands are its children). Linux only (`/proc`); elsewhere nothing is done and the caller logs it.
  */
 
-interface Proc {
+export interface Proc {
   pid: number;
   ppid: number;
 }
 
-const readProcs = (): Proc[] => {
+/** Every process's pid and parent pid, from `/proc` (Linux). */
+export const readProcs = (): Proc[] => {
   const out: Proc[] = [];
   for (const name of readdirSync('/proc')) {
     if (!/^\d+$/.test(name)) continue;
@@ -30,7 +31,8 @@ const readProcs = (): Proc[] => {
   return out;
 };
 
-const envOf = (pid: number): string[] => {
+/** A process's environment lines (empty when it is gone or not ours to read). */
+export const envOf = (pid: number): string[] => {
   try {
     return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
   } catch {

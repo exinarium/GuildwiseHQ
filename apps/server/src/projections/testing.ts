@@ -441,4 +441,59 @@ export const testingProjectors: Record<string, Projector> = {
       ],
     );
   },
+
+  CardTestRunRequested: async (tx, e) => {
+    const p = ev<'CardTestRunRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO card_test_runs (id, card_id, project_id, repo_id, shift_id, agent_id, workstation_id, files, head_sha,
+          requested_at, event_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+      [
+        p.runId,
+        p.cardId,
+        p.projectId,
+        p.repoId,
+        p.shiftId,
+        p.agentId,
+        p.workstationId,
+        JSON.stringify(p.files),
+        p.headSha,
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+  },
+  CardTestRunProgress: async (tx, e) => {
+    const p = ev<'CardTestRunProgress'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE card_test_runs SET status=$2, place=$3,
+          started_at=CASE WHEN $2 = 'running' THEN COALESCE(started_at, $4::timestamptz) ELSE started_at END,
+          event_seq=$5
+        WHERE id=$1 AND status IN ('queued', 'running')`,
+      [p.runId, p.state, p.place, p.at, e.seq.toString()],
+    );
+  },
+  CardTestRunFinished: async (tx, e) => {
+    const p = ev<'CardTestRunFinished'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE card_test_runs SET status=$2, place=NULL, reason=$3, base_sha=$4, tested_sha=$5, duration_ms=$6,
+          result=$7::jsonb, log_attachment_ids=$8::jsonb, finished_at=$9, event_seq=$10
+        WHERE id=$1`,
+      [
+        p.runId,
+        p.status,
+        p.reason,
+        p.baseSha,
+        p.testedSha,
+        p.durationMs,
+        JSON.stringify(p.result),
+        JSON.stringify(p.logAttachmentIds),
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+  },
 };

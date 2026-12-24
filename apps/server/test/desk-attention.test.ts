@@ -6,6 +6,7 @@ import { releaseStaleHolds } from '../src/projections/desk-attention.ts';
 import { badgeCountFor } from '../src/push/sender.ts';
 import { releaseNote } from '../src/queries/desk-attention.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { seed } from './helpers/seed.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -49,6 +50,7 @@ async function raise(over: Record<string, unknown> = {}): Promise<string> {
         payload: {
           deskItemId,
           question: 'The test database refuses connections. What should I do?',
+          ...twoStoredOptions(),
           blocking: false,
           pinned: false,
           affectedCardIds: [],

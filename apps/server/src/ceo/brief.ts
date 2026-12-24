@@ -132,7 +132,18 @@ const OPERATOR_STUCK_HINT: Record<string, string> = {
   loop: 'in a loop or refused: raise the model, reassign, or send it back with a note',
   stop_loss: 'its budget ran out: arbitrate within your cap',
   unclaimed: 'nobody can take it: staff it',
+  blocked_card: 'blocked and nothing open holds it: release it, move it, or file what is missing',
+  design_wait: 'a design waits for approval: approve it, send it back, or leave it for the owner',
+  merge_conflict: 'a merge conflict is open: send the card back to Build or to DevOps, or escalate',
+  merge_check: 'the merge check needs a decision: retry, send it back, or escalate',
+  draft_ba: 'a draft waits for a BA: specify it from the card text, or leave it',
+  board_still:
+    'the board stands still: find what holds the cards (the diagnosis is in the wake) and move them, or escalate what only the owner can do',
 };
+
+/** The question clock's deadline wake: a question stops a card and has no first action yet. */
+const QUESTION_DUE_HINT =
+  'a question stops a card: answer it, pass it to the right member or agent, or leave it for the owner, before its deadline (the system passes it on at 12 minutes)';
 
 const URGENCY_RANK: Record<string, number> = { urgent: 0, scheduled: 1, normal: 2 };
 
@@ -148,7 +159,7 @@ export function pickListed(wakes: Row[]): Row[] {
 /** The "why you were woken" text: every wake when few; counts per reason and the top items when many (a backlog). */
 export function wakeSummary(wakes: Row[], listed: Row[] = pickListed(wakes)): string {
   const line = (w: Row) =>
-    `- [${w.urgency}] ${w.reason} ${w.subject_kind ? `${w.subject_kind}=${w.subject_id}` : ''}${w.reason === 'daily_review' ? ' (the daily review)' : ''}${w.reason === 'operator_stuck' ? ` (${OPERATOR_STUCK_HINT[(w.detail as { cause?: string } | null)?.cause ?? ''] ?? 'a card is stuck: decide what it needs'})` : ''}`;
+    `- [${w.urgency}] ${w.reason} ${w.subject_kind ? `${w.subject_kind}=${w.subject_id}` : ''}${w.reason === 'daily_review' ? ' (the daily review)' : ''}${w.reason === 'operator_question_due' ? ` (${QUESTION_DUE_HINT})` : ''}${w.reason === 'operator_stuck' ? ` (${OPERATOR_STUCK_HINT[(w.detail as { cause?: string } | null)?.cause ?? ''] ?? 'a card is stuck: decide what it needs'})` : ''}`;
   if (!wakes.length) return '- nothing specific';
   if (listed.length === wakes.length) return wakes.map(line).join('\n');
   const counts = new Map<string, { n: number; urgent: number }>();

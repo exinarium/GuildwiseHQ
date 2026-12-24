@@ -914,6 +914,28 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     expect(store.match(other)).toBeUndefined();
   });
 
+  it('devops.platformGuard: an approval given with the guard is reused only with the same guard (GWP-596)', () => {
+    const base = realShaped();
+    const guarded = { ...base, devops: { ...base.devops, platformGuard: true } };
+    const off = { ...base, devops: { ...base.devops, platformGuard: false } };
+    const none = base; // no platformGuard: a request that is not for the platform project
+    for (const m of [guarded, off, none]) expect(ShiftStartSchema.safeParse(m).success).toBe(true);
+    // the same guard: same key, reused, also when the server re-sends it as a new request
+    expect(r2Key({ ...guarded, devops: { ...guarded.devops } })).toBe(r2Key(guarded));
+    const store = recorded(guarded);
+    expect(store.match(guarded)?.requestId).toBe(guarded.devops.requestId);
+    expect(store.match(serverShapedRedispatch(guarded, 'newRequest'))?.requestId).toBe(
+      guarded.devops.requestId,
+    );
+    // another guard value, or no guard at all: another key, not reused, in both directions
+    expect(r2Key(off)).not.toBe(r2Key(guarded));
+    expect(r2Key(none)).not.toBe(r2Key(guarded));
+    expect(store.match(off)).toBeUndefined();
+    expect(store.match(none)).toBeUndefined();
+    expect(recorded(none).match(guarded)).toBeUndefined();
+    expect(recorded(off).match(guarded)).toBeUndefined();
+  });
+
   it('each field family that decides what the job may do changes the key (one change per family)', () => {
     const m = realShaped();
     const k = r2Key(m);
@@ -934,6 +956,7 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
         ],
       }),
       'devops.origin': d({ origin: 'ceo' }),
+      'devops.platformGuard': d({ platformGuard: true }),
       'history author': d({ history: [{ ...m.devops.history[0], authorName: 'Mallory' }] }),
       allowInstall: d({ access: { ...m.devops.access, allowInstall: true } }),
       allowDocker: d({ access: { ...m.devops.access, allowDocker: true } }),

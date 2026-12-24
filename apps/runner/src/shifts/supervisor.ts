@@ -74,6 +74,7 @@ import {
   type PublishRequest,
   postAsFor,
   REPAIR_RPC,
+  REPAIR_STATUS_RPC,
   type ReadableFolder,
   type RebaseErrorInfo,
   type RepoReport,
@@ -107,11 +108,13 @@ import {
 } from '../adapters/claude-policy.ts';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
 import {
+  dropWorktreeHolder,
   holdWorktree,
   otherShiftsUse,
   removeSandboxStubs,
   statusLinesWithoutStubs,
   usedSince,
+  worktreeHolders,
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
 import {
@@ -142,6 +145,7 @@ import {
   skillRpc,
 } from '../capabilities/registry.ts';
 import { ceoReadRepos, type ShiftProfile, selectShiftProfile } from '../ceo/profile.ts';
+import { testFilesRpc } from '../checks/agent-test-run.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
@@ -203,6 +207,7 @@ import {
 import {
   DEVOPS_INSTALL_RPC,
   type DependencyChange,
+  installRunning,
   parseDependencyChange,
 } from '../devops/dependency-install.ts';
 import {
@@ -241,8 +246,13 @@ import {
   maintenanceRemovalText,
   maintenanceSweepLine,
 } from '../devops/maintenance-actions.ts';
+import { REINSTALL_BUDGET_MS } from '../devops/repair/actions/reinstall-packages.ts';
+import { REPAIR_START_WAIT_MS, repairHolds, waitRepairDone } from '../devops/repair/busy.ts';
+import { runRepairCheckWith } from '../devops/repair/check-runner.ts';
+import { prepareInstallRunner } from '../devops/repair/install-runner.ts';
 import { markWorktree } from '../devops/repair/marks.ts';
-import { repairRpc } from '../devops/repair/rpc.ts';
+import { repairRpc, repairStatusRpc } from '../devops/repair/rpc.ts';
+import type { ShiftControl, StopEvidence } from '../devops/repair/types.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -373,6 +383,8 @@ import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '.
 import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
 import { isMaintenanceChangeRpc, isMaintenanceRpc, KIND_OF } from '../maintenance/rpc.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
+import { MergeCheckClient } from '../merge-check/client.ts';
+import { mergeCheckSocket } from '../merge-check/service.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { devopsOuterProblem } from '../policy/devops-route.ts';
@@ -513,6 +525,7 @@ import {
   storeSnapshot,
 } from './repo-snapshot.ts';
 import { reviewReportRefusal } from './review-report-rules.ts';
+import { shiftProcessPids, stopEvidenceOf } from './shift-procs.ts';
 import {
   copySuiteResults,
   excludedBlock,
@@ -723,6 +736,8 @@ export interface SupervisorDeps {
   maintenanceRefusal?: (orgId: string, kind: string) => string | null;
   /** Whether this pairing's server stores maintenance log entries (MAINTENANCE_FEATURE). */
   serverTakesMaintenance?: () => boolean;
+  /** Test hook: how long a shift start waits for a repair that holds its worktree (default `REPAIR_START_WAIT_MS`). */
+  repairStartWaitMs?: number;
   /** GWP-597: the server stores `devops.audit` entries of kind `repair` (REPAIR_FEATURE). */
   serverTakesRepair?: () => boolean;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
@@ -1176,6 +1191,14 @@ interface ActiveShift {
   claimLost?: boolean;
   /** Resolves when the agent's event stream has ended (the process is gone and its result line was read). */
   streamEnded?: Promise<void>;
+  /** When the event stream ended (ms), for the stop rule of `clear-stopped-shift`. */
+  streamEndedAt?: number;
+  /** The shift's end cleanup (the `handleStart` teardown), set at its start; idempotent. */
+  teardown?: () => Promise<void>;
+  /** The teardown ran (by the shift's own end or by `clear-stopped-shift`). */
+  tornDown?: boolean;
+  /** DevOps cleared this stopped shift: its end path sends no report and makes no commit. */
+  cleared?: boolean;
   /** Settled when the verdict of a terminal report in flight is applied (or timed out); undefined without one. */
   terminalVerdict?: Promise<void>;
   /** Claude's session id of this shift, once the stream said it. */
@@ -1605,14 +1628,33 @@ export class ShiftSupervisor {
     let settle!: () => void;
     const settled = new Promise<void>((r) => (settle = r));
     this.settling.set(msg.shiftId, settled);
+    shift.teardown = () => this.teardownShift(shift, outside, settled, settle);
     try {
       await this.run(shift);
     } catch (err) {
       this.log.error(`shift ${msg.shiftId} failed unexpectedly`, err);
       this.deps.reportError?.(err, `shift.${msg.kind}`);
-      if (!shift.session)
+      if (!shift.session && !shift.cleared)
         this.reject(msg.shiftId, 'internal', err instanceof Error ? err.message : String(err));
     } finally {
+      await shift.teardown();
+    }
+  }
+
+  /**
+   * The end of every shift (done, crash, stop, timeout, or cleared by `clear-stopped-shift`): runs once, whoever calls it
+   * first; a later call does nothing. The steps keep their order.
+   */
+  private async teardownShift(
+    shift: ActiveShift,
+    outside: boolean,
+    settled: Promise<void>,
+    settle: () => void,
+  ): Promise<void> {
+    if (shift.tornDown) return;
+    shift.tornDown = true;
+    const { msg } = shift;
+    {
       if (outside) noteOutside(-1);
       // an unexpected error skipped the shift end: the card worktrees are still checked (REVIEW B2)
       if (shift.cardFence && !shift.cardFence.ended)
@@ -2724,6 +2766,14 @@ export class ShiftSupervisor {
         return;
       }
       cwd = s.worktree.path;
+      // GWP-598 (D7): a long repair holds this worktree (not the clone); the start waits for it, within a limit
+      if (repairHolds(cwd)) {
+        this.addProgress(s, 'status', 'a repair is running in this worktree; waiting');
+        if (!(await waitRepairDone(cwd, this.deps.repairStartWaitMs ?? REPAIR_START_WAIT_MS))) {
+          this.reject(msg.shiftId, 'worktree_failed', 'a repair is still running in this worktree');
+          return;
+        }
+      }
       s.releaseWorktree = holdWorktree(cwd, msg.shiftId);
       if (msg.agent.permissions.mayCommit)
         noteCommittingShift(msg.shiftId, s.worktree.branchName, false, Date.now(), repo.localPath);
@@ -3564,6 +3614,7 @@ export class ShiftSupervisor {
       clearTimeout(timeout);
       clearInterval(flush);
       clearInterval(contextTimer);
+      s.streamEndedAt = Date.now();
       streamDone();
     }
     this.flushProgress(s);
@@ -4373,6 +4424,151 @@ export class ShiftSupervisor {
     return { ok: false, error } as IpcRpcResponse;
   }
 
+  /** The persisted records (`active-shifts/<id>.json`) of shifts that are not in the active list. */
+  private strayRecords(): Map<string, PersistedShift> {
+    const out = new Map<string, PersistedShift>();
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.deps.paths.activeShifts).filter((f) => f.endsWith('.json'));
+    } catch {
+      return out;
+    }
+    for (const f of files) {
+      const id = f.slice(0, -5);
+      if (this.active.has(id)) continue;
+      try {
+        out.set(
+          id,
+          JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift,
+        );
+      } catch {
+        // unreadable: not a record this action can prove anything about
+      }
+    }
+    return out;
+  }
+
+  /** GWP-598: what `clear-stopped-shift` and `restart-check` need from the supervisor. */
+  private shiftControl(): ShiftControl {
+    const linux = process.platform === 'linux';
+    const evidence = (shiftId: string): StopEvidence => {
+      const s = this.active.get(shiftId);
+      const rec = s ? undefined : this.strayRecords().get(shiftId);
+      const msg = s?.msg ?? rec?.msg;
+      if (!msg) return { stopped: false, why: `the runner holds no shift ${shiftId}` };
+      const leftovers: string[] = [];
+      if (s) leftovers.push('active entry');
+      if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`)))
+        leftovers.push('persisted record');
+      if (s?.worktree && worktreeHolders(s.worktree.path).includes(shiftId)) leftovers.push('worktree hold');
+      if (s?.releaseCardBarrier) leftovers.push('card barrier hold');
+      if (s?.checkAbort || s?.prepAbort) leftovers.push('runner work');
+      if (s?.credential || s?.token) leftovers.push('shift credential');
+      const outbox = this.deps.outbox
+        .list()
+        .some((e) => e.type === 'shift.report' && e.frame.shiftId === shiftId);
+      const envFile = s?.credential?.file;
+      return stopEvidenceOf(
+        {
+          shiftId,
+          kind: msg.kind,
+          ...(msg.brief?.card?.ref ? { cardRef: msg.brief.card.ref } : {}),
+          ...(msg.brief?.project?.key ? { projectKey: msg.brief.project.key } : {}),
+          inActive: !!s,
+          ...(s ? { startedAt: s.startedAt.getTime() } : {}),
+          hasSession: !!s?.session,
+          ...(s?.streamEndedAt !== undefined ? { streamEndedAt: s.streamEndedAt } : {}),
+          reportPending: s?.reportState === 'pending' || (s?.pendingReports.size ?? 0) > 0 || outbox,
+          delegates: this.delegates.runningOf(shiftId),
+          leftovers,
+          record: {
+            shiftId,
+            cardRef: msg.brief?.card?.ref,
+            agentId: msg.agent.agentId,
+            worktree: s?.worktree?.path,
+            startedAt: s?.startedAt.toISOString(),
+            streamEndedAt: s?.streamEndedAt,
+            reportState: s?.reportState,
+            stopReason: s?.stopReason,
+            checksRunning: !!s?.checkAbort,
+            ...(rec ? { persisted: rec } : {}),
+          },
+        },
+        linux ? shiftProcessPids(shiftId, envFile ? dirname(envFile) : undefined) : null,
+        Date.now(),
+      );
+    };
+    return {
+      stoppedShifts: (cardRef) => {
+        const ids = new Set<string>();
+        for (const a of this.active.values())
+          if (a.msg.kind === 'card' && a.msg.brief?.card?.ref === cardRef) ids.add(a.msg.shiftId);
+        for (const [id, rec] of this.strayRecords())
+          if (rec.msg.kind === 'card' && rec.msg.brief?.card?.ref === cardRef) ids.add(id);
+        return [...ids].filter((id) => evidence(id).stopped);
+      },
+      stopEvidence: evidence,
+      clearStopped: (shiftId) => {
+        // the check and the clear run with no await between them
+        const ev = evidence(shiftId);
+        if (!ev.stopped) return { running: ev.why };
+        const cleared: string[] = [];
+        const s = this.active.get(shiftId);
+        if (s) {
+          s.prepAbort?.abort();
+          if (s.checkAbort) cleared.push('runner work');
+          for (const [id, cb] of s.pendingReports) {
+            s.pendingReports.delete(id);
+            cb({ accepted: false, error: 'claim lost: cleared by DevOps' } as unknown as ReportVerdict);
+          }
+          s.cleared = true;
+          if (s.credential || s.token) cleared.push('shift credential');
+          if (s.releaseWorktree) cleared.push('worktree hold');
+          if (s.releaseCardBarrier) cleared.push('card barrier hold');
+          cleared.push('active entry');
+          // its synchronous part (the aborts, revokes and releases) runs now; the rest follows off the request
+          void (s.teardown?.() ?? Promise.resolve()).catch((err) =>
+            this.log.error(`shift ${shiftId}: teardown after the clear failed`, err),
+          );
+          this.active.delete(shiftId);
+        }
+        if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`)))
+          cleared.push('persisted record');
+        this.forget(shiftId);
+        if (dropWorktreeHolder(shiftId).length && !cleared.includes('worktree hold'))
+          cleared.push('worktree hold');
+        if (this.cardBarrier.drop(shiftId) && !cleared.includes('card barrier hold'))
+          cleared.push('card barrier hold');
+        this.log.info(`shift ${shiftId} cleared by DevOps: ${cleared.join(', ')}`);
+        return { cleared };
+      },
+      installRunning: (dir) => installRunning(dir),
+      runRepairCheck: async (input) => {
+        const runs = this.deps.runs;
+        if (!runs) return { status: 'error', summary: 'no check sandbox on this runner', durationMs: 0 };
+        const key = `repair-${input.headSha.slice(0, 8)}`;
+        const tmps: string[] = [];
+        try {
+          return await runRepairCheckWith(input, {
+            launch: async (worktree, argv, k) => {
+              const l = await runs.checkLaunch({
+                key: `${key}-${k}`,
+                worktree,
+                argv,
+                network: 'none',
+                minimalHostEnv: true,
+              });
+              tmps.push(l.tmp);
+              return l;
+            },
+          });
+        } finally {
+          for (const t of tmps) rmSync(t, { recursive: true, force: true });
+        }
+      },
+    };
+  }
+
   /**
    * GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (worktree and branch). The runner checks,
    * backs up, acts, audits and reports; the card fence is checked first and restarted after the repair.
@@ -4387,10 +4583,31 @@ export class ShiftSupervisor {
         policyRoot: localPolicyDir(),
         ledger: this.ledger,
         readOnlyScan: isReadOnlyScan(msg),
-        cardShiftActive: (ref) =>
+        cardShiftActive: (ref, except) =>
           [...this.active.values()].some(
-            (a) => a !== s && a.msg.kind !== 'devops' && a.msg.brief?.card?.ref === ref,
+            (a) =>
+              a !== s &&
+              a.msg.kind !== 'devops' &&
+              a.msg.brief?.card?.ref === ref &&
+              !except?.has(a.msg.shiftId),
           ),
+        shifts: this.shiftControl(),
+        ...(this.deps.runs
+          ? {
+              install: prepareInstallRunner({
+                launch: (worktree, argv, key) =>
+                  (this.deps.runs as NonNullable<typeof this.deps.runs>).checkLaunch({
+                    key: `repair-${msg.shiftId.slice(0, 8)}-${key}`,
+                    worktree,
+                    argv,
+                    network: 'none',
+                  }),
+                platform: process.platform as Platform,
+                trustLockfile: this.deps.config.prepTrustLockfile !== false,
+                budgetMs: REINSTALL_BUDGET_MS,
+              }),
+            }
+          : {}),
         fenceCheck: () => this.checkCardFence(s),
         fenceRefresh: async () => {
           if (!s.cardFence) return;
@@ -4463,6 +4680,8 @@ export class ShiftSupervisor {
         // GWP-597: `aom repair` is answered by the runner itself (also in the box and in a scan: the service lets a scan
         // reach only `list` and dry-runs, and refuses every caller that is not a DevOps shift)
         if (req.method === REPAIR_RPC) return this.repairRpc(s, req.params);
+        if (req.method === REPAIR_STATUS_RPC)
+          return { ok: true, result: repairStatusRpc(req.params ?? {}) } as IpcRpcResponse;
         // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
         if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
           return { ok: false, error: scanRpcRefusal(req.method) } as IpcRpcResponse;
@@ -4638,6 +4857,13 @@ export class ShiftSupervisor {
           return this.deps.browser.rpc(s.msg.shiftId, req.params);
         }
         if (req.method.startsWith('run.')) return this.runRpc(s, req.method, req.params);
+        // `aom test run`: named test files of the shift's own card through the merge-check service
+        if (req.method === 'test.files') return this.testFilesRpc(s, req.params ?? {});
+        if (req.method === 'test.files.status') {
+          if (s.msg.kind !== 'card' || s.msg.agent.isDevops)
+            return { ok: false, error: "only a card shift can run its card's tests" } as IpcRpcResponse;
+          return this.deps.rpc(s.msg.shiftId, 'test.files.status', req.params ?? {});
+        }
         if (req.method.startsWith('env.') || req.method === 'test.suite')
           return this.testerRpc(s, req.method, req.params);
         if (req.method.startsWith('toolchain.'))
@@ -4906,6 +5132,22 @@ export class ShiftSupervisor {
       method,
       params,
     );
+  }
+
+  /**
+   * `aom test run <file>...`: the runner checks each path at the committed head and the service's health, and forwards
+   * only the files and the head; the server takes the card and the repository from the shift.
+   */
+  private async testFilesRpc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    return (await testFilesRpc({
+      kind: s.msg.kind,
+      isDevops: s.msg.agent.isDevops === true,
+      worktree: s.worktree?.path,
+      params,
+      git: (cwd, args) => git(cwd, args),
+      health: () => new MergeCheckClient(mergeCheckSocket(this.deps.paths.root), 5_000).health(),
+      forward: (p) => this.deps.rpc(s.msg.shiftId, 'test.files', p),
+    })) as IpcRpcResponse;
   }
 
   /** The commit of the card's repository in the running environment (shown in the results table). */
@@ -8122,6 +8364,8 @@ export class ShiftSupervisor {
   ): Promise<IpcReportResponse | { status: number; error: string }> {
     const { msg } = s;
     const terminal = isTerminalReport(report);
+    // clear-stopped-shift: the server releases the claim; a run that returns late sends nothing
+    if (s.cleared) return { status: 410, error: 'the shift was cleared by DevOps' };
     if (terminal && s.reportState !== 'none') {
       return {
         accepted: false,

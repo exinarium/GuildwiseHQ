@@ -5,6 +5,7 @@ import { defaultMigrationsDir } from '../src/db/migrate.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { approve, DIFF_SMALL, handoff, pipeline } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
@@ -126,7 +127,7 @@ describe('cost by cause', () => {
     await p.report(r, q1.shiftId, {
       kind: 'question',
       text: 'Which database?',
-      options: [],
+      ...twoOptions(),
       doing: 'x',
       blocking: true,
     });

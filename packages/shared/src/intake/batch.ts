@@ -158,6 +158,8 @@ export const BatchAskDataSchema = z.object({
   question: z.string().min(1).max(4000),
   options: z.array(z.string().min(1).max(300)).max(12).default([]),
   recommend: z.number().int().min(0).optional(),
+  /** One line: why the recommended option. */
+  why: z.string().max(200).optional(),
 });
 export type BatchAskData = z.infer<typeof BatchAskDataSchema>;
 

@@ -3,6 +3,7 @@ import type { Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { finalizeGapTestProblems } from './agent-test-runs.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import {
@@ -179,6 +180,13 @@ export async function baFinalizeEvents(
       ]
     : [];
   const missing = await requirementGap(tx, card, fresh);
+  // "Would finish without" never names a test the test service can run: the BA runs it first (GWP-593).
+  const testProblems = await finalizeGapTestProblems(tx, card, missing);
+  if (testProblems.length > 0)
+    return {
+      ok: false,
+      error: `${card.ref} cannot finish without tests the test service can run:\n${testProblems.map((p) => `- ${p}`).join('\n')}`,
+    };
   if (missing.length > 0) {
     const gap = await requirementGapEvents(tx, card, missing, action, {
       requestedBy: agent.id,
