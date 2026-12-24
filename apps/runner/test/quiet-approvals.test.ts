@@ -936,6 +936,51 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     expect(recorded(off).match(guarded)).toBeUndefined();
   });
 
+  it('devops.repair: a yes covers only the same repair action with the same parameters (GWP-598)', () => {
+    const base = realShaped();
+    const withRepair = (repair: unknown) => ({ ...base, devops: { ...base.devops, repair } });
+    const cases = [
+      {
+        approved: withRepair({ action: 'branch-restore', params: { to: 'abc1234' } }),
+        same: withRepair({ action: 'branch-restore', params: { to: 'abc1234' } }),
+        others: {
+          'another action': withRepair({ action: 'worktree-reattach', params: {} }),
+          'other parameters': withRepair({ action: 'branch-restore', params: { to: 'def5678' } }),
+          'no parameter': withRepair({ action: 'branch-restore', params: {} }),
+          'no repair': base,
+        },
+      },
+      {
+        approved: withRepair({ action: 'remove-stale-lock', params: { lock: 'index' } }),
+        same: withRepair({ action: 'remove-stale-lock', params: { lock: 'index' } }),
+        others: {
+          'another action': withRepair({ action: 'list', params: {} }),
+          'other parameters': withRepair({ action: 'remove-stale-lock', params: { lock: 'head' } }),
+          'no parameter': withRepair({ action: 'remove-stale-lock', params: {} }),
+          'no repair': base,
+        },
+      },
+    ];
+    for (const { approved, same, others } of cases) {
+      for (const m of [approved, same, ...Object.values(others)])
+        expect(ShiftStartSchema.safeParse(m).success).toBe(true);
+      // the identical repair: one key, reused, also when the server re-sends it as a new request
+      expect(r2Key(same)).toBe(r2Key(approved));
+      const store = recorded(approved);
+      expect(store.match(approved)?.requestId).toBe(approved.devops.requestId);
+      expect(store.match(same)?.requestId).toBe(approved.devops.requestId);
+      expect(store.match(serverShapedRedispatch(approved, 'newRequest'))?.requestId).toBe(
+        approved.devops.requestId,
+      );
+      // another action, other parameters or no repair: another key, not reused, in both directions
+      for (const [name, other] of Object.entries(others)) {
+        expect(r2Key(other), name).not.toBe(r2Key(approved));
+        expect(store.match(other), name).toBeUndefined();
+        expect(recorded(other).match(approved), name).toBeUndefined();
+      }
+    }
+  });
+
   it('each field family that decides what the job may do changes the key (one change per family)', () => {
     const m = realShaped();
     const k = r2Key(m);
@@ -957,6 +1002,7 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
       }),
       'devops.origin': d({ origin: 'ceo' }),
       'devops.platformGuard': d({ platformGuard: true }),
+      'devops.repair': d({ repair: { action: 'list', params: {} } }),
       'history author': d({ history: [{ ...m.devops.history[0], authorName: 'Mallory' }] }),
       allowInstall: d({ access: { ...m.devops.access, allowInstall: true } }),
       allowDocker: d({ access: { ...m.devops.access, allowDocker: true } }),

@@ -859,6 +859,8 @@ export const recipeRequestPreamble = (projectKey: string): string =>
 
 const DESTRUCTIVE =
   /\b(delete|drop|destroy|wipe|purge|truncate|rm -rf|force[- ]?push|reset --hard|production|prod\b|deploy|release|rollback|migrate|sudo|format)\b/i;
+/** The production words of DESTRUCTIVE: a reserved request that names one is refused as production work, not deletion. */
+const PRODUCTION_WORK = /\b(production|prod|deploy|release|rollback)\b/i;
 
 const DevopsP = z
   .object({
@@ -951,14 +953,14 @@ const AGAIN_MAX_AGE_MS = 24 * 3_600_000;
  * this organization that this CEO filed, for the same workstation, card, project and kind, done or failed, and under
  * 24 h old. `reserved` (B1): the job is owner-reserved when X's wording, or that of any request of the same job, is
  * destructive, or when the Owner accepted a reserved recommendation for one of them: a reworded repeat never gets past the
- * `devops_destructive` check.
+ * `devops_destructive` check. `production`: the wording of one of them names production work (the reason of a refusal).
  */
 async function againOf(
   db: Queryable,
   env: ActionEnv,
   p: z.infer<typeof DevopsP>,
   where: { wsId: string; cardId: string | null; projectId: string | null },
-): Promise<{ id: string; jobRef: string; summary: string; reserved: boolean } | string> {
+): Promise<{ id: string; jobRef: string; summary: string; reserved: boolean; production: boolean } | string> {
   const x = await one(db, `SELECT * FROM devops_requests WHERE id=$1 AND org_id=$2`, [p.again, env.orgId]);
   const name = `request ${String(p.again).slice(0, 8)}`;
   if (!x) return `--again: ${name} is not a DevOps request of this organization`;
@@ -985,7 +987,8 @@ async function againOf(
     [env.orgId, jobRef, x.id],
   );
   const reserved = family.some((r) => DESTRUCTIVE.test(String(r.summary)) || r.accepted_reserved === true);
-  return { id: String(x.id), jobRef, summary: String(x.summary), reserved };
+  const production = family.some((r) => PRODUCTION_WORK.test(String(r.summary)));
+  return { id: String(x.id), jobRef, summary: String(x.summary), reserved, production };
 }
 
 const devops: ActionDef<z.infer<typeof DevopsP>> = {
@@ -1062,6 +1065,8 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       subjectId: found.ws.id as string,
       subjectLabel: found.ws.name as string,
       reservedKey: reserved ? 'devops_destructive' : null,
+      // the reason of an owner-only refusal only: reserved work that names production is refused as production work
+      devopsProduction: reserved && (PRODUCTION_WORK.test(p.text) || again?.production === true),
       data: {
         ws: found.ws,
         card,

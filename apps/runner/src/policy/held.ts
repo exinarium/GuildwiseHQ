@@ -258,6 +258,8 @@ export const JOB_KEY_FIELDS = {
     // GWP-596: the request is for the platform project and the prompt carries the platform guard (what DevOps may not
     // touch there); a yes given with the guard on never covers the job with it off, or the reverse
     'platformGuard',
+    // GWP-597/598: the named repair (its action and every parameter) is the job: a yes for one repair never covers another
+    'repair',
   ],
 } as const;
 
