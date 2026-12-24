@@ -170,6 +170,12 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import {
+  MergeCheckCancelPayloadSchema,
+  MergeCheckLandPayloadSchema,
+  MergeCheckProgressPayloadSchema,
+  MergeCheckRunPayloadSchema,
+} from '../runs/merge-check-commands.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
@@ -1753,6 +1759,9 @@ export const RunnerCommandNameSchema = z.enum([
   'postmerge.run',
   'testrun.request',
   'testrun.cancel',
+  'mergecheck.run',
+  'mergecheck.cancel',
+  'mergecheck.land',
   'suite.run',
   'suite.cancel',
   'deploy.hostkey',
@@ -1953,6 +1962,10 @@ export const CommandPayloadSchemas = {
   /** Named test files of a card, asked for by an agent in a shift, through the merge-check service (`agent-test-run:1`). */
   'testrun.request': AgentTestRunPayloadSchema,
   'testrun.cancel': z.object({ runId: z.uuid() }),
+  /** The merge-check queue (`merge-check:1`, `merge-check-land:1`): run a job in the service, cancel it, land the tested chain. */
+  'mergecheck.run': MergeCheckRunPayloadSchema,
+  'mergecheck.cancel': MergeCheckCancelPayloadSchema,
+  'mergecheck.land': MergeCheckLandPayloadSchema,
   /** The whole end-to-end suite of a regression, in batches, in a test copy (`suite-job:1`). */
   'suite.run': SuiteJobPayloadSchema,
   'suite.cancel': z.object({ jobId: z.uuid() }),
@@ -2781,6 +2794,8 @@ export const TestRunProgressSchema = msg('testrun.progress', {
   state: z.enum(['queued', 'running']),
   position: z.number().int().min(0).nullable(),
 });
+/** The merge-check service started a queued job (best effort, not acked). */
+export const MergeCheckProgressSchema = msg('mergecheck.progress', MergeCheckProgressPayloadSchema.shape);
 /** A regression suite job started, planned its batches, or began or finished one (best effort, not acked). */
 export const SuiteJobProgressSchema = msg('suite.progress', SuiteJobProgressPayloadSchema.shape);
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
@@ -3483,6 +3498,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   CiProgressSchema,
   PostMergeProgressSchema,
   TestRunProgressSchema,
+  MergeCheckProgressSchema,
   SuiteJobProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,

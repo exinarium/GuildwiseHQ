@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { KnownEnvFailure, MergeCheckResult, MergeCheckSuiteResult } from '@aom/shared';
+import {
+  type IntegrationSuite,
+  IntegrationSuiteSchema,
+  type KnownEnvFailure,
+  type MergeCheckResult,
+  type MergeCheckSuiteResult,
+} from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import {
   type BaseFailing,
@@ -254,7 +260,9 @@ describe('baseFailingOf', () => {
 });
 
 describe('failingTests', () => {
-  const suites: Record<string, any> = { server: { name: 'server' }, web: { name: 'web' } };
+  const unit = (name: string): IntegrationSuite =>
+    IntegrationSuiteSchema.parse({ name, repoId: REPO, cmd: ['pnpm', 'test'], kind: 'unit' });
+  const suites: Record<string, IntegrationSuite> = { server: unit('server'), web: unit('web') };
   it('names only the failing files, or the whole suite when a failure names no file', () => {
     const f: SuiteFailing[] = [
       {
