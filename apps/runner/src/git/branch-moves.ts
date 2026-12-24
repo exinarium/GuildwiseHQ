@@ -19,7 +19,8 @@ const MAX_ENTRIES = 2_000;
 const MAX_CHAIN = 16;
 const SHA = /^[0-9a-f]{40,64}$/;
 
-export type RunnerMoveKind = 'sign-off' | 'conflict-merge';
+/** `repair` (GWP-597): a named DevOps repair moved the card branch; its backup anchors the old tip. */
+export type RunnerMoveKind = 'sign-off' | 'conflict-merge' | 'repair';
 
 export interface RunnerMove {
   /** The ledger key of the clone (normalized origin, else its real path). */
@@ -55,7 +56,7 @@ export class BranchMoves {
           typeof e.cardRef === 'string' &&
           SHA.test(e.from ?? '') &&
           SHA.test(e.to ?? '') &&
-          (e.kind === 'sign-off' || e.kind === 'conflict-merge') &&
+          (e.kind === 'sign-off' || e.kind === 'conflict-merge' || e.kind === 'repair') &&
           now - Date.parse(e.at) < MAX_AGE_MS,
       );
     } catch {
@@ -158,6 +159,13 @@ async function validLink(o: RunnerChainInput, m: RunnerMove): Promise<boolean> {
       (await git(o.worktree, ['merge-base', '--is-ancestor', m.from, m.to]).catch(() => null))?.exitCode === 0
     );
   }
+  if (m.kind === 'repair') {
+    // the commit it moved to exists, and the old tip is anchored by a repair backup (the runner made the move and its
+    // backup proves where it came from)
+    if (!(await out(o.worktree, ['rev-parse', '--verify', '-q', `${m.to}^{commit}`]))) return false;
+    const anchored = await out(o.worktree, ['for-each-ref', '--points-at', m.from, '--format=%(refname)', 'refs/guildwise/repair/']);
+    return !!anchored;
+  }
   return false;
 }
 
@@ -207,7 +215,11 @@ export async function runnerChain(o: RunnerChainInput, head: string): Promise<Ru
   return walk(o.startSha, []);
 }
 
-const LABEL: Record<RunnerMoveKind, string> = { 'sign-off': 'sign-off', 'conflict-merge': 'conflict merge' };
+const LABEL: Record<RunnerMoveKind, string> = {
+  'sign-off': 'sign-off',
+  'conflict-merge': 'conflict merge',
+  repair: 'repair',
+};
 
 /** `HEAD moved by the runner (sign-off): 39ad39b9 -> 26f78629, accepted` (distinct kinds joined in chain order). */
 export function runnerMoveNote(from: string, to: string, links: readonly RunnerMove[]): string {

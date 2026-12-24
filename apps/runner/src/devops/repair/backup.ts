@@ -6,8 +6,10 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   renameSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   utimesSync,
@@ -270,4 +272,65 @@ export async function restoreBackup(
   }
   const now = await captureState(target, m.touches, scratch);
   return [...errors, ...stateDiff(m.before, now)];
+}
+
+export const RETAIN_MS = 30 * 24 * 60 * 60 * 1000;
+export const RETAIN_BYTES = 2 * 1024 * 1024 * 1024;
+
+function dirBytes(dir: string): number {
+  let total = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    try {
+      total += e.isDirectory() ? dirBytes(p) : lstatSync(p).size;
+    } catch {}
+  }
+  return total;
+}
+
+/**
+ * Retention: backups older than 30 days go, then the oldest until the rest fits in 2 GB. A pruned backup also drops its
+ * anchor refs in its clone (nothing else removes `refs/guildwise/repair/*`); an undo of a pruned id is refused (expired).
+ * Never throws. Returns the ids removed.
+ */
+export async function pruneBackups(
+  dataDir: string,
+  now: number,
+  limits: { maxAgeMs?: number; maxBytes?: number } = {},
+): Promise<string[]> {
+  const maxAge = limits.maxAgeMs ?? RETAIN_MS;
+  const maxBytes = limits.maxBytes ?? RETAIN_BYTES;
+  const root = repairsRoot(dataDir);
+  let ids: string[];
+  try {
+    ids = readdirSync(root).filter((n) => /^rp-\d{8}-[0-9a-f]{8}$/.test(n));
+  } catch {
+    return [];
+  }
+  const all = ids
+    .map((id) => {
+      const m = readManifest(dataDir, id);
+      const at = m ? Date.parse(m.at) : Number.NaN;
+      let bytes = 0;
+      try {
+        bytes = dirBytes(backupDir(dataDir, id));
+      } catch {}
+      return { id, m, at: Number.isFinite(at) ? at : 0, bytes };
+    })
+    .sort((a, b) => a.at - b.at);
+  let total = all.reduce((t, b) => t + b.bytes, 0);
+  const removed: string[] = [];
+  for (const b of all) {
+    if (now - b.at <= maxAge && total <= maxBytes) continue;
+    try {
+      if (b.m) {
+        for (const ref of Object.keys(b.m.anchors ?? {}))
+          await git(b.m.clonePath, ['update-ref', '-d', ref]).catch(() => undefined);
+      }
+      rmSync(backupDir(dataDir, b.id), { recursive: true, force: true });
+      total -= b.bytes;
+      removed.push(b.id);
+    } catch {}
+  }
+  return removed;
 }

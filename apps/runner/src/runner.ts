@@ -140,6 +140,7 @@ import {
   type RepoOpenPrResult,
   type RepoReport,
   RUN_STATUS_ACK_FEATURE,
+  REPAIR_FEATURE,
   RUN_USAGE_FEATURE,
   RUNNER_PIN_CAPABILITY,
   RUNNER_UPDATE_CHECK_CAPABILITY,
@@ -1578,6 +1579,7 @@ export class Runner {
           ? this.authority.maintenanceRefusal(orgId, kind)
           : 'the maintenance permission is off for this organization on this computer',
       serverTakesMaintenance: () => serverTakesMaintenance(this.serverFeatures),
+      serverTakesRepair: () => this.serverFeatures.has(REPAIR_FEATURE),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {

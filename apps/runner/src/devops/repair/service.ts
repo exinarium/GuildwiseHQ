@@ -1,7 +1,15 @@
 import { withWorktreeHeld } from '../../adapters/sandbox-placeholders.ts';
 import { withRepoLock } from '../../git/repo-lock.ts';
 import { recentRepairAudit, writeRepairAudit } from './audit.ts';
-import { backupDir, createBackup, newRepairId, readManifest, restoreBackup, saveManifest } from './backup.ts';
+import {
+  backupDir,
+  createBackup,
+  newRepairId,
+  pruneBackups,
+  readManifest,
+  restoreBackup,
+  saveManifest,
+} from './backup.ts';
 import { parseRepairRequest, REPAIR_ACTIONS } from './registry.ts';
 import { captureState, type RepairState } from './state.ts';
 import { cloneHolders, otherHolders, planRefusal, resolveRepairTarget } from './target.ts';
@@ -62,6 +70,12 @@ export async function runRepair(deps: RepairDeps, raw: unknown): Promise<RepairR
   if ('refused' in resolved) return refused(action.name, resolved.refused, params, dryRun);
   const target = resolved.target;
   const ctx: RepairContext = { deps, target, id };
+  // the card fence first, before this repair holds the worktree (a held worktree is skipped by the fence): a hand edit
+  // DevOps made in a card worktree is reverted as always, and the repair is refused, so it can never hide one
+  if (deps.fenceCheck) {
+    const fence = await deps.fenceCheck();
+    if (fence) return refused(action.name, refusal('fence', fence), params, dryRun);
+  }
   const result = await withRepoLock(target.clone, () =>
     withWorktreeHeld(target.worktree, `repair:${action.name}`, async (): Promise<RepairResult> => {
       // busy again, inside the lock
@@ -73,10 +87,6 @@ export async function runRepair(deps: RepairDeps, raw: unknown): Promise<RepairR
           params,
           dryRun,
         );
-      if (deps.fenceCheck) {
-        const fence = await deps.fenceCheck();
-        if (fence) return refused(action.name, refusal('fence', fence), params, dryRun);
-      }
       const planned = await action.plan(ctx, params);
       if ('refused' in planned) return refused(action.name, planned.refused, params, dryRun);
       if ('nothing' in planned)
@@ -110,6 +120,8 @@ export async function runRepair(deps: RepairDeps, raw: unknown): Promise<RepairR
           undoOf,
         );
       const before = await captureState(target, plan.touches, deps.dataDir);
+      // retention first (30 days / 2 GB): never this repair's own backup, which is written next
+      await pruneBackups(deps.dataDir, now());
       let manifest: Awaited<ReturnType<typeof createBackup>>;
       try {
         manifest = await createBackup({
@@ -160,8 +172,20 @@ export async function runRepair(deps: RepairDeps, raw: unknown): Promise<RepairR
       const after: RepairState = await captureState(target, plan.touches, deps.dataDir);
       // a moved card branch is recorded, so Rule D accepts it at finalize
       const tipAfter = after.refs[target.branchRef];
-      if (tipAfter && tipAfter !== before.refs[target.branchRef] && action.name !== 'undo')
+      const tipBefore = before.refs[target.branchRef];
+      if (tipAfter && tipAfter !== tipBefore && action.name !== 'undo')
         deps.tips?.record(target.repoKey, target.branchRef, tipAfter, 'repair');
+      // the move is part of the runner's chain for this card (a read-only shift then accepts it)
+      if (tipAfter && tipBefore && tipAfter !== tipBefore)
+        deps.moves?.record({
+          repo: target.repoKey,
+          branch: target.card.branch,
+          cardRef: target.card.ref,
+          from: tipBefore,
+          to: tipAfter,
+          kind: 'repair',
+          why: `repair ${id} (${action.name})`,
+        });
       const m = readManifest(deps.dataDir, id);
       if (m) saveManifest(deps.dataDir, { ...m, after, ...(undoOf ? { undoOf } : {}) });
       const report = `${target.card.ref}: ${plan.describe}. ${undoHint(id)}`;

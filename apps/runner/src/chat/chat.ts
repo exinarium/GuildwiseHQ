@@ -35,6 +35,7 @@ import {
 } from '@aom/shared';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
 import { holdWorktree, usedSince } from '../adapters/sandbox-placeholders.ts';
+import { markWorktree } from '../devops/repair/marks.ts';
 import type { RuntimeAdapter, RuntimeSession } from '../adapters/types.ts';
 import {
   allowedJiraKeys,
@@ -1523,7 +1524,16 @@ export class ChatManager {
     }
     const work = asksWork && workTools && hasWt;
     const readOnly = hasWt && !work;
-    if (work && wt) chat.releaseWorktree = holdWorktree(wt, `chat:${msg.chatId}`);
+    if (work && wt) {
+      const release = holdWorktree(wt, `chat:${msg.chatId}`);
+      const cardRef = msg.context.cardRef ?? '';
+      const root = paths.root;
+      // GWP-597: at release, what the work turn left uncommitted is recorded (clean-stray-files keeps exactly that)
+      chat.releaseWorktree = () => {
+        release();
+        void markWorktree(root, wt, `chat:${msg.chatId}`, cardRef);
+      };
+    }
     // gate-fixes-2 D2: a mention that works writes the clone's .git (its own branch): a writer until the turn ends
     if (work && wt) chat.releaseWriter = await writerStart(wt);
     const cwd = hasWt && wt ? wt : sandbox.scratch;

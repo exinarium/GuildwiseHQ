@@ -23,8 +23,9 @@ export function recordDevopsAudit(
   if (!parsed.success) return { ok: false, error: 'invalid audit entries' };
   // Entries of the maintenance permission (kind `maintenance`, or any entry naming an organization) come only from the
   // runner's own log of the switch, never from the hook: a session could otherwise forge them for another organization.
+  // GWP-597: the same for `repair` entries (written only by the runner's repair service).
   const entries = parsed.data
-    .filter((e) => e.kind !== 'maintenance' && e.orgId === undefined)
+    .filter((e) => e.kind !== 'maintenance' && e.kind !== 'repair' && e.orgId === undefined)
     .map((e) => ({ ...e, command: opts.redact(e.command) }));
   if (entries.length === 0) return { ok: true, result: { recorded: 0 } };
   try {
