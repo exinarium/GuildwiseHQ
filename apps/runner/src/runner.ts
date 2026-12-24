@@ -449,9 +449,9 @@ import {
   type PluginMcpServer,
   reportOf,
 } from './mcp/plugins.ts';
-import { MergeCheckClient, MergeCheckClient } from './merge-check/client.ts';
+import { MergeCheckClient } from './merge-check/client.ts';
 import { MergeCheckCommands } from './merge-check/command.ts';
-import { mergeCheckSocket, mergeCheckSocket } from './merge-check/service.ts';
+import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
