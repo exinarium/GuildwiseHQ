@@ -71,6 +71,7 @@ import { continueIntake, mappingAnsweredEvents } from './intake.ts';
 import { batchAnsweredEvents, batchDismissedEvents } from './intake-batch.ts';
 import { editLedgerEntry } from './ledger.ts';
 import { findNearDuplicate } from './ledger-checks.ts';
+import { advanceLanes } from './merge-check-queue.ts';
 import { needsSplitAnswered } from './needs-split.ts';
 import { resolveOutboundIn } from './outbox.ts';
 import { relayAuthoredBundles } from './pack-authoring.ts';
@@ -804,6 +805,8 @@ async function afterClose(
       resolution === 'approved' ? 'approved' : 'rejected',
     ).catch(() => undefined);
   if (workstationToDeliver) await ctx.services.gateway.deliverPending(workstationToDeliver);
+  // a merge approved on the desk may have entered the merge-check queue
+  void advanceLanes(ctx).catch((err) => ctx.log.warn({ err }, 'merge-check lanes not advanced'));
   // The kept release ref cleanup after a Dismiss: delivered without waiting, Dismiss never depends on the runner.
   for (const ws of cleanupWorkstations)
     void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);

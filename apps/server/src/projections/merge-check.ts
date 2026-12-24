@@ -134,6 +134,13 @@ export const mergeCheckProjectors: Record<string, Projector> = {
         WHERE id=$1 AND status IN ('queued', 'testing', 'green', 'landing')`,
       [p.entryId, p.batchCap, p.attempts, p.note, e.seq.toString()],
     );
+    // a landing that did not happen: the card waits in the queue again
+    await exec(
+      tx,
+      `UPDATE cards SET finalize_state='checking' WHERE finalize_state='running' AND status='waiting'
+          AND id = (SELECT card_id FROM merge_check_entries WHERE id=$1)`,
+      [p.entryId],
+    );
   },
   MergeCheckLandingRequested: async (tx, e) => {
     const p = ev<'MergeCheckLandingRequested'>(e).payload;

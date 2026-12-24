@@ -223,6 +223,13 @@ export async function baFinalizeEvents(
       message: 'Recorded. A large merge needs the manager: the approval is on the desk. Finish now.',
       action,
     };
+  if (tail.state === 'checking')
+    return {
+      ok: true,
+      events,
+      message: `Recorded. ${card.ref} is in the merge check queue; it lands when the check is green. Finish now.`,
+      action,
+    };
   return {
     ok: true,
     events,

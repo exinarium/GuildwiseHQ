@@ -52,6 +52,7 @@ import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { assertNotLocalProject } from './local-repo.ts';
+import { advanceLanes, mergeCheckRoute, queuedEvents } from './merge-check-queue.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
@@ -245,6 +246,18 @@ export async function queueExecute(
   action: CompletionAction,
   opts: { expectedSha?: string | undefined } = {},
 ): Promise<string> {
+  const payload = await finalizePayload(tx, card, action, opts);
+  await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
+  return card.home_workstation_id;
+}
+
+/** What the runner needs to land the card (`finalize.execute`, or one card of a merge-check landing). */
+export async function finalizePayload(
+  tx: Tx,
+  card: Row,
+  action: CompletionAction,
+  opts: { expectedSha?: string | undefined } = {},
+): Promise<FinalizeExecutePayload> {
   if (!card.home_workstation_id || !card.repo_id || !card.branch_name)
     throw conflict('no_worktree', 'the card has no worktree on a workstation to finalize from');
   const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [card.repo_id])) as Row;
@@ -293,8 +306,7 @@ export async function queueExecute(
         ? { expectedSha: card.head_sha as string }
         : {}),
   };
-  await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
-  return card.home_workstation_id;
+  return payload;
 }
 
 /**
@@ -574,7 +586,7 @@ export async function finalizeTail(
   text: (waiver: 'large' | 'high_risk' | 'involvement' | null) => string,
   opts: { expectedSha?: string | undefined } = {},
 ): Promise<{
-  state: 'awaiting_approval' | 'running';
+  state: 'awaiting_approval' | 'running' | 'checking';
   deskItemId: string | null;
   events: AppendInput[];
   workstationId?: string;
@@ -591,7 +603,33 @@ export async function finalizeTail(
     });
     return { state: 'awaiting_approval', deskItemId: approval.deskItemId, events: approval.events };
   }
+  const involvement = waiver === 'involvement' ? [await involvementMergeDecision(tx, card, action)] : [];
+  // The merge check: the card waits in the queue of its working branch and lands only when the check is green.
+  const route = await mergeCheckRoute(tx, card, action);
+  if (route.mode === 'queue' && route.lane)
+    return {
+      state: 'checking',
+      deskItemId: null,
+      events: [
+        ...(await queuedEvents(
+          tx,
+          card,
+          action,
+          route.lane,
+          {
+            requestedBy: who.requestedBy,
+            actor: who.actor,
+            waiver,
+            text: text(waiver),
+            expectedSha: opts.expectedSha,
+          },
+          new Date(),
+        )),
+        ...involvement,
+      ],
+    };
   const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, opts);
+  const routeNote = route.mode === 'direct' ? route.note : null;
   return {
     state: 'running',
     deskItemId: null,
@@ -612,7 +650,8 @@ export async function finalizeTail(
         scope,
       },
       cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
-      ...(waiver === 'involvement' ? [await involvementMergeDecision(tx, card, action)] : []),
+      ...(routeNote ? [cardMessage(card, { kind: 'system' }, 'system', `${card.ref}: ${routeNote}.`)] : []),
+      ...involvement,
     ],
   };
 }
@@ -651,7 +690,7 @@ async function involvementMergeDecision(tx: Tx, card: Row, action: CompletionAct
 export interface FinalizeOutcome {
   cardId: string;
   ref: string;
-  state: 'awaiting_approval' | 'running';
+  state: 'awaiting_approval' | 'running' | 'checking';
   action: CompletionAction;
   deskItemId: string | null;
   /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. `verdict_lapsed`: the
@@ -764,6 +803,7 @@ export async function requestFinalize(
     };
   });
   if (workstationId) await ctx.services.gateway.deliverPending(workstationId);
+  if (out.state === 'checking') await advanceLanes(ctx);
   return out;
 }
 
@@ -816,6 +856,27 @@ export async function resolveLargeMergeIn(
         return null;
       }
       expectedSha = check.expectedSha;
+    }
+    const route = await mergeCheckRoute(tx, card, action);
+    if (route.mode === 'queue' && route.lane) {
+      await ctx.store.append(
+        await queuedEvents(
+          tx,
+          card,
+          action,
+          route.lane,
+          {
+            requestedBy: user.id,
+            actor: userActor(user.id),
+            waiver: null,
+            text: 'Merge approved on the desk.',
+            expectedSha,
+          },
+          ctx.clock.now(),
+        ),
+        { tx },
+      );
+      return null;
     }
     const ws = await queueExecute(tx, card, action, { expectedSha });
     await ctx.store.append(
