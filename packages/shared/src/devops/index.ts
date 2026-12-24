@@ -6,6 +6,7 @@ import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';
 import { SetupAreaSchema } from '../setup/proposal.ts';
 import { ConflictMoveSchema } from './conflict-move.ts';
+import { RepairRequestSchema } from './repair.ts';
 
 /**
  * DevOps shifts (docs/ARCHITECTURE.md section 16.2). A DevOps shift has no card: it works one request and ends with
@@ -300,6 +301,8 @@ export const DevopsShiftSchema = z.object({
   mergeApprovalWaived: z.boolean().optional(),
   /** GWP-596: the request is for the platform project: the prompt lists the platform guard. Absent: not a platform request. */
   platformGuard: z.boolean().optional(),
+  /** GWP-597: a repair action the requester named for the card; DevOps decides and runs it with `aom repair`. */
+  repair: RepairRequestSchema.optional(),
   /**
    * Set by the server only for a conflict request it filed itself (G-Q2, `origin = 'conflict'`), never from request text.
    * runner-authority-fixes T7: DevOps resolves on `conflict/<ref>-a<n>`; after "Resolved:" the RUNNER moves this card

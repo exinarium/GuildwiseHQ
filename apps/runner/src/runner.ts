@@ -130,6 +130,7 @@ import {
   RELEASE_PUBLISH_CAPABILITY,
   RELEASE_REF_CLEANUP_CAPABILITY,
   RELEASE_SHIP_CAPABILITY,
+  REPAIR_FEATURE,
   REPLAY_CAPABILITY,
   REPO_INSPECT_CAPABILITY,
   type ReleasePreparePayload,
@@ -1578,6 +1579,7 @@ export class Runner {
           ? this.authority.maintenanceRefusal(orgId, kind)
           : 'the maintenance permission is off for this organization on this computer',
       serverTakesMaintenance: () => serverTakesMaintenance(this.serverFeatures),
+      serverTakesRepair: () => this.serverFeatures.has(REPAIR_FEATURE),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {

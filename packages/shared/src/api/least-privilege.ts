@@ -53,6 +53,8 @@ export const DevopsCommandLogEntrySchema = z.object({
   orgId: z.uuid().optional(),
   /** A `maintenance` row of an action done under the permission: what was written where, and how it ended. */
   maintenance: z.lazy(() => MaintenanceActionSchema).optional(),
+  /** A `repair` row: the structured record of a named repair action (RepairAuditSchema). */
+  repair: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** The actions written to the DevOps log under the maintenance permission (later cards add theirs). */

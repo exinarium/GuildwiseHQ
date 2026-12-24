@@ -35,6 +35,8 @@ import {
   localCommandOk,
   modelChoicesFor,
   type PatchDevOpsAccessRequest,
+  type RepairRequest,
+  RepairRequestSchema,
   type RunnerToServerOf,
   type RuntimeExtras,
   type RuntimeInfo,
@@ -443,6 +445,25 @@ export async function devopsAgentOn(
   );
 }
 
+/**
+ * GWP-597: the repair action a requester names on a DevOps request (`{ action, params }`), checked against the fixed
+ * catalogue. Absent: undefined; invalid: the refusal text (nothing is filed).
+ */
+export function parseRequestedRepair(
+  raw: unknown,
+): { request: RepairRequest } | { error: string } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const r = RepairRequestSchema.safeParse(
+    raw && typeof raw === 'object' && !('params' in raw) ? { ...raw, params: {} } : raw,
+  );
+  if (!r.success)
+    return {
+      error: `invalid repair: ${r.error.issues.map((i) => `${i.path.join('.') || 'action'}: ${i.message}`).join('; ')}`,
+    };
+  if (r.data.action === 'list') return { error: 'invalid repair: list is not a repair' };
+  return { request: r.data };
+}
+
 /** Creates the request, its thread and the first message. `tx` must be an append transaction. */
 export async function createDevOpsRequestIn(
   ctx: Ctx,
@@ -466,6 +487,8 @@ export async function createDevOpsRequestIn(
     repeatOf?: { id: string; jobRef: string; summary: string };
     /** The environment problem this request is about (an answered environment question withdraws it by this key). */
     problemKey?: string;
+    /** GWP-597: a repair action the requester named for the card (validated with RepairRequestSchema by the caller). */
+    repair?: RepairRequest;
   },
 ): Promise<{ requestId: string; threadId: string }> {
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
@@ -509,6 +532,7 @@ export async function createDevOpsRequestIn(
             // p3 card 4: the job a CEO request runs (its own, or the repeated one's); never set for other origins
             ...(input.origin === 'ceo' ? { jobRef: input.repeatOf?.jobRef ?? requestId } : {}),
             ...(input.problemKey ? { problemKey: input.problemKey } : {}),
+            ...(input.repair && input.cardId ? { repair: input.repair } : {}),
           },
         },
         actor:
