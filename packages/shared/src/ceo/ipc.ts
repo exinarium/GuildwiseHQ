@@ -340,6 +340,11 @@ export const CeoShiftSchema = z.object({
   /** Fully rendered prompt body for the session (snapshot, events, memories, policy in plain words). */
   brief: z.string(),
   localDate: z.string().optional(),
+  /**
+   * Run the shift in the runner's read box (project clones read-only, no network but the model route). The server sets
+   * it only from the CEO workstation's capability, never from wake text; a runner that cannot hold the box ignores it.
+   */
+  readBox: z.boolean().optional(),
 });
 export type CeoShift = z.infer<typeof CeoShiftSchema>;
 
