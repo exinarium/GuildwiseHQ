@@ -10,10 +10,15 @@ import {
   type FinalizeExecutePayload,
   type FinalizeResult,
   FinalizeResultSchema,
+  GAP_REASON_LABEL,
+  type GapReasonClass,
+  gapReasonText,
   getStage,
   guardsInternalRef,
   isLeanTeamWorkflow,
+  isNeverRan,
   isSafeGitRef,
+  isSecurityItem,
   missingRequired,
   normaliseItemText,
   ownerApprovalSwitchesOf,
@@ -820,6 +825,19 @@ export async function resolveLargeMergeIn(
   return null;
 }
 
+/** One gap the CEO finishes with, for the missing item at the same index (its rules are checked before this runs). */
+export interface GapDecision {
+  reasonClass: GapReasonClass;
+  reason: string;
+  neverRan: boolean;
+  checkRun: { id: string; status: string } | null;
+}
+
+/** Who decides a requirement gap: the owner on the Desk (no gap rules), or the CEO with one gap decision per missing item. */
+export type GapDecider =
+  | { kind: 'owner' }
+  | { kind: 'ceo'; agentId: string; agentName: string; gaps: readonly GapDecision[] };
+
 /**
  * Desk resolution of a requirement gap (inside the desk resolve transaction). "Finish anyway" (`approved`) records the
  * owner's agreement, files one linked backlog item per missing item, then finalizes as usual. "Keep it open"
@@ -832,6 +850,7 @@ export async function resolveRequirementGapIn(
   item: Row,
   resolution: 'approved' | 'rejected',
   note?: string,
+  decider: GapDecider = { kind: 'owner' },
 ): Promise<string | null> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
   if (
@@ -842,7 +861,7 @@ export async function resolveRequirementGapIn(
   )
     return null;
   const scope = projectScope(card.org_id, card.project_id);
-  const who = user.displayName ?? 'The owner';
+  const who = decider.kind === 'ceo' ? decider.agentName : (user.displayName ?? 'The owner');
   const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
   if (resolution === 'rejected') {
     const builder = (card.original_builder_agent_id ?? card.last_agent_id) as string | null;
@@ -880,9 +899,19 @@ export async function resolveRequirementGapIn(
     kind: 'requirement' | 'acceptance';
     reason: string;
     backlogItemId: string;
+    gapId: string;
+    security: boolean;
+    neverRan: boolean;
+    reasonClass?: GapReasonClass;
+    reasonText?: string;
+    checkRun?: { id: string; status: string };
   }[] = [];
-  for (const m of missing) {
+  for (const [i, m] of missing.entries()) {
     const label = m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement';
+    const gap = decider.kind === 'ceo' ? decider.gaps[i] : undefined;
+    const gapText = gap
+      ? `\n\nFinished with a gap: ${GAP_REASON_LABEL[gap.reasonClass]}. ${gap.reason}${gap.checkRun ? `\nCheck run: ${gap.checkRun.id} (${gap.checkRun.status})` : ''}`
+      : '';
     const dto = await addBacklogItemIn(
       ctx,
       tx,
@@ -890,30 +919,56 @@ export async function resolveRequirementGapIn(
       card.project_id,
       {
         title: `Follow-up to ${card.ref}: ${m.text}`.slice(0, 300),
-        description: `${card.ref} (${card.title}) was finished without this ${label}, by ${who}'s decision on the Desk.\n\nReason given at finalize: ${m.reason}`,
+        description: `${card.ref} (${card.title}) was finished without this ${label}, by ${who}'s decision on the Desk.\n\nReason given at finalize: ${m.reason}${gapText}`,
         priority: 'normal',
         tags: ['follow-up'],
         flagged: false,
       } as never,
     );
-    created.push({ text: m.text, kind: m.kind, reason: m.reason, backlogItemId: dto.id });
+    created.push({
+      text: m.text,
+      kind: m.kind,
+      reason: m.reason,
+      backlogItemId: dto.id,
+      gapId: randomUUID(),
+      security: isSecurityItem(m),
+      neverRan: isNeverRan(m) || gap?.neverRan === true,
+      ...(gap
+        ? {
+            reasonClass: gap.reasonClass,
+            reasonText: gap.reason.slice(0, 1000),
+            ...(gap.checkRun ? { checkRun: gap.checkRun } : {}),
+          }
+        : {}),
+    });
   }
   const events: AppendInput[] = [
     {
       streamId: streamId.card(card.id),
       event: {
         type: 'RequirementGapAccepted',
-        payload: { cardId: card.id, deskItemId: item.id, acceptedBy: user.id, items: created },
+        payload: {
+          cardId: card.id,
+          deskItemId: item.id,
+          acceptedBy: user.id,
+          decidedBy:
+            decider.kind === 'ceo' ? { kind: 'ceo', agentId: decider.agentId } : { kind: 'owner' },
+          items: created,
+        },
       },
       actor: userActor(user.id),
       scope,
     },
-    cardMessage(
-      card,
-      { kind: 'system' },
-      'system',
-      `${who} chose to finish ${card.ref} anyway. Follow-ups on the backlog: ${created.map((c) => c.text).join('; ')}.`,
-    ),
+    decider.kind === 'ceo'
+      ? cardMessage(card, { kind: 'system' }, 'system', gapFinishNote(card.ref, who, created), {
+          gaps: created,
+        })
+      : cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          `${who} chose to finish ${card.ref} anyway. Follow-ups on the backlog: ${created.map((c) => c.text).join('; ')}.`,
+        ),
   ];
   const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
   const check = landingCheck(fresh, await landingBinding(tx, fresh));
@@ -943,6 +998,38 @@ export async function resolveRequirementGapIn(
   );
   await ctx.store.append([...events, ...tail.events], { tx });
   return tail.workstationId ?? null;
+}
+
+/**
+ * The thread note of a finish with a gap by the CEO: one line per item with the criterion, the reason class, her reason
+ * and the check run (or why none was needed).
+ */
+export function gapFinishNote(
+  ref: string,
+  who: string,
+  items: readonly {
+    text: string;
+    kind: 'requirement' | 'acceptance';
+    security: boolean;
+    neverRan: boolean;
+    reasonClass?: GapReasonClass;
+    reasonText?: string;
+    checkRun?: { id: string; status: string };
+  }[],
+): string {
+  return [
+    `${who} finished ${ref} with a gap.`,
+    ...items.map((c) => {
+      const line = gapReasonText({
+        reasonClass: c.reasonClass ?? null,
+        reason: c.reasonText ?? '',
+        checkRun: c.checkRun ?? null,
+      });
+      const noRun = c.checkRun ? '' : ' No check run (its check ran, not security).';
+      return `- [${c.kind === 'acceptance' ? 'acceptance criterion' : 'requirement'}] ${c.text}: ${line}${noRun}`;
+    }),
+    `Follow-ups on the backlog: ${items.map((c) => c.text).join('; ')}.`,
+  ].join('\n');
 }
 
 /**

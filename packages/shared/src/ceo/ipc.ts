@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BacklogPriority, BacklogSort, BacklogStatus } from '../backlog/index.ts';
 import { TOPIC_AREAS, TOPIC_AUDIENCES } from '../blog/topic.ts';
+import { GapFinishSchema } from '../cards/requirement-checklist.ts';
 import { DOCUMENT_MAX_TAGS } from '../documents/index.ts';
 import { DIAGNOSTICS_DEFAULT_LINES, DIAGNOSTICS_MAX_LINES } from './diagnostics.ts';
 
@@ -74,6 +75,8 @@ export const CEO_ACTIONS = [
   'release-test',
   /** `aom ceo act approve-definition --item <id> --decision approve|reject --note "..."`: decide a new role the owner handed to Ada (never a workflow or a wide role). */
   'approve-definition',
+  /** `aom ceo act finish-with-gap --item <id> --decision finish|keep_open --gaps '<json>' --note "..."`: decide a held requirement gap (only a real device or a check that runs elsewhere; a security or never-ran item needs a check run first). */
+  'finish-with-gap',
   /** `aom ceo act ci-fix-card`: file the one fix card of a failing CI streak on the working branch. */
   'ci-fix-card',
   /** `aom ceo act pin-bump`: ask for a deploy repository's submodule pin to move to the latest merge. */
@@ -412,3 +415,24 @@ export const ApproveDefinitionParamsSchema = z
   })
   .strict();
 export type ApproveDefinitionParams = z.infer<typeof ApproveDefinitionParamsSchema>;
+
+/** `finish-with-gap` params: the held requirement-gap item, Ada's decision, one gap per missing item and the note. */
+export const FinishWithGapParamsSchema = z
+  .object({
+    item: z.uuid(),
+    decision: z.enum(['finish', 'keep_open']).default('finish'),
+    // `--gaps '<json>'` arrives as a string through the flat flag parsing.
+    gaps: z
+      .preprocess((v) => {
+        if (typeof v !== 'string') return v;
+        try {
+          return JSON.parse(v);
+        } catch {
+          return v;
+        }
+      }, z.array(GapFinishSchema).max(60))
+      .default([]),
+    note: z.string().trim().min(3).max(2000),
+  })
+  .strict();
+export type FinishWithGapParams = z.infer<typeof FinishWithGapParamsSchema>;

@@ -183,7 +183,7 @@ function prepareOutput(raw: unknown, log?: (line: string) => void): unknown {
       Array.isArray(v)
         ? v.map((c) =>
             c && typeof c === 'object'
-              ? { ...c, status: criterionStatus((c as { status?: unknown }).status) }
+              ? { ...c, ...criterionStatus((c as { status?: unknown }).status) }
               : c,
           )
         : v,
@@ -200,18 +200,38 @@ function prepareOutput(raw: unknown, log?: (line: string) => void): unknown {
   return out;
 }
 
-/** `met`; `not met`, `not_met`, `unmet` → `not_met`; anything else `unclear`. */
-function criterionStatus(v: unknown): 'met' | 'not_met' | 'unclear' {
+const NOT_MET = new Set(['not_met', 'unmet', 'failed', 'fails']);
+const NEVER_RAN = new Set([
+  'not_run',
+  'never_ran',
+  'did_not_run',
+  'not_tested',
+  'untested',
+  'not_checked',
+  'unchecked',
+  'unverified',
+  'skipped',
+  'could_not_run',
+]);
+
+/**
+ * The reviewer's word for a criterion: `met`; `not met`, `unmet`, `failed` → `not_met` (its check ran and failed);
+ * `not run`, `never ran`, `not tested`, `skipped` and the like → `unclear` with `neverRan` (nothing exercised it);
+ * anything else `unclear`.
+ */
+export function criterionStatus(v: unknown): { status: 'met' | 'not_met' | 'unclear'; neverRan: boolean } {
   const s =
     typeof v === 'string'
       ? v
           .trim()
           .toLowerCase()
+          .replace(/'/g, '')
           .replace(/[\s-]+/g, '_')
       : '';
-  if (s === 'met') return 'met';
-  if (s === 'not_met' || s === 'unmet') return 'not_met';
-  return 'unclear';
+  if (s === 'met') return { status: 'met', neverRan: false };
+  if (NOT_MET.has(s)) return { status: 'not_met', neverRan: false };
+  if (NEVER_RAN.has(s) || s === 'didnt_run') return { status: 'unclear', neverRan: true };
+  return { status: 'unclear', neverRan: false };
 }
 
 const fail = (
