@@ -6,10 +6,12 @@ import {
   deleteRootsFor,
   type GuardConfig,
   loadGuardConfig,
+  parseShellLine,
   redactCommand,
   runGuardHook,
   splitSegments,
   substitutions,
+  writeTargetsOf,
 } from '../src/devops/guard.ts';
 import { tmp } from './helpers.ts';
 
@@ -226,6 +228,230 @@ describe('DevOps guard: command classifier', () => {
     );
     expect(redactCommand('export API_TOKEN=abc123xyz')).not.toContain('abc123xyz');
     expect(redactCommand('docker ps')).toBe('docker ps');
+  });
+});
+
+/** GWP-636: the ways a shell runs a command inside something else. */
+const SUBSHELL_FORMS: Array<[string, (cmd: string) => string]> = [
+  ['(cmd)', (cmd) => `(${cmd})`],
+  ['( cmd )', (cmd) => `( ${cmd} )`],
+  ['((cmd))', (cmd) => `((${cmd}))`],
+  ['x && (cmd)', (cmd) => `echo ok && (${cmd})`],
+  ['x; (cmd)', (cmd) => `echo ok; (${cmd})`],
+  ['(x && cmd)', (cmd) => `(echo ok && ${cmd})`],
+  ['$(cmd)', (cmd) => `echo $(${cmd})`],
+  ['"$(cmd)"', (cmd) => `echo "$(${cmd})"`],
+  ['backticks', (cmd) => `echo \`${cmd}\``],
+  ['{ cmd; }', (cmd) => `{ ${cmd}; }`],
+  // a ( ends the word in front of it, and `time`, `coproc NAME` and `f()` lead into a group or a subshell
+  ['time (cmd)', (cmd) => `time (${cmd})`],
+  ['time { cmd; }', (cmd) => `time { ${cmd}; }`],
+  ['time -p (cmd)', (cmd) => `time -p (${cmd})`],
+  ['time(cmd)', (cmd) => `time(${cmd})`],
+  ['time -- cmd', (cmd) => `time -- ${cmd}`],
+  ['time -p -- cmd', (cmd) => `time -p -- ${cmd}`],
+  ['time -- (cmd)', (cmd) => `time -- (${cmd})`],
+  ['x | time -- cmd', (cmd) => `echo | time -- ${cmd}`],
+  ['if(cmd)', (cmd) => `if(${cmd}) then :; fi`],
+  ['then(cmd)', (cmd) => `if true; then(${cmd}); fi`],
+  ['while(cmd)', (cmd) => `while(${cmd}) do :; done`],
+  ['do(cmd)', (cmd) => `while false; do(${cmd}); done`],
+  ['!(cmd)', (cmd) => `!(${cmd})`],
+  ['{(cmd);}', (cmd) => `{(${cmd});}`],
+  ['f(){ cmd; }', (cmd) => `f(){ ${cmd}; }; f`],
+  ['f()(cmd)', (cmd) => `f()(${cmd})`],
+  ['f( ){ cmd; }', (cmd) => `f( ){ ${cmd}; }`],
+  ['f ()(cmd)', (cmd) => `f ()(${cmd})`],
+  ['function f(){ cmd; }', (cmd) => `function f(){ ${cmd}; }`],
+  ['coproc N { cmd; }', (cmd) => `coproc N { ${cmd}; }`],
+  ['coproc N (cmd)', (cmd) => `coproc N (${cmd})`],
+  ['coproc N(cmd)', (cmd) => `coproc N(${cmd})`],
+];
+
+describe('GWP-636: a command inside a subshell, a substitution or a group is judged like the plain command', () => {
+  const refusedRows = rows.filter((r) => r[2] === 'refused');
+  const allowedRows = rows.filter((r) => r[2] === 'allowed');
+
+  describe.each(SUBSHELL_FORMS)('%s', (_form, wrap) => {
+    it.each(refusedRows)('%s (%s) is refused with the same rule and reason', (command) => {
+      const plain = classifyCommand(command, cfg(), CWD);
+      const v = classifyCommand(wrap(command), cfg(), CWD);
+      expect(v.decision, wrap(command)).toBe('refused');
+      expect(v.rule).toBe(plain.rule);
+      expect(v.reason).toBe(plain.reason);
+    });
+  });
+
+  describe.each(
+    SUBSHELL_FORMS.filter(([f]) => ['(cmd)', '{ cmd; }', 'time (cmd)', 'f(){ cmd; }'].includes(f)),
+  )('%s', (_form, wrap) => {
+    it.each(allowedRows)('%s (%s) keeps the plain verdict', (command) => {
+      const plain = classifyCommand(command, cfg(), CWD);
+      const v = classifyCommand(wrap(command), cfg(), CWD);
+      expect(v.decision, `${wrap(command)}: ${v.reason ?? ''}`).toBe('allowed');
+      expect(v.rule).toBe(plain.rule);
+    });
+  });
+
+  it.each([
+    ['f() { ssh h; }; f', 'off_workstation'],
+    ['f () { ssh h; }', 'off_workstation'],
+    ['function f { ssh h; }', 'off_workstation'],
+    ['function f() { ssh h; }', 'off_workstation'],
+    ['if true; then ssh h; fi', 'off_workstation'],
+    ['if ssh h; then echo y; fi', 'off_workstation'],
+    ['if false; then echo n; else ssh h; fi', 'off_workstation'],
+    ['while true; do ssh h; done', 'off_workstation'],
+    ['for x in a b; do ssh h; done', 'off_workstation'],
+    ['! ssh h', 'off_workstation'],
+    ['coproc ssh h', 'off_workstation'],
+    ['case x in a) ssh h;; esac', 'off_workstation'],
+    ['case x in (a|b) echo a;; *) ssh h;; esac', 'off_workstation'],
+    ['diff <(ssh h cat x) y', 'off_workstation'],
+    ['tee >(ssh h cat) < /dev/null', 'off_workstation'],
+    ['echo $( (ssh h) )', 'off_workstation'],
+    ['echo $((ssh h) )', 'off_workstation'],
+    ['echo "it\'s $(ssh h)"', 'off_workstation'],
+    ["echo \\' $(ssh h)", 'off_workstation'],
+    ['ss\\\nh h', 'off_workstation'],
+    ['arr=($(ssh h))', 'off_workstation'],
+    ['bash <<EOF\nssh h\nEOF', 'off_workstation'],
+    ['cat <<EOF\n$(ssh h)\nEOF', 'off_workstation'],
+    ['(cd /tmp) && rm -rf x', 'delete_outside'],
+    ['cd /home/u && echo $(rm -rf src)', 'delete_outside'],
+    ['(echo x) > /dev/sda', 'disk_tools'],
+    ['{ echo x; } > /dev/sda', 'disk_tools'],
+    ['(sudo ls)', 'user_admin'],
+    ['{ rm -rf /etc; }', 'delete_outside'],
+    // an assignment in front of the command, also `+=` and an array element
+    ['A+=1 ssh h', 'off_workstation'],
+    ['A[0]=1 ssh h', 'off_workstation'],
+    ['DOCKER_HOST+=tcp://x docker ps', 'off_workstation'],
+  ])('%s is refused (%s)', (command, rule) => {
+    // from a folder outside the delete roots: `(cd /tmp)` does not move the `rm` after it
+    const v = classifyCommand(command, cfg(), '/home/u/src');
+    expect(v.decision, command).toBe('refused');
+    expect(v.rule).toBe(rule);
+  });
+
+  it.each([
+    'echo $(ssh h',
+    'echo `ssh h',
+    '(ssh h',
+    '( (ssh h)',
+    'echo ok)',
+    'echo "abc',
+    "echo 'abc",
+    'bash -c "(ls"',
+    'echo <(ssh h',
+    'case x in a) ssh h;;',
+    // a ( after a word that is not a reserved word, a function name or an array assignment
+    'echo (ssh h)',
+    'a=(x) (ssh h)',
+    '[[ x ]] (ssh h)',
+    '"if"(ssh h)',
+    'env (ssh h)',
+  ])('%s cannot be read and is refused (shell_syntax)', (command) => {
+    const v = classifyCommand(command, cfg(), CWD);
+    expect(v).toMatchObject({ decision: 'refused', rule: 'shell_syntax' });
+    expect(v.reason).toMatch(/cannot read this command line \(an? [a-z ($`)]+\)/);
+  });
+
+  it.each([
+    '(cd repo && git status)',
+    'arr=(a b); echo ${arr[0]}',
+    'echo $((1+2))',
+    'for ((i=0;i<3;i++)); do echo $i; done',
+    '[[ ( -f a ) ]] && echo y',
+    'case x in a) echo a;; (b) echo b;; esac',
+    'git log --format="%h (%s)"',
+    'ls # step 1) list',
+    "cat > /tmp/x <<'EOF'\nname: a (b\nit's\nEOF",
+    "echo '$(ssh h)'",
+    'echo "(ssh h)"',
+    'f() { echo hi; }; f',
+    'if [ -f x ]; then echo y; else echo n; fi',
+    'while read l; do echo "$l"; done < /tmp/in',
+    'echo done; echo fi',
+    'arr+=(c)',
+    'arr[1]=x',
+    '[[ $x == @(a|b) ]] && echo y',
+    'time ls',
+    'time -p ls',
+    'time -- ls',
+    'time -p -- git status',
+    'coproc N { ls; }',
+    'f( ) { echo hi; }; f',
+  ])('%s is allowed', (command) => {
+    const v = classifyCommand(command, cfg(), CWD);
+    expect(v.decision, `${command}: ${v.reason ?? ''}`).toBe('allowed');
+  });
+
+  it.each([
+    ['$(echo ssh) h', '$(echo ssh)'],
+    ['`echo ssh` h', '`echo ssh`'],
+    ['nohup { ssh h; }', '{'],
+    ["'(ssh h)'", '(ssh h)'],
+    ["'}' x", '}'],
+    ['-- ssh h', '--'],
+    ['time -p -p ssh h', '-p'],
+    ['time -- -- ssh h', '--'],
+  ])(
+    '%s: a command word with a (, a backtick, a lone brace or a leading - is refused (shell_syntax)',
+    (command, word) => {
+      const v = classifyCommand(command, cfg(), CWD);
+      expect(v).toMatchObject({ decision: 'refused', rule: 'shell_syntax' });
+      expect(v.reason).toContain(`cannot read this command line (the command word ${word})`);
+    },
+  );
+
+  it('time and time -p -- before a command keep its write targets', () => {
+    for (const line of ['time -- tar xf a.tar', 'time -p -- tar xf a.tar'])
+      expect(writeTargetsOf(line, cfg(), CWD), line).toEqual(writeTargetsOf('tar xf a.tar', cfg(), CWD));
+  });
+
+  it('(cd repo && git status) gets the verdict of cd repo && git status', () => {
+    expect(classifyCommand('(cd repo && git status)', cfg(), CWD)).toEqual(
+      classifyCommand('cd repo && git status', cfg(), CWD),
+    );
+  });
+
+  it('an approved command matches inside a subshell or a group', () => {
+    const c = cfg({ approvedCommands: ['ssh uat ls'] });
+    for (const line of ['(ssh uat ls)', '{ ssh uat ls; }', 'echo hi && (ssh uat ls)'])
+      expect(classifyCommand(line, c, CWD), line).toMatchObject({
+        decision: 'allowed',
+        rule: 'off_workstation_approved',
+      });
+  });
+
+  it('the parser opens up groups and keeps the plain splitting', () => {
+    expect(parseShellLine('(a b) && { c; }; if d; then e; fi').segments.map((s) => s.words)).toEqual([
+      ['a', 'b'],
+      ['c'],
+      ['d'],
+      ['e'],
+    ]);
+    const p = parseShellLine('(cd /x && ls) > /tmp/o; echo $(pwd) `id` <(date)');
+    expect(p.error).toBeNull();
+    expect(p.compound).toBe(true);
+    expect(p.segments.map((s) => [s.raw, s.scopes.length, s.redirects])).toEqual([
+      ['cd /x', 1, []],
+      ['ls', 1, []],
+      ['> /tmp/o', 0, ['/tmp/o']],
+      ['echo $(pwd) `id` <(date)', 0, []],
+    ]);
+    expect(p.segments[3]?.subs).toEqual(['pwd', 'id', 'date']);
+    expect(parseShellLine('cat <<-EOF\n\tssh h\n\tEOF\necho x').segments.map((s) => s.words)).toEqual([
+      ['cat'],
+      ['echo', 'x'],
+    ]);
+    expect(parseShellLine('cat <<-EOF\n\tssh h\n\tEOF').segments[0]?.heredocs).toEqual([
+      { body: 'ssh h', quoted: false },
+    ]);
+    expect(parseShellLine('ls -la').compound).toBe(false);
+    expect(parseShellLine('(ls', { lenient: true }).error).toBeNull();
+    expect(substitutions('echo "it\'s $(a)" $((b) ) <(c)')).toEqual(['a', '(b) ', 'c']);
   });
 });
 
