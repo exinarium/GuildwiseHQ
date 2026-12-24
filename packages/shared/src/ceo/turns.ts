@@ -21,6 +21,9 @@ export type CeoOriginKind = 'owner' | 'order' | 'wake';
 /** The capability string a runner announces in `hello.capabilities` when `aom-runner ceo full-power on` was run. */
 export const CEO_FULL_POWER_CAPABILITY = 'ceo-full-power:1';
 
+/** The capability string a runner announces when it can run a woken CEO shift in its read box. */
+export const CEO_READ_BOX_CAPABILITY = 'ceo-read-box:1';
+
 /** `chat.done.degraded`: the turn ran in the restricted profile because the machine owner has not switched full power on. */
 export const CEO_DEGRADED_FULL_POWER_OFF = 'full_power_off';
 

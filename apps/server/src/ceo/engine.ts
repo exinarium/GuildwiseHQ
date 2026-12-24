@@ -11,6 +11,9 @@ import {
   evaluatePolicy,
   GO_WITH_REASON,
   involvementOf,
+  OWNER_ONLY_LABEL,
+  type OwnerOnly,
+  ownerOnlyOf,
   type PolicyVerdict,
   RECOMMENDABLE_CHOICES,
   streamId,
@@ -34,6 +37,34 @@ import type { CeoState } from './state.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
 
 type ActRpc = Extract<CeoRpc, { op: 'act' }>;
+
+/**
+ * A call from a woken shift that the owner-only floor covers (a wake, not an accepted recommendation, not forced). Owner
+ * turns and order turns keep their own paths.
+ */
+export const wokenCall = (o: CallOrigin, opts: { force?: boolean } = {}): boolean =>
+  originKind(o) === 'wake' && !o.acceptedFrom && !opts.force;
+
+/** The refusal text of an owner-only call. */
+export const ownerOnlyReason = (cat: OwnerOnly): string =>
+  `always the owner's: ${OWNER_ONLY_LABEL[cat]}. Tell the owner with \`aom ceo notify --kind needs_you\`; do not retry it another way`;
+
+/** The owner-only category of a prepared call (the Desk item comes from the server's own row). */
+export function ownerOnlyOfPrepared(env: ActionEnv, cls: string, prepared: Prepared): OwnerOnly | null {
+  const item = prepared.data?.item as { kind?: string; subkind?: string | null; data?: unknown } | undefined;
+  return ownerOnlyOf({
+    cls,
+    reservedKey: prepared.reservedKey ?? null,
+    item:
+      prepared.subjectKind === 'desk' && typeof item?.kind === 'string'
+        ? { kind: item.kind, subkind: item.subkind ?? null, data: item.data }
+        : null,
+    production: prepared.production === true,
+    targetsSelf:
+      prepared.targetsSelf === true || (!!prepared.targetAgentId && prepared.targetAgentId === env.agentId),
+    secretRead: prepared.secretRead === true,
+  });
+}
 
 /** The organization Owner as the principal whose rights the CEO borrows. */
 export async function ownerPrincipal(ctx: Ctx, orgId: string): Promise<AuthSession['user']> {
@@ -537,6 +568,34 @@ export async function runAction(
     callCtx = { call, prepared: undefined };
     const prepared = await def.prepare(env, params);
     callCtx.prepared = prepared;
+    const eff: ActionDef = prepared.classOverride ? { ...def, cls: prepared.classOverride } : def;
+    // The owner-only floor: a woken CEO never does these, whatever the policy, a delegation or any text says, and each
+    // attempt is recorded. An attempt on herself is checked before the action's own refusal, so it is recorded too.
+    const woken = wokenCall(origin, opts);
+    const floor = async (): Promise<EngineResult | null> => {
+      const cat = ownerOnlyOfPrepared(env, eff.cls, prepared);
+      if (!cat) return null;
+      const verdict: PolicyVerdict = { verdict: 'deny', reason: ownerOnlyReason(cat), cause: 'owner_only' };
+      if (rpc.dryRun)
+        return {
+          status: 'dry_run',
+          wouldBe: 'refused',
+          message: `Dry run: this would be refused. ${verdict.reason}.`,
+        };
+      await ctx.store.append([
+        auditEvent(env, origin, eff, call, prepared, 'refused', verdict, key, { result: { ownerOnly: cat } }),
+      ]);
+      return {
+        status: 'refused',
+        mode: 'refused',
+        actionId: env.actionId,
+        message: `Refused: ${verdict.reason}.`,
+      };
+    };
+    if (woken && prepared.refuse && prepared.targetsSelf) {
+      const refused = await floor();
+      if (refused) return refused;
+    }
     if (prepared.refuse) {
       if (def.auditRefusals && !rpc.dryRun)
         await ctx.store.append([refusalAudit(env, origin, def, call, prepared, prepared.refuse, key)]);
@@ -553,7 +612,10 @@ export async function runAction(
         status: 'refused',
         message: 'this project is paused by an Owner or Admin: take no action on it until it is resumed.',
       };
-    const eff: ActionDef = prepared.classOverride ? { ...def, cls: prepared.classOverride } : def;
+    if (woken) {
+      const refused = await floor();
+      if (refused) return refused;
+    }
 
     const evidence =
       eff.cls === 'desk.answer_question' || prepared.needsEvidence
@@ -804,6 +866,48 @@ export async function recommendOnItem(
   if (prior)
     return { status: 'duplicate', actionId: prior.id, message: 'This recommendation was already made.' };
   const cls = item.kind === 'question' || item.kind === 'escalation' ? 'desk.answer_question' : 'desk.triage';
+  // The owner-only floor: a woken CEO does not put an owner-only matter on the owner's Desk as her recommendation.
+  if (wokenCall(origin)) {
+    const cat = ownerOnlyOf({
+      cls,
+      item: { kind: String(item.kind), subkind: item.subkind ?? null, data: item.data ?? null },
+    });
+    if (cat) {
+      const reason = ownerOnlyReason(cat);
+      await ctx.store.append([
+        {
+          streamId: streamId.ceo(env.orgId),
+          event: {
+            type: 'CeoActionTaken',
+            payload: {
+              actionId: env.actionId,
+              orgId: env.orgId,
+              class: cls,
+              action: 'recommend',
+              mode: 'refused',
+              subjectKind: 'desk',
+              subjectId: item.id,
+              subjectLabel: String(item.title).replace(/\s+/g, ' ').slice(0, 120),
+              params: { option: rpc.option ?? null, text: rpc.text ?? null },
+              reason: rpc.reason,
+              confidence: rpc.confidence,
+              evidence: rpc.evidence,
+              policyVersion: env.ceo.policyVersion,
+              verdictReason: reason,
+              cause: 'owner_only',
+              ...(origin.batchId ? { wakeBatchId: origin.batchId } : {}),
+              origin: { untrusted: origin.untrusted, eventIds: [] },
+              idemKey: key,
+              result: { ownerOnly: cat },
+            },
+          },
+          actor: agentActor(env.agentId),
+          scope: orgScope(env.orgId),
+        },
+      ]);
+      return { status: 'refused', mode: 'refused', actionId: env.actionId, message: `Refused: ${reason}.` };
+    }
+  }
   // "Go with your recommendations": an answer Ada would only advise on is taken for the owner when the policy lets it
   // (the dry run writes nothing, so nothing is duplicated when it would still be a recommendation).
   if (

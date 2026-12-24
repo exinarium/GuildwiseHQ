@@ -810,6 +810,11 @@ export interface BoxPlanInput {
     realHome: string;
     /** GWP-566: release prep: no devops-tools write, no ~/.ssh or ~/.gitconfig (no git credentials in the box). */
     releasePrep?: true;
+    /**
+     * GWP-600: a woken CEO shift's read box: no git credentials, no devops-tools write and no card worktrees folder (it holds
+     * every organization's worktrees); only the batch's project clones (`cloneDirs`, read-only, secrets masked).
+     */
+    ceoRead?: true;
   };
   fdBinds?: Array<{ fdIndex: number; real: string; writable: boolean }>;
 }
@@ -844,7 +849,7 @@ export function boxSandbox(i: BoxPlanInput): HarnessLaunch['sandbox'] {
     ...new Set((i.fdBinds ?? []).filter((f) => f.writable).flatMap((f) => folderRefFence(f.real))),
   ];
   if (i.outer) {
-    ro.push(i.outer.cardWorktrees);
+    if (!i.outer.ceoRead) ro.push(i.outer.cardWorktrees);
     for (const f of outerCredentials(i.outer)) if (existsSync(f)) ro.push(f);
   }
   return {
@@ -870,10 +875,11 @@ type BoxPlan = HarnessLaunch['sandbox'];
 
 /** The outer box's git credentials (`~/.ssh`, `~/.gitconfig`), bound read-only for git itself; none for release prep. */
 const outerCredentials = (o: BoxPlanInput['outer']): string[] =>
-  o && !o.releasePrep ? ['.ssh', '.gitconfig'].map((f) => join(o.realHome, f)) : [];
+  o && !o.releasePrep && !o.ceoRead ? ['.ssh', '.gitconfig'].map((f) => join(o.realHome, f)) : [];
 
-/** The outer box's writable devops-tools folder; none for release prep. */
-const outerToolsWrite = (o: BoxPlanInput['outer']): string[] => (o && !o.releasePrep ? [o.devopsTools] : []);
+/** The outer box's writable devops-tools folder; none for release prep or the CEO read box. */
+const outerToolsWrite = (o: BoxPlanInput['outer']): string[] =>
+  o && !o.releasePrep && !o.ceoRead ? [o.devopsTools] : [];
 
 const insideDir = (parent: string, child: string): boolean => {
   const p = resolve(parent);
@@ -929,7 +935,7 @@ export function boxWorkDirs(
     ...system,
     ...i.toolchainReadDirs,
     ...i.cloneDirs,
-    ...(i.outer ? [i.outer.cardWorktrees] : []),
+    ...(i.outer && !i.outer.ceoRead ? [i.outer.cardWorktrees] : []),
     ...(i.fdBinds ?? []).filter((f) => !f.writable).map((f) => f.real),
   ];
   const keep = (list: string[]): string[] => [
