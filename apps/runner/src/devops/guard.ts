@@ -2430,6 +2430,15 @@ function secretDirs(cfg: GuardConfig): string[] {
   ];
 }
 
+/** An absolute path that names (or sits below) a credential, or - when `recursive` - a folder that contains one. */
+export function secretPathOf(
+  absPath: string,
+  cfg: Pick<GuardConfig, 'home' | 'secretRoots'>,
+  recursive: boolean,
+): string | null {
+  return secretPath(absPath, '/', cfg as GuardConfig, recursive);
+}
+
 /** A word that names (or sits below) a credential, or - when `recursive` - a folder that contains one. */
 function secretPath(word: string, cwd: string, cfg: GuardConfig, recursive: boolean): string | null {
   const parts = word.includes(':') && !word.includes('://') ? word.split(':') : [word];

@@ -79,22 +79,26 @@ export function commonGitDirOf(dir: string, gitDir?: string): string | undefined
 
 const rootOf = (common: string): string => (basename(common) === '.git' ? dirname(common) : common);
 
+/** An empty loose ref file as found (read-only): its facts, so a caller can back it up and re-check it. */
+export interface EmptyRefFound extends EmptyRefRemoval {
+  mode: number;
+  mtimeMs: number;
+  ino: number;
+  dev: number;
+}
+
 /**
- * Removes the regular 0-byte files under the `refs/` of the repository `dir` belongs to, and only those (see the module
- * comment). Logs one line per removal, and one per file it could not remove. Never throws.
+ * The regular 0-byte files under the `refs/` of the repository `dir` belongs to (see the module comment for what is
+ * never listed). Read-only. Never throws.
  */
-export function removeEmptyLooseRefs(
-  dir: string,
-  log: (line: string) => void,
-  opts: { gitDir?: string } = {},
-): EmptyRefRemoval[] {
-  const removed: EmptyRefRemoval[] = [];
+export function findEmptyLooseRefs(dir: string, opts: { gitDir?: string } = {}): EmptyRefFound[] {
+  const found: EmptyRefFound[] = [];
   try {
     const common = commonGitDirOf(dir, opts.gitDir);
-    if (!common) return removed;
-    if (lst(join(common, 'reftable'))) return removed;
+    if (!common) return found;
+    if (lst(join(common, 'reftable'))) return found;
     const refs = join(common, 'refs');
-    if (!lst(refs)?.isDirectory()) return removed; // missing, or a symlink: not followed
+    if (!lst(refs)?.isDirectory()) return found; // missing, or a symlink: not followed
     const repo = rootOf(common);
     const walk = (folder: string, depth: number): void => {
       if (depth > MAX_DEPTH) return;
@@ -115,26 +119,49 @@ export function removeEmptyLooseRefs(
         }
         if (!st.isFile() || st.size !== 0) continue;
         const ref = relative(common, p).split(sep).join('/');
-        // the same file, still empty, right before the unlink (a git that just wrote it renamed a new inode in)
-        const again = lst(p);
-        if (!again?.isFile() || again.size !== 0 || again.ino !== st.ino || again.dev !== st.dev) continue;
-        try {
-          unlinkSync(p);
-        } catch (e) {
-          log(
-            `empty ref file kept: repo ${repo} ref ${ref} (empty ref file, 0 bytes): ${(e as Error).message}`,
-          );
-          continue;
-        }
-        removed.push({ repo, ref, path: p });
-        log(
-          `empty ref file removed: repo ${repo} ref ${ref} (empty ref file, 0 bytes; a sandbox mount point left behind)`,
-        );
+        found.push({ repo, ref, path: p, mode: st.mode & 0o7777, mtimeMs: st.mtimeMs, ino: st.ino, dev: st.dev });
       }
     };
     walk(refs, 0);
   } catch {
     // a repository that cannot be read is left alone; git reports its own error
+  }
+  return found;
+}
+
+/** Unlinks `f` only when it is still the same empty regular file (a git that just wrote it renamed a new inode in). */
+export function unlinkIfStillEmpty(f: Pick<EmptyRefFound, 'path' | 'ino' | 'dev'>): 'removed' | 'changed' | Error {
+  const again = lst(f.path);
+  if (!again?.isFile() || again.size !== 0 || again.ino !== f.ino || again.dev !== f.dev) return 'changed';
+  try {
+    unlinkSync(f.path);
+    return 'removed';
+  } catch (e) {
+    return e as Error;
+  }
+}
+
+/**
+ * Removes the regular 0-byte files under the `refs/` of the repository `dir` belongs to, and only those (see the module
+ * comment). Logs one line per removal, and one per file it could not remove. Never throws.
+ */
+export function removeEmptyLooseRefs(
+  dir: string,
+  log: (line: string) => void,
+  opts: { gitDir?: string } = {},
+): EmptyRefRemoval[] {
+  const removed: EmptyRefRemoval[] = [];
+  for (const f of findEmptyLooseRefs(dir, opts)) {
+    const r = unlinkIfStillEmpty(f);
+    if (r === 'changed') continue;
+    if (r instanceof Error) {
+      log(`empty ref file kept: repo ${f.repo} ref ${f.ref} (empty ref file, 0 bytes): ${r.message}`);
+      continue;
+    }
+    removed.push({ repo: f.repo, ref: f.ref, path: f.path });
+    log(
+      `empty ref file removed: repo ${f.repo} ref ${f.ref} (empty ref file, 0 bytes; a sandbox mount point left behind)`,
+    );
   }
   return removed;
 }
