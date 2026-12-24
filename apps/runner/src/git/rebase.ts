@@ -355,8 +355,8 @@ async function rebaseInPrivate(
   }
   const localOnly =
     ruleBSha && !opts.restack
-    ? await localOnlyCommits(worktree, headBefore, ruleBSha, [baseBranch], { localTips, run })
-    : [];
+      ? await localOnlyCommits(worktree, headBefore, ruleBSha, [baseBranch], { localTips, run })
+      : [];
   const refuse = (detail: string, extra = ''): RebaseError =>
     new RebaseError({
       baseRef: label,
@@ -494,7 +494,8 @@ async function rebaseInPrivate(
   if (opts.restack) {
     const from = opts.restack.from;
     const own = await run(['rev-list', '--merges', '--count', `${from}..${headBefore}`]);
-    if (own.exitCode !== 0) throw rebaseError(label, shown(['rev-list', '--merges', '--count', `${from}..HEAD`]), own);
+    if (own.exitCode !== 0)
+      throw rebaseError(label, shown(['rev-list', '--merges', '--count', `${from}..HEAD`]), own);
     const withMerges = own.stdout.trim() !== '0';
     if (withMerges && opts.restack.ontoSha) {
       await refuseDirty(['merge', '--no-edit', '--', target]);

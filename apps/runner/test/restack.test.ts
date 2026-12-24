@@ -74,7 +74,11 @@ describe('card.restack', () => {
     const { repo, aPath, bPath, reviewed, bOwn } = await stacked();
     const next = commit(aPath, 'a2.txt');
     await recordTip(repo.clone, `refs/heads/${A_BRANCH}`, next, 'shift-end');
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, onto(next)) });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, onto(next)),
+    });
     expect(r).toMatchObject({ ok: true, outcome: 'rebased', headFrom: bOwn, onto: next, treeSame: false });
     const head = sh(bPath, 'git', ['rev-parse', 'HEAD']);
     expect(sh(bPath, 'git', ['rev-parse', 'HEAD~1'])).toBe(next);
@@ -91,7 +95,11 @@ describe('card.restack', () => {
     sh(aPath, 'git', ['rebase', '-q', 'main']);
     const rewritten = sh(aPath, 'git', ['rev-parse', 'HEAD']);
     await recordTip(repo.clone, `refs/heads/${A_BRANCH}`, rewritten, 'rebased');
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, onto(rewritten)) });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, onto(rewritten)),
+    });
     expect(r).toMatchObject({ ok: true, outcome: 'rebased' });
     expect(sh(bPath, 'git', ['log', '--format=%s', `${rewritten}..HEAD`])).toBe('b.txt');
     expect(contains(bPath, reviewed)).toBe(false);
@@ -99,8 +107,19 @@ describe('card.restack', () => {
 
   it('answers up_to_date with the same tree when B already contains the target', async () => {
     const { repo, bPath, reviewed, bOwn } = await stacked();
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, onto(reviewed)) });
-    expect(r).toEqual({ ok: true, outcome: 'up_to_date', headFrom: bOwn, headTo: bOwn, onto: reviewed, treeSame: true });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, onto(reviewed)),
+    });
+    expect(r).toEqual({
+      ok: true,
+      outcome: 'up_to_date',
+      headFrom: bOwn,
+      headTo: bOwn,
+      onto: reviewed,
+      treeSame: true,
+    });
   });
 
   it("moves B onto the working branch after A landed; a tree-same move keeps B's content", async () => {
@@ -110,7 +129,11 @@ describe('card.restack', () => {
     commit(repo.clone, 'a.txt');
     sh(repo.clone, 'git', ['push', '-q', 'origin', 'main']);
     const landed = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, { kind: 'working' }) });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, { kind: 'working' }),
+    });
     expect(r).toMatchObject({ ok: true, outcome: 'rebased', onto: landed, treeSame: true });
     expect(sh(bPath, 'git', ['rev-parse', 'HEAD~1'])).toBe(landed);
     expect(tree(bPath, 'HEAD')).toBe(tree(bPath, bOwn));
@@ -125,7 +148,11 @@ describe('card.restack', () => {
     await recordTip(repo.clone, `refs/heads/${B_BRANCH}`, bHead, 'shift-end');
     const next = commit(aPath, 'shared.txt', 'from A\n');
     await recordTip(repo.clone, `refs/heads/${A_BRANCH}`, next, 'shift-end');
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, onto(next)) });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, onto(next)),
+    });
     expect(r).toEqual({ ok: false, conflict: true, conflictedFiles: ['shared.txt'] });
     expect(sh(bPath, 'git', ['rev-parse', 'HEAD'])).toBe(bHead);
     expect(sh(bPath, 'git', ['status', '--porcelain'])).toBe('');
@@ -135,9 +162,20 @@ describe('card.restack', () => {
   it("refuses a target the runner did not record for A's branch, and a card branch that lost its base", async () => {
     const { repo, aPath, bPath, reviewed } = await stacked();
     const forged = commit(aPath, 'forged.txt');
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, onto(forged)) });
-    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/not at a commit this runner recorded/) });
-    const lost = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(forged, onto(reviewed)) });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, onto(forged)),
+    });
+    expect(r).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/not at a commit this runner recorded/),
+    });
+    const lost = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(forged, onto(reviewed)),
+    });
     expect(lost).toMatchObject({ ok: false, error: expect.stringMatching(/does not contain its base/) });
   });
 
@@ -152,7 +190,11 @@ describe('card.restack', () => {
     await recordTip(repo.clone, `refs/heads/${B_BRANCH}`, bHead, 'shift-end');
     const next = commit(aPath, 'a2.txt');
     await recordTip(repo.clone, `refs/heads/${A_BRANCH}`, next, 'shift-end');
-    const r = await restackCard({ worktree: bPath, repoPath: repo.clone, payload: payload(reviewed, onto(next)) });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(reviewed, onto(next)),
+    });
     expect(r).toMatchObject({ ok: true, outcome: 'merged', treeSame: false });
     expect(contains(bPath, next)).toBe(true);
   });

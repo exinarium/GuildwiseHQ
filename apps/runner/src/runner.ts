@@ -22,6 +22,8 @@ import {
   type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
+  type CardRestackPayload,
+  type CardRestackResult,
   CEO_DIAGNOSTICS_CAPABILITY,
   CEO_FULL_POWER_CAPABILITY,
   CEO_READ_BOX_CAPABILITY,
@@ -39,8 +41,6 @@ import {
   COMMIT_STATUS_CAPABILITY,
   CONSULT_CHAIN_CAPABILITY,
   COPY_ADDRESS_CAPABILITY,
-  type CardRestackPayload,
-  type CardRestackResult,
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
@@ -167,6 +167,7 @@ import {
   type ShiftLimitSource,
   SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
+  STACK_CAPABILITY,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
   type Starter,
@@ -174,7 +175,6 @@ import {
   SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
   signOffFor,
-  STACK_CAPABILITY,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
@@ -378,7 +378,6 @@ import {
   resolveCommitIdentity,
   setGitHubIdentity,
 } from './git/identity.ts';
-import { restackCard } from './git/restack.ts';
 import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
@@ -398,6 +397,7 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { restackCard } from './git/restack.ts';
 import { sweepThenScan } from './git/sandbox-leftovers.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
@@ -2243,7 +2243,8 @@ export class Runner {
     if (!repo) return { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` };
     const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
     if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
-    if (!existsSync(worktree)) return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+    if (!existsSync(worktree))
+      return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
     const scope = this.scopeFor(p.postAs);
     const refusal = appOriginRefusal(scope, repo.remoteUrl);
     if (refusal) return { ok: false, error: refusal };

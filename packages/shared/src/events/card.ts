@@ -466,6 +466,8 @@ export const cardEvents = [
       cardId: Id,
       reason: z.string().max(200),
       detail: z.string().max(2000).default(''),
+      /** False: no back-off (the runner was busy, or the answer was for an older request); the pass asks again. */
+      backoff: z.boolean().optional(),
     }),
   ),
   /**

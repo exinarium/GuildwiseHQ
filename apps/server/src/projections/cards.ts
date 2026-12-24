@@ -890,6 +890,10 @@ export const cardProjectors: Record<string, Projector> = {
   // Not a conflict (an untrusted base, a git failure): no update is out; the pass asks again after a back-off.
   CardRestackFailed: async (tx, e) => {
     const p = ev<'CardRestackFailed'>(e).payload;
+    if (p.backoff === false) {
+      await exec(tx, 'UPDATE cards SET stack_restack_pending_at=NULL WHERE id=$1', [p.cardId]);
+      return;
+    }
     await exec(
       tx,
       `UPDATE cards SET stack_restack_pending_at=NULL,

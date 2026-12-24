@@ -5,6 +5,7 @@ import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
+import { stackPass } from '../commands/stack.ts';
 import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { testEnvironmentPass } from '../commands/test-environments.ts';
 import { consultChainPass } from '../consultations/chain.ts';
@@ -302,6 +303,8 @@ export class Dispatcher {
     const nowMs = this.ctx.clock.now().getTime();
     // Phases first: the requests, cards and tasks it creates are dispatched in this same pass.
     await this.safely('phase', () => phasePass(this.ctx), undefined);
+    // Build ahead: cards built on another card's branch follow that card's new head, or move onto the working branch.
+    await this.safely('stack', () => stackPass(this.ctx), 0);
     // 'Only the order' cards whose dependency landed after they were verified go back to be checked again with it.
     await this.safely('order-gate', () => orderGatePass(this.ctx), 0);
     await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);

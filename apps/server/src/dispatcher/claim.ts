@@ -48,10 +48,16 @@ export interface WorktreeClaim {
   /** The repository's main branch, when the owner named one (a missing working branch is created from it). */
   mainBranch?: string;
   /**
-   * Build ahead: the card is (or is now cut as) a branch of its base card at `baseSha`; `landed`: the base card landed and
-   * this is the build that resolves a conflicted move onto the working branch (the branch must contain origin's tip).
+   * Build ahead: the card is (or is now cut as) a branch of its base card at `baseSha`. `mergeOnto`: this is the build
+   * that resolves a conflicted update: the base card's commit to merge, or 'working' (its landing: origin's working tip).
    */
-  stack?: { baseCardId: string; baseCardRef: string; baseBranch: string; baseSha: string; landed?: boolean };
+  stack?: {
+    baseCardId: string;
+    baseCardRef: string;
+    baseBranch: string;
+    baseSha: string;
+    mergeOnto?: string;
+  };
 }
 
 export interface ClaimResult {
@@ -440,8 +446,10 @@ export async function claimStack(
         baseCardId: base.id,
         baseCardRef: base.ref,
         baseBranch: base.branch_name,
-        baseSha: onto && onto !== 'working' ? onto : (card.stack_base_sha as string),
-        ...(onto === 'working' ? { landed: true } : {}),
+        // The conflict build starts on the base the branch contains; the brief names the target to merge. Its update
+        // after the handoff then finds the target in the branch (up to date) and records it as the new base.
+        baseSha: card.stack_base_sha as string,
+        ...(onto ? { mergeOnto: onto } : {}),
       },
       home: card.home_workstation_id ?? base.home_workstation_id ?? workstationId,
     };

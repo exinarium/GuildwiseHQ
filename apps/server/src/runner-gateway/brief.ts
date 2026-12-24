@@ -1142,7 +1142,6 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
                 baseCardRef: claim.worktree.stack.baseCardRef,
                 baseBranch: claim.worktree.stack.baseBranch,
                 baseSha: claim.worktree.stack.baseSha,
-                ...(claim.worktree.stack.landed ? { landed: true } : {}),
               },
             }
           : {}),

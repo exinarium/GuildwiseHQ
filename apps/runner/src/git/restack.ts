@@ -70,7 +70,8 @@ export async function restackCard(input: RestackInput): Promise<CardRestackResul
       restack: { from: p.from, ...(ontoSha ? { ontoSha } : {}) },
     });
   } catch (err) {
-    if (err instanceof RebaseConflictError) return { ok: false, conflict: true, conflictedFiles: err.conflictedFiles };
+    if (err instanceof RebaseConflictError)
+      return { ok: false, conflict: true, conflictedFiles: err.conflictedFiles };
     if (err instanceof RebaseError) return { ok: false, error: err.message, rebaseError: err.info };
     return error(err instanceof Error ? err.message : String(err));
   }

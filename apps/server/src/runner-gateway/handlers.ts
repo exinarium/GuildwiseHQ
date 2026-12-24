@@ -146,6 +146,7 @@ import {
   type ReportResult,
   releaseClaimEvents,
 } from '../commands/shifts.ts';
+import { applyRestackResult } from '../commands/stack.ts';
 import {
   applyStorageAuth,
   applyStorageCommandResult,
@@ -739,6 +740,10 @@ export class RunnerHandlers {
         msg.result,
         msg.error,
       );
+    } else if (cmd?.type === 'card.restack') {
+      // Terminal: a busy or failed update is asked again by the stack pass (build ahead).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRestackResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'outbound.post') {
       // Terminal like finalize: posted, or a failure that lands on the desk (the manager retries from the card).
       await finishOutboundCommand(this.ctx, msg.commandId);
