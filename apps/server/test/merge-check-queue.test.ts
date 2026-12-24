@@ -513,6 +513,61 @@ describe('merge check queue', () => {
     ).toBe(false);
   });
 
+  it('a red card goes back to Build when the runner cannot read the base tree: the baseline job supplies it', async () => {
+    await armLane();
+    const { card, from } = await finalize('Red card, base tree unknown');
+    const noTree = (jobId: string, refs: Array<{ ref: string; commit: string }>, failing: string[] = []) => ({
+      ...result(jobId, refs, failing),
+      baseTree: null,
+    });
+    const next = async (seen: string[]) => {
+      const cmd = (await r.waitFor(
+        'command',
+        (f) => f.command === 'mergecheck.run' && !seen.includes(f.commandId),
+        5000,
+        from,
+      )) as any;
+      seen.push(cmd.commandId);
+      return cmd;
+    };
+    const seen: string[] = [];
+    const answer = (cmd: any, body: unknown) =>
+      applyMergeCheckResult(ctx(), w.workstationId, cmd.commandId, cmd.payload, true, body);
+
+    const run = await next(seen);
+    const sha = run.payload.job.merges[0].commit;
+    const mine = [{ ref: card.ref, commit: sha }];
+    await answer(run, noTree(run.payload.job.jobId, mine, ['apps/server/test/x.test.ts']));
+    // nothing known about the base yet: the working branch alone, only the failing test
+    const base = await next(seen);
+    expect(base.payload.job).toMatchObject({ purpose: 'baseline', merges: [], base: { commit: BASE } });
+    const baseTree = 'a'.repeat(40);
+    await answer(base, {
+      ...noTree(base.payload.job.jobId, []),
+      tested: { base: BASE, merges: [], commit: BASE, tree: baseTree },
+    });
+    expect(await q(`SELECT base_tree FROM merge_check_batches WHERE kind='base'`)).toEqual([
+      { base_tree: baseTree },
+    ]);
+
+    // tested again: the same base commit now has a known tree, so the failure is the card's own
+    const again = await next(seen);
+    await answer(again, noTree(again.payload.job.jobId, mine, ['apps/server/test/x.test.ts']));
+    const confirm = await next(seen);
+    expect(confirm.payload.job.tests[0].files).toEqual(['apps/server/test/x.test.ts']);
+    await answer(confirm, noTree(confirm.payload.job.jobId, mine, ['apps/server/test/x.test.ts']));
+
+    const row = await cardRow(card.id);
+    expect(row.stage).toBe('build');
+    const [entry] = await q('SELECT status FROM merge_check_entries WHERE card_id=$1', [card.id]);
+    expect(entry.status).toBe('red');
+    expect(await q(`SELECT 1 FROM merge_check_batches WHERE kind='base'`)).toHaveLength(1);
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='evidence'`, [
+      card.id,
+    ]);
+    expect(msgs.map((m) => m.body).join('\n')).toMatch(/x\.test\.ts[\s\S]*full log: expected 1 to be 2/);
+  });
+
   it('(g) a batch past its deadline goes back to the queue and is sent again; a late answer is ignored', async () => {
     await armLane();
     const { card, from } = await finalize('Restart');

@@ -615,6 +615,30 @@ async function baseFailingFor(db: Queryable, lane: Lane, tree: string | null): P
   return out;
 }
 
+/**
+ * The tree of the tested base. The runner reads it in its clone; when it could not, a baseline job (no merges) tested
+ * the base itself, so its tested tree is the base's tree, and any other job takes the tree an earlier job recorded for
+ * the same base commit. Without one of them a red batch could never be judged and its lane would test it for good.
+ */
+async function baseTreeOf(
+  db: Queryable,
+  lane: Lane,
+  kind: 'cards' | 'base' | 'confirm',
+  result: RunResult,
+): Promise<string | null> {
+  if (result.baseTree) return result.baseTree;
+  if (!result.tested) return null;
+  if (kind === 'base' && result.tested.merges.length === 0) return result.tested.tree;
+  const known = await one(
+    db,
+    `SELECT base_tree FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND base_sha=$4
+        AND base_tree IS NOT NULL
+      ORDER BY finished_at DESC NULLS LAST LIMIT 1`,
+    [lane.projectId, lane.repoId, lane.branch, result.tested.base],
+  );
+  return (known?.base_tree as string | undefined) ?? null;
+}
+
 /** `mergecheck.run` answered (or failed): judge the batch and take the next step of the lane. */
 export async function applyMergeCheckResult(
   ctx: Ctx,
@@ -682,7 +706,7 @@ async function onBatchResult(
   const open = entries.filter((e) => e.status === 'testing');
   const at = ctx.clock.now().toISOString();
   const kind = batch.kind as 'cards' | 'base' | 'confirm';
-  const baseTree = result.baseTree ?? null;
+  const baseTree = await baseTreeOf(tx, lane, kind, result);
   const knownList = knownFailuresOf(project?.post_merge_known_failures);
   const base = kind === 'base' ? null : await baseFailingFor(tx, lane, baseTree);
   const judged = judgeBatch(result, knownList, kind === 'base' ? new Map() : base, lane.repoId);
