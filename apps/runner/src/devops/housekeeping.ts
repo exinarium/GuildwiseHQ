@@ -1,0 +1,168 @@
+import { appendFile, chmod, mkdir, rename, stat } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import type {
+  HousekeepingResult,
+  HousekeepingRunPayload,
+  HygieneReport,
+  WorktreeSweepResult,
+} from '@aom/shared';
+import { safeSyncText } from '../git/sync-branch.ts';
+import type { ChangeStateLookup } from './branch-cleanup.ts';
+import { type HygieneDeps, runHygiene } from './hygiene.ts';
+
+/**
+ * Routine repository housekeeping (no DevOps agent shift, no person): the working branch sync and the removal of
+ * finished cards' branches and worktrees that a DevOps hygiene request does, run by the runner itself on the server's
+ * schedule and after a card is finalized. Every removal goes through the removal guard (git/worktree-guard.ts); what it
+ * leaves alone is in the result's `skipped` and becomes a DevOps request on the server. Every run appends one line to
+ * the local audit file.
+ */
+
+export interface HousekeepingDeps {
+  /** Worktrees of running shifts, environments and chats, and of shifts about to resume: never removed. */
+  busyPaths: () => string[];
+  /** Ledger and app auth, as the DevOps hygiene routine has them (the supervisor's). */
+  hygieneDeps: (postAs: HousekeepingRunPayload['postAs']) => Pick<HygieneDeps, 'appAuth' | 'ledger'>;
+  repoRoots: () => readonly string[];
+  worktreeRoots: () => readonly string[];
+  identity: () => Promise<{ name: string; email: string } | null>;
+  signOff?: (postAs: HousekeepingRunPayload['postAs'], remoteUrlNormalized: string) => boolean;
+  changeState?: ChangeStateLookup;
+  /** The stale worktree sweep (runner.sweepWorktrees); not run after a card is finalized. */
+  sweep?: () => Promise<WorktreeSweepResult>;
+  /** `<data>/logs/housekeeping.jsonl`. */
+  auditFile: string;
+  now?: () => Date;
+  log?: { warn: (msg: string, data?: Record<string, unknown>) => void };
+}
+
+/** The audit file is rotated to `.1` past this size. */
+export const HOUSEKEEPING_AUDIT_MAX_BYTES = 5 * 1024 * 1024;
+
+const mask = (v: unknown): unknown => {
+  if (typeof v === 'string') return safeSyncText(v);
+  if (Array.isArray(v)) return v.map(mask);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mask(x)]));
+  return v;
+};
+
+/** Appends one masked JSON line (mode 0600, rotated at 5 MB). Never throws. */
+export async function appendHousekeepingAudit(
+  file: string,
+  record: Record<string, unknown>,
+  maxBytes = HOUSEKEEPING_AUDIT_MAX_BYTES,
+): Promise<boolean> {
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const size = (await stat(file).catch(() => null))?.size ?? 0;
+    if (size > maxBytes) await rename(file, `${file}.1`).catch(() => {});
+    await appendFile(file, `${JSON.stringify(mask(record))}\n`, { mode: 0o600 });
+    await chmod(file, 0o600).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The audit line of one run: what was synced, removed and skipped (and why), per repository. */
+export function housekeepingAuditRecord(r: HousekeepingResult, spec?: HousekeepingRunPayload['spec']) {
+  return {
+    runId: r.runId,
+    trigger: r.trigger,
+    ...(r.cardId ? { cardId: r.cardId } : {}),
+    startedAt: r.startedAt,
+    finishedAt: r.finishedAt,
+    repos: r.report.repos.map((x) => ({
+      repoId: x.repoId,
+      localPath: spec?.repos.find((s) => s.repoId === x.repoId)?.localPath ?? null,
+      synced: x.actions,
+      removed: [
+        ...x.cleaned.map((c) => ({
+          kind: 'branch',
+          branch: c.branch,
+          worktree: c.worktree,
+          origin: c.origin,
+          local: c.local,
+          reason: c.reason,
+        })),
+        ...x.removedBranches
+          .filter((b) => !x.cleaned.some((c) => c.branch === b))
+          .map((b) => ({ kind: 'branch', branch: b, reason: 'merged' })),
+      ],
+      skipped: x.skipped ?? [],
+      ...(x.problem ? { problem: x.problem } : {}),
+    })),
+    ...(r.sweep
+      ? { sweep: { removed: r.sweep.removed, refused: r.sweep.refused ?? [], dirty: r.sweep.dirty.map((d) => d.path) } }
+      : {}),
+    ...(r.error ? { error: r.error } : {}),
+  };
+}
+
+export class Housekeeping {
+  private running: Promise<HousekeepingResult> | null = null;
+  private queued: { p: HousekeepingRunPayload; promise: Promise<HousekeepingResult> } | null = null;
+
+  constructor(private readonly deps: HousekeepingDeps) {}
+
+  /**
+   * One run at a time: a run asked for while one is in flight waits for it, then runs once (a later ask for the same
+   * kind joins the queued one). Never throws: an error is in the result's `error`, and the run is still audited.
+   */
+  run(p: HousekeepingRunPayload): Promise<HousekeepingResult> {
+    if (!this.running) return this.start(p);
+    if (this.queued && this.queued.p.trigger === p.trigger && this.queued.p.cardId === p.cardId)
+      return this.queued.promise.then((r) => ({ ...r, runId: p.runId }));
+    const prev = this.running;
+    const promise = prev.catch(() => null).then(() => {
+      if (this.queued?.promise === promise) this.queued = null;
+      return this.start(p);
+    });
+    this.queued = { p, promise };
+    return promise;
+  }
+
+  private start(p: HousekeepingRunPayload): Promise<HousekeepingResult> {
+    const r = this.once(p).finally(() => {
+      if (this.running === r) this.running = null;
+    });
+    this.running = r;
+    return r;
+  }
+
+  private async once(p: HousekeepingRunPayload): Promise<HousekeepingResult> {
+    const now = () => (this.deps.now?.() ?? new Date()).toISOString();
+    const startedAt = now();
+    let report: HygieneReport = { repos: [] };
+    let sweep: WorktreeSweepResult | undefined;
+    let error: string | undefined;
+    try {
+      const identity = await this.deps.identity().catch(() => null);
+      const run = await runHygiene(p.spec, this.deps.busyPaths(), {
+        ...this.deps.hygieneDeps(p.postAs),
+        repoRoots: this.deps.repoRoots(),
+        worktreeRoots: this.deps.worktreeRoots(),
+        ...(this.deps.changeState ? { changeState: this.deps.changeState } : {}),
+        ...(this.deps.signOff ? { signOff: (url: string) => this.deps.signOff?.(p.postAs, url) ?? false } : {}),
+        ...(identity ? { identity } : {}),
+      });
+      report = run.report;
+      if (p.trigger !== 'card_finalized' && this.deps.sweep) sweep = await this.deps.sweep();
+    } catch (err) {
+      error = safeSyncText(err instanceof Error ? err.message : String(err)).slice(0, 400);
+      this.deps.log?.warn('routine housekeeping failed', { error });
+    }
+    const result: HousekeepingResult = {
+      runId: p.runId,
+      trigger: p.trigger,
+      ...(p.cardId ? { cardId: p.cardId } : {}),
+      startedAt,
+      finishedAt: now(),
+      report,
+      ...(sweep ? { sweep } : {}),
+      ...(error ? { error } : {}),
+    };
+    await appendHousekeepingAudit(this.deps.auditFile, housekeepingAuditRecord(result, p.spec));
+    return result;
+  }
+}

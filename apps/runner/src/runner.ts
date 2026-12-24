@@ -61,6 +61,7 @@ import {
   DIRECT_MODEL_CAPABILITY,
   DISK_GUARD_CAPABILITY,
   DISK_GUARD_FEATURE,
+  HOUSEKEEPING_CAPABILITY,
   type DiskLimitsWire,
   defaultHost,
   devopsPrepInBox,
@@ -382,6 +383,7 @@ import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
+import { Housekeeping } from './devops/housekeeping.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
 import {
@@ -866,6 +868,7 @@ export class Runner {
   private readonly docsPrepLauncher = new ServiceLauncher();
   /** Keeps each repository's local working branch in step with origin (fetch, fast-forward when safe, report). */
   readonly sync: SyncService;
+  private housekeepingRun: Housekeeping | null = null;
   private readonly log: Logger;
   /** Inbound webhook relay: hands each relayed provider request to the handler of its kind. */
   private readonly relay: RelayDispatcher;
@@ -3573,6 +3576,7 @@ export class Runner {
         SHIFT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
         DISK_GUARD_CAPABILITY,
+        HOUSEKEEPING_CAPABILITY,
         HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
@@ -4054,6 +4058,34 @@ export class Runner {
     });
   }
 
+  /** Routine housekeeping (`housekeeping.run`): branch sync and finished cards' worktrees, no DevOps shift. */
+  private housekeeping(): Housekeeping {
+    this.housekeepingRun ??= new Housekeeping({
+      busyPaths: () => this.busyWorktreePaths(),
+      hygieneDeps: (postAs) => this.supervisor.housekeepingDeps(postAs),
+      repoRoots: () => this.opts.config.repoRoots ?? [],
+      worktreeRoots: () => [this.paths.worktrees],
+      identity: async () => {
+        const root = this.paths.root;
+        const id = await resolveCommitIdentity(root, null).catch(() => null);
+        return id ? { name: id.name, email: id.email } : null;
+      },
+      changeState: async (q) => {
+        const r = await this.changeState(q);
+        return r.ok ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null) : null;
+      },
+      sweep: () => this.sweepWorktrees(),
+      auditFile: join(this.paths.logs, 'housekeeping.jsonl'),
+      log: this.log,
+    });
+    return this.housekeepingRun;
+  }
+
+  /** Worktrees a shift, a run environment or a chat works in right now: never removed. */
+  private busyWorktreePaths(): string[] {
+    return [...this.supervisor.worktreePaths(), ...this.runs.worktreeDirs(), ...this.chat.worktreePaths()];
+  }
+
   /** Removes the worktrees of finalized, cancelled and unknown cards, empty project folders and runs `git worktree prune`. */
   sweepWorktrees(): Promise<WorktreeSweepResult> {
     // One sweep at a time: a second request joins the one in flight.
@@ -4063,11 +4095,7 @@ export class Runner {
         // The server answers in chunks of at most SWEEP_QUERY_MAX_PATHS; ask in one go while it fits.
         return this.askLiveWorktrees(paths);
       },
-      busyPaths: [
-        ...this.supervisor.worktreePaths(),
-        ...this.runs.worktreeDirs(),
-        ...this.chat.worktreePaths(),
-      ],
+      busyPaths: this.busyWorktreePaths(),
       repoPaths: this.repos.map((r) => r.localPath),
       outboxPending: this.outbox.count(),
     }).finally(() => {
@@ -6735,6 +6763,9 @@ export class Runner {
             branchName: p.branchName,
             deleteBranch: p.deleteBranch,
             roots: [this.paths.worktrees],
+            // the server finalized, cancelled or archived the card; a shift's folder, uncommitted files and commits that
+            // are not on origin still keep it (the routine housekeeping run asks DevOps about it)
+            guard: { cardFinished: true, busyPaths: this.busyWorktreePaths() },
           }),
         );
       } else if (command === 'release.sign') {
@@ -6843,6 +6874,9 @@ export class Runner {
         // The hygiene job's sweep: the result is an answer (ok:true) even when nothing could be swept.
         CommandPayloadSchemas['worktrees.sweep'].parse(payload);
         done(true, await this.sweepWorktrees());
+      } else if (command === 'housekeeping.run') {
+        // Routine housekeeping: the answer is the run's audit record (ok:true) even when it refused or failed.
+        done(true, await this.housekeeping().run(CommandPayloadSchemas['housekeeping.run'].parse(payload)));
       } else if (command === 'repo.sync') {
         // "Sync now": the answer is the branch's state (ok:true) even when it could not be moved.
         const p = CommandPayloadSchemas['repo.sync'].parse(payload);

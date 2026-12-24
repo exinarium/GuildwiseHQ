@@ -72,6 +72,52 @@ export type RunHygieneResponse = z.infer<typeof RunHygieneResponseSchema>;
 /** Runner -> server (`worktrees.query`): which of these card worktrees still belong to a live card? */
 export const SWEEP_QUERY_MAX_PATHS = 2000;
 
+// ------------------------------------------------------------------------------------- routine housekeeping
+
+/** Why a worktree removal was refused (the runner's removal guard, git/worktree-guard.ts). */
+export const RemovalRule = z.enum([
+  'outside_roots',
+  'held_by_shift',
+  'card_not_finished',
+  'uncommitted',
+  'status_unreadable',
+  'unpushed',
+  'origin_unreadable',
+  'protected',
+]);
+export type RemovalRule = z.infer<typeof RemovalRule>;
+
+/** Why routine housekeeping left something alone. */
+export const HousekeepingSkipRule = z.union([
+  RemovalRule,
+  z.enum([
+    'sync_conflict',
+    'sync_diverged',
+    'pr_open',
+    'pr_declined_unmerged',
+    'not_runner_branch',
+    'deferred_shift_running',
+    'error',
+  ]),
+]);
+export type HousekeepingSkipRule = z.infer<typeof HousekeepingSkipRule>;
+
+/** One thing routine housekeeping did not do, and why. `needsPerson`: it becomes a DevOps request (or a Desk item). */
+export const HousekeepingSkipSchema = z.object({
+  kind: z.enum(['worktree', 'branch', 'sync']),
+  cardId: z.uuid().optional(),
+  ref: z.string().max(40).optional(),
+  branch: z.string().max(300).optional(),
+  path: z.string().max(1000).optional(),
+  rule: HousekeepingSkipRule,
+  detail: z.string().max(400),
+  needsPerson: z.boolean(),
+});
+export type HousekeepingSkip = z.infer<typeof HousekeepingSkipSchema>;
+
+/** Runner capability: the runner takes `housekeeping.run` (routine branch sync and worktree removal, no agent shift). */
+export const HOUSEKEEPING_CAPABILITY = 'housekeeping.v1';
+
 export const WorktreeSweepResultSchema = z.object({
   /** Why nothing was swept (server unreachable, messages still in the outbox, ...). */
   skipped: z.string().optional(),
@@ -83,6 +129,8 @@ export const WorktreeSweepResultSchema = z.object({
   dirty: z
     .array(z.object({ path: z.string(), branch: z.string().nullable(), files: z.array(z.string()) }))
     .default([]),
+  /** Worktrees the removal guard refused (held by a shift, unpushed commits, unreadable status ...). */
+  refused: z.array(HousekeepingSkipSchema).max(200).optional(),
   emptyDirsRemoved: z.array(z.string()).default([]),
   /** Repositories `git worktree prune` ran in. */
   pruned: z.number().int().nonnegative().default(0),
@@ -109,7 +157,7 @@ export function summarizeSweep(r: WorktreeSweepResult): string {
 // ------------------------------------------------------------------------------------- hygiene request
 
 /** `branch_confirmed`: the manager just named the working branch of a repository with uncommitted changes. */
-export const HygieneTrigger = z.enum(['schedule', 'manual', 'branch_confirmed']);
+export const HygieneTrigger = z.enum(['schedule', 'manual', 'branch_confirmed', 'card_finalized']);
 export type HygieneTrigger = z.infer<typeof HygieneTrigger>;
 
 /** One project repository on the workstation, as the DevOps engineer receives it. */
@@ -157,6 +205,10 @@ export type HygieneRepoSpec = z.infer<typeof HygieneRepoSpecSchema>;
 export const HygieneSpecSchema = z.object({
   trigger: HygieneTrigger,
   repos: z.array(HygieneRepoSpecSchema),
+  /** The runner's routine housekeeping does the git work: a DevOps hygiene request then only does the containers. */
+  gitByRunner: z.boolean().optional(),
+  /** A run after this card was finalized. */
+  focusCardId: z.uuid().optional(),
 });
 export type HygieneSpec = z.infer<typeof HygieneSpecSchema>;
 
@@ -213,6 +265,8 @@ export const HygieneRepoResultSchema = z.object({
       }),
     )
     .default([]),
+  /** What was left alone and why (a refused worktree removal, a kept branch, a sync conflict). */
+  skipped: z.array(HousekeepingSkipSchema).max(200).optional(),
   /**
    * gate-fixes-2 F6a: local steps that waited because a card shift runs in the clone (fixed strings: `stash unsaved
    * edits`, `migrate saved-work branches`, `realign rewritten <wb>`, `update <wb> from origin`, `worktree prune`). The
@@ -334,6 +388,23 @@ export const HygieneReportSchema = z.object({
   containers: HygieneContainersSchema.optional(),
 });
 export type HygieneReport = z.infer<typeof HygieneReportSchema>;
+
+/** What started a routine housekeeping run. */
+export const HousekeepingTrigger = z.enum(['schedule', 'card_finalized', 'manual', 'local_sweep', 'local_sync']);
+export type HousekeepingTrigger = z.infer<typeof HousekeepingTrigger>;
+
+/** The answer to `housekeeping.run`, and the audit record of one run. */
+export const HousekeepingResultSchema = z.object({
+  runId: z.uuid(),
+  trigger: HousekeepingTrigger,
+  cardId: z.uuid().optional(),
+  startedAt: z.iso.datetime(),
+  finishedAt: z.iso.datetime(),
+  report: HygieneReportSchema,
+  sweep: WorktreeSweepResultSchema.optional(),
+  error: z.string().max(400).optional(),
+});
+export type HousekeepingResult = z.infer<typeof HousekeepingResultSchema>;
 
 /** The request text a hygiene run shows on its thread and to the DevOps engineer. */
 export function renderHygieneRequest(spec: HygieneSpec, workstationName: string): string {

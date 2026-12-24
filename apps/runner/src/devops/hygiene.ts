@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { basename, sep } from 'node:path';
 import {
   HYGIENE_PROBLEM_LABEL,
+  type HousekeepingSkip,
   type HygieneProblemKind,
   type HygieneRepoResult,
   type HygieneReport,
@@ -342,6 +343,8 @@ export interface HygieneDeps {
    * one of them is reported `missing` and left alone, whatever path the server named.
    */
   repoRoots?: readonly string[];
+  /** The runner's worktree folders: a finished card's worktree is removed only inside them (the removal guard). */
+  worktreeRoots?: readonly string[];
 }
 
 /** [B4] Is `path` (by its real path) inside one of `roots` (each by its real path), separator-aware? */
@@ -379,6 +382,7 @@ export async function hygieneRepo(
     pushed: false,
     removedBranches: [],
     cleaned: [],
+    skipped: [],
   };
   const repo = new Repo(spec.localPath, deps.identity);
   /** B2: the shas a working-branch conflict was seen at (outside the wire result), for conflict-record.ts. */
@@ -822,9 +826,11 @@ export async function hygieneRepo(
         ...(deps.ledger ? { ledger: deps.ledger } : {}),
         ...(deps.changeState ? { changeState: deps.changeState } : {}),
         ...(repo.net ? { auth: repo.net } : {}),
+        ...(deps.worktreeRoots ? { worktreeRoots: deps.worktreeRoots } : {}),
         log: (c) => repo.commands.push(c),
       });
       res.cleaned = swept.cleaned;
+      (res.skipped ??= []).push(...swept.skipped);
       for (const c of swept.cleaned) res.removedBranches.push(c.branch);
       if (swept.cleaned.length)
         res.actions.push(
@@ -843,6 +849,29 @@ export async function hygieneRepo(
   }
   if (res.actions.filter((a) => a !== 'fetched origin').length === 0) res.actions.push(`${wb} is in order`);
   return done();
+}
+
+/** The working-branch problems and deferred steps of one repository as structured skips (the routine run's audit). */
+function problemSkips(spec: HygieneRepoSpec, r: HygieneRepoResult): HousekeepingSkip[] {
+  const out: HousekeepingSkip[] = [];
+  const branch = spec.workingBranch ?? undefined;
+  if (r.problem?.kind === 'conflict')
+    out.push({
+      kind: 'sync',
+      ...(branch ? { branch } : {}),
+      rule: 'sync_conflict',
+      detail: r.problem.detail.slice(0, 400),
+      needsPerson: true,
+    });
+  if (r.deferred?.length)
+    out.push({
+      kind: 'sync',
+      ...(branch ? { branch } : {}),
+      rule: 'deferred_shift_running',
+      detail: `waits for a card shift: ${r.deferred.join(', ')}`.slice(0, 400),
+      needsPerson: false,
+    });
+  return out;
 }
 
 /** One line per repository for the request thread and `aom devops-done`. */
@@ -877,6 +906,7 @@ export async function runHygiene(
     if (result.problem?.kind === 'conflict' && conflict && r.workingBranch && isSafeGitRef(r.workingBranch))
       await recordWorkingConflict(r.localPath, r.workingBranch, conflict);
     result.uncommitted = result.uncommitted.slice(0, MAX_FILES);
+    result.skipped = [...(result.skipped ?? []), ...problemSkips(r, result)].slice(0, 200);
     repos.push(result);
     commands.push(...cmds);
   }

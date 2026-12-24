@@ -1,9 +1,16 @@
 import { realpathSync } from 'node:fs';
-import { type HygieneRepoResult, type HygieneRepoSpec, isSafeGitRef } from '@aom/shared';
+import { dirname } from 'node:path';
+import {
+  type HousekeepingSkip,
+  type HygieneRepoResult,
+  type HygieneRepoSpec,
+  isSafeGitRef,
+} from '@aom/shared';
 import { withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { git, hasCommit, revParse } from '../git/git.ts';
 import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
+import { worktreeRemovalRefusal } from '../git/worktree-guard.ts';
 import { mayDeleteLocal, mayDeleteOrigin, type TidyUpContext, tidyUpRefusal } from './tidy-up-rules.ts';
 
 /**
@@ -56,6 +63,8 @@ export interface CleanupInput {
   log: (command: string) => void;
   /** The card branches this runner created or pushed (absent: nothing is deleted on origin). */
   ledger?: BranchLedger;
+  /** The runner's worktree folders (the removal guard's G0); absent: the worktree's own parent folder. */
+  worktreeRoots?: readonly string[];
 }
 
 type Cleaned = HygieneRepoResult['cleaned'][number];
@@ -135,15 +144,33 @@ async function saveOriginTip(
 
 export async function cleanFinishedCards(
   input: CleanupInput,
-): Promise<{ cleaned: Cleaned[]; notes: string[] }> {
+): Promise<{ cleaned: Cleaned[]; notes: string[]; skipped: HousekeepingSkip[] }> {
   const { repoPath, spec, wb } = input;
   const cleaned: Cleaned[] = [];
   const notes: string[] = [];
-  if (spec.finishedCards.length === 0) return { cleaned, notes };
+  const skipped: HousekeepingSkip[] = [];
+  const skip = (
+    card: { cardId: string; ref: string },
+    branch: string,
+    rule: HousekeepingSkip['rule'],
+    detail: string,
+    extra: { path?: string; needsPerson?: boolean; kind?: HousekeepingSkip['kind'] } = {},
+  ) =>
+    skipped.push({
+      kind: extra.kind ?? 'branch',
+      cardId: card.cardId,
+      ref: card.ref.slice(0, 40),
+      branch,
+      ...(extra.path ? { path: extra.path } : {}),
+      rule,
+      detail: detail.slice(0, 400),
+      needsPerson: extra.needsPerson ?? false,
+    });
+  if (spec.finishedCards.length === 0) return { cleaned, notes, skipped };
   // Remote-tracking refs from before the fetch could say a branch is gone or unchanged when it is not.
   if (input.remote && !input.fetched) {
     notes.push('finished card branches left for the next run: origin could not be fetched');
-    return { cleaned, notes };
+    return { cleaned, notes, skipped };
   }
   const main = input.main;
   const busy = new Set(input.busy.map(real));
@@ -185,7 +212,9 @@ export async function cleanFinishedCards(
       (await git(repoPath, ['merge-base', '--is-ancestor', pushed, originSha])).exitCode === 0;
     if (!mayLocal && !mayOrigin) {
       const name = localSha ? b : ob;
-      notes.push(`${name} kept: ${tidyUpRefusal(name, ctx) ?? 'this runner did not create or push it'}`);
+      const refusal = tidyUpRefusal(name, ctx);
+      notes.push(`${name} kept: ${refusal ?? 'this runner did not create or push it'}`);
+      skip(card, name, refusal ? 'protected' : 'not_runner_branch', refusal ?? 'this runner did not create or push it');
       continue;
     }
 
@@ -194,7 +223,10 @@ export async function cleanFinishedCards(
     let prState: 'open' | 'merged' | 'closed' | null = null;
     if (card.prUrl && input.changeState) {
       prState = await input.changeState({ remoteUrl: spec.remoteUrl, prUrl: card.prUrl }).catch(() => null);
-      if (prState === 'open') continue;
+      if (prState === 'open') {
+        skip(card, b, 'pr_open', 'its pull request is open');
+        continue;
+      }
     }
     // The git reason comes first, for the tips this run may delete.
     let reason: string | null = null;
@@ -213,7 +245,12 @@ export async function cleanFinishedCards(
     const serverOnly = !reason && prState === 'merged';
     if (serverOnly) reason = 'its pull request was merged';
     if (!reason) {
-      if (prState === 'closed') notes.push(`${b} kept: pull request declined, has unmerged commits`);
+      if (prState === 'closed') {
+        notes.push(`${b} kept: pull request declined, has unmerged commits`);
+        skip(card, b, 'pr_declined_unmerged', 'its pull request was declined and it has unmerged commits', {
+          needsPerson: true,
+        });
+      }
       continue;
     }
     const deleteLocal = mayLocal && !serverOnly;
@@ -238,14 +275,36 @@ export async function cleanFinishedCards(
     if (deleteLocal) {
       const wt = (await worktreesByBranch(repoPath)).get(b);
       if (wt && real(wt) !== real(repoPath)) {
-        if (busy.has(real(wt))) continue;
-        input.log(`git -C ${repoPath} worktree remove -- ${wt}`);
-        // held while it goes: the DevOps card fence takes this removal for the runner's own work
-        const rm = await withWorktreeHeld(wt, 'remove-tidy', () =>
-          git(repoPath, ['worktree', 'remove', '--', wt]),
-        );
-        if (rm.exitCode !== 0) {
+        // held while it goes: the DevOps card fence takes this removal for the runner's own work; the removal guard
+        // (held by a shift, uncommitted files, commits not on origin, protected branch) is checked under the same hold
+        const rm = await withWorktreeHeld(wt, 'remove-tidy', async () => {
+          const refused = await worktreeRemovalRefusal({
+            path: wt,
+            roots: [...(input.worktreeRoots ?? [dirname(real(wt))])],
+            busyPaths: busy,
+            cardFinished: true,
+            ...(input.remote ? { originTips: input.originTips } : {}),
+            ...(input.auth ? { auth: input.auth } : {}),
+            wb,
+            mainBranch: spec.mainBranch,
+            originHead: input.originHead,
+          });
+          if (refused) return { refused, git: null };
+          input.log(`git -C ${repoPath} worktree remove -- ${wt}`);
+          return { refused: null, git: await git(repoPath, ['worktree', 'remove', '--', wt]) };
+        });
+        if (rm.refused) {
+          notes.push(`${b} kept: its worktree was not removed (${rm.refused.detail})`);
+          skip(card, b, rm.refused.rule, rm.refused.detail, {
+            kind: 'worktree',
+            path: wt,
+            needsPerson: rm.refused.needsPerson,
+          });
+          continue;
+        }
+        if (!rm.git || rm.git.exitCode !== 0) {
           notes.push(`${b} kept: its worktree has changes or is in use`);
+          skip(card, b, 'error', 'git worktree remove failed', { kind: 'worktree', path: wt });
           continue;
         }
         entry.worktree = true;
@@ -281,5 +340,5 @@ export async function cleanFinishedCards(
     if (entry.local) input.ledger?.drop(repoKey, b, 'created');
     if (entry.origin || entry.local || entry.worktree) cleaned.push(entry);
   }
-  return { cleaned, notes };
+  return { cleaned, notes, skipped };
 }

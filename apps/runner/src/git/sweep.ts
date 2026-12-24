@@ -26,6 +26,41 @@ export interface SweepInput {
   now?: number;
 }
 
+/**
+ * Removes one git worktree through the removal guard (git/worktree-guard.ts): the server said its card is not live, and
+ * the guard still refuses a folder a shift holds, one with uncommitted files, commits not on origin or an unreadable
+ * status. A refusal is reported (`refused`, and `dirty` for uncommitted files), never forced.
+ */
+async function guardedRemove(path: string, input: SweepInput, result: WorktreeSweepResult): Promise<boolean> {
+  try {
+    const r = await removeWorktree({
+      path,
+      deleteBranch: false,
+      roots: [input.worktreesDir],
+      guard: { cardFinished: true, busyPaths: input.busyPaths ?? [] },
+    });
+    if (r.refused) {
+      const branch = await currentBranch(path);
+      (result.refused ??= []).push({
+        kind: 'worktree',
+        path,
+        ...(branch ? { branch } : {}),
+        rule: r.refused.rule,
+        detail: r.refused.detail,
+        needsPerson: r.refused.needsPerson,
+      });
+      if (r.refused.rule === 'uncommitted') result.dirty.push({ path, branch, files: await changedFiles(path) });
+      else result.kept++;
+      return false;
+    }
+    result.removed.push(path);
+    return true;
+  } catch {
+    result.kept++;
+    return false;
+  }
+}
+
 /** First 50 changed paths of a worktree (`git status --porcelain`, untracked files included). */
 export async function changedFiles(path: string): Promise<string[]> {
   const r = await statusLinesWithoutStubs(path);
@@ -86,19 +121,7 @@ async function sweepRunDir(
       dirty = true;
       continue;
     }
-    const files = await changedFiles(c);
-    if (files.length > 0) {
-      result.dirty.push({ path: c, branch: await currentBranch(c), files });
-      dirty = true;
-      continue;
-    }
-    try {
-      await removeWorktree({ path: c, deleteBranch: false, roots: [input.worktreesDir] });
-      result.removed.push(c);
-    } catch {
-      result.kept++;
-      dirty = true;
-    }
+    if (!(await guardedRemove(c, input, result))) dirty = true;
   }
   if (!dirty) {
     await rmdir(dir).then(
@@ -163,14 +186,12 @@ export async function sweepWorktrees(input: SweepInput): Promise<WorktreeSweepRe
       continue;
     }
     const repo = await repoOfWorktree(path);
-    if (repo) repos.add(repo);
     if (repo) {
-      const files = await changedFiles(path);
-      if (files.length > 0) {
-        result.dirty.push({ path, branch: await currentBranch(path), files });
-        continue;
-      }
-    } else if ((await readdir(path).catch(() => ['?'])).length > 0) {
+      repos.add(repo);
+      await guardedRemove(path, input, result);
+      continue;
+    }
+    if ((await readdir(path).catch(() => ['?'])).length > 0) {
       // Not a registered git worktree and not empty, and the server does not know it as live: an orphan left by a
       // crashed create, a pruned registration or a deleted clone (this is where whole copies of a repository stayed).
       // Removed only once it has been idle for a while, and never through a symlink.

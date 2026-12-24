@@ -23,6 +23,7 @@ import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
 import { recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, fillSubmodules, type SubmoduleFill } from './submodule-fill.ts';
+import { type WorktreeGuardOptions, type WorktreeRefusal, worktreeRemovalRefusal } from './worktree-guard.ts';
 
 export class WorktreeError extends Error {}
 
@@ -385,7 +386,12 @@ export async function removeWorktree(input: {
   deleteBranch?: boolean;
   /** See `EnsureWorktreeInput.roots`; a path outside them is refused, never deleted. */
   roots: string[];
-}): Promise<{ removed: boolean; branchDeleted: boolean }> {
+  /**
+   * The removal guard (git/worktree-guard.ts), checked under the same hold and lock as the delete: a refused worktree is
+   * left exactly as it is. Absent: no guard (the runner's own throwaway worktrees).
+   */
+  guard?: WorktreeGuardOptions;
+}): Promise<{ removed: boolean; branchDeleted: boolean; refused?: WorktreeRefusal }> {
   const path = confineAny(input.roots, input.path);
   const repoOf = async (): Promise<string | null> => {
     if (!existsSync(path)) return null;
@@ -399,9 +405,14 @@ export async function removeWorktree(input: {
   return withWorktreeHeld(path, 'remove', async () => {
     const clone = await repoOf();
     // Serialized with the other changes to that clone (worktree add, branch create).
-    return clone
-      ? withRepoLock(clone, () => removeWorktreeLocked(input, path))
-      : removeWorktreeLocked(input, path);
+    const locked = async (): Promise<{ removed: boolean; branchDeleted: boolean; refused?: WorktreeRefusal }> => {
+      if (input.guard) {
+        const refused = await worktreeRemovalRefusal({ ...input.guard, path, roots: input.roots });
+        if (refused) return { removed: false, branchDeleted: false, refused };
+      }
+      return removeWorktreeLocked(input, path);
+    };
+    return clone ? withRepoLock(clone, locked) : locked();
   });
 }
 

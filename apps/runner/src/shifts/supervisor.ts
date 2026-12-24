@@ -5628,7 +5628,14 @@ export class ShiftSupervisor {
     let summary: string;
     let report: ShiftReport;
     try {
-      const run = await runHygiene(spec, this.worktreePaths(), {
+      // The runner's routine housekeeping does the git work on this workstation: this request does the containers only.
+      const run = spec.gitByRunner
+        ? {
+            report: { repos: [] },
+            commands: [],
+            summary: 'Repository hygiene: the git work runs as the runner\'s routine housekeeping.',
+          }
+        : await runHygiene(spec, this.worktreePaths(), {
         ledger: this.ledger,
         repoRoots: this.deps.config.repoRoots ?? [],
         changeState: async (q) => {
@@ -6109,6 +6116,11 @@ export class ShiftSupervisor {
   }
 
   /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */
+  /** What routine housekeeping (devops/housekeeping.ts) reuses of the DevOps hygiene routine: ledger and app auth. */
+  housekeepingDeps(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth' | 'ledger'> {
+    return { ledger: this.ledger, ...this.devopsAppAuth(plan) };
+  }
+
   private devopsAppAuth(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth'> {
     const creds = this.deps.shiftCredentials?.(plan);
     if (!creds?.appFor) return {};

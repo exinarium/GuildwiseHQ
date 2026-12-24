@@ -163,6 +163,12 @@ export async function withWorktreeHeld<T>(cwd: string, what: string, fn: () => P
   }
 }
 
+/** Does a shift (not the runner's own git work, `runner:` holders) work in `cwd` right now? */
+export function heldByShift(cwd: string): boolean {
+  const s = worktreeUsers.get(resolve(cwd));
+  return !!s && [...s].some((id) => !id.startsWith('runner:'));
+}
+
 /** Did any shift work in `cwd` at some point since `sinceMs` (or does one now)? */
 export function usedSince(cwd: string, sinceMs: number): boolean {
   const key = resolve(cwd);
