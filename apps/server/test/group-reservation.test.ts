@@ -1,0 +1,224 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hasQueuedWork } from '../src/cloud/tick.ts';
+import { agentView, candidateCards, isCandidate } from '../src/dispatcher/candidates.ts';
+import { claim } from '../src/dispatcher/claim.ts';
+import { getBoard } from '../src/queries/cards.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
+import type { FakeRunner } from './helpers/fake-runner.ts';
+import { hireLeanTeam, resetLean } from './helpers/lean.ts';
+import { freshState } from './helpers/shifts.ts';
+import { createWorld, type World } from './helpers/world.ts';
+
+// A group's reservation holds its queued build cards for the group's builder only while that builder is free or building
+// a card of the same group; a builder busy outside the group holds nothing, and the claim that takes a card from it moves
+// the reservation (no ping-pong: the old holder becoming free changes nothing).
+
+let w: World;
+let r: FakeRunner;
+beforeAll(async () => {
+  w = await createWorld({
+    env: { AOM_FIRST_RUN_HIRE_CAP: 'false' },
+    project: { workflowKey: 'code' },
+    lean: true,
+    integrationTests: 'off',
+  });
+  r = await w.connectRunner();
+});
+afterAll(async () => {
+  r.close();
+  await w.t.close();
+  await closeAdminPool();
+});
+
+const ctx = () => w.t.app.ctx;
+const GROUP = 'g-res';
+
+interface Setup {
+  holder: Record<string, any>;
+  other: Record<string, any>;
+  g1: string;
+  g2: string;
+  outside: string;
+  projectId: string;
+}
+
+/** Builders Ann (the group's builder) and Bob, a group with two queued build cards and one card outside the group. */
+async function setup(): Promise<Setup> {
+  await freshState();
+  await resetLean();
+  ctx().services.dispatcher.cooldown.clear();
+  await hireLeanTeam(w, { builders: ['Ann', 'Bob'] });
+  const [holder, other] = await Promise.all(
+    ['Ann', 'Bob'].map(
+      async (n) => (await q(`SELECT * FROM agents WHERE name=$1 AND status='active'`, [n]))[0]!,
+    ),
+  );
+  const inBuild = async (title: string, group: string | null) => {
+    const card = await w.card({ title });
+    await q(`UPDATE cards SET stage='build', status='queued', group_id=$2, queued_at=now() WHERE id=$1`, [
+      card.id,
+      group,
+    ]);
+    return card.id;
+  };
+  const g1 = await inBuild('Group one', GROUP);
+  const g2 = await inBuild('Group two', GROUP);
+  const outside = await inBuild('Outside', null);
+  const projectId = (await q('SELECT project_id FROM cards WHERE id=$1', [g1]))[0]!.project_id as string;
+  await q(
+    `INSERT INTO card_groups (project_id, group_id, builder_agent_id, last_card_id, until, assigned_at)
+     VALUES ($1,$2,$3,$4, now() + interval '20 hours', now())`,
+    [projectId, GROUP, holder!.id, g1],
+  );
+  return { holder: holder!, other: other!, g1, g2, outside, projectId };
+}
+
+const fresh = async (id: string) => (await q('SELECT * FROM agents WHERE id=$1', [id]))[0]!;
+const caps = async (agent: Record<string, any>) =>
+  (
+    await q('SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1', [
+      agent.workstation_id,
+    ])
+  )[0]?.capabilities ?? [];
+const view = async (agent: Record<string, any>) => agentView(await fresh(agent.id), await caps(agent));
+const offered = async (agent: Record<string, any>) =>
+  (await candidateCards(ctx().pool, await view(agent), new Date())).map((c) => c.id);
+
+/** candidateCards and isCandidate agree on whether `agent` may take `cardId`; returns that answer. */
+async function agree(agent: Record<string, any>, cardId: string): Promise<boolean> {
+  const listed = (await offered(agent)).includes(cardId);
+  expect(await isCandidate(ctx().pool, await view(agent), cardId)).toBe(listed);
+  return listed;
+}
+
+/** `agent` holds an open claim on `cardId` (it is building it). */
+const busyWith = (agent: Record<string, any>, cardId: string) =>
+  q(
+    `UPDATE cards SET status='claimed', claim_id=gen_random_uuid(), claimed_by_agent_id=$2, claimed_at=now()
+      WHERE id=$1`,
+    [cardId, agent.id],
+  );
+const release = (cardId: string) =>
+  q(
+    `UPDATE cards SET status='queued', claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL,
+            claim_shift_id=NULL, claimed_at=NULL WHERE id=$1`,
+    [cardId],
+  );
+const holderOf = async (projectId: string) =>
+  (await q('SELECT * FROM card_groups WHERE project_id=$1 AND group_id=$2', [projectId, GROUP]))[0]!;
+const claimFor = (agent: Record<string, any>, cardId: string) =>
+  claim(ctx(), { cardId, agentId: agent.id, expectedStage: 'build' });
+const reservationOf = async (s: Setup, cardId: string) => {
+  const board = await getBoard(ctx(), w.owner.id, s.projectId);
+  return board.columns.flatMap((c) => c.cards).find((c) => c.id === cardId)?.groupReservation;
+};
+
+describe('group reservation', () => {
+  it('holder busy outside the group: another free builder claims the card, and the group moves to it (AC1, AC5)', async () => {
+    const s = await setup();
+    await busyWith(s.holder, s.outside);
+    expect(await agree(s.other, s.g2)).toBe(true);
+    expect(await agree(s.other, s.g1)).toBe(true);
+    expect(await hasQueuedWork(ctx(), s.other.workstation_id)).toBe(true);
+    // no reservation notice: nothing holds the card
+    expect(await reservationOf(s, s.g1)).toBeUndefined();
+    const before = Date.now();
+    expect(await claimFor(s.other, s.g1)).not.toBeNull();
+    const g = await holderOf(s.projectId);
+    expect(g.builder_agent_id).toBe(s.other.id);
+    expect(new Date(g.until).getTime()).toBeGreaterThan(before + 23 * 3_600_000);
+    // the old holder finishes its outside card and is free: Bob builds in the group, so G2 stays with Bob
+    await release(s.outside);
+    expect(await agree(s.holder, s.g2)).toBe(false);
+    // Bob, the group's builder now, may take it (his capacity is the dispatcher's own check, not the candidate query's)
+    expect(await agree(s.other, s.g2)).toBe(true);
+    expect(await reservationOf(s, s.g2)).toMatchObject({ name: 'Bob', workingOn: { id: s.g1 } });
+    // Bob finished G1 and is free: still not for Ann, offered to Bob
+    await q(
+      `UPDATE cards SET status='done', stage='done', claim_id=NULL, claimed_by_agent_id=NULL WHERE id=$1`,
+      [s.g1],
+    );
+    expect(await agree(s.holder, s.g2)).toBe(false);
+    expect(await agree(s.other, s.g2)).toBe(true);
+  });
+
+  it('holder building a card of the same group: the next one stays reserved, and the board says so (AC2, AC6)', async () => {
+    const s = await setup();
+    await busyWith(s.holder, s.g1);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    expect(await hasQueuedWork(ctx(), s.other.workstation_id)).toBe(true); // the outside card
+    const ref = (await q('SELECT ref FROM cards WHERE id=$1', [s.g1]))[0]!.ref;
+    expect(await reservationOf(s, s.g2)).toMatchObject({
+      agentId: s.holder.id,
+      name: 'Ann',
+      workingOn: { id: s.g1, ref },
+    });
+    // the outside card is not in a group: anyone may take it
+    expect(await agree(s.other, s.outside)).toBe(true);
+  });
+
+  it('holder free: the holder gets the card, the other free builder does not (AC3, AC6)', async () => {
+    const s = await setup();
+    expect(await agree(s.other, s.g2)).toBe(false);
+    expect(await agree(s.holder, s.g2)).toBe(true);
+    expect((await offered(s.holder))[0]).toBe(s.g1); // the group's next card sorts first for its builder
+    expect(await reservationOf(s, s.g2)).toMatchObject({ name: 'Ann', workingOn: null, online: true });
+    expect(await claimFor(s.other, s.g2)).toBeNull();
+    expect(await claimFor(s.holder, s.g2)).not.toBeNull();
+    expect((await holderOf(s.projectId)).builder_agent_id).toBe(s.holder.id);
+  });
+
+  it('holder busy outside and nobody else may take the card: it stays queued (AC4)', async () => {
+    const s = await setup();
+    await busyWith(s.holder, s.outside);
+    await q(`UPDATE cards SET risk_tier='large' WHERE id = ANY($1::uuid[])`, [[s.g1, s.g2]]);
+    await q(`UPDATE agents SET permissions = permissions || '{"riskTiers":["small"]}'::jsonb WHERE id=$1`, [
+      s.other.id,
+    ]);
+    expect(await agree(s.other, s.g1)).toBe(false);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    // the cloud wake test asks every agent on the workstation: Ann (busy, capacity is the dispatcher's concern) may still
+    // take the group's cards. Once she may not either, no card counts as queued work for this workstation.
+    await q(`UPDATE agents SET permissions = permissions || '{"riskTiers":["small"]}'::jsonb WHERE id=$1`, [
+      s.holder.id,
+    ]);
+    expect(await agree(s.holder, s.g2)).toBe(false);
+    expect(await hasQueuedWork(ctx(), s.other.workstation_id)).toBe(false);
+    expect(await claimFor(s.other, s.g2)).toBeNull();
+    expect((await q('SELECT status FROM cards WHERE id=$1', [s.g2]))[0]!.status).toBe('queued');
+    // excluded as the previous builder at a review guard does not apply at build; a role that may not build never may
+    const reviewer = (await q(`SELECT * FROM agents WHERE name='Rex' AND status='active'`))[0]!;
+    expect(await agree(reviewer, s.g2)).toBe(false);
+  });
+
+  it('a paused holder, an expired reservation and a card outside any group release the card as before (AC8)', async () => {
+    const s = await setup();
+    expect(await agree(s.other, s.g2)).toBe(false);
+    await q('UPDATE agents SET paused_at=now() WHERE id=$1', [s.holder.id]);
+    expect(await agree(s.other, s.g2)).toBe(true);
+    expect(await reservationOf(s, s.g2)).toBeUndefined();
+    await q('UPDATE agents SET paused_at=NULL WHERE id=$1', [s.holder.id]);
+    expect(await agree(s.other, s.g2)).toBe(false);
+    await q(`UPDATE card_groups SET until=now() - interval '1 minute' WHERE project_id=$1`, [s.projectId]);
+    expect(await agree(s.other, s.g2)).toBe(true);
+    expect(await reservationOf(s, s.g2)).toBeUndefined();
+    expect(await agree(s.other, s.outside)).toBe(true);
+    expect(await agree(s.holder, s.outside)).toBe(true);
+  });
+
+  it('card affinity in force beats the group: the rework goes to its builder, the group stays put', async () => {
+    const s = await setup();
+    // Bob holds the group and builds G2; G1 came back from review with affinity to Ann, who is free
+    await q('UPDATE card_groups SET builder_agent_id=$2 WHERE project_id=$1', [s.projectId, s.other.id]);
+    await busyWith(s.other, s.g2);
+    await q(`UPDATE cards SET affinity_agent_id=$2, affinity_until=now() + interval '4 hours' WHERE id=$1`, [
+      s.g1,
+      s.holder.id,
+    ]);
+    expect(await agree(s.holder, s.g1)).toBe(true);
+    expect(await reservationOf(s, s.g1)).toBeUndefined();
+    expect(await claimFor(s.holder, s.g1)).not.toBeNull();
+    // the claim came through the card affinity while Bob's reservation held: Bob keeps the group
+    expect((await holderOf(s.projectId)).builder_agent_id).toBe(s.other.id);
+  });
+});
