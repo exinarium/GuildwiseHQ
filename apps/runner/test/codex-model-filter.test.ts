@@ -142,6 +142,31 @@ describe('codex profile: the real Codex 0.163 / 0.180 request shape (namespaces)
     expect(JSON.stringify(b.input)).not.toContain('internal_chat_message');
     expect(refusal(run({ model: 'm', stream_options: 'x', input: 'x' }))).toMatch(/stream_options/);
   });
+  it('drops the internal passthrough key from tool calls and tool outputs too (the second request of a shift)', () => {
+    const meta = { internal_chat_message_metadata_passthrough: { turn: 1 } };
+    const items = [
+      { type: 'function_call', call_id: 'f1', name: 'wait', arguments: '{}', ...meta },
+      { type: 'function_call_output', call_id: 'f1', output: 'ok', ...meta },
+      { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: 'text(1);', ...meta },
+      { type: 'custom_tool_call_output', call_id: 'c1', output: 'ok', ...meta },
+    ];
+    const r = run({ model: 'gpt-6-sol', stream: true, input: items });
+    expect(r).toHaveProperty('body');
+    const input = ('body' in r ? r.body : {}) as { input: Array<Record<string, unknown>> };
+    expect(input.input).toHaveLength(4);
+    for (const it of input.input) expect(it).not.toHaveProperty('internal_chat_message_metadata_passthrough');
+    expect(input.input.map((i) => i.type)).toEqual(items.map((i) => i.type));
+  });
+  it('without the codex profile the passthrough key is still refused', () => {
+    const call = {
+      type: 'function_call',
+      call_id: 'f1',
+      name: 'wait',
+      arguments: '{}',
+      internal_chat_message_metadata_passthrough: {},
+    };
+    expect(refusal(run({ model: 'gpt-5', input: [call] }, {}))).not.toBe('');
+  });
   it('a plain function-tool request (gpt-5) keeps its allowed tools and loses the others', () => {
     const r = run({
       model: 'gpt-5',

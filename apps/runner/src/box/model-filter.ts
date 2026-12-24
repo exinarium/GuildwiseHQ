@@ -908,7 +908,7 @@ function checkCodexTool(t: JsonValue, c: PCtx, nested = false): void {
   checkFunctionTool(t, c, false);
 }
 
-/** The one field of a Codex `message` item the vendor does not need (an internal passthrough): removed, never forwarded. */
+/** The one field of a Codex input item the vendor does not need (an internal passthrough): removed, never forwarded. */
 const CODEX_DROPPED_MESSAGE_KEY = 'internal_chat_message_metadata_passthrough';
 
 /**
@@ -938,8 +938,8 @@ function stripTools(tools: JsonValue[], nested: boolean): JsonValue[] {
 
 /**
  * GWP-622: what the Codex profile removes before the checks: function tools off the allow list (see `stripTools`), the
- * `stream_options` object (Codex 0.180 sends it; the route sets nothing from it), and the internal passthrough key of each
- * message item. The result is what goes upstream. Everything left is checked.
+ * `stream_options` object (Codex 0.180 sends it; the route sets nothing from it), and the internal passthrough key of every
+ * input item (messages, tool calls and tool outputs). The result is what goes upstream. Everything left is checked.
  */
 function codexSanitize(body: Obj): Obj {
   const out: Obj = { ...body };
@@ -951,16 +951,15 @@ function codexSanitize(body: Obj): Obj {
   if (Array.isArray(out.input))
     out.input = (out.input as JsonValue[]).map((it) => {
       if (!isObj(it)) return it;
-      if (it.type === 'additional_tools' && Array.isArray(it.tools))
-        return { ...(it as Obj), tools: stripTools(it.tools as JsonValue[], false) } as JsonValue;
-      if (
-        (it.type === 'message' || (it.type === undefined && isStr(it.role))) &&
-        CODEX_DROPPED_MESSAGE_KEY in it
-      ) {
-        const { [CODEX_DROPPED_MESSAGE_KEY]: _dropped, ...rest } = it as Obj;
-        return rest as JsonValue;
+      // Codex puts the internal passthrough key on every history item (messages, tool calls and their outputs)
+      let item: Obj = it as Obj;
+      if (CODEX_DROPPED_MESSAGE_KEY in item) {
+        const { [CODEX_DROPPED_MESSAGE_KEY]: _dropped, ...rest } = item;
+        item = rest;
       }
-      return it;
+      if (item.type === 'additional_tools' && Array.isArray(item.tools))
+        return { ...item, tools: stripTools(item.tools as JsonValue[], false) } as JsonValue;
+      return item as JsonValue;
     });
   return out;
 }
