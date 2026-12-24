@@ -1,10 +1,10 @@
-import type { Workability } from '@aom/shared';
-import { getStage } from '@aom/shared';
+import type { DependencyKind, Workability } from '@aom/shared';
+import { dependencyKindOf, getStage } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
-import { landedSql, orderHoldsStage } from '../dispatcher/dependencies.ts';
+import { dependencyHoldsStage, landedSql, orderBuildsAhead } from '../dispatcher/dependencies.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
 
@@ -95,14 +95,14 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   };
 
   // The cards an order holds back: the refs of their prerequisites that have not landed.
-  const waits = new Map<string, string[]>();
+  const waits = new Map<string, { ref: string; kind: DependencyKind }[]>();
   for (const w of await rows(
     ctx.pool,
-    `SELECT d.card_id, dc.ref FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
+    `SELECT d.card_id, dc.ref, d.kind FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
       WHERE d.card_id = ANY($1::uuid[]) AND NOT ${landedSql('dc')} ORDER BY dc.number`,
     [open.map((c) => c.id)],
   ))
-    waits.set(w.card_id, [...(waits.get(w.card_id) ?? []), w.ref]);
+    waits.set(w.card_id, [...(waits.get(w.card_id) ?? []), { ref: w.ref, kind: dependencyKindOf(w.kind) }]);
 
   const roleNames = new Map<string, string>();
   const roleName = async (orgId: string, key: string): Promise<string> => {
@@ -119,12 +119,26 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     if (project?.status !== 'active') continue;
     // An order holds it: nothing moves until the prerequisite lands or the order is removed, whoever is hired. This is
     // reported blocked (the order is the reason); it moves on its own once the prerequisite lands or the order is removed.
-    const holding = waits.get(c.id);
-    if (holding?.length && orderHoldsStage(c as Parameters<typeof orderHoldsStage>[0], stage.claimRole)) {
+    // An 'only the order' prerequisite holds only at Finalize: the card is built, reviewed and tested ahead of it (on a
+    // workflow that can build ahead; elsewhere it acts as 'needs the code').
+    const buildsAhead = !!wf && orderBuildsAhead(wf.definition);
+    const holdingDeps = (waits.get(c.id) ?? []).filter((w) =>
+      dependencyHoldsStage(
+        w.kind,
+        c as Parameters<typeof dependencyHoldsStage>[1],
+        stage.claimRole,
+        buildsAhead,
+      ),
+    );
+    if (holdingDeps.length) {
+      const holding = holdingDeps.map((w) => w.ref);
+      const orderOnly = buildsAhead && holdingDeps.every((w) => w.kind === 'order');
       out.set(c.id, {
         ok: false,
         level: 'blocked',
-        reason: `Waiting for ${nameList(holding)} to land (an order set on this card). It moves on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`,
+        reason: orderOnly
+          ? `Waiting for ${nameList(holding)} to land before it merges (only the order). It merges on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`
+          : `Waiting for ${nameList(holding)} to land (an order set on this card). It moves on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`,
         waitsFor: holding,
       });
       continue;

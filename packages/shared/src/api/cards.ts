@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
 import { CardBacklogItem } from '../backlog/index.ts';
+import { DependencyKind } from '../cards/dependency-kind.ts';
 import { DesignApprovalDtoSchema } from '../cards/design-approval.ts';
 import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
@@ -161,6 +162,8 @@ export const CardDtoSchema = z.object({
         .nullable()
         .optional(),
       addedAt: IsoTime.nullable().optional(),
+      /** 'code' (needs the code) or 'order' (only the order); absent on older responses, read as 'code'. */
+      kind: DependencyKind.optional(),
     }),
   ),
   /** Backlog items this card will close (they drop when it finishes). Only on the card detail, never on board lists. */
@@ -434,6 +437,8 @@ export const CreateCardRequestSchema = z.object({
   mergeMainFirst: z.boolean().nullable().optional(),
   priority: z.number().int().min(1).max(9).optional(),
   dependencies: z.array(z.uuid()).optional(),
+  /** The kind of named dependencies ('code' when absent); every key must be in `dependencies`. */
+  dependencyKinds: z.record(z.uuid(), DependencyKind).optional(),
   /** Specify immediately; if required fields are missing the card stays draft and the response lists them. */
   specify: z.boolean().optional(),
   /**

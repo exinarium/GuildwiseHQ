@@ -1,6 +1,8 @@
 import {
   DEFAULT_CARD_PRIORITY,
   DESIGN_GATE_STAGE,
+  type DependencyKind,
+  dependencyKindOf,
   type EventOf,
   type EventType,
   LEGACY_DEFAULT_CARD_PRIORITY,
@@ -8,6 +10,7 @@ import {
 import { mergeRisk, type StoredRisk } from '../commands/review-risk.ts';
 import { exec, one, type Row, rows as selectRows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { actsAsSql, landedSql } from '../dispatcher/dependencies.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 import { designActivity, designGateDecided } from './design-approval.ts';
 import { getCard, leaseExpiry, mutateCard, recordTransition } from './util.ts';
@@ -58,15 +61,19 @@ const EDIT_LABELS: Record<string, string> = {
   dependencies: 'dependencies',
 };
 
-/** One order ("cardId waits for dep") with who set it (the event's actor) and when; an order that exists stays as it is. */
-async function insertOrder(tx: Tx, cardId: string, dep: string, e: StoredEvent) {
+/**
+ * One order ("cardId waits for dep") with its kind, who set it (the event's actor) and when; an order that exists stays
+ * as it is (kind and provenance included: a kind change is an explicit `dependencyKinds` entry).
+ */
+async function insertOrder(tx: Tx, cardId: string, dep: string, e: StoredEvent, kind: DependencyKind) {
   await exec(
     tx,
-    `INSERT INTO card_dependencies (card_id, depends_on_card_id, added_by_kind, added_by_id, added_at)
-     VALUES ($1,$2,$3,$4,$5) ON CONFLICT (card_id, depends_on_card_id) DO NOTHING`,
+    `INSERT INTO card_dependencies (card_id, depends_on_card_id, kind, added_by_kind, added_by_id, added_at)
+     VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (card_id, depends_on_card_id) DO NOTHING`,
     [
       cardId,
       dep,
+      kind,
       e.actor.kind === 'user' || e.actor.kind === 'agent' ? e.actor.kind : 'system',
       e.actor.kind === 'user' || e.actor.kind === 'agent' ? e.actor.id : null,
       e.createdAt,
@@ -257,12 +264,14 @@ const DISTINCT_EXCLUDED = `ARRAY(SELECT DISTINCT x FROM unnest(ARRAY[original_bu
  * every event that can land or remove a dependency (see `releaseHeldAfter` in projections/index.ts).
  */
 export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> {
+  // Only orders that act as 'needs the code' hold a design (the same rule as shifts.ts): an 'only the order' card is
+  // built at once and waits at Finalize, except on a workflow that cannot build ahead, where it acts as 'needs the code'.
   const held = await selectRows<{ id: string }>(
     tx,
     `SELECT c.id FROM cards c
       WHERE c.status = 'held' AND c.claim_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-                         WHERE d.card_id = c.id AND NOT (dc.status IN ('done','cancelled') OR dc.merged_into_working_at IS NOT NULL))
+                         WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')})
       ORDER BY c.number`,
   );
   for (const c of held)
@@ -273,6 +282,26 @@ export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> 
         [c.id, e.createdAt],
       ),
     );
+}
+
+/**
+ * Stamps `landed_at` on every card that counts as landed (done, cancelled or merged into the working branch) and has no
+ * stamp yet, with the event's time: the first event after which it counted as landed. Runs after every event, so a replay
+ * gives the same values. The 'only the order' re-check compares it with the dependent card's last verification. A card
+ * that no longer counts as landed (reopened) loses its stamp, so its next landing is stamped again.
+ */
+export async function markLanded(tx: Tx, e: StoredEvent): Promise<void> {
+  await exec(
+    tx,
+    `UPDATE cards SET landed_at=NULL
+      WHERE landed_at IS NOT NULL AND status NOT IN ('done','cancelled') AND merged_into_working_at IS NULL`,
+  );
+  await exec(
+    tx,
+    `UPDATE cards SET landed_at=$1
+      WHERE landed_at IS NULL AND (status IN ('done','cancelled') OR merged_into_working_at IS NOT NULL)`,
+    [e.createdAt],
+  );
 }
 
 export const cardProjectors: Record<string, Projector> = {
@@ -322,7 +351,8 @@ export const cardProjectors: Record<string, Projector> = {
         p.mergeMainFirst ?? null,
       ],
     );
-    for (const dep of p.dependencies) await insertOrder(tx, p.cardId, dep, e);
+    for (const dep of p.dependencies)
+      await insertOrder(tx, p.cardId, dep, e, dependencyKindOf(p.dependencyKinds?.[dep]));
     await exec(tx, 'UPDATE projects SET next_card_number = GREATEST(next_card_number, $2) WHERE id=$1', [
       p.projectId,
       p.number + 1,
@@ -353,8 +383,16 @@ export const cardProjectors: Record<string, Projector> = {
         'DELETE FROM card_dependencies WHERE card_id=$1 AND NOT (depends_on_card_id = ANY($2::uuid[]))',
         [p.cardId, p.changes.dependencies],
       );
-      for (const dep of p.changes.dependencies) await insertOrder(tx, p.cardId, dep, e);
+      for (const dep of p.changes.dependencies)
+        await insertOrder(tx, p.cardId, dep, e, dependencyKindOf(p.changes.dependencyKinds?.[dep]));
     }
+    // An explicit kind sets the kind of an order that already existed; who set the order and when stay as they are.
+    for (const [dep, kind] of Object.entries(p.changes.dependencyKinds ?? {}))
+      await exec(tx, 'UPDATE card_dependencies SET kind=$3 WHERE card_id=$1 AND depends_on_card_id=$2', [
+        p.cardId,
+        dep,
+        dependencyKindOf(kind),
+      ]);
   },
 
   CardAttachmentAdded: async (tx, e) => {
