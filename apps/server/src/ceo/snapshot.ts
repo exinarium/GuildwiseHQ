@@ -6,6 +6,7 @@ import { computeRecommendations } from '../hr/recommendations.ts';
 import { orgWorkstationSql } from '../queries/move-targets.ts';
 import { closeSupersededNotices } from './notice-supersede.ts';
 import { loadCeo } from './state.ts';
+import { wakeCounts } from './wake-counts.ts';
 
 const MAX_CHARS = 22_000; // about 6k tokens
 const DRAFT_CAP = 10; // newest drafts listed; the rest are counted in one line
@@ -34,6 +35,7 @@ export const SNAPSHOT_SECTIONS = [
   'signals',
   'hr',
   'ceo',
+  'wakes',
 ] as const;
 
 /**
@@ -381,6 +383,14 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
           tasks.map((t) => `${t.id.slice(0, 8)}: ${clip(t.title, 100)}`).join('\n'),
         ),
       );
+  }
+
+  if (want('wakes')) {
+    // How often you were woken, and how often a known condition was held back (GWP-601).
+    const counts = await wakeCounts(ctx.pool, orgId, new Date(now.getTime() - 48 * 3_600_000));
+    out.push(
+      `## Wakes in the last 48 hours, by reason\n${counts.map((c) => `${c.reason} woken ${c.woken} held ${c.held}`).join('\n') || 'none'}`,
+    );
   }
 
   const text = out.join('\n\n');

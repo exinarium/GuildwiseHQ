@@ -2746,7 +2746,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ? await (this.host.macLaunch ?? launchMacScopedBox)({
           ...common,
           // reads: everything but the runner's data and the owner's secrets (re-opened where the plan mounts them)
-          hiddenReads: macHiddenReads(root, this.realHome(), process.env),
+          hiddenReads: macHiddenReads(
+            root,
+            this.realHome(),
+            process.env,
+            this.registry.list().flatMap((a) => (a.configDir ? [a.configDir] : [])),
+          ),
           home: this.realHome(),
           // the install is bound by its real folder: start it by its checked real path
           cmd: (port) => ({ bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, accessFor(port)) }),

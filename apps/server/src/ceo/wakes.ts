@@ -4,6 +4,7 @@ import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { isProjectPaused } from '../dispatcher/project-hold.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { ceoActive, loadCeo } from './state.ts';
+import { countedReason, countWake } from './wake-counts.ts';
 
 /** The refs of the children a split card was replaced by, and the card's own label. */
 async function splitWakeDetail(
@@ -212,7 +213,14 @@ export async function consultationResultDetail(
   };
 }
 
+/** Writes the wake, or holds it back (dedupe, pending coalesce, loop guard); either way it is counted per reason. */
 export async function enqueueWake(db: Queryable, orgId: string, w: NewWake, now: Date): Promise<boolean> {
+  const written = await writeWake(db, orgId, w, now);
+  await countWake(db, orgId, countedReason(w.reason, w.detail), written ? 'woken' : 'held', now);
+  return written;
+}
+
+async function writeWake(db: Queryable, orgId: string, w: NewWake, now: Date): Promise<boolean> {
   const subjectKind = w.subjectKind ?? '';
   const subjectId = w.subjectId ?? '';
   if (w.dedupe) {
@@ -419,6 +427,12 @@ export function registerCeoWakes(ctx: Ctx): () => void {
         const urgent =
           p.urgency === 'urgent' || (type === 'BaSignalRaised' && ceo.urgentSignals.includes(p.kind));
         if (type === 'BaSignalUpdated' && p.urgency !== 'urgent') return;
+        // Unclaimed cards wake Ada through the operator loop only, once per change of the set (GWP-601): the signal
+        // resolves and is raised again whenever the floor gets busy or free, which woke her for nothing all day.
+        if (p.kind === 'unclaimed') {
+          await countWake(ctx.pool, orgId, 'signal:unclaimed', 'held', now);
+          return;
+        }
         await enqueueWake(
           ctx.pool,
           orgId,
