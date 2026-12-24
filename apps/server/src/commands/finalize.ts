@@ -848,9 +848,12 @@ export interface GapDecision {
   checkRun: { id: string; status: string } | null;
 }
 
-/** Who decides a requirement gap: the owner on the Desk (no gap rules), or the CEO with one gap decision per missing item. */
+/**
+ * Who decides a requirement gap: the owner on the Desk (no gap rules), or the CEO with one gap decision per missing item.
+ * The owner who accepts the CEO's recommendation decides as the owner, with her gaps and her name (`recommendedBy`).
+ */
 export type GapDecider =
-  | { kind: 'owner' }
+  | { kind: 'owner'; gaps?: readonly GapDecision[]; recommendedBy?: string }
   | { kind: 'ceo'; agentId: string; agentName: string; gaps: readonly GapDecision[] };
 
 /**
@@ -915,6 +918,7 @@ export async function resolveRequirementGapIn(
   if (!expectedListKey) throw conflict('gap_list_unconfirmed', GAP_LIST_UNCONFIRMED);
   if (expectedListKey !== gapListKey(missing)) throw conflict('gap_list_changed', GAP_LIST_CHANGED);
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
+  const gaps: readonly GapDecision[] = decider.gaps ?? [];
   const created: {
     text: string;
     kind: 'requirement' | 'acceptance';
@@ -929,7 +933,7 @@ export async function resolveRequirementGapIn(
   }[] = [];
   for (const [i, m] of missing.entries()) {
     const label = m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement';
-    const gap = decider.kind === 'ceo' ? decider.gaps[i] : undefined;
+    const gap = gaps[i];
     const gapText = gap
       ? `\n\nFinished with a gap: ${GAP_REASON_LABEL[gap.reasonClass]}. ${gap.reason}${gap.checkRun ? `\nCheck run: ${gap.checkRun.id} (${gap.checkRun.status})` : ''}`
       : '';
@@ -979,10 +983,14 @@ export async function resolveRequirementGapIn(
       actor: userActor(user.id),
       scope,
     },
-    decider.kind === 'ceo'
-      ? cardMessage(card, { kind: 'system' }, 'system', gapFinishNote(card.ref, who, created), {
-          gaps: created,
-        })
+    gaps.length > 0
+      ? cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          gapFinishNote(card.ref, who, created, decider.kind === 'owner' ? decider.recommendedBy : undefined),
+          { gaps: created },
+        )
       : cardMessage(
           card,
           { kind: 'system' },
@@ -1021,8 +1029,8 @@ export async function resolveRequirementGapIn(
 }
 
 /**
- * The thread note of a finish with a gap by the CEO: one line per item with the criterion, the reason class, her reason
- * and the check run (or why none was needed).
+ * The thread note of a finish with a gap by the CEO (or by the owner on her recommendation, `recommendedBy`): one line per
+ * item with the criterion, the reason class, her reason and the check run (or why none was needed).
  */
 export function gapFinishNote(
   ref: string,
@@ -1036,9 +1044,10 @@ export function gapFinishNote(
     reasonText?: string;
     checkRun?: { id: string; status: string };
   }[],
+  recommendedBy?: string,
 ): string {
   return [
-    `${who} finished ${ref} with a gap.`,
+    `${who} finished ${ref} with a gap${recommendedBy ? `, on ${recommendedBy}'s recommendation` : ''}.`,
     ...items.map((c) => {
       const line = gapReasonText({
         reasonClass: c.reasonClass ?? null,

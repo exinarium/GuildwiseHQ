@@ -118,6 +118,27 @@ const run = (cardId: string, over: Partial<CheckRunRecord> = {}): string => {
   return id;
 };
 
+const finishGaps = [{ item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the camera roll' }];
+
+/** Ada recommends finishing `deskItemId` (Hands-on): the open recommendation item and its stored params. */
+async function recommended(deskItemId: string) {
+  await setLevel('hands_on');
+  const res = await fileAda({
+    item: deskItemId,
+    decision: 'finish',
+    gaps: finishGaps,
+    note: 'device only',
+  });
+  expect(executed(res), refusal(res)).toBe(false);
+  const [rec] = await q(
+    `SELECT d.id, a.params FROM desk_items d JOIN ceo_actions a ON a.id::text = d.data->>'actionId'
+      WHERE d.subkind='ceo_recommendation' AND d.status='open' AND a.params->>'item'=$1`,
+    [deskItemId],
+  );
+  expect(rec, 'the recommendation item').toBeDefined();
+  return rec!;
+}
+
 const itemStatus = async (id: string) =>
   String((await q(`SELECT status FROM desk_items WHERE id=$1`, [id]))[0]!.status);
 const executed = (res: any) => res?.result?.status === 'executed';
@@ -354,10 +375,6 @@ describe('daily report: Finished with a gap (AC4)', () => {
 });
 
 describe('finish-with-gap: the gap list changed between the check and the finish', () => {
-  const finishGaps = [
-    { item: 1, reasonClass: 'real_device', reason: 'Only a real phone has the camera roll' },
-  ];
-
   /** Rewrites the open item's list, as a finalize after a rework does. */
   const rewrite = (deskItemId: string, missing: ChecklistItem[]) =>
     seed(w, [
@@ -440,24 +457,6 @@ describe('finish-with-gap: the gap list changed between the check and the finish
     expect(executed(ok2), refusal(ok2)).toBe(true);
   });
 
-  async function recommended(deskItemId: string) {
-    await setLevel('hands_on');
-    const res = await fileAda({
-      item: deskItemId,
-      decision: 'finish',
-      gaps: finishGaps,
-      note: 'device only',
-    });
-    expect(executed(res), refusal(res)).toBe(false);
-    const [rec] = await q(
-      `SELECT d.id, a.params FROM desk_items d JOIN ceo_actions a ON a.id::text = d.data->>'actionId'
-        WHERE d.subkind='ceo_recommendation' AND d.status='open' AND a.params->>'item'=$1`,
-      [deskItemId],
-    );
-    expect(rec, 'the recommendation item').toBeDefined();
-    return rec!;
-  }
-
   it('a recommendation stores the list at the call; accepting it after a rewrite finishes nothing', async () => {
     const { card, deskItemId } = await heldCard([gapItem()]);
     const rec = await recommended(deskItemId);
@@ -473,5 +472,48 @@ describe('finish-with-gap: the gap list changed between the check and the finish
     await ok(owner('POST', `/api/desk/${rec.id}/resolve`, { resolution: 'approved' }));
     expect(await itemStatus(deskItemId)).not.toBe('open');
     expect(await q(`SELECT 1 FROM card_gap_finishes WHERE card_id=$1`, [card.id])).toHaveLength(1);
+  });
+});
+
+describe('finish-with-gap: the owner accepting the recommendation decides as the owner', () => {
+  it("records the owner's decision with Ada's gaps, and the report says Decided by you", async () => {
+    await q('DELETE FROM card_gap_finishes');
+    const { card, deskItemId } = await heldCard([gapItem()]);
+    const rec = await recommended(deskItemId);
+    await ok(owner('POST', `/api/desk/${rec.id}/resolve`, { resolution: 'approved' }));
+
+    const accepted = await q(
+      `SELECT payload FROM events WHERE type='RequirementGapAccepted' AND payload->>'cardId'=$1`,
+      [card.id],
+    );
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]!.payload).toMatchObject({
+      decidedBy: { kind: 'owner' },
+      items: [{ reasonClass: 'real_device', reasonText: 'Only a real phone has the camera roll' }],
+    });
+    const [row] = await q(
+      `SELECT decided_by, decided_by_agent_id, reason_class FROM card_gap_finishes WHERE card_id=$1`,
+      [card.id],
+    );
+    expect(row).toMatchObject({ decided_by: 'owner', decided_by_agent_id: null, reason_class: 'real_device' });
+    const [resolved] = await q(
+      `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
+      [deskItemId],
+    );
+    expect(resolved!.payload.by).toMatchObject({ kind: 'user', userId: w.owner.id });
+
+    const name = String((await q(`SELECT display_name FROM users WHERE id=$1`, [w.owner.id]))[0]!.display_name);
+    const note = (
+      await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE '%with a gap%'`, [card.id])
+    )[0]!.body as string;
+    expect(note).toContain(`${name} finished ${card.ref} with a gap, on Ada's recommendation.`);
+    expect(note).toContain('needs a real device. Only a real phone has the camera roll.');
+
+    const now = w.t.clock.now();
+    const digest = await buildFloorDigest(w.t.app.ctx.pool, orgId, now, '2026-12-24');
+    const report = await renderCeoReportFallback(w.t.app.ctx.pool, orgId, digest, now);
+    expect(report).toContain(
+      `- ${card.ref} (${card.title}): acceptance criterion "The photo upload works on an iPhone": needs a real device. Only a real phone has the camera roll. Decided by you.`,
+    );
   });
 });

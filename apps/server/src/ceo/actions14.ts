@@ -118,19 +118,31 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       if (!locked) return;
       closed = true;
       const listKey = resolution === 'approved' ? ((pr.data?.listKey as string | undefined) ?? null) : null;
-      ws = await resolveRequirementGapIn(env.ctx, tx, env.owner, locked, resolution, p.note, listKey, {
-        kind: 'ceo',
-        agentId: env.agentId,
-        agentName: env.agentName,
-        gaps,
-      });
+      // The owner who accepted her recommendation decides as the owner, with her gaps (as actions12 does).
+      ws = await resolveRequirementGapIn(
+        env.ctx,
+        tx,
+        env.owner,
+        locked,
+        resolution,
+        p.note,
+        listKey,
+        env.acceptedFrom
+          ? { kind: 'owner', gaps, recommendedBy: env.agentName }
+          : { kind: 'ceo', agentId: env.agentId, agentName: env.agentName, gaps },
+      );
       await env.ctx.store.append(
         [
           {
             streamId: streamId.desk(item.id),
             event: {
               type: 'DeskItemResolved',
-              payload: { deskItemId: item.id, resolution, note: p.note, by: ceoBy(env) },
+              payload: {
+                deskItemId: item.id,
+                resolution,
+                note: p.note,
+                by: env.acceptedFrom ? { kind: 'user', userId: env.owner.id } : ceoBy(env),
+              },
             },
             actor: userActor(env.owner.id),
             scope: itemScope(locked),
