@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -23,6 +24,7 @@ import {
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { KEEP_NOTHING, type KeepRule } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import {
   type HarnessBoxCli,
@@ -152,6 +154,59 @@ export interface GeminiSettingsInput {
   auth: 'oauth-personal' | 'gemini-api-key';
   /** GWP-570 (macOS): no pseudo-terminal shell (the Seatbelt box opens no pty); the CLI runs shell commands through a pipe. */
   noInteractiveShell?: boolean;
+}
+
+/**
+ * GWP-654: the DevOps box's system settings (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, a read-only file the runner writes at every
+ * start). The system layer outranks the user and workspace `settings.json`, so none of them can switch on what makes the CLI
+ * run a command of its own: hooks, tool discovery and call commands, MCP servers, extensions, the Gemma router's server, or
+ * the variables of a `.env` file in the request folder.
+ */
+export function geminiBoxSystemSettings(): Record<string, unknown> {
+  return {
+    hooksConfig: { enabled: false },
+    hooks: {},
+    tools: { discoveryCommand: '', callCommand: '', sandbox: false },
+    mcp: { serverCommand: '', allowed: [] },
+    mcpServers: {},
+    admin: { mcp: { enabled: false }, extensions: { enabled: false } },
+    experimental: { gemmaModelRouter: { enabled: false, autoStartServer: false }, extensionReloading: false },
+    advanced: { ignoreLocalEnv: true },
+    policyPaths: [],
+  };
+}
+
+/**
+ * GWP-654: what of a DevOps box's config dir survives a start on the Gemini CLI: only the saved chats
+ * (`home/.gemini/tmp/<project hash>/chats/`) and the project hash map (`home/.gemini/projects.json`) when a session is resumed.
+ * Never extensions, commands, policies, `.env` files, the Gemma router's binary or anything else in the box home.
+ */
+export function geminiBoxKeepState(resume?: string): KeepRule {
+  if (!resume || !GEMINI_SESSION_ID.test(resume)) return KEEP_NOTHING;
+  const chats = ['home', '.gemini', 'tmp', '*', 'chats'];
+  return (rel, isFile) => {
+    if (isFile)
+      return (
+        (rel.length === 3 && rel[0] === 'home' && rel[1] === '.gemini' && rel[2] === 'projects.json') ||
+        (rel.length === chats.length + 1 && chats.every((x, n) => x === '*' || rel[n] === x))
+      );
+    return rel.length <= chats.length && rel.every((x, n) => chats[n] === '*' || chats[n] === x);
+  };
+}
+
+/**
+ * GWP-654: the request folder's `.gemini` (the workspace layer), made a real, empty-able folder the DevOps box hides behind a
+ * tmpfs: a link or a file planted at that name is removed first (a mask on a link would land wherever it points). Returns it.
+ */
+export function workspaceGeminiDir(cwd: string): string {
+  const p = join(cwd, '.gemini');
+  try {
+    if (!lstatSync(p).isDirectory()) rmSync(p, { force: true });
+  } catch {
+    // not there yet
+  }
+  mkdirSync(p, { recursive: true, mode: 0o700 });
+  return p;
 }
 
 /** The agent's `settings.json` (user scope). Written at every session start, so nothing an earlier session wrote stays. */
@@ -356,6 +411,8 @@ export interface GeminiCommandInput {
    * sends as its key, in place of the `/gemini` stand-in.
    */
   route?: { prefix: string; bearer: string };
+  /** GWP-654 (the DevOps box): the runner's read-only system settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`). */
+  systemSettings?: string;
 }
 
 /** A Gemini session id is a UUID. */
@@ -396,6 +453,7 @@ export function buildGeminiCommand(
     GEMINI_FORCE_FILE_STORAGE: 'true',
     NO_COLOR: '1',
     GEMINI_CLI_TRUST_WORKSPACE: 'true',
+    ...(i.systemSettings ? { GEMINI_CLI_SYSTEM_SETTINGS_PATH: i.systemSettings } : {}),
   });
   return { bin: cfg.bin, args, env, stdin: i.prompt };
 }
@@ -1032,7 +1090,14 @@ export class GeminiAdapter implements RuntimeAdapter {
       guardShellEnv: () => this.guardShellEnv(),
       modelRoute: (input) =>
         this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId, account: input.account }),
+      keepState: (resume) => geminiBoxKeepState(resume),
       command: (o) => {
+        // GWP-654: the system settings, read-only in the box (they outrank the user and workspace settings)
+        const systemSettings = join(o.roDir, 'gemini-system.json');
+        writeFileAtomic(systemSettings, `${JSON.stringify(geminiBoxSystemSettings(), null, 2)}\n`);
+        // GWP-654: the request folder's workspace config (`.gemini`: settings, `.env`) is hidden behind an empty tmpfs; a link
+        // or file planted at that name is removed first, so the mask lands on a real folder inside the request folder
+        const workspace = workspaceGeminiDir(o.input.cwd);
         const dir = dotGemini(o.boxHome);
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         writeFileAtomic(
@@ -1056,11 +1121,18 @@ export class GeminiAdapter implements RuntimeAdapter {
             bridgePort: BRIDGE_PORT,
             // GWP-576: the audited route and its per-session bearer (never the key)
             route: { prefix: o.plan.route.prefix, bearer: o.plan.bearer },
+            systemSettings,
           },
           this.cfg,
           this.parentEnv(),
         );
-        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [instructionsFile] };
+        return {
+          args: cmd.args,
+          env: cmd.env,
+          stdin: cmd.stdin,
+          files: [instructionsFile],
+          maskDirs: [workspace],
+        };
       },
       session: (input, chat, ledger) => {
         const parser = new GeminiStreamParser({

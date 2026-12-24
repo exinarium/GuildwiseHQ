@@ -31,7 +31,7 @@ import {
 import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { CodexLatch, codexResponseGate } from './codex-exec-gate.ts';
-import { boxConfigDir } from './config-dir.ts';
+import { boxConfigDir, type KeepRule, resetBoxDir } from './config-dir.ts';
 import {
   type BoxDockerGate,
   boxGrantLines,
@@ -147,6 +147,12 @@ export interface HarnessBoxCli {
   modelRoute(
     input: ShiftStartInput | ChatStartInput,
   ): HarnessModelRoute | { provider: string; problem: string };
+  /**
+   * GWP-654: what of the box's config dir survives the reset at the start of a box (the resumed session's data only; nothing
+   * without `resume`). Everything else, the box home included, is deleted, so no file left by an earlier turn (a plugin, a
+   * hook, a config entry, a shell startup file) is loaded by the CLI at this start.
+   */
+  keepState(resume?: string): KeepRule;
   /** Writes the CLI's config into the box's config dir (pointing it at `plan`'s route and bearer) and returns how to start it. */
   command(o: {
     input: ShiftStartInput | ChatStartInput;
@@ -157,13 +163,25 @@ export interface HarnessBoxCli {
     configDir: string;
     boxHome: string;
     tmp: string;
+    /**
+     * GWP-654: the runner's read-only folder beside the config dir (`<configDir>.ro`), emptied at every start: the CLI's config
+     * layers the runner writes there cannot be changed from inside the box.
+     */
+    roDir: string;
     /** The instructions (the agent's, plus the box's grant lines). */
     instructions: string;
     /** The writable grant folders bound in the box. */
     grantDirs: string[];
     /** The audited model route: its prefix behind the bridge port, and the per-session bearer the box presents. */
     plan: ModelProxyPlan;
-  }): { args: string[]; env: Record<string, string>; stdin: string; files: string[] };
+  }): {
+    args: string[];
+    env: Record<string, string>;
+    stdin: string;
+    files: string[];
+    /** GWP-654: folders inside the writable request folder the box hides behind an empty tmpfs (a CLI's workspace config). */
+    maskDirs?: string[];
+  };
   /** The stream parser of a session; `ledger` is the proxy's view of auth failures and limits (outside the box). */
   session(
     input: ShiftStartInput | ChatStartInput,
@@ -290,6 +308,13 @@ export async function launchHarnessDevopsBox(
   const tmp = join(input.sandbox.tmp, requestId);
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  // GWP-654: at every start, every level: the config dir (the box home included) is reset to the resumed session's data, so
+  // nothing a turn left there (a plugin, a hook, a config entry, a shell startup file) is loaded by the CLI at this start
+  resetBoxDir(configDir, cli.keepState(input.resumeSessionId));
+  // GWP-654: the runner's config layers the CLI reads, beside the config dir and read-only in the box (written per start)
+  const roDir = `${configDir}.ro`;
+  rmSync(roDir, { recursive: true, force: true });
+  mkdirSync(roDir, { mode: 0o700 });
   // the guard file and guard shell (outer box, scan) sit beside the config dir, read-only in the box: the session cannot
   // rewrite them
   const guardDir = `${configDir}.guard`;
@@ -311,7 +336,7 @@ export async function launchHarnessDevopsBox(
     configDir,
     tmp,
     aomReadPaths,
-    plumbingReadPaths: guarded ? [guardDir, ...boxReadOnly] : boxReadOnly,
+    plumbingReadPaths: guarded ? [guardDir, roDir, ...boxReadOnly] : [roDir, ...boxReadOnly],
     claudeBin: bin.real,
     cliInstallDirs: cli.installDirs(bin.real),
     toolchainReadDirs: toolchainDirs,
@@ -349,6 +374,7 @@ export async function launchHarnessDevopsBox(
           tmp,
           input.cwd,
           ...(guarded ? [guardDir] : []),
+          roDir,
           ...systemRoBinds(),
           ...toolchainDirs,
           toolchainsRoot(accountHome()),
@@ -420,6 +446,7 @@ export async function launchHarnessDevopsBox(
     }
   } catch (err) {
     dropToolWrite();
+    rmSync(roDir, { recursive: true, force: true });
     throw err;
   }
   // gate-fixes-3 (R2-3, S6): the tool-folder fds come after every Desk folder grant, so a grant covering the tool folder can
@@ -482,9 +509,6 @@ export async function launchHarnessDevopsBox(
           }
         : {}),
     });
-    const sandboxPlan = guard
-      ? { ...boxPlan, guardShell: { shim: guard.shell, real: realShellPath() } }
-      : boxPlan;
     const cmd = cli.command({
       input,
       chat,
@@ -494,11 +518,17 @@ export async function launchHarnessDevopsBox(
       configDir,
       boxHome,
       tmp,
+      roDir,
       instructions: `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, d.realHome, prep ? PREP_WRITE_TEXT : undefined)}`,
       grantDirs: opened.filter((f) => f.writable !== false).map((f) => f.real),
       plan,
     });
     files = cmd.files;
+    // GWP-654: a CLI's workspace config folder in the request folder, hidden behind an empty tmpfs (never writable on the host)
+    const masked = cmd.maskDirs?.length ? { ...boxPlan, maskDirs: cmd.maskDirs } : boxPlan;
+    const sandboxPlan = guard
+      ? { ...masked, guardShell: { shim: guard.shell, real: realShellPath() } }
+      : masked;
     const env: Record<string, string> = { ...cmd.env };
     if (guard) {
       // for the agent's information (the guard shell has the file baked in); git over ssh only through the egress proxy, and
@@ -569,6 +599,7 @@ export async function launchHarnessDevopsBox(
         } finally {
           for (const f of cleanupFiles) rmSync(f, { recursive: true, force: true });
           if (guarded) rmSync(guardDir, { recursive: true, force: true });
+          rmSync(roDir, { recursive: true, force: true });
           await releaseWriters();
           tcw?.release();
           await dk?.close();
@@ -588,6 +619,7 @@ export async function launchHarnessDevopsBox(
   } catch (err) {
     for (const f of files) rmSync(f, { recursive: true, force: true });
     if (guarded) rmSync(guardDir, { recursive: true, force: true });
+    rmSync(roDir, { recursive: true, force: true });
     await docker?.close();
     tcw?.release();
     throw err;

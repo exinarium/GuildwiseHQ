@@ -29,6 +29,7 @@ import {
   type RuntimeEnvironment,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { KEEP_NOTHING } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { stripShellStartupEnv } from '../box/guard-shell.ts';
 import {
@@ -1258,6 +1259,8 @@ export class CodexAdapter implements RuntimeAdapter {
       boxMissing: (agent) => this.boxMissing(agent),
       guardShellEnv: () => this.devopsEnv(),
       modelRoute: (input) => this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId }),
+      // GWP-654: nothing survives a start (CODEX_HOME is rebuilt below and removed at exit anyway)
+      keepState: () => KEEP_NOTHING,
       command: (o) => {
         const codexHome = join(o.configDir, 'codex');
         rmSync(codexHome, { recursive: true, force: true });

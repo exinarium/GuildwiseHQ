@@ -93,6 +93,11 @@ export interface HarnessSandboxInput {
    * folders and existing files inside it are bound writable after it. Absent: the working folder as `readOnlyCwd` says.
    */
   writeScope?: WriteScope;
+  /**
+   * GWP-654 (DevOps box): folders inside a writable folder hidden behind an empty tmpfs (a CLI's workspace config in the
+   * request folder): the CLI sees them empty at its start, and nothing written there reaches the host.
+   */
+  maskDirs?: string[];
 }
 
 /** System folders every program needs. Links (merged /usr) are recreated as links, real folders are bound read-only. */
@@ -309,6 +314,8 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
       // not there: nothing to hide
     }
   }
+  // GWP-654: after the writable binds (the argv sorts parents first, so the mask always lands over the bound folder)
+  for (const dir of i.maskDirs ?? []) mounts.push({ kind: 'tmpfs', dest: dir });
   return mounts;
 }
 
