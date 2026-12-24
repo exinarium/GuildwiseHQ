@@ -485,6 +485,8 @@ export const RpcMethodSchema = z.enum([
   /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
   'devops.repair',
   'devops.repair.status',
+  /** GWP-652: the folders `aom file` may read in this session, answered by the runner itself (never forwarded). */
+  'file.roots',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

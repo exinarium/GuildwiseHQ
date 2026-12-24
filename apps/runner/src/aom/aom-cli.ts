@@ -88,6 +88,7 @@ import {
   SHIFT_ENV_POINTER,
   type ShiftEnvAttempt,
 } from '../session/shift-credential.ts';
+import { FILE_READ_MAX_LINES, FILE_ROOTS_UNAVAILABLE, FILE_USAGE, listDir, readWindow } from './file-read.ts';
 
 /** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
 function repairParamsOf(p: Parsed): Record<string, unknown> {
@@ -123,6 +124,8 @@ export interface AomContext {
   resolveEnv?: (env: NodeJS.ProcessEnv) => { env: NodeJS.ProcessEnv; attempts: ShiftEnvAttempt[] };
   /** Set once the single credential retry of this invocation was spent. */
   credentialRetried?: boolean;
+  /** The working folder `aom file` resolves a relative path against (default: `process.cwd()`). */
+  cwd?: string;
   /** Test hooks for `aom question --wait` (real timers when absent). */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -2091,7 +2094,52 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
   }
 }
 
+/** `--from` / `--lines` of `aom file read`: a whole number in range, or a usage error. */
+function fileLineFlag(p: Parsed, key: string, dflt: number, max: number): number {
+  const raw = one(p, key);
+  if (raw === undefined) return dflt;
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw new UsageError(FILE_USAGE);
+  return n;
+}
+
+const FileRootsSchema = z.object({ roots: z.array(z.string().refine((r) => isAbsolute(r))).min(1) });
+
 const VERBS: Record<string, Verb> = {
+  /**
+   * GWP-652 `aom file read <path> [--from N] [--lines N] | aom file list [<dir>]`: reads inside the box this aom runs in, so
+   * the box's masks apply. The folders come only from the runner (`file.roots`), which names them only to a session that runs
+   * every command in the box with the shell limited to aom (the Codex CEO read box); everywhere else exit 2. Writes nothing.
+   */
+  file: async (ctx, p) => {
+    const [sub, target, ...extra] = p.positionals;
+    if ((sub !== 'read' && sub !== 'list') || extra.length > 0 || (sub === 'read' && !target))
+      throw new UsageError(FILE_USAGE);
+    if (sub === 'list' && (has(p, 'from') || has(p, 'lines'))) throw new UsageError(FILE_USAGE);
+    const o =
+      sub === 'read'
+        ? {
+            from: fileLineFlag(p, 'from', 1, Number.MAX_SAFE_INTEGER),
+            lines: fileLineFlag(p, 'lines', FILE_READ_MAX_LINES, FILE_READ_MAX_LINES),
+          }
+        : undefined;
+    let answer: unknown;
+    try {
+      answer = await rpc(ctx, 'file.roots');
+    } catch (err) {
+      if (err instanceof Error && err.message === FILE_ROOTS_UNAVAILABLE) throw new NotAvailable(err.message);
+      throw err;
+    }
+    const parsed = FileRootsSchema.safeParse(answer);
+    if (!parsed.success) throw new Error('the runner named no usable folders for aom file');
+    const cwd = ctx.cwd ?? process.cwd();
+    const r = o
+      ? readWindow(target as string, cwd, parsed.data.roots, o)
+      : listDir(target, cwd, parsed.data.roots);
+    if ('error' in r) throw new Error(r.error);
+    ctx.io.out(r.text);
+    return 0;
+  },
   /**
    * `aom deploy run <env> | trial --env <env> | status` (docs/design/ceo-front-door.md 9.6): the model's only deploy action is
    * to ASK Guildwise. It carries no credential and runs no deploy command: the server checks the approved recipe and the gate,
@@ -3902,6 +3950,7 @@ const VERBS: Record<string, Verb> = {
 
 export const USAGE = `usage: aom <verb> [options]
   card [--json]                              print the card and brief
+  file read <path> [--from <line>] [--lines <n>] | file list [<dir>]   CEO read box on Codex: read the project folders (read-only, inside the box; elsewhere use your file tools)
   ledger search "<query>" [--scope s]        search decisions and standing orders
   bug triage --invalid --reason "<why>" | --severity critical|degraded|minor [--size small|medium|large]   platform architect: close a platform bug card as invalid, or rate it (critical pauses the affected scope until it is fixed)
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
