@@ -101,7 +101,7 @@ import {
   OrgGraphScopeSchema,
   ShiftContextMetricsSchema,
 } from '../graph/index.ts';
-import { SWEEP_QUERY_MAX_PATHS, WorktreesSweepPayloadSchema } from '../hygiene/index.ts';
+import { HygieneSpecSchema, SWEEP_QUERY_MAX_PATHS, WorktreesSweepPayloadSchema } from '../hygiene/index.ts';
 import { PROTOCOL_VERSION, uuidv7 } from '../ids.ts';
 import { IntakeContextSchema, QuestionShiftSchema } from '../intake/index.ts';
 import {
@@ -1450,6 +1450,20 @@ export type OrgFolderState = z.infer<typeof OrgFolderStateSchema>;
 export const MAX_ORG_FOLDER_CANDIDATES = 200;
 
 /**
+ * `housekeeping.run`: the runner's routine housekeeping (working branch sync, removal of finished cards' branches and
+ * worktrees) without a DevOps agent shift. Only sent to a runner that announced `HOUSEKEEPING_CAPABILITY`.
+ */
+export const HousekeepingRunPayloadSchema = z.object({
+  runId: z.uuid(),
+  trigger: z.enum(['schedule', 'card_finalized', 'manual']),
+  cardId: z.uuid().optional(),
+  spec: HygieneSpecSchema,
+  /** The workstation's app identity for the pushes and deletes on origin; null: origin of app repositories is left alone. */
+  postAs: PostAsPlanSchema.nullable().default(null),
+});
+export type HousekeepingRunPayload = z.infer<typeof HousekeepingRunPayloadSchema>;
+
+/**
  * `repo.sync` ("Sync now"): fetch the repository's working branch and fast-forward it when that is safe (nothing is
  * forced and uncommitted work is never touched). The answer is a `RepoSyncStatus`; the runner also sends the same
  * facts as `repo.sync_status` after its periodic checks.
@@ -1647,6 +1661,7 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.move_to_host',
   'branch.check_merged',
   'worktrees.sweep',
+  'housekeeping.run',
   'integration.run',
   'delivery.send',
   'journey.webhook.call',
@@ -1813,6 +1828,7 @@ export const CommandPayloadSchemas = {
   'repo.move_to_host': RepoMoveToHostPayloadSchema,
   'branch.check_merged': BranchCheckMergedPayloadSchema,
   'worktrees.sweep': WorktreesSweepPayloadSchema,
+  'housekeeping.run': HousekeepingRunPayloadSchema,
   'integration.run': IntegrationRunPayloadSchema,
   'delivery.send': DeliverySendPayloadSchema,
   'journey.webhook.call': JourneyWebhookCallPayloadSchema,

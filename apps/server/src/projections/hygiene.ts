@@ -103,9 +103,35 @@ export const hygieneProjectors: Record<string, Projector> = {
         kind: r.problem.kind,
         detail: r.problem.detail,
         files: r.files,
-        requestId: p.requestId,
+        requestId: p.requestId ?? null,
       });
     }
+  },
+
+  HousekeepingRan: async (tx, e) => {
+    const p = (e.event as EventOf<'HousekeepingRan'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO housekeeping_runs (id, org_id, workstation_id, trigger, card_id, started_at, finished_at, error, data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
+       ON CONFLICT (id, org_id) DO NOTHING`,
+      [
+        p.runId,
+        p.orgId,
+        p.workstationId,
+        p.trigger,
+        p.cardId ?? null,
+        p.startedAt,
+        p.finishedAt,
+        p.error ?? null,
+        JSON.stringify({ repos: p.repos }),
+      ],
+    );
+    await exec(
+      tx,
+      `UPDATE workstations SET housekeeping_last_at = GREATEST(COALESCE(housekeeping_last_at, $2), $2) WHERE id=$1`,
+      [p.workstationId, e.createdAt],
+    );
   },
 
   WorktreeSweepReported: async (tx, e) => {

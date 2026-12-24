@@ -39,6 +39,8 @@ export const DevOpsRequestOrigin = z.enum([
   'conflict',
   /** Filed by the CEO (`aom ceo act devops`); DevOps works behind the CEO. */
   'ceo',
+  /** Routine repository housekeeping left something it could not do safely (a worktree with unsaved work, ...). */
+  'housekeeping',
 ]);
 export type DevOpsRequestOrigin = z.infer<typeof DevOpsRequestOrigin>;
 
@@ -67,6 +69,10 @@ export const DevOpsRequestContextSchema = z.object({
   /** runner-authority-fixes T7: a working-branch conflict request: the clone and branch the runner may move forward. */
   localPath: z.string().max(4000).optional(),
   workingBranch: z.string().max(300).optional(),
+  /** A `housekeeping` request: the branch and worktree routine housekeeping left alone, and the rule that refused it. */
+  branch: z.string().max(300).optional(),
+  path: z.string().max(4000).optional(),
+  rule: z.string().max(40).optional(),
 });
 export type DevOpsRequestContext = z.infer<typeof DevOpsRequestContextSchema>;
 

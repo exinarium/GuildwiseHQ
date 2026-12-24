@@ -41,6 +41,7 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { assertOrder, currentPrerequisites, orderAuthor, orderNotes } from './card-order.ts';
 import { needsRepoScoping, singleRepoDefault } from './card-repo.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { integrationTestsDefault, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
 import { openLoopAlerts } from './loop-breaker.ts';
 import { NO_VAULT_MESSAGE, projectHasVault } from './vaults.ts';
@@ -1230,6 +1231,7 @@ export async function cancelCard(
   opts: { alsoCancelChildren?: boolean } = {},
 ) {
   const workstations = new Set<string>();
+  const cancelled: string[] = [];
   const id = await withAppendTx(ctx.pool, async (tx) => {
     const card = await loadManageable(tx, user, idOrRef);
     if (['done', 'cancelled'].includes(card.status))
@@ -1241,6 +1243,7 @@ export async function cancelCard(
         : [];
     const ws = await cancelCardIn(ctx, tx, user, card, reason);
     if (ws) workstations.add(ws);
+    cancelled.push(card.id as string, ...children.map((c) => c.id as string));
     for (const child of children) {
       const w = await cancelCardIn(
         ctx,
@@ -1254,5 +1257,7 @@ export async function cancelCard(
     return card.id as string;
   });
   for (const w of workstations) await ctx.services.gateway.deliverPending(w);
+  // Routine housekeeping after the cancel (queued after the worktree.remove): finished-branch cleanup and sync.
+  for (const c of cancelled) await enqueueHousekeepingAfterFinalize(ctx, c);
   return id;
 }

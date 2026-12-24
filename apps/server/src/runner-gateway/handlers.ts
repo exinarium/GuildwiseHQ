@@ -70,6 +70,7 @@ import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
 import { applyForgeReposResult, applyGitReport, applyJiraReport } from '../commands/forges.ts';
 import { applyGraphResult, seedProjectGraphs } from '../commands/graph.ts';
+import { applyHousekeepingResult } from '../commands/housekeeping.ts';
 import { applyWorktreeSweepResult, maintenanceContainerScope, runEnvStates } from '../commands/hygiene.ts';
 import { intakeRpc } from '../commands/intake.ts';
 import {
@@ -753,6 +754,10 @@ export class RunnerHandlers {
       // Terminal: the sweep ran (or was skipped); what it found is recorded, never retried blindly.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyWorktreeSweepResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'housekeeping.run') {
+      // Terminal: the run's audit record and the requests for what it left alone; the next schedule runs again.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyHousekeepingResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'integration.run') {
       // Terminal: the poll's answer is applied once (a failed poll shows in the schedule's history, the next
       // cron fire asks again); never retried blindly.

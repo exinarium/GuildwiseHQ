@@ -47,6 +47,7 @@ import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { assertNotLocalProject } from './local-repo.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
@@ -1088,6 +1089,7 @@ export async function applyFinalizeResult(
   const parsed = FinalizeResultSchema.safeParse(raw);
   const result: FinalizeResult | null = parsed.success ? parsed.data : null;
   let postMerge: PostMergeMerge | null = null;
+  let finalized = false;
   await withAppendTx(ctx.pool, async (tx) => {
     const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [cardId]);
     if (!card || card.status !== 'waiting' || card.finalize_state !== 'running') return;
@@ -1247,6 +1249,7 @@ export async function applyFinalizeResult(
           branchName: card.branch_name ?? undefined,
           deleteBranch: action === 'merge' && !!result.mergeCommit,
         });
+      finalized = true;
     } else if (ok && result?.headMoved) {
       // lean team: the branch is not at the commit that was reviewed: nothing was landed.
       // The server never observed that commit and cannot judge it: back to Build, also for owner-approval cards.
@@ -1373,4 +1376,6 @@ export async function applyFinalizeResult(
     await queuePostMergeRun(ctx, postMerge).catch((err) =>
       ctx.log.warn({ err, cardId }, 'post-merge unit run not queued'),
     );
+  // Routine housekeeping after the card is done (queued after its worktree.remove): sync and finished-branch cleanup.
+  if (finalized) await enqueueHousekeepingAfterFinalize(ctx, cardId);
 }
