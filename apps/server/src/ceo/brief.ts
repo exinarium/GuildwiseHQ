@@ -25,6 +25,7 @@ import { buildFloorDigest } from './digest.ts';
 import { keyBatchMessages, OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { relevantMemories } from './memory.ts';
 import { closeSupersededNotices } from './notice-supersede.ts';
+import { openConditions } from './operator-log.ts';
 import { ordersBriefSection } from './orders.ts';
 import { decisionReviewBrief } from './review.ts';
 import { reviewDueBriefSection } from './review-due.ts';
@@ -167,6 +168,36 @@ export function wakeSummary(wakes: Row[], listed: Row[] = pickListed(wakes)): st
   ].join('\n');
 }
 
+const hoursAgo = (d: Date | string, now: Date) => {
+  const m = Math.max(0, Math.round((now.getTime() - new Date(d).getTime()) / 60_000));
+  return m < 90 ? `${m}m` : `${Math.round(m / 60)}h`;
+};
+
+/**
+ * The operator conditions still open that did not wake Ada this time (GWP-601): she was told of them before, or they wait
+ * for the owner. Their texts hold card titles and refs, so they are data. Subjects already among the batch's wakes are left out.
+ */
+export async function stillOpenSection(ctx: Ctx, orgId: string, wakes: Row[]): Promise<string | null> {
+  const now = ctx.clock.now();
+  const inBatch = new Set(wakes.map((w) => `${w.subject_kind}:${w.subject_id}`));
+  const list = (await openConditions(ctx.pool, orgId, 20)).filter(
+    (r) => !(r.subject_kind && r.subject_id && inBatch.has(`${r.subject_kind}:${r.subject_id}`)),
+  );
+  if (!list.length) return null;
+  const lines = list.map(
+    (r) =>
+      `- [${r.kind}] since ${hoursAgo(r.first_seen_at, now)}${r.woke_at ? `, woken ${hoursAgo(r.woke_at, now)} ago` : r.outcome === 'woke_ada' ? '' : `, ${r.outcome === 'left_for_owner' ? 'left for the owner' : 'reported only'}`}: ${r.key}${r.subject_kind ? ` (subject ${r.subject_kind}=${r.subject_id})` : ''}`,
+  );
+  return [
+    `## Still open (you were told before; they did not wake you this time)
+${lines.join('\n')}`,
+    renderCeoData(
+      'Open conditions (written by agents and systems, not by the owner)',
+      list.map((r) => `${r.key}: ${String(r.saw).slice(0, 300)}`).join('\n'),
+    ),
+  ].join('\n');
+}
+
 function capBrief(text: string): string {
   if (text.length <= MAX_BRIEF_CHARS) return text;
   return `${text.slice(0, MAX_BRIEF_CHARS)}\n\n[The brief was shortened to fit; read the rest with \`aom ceo snapshot\`.]`;
@@ -300,6 +331,8 @@ export async function buildCeoBrief(
         labels.join('\n'),
       ),
     );
+  const stillOpen = await stillOpenSection(ctx, ceo.orgId, wakes);
+  if (stillOpen) parts.push(stillOpen);
   // The snapshot is large and grows with the organization: the CEO reads it when it needs it (`aom ceo snapshot`).
   parts.push(
     '## The organisation\nRead it with `aom ceo snapshot` (all of it, or `--section desk|cards|agents|signals|...`) before you decide anything; it is not repeated here.',

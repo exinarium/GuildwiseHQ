@@ -85,6 +85,93 @@ export function operatorGate(i: OperatorGateInput): OperatorVerdict {
   return { do: 'act' };
 }
 
+// ------------------------------------------------------------------------------------------------ the wake decision
+
+/** What the operator last told Ada about one condition (kept on its log row). */
+export interface WakeMemory {
+  /** The state fingerprint Ada was last woken with (null: a row from before this was kept). */
+  state: string | null;
+  /** Set conditions: member id -> the member's state and when it was last seen (ISO). */
+  members: Record<string, { state: string; seenAt: string }>;
+  /** When Ada was last woken for this condition (ISO), null if never. */
+  wokeAt: string | null;
+}
+
+/** A condition as the operator sees it on this pass. */
+export interface WakeNow {
+  /** The condition's state fingerprint; undefined: the key alone says it. */
+  state?: string | undefined;
+  /** Set conditions (unclaimed cards): member id -> member state. */
+  members?: Record<string, string> | undefined;
+  /** An escalation deadline: the condition wakes Ada again, once, when it falls due. */
+  dueAt?: Date | undefined;
+}
+
+export type WakeWhy = 'new' | 'changed' | 'due' | 'known';
+
+export interface WakeDecision {
+  wake: boolean;
+  why: WakeWhy;
+  /** The members that made a set condition change (new, back after a long absence, or in another state). */
+  added: string[];
+  /** What to remember for the next pass (write it only when the wake was sent, or when nothing woke). */
+  memory: WakeMemory;
+}
+
+/** The canonical fingerprint of a member set: `id=state` pairs, sorted by id. */
+export function fingerprintOf(members: Record<string, string>): string {
+  return Object.keys(members)
+    .sort()
+    .map((k) => `${k}=${members[k]}`)
+    .join(',');
+}
+
+/**
+ * Whether the operator wakes Ada for a condition she may already know (GWP-601): only when it is new, its state changed
+ * since she was last told, or a deadline fell due. A set that only shrinks does not wake; a member that leaves and comes
+ * back within `rememberMs` is not new. Each deadline fires once. When unsure (no remembered state), it wakes.
+ */
+export function operatorWakeDecision(
+  prev: WakeMemory | null,
+  cur: WakeNow,
+  now: Date,
+  rememberMs: number = OPERATOR.cooldownHours * 3_600_000,
+): WakeDecision {
+  const at = now.toISOString();
+  const members: WakeMemory['members'] = {};
+  const added: string[] = [];
+  if (cur.members) {
+    for (const [id, state] of Object.entries(cur.members)) {
+      members[id] = { state, seenAt: at };
+      const was = prev?.members[id];
+      if (!was || now.getTime() - new Date(was.seenAt).getTime() > rememberMs || was.state !== state)
+        added.push(id);
+    }
+  }
+  // Members that left recently are remembered, so a flapping card is not new when it comes back.
+  for (const [id, m] of Object.entries(prev?.members ?? {}))
+    if (!members[id] && now.getTime() - new Date(m.seenAt).getTime() <= rememberMs) members[id] = m;
+  added.sort();
+  const memory = (wake: boolean): WakeMemory => ({
+    state: cur.state ?? (cur.members ? fingerprintOf(cur.members) : null) ?? prev?.state ?? null,
+    members,
+    wokeAt: wake ? at : (prev?.wokeAt ?? null),
+  });
+  const decide = (why: WakeWhy): WakeDecision => ({
+    wake: why !== 'known',
+    why,
+    added: why === 'known' ? [] : added,
+    memory: memory(why !== 'known'),
+  });
+  if (!prev) return decide('new');
+  if (cur.members && added.length) return decide('changed');
+  if (!cur.members && cur.state !== undefined && cur.state !== prev.state) return decide('changed');
+  if (cur.dueAt && cur.dueAt.getTime() <= now.getTime()) {
+    if (!prev.wokeAt || cur.dueAt.getTime() > new Date(prev.wokeAt).getTime()) return decide('due');
+  }
+  return decide('known');
+}
+
 // ------------------------------------------------------------------------------------------------ the report
 
 export type OperatorOutcome = 'acted' | 'woke_ada' | 'left_for_owner' | 'reported' | 'failed' | 'in_progress';
