@@ -59,7 +59,9 @@ export function adaRepairDeps(h: AdaRepairHost, p: RepairRunPayload): RepairDeps
       secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(h.dataDir, d)),
     },
     privateRoots: [h.dataDir, h.policyRoot],
-    protectedBranches: [...new Set([...h.protectedBranches, p.card.workingBranch].filter((b): b is string => !!b))],
+    protectedBranches: [
+      ...new Set([...h.protectedBranches, p.card.workingBranch].filter((b): b is string => !!b)),
+    ],
     ledger: h.ledger,
     tips: tipStore(),
     moves: branchMoves(),

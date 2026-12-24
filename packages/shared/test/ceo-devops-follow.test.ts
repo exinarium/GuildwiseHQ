@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ADA_REPAIR_ACTIONS,
   ACTION_CLASSES,
+  ADA_REPAIR_ACTIONS,
   CommandPayloadSchemas,
   DEVOPS_FOLLOW,
   type DevopsFollowFacts,
@@ -34,14 +34,22 @@ describe('repairGround', () => {
     ['available and progressing', facts(), null],
     ['running, no progress just under the threshold', facts({ lastProgressAt: ago(29.9) }), null],
     ['running, no progress exactly at the threshold', facts({ lastProgressAt: ago(30) }), 'stuck'],
-    ['queued, no progress for 40 min but only 10 min old', facts({ status: 'queued', createdAt: ago(10), lastProgressAt: ago(40) }), 'stuck'],
+    [
+      'queued, no progress for 40 min but only 10 min old',
+      facts({ status: 'queued', createdAt: ago(10), lastProgressAt: ago(40) }),
+      'stuck',
+    ],
     ['queued 15 min with the runner connected', facts({ status: 'queued', createdAt: ago(15) }), 'offline'],
     ['queued 14 min', facts({ status: 'queued', createdAt: ago(14) }), null],
     ['no DevOps agent available', facts({ devopsAvailable: false }), 'offline'],
     ['runtime refusal', facts({ runtimeRefusal: true }), 'devops_problem'],
     ['two failures of the job in 24 h', facts({ status: 'failed', failedAttempts24h: 2 }), 'devops_problem'],
     ['one failure', facts({ status: 'failed', failedAttempts24h: 1 }), null],
-    ['needs approval is never stuck', facts({ status: 'needs_approval', waitingForApproval: true, lastProgressAt: ago(600) }), null],
+    [
+      'needs approval is never stuck',
+      facts({ status: 'needs_approval', waitingForApproval: true, lastProgressAt: ago(600) }),
+      null,
+    ],
     ['a done request is never stuck', facts({ status: 'done', lastProgressAt: ago(600) }), null],
   ] as const)('%s', (_name, f, expected) => {
     expect(repairGround(f, now)?.ground ?? null).toBe(expected);
@@ -64,7 +72,10 @@ describe('repairGround', () => {
 
 describe('followVerdict', () => {
   const v = (over: Partial<DevopsFollowFacts> & { closed?: boolean; conditionCleared?: boolean }) =>
-    followVerdict({ ...facts(over), closed: over.closed ?? false, conditionCleared: over.conditionCleared ?? false }, now);
+    followVerdict(
+      { ...facts(over), closed: over.closed ?? false, conditionCleared: over.conditionCleared ?? false },
+      now,
+    );
 
   it('open and progressing, or already closed: nothing (no wake for a state she knows)', () => {
     expect(v({})).toEqual({ do: 'nothing' });
@@ -74,7 +85,11 @@ describe('followVerdict', () => {
     expect(v({ status: 'done', conditionCleared: true })).toEqual({ do: 'close', outcome: 'fixed' });
   });
   it('failed or cancelled, or done but not cleared: wake devops_ended', () => {
-    expect(v({ status: 'failed', endedAt: ago(2) })).toMatchObject({ do: 'wake', cause: 'devops_ended', urgent: true });
+    expect(v({ status: 'failed', endedAt: ago(2) })).toMatchObject({
+      do: 'wake',
+      cause: 'devops_ended',
+      urgent: true,
+    });
     expect(v({ status: 'cancelled', endedAt: ago(2) })).toMatchObject({ cause: 'devops_ended' });
     expect(v({ status: 'done', endedAt: ago(2) })).toMatchObject({ cause: 'devops_ended', urgent: false });
   });
@@ -92,7 +107,12 @@ describe('followVerdict', () => {
 
 describe('the allow-list and the wiring', () => {
   it('Ada may run only the four named repairs, all from the landed registry', () => {
-    expect([...ADA_REPAIR_ACTIONS]).toEqual(['branch-restore', 'worktree-reattach', 'remove-stale-lock', 'undo']);
+    expect([...ADA_REPAIR_ACTIONS]).toEqual([
+      'branch-restore',
+      'worktree-reattach',
+      'remove-stale-lock',
+      'undo',
+    ]);
     for (const a of ADA_REPAIR_ACTIONS) expect(REPAIR_ACTION_NAMES).toContain(a);
     expect(isAdaRepairAction('clean-stray-files')).toBe(false);
     expect(isAdaRepairAction('remove-empty-ref')).toBe(false);
@@ -103,7 +123,9 @@ describe('the allow-list and the wiring', () => {
     expect(OPERATOR_KINDS).toContain('devops_follow');
     expect(OPERATOR_ORDER).toContain('devops_follow');
     const names = devopsEvents.map((e) => e.shape.type.value);
-    expect(names).toEqual(expect.arrayContaining(['DevOpsRequestClosed', 'CeoRepairRequested', 'CeoRepairFinished']));
+    expect(names).toEqual(
+      expect.arrayContaining(['DevOpsRequestClosed', 'CeoRepairRequested', 'CeoRepairFinished']),
+    );
     expect(
       CommandPayloadSchemas['repair.run'].safeParse({
         repairRef: '00000000-0000-4000-8000-000000000001',

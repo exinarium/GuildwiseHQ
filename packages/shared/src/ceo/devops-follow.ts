@@ -75,13 +75,15 @@ export const isDevopsFollowTerminal = (s: DevopsRequestStatus): boolean =>
  */
 export function repairGround(f: DevopsFollowFacts, now: Date): { ground: RepairGround; why: string } | null {
   if (!f.runnerConnected) return null;
-  if (!f.devopsAvailable) return { ground: 'offline', why: 'no DevOps engineer is available on the workstation' };
+  if (!f.devopsAvailable)
+    return { ground: 'offline', why: 'no DevOps engineer is available on the workstation' };
   if (f.status === 'queued' && minutes(f.createdAt, now) >= DEVOPS_FOLLOW.queuedOfflineMinutes)
     return {
       ground: 'offline',
       why: `the request has waited ${Math.floor(minutes(f.createdAt, now))} minutes and no DevOps shift started`,
     };
-  if (f.runtimeRefusal) return { ground: 'devops_problem', why: "the DevOps engineer's runtime refused the work" };
+  if (f.runtimeRefusal)
+    return { ground: 'devops_problem', why: "the DevOps engineer's runtime refused the work" };
   if (f.failedAttempts24h >= DEVOPS_FOLLOW.failedAttempts)
     return {
       ground: 'devops_problem',

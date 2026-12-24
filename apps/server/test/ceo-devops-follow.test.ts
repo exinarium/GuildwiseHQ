@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, type InvolvementLevel, involvementPreset } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { applyAdaRepairResult } from '../src/commands/devops-follow.ts';
 import { detectOperatorConditions } from '../src/ceo/operator.ts';
 import { loadCeo } from '../src/ceo/state.ts';
+import { applyAdaRepairResult } from '../src/commands/devops-follow.ts';
 import { act, appoint, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -41,18 +41,16 @@ const ada = async (action: string, params: Record<string, unknown>) => {
 };
 const requestOf = async (id: string) => (await q('SELECT * FROM devops_requests WHERE id=$1', [id]))[0]!;
 const cardNotes = async (cardId: string) =>
-  (await q(`SELECT m.body FROM thread_messages m WHERE m.thread_id=$1`, [cardId])).map(
-    (m) => String(m.body),
-  );
+  (await q(`SELECT m.body FROM thread_messages m WHERE m.thread_id=$1`, [cardId])).map((m) => String(m.body));
 
 /** A card with a worktree and branch, and a DevOps request Ada filed for it. */
 async function filed(text = 'The card branch lost its last commit: put it back') {
   const card = await w.card();
   const repo = (await q('SELECT id FROM project_repos WHERE project_id=$1 LIMIT 1', [w.projectId]))[0];
-  await q(`UPDATE cards SET branch_name='guildwise/x', worktree_path='/w/x', repo_id=COALESCE($2, repo_id) WHERE id=$1`, [
-    card.id,
-    repo?.id ?? null,
-  ]);
+  await q(
+    `UPDATE cards SET branch_name='guildwise/x', worktree_path='/w/x', repo_id=COALESCE($2, repo_id) WHERE id=$1`,
+    [card.id, repo?.id ?? null],
+  );
   const res = await ada('devops', { workstation: wsName, card: card.ref, text });
   expect(res.status, JSON.stringify(res)).toBe('executed');
   const id = String(res.result?.requestId ?? res.requestId);
@@ -84,13 +82,19 @@ describe('devops-close: every request Ada opens ends closed by her, outcome on t
   it('a done request is closed as fixed, once, with the line on the card', async () => {
     const { card, id } = await filed();
     await q(`UPDATE devops_requests SET status='done', result_summary='Branch restored' WHERE id=$1`, [id]);
-    const res = await ada('devops-close', { request: id, outcome: 'fixed', note: 'Branch restored, card moves on' });
+    const res = await ada('devops-close', {
+      request: id,
+      outcome: 'fixed',
+      note: 'Branch restored, card moves on',
+    });
     expect(res.status, JSON.stringify(res)).toBe('executed');
     const row = await requestOf(id);
     expect(row.ada_closed_at).toBeTruthy();
     expect(row.ada_close_outcome).toBe('fixed');
     expect(row.ada_close_note).toBe('Branch restored, card moves on');
-    expect((await cardNotes(card.id)).some((b) => b.includes(`closed DevOps request ${id.slice(0, 8)}: fixed`))).toBe(true);
+    expect(
+      (await cardNotes(card.id)).some((b) => b.includes(`closed DevOps request ${id.slice(0, 8)}: fixed`)),
+    ).toBe(true);
     const again = await ada('devops-close', { request: id, outcome: 'fixed', note: 'again and again' });
     expect(JSON.stringify(again)).toMatch(/already closed/);
   });
@@ -100,7 +104,11 @@ describe('devops-close: every request Ada opens ends closed by her, outcome on t
     const bad = await ada('devops-close', { request: id, outcome: 'fixed', note: 'it is fine' });
     expect(bad.status).toBe('refused');
     expect(JSON.stringify(bad)).toMatch(/still queued/);
-    const okClose = await ada('devops-close', { request: id, outcome: 'not_needed', note: 'the branch came back' });
+    const okClose = await ada('devops-close', {
+      request: id,
+      outcome: 'not_needed',
+      note: 'the branch came back',
+    });
     expect(okClose.status, JSON.stringify(okClose)).toBe('executed');
     const row = await requestOf(id);
     expect(row.status).toBe('cancelled');
@@ -110,10 +118,10 @@ describe('devops-close: every request Ada opens ends closed by her, outcome on t
 
   it("another requester's request is refused", async () => {
     const { id } = await filed();
-    await q(`UPDATE devops_requests SET origin='card', requested_by_kind='user', requested_by_id=$2 WHERE id=$1`, [
-      id,
-      w.owner.id,
-    ]);
+    await q(
+      `UPDATE devops_requests SET origin='card', requested_by_kind='user', requested_by_id=$2 WHERE id=$1`,
+      [id, w.owner.id],
+    );
     const res = await ada('devops-close', { request: id, outcome: 'not_needed', note: 'not mine anyway' });
     expect(res.status).toBe('refused');
     expect(JSON.stringify(res)).toMatch(/not filed by you/);
@@ -135,7 +143,9 @@ describe('the operator follows each of her requests (AC 1, AC 3)', () => {
   it('open and progressing: nothing; done with the card no longer waiting: a mechanical close as Ada', async () => {
     const { id } = await filed();
     expect(await found()).toHaveLength(0);
-    await q(`UPDATE devops_requests SET status='done', result_summary='Restored the branch' WHERE id=$1`, [id]);
+    await q(`UPDATE devops_requests SET status='done', result_summary='Restored the branch' WHERE id=$1`, [
+      id,
+    ]);
     const [f] = await found();
     expect(f).toMatchObject({ key: `devops:${id}:close`, cls: 'devops.request' });
     expect(f?.act).toMatchObject({ action: 'devops-close', params: { request: id, outcome: 'fixed' } });
@@ -145,8 +155,15 @@ describe('the operator follows each of her requests (AC 1, AC 3)', () => {
     const { id } = await filed();
     await q(`UPDATE devops_requests SET status='failed', updated_at=$2 WHERE id=$1`, [id, w.t.clock.now()]);
     const [f] = await found();
-    expect(f).toMatchObject({ key: `devops:${id}:devops_ended`, needsJudgment: true, wake: { cause: 'devops_ended', untrusted: true } });
-    await q(`UPDATE devops_requests SET updated_at = updated_at - interval '20 minutes', created_at = created_at - interval '20 minutes' WHERE id=$1`, [id]);
+    expect(f).toMatchObject({
+      key: `devops:${id}:devops_ended`,
+      needsJudgment: true,
+      wake: { cause: 'devops_ended', untrusted: true },
+    });
+    await q(
+      `UPDATE devops_requests SET updated_at = updated_at - interval '20 minutes', created_at = created_at - interval '20 minutes' WHERE id=$1`,
+      [id],
+    );
     const [g] = await found();
     expect(g?.key).toBe(`devops:${id}:devops_unclosed`);
   });
@@ -175,7 +192,10 @@ describe('repair: only on a ground the server measures, with the reason recorded
     expect(res.status).toBe('refused');
     expect(JSON.stringify(res)).toMatch(/available and progressing/);
     expect((await commands()).length).toBe(before);
-    const audited = await q(`SELECT * FROM ceo_actions WHERE org_id=$1 AND action='repair' AND status='refused'`, [orgId]);
+    const audited = await q(
+      `SELECT * FROM ceo_actions WHERE org_id=$1 AND action='repair' AND status='refused'`,
+      [orgId],
+    );
     expect(audited.length).toBeGreaterThan(0);
   });
 
@@ -192,7 +212,11 @@ describe('repair: only on a ground the server measures, with the reason recorded
   it('undo of a repair she did not run is refused', async () => {
     const { id } = await filed();
     await q(`UPDATE agents SET paused_at=now() WHERE is_devops`);
-    const res = await ada('repair', { request: id, action: 'undo', params: { id: 'r-20261224-000000-abcdef' } });
+    const res = await ada('repair', {
+      request: id,
+      action: 'undo',
+      params: { id: 'r-20261224-000000-abcdef' },
+    });
     expect(res.status).toBe('refused');
   });
 
@@ -209,16 +233,26 @@ describe('repair: only on a ground the server measures, with the reason recorded
       by: { kind: 'ceo' },
       card: { ref: card.ref, branch: 'guildwise/x', worktreePath: '/w/x' },
     });
-    expect((await cardNotes(card.id)).some((b) => b.includes('ran repair worktree-reattach because DevOps was offline'))).toBe(
-      true,
-    );
+    expect(
+      (await cardNotes(card.id)).some((b) =>
+        b.includes('ran repair worktree-reattach because DevOps was offline'),
+      ),
+    ).toBe(true);
     const row = await requestOf(id);
-    expect(row.ada_repairs).toEqual([expect.objectContaining({ action: 'worktree-reattach', ground: 'offline' })]);
-    await applyAdaRepairResult(w.t.app.ctx, cmd.payload, true, {
-      id: 'r-20261224-010101-abcdef',
-      decision: 'done',
-      report: 'GWP-1: reattached',
-    }, undefined);
+    expect(row.ada_repairs).toEqual([
+      expect.objectContaining({ action: 'worktree-reattach', ground: 'offline' }),
+    ]);
+    await applyAdaRepairResult(
+      w.t.app.ctx,
+      cmd.payload,
+      true,
+      {
+        id: 'r-20261224-010101-abcdef',
+        decision: 'done',
+        report: 'GWP-1: reattached',
+      },
+      undefined,
+    );
     const after = await requestOf(id);
     expect(after.ada_repairs[0]).toMatchObject({ decision: 'done', repairId: 'r-20261224-010101-abcdef' });
     const wakes = await q(`SELECT * FROM ceo_wakes WHERE org_id=$1 AND reason='repair_result'`, [orgId]);

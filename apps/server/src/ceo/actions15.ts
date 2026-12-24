@@ -57,7 +57,8 @@ const devopsClose: ActionDef<DevopsCloseP> = {
     if (typeof r === 'string') return refuse(r);
     const base: Prepared = { subjectKind: 'devops_request', subjectId: r.id, subjectLabel: r.id.slice(0, 8) };
     if (r.ada_closed_at) return { ...base, refuse: `request ${r.id.slice(0, 8)} is already closed` };
-    if (p.outcome === 'superseded' && !p.by) return { ...base, refuse: 'outcome superseded names the new request with --by' };
+    if (p.outcome === 'superseded' && !p.by)
+      return { ...base, refuse: 'outcome superseded names the new request with --by' };
     if (p.by) {
       const next = await adaRequest(env.ctx.pool, env, p.by);
       if (typeof next === 'string') return { ...base, refuse: `--by: ${next}` };
@@ -69,7 +70,10 @@ const devopsClose: ActionDef<DevopsCloseP> = {
         refuse: `request ${r.id.slice(0, 8)} is still ${r.status}: close an open request only as not_needed or superseded`,
       };
     if (p.outcome === 'fixed' && r.status !== 'done')
-      return { ...base, refuse: `request ${r.id.slice(0, 8)} ended ${r.status}: only a done request is fixed` };
+      return {
+        ...base,
+        refuse: `request ${r.id.slice(0, 8)} ended ${r.status}: only a done request is fixed`,
+      };
     return { ...base, data: { request: r, open } };
   },
   async execute(env, p, pr) {
@@ -138,9 +142,12 @@ type RepairP = z.infer<typeof RepairP>;
 async function repairCardOf(db: Queryable, card: Row) {
   const project = await one(db, `SELECT key, working_branch FROM projects WHERE id=$1`, [card.project_id]);
   const repo = card.repo_id
-    ? await one(db, 'SELECT remote_url_normalized, working_branch FROM project_repos WHERE id=$1', [card.repo_id])
+    ? await one(db, 'SELECT remote_url_normalized, working_branch FROM project_repos WHERE id=$1', [
+        card.repo_id,
+      ])
     : undefined;
-  if (!card.branch_name || !card.worktree_path || !repo?.remote_url_normalized || !project?.key) return undefined;
+  if (!card.branch_name || !card.worktree_path || !repo?.remote_url_normalized || !project?.key)
+    return undefined;
   const workingBranch = (repo.working_branch ?? project.working_branch) as string | null | undefined;
   return {
     ref: String(card.ref),
@@ -188,7 +195,8 @@ const repair: ActionDef<RepairP> = {
       const r = await adaRequest(db, env, p.request);
       if (typeof r === 'string') return refuse(r);
       req = r;
-      if (!r.card_id) return refuse('this request names no card: a repair only touches a card worktree and branch');
+      if (!r.card_id)
+        return refuse('this request names no card: a repair only touches a card worktree and branch');
       card = await cardRow(db, r.card_id);
       ws = String(r.workstation_id);
       const facts = await devopsFollowFacts(db, r, connected, env.now);
@@ -221,7 +229,8 @@ const repair: ActionDef<RepairP> = {
             AND a.paused_at IS NULL`,
         [ws, env.orgId],
       );
-      if (devops) return refuse('a DevOps engineer can take this: file the request with `devops --card` and follow it');
+      if (devops)
+        return refuse('a DevOps engineer can take this: file the request with `devops --card` and follow it');
       ground = { ground: 'offline', why: 'no DevOps engineer is available on the workstation' };
     }
     const label = truncate(String(card?.ref ?? ''), 80);

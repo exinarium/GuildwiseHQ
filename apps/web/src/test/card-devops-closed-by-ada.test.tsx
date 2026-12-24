@@ -43,7 +43,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Ada's close and repairs on the card's DevOps requests", () => {
   it('shows "Closed by Ada" with the outcome and note, and the owner keeps Retry', async () => {
-    show(request({ closedByAda: { at, outcome: 'fixed', note: 'Branch restored, card moves on', byName: 'Ada' } }));
+    show(
+      request({
+        closedByAda: { at, outcome: 'fixed', note: 'Branch restored, card moves on', byName: 'Ada' },
+      }),
+    );
     const line = await screen.findByTestId(`devops-closed-${ID(50)}`);
     expect(line.textContent).toBe('Closed by Ada: fixed. Branch restored, card moves on');
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();

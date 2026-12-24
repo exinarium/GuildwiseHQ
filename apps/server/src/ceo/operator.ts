@@ -39,6 +39,7 @@ import {
 } from './backlog-triage.ts';
 import { type CallOrigin, makeEnv, ownerPrincipal, runAction } from './engine.ts';
 import { releaseHeldEvents } from './held-release.ts';
+import { followDevopsRequests } from './operator-devops.ts';
 import {
   closeCleared,
   insertRow,
@@ -52,7 +53,6 @@ import {
   touchRow,
   updateRow,
 } from './operator-log.ts';
-import { followDevopsRequests } from './operator-devops.ts';
 import { detectQueueConditions } from './operator-queues.ts';
 import { type CeoState, ceoActive } from './state.ts';
 import { countWake, pruneWakeCounts } from './wake-counts.ts';

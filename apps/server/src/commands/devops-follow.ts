@@ -65,7 +65,8 @@ export async function devopsFollowFacts(
       asDate(m?.shift_output),
     ),
     createdAt: asDate(req.created_at) ?? now,
-    endedAt: status === 'done' || status === 'failed' || status === 'cancelled' ? asDate(req.updated_at) : null,
+    endedAt:
+      status === 'done' || status === 'failed' || status === 'cancelled' ? asDate(req.updated_at) : null,
     runnerConnected: connected(String(req.workstation_id)),
     devopsAvailable: m?.devops_available === true,
     failedAttempts24h: Number(m?.failed_24h ?? 0),
@@ -113,10 +114,15 @@ export async function applyAdaRepairResult(
     ? (r.decision as (typeof REPAIR_DECISIONS)[number])
     : 'failed';
   const report = String(r.report ?? error ?? 'The workstation did not answer the repair.').slice(0, 4000);
-  const card = await one(ctx.pool, `SELECT id FROM cards WHERE org_id=$1 AND ref=$2`, [orgId, p.data.card.ref]);
+  const card = await one(ctx.pool, `SELECT id FROM cards WHERE org_id=$1 AND ref=$2`, [
+    orgId,
+    p.data.card.ref,
+  ]);
   if (!card) return;
   const cardId = String(card.id);
-  const req = requestId ? await one(ctx.pool, `SELECT * FROM devops_requests WHERE id=$1`, [requestId]) : undefined;
+  const req = requestId
+    ? await one(ctx.pool, `SELECT * FROM devops_requests WHERE id=$1`, [requestId])
+    : undefined;
   const now = ctx.clock.now();
   await withAppendTx(ctx.pool, async (tx) => {
     await ctx.store.append(
@@ -144,7 +150,10 @@ export async function applyAdaRepairResult(
                 orgId,
                 { kind: 'system' },
                 'system',
-                `${p.data.by.name}'s repair ${p.data.action}: ${decision.replaceAll('_', ' ')}. ${report}`.slice(0, 2000),
+                `${p.data.by.name}'s repair ${p.data.action}: ${decision.replaceAll('_', ' ')}. ${report}`.slice(
+                  0,
+                  2000,
+                ),
               ),
             ]
           : []),
@@ -160,7 +169,14 @@ export async function applyAdaRepairResult(
         subjectKind: requestId ? 'devops' : 'card',
         subjectId: requestId ?? cardId,
         subjectLabel: `repair ${p.data.action}: ${decision}`,
-        detail: { repairRef, action: p.data.action, decision, report, ground: p.data.ground, cardRef: p.data.card.ref },
+        detail: {
+          repairRef,
+          action: p.data.action,
+          decision,
+          report,
+          ground: p.data.ground,
+          cardRef: p.data.card.ref,
+        },
         dedupe: { key: `repair:${repairRef}:result`, state: decision },
         untrusted: true,
       },

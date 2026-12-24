@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { RepairRunPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { adaRepairCommand, adaRepairDeps, type AdaRepairHost } from '../src/devops/repair/ada.ts';
+import { type AdaRepairHost, adaRepairCommand, adaRepairDeps } from '../src/devops/repair/ada.ts';
 import { repairAuditFile } from '../src/devops/repair/audit.ts';
 import { CEO_ALLOWED } from '../src/devops/repair/registry.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
@@ -77,7 +77,12 @@ function fixture(over: Partial<AdaRepairHost> = {}) {
 
 describe("Ada's repair (repair.run, caller ceo)", () => {
   it('the runner keeps its own list: only the four named repairs, and repair.ada is a maintenance kind', () => {
-    expect([...CEO_ALLOWED].sort()).toEqual(['branch-restore', 'remove-stale-lock', 'undo', 'worktree-reattach']);
+    expect([...CEO_ALLOWED].sort()).toEqual([
+      'branch-restore',
+      'remove-stale-lock',
+      'undo',
+      'worktree-reattach',
+    ]);
     expect(MAINTENANCE_KINDS).toContain('repair.ada');
   });
 
@@ -115,7 +120,12 @@ describe("Ada's repair (repair.run, caller ceo)", () => {
     expect(r.backupPath).toBeTruthy();
     expect(sh(f.wt, 'git', ['rev-parse', BRANCH])).toBe(c2);
     const line = f.audit().at(-1);
-    expect(line.by).toMatchObject({ kind: 'ceo', name: 'Ada', ground: 'stuck', shiftId: `ceo:${f.payload('x').repairRef}` });
+    expect(line.by).toMatchObject({
+      kind: 'ceo',
+      name: 'Ada',
+      ground: 'stuck',
+      shiftId: `ceo:${f.payload('x').repairRef}`,
+    });
     const sent = f.audits.at(-1) as { repair: { by?: unknown; ground?: unknown } };
     expect(sent.repair.by).toEqual({ kind: 'ceo', name: 'Ada' });
     expect(sent.repair.ground).toBe('stuck');
@@ -124,14 +134,19 @@ describe("Ada's repair (repair.run, caller ceo)", () => {
     expect(sh(f.wt, 'git', ['rev-parse', BRANCH])).toBe(c1);
   });
 
-  it("refuses undo of a DevOps repair (not her own)", async () => {
+  it('refuses undo of a DevOps repair (not her own)', async () => {
     const f = fixture();
     const c1 = f.commit('design.txt');
     const c2 = f.commit('work.txt');
     f.tips.record(f.repo.remoteNormalized, `refs/heads/${BRANCH}`, c2, 'shift-end');
     sh(f.wt, 'git', ['reset', '-q', '--hard', c1]);
     // the same repair, run by a DevOps shift
-    const devopsDeps = { ...adaRepairDeps(f.host, f.payload('x')), caller: 'devops' as const, isDevops: true, by: { shiftId: 's-1' } };
+    const devopsDeps = {
+      ...adaRepairDeps(f.host, f.payload('x')),
+      caller: 'devops' as const,
+      isDevops: true,
+      by: { shiftId: 's-1' },
+    };
     const d = await runRepair(devopsDeps, { action: 'branch-restore', params: { to: c2.slice(0, 12) } });
     expect(d.decision, d.report).toBe('done');
     const u = await adaRepairCommand(f.host, f.payload('undo', { id: d.id }));

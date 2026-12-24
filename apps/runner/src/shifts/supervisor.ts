@@ -74,11 +74,11 @@ import {
   REPAIR_STATUS_RPC,
   type ReadableFolder,
   type RebaseErrorInfo,
+  type RepairRunPayload,
   type RepoReport,
   type ResumeState,
   RUNTIME_GUARANTEES,
   renderCardAttachments,
-  type RepairRunPayload,
   renderReadableFolders,
   type ServerToRunnerOf,
   SHIFT_LIMIT_SOURCE_LABEL,
@@ -4628,9 +4628,13 @@ export class ShiftSupervisor {
               sendAudit: (entry: Record<string, unknown>) => {
                 const full = { at: new Date().toISOString(), ...entry };
                 try {
-                  appendFileSync(join(this.deps.paths.logs, 'devops-audit.jsonl'), `${JSON.stringify(full)}\n`, {
-                    mode: 0o600,
-                  });
+                  appendFileSync(
+                    join(this.deps.paths.logs, 'devops-audit.jsonl'),
+                    `${JSON.stringify(full)}\n`,
+                    {
+                      mode: 0o600,
+                    },
+                  );
                 } catch {}
                 void this.deps.transport.send('devops.audit', { entries: [full] });
               },

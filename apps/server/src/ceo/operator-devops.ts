@@ -7,7 +7,10 @@ import type { CeoState } from './state.ts';
 
 const short = (id: string) => id.slice(0, 8);
 
-const CAUSE_WORDS: Record<'devops_ended' | 'devops_unclosed' | RepairGround, (id: string, status: string) => string> = {
+const CAUSE_WORDS: Record<
+  'devops_ended' | 'devops_unclosed' | RepairGround,
+  (id: string, status: string) => string
+> = {
   devops_ended: (id, s) => `DevOps request ${short(id)} ended ${s} and is not closed yet`,
   devops_unclosed: (id, s) => `DevOps request ${short(id)} ended ${s} and was not closed within 15 minutes`,
   stuck: (id) => `DevOps request ${short(id)}: DevOps ${REPAIR_GROUND_WORDS.stuck}`,
@@ -66,7 +69,8 @@ export async function followDevopsRequests(ctx: Ctx, ceo: CeoState, now: Date): 
           params: {
             request: id,
             outcome: 'fixed',
-            note: firstLine && firstLine.length >= 3 ? firstLine : 'DevOps finished it and the card moves on.',
+            note:
+              firstLine && firstLine.length >= 3 ? firstLine : 'DevOps finished it and the card moves on.',
           },
           reason: 'DevOps finished the request and the card no longer waits on it: closed as fixed.',
         },
