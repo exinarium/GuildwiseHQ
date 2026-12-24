@@ -58,7 +58,7 @@ export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
         </div>
       )}
       <TextArea
-        label={failing ? 'What is missing? (required)' : 'Note (optional)'}
+        label={failing ? 'What is missing? (optional)' : 'Note (optional)'}
         value={note}
         onChange={(e) => setNote(e.target.value)}
         rows={failing ? 4 : 2}
@@ -159,11 +159,11 @@ export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
             <Button
               variant="danger"
               loading={sendBack.isPending}
-              disabled={!note.trim() || busy}
+              disabled={busy}
               data-testid="approval-desk-send-back"
               onClick={() => sendBack.mutate({ comment: note.trim() })}
             >
-              Send back with this comment
+              {note.trim() ? 'Send back with this comment' : 'Send back'}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => setFailing(false)}>
               Cancel

@@ -33,7 +33,7 @@ export function JourneyDeskItem({ item }: { item: DeskItemDto }) {
       <div className="mt-2 flex flex-col gap-3" data-testid="journey-gate-desk-item">
         {link && <p className="text-sm text-muted">{link} to look at the record first, or decide here.</p>}
         <TextArea
-          label="Note (required to reject)"
+          label="Note (optional)"
           rows={2}
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -55,10 +55,13 @@ export function JourneyDeskItem({ item }: { item: DeskItemDto }) {
           </Button>
           <Button
             variant="danger"
-            disabled={busy || !note.trim()}
+            disabled={busy}
             data-testid="journey-gate-reject"
             onClick={() =>
-              decide.mutate({ waitId, decision: 'rejected', note: note.trim() }, { onError: fail })
+              decide.mutate(
+                { waitId, decision: 'rejected', ...(note.trim() ? { note: note.trim() } : {}) },
+                { onError: fail },
+              )
             }
           >
             Reject

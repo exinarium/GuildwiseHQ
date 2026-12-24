@@ -14,6 +14,7 @@ import { reportingOf } from '../ceo/prefs.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { QUESTION_CHOICES_REQUIRED } from '../desk/choices-guard.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { dedupMatches } from '../queries/ledger.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';
@@ -147,6 +148,10 @@ export async function raiseQuestion(
   const env = await environmentQuestion(ctx, tx, shift, card, agent, report);
   if (env && 'result' in env) return env.result;
   const envPlan = env?.plan;
+  // The owner answers without typing: an agent's own question has two options and one recommended (the guard refuses
+  // it otherwise; this says what to add). An environment question gets its options from the plan.
+  if (!envPlan && (report.options.length < 2 || recommend === undefined))
+    return { accepted: false, error: QUESTION_CHOICES_REQUIRED };
   const options: DeskOption[] = [
     ...report.options.map((label, i) => ({ id: optionId(i), label })),
     ...(envPlan?.options ?? []),
@@ -196,6 +201,9 @@ export async function raiseQuestion(
         question: questionText,
         options,
         ...(recommend !== undefined ? { recommendation: optionId(recommend) } : {}),
+        ...(recommend !== undefined && report.recommendWhy?.trim()
+          ? { recommendationReason: report.recommendWhy.trim().slice(0, 200) }
+          : {}),
         blocking: report.blocking,
         routedTo: route.routedTo,
         ...(route.routedAgentId ? { routedAgentId: route.routedAgentId } : {}),

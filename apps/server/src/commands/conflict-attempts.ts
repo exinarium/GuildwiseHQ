@@ -6,6 +6,7 @@ import { one } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { cardEscalationChoices, repoConflictChoices } from './card-escalation.ts';
 import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
 
@@ -92,7 +93,7 @@ export async function cardConflictAttemptEvents(
             subkind: DESK_SUBKIND.conflictUnresolved,
             title: `${card.ref} has a conflict DevOps could not resolve`,
             body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine the card's branch with ${baseBranch || 'the working branch'} and the conflict is still there.\n\nConflicted files:\n${list(files)}\n\nThe card is back in Rework. Decide who should combine the changes.`,
-            options: [],
+            ...cardEscalationChoices(DESK_SUBKIND.conflictUnresolved),
             blocking: false,
             pinned: true,
             cardId: card.id,
@@ -204,7 +205,7 @@ export async function hygieneConflictEvents(
             subkind: DESK_SUBKIND.conflictUnresolved,
             title: `${repo.name}: ${wb} and its remote still conflict`,
             body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the runner could not recognise. Someone has to combine them in ${repo.localPath}.`,
-            options: [],
+            ...repoConflictChoices(),
             blocking: false,
             pinned: true,
             projectId: repo.projectId,

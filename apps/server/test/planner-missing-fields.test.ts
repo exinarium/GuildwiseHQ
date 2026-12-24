@@ -5,6 +5,7 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { hireLeanTeam, leanPipeline, planned, resetLean } from './helpers/lean.ts';
 import { cardRow } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
@@ -158,7 +159,7 @@ describe('the planner finds the card incomplete', () => {
     const soft = await p.report(r, start.shiftId, {
       kind: 'question',
       text: 'The test plan is missing: what should it say?',
-      options: [],
+      ...twoOptions(),
       blocking: false,
       doing: 'planning',
     });
@@ -167,7 +168,7 @@ describe('the planner finds the card incomplete', () => {
     const hard = await p.report(r, start.shiftId, {
       kind: 'question',
       text: 'The test plan is missing: what should it say, exactly?',
-      options: [],
+      ...twoOptions(),
       blocking: true,
       doing: 'planning',
     });
@@ -187,7 +188,7 @@ describe('the planner finds the card incomplete', () => {
     const res = await p.report(r, start.shiftId, {
       kind: 'question',
       text: 'Which of the two payment providers should this use?',
-      options: [],
+      ...twoOptions(),
       blocking: true,
       doing: 'planning',
     });

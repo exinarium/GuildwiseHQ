@@ -5,6 +5,7 @@ import { questionShiftCount } from '../src/commands/loop-breaker.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
 /** A question the system asked (here routed to the architect, with no stop_loss subkind so only the asked-by condition excludes it) is not the card asking: it does not count toward the question loop. */
@@ -49,7 +50,7 @@ const ask = (shiftId: string, over: Record<string, unknown> = {}) =>
   p.report(r, shiftId, {
     kind: 'question',
     text: 'Should the retry delay be 5 seconds or 10 seconds?',
-    options: [],
+    ...twoOptions(),
     doing: 'writing the retry loop',
     blocking: true,
     ...over,

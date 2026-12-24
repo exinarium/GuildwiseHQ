@@ -2,6 +2,7 @@ import {
   AcknowledgeAllCeoDecisionsResponseSchema,
   AnswerDeskItemRequestSchema,
   CorrectCeoDecisionRequestSchema,
+  DecideDeskItemRequestSchema,
   DeskHistoryQuerySchema,
   DeskHistoryResponseSchema,
   DeskIdsRequestSchema,
@@ -12,6 +13,7 @@ import {
   DismissDeskItemRequestSchema,
   MarkDeskItemsReadResponseSchema,
   NotNowRequestSchema,
+  type ResolveDeskItemRequest,
   ResolveDeskItemRequestSchema,
   RestoreDeskItemsResponseSchema,
   STEP_UP_APPROVALS,
@@ -42,6 +44,7 @@ import {
 } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
+import { decideDeskChoice } from '../desk/decide.ts';
 import { withDecisionDevice } from '../desk/decision-device.ts';
 import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
@@ -68,6 +71,28 @@ export function deskRoutes(ctx: Ctx) {
       const item = await getDeskDto(ctx.pool, userId, id, ctx.services.runners);
       if (!item) throw notFound('desk item not found');
       return item;
+    };
+
+    /** Resolves an item as `/resolve` does: the step-up, the passkey proof and the audit of a refused passkey. */
+    const resolveThroughRoute = async (s: AuthSession, id: string, body: ResolveDeskItemRequest) => {
+      await requireStepUpToApprove(ctx, s, id, body.resolution);
+      const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [id]);
+      const bound = !!item && item.subkind !== 'approval_step' && requiresPasskey(item, body.resolution);
+      const proof =
+        bound && body.passkey
+          ? await verifyDeskPasskeyAssertion(ctx, s.user, item as Row, body.passkey)
+          : undefined;
+      try {
+        // an approval proven with a passkey is recorded as made with the passkey, whatever screen it came from
+        const run = () => resolveDeskItem(ctx, s.user, id, body, {}, proof);
+        await (proof ? withDecisionDevice('passkey', run) : run());
+      } catch (err) {
+        // the refusal of a passkey approval is audited with the item, the person and the reason
+        const reason = refusalReasonOf(err);
+        if (bound && item && reason && (proof || reason === 'passkey_required'))
+          await auditPasskeyRefusal(ctx, s.user.id, item, reason, proof);
+        throw err;
+      }
     };
 
     app.get('/api/desk', { schema: { querystring: DeskQuerySchema } }, async (req) => {
@@ -218,26 +243,26 @@ export function deskRoutes(ctx: Ctx) {
       { schema: { params: DeskItemParamsSchema, body: ResolveDeskItemRequestSchema } },
       async (req) => {
         const s = await requireUser(ctx, req);
-        await requireStepUpToApprove(ctx, s, req.params.id, req.body.resolution);
-        const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [req.params.id]);
-        const bound =
-          !!item && item.subkind !== 'approval_step' && requiresPasskey(item, req.body.resolution);
-        const proof =
-          bound && req.body.passkey
-            ? await verifyDeskPasskeyAssertion(ctx, s.user, item as Row, req.body.passkey)
-            : undefined;
-        try {
-          // an approval proven with a passkey is recorded as made with the passkey, whatever screen it came from
-          const run = () => resolveDeskItem(ctx, s.user, req.params.id, req.body, {}, proof);
-          await (proof ? withDecisionDevice('passkey', run) : run());
-        } catch (err) {
-          // the refusal of a passkey approval is audited with the item, the person and the reason
-          const reason = refusalReasonOf(err);
-          if (bound && item && reason && (proof || reason === 'passkey_required'))
-            await auditPasskeyRefusal(ctx, s.user.id, item, reason, proof);
-          throw err;
-        }
+        await resolveThroughRoute(s, req.params.id, req.body);
         return dto(s.user.id, req.params.id);
+      },
+    );
+
+    // One choice of the item's decision, carried out through the existing command of its effect (the same as its button).
+    app.post(
+      '/api/desk/:id/decide',
+      { schema: { params: DeskItemParamsSchema, body: DecideDeskItemRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        const { passkey, release, ...choice } = req.body;
+        await decideDeskChoice(ctx, s.user, req.params.id, choice, (body) =>
+          resolveThroughRoute(s, req.params.id, {
+            ...body,
+            ...(passkey ? { passkey } : {}),
+            ...(release ? { release } : {}),
+          }),
+        );
+        return { item: await dto(s.user.id, req.params.id) };
       },
     );
 

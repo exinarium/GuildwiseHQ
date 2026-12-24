@@ -50,7 +50,7 @@ const GATE_REMINDER_OPTIONS = [
   {
     id: 'reject',
     label: 'Reject',
-    description: 'Stop here: the journey follows its reject handoff. A note is required.',
+    description: 'Stop here: the journey follows its reject handoff. A note is optional.',
   },
 ];
 

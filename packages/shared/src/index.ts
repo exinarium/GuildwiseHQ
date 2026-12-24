@@ -26,6 +26,7 @@ export * from './crews/index.ts';
 export * from './definitions/index.ts';
 export * from './delegate/index.ts';
 export * from './delivery/index.ts';
+export * from './desk/choices.ts';
 export * from './desk/devices.ts';
 export * from './desk/levels.ts';
 export * from './desk/passkey-approval.ts';

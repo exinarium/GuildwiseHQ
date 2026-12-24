@@ -52,6 +52,8 @@ const personGrantClause = (stage: string) => `ev.actor_kind = 'user'
              OR (ev.type = 'RequirementGapKeptOpen' AND ${stage} = 'build'))`;
 
 const MAX_SEQ = '9223372036854775807';
+/** Why a stop-loss item recommends one more round (the Desk shows it next to the recommended choice). */
+const STOP_LOSS_REASON = "The architect's arbitration recommends one more build and review round.";
 
 /**
  * SQL: the build pass in the event window (lo, hi) (`events.seq` order; SQL expressions, NULL for open) was caused only by
@@ -424,6 +426,7 @@ export async function stopLossEvents(
           question: text,
           options: [{ id: 'o1', label: 'Go on: one more build pass and review round' }],
           recommendation: 'o1',
+          recommendationReason: STOP_LOSS_REASON,
           blocking: true,
           routedTo: route.routedTo,
           ...(route.routedAgentId ? { routedAgentId: route.routedAgentId } : {}),

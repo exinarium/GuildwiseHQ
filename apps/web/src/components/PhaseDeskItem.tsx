@@ -201,13 +201,13 @@ export function PhaseDeskItem({ item }: { item: DeskItemDto }) {
         description="It waits for its cards again; nothing runs."
       >
         <div className="flex flex-col gap-3">
-          <TextArea label="Why" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <TextArea label="Why (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
           <div className="flex justify-end gap-2">
             <Button onClick={() => setReopenOpen(false)}>Cancel</Button>
             <Button
               variant="primary"
               data-testid="phase-reopen-confirm"
-              disabled={!reason.trim() || reopen.isPending}
+              disabled={reopen.isPending}
               onClick={() => reopen.mutate(reason.trim(), { onSuccess: () => setReopenOpen(false) })}
             >
               Reopen

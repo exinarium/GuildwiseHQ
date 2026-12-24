@@ -125,7 +125,12 @@ describe('office shift on the model-only runtime', () => {
   it('asks a non-blocking question and keeps working', async () => {
     const model = new MockLanguageModelV4({
       doStream: [
-        toolStep('question', { text: 'Which tone?', options: ['formal', 'casual'] }),
+        toolStep('question', {
+          text: 'Which tone?',
+          options: ['formal', 'casual'],
+          recommend: 0,
+          why: 'The client  writes\nformally.',
+        }),
         toolStep('report', { outcomeId: 'handoff', note: 'Done in a formal tone.' }),
         textStep('Done.'),
       ],
@@ -134,10 +139,45 @@ describe('office shift on the model-only runtime', () => {
     const evs = await collect(await r.adapter.start(r.input()));
     expect(exitOf(evs)).toMatchObject({ code: 0 });
     expect(r.reports).toHaveLength(2);
+    // the recommended option and its one-line reason reach the report, so the server accepts the question
     expect(r.reports[0]).toMatchObject({
-      report: { kind: 'question', text: 'Which tone?', blocking: false },
+      report: {
+        kind: 'question',
+        text: 'Which tone?',
+        options: ['formal', 'casual'],
+        recommend: 0,
+        recommendWhy: 'The client writes formally.',
+        blocking: false,
+      },
     });
     expect(r.reports[1]).toMatchObject({ report: { kind: 'outcome', outcomeId: 'handoff' } });
+  });
+
+  it('a question without two options and a recommendation is not sent', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        toolStep('question', { text: 'Which tone?', options: ['formal'] }),
+        toolStep('report', { outcomeId: 'handoff', note: 'Done.' }),
+        textStep('Done.'),
+      ],
+    });
+    const r = await rig(model);
+    await collect(await r.adapter.start(r.input()));
+    expect(r.reports.some((x) => JSON.stringify(x).includes('"kind":"question"'))).toBe(false);
+  });
+
+  it('the question tool tells the model it needs two options, recommend and why', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [toolStep('report', { outcomeId: 'handoff', note: 'n' }), textStep('Done.')],
+    });
+    const r = await rig(model);
+    await collect(await r.adapter.start(r.input()));
+    const q = ((model.doStreamCalls[0]?.tools ?? []) as Array<{ name: string; description?: string }>).find(
+      (t) => t.name === 'question',
+    );
+    expect(q?.description).toMatch(/two options/);
+    expect(q?.description).toMatch(/recommend/);
+    expect(q?.description).toMatch(/why/);
   });
 
   it('exits 1 when the model ends without reporting, so the card is never left stuck', async () => {

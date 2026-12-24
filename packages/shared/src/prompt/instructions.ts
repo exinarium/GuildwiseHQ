@@ -1,6 +1,6 @@
 import { handlesNote, packAgentSection } from '../capabilities/pack-team.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
-import { AOM_NO_PIPES_NOTE, commandForOutcome, QUESTION_COMMAND } from './commands.ts';
+import { AOM_NO_PIPES_NOTE, commandForOutcome, QUESTION_CHOICES_NOTE, QUESTION_COMMAND } from './commands.ts';
 
 /** The boundaries of a card that works in a repository. */
 const BOUNDARIES = [
@@ -94,7 +94,7 @@ export function renderInstructions(brief: ShiftBrief): string {
       '- `aom ledger search "<query>"`: search decisions and standing orders. Do this before asking a question.',
       `- ${AOM_NO_PIPES_NOTE}`,
       '- `aom comment --note "<text>"`: post a note on the card thread without ending the shift.',
-      `- \`${QUESTION_COMMAND}\`: ask the manager when the card and ledger cannot answer; this ends the shift and parks the card as Blocked.`,
+      `- \`${QUESTION_COMMAND}\`: ask the manager when the card and ledger cannot answer; this ends the shift and parks the card as Blocked. ${QUESTION_CHOICES_NOTE}`,
       '- `aom question ... --non-blocking`: ask the manager without ending the shift (add `--force` if the ledger already has a similar entry).',
       '- `aom question ... --wait [10m]`: ask and keep working in this shift; the command prints the answer (or, with no answer in time, parks the card and you resume it later). Add `--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code` so the right colleague gets it.',
       '- `aom card facts [<REF>]`: environment status, whether dependencies have merged, branch, stage and blockers. The server answers these: look before you ask.',

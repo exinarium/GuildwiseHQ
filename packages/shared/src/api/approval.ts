@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DESK_DEFAULT_NOTE } from '../desk/choices.ts';
 import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
 import { IsoTime } from './common.ts';
 
@@ -114,5 +115,13 @@ export const ApprovalApproveRequestSchema = z.object({
 });
 export type ApprovalApproveRequest = z.infer<typeof ApprovalApproveRequestSchema>;
 /** `POST /api/cards/:id/approval/send-back`: the comment is required; the earlier step reads it as a review comment. */
-export const ApprovalSendBackRequestSchema = z.object({ comment: z.string().trim().min(1).max(10000) });
+/** The comment is optional: without one the server records a fixed default (no answer needs free text). */
+export const ApprovalSendBackRequestSchema = z.object({
+  comment: z
+    .string()
+    .trim()
+    .max(10000)
+    .optional()
+    .transform((v) => v || DESK_DEFAULT_NOTE.sendBack),
+});
 export type ApprovalSendBackRequest = z.infer<typeof ApprovalSendBackRequestSchema>;

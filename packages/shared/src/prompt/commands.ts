@@ -87,7 +87,7 @@ export function commandForOutcome(outcome: BriefOutcome): string {
     case 'batch_done':
       return 'aom batch done --note "<the cards you created and why this split>"';
     case 'batch_ask':
-      return 'aom batch ask --text "<one precise question>" [--option "<answer a>"]... [--recommend <n>]';
+      return 'aom batch ask --text "<one precise question>" --option "<answer a>" --option "<answer b>"... --recommend <n> --why "<one line>"';
     case 'batch_skip':
       return 'aom batch skip --note "<why this ticket needs no card>"';
     case 'batch_fail':
@@ -104,4 +104,8 @@ export function commandForOutcome(outcome: BriefOutcome): string {
 }
 
 export const QUESTION_COMMAND =
-  'aom question --text "<question>" [--option "<answer a>"]... [--recommend <n>] --doing "<what you were doing>"';
+  'aom question --text "<question>" --option "<answer a>" --option "<answer b>"... --recommend <n> --why "<one line>" --doing "<what you were doing>"';
+
+/** How a question must be put so the owner can answer it without typing. */
+export const QUESTION_CHOICES_NOTE =
+  'A question needs at least two --option values that together cover every answer the owner can want, --recommend <n> (counting from 0) for the one you advise and --why with the reason in one line; a question without them is refused.';

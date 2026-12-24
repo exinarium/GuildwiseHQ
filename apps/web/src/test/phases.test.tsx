@@ -526,8 +526,8 @@ describe('PhaseDeskItem', () => {
     await waitFor(() => expect(bodyOf('POST', '/resolve')).toEqual({ resolution: 'rejected' }));
     await user.click(screen.getByTestId('phase-reopen'));
     const confirm = await screen.findByTestId('phase-reopen-confirm');
-    expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText('Why'), 'one more card');
+    expect(confirm).toBeEnabled(); // the reason is optional
+    await user.type(screen.getByLabelText('Why (optional)'), 'one more card');
     await user.click(confirm);
     await waitFor(() => expect(calls()).toContain(`POST /api/phases/${U(60)}/reopen`));
     expect(bodyOf('POST', '/reopen')).toEqual({ reason: 'one more card' });

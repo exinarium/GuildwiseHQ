@@ -58,6 +58,8 @@ export const deskEvents = [
       options: z.array(DeskOptionSchema).default([]),
       /** Option id. */
       recommendation: z.string().optional(),
+      /** One line: why the asker recommends that option. */
+      recommendationReason: z.string().max(200).optional(),
       blocking: z.boolean(),
       routedTo: z.enum(['manager', 'agent']).default('manager'),
       routedAgentId: Id.optional(),
@@ -130,6 +132,8 @@ export const deskEvents = [
       body: z.string().default(''),
       options: z.array(DeskOptionSchema).default([]),
       recommendation: z.string().optional(),
+      /** One line: why the creator recommends that option. */
+      recommendationReason: z.string().max(200).optional(),
       blocking: z.boolean().default(false),
       pinned: z.boolean().default(false),
       cardId: Id.optional(),

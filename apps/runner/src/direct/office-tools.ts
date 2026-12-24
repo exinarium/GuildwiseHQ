@@ -64,19 +64,23 @@ export function officeShiftTools(ipc: IpcTarget, onReported: () => void, signal?
     }),
     question: tool({
       description:
-        'Ask the manager a question without ending the shift (what `aom question --non-blocking` sends). Keep working; the answer comes on the card thread.',
+        'Ask the manager a question without ending the shift (what `aom question --non-blocking` sends). Keep working; the answer comes on the card thread. Give at least two options that together cover every answer the owner can want, recommend (the index of the option you advise, counting from 0) and why (the reason in one line); a question without them is refused.',
       inputSchema: z.object({
         text: z.string().min(1).max(20_000),
-        options: z.array(z.string().min(1).max(500)).max(10).default([]),
+        options: z.array(z.string().min(1).max(500)).min(2).max(10),
+        recommend: z.number().int().min(0).max(9),
+        why: z.string().min(1).max(200),
         doing: z.string().max(2_000).default(''),
       }),
-      execute: async ({ text, options, doing }) =>
+      execute: async ({ text, options, recommend, why, doing }) =>
         sendReport(
           ipc,
           {
             kind: 'question',
             text,
             options,
+            recommend,
+            recommendWhy: why.replace(/\s+/g, ' ').trim(),
             doing,
             blocking: false,
             force: false,

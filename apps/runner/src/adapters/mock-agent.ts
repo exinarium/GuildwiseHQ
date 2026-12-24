@@ -2433,6 +2433,8 @@ async function main(): Promise<number> {
       'no',
       '--recommend',
       '0',
+      '--why',
+      'The mock always goes on.',
       '--doing',
       `mock ${stage}`,
     ]);
