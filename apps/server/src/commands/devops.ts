@@ -35,14 +35,14 @@ import {
   localCommandOk,
   modelChoicesFor,
   type PatchDevOpsAccessRequest,
+  type RepairRequest,
+  RepairRequestSchema,
   type RunnerToServerOf,
   type RuntimeExtras,
   type RuntimeInfo,
   randomAvatarSeed,
   streamId,
   WRITE_PLACES_NOTE,
-  RepairRequestSchema,
-  type RepairRequest,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -457,7 +457,9 @@ export function parseRequestedRepair(
     raw && typeof raw === 'object' && !('params' in raw) ? { ...raw, params: {} } : raw,
   );
   if (!r.success)
-    return { error: `invalid repair: ${r.error.issues.map((i) => `${i.path.join('.') || 'action'}: ${i.message}`).join('; ')}` };
+    return {
+      error: `invalid repair: ${r.error.issues.map((i) => `${i.path.join('.') || 'action'}: ${i.message}`).join('; ')}`,
+    };
   if (r.data.action === 'list') return { error: 'invalid repair: list is not a repair' };
   return { request: r.data };
 }

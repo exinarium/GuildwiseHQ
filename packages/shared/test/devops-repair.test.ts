@@ -107,7 +107,8 @@ describe('repair in the DevOps messages', () => {
 
   it('the DevOps prompt lists the repair actions and the one the requester named', () => {
     const text = renderRepairSection({ action: 'branch-restore', params: { to: 'abc1234' } });
-    for (const n of REPAIR_ACTION_NAMES.filter((n) => n !== 'list')) expect(text).toContain(`aom repair ${n}`);
+    for (const n of REPAIR_ACTION_NAMES.filter((n) => n !== 'list'))
+      expect(text).toContain(`aom repair ${n}`);
     expect(text).toContain('`aom repair branch-restore --to abc1234`');
     expect(text).not.toMatch(/not available to the platform team/);
     expect(renderRepairSection()).not.toContain('The requester named');

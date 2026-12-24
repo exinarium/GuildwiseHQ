@@ -19,6 +19,7 @@ import {
   POST_MERGE_PROGRESS_FEATURE,
   RELAY_FEATURE,
   RELAY_FORGE_HINT_FEATURE,
+  REPAIR_FEATURE,
   ReleaseRefCleanupResultSchema,
   RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
@@ -29,7 +30,6 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
   TOOL_POLICY_FEATURE,
-  REPAIR_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
@@ -57,8 +57,8 @@ import {
   alignDevopsRuntime,
   applyLocalInstallChoice,
   createDevOpsRequestIn,
-  parseRequestedRepair,
   endDevopsShift,
+  parseRequestedRepair,
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';

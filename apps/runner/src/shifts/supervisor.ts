@@ -70,6 +70,7 @@ import {
   PREP_TASK_KINDS,
   type PublishRequest,
   postAsFor,
+  REPAIR_RPC,
   type ReadableFolder,
   type RebaseErrorInfo,
   type RepoReport,
@@ -93,7 +94,6 @@ import {
   UNLIMITED_SHIFTS,
   unfinishedOnly,
   uuidv7,
-  REPAIR_RPC,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
 } from '@aom/shared';
@@ -157,8 +157,6 @@ import {
 } from '../delegate/delegate.ts';
 import { devopsAcceptLine, devopsPrepareLine } from '../devops/accept-log.ts';
 import { inBoxAuditParams, recordDevopsAudit } from '../devops/audit.ts';
-import { markWorktree } from '../devops/repair/marks.ts';
-import { repairRpc } from '../devops/repair/rpc.ts';
 import {
   classifyOriginHost,
   hardenedBrokerEnv,
@@ -240,6 +238,8 @@ import {
   maintenanceRemovalText,
   maintenanceSweepLine,
 } from '../devops/maintenance-actions.ts';
+import { markWorktree } from '../devops/repair/marks.ts';
+import { repairRpc } from '../devops/repair/rpc.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -4333,16 +4333,21 @@ export class ShiftSupervisor {
               sendAudit: (entry: Record<string, unknown>) => {
                 const full = { at: new Date().toISOString(), ...entry };
                 try {
-                  appendFileSync(join(this.deps.paths.logs, 'devops-audit.jsonl'), `${JSON.stringify(full)}\n`, {
-                    mode: 0o600,
-                  });
+                  appendFileSync(
+                    join(this.deps.paths.logs, 'devops-audit.jsonl'),
+                    `${JSON.stringify(full)}\n`,
+                    {
+                      mode: 0o600,
+                    },
+                  );
                 } catch {}
                 void this.deps.transport.send('devops.audit', { entries: [full] });
               },
             }
           : {}),
         comment: async (note) => {
-          if (msg.kind === 'devops' && msg.devops?.card) await this.deps.rpc(msg.shiftId, 'card.comment', { note });
+          if (msg.kind === 'devops' && msg.devops?.card)
+            await this.deps.rpc(msg.shiftId, 'card.comment', { note });
         },
       },
       params ?? {},

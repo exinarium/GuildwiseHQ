@@ -39,6 +39,8 @@ import {
   packAgentBriefOf,
   type ReadRepo,
   RegressionScopeReportSchema,
+  type RepairRequest,
+  RepairRequestSchema,
   regressionUnitSuites,
   renderExcludedSection,
   renderOrgText,
@@ -58,8 +60,6 @@ import {
   verdictKindOf,
   type WorktreeSpec,
   workReference,
-  RepairRequestSchema,
-  type RepairRequest,
 } from '@aom/shared';
 import { effectiveAgentSkills } from '../capabilities/agent-skills.ts';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';

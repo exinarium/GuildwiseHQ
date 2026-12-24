@@ -57,8 +57,12 @@ describe('parseRequestedRepair', () => {
     expect(parseRequestedRepair({ action: 'branch-restore', params: { to: 'abc1234' } })).toEqual({
       request: { action: 'branch-restore', params: { to: 'abc1234' } },
     });
-    expect(parseRequestedRepair({ action: 'shell', params: { command: 'rm -rf /' } })).toHaveProperty('error');
-    expect(parseRequestedRepair({ action: 'branch-restore', params: { to: '../x' } })).toHaveProperty('error');
+    expect(parseRequestedRepair({ action: 'shell', params: { command: 'rm -rf /' } })).toHaveProperty(
+      'error',
+    );
+    expect(parseRequestedRepair({ action: 'branch-restore', params: { to: '../x' } })).toHaveProperty(
+      'error',
+    );
     expect(parseRequestedRepair({ action: 'list', params: {} })).toHaveProperty('error');
   });
 });
@@ -117,9 +121,10 @@ describe('devops.audit entries of kind repair', () => {
     r.send('devops.audit', { entries: [entry(w.owner.id)] });
     await r.barrier();
     const row = (
-      await q(`SELECT * FROM devops_audit WHERE kind='repair' AND workstation_id=$1 ORDER BY id DESC LIMIT 1`, [
-        w.workstationId,
-      ])
+      await q(
+        `SELECT * FROM devops_audit WHERE kind='repair' AND workstation_id=$1 ORDER BY id DESC LIMIT 1`,
+        [w.workstationId],
+      )
     )[0];
     expect(row?.org_id).toBe(w.owner.id);
     expect(row?.repair).toMatchObject({ action: 'worktree-reattach', decision: 'done' });

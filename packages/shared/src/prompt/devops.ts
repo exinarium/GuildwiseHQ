@@ -129,7 +129,7 @@ export function renderRepairSection(requested?: DevopsShift['repair']): string {
     '# Repair actions',
     "The card's own worktree and branch are repaired by the runner, never by hand: name the action and the runner checks it, backs up first, does it, audits it and reports what changed. Each one is refused while a shift works in that worktree and never touches a protected branch, a secret or another project.",
     '- `aom repair list`: the actions and the recent repairs of this card (with their ids).',
-    '- `aom repair branch-restore [--to <sha>]`: put the card branch back on the runner\'s recorded tip, or move it to a named commit of this card.',
+    "- `aom repair branch-restore [--to <sha>]`: put the card branch back on the runner's recorded tip, or move it to a named commit of this card.",
     '- `aom repair worktree-reattach`: put a detached worktree back on its card branch, keeping its commits.',
     '- `aom repair clean-stray-files [--path <relative path>]...`: remove leftover or uncommitted files that no agent session made.',
     '- `aom repair remove-stale-lock [--lock index|head|branch|packed-refs|config]`: remove a stale git lock no git process holds.',
@@ -139,7 +139,11 @@ export function renderRepairSection(requested?: DevopsShift['repair']): string {
   ];
   if (requested) {
     const params = Object.entries(requested.params as Record<string, unknown>)
-      .map(([k, v]) => (Array.isArray(v) ? v.map((x) => ` --${k === 'paths' ? 'path' : k} ${String(x)}`).join('') : ` --${k} ${String(v)}`))
+      .map(([k, v]) =>
+        Array.isArray(v)
+          ? v.map((x) => ` --${k === 'paths' ? 'path' : k} ${String(x)}`).join('')
+          : ` --${k} ${String(v)}`,
+      )
       .join('');
     lines.push(
       `The requester named this repair: \`aom repair ${requested.action}${params}\`. Check that it fits what you find, then run it (or say why not).`,

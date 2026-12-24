@@ -12,10 +12,10 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { holdWorktree, worktreeHolders } from '../src/adapters/sandbox-placeholders.ts';
 import { recordDevopsAudit } from '../src/devops/audit.ts';
-import { pruneBackups } from '../src/devops/repair/backup.ts';
-import { repairCardOf, repairDepsFor } from '../src/devops/repair/rpc.ts';
 import { repairAuditFile } from '../src/devops/repair/audit.ts';
+import { pruneBackups } from '../src/devops/repair/backup.ts';
 import { markWorktree } from '../src/devops/repair/marks.ts';
+import { repairCardOf, repairDepsFor } from '../src/devops/repair/rpc.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
 import type { RepairDeps } from '../src/devops/repair/types.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
@@ -478,7 +478,10 @@ describe('repair: records for finalize and read-only shifts', () => {
     setBranchMoves(moves);
     try {
       expect(await ruleA(f.wt, BRANCH, h, null)).toEqual({ push: true, how: 'repair' });
-      const chain = await runnerChain({ worktree: f.wt, branchName: BRANCH, cardRef: 'GWP-1', startSha: b }, h);
+      const chain = await runnerChain(
+        { worktree: f.wt, branchName: BRANCH, cardRef: 'GWP-1', startSha: b },
+        h,
+      );
       expect(chain?.map((m) => m.kind)).toEqual(['repair']);
       expect(runnerMoveNote(b, h, chain ?? [])).toContain('(repair)');
     } finally {
@@ -594,9 +597,9 @@ describe('repair: the rpc of a DevOps shift', () => {
     expect(d.protectedBranches).toContain('development');
     expect(d.privateRoots).toEqual(['/data', '/policy']);
     expect(d.guard.secretRoots).toContain('/data/secrets');
-    expect(
-      repairDepsFor({ ...host, msg: msg({ agent: { agentId: 'a', isDevops: false } }) }).isDevops,
-    ).toBe(false);
+    expect(repairDepsFor({ ...host, msg: msg({ agent: { agentId: 'a', isDevops: false } }) }).isDevops).toBe(
+      false,
+    );
   });
 
   it('drops repair entries the guard hook sends (only the runner writes them)', () => {

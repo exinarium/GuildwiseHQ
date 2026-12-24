@@ -3118,7 +3118,8 @@ const VERBS: Record<string, Verb> = {
       ...(has(p, 'dry-run') ? { dryRun: true } : {}),
     })) as { id?: string; decision?: string; report?: string };
     ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
-    if (r.id && r.decision && r.decision !== 'refused' && action !== 'list') ctx.io.out(`Repair id: ${r.id}\n`);
+    if (r.id && r.decision && r.decision !== 'refused' && action !== 'list')
+      ctx.io.out(`Repair id: ${r.id}\n`);
     return r.decision === 'done' || r.decision === 'nothing_to_do' ? 0 : 1;
   },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */

@@ -163,7 +163,13 @@ async function validLink(o: RunnerChainInput, m: RunnerMove): Promise<boolean> {
     // the commit it moved to exists, and the old tip is anchored by a repair backup (the runner made the move and its
     // backup proves where it came from)
     if (!(await out(o.worktree, ['rev-parse', '--verify', '-q', `${m.to}^{commit}`]))) return false;
-    const anchored = await out(o.worktree, ['for-each-ref', '--points-at', m.from, '--format=%(refname)', 'refs/guildwise/repair/']);
+    const anchored = await out(o.worktree, [
+      'for-each-ref',
+      '--points-at',
+      m.from,
+      '--format=%(refname)',
+      'refs/guildwise/repair/',
+    ]);
     return !!anchored;
   }
   return false;
