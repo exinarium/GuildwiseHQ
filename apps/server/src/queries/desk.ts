@@ -5,6 +5,7 @@ import {
   canAnswerCardDeskItem,
   canRunCiManually,
   DESK_LEVEL_TEXT,
+  DESK_SUBKIND,
   type DeskCiBlockedRepo,
   type DeskDecision,
   type DeskHistoryEntry,
@@ -33,6 +34,7 @@ import {
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
+import { gapListKey, gapListOf } from '../commands/finalize.ts';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
@@ -395,9 +397,12 @@ export function toDeskDto(
       r.subkind === 'video_manual_post' ||
       r.kind === 'tool' ||
       r.subkind === 'ceo_recommendation' ||
+      r.subkind === DESK_SUBKIND.requirementGap ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
+            // A requirement gap: the identity of the list in this body, sent back with Finish anyway (a changed list is refused)
+            ...(r.subkind === DESK_SUBKIND.requirementGap ? { gapListKey: gapListKey(gapListOf(r)) } : {}),
             // Ada's proposal: which action it is (the Team page picks the hires), nothing of its parameters
             ...(r.subkind === 'ceo_recommendation'
               ? {

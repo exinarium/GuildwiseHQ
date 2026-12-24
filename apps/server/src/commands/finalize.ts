@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   type ChecklistItem,
   type CompletionAction,
@@ -10,6 +10,8 @@ import {
   type FinalizeExecutePayload,
   type FinalizeResult,
   FinalizeResultSchema,
+  GAP_LIST_CHANGED,
+  GAP_LIST_UNCONFIRMED,
   GAP_REASON_LABEL,
   type GapReasonClass,
   gapReasonText,
@@ -409,10 +411,19 @@ function requirementGapBody(ref: string, missing: ChecklistItem[]): string {
   ].join('\n');
 }
 
-/** Identity of a missing list, to tell whether an open Desk item still asks about the same items. */
-function gapKey(missing: ChecklistItem[]): string {
-  return JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
+/**
+ * Identity of a missing list, to tell whether an open Desk item still asks about the same items: a gap added, removed,
+ * reordered or reworded gives another key. Computed from the stored list, never stored itself; short enough for a URL
+ * or a CLI flag. "Finish anyway" and the CEO's finish with a gap send the key of the list they decided on.
+ */
+export function gapListKey(missing: readonly ChecklistItem[]): string {
+  const id = JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
+  return createHash('sha256').update(id).digest('hex').slice(0, 24);
 }
+
+/** The missing list a requirement-gap Desk item asks about. */
+export const gapListOf = (item: Row): ChecklistItem[] =>
+  ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
 
 /**
  * The one Desk item that asks the owner whether a card may finish without its missing required items, with
@@ -440,8 +451,7 @@ export async function requirementGapEvents(
     // Re-hold the card on the item that is still open (the manager may have moved it meanwhile): no second item. When
     // the missing items changed (a rework, a new checklist), the item is rewritten first: the owner decides on the
     // current list, and "Finish anyway" files and agrees to exactly that list.
-    const before = ((open.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
-    const changed = gapKey(before) !== gapKey(missing);
+    const changed = gapListKey(gapListOf(open)) !== gapListKey(missing);
     return {
       deskItemId: open.id as string,
       events: [
@@ -846,7 +856,8 @@ export type GapDecider =
 /**
  * Desk resolution of a requirement gap (inside the desk resolve transaction). "Finish anyway" (`approved`) records the
  * owner's agreement, files one linked backlog item per missing item, then finalizes as usual. "Keep it open"
- * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone.
+ * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone. "Finish
+ * anyway" names the list it was decided on (`expectedListKey`, `gapListKey`): none, or another list, is a 409.
  */
 export async function resolveRequirementGapIn(
   ctx: Ctx,
@@ -854,7 +865,8 @@ export async function resolveRequirementGapIn(
   user: AuthSession['user'],
   item: Row,
   resolution: 'approved' | 'rejected',
-  note?: string,
+  note: string | undefined,
+  expectedListKey: string | null,
   decider: GapDecider = { kind: 'owner' },
 ): Promise<string | null> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
@@ -867,7 +879,7 @@ export async function resolveRequirementGapIn(
     return null;
   const scope = projectScope(card.org_id, card.project_id);
   const who = decider.kind === 'ceo' ? decider.agentName : (user.displayName ?? 'The owner');
-  const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+  const missing = gapListOf(item);
   if (resolution === 'rejected') {
     const builder = (card.original_builder_agent_id ?? card.last_agent_id) as string | null;
     await ctx.store.append(
@@ -898,6 +910,10 @@ export async function resolveRequirementGapIn(
     );
     return null;
   }
+  // The list decided on must be the list of the locked item (a finalize in between rewrites it): checked before any
+  // write, so a refusal leaves no follow-up, no gap finish and the item open.
+  if (!expectedListKey) throw conflict('gap_list_unconfirmed', GAP_LIST_UNCONFIRMED);
+  if (expectedListKey !== gapListKey(missing)) throw conflict('gap_list_changed', GAP_LIST_CHANGED);
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const created: {
     text: string;

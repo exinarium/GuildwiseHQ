@@ -7,6 +7,8 @@ import {
   DESK_SUBKIND,
   type FinishWithGapParams,
   FinishWithGapParamsSchema,
+  GAP_LIST_CHANGED,
+  GAP_LIST_UNCONFIRMED,
   type GapReasonClass,
   gapFinishRefusal,
   gapNeedsCheckRun,
@@ -15,7 +17,7 @@ import {
   switchBasis,
 } from '@aom/shared';
 import { userActor } from '../commands/common.ts';
-import { type GapDecision, resolveRequirementGapIn } from '../commands/finalize.ts';
+import { type GapDecision, gapListKey, gapListOf, resolveRequirementGapIn } from '../commands/finalize.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { ceoBy, itemScope, refuse, truncate } from './actions.ts';
@@ -64,7 +66,12 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       involvement: { matter: 'finish_without', basis: switchBasis(stored, 'finish_without') },
     };
     if (p.decision === 'keep_open') return { ...routed, data: { item, gaps: [] } };
-    const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+    const missing = gapListOf(item);
+    // The list she read (or, without one, the list at her call, pinned into the stored params) is the list execute and
+    // a later accept act on: resolveRequirementGapIn refuses another one under the item lock.
+    const listKey = gapListKey(missing);
+    if (p.listKey && p.listKey !== listKey) return { ...base, refuse: GAP_LIST_CHANGED };
+    if (!p.listKey && env.acceptedFrom) return { ...base, refuse: GAP_LIST_UNCONFIRMED };
     const rule = gapFinishRefusal(missing, p.gaps);
     if (rule) return { ...base, refuse: rule };
     // A security item or a check that never ran: the recorded check run must exist, never skipped.
@@ -96,7 +103,7 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
           checkRun: run ? { id: run.id, status: run.status } : null,
         };
       });
-    return { ...routed, data: { item, gaps } };
+    return { ...routed, ...(p.listKey ? {} : { pinParams: { listKey } }), data: { item, gaps, listKey } };
   },
   async execute(env, p, pr) {
     const item = pr.data?.item as { id: string };
@@ -110,7 +117,8 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
       ]);
       if (!locked) return;
       closed = true;
-      ws = await resolveRequirementGapIn(env.ctx, tx, env.owner, locked, resolution, p.note, {
+      const listKey = resolution === 'approved' ? ((pr.data?.listKey as string | undefined) ?? null) : null;
+      ws = await resolveRequirementGapIn(env.ctx, tx, env.owner, locked, resolution, p.note, listKey, {
         kind: 'ceo',
         agentId: env.agentId,
         agentName: env.agentName,

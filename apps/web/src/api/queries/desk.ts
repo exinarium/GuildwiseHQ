@@ -13,7 +13,7 @@ import {
   type RestoreDeskItemsResponse,
 } from '@aom/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post, qs } from '../client.ts';
+import { ApiError, get, post, qs } from '../client.ts';
 
 export function useDesk(
   opts: {
@@ -57,8 +57,16 @@ function useDeskAction<V, R = unknown>(fn: (v: V) => Promise<R>) {
     onSuccess: () => {
       for (const key of ['desk', 'board', 'card', 'ledger']) void qc.invalidateQueries({ queryKey: [key] });
     },
+    onError: (err) => {
+      // Finish anyway on a gap list that changed meanwhile: show the new list at once.
+      if (err instanceof ApiError && GAP_LIST_REFUSALS.has(err.code))
+        for (const key of ['desk', 'card']) void qc.invalidateQueries({ queryKey: [key] });
+    },
   });
 }
+
+/** The 409 codes of a requirement gap decided on a list that is no longer the item's. */
+const GAP_LIST_REFUSALS = new Set(['gap_list_changed', 'gap_list_unconfirmed']);
 
 export const useAnswerDeskItem = () =>
   useDeskAction((v: { id: string; body: AnswerDeskItemRequest }) =>

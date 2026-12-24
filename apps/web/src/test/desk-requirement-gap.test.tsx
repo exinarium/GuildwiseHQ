@@ -30,6 +30,7 @@ const item = (): DeskItemDto =>
     askedBy: { kind: 'system' },
     card: null,
     projectId: null,
+    data: { gapListKey: 'abcdef0123456789abcdef01' },
     dedupEntries: [],
     answer: null,
     answerOption: null,
@@ -98,13 +99,47 @@ describe('the requirement gap on the desk', () => {
     expect(screen.getByText(/T-000000aa: FAILED in the test service/)).toBeInTheDocument();
   });
 
+  it('a refusal because the gap list changed shows the reason and refetches the Desk', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { code: 'gap_list_changed', message: 'the gap list changed since it was checked' },
+            }),
+            { status: 409 },
+          ),
+      ),
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter>
+            <DeskItem item={item()} bare />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByTestId('desk-approve'));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['desk'] }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['card'] });
+    expect((await screen.findAllByText(/the gap list changed/)).length).toBeGreaterThan(0);
+  });
+
   it('finishes anyway with one click', async () => {
     const user = userEvent.setup();
     const calls = renderItem();
     expect(screen.getByTestId('desk-approve')).toHaveTextContent('Finish anyway');
     await user.click(screen.getByTestId('desk-approve'));
     await waitFor(() =>
-      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({ resolution: 'approved' }),
+      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({
+        resolution: 'approved',
+        gapListKey: 'abcdef0123456789abcdef01',
+      }),
     );
   });
 });
@@ -161,7 +196,10 @@ describe('Ada recommends on a requirement gap', () => {
     expect(screen.getByRole('button', { name: 'Keep it open' })).toBeInTheDocument();
     await user.click(screen.getByTestId('desk-go-with-ada'));
     await waitFor(() =>
-      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({ resolution: 'approved' }),
+      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({
+        resolution: 'approved',
+        gapListKey: 'abcdef0123456789abcdef01',
+      }),
     );
   });
 

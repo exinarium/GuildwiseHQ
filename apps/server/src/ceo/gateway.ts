@@ -5,6 +5,7 @@ import {
   CEO_ROLE_KEY,
   type CeoRpc,
   CeoRpcSchema,
+  DESK_SUBKIND,
   maskSecrets,
   ownerOnlyOf,
   type RunnerDiagnosticsRequest,
@@ -13,6 +14,7 @@ import {
 } from '@aom/shared';
 import { agentActor, orgScope, runnerActor, userActor } from '../commands/common.ts';
 import { ceoFileDocBegin } from '../commands/document-filing.ts';
+import { gapListKey, gapListOf } from '../commands/finalize.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
@@ -615,7 +617,7 @@ async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }
     const d = await one(ctx.pool, `SELECT * FROM desk_items WHERE org_id=$1 AND id::text=$2`, [orgId, ref]);
     if (!d) return 'desk item not found';
     return [
-      `item=${d.id} ${d.kind}${d.subkind ? `:${d.subkind}` : ''} status=${d.status}${d.blocking ? ' BLOCKING' : ''} options=${JSON.stringify(d.options)}`,
+      `item=${d.id} ${d.kind}${d.subkind ? `:${d.subkind}` : ''} status=${d.status}${d.blocking ? ' BLOCKING' : ''}${d.subkind === DESK_SUBKIND.requirementGap ? ` gap_list=${gapListKey(gapListOf(d))}` : ''} options=${JSON.stringify(d.options)}`,
       renderCeoData('Desk item', `${d.title}\n\n${d.body ?? ''}`),
     ].join('\n');
   }
