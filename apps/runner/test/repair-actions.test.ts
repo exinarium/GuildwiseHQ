@@ -21,7 +21,7 @@ import type { RepairDeps } from '../src/devops/repair/types.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
 import { BranchMoves, runnerChain, runnerMoveNote, setBranchMoves } from '../src/git/branch-moves.ts';
 import { ruleA, setTipStore, TipStore } from '../src/git/pushable-tips.ts';
-import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
+import { cleanupTmp, makeConfig, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -619,6 +619,20 @@ describe('repair: backup retention', () => {
     expect(u.decision, u.report).toBe('done');
     const removed = await pruneBackups(f.dataDir, Date.now(), { maxBytes: 1 });
     expect(removed[0]).toBe(a.id);
+  });
+
+  it('the runner prunes them at start too, not only before the next repair writes a backup', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(r.decision, r.report).toBe('done');
+    const { Runner } = await import('../src/runner.ts');
+    const runner = new Runner({ config: makeConfig('ws://127.0.0.1:9'), dataDir: f.dataDir });
+    expect(await runner.pruneRepairBackups()).toEqual([]);
+    expect(await runner.pruneRepairBackups(Date.now() + 31 * 24 * 3600 * 1000)).toEqual([r.id]);
+    expect(existsSync(join(f.dataDir, 'repairs', r.id))).toBe(false);
   });
 });
 
