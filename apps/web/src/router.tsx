@@ -50,6 +50,7 @@ import { Interests } from './pages/Interests.tsx';
 import { JourneyDesigner } from './pages/JourneyDesigner.tsx';
 import { JourneyInstance } from './pages/JourneyInstance.tsx';
 import { Journeys } from './pages/Journeys.tsx';
+import { ConsultationDetail } from './pages/ConsultationDetail.tsx';
 import { Ledger } from './pages/Ledger.tsx';
 import { Login } from './pages/Login.tsx';
 import { Metrics } from './pages/Metrics.tsx';
@@ -259,6 +260,7 @@ export const routes = [
       { path: '/help/blog/:slug', element: <Help /> },
       { path: '/help/:slug', element: <Help /> },
       { path: '/ledger', element: <Ledger /> },
+      { path: '/consultations/:id', element: <ConsultationDetail /> },
       { path: '/chat/:threadId', element: <Chat /> },
       { path: '/ceo-chat', element: <CeoChat /> },
       { path: '/ceo-chat/:threadId', element: <CeoChat /> },

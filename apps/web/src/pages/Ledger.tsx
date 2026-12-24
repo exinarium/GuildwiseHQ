@@ -279,6 +279,15 @@ function Entry({ e }: { e: LedgerEntry }) {
             {e.cardRef}
           </Link>
         )}
+        {e.consultationId && (
+          <Link
+            to={`/consultations/${e.consultationId}`}
+            className="text-brand-text hover:underline"
+            data-testid="ledger-consultation-link"
+          >
+            from a consultation
+          </Link>
+        )}
         <span>
           {e.createdByName ?? e.createdByKind} · {formatDateTime(e.createdAt)}
         </span>
