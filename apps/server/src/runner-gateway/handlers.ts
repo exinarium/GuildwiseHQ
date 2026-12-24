@@ -195,9 +195,9 @@ import { applyWriteResult } from '../delivery/setup.ts';
 import { applySubmodulePinResult } from '../delivery/submodule-pin.ts';
 import { packScriptGateRpc } from '../governance/gates.ts';
 import { applyJourneyWebhookResult } from '../journeys/webhook-calls.ts';
+import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
 import { pinForWelcome } from '../platform-team/pins.ts';
 import { platformTriageRpc } from '../platform-team/rpc.ts';
-import { getPlatformTeam } from '../platform-team/settings.ts';
 import { applyRunUsage } from '../provider-keys/live-usage.ts';
 import { applyReleaseDocsPrepResult } from '../release/docs-prep.ts';
 import { endReleasePrepShift } from '../release/docs-prep-tasks.ts';
@@ -2073,18 +2073,13 @@ export class RunnerHandlers {
       shift.agent_id,
     ]);
     if (!agent) return [false, undefined, 'unknown agent'];
-    // 1.10.0 (R18-D): the platform project's cards carry text from every tenant (bug intake); its shifts never reach DevOps.
-    const team = await getPlatformTeam(this.ctx.pool);
+    // GWP-596: the platform project reaches DevOps like any project, except for the named platform guard.
     const cardId = (await cardOfShift(this.ctx, shift)).card_id;
     const card = cardId
       ? await one(this.ctx.pool, 'SELECT project_id FROM cards WHERE id=$1', [cardId])
       : undefined;
-    if (team && card?.project_id === team.projectId)
-      return [
-        false,
-        undefined,
-        '`aom devops` is not available to the platform team: describe the need in your handoff',
-      ];
+    const guard = await platformDevopsGuard(this.ctx.pool, { projectId: card?.project_id }, text);
+    if (guard) return [false, undefined, guard.message];
     // An environment problem with an open or recently answered question for the owner is not filed again here.
     const problem = problemOfText(text, conn.workstationId);
     const gate = problem
