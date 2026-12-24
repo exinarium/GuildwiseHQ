@@ -444,3 +444,69 @@ test('the live card is finished last: its clean worktree goes; the kept worktree
   expect(after.filter((r) => r.context?.rule === 'unpushed').length).toBeLessThanOrEqual(1);
   expect((await housekeepingSkipItems()).length).toBe(items);
 });
+
+test('AC3: no DevOps engineer and a working branch that conflicts with origin: nothing is forced, two runs give one pinned escalation', async () => {
+  const clone = join(REPO_ROOT, 'toy');
+  const other = join(E2E_DIR, 'housekeeping-other');
+  rmSync(other, { recursive: true, force: true });
+  // origin's main gets one version of a file, the workstation's main another (committed while no shift runs)
+  execFileSync('git', ['clone', '-q', paths.origin, other]);
+  writeFileSync(join(other, 'housekeeping-conflict.txt'), 'the remote side\n');
+  wtGit(other, 'add', 'housekeeping-conflict.txt');
+  wtGit(other, 'commit', '-q', '-m', 'remote side');
+  wtGit(other, 'push', '-q', 'origin', 'HEAD:main');
+  const originTip = wtGit(other, 'rev-parse', 'HEAD').trim();
+  expect(wtGit(clone, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+  writeFileSync(join(clone, 'housekeeping-conflict.txt'), 'the local side\n');
+  wtGit(clone, 'add', 'housekeeping-conflict.txt');
+  wtGit(clone, 'commit', '-q', '-m', 'local side');
+  const localTip = wtGit(clone, 'rev-parse', 'HEAD').trim();
+  const escalations = () =>
+    q<{ id: string; title: string; body: string; pinned: boolean; status: string }>(
+      `SELECT id, title, body, pinned, status FROM desk_items
+        WHERE org_id=$1 AND subkind='conflict_unresolved' AND subject_key=$2`,
+      [orgId, `housekeeping_conflict:${repoId}`],
+    );
+
+  await setEngineer('retired');
+  try {
+    for (const title of ['First card after the conflict', 'Second card after the conflict']) {
+      // a draft card of the repository, cancelled: the routine run follows it
+      const res = await api.post('/api/cards', {
+        data: { projectId, title, cardType: 'feature', repoId, completionAction: 'merge', fields: {} },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+      const c = (await res.json()).card as { id: string; ref: string };
+      await cancel(c.id);
+      const run = await runAfter(c.id);
+      const skipped = run.data.repos.flatMap((r) => r.skipped);
+      const conflict = skipped.find((s) => s.rule === 'sync_conflict');
+      expect(conflict, JSON.stringify(run.data)).toBeTruthy();
+      expect(conflict?.needsPerson).toBe(true);
+    }
+    // nothing was forced: neither side moved, and the local commit is still on the workstation's main
+    expect(wtGit(clone, 'rev-parse', 'main').trim()).toBe(localTip);
+    expect(execFileSync('git', ['-C', paths.origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim()).toBe(
+      originTip,
+    );
+    expect(readFileSync(join(clone, 'housekeeping-conflict.txt'), 'utf8')).toBe('the local side\n');
+    // nobody to ask: one pinned escalation for both runs, and no conflict request for any engineer
+    const items = await escalations();
+    expect(items).toHaveLength(1);
+    expect(items[0]?.pinned).toBe(true);
+    expect(items[0]?.status).toBe('open');
+    expect(items[0]?.title).toContain('main');
+    expect(
+      await q(`SELECT 1 FROM devops_requests WHERE origin='conflict' AND org_id=$1`, [orgId]),
+    ).toHaveLength(0);
+    // the owner sees it on the Desk
+    await page.goto('/desk');
+    await expect(page.getByText(items[0]?.title as string).first()).toBeVisible();
+  } finally {
+    await setEngineer('active');
+    // leave the clone as origin has it
+    wtGit(clone, 'fetch', '-q', 'origin');
+    wtGit(clone, 'reset', '-q', '--hard', 'origin/main');
+    rmSync(other, { recursive: true, force: true });
+  }
+});
