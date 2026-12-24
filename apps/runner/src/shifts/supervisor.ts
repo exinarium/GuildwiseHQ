@@ -951,6 +951,10 @@ interface ReportVerdict {
 }
 
 /** Roles whose stages only read the code and record a verdict: they make no commits of their own. */
+/** GWP-625: the read box of a harness runtime (opencode, Gemini CLI): the shell runs only aom, so git is not there. */
+const HARNESS_READ_BOX_NOTE =
+  'Read the project folders listed above with your file tools. Your shell runs only aom: git is not available, so a design on a card branch is read through aom or the vault.';
+
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
 /** Runtimes whose adapter enforces the read-only consult session policy (GWP-614); any other refuses a consult shift. */
 export const CONSULT_READ_ONLY_RUNTIMES: ReadonlySet<string> = new Set(['claude-code', 'mock']);
@@ -3011,10 +3015,18 @@ export class ShiftSupervisor {
               (adapter.ceoReadBoxMissing ? null : 'this runtime has no read box'),
           })
         : { kind: 'restricted' };
-    if (msg.kind === 'ceo' && msg.ceo?.readBox)
+    if (msg.kind === 'ceo' && msg.ceo?.readBox) {
       this.log.info(
         `shift ${msg.shiftId}: ${ceoProfile.kind === 'read_box' ? 'CEO read box' : `restricted: ${ceoProfile.why ?? 'not offered'}`}`,
       );
+      // GWP-625: the reason shows on the shift too, as a missing browser does
+      if (ceoProfile.kind === 'restricted')
+        this.addProgress(
+          s,
+          'status',
+          `No read box on this runtime here: ${ceoProfile.why ?? 'not offered'}. This shift runs restricted (no project code).`,
+        );
+    }
     const registeredFolders =
       msg.kind === 'card' || msg.kind === 'ba_task' || ceoProfile.kind === 'read_box'
         ? await resolveReadRepos(
@@ -3059,6 +3071,9 @@ export class ShiftSupervisor {
       texts.instructions += `\n${renderReadableFolders(mergeReadFolders(registeredFolders, vaultReadFolder), { workingDir: cwd })}\n`;
     else if (vaultReadFolder.length > 0)
       texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
+    // GWP-625: the harness runtimes' read box has a shell that runs only aom, so the server's `git show` hint does not hold
+    if (ceoProfile.kind === 'read_box' && msg.agent.runtime && msg.agent.runtime !== 'claude-code')
+      texts.instructions += `\n${HARNESS_READ_BOX_NOTE}\n`;
     if (msg.kind === 'card' && msg.worktree && isReadOnlyWorktreeRole(msg.agent.permissions))
       texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
     // The card's attachments, copied read-only next to the shift (outside the worktree) and listed in the instructions.

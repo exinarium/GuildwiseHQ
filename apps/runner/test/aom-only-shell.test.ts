@@ -271,3 +271,102 @@ describe.skipIf(!bwrapOk)(
     });
   },
 );
+
+describe.skipIf(!bwrapOk)(
+  'GWP-625: in the real harness box (bubblewrap): the CEO read box of a harness runtime',
+  () => {
+    async function readBox(aomOnly: boolean) {
+      const dir = join(R(), aomOnly ? 'rb-aom' : 'rb-full');
+      const cwd = join(dir, 'scratch-wt');
+      const agent = join(dir, 'agent');
+      const dirs = { home: join(agent, 'home'), scratch: join(agent, 'scratch'), tmp: join(agent, 'tmp') };
+      for (const d of [cwd, ...Object.values(dirs)]) mkdirSync(d, { recursive: true });
+      const clone = join(dir, 'clone');
+      mkdirSync(join(clone, 'config'), { recursive: true });
+      writeFileSync(join(clone, 'README.md'), 'PROJECT-TEXT\n');
+      writeFileSync(join(clone, '.env'), 'SECRET=hunter2\n');
+      writeFileSync(join(clone, 'config', 'server.key'), 'KEY-MATERIAL\n');
+      writeFileSync(join(clone, 'cert.pem'), 'CERT-MATERIAL\n');
+      const bin = join(dir, 'runner', 'bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, 'aom'), '#!/bin/sh\nprintf "AOM[%s]\\n" "$@"\n', { mode: 0o755 });
+      const nodeRoot = realpathSync(join(process.execPath, '..', '..'));
+      const launched = await launchInHarnessSandbox({
+        cliHosts: [],
+        noShellHosts: true,
+        sandbox: {
+          cwd,
+          readOnlyCwd: false,
+          ...dirs,
+          writable: [],
+          readonly: [nodeRoot, bin],
+          readDirs: [clone],
+          gitDirs: [],
+          mayCommit: false,
+        },
+        replaceShell: true,
+        ...(aomOnly ? { aomOnlyShell: true } : {}),
+        cmd: {
+          bin: '/bin/bash',
+          args: [],
+          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dirs.home, ...proxyEnv(3128) },
+        },
+      });
+      const exec = async (command: string) => {
+        const upToDashes = launched.command.args.slice(0, launched.command.args.indexOf('--') + 1);
+        const r = await execa(
+          launched.command.bin,
+          [
+            ...upToDashes,
+            aomOnly ? REAL_SHELL_IN_BOX : '/bin/sh',
+            '-c',
+            'exec /bin/bash -lc "$1"',
+            'sh',
+            command,
+          ],
+          { cwd, env: launched.command.env, extendEnv: false, reject: false, all: true, timeout: 30_000 },
+        );
+        return String(r.all ?? '');
+      };
+      return { exec, clone, launched };
+    }
+
+    it('reads a project file, cannot change one, and sees no secret file in it', async () => {
+      const b = await readBox(false);
+      try {
+        expect(await b.exec(`cat ${b.clone}/README.md`)).toContain('PROJECT-TEXT');
+        await b.exec(
+          `echo x > ${b.clone}/new.txt; touch ${b.clone}/a; rm ${b.clone}/README.md; echo y >> ${b.clone}/README.md`,
+        );
+        expect(existsSync(join(b.clone, 'new.txt'))).toBe(false);
+        expect(existsSync(join(b.clone, 'a'))).toBe(false);
+        expect(existsSync(join(b.clone, 'README.md'))).toBe(true);
+        for (const f of ['.env', 'config/server.key', 'cert.pem']) {
+          const out = await b.exec(`cat ${b.clone}/${f}`);
+          expect(out, f).not.toMatch(/hunter2|KEY-MATERIAL|CERT-MATERIAL/);
+        }
+      } finally {
+        await b.launched.cleanup();
+      }
+    });
+
+    it('its shell runs aom and refuses ls, cat, curl and git', async () => {
+      const b = await readBox(true);
+      try {
+        expect(await b.exec('aom card show')).toContain('AOM[card]\nAOM[show]');
+        for (const cmd of [
+          `ls ${b.clone}`,
+          `cat ${b.clone}/README.md`,
+          'curl https://example.com',
+          `git -C ${b.clone} log`,
+        ]) {
+          const out = await b.exec(cmd);
+          expect(out, cmd).toContain('only the aom command');
+          expect(out, cmd).not.toContain('PROJECT-TEXT');
+        }
+      } finally {
+        await b.launched.cleanup();
+      }
+    });
+  },
+);

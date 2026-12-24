@@ -193,22 +193,9 @@ export const devopsBackendUnboxed = (what: string): string =>
     `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
   );
 
-/**
- * GWP-600: the restricted shift a woken CEO gets when its read box cannot start: the project clones only the box opens are
- * dropped, every other read folder (the organization vaults) stays as a restricted CEO shift has it today. Without the list of
- * clones nothing can be told apart, so every read folder is dropped (fail closed). Pure.
- */
-export function ceoReadBoxFallback<T extends Pick<ShiftStartInput, 'readDirs' | 'ceoReadClones'>>(
-  input: T,
-): T & { ceoReadBox: false } {
-  const { ceoReadClones: clones, ...rest } = input;
-  const drop = new Set(clones ?? []);
-  return {
-    ...(rest as T),
-    ceoReadBox: false,
-    readDirs: clones ? (input.readDirs ?? []).filter((d) => !drop.has(d)) : [],
-  };
-}
+export { ceoReadBoxFallback } from './ceo-read-box.ts';
+
+import { ceoReadBoxFallback, isCeoReadBoxShift } from './ceo-read-box.ts';
 
 /** The agent a box is judged for (its model picks the credential the proxy carries). */
 type BoxAgent = { model: string; orgId?: string; account?: string };
@@ -1793,7 +1780,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // GWP-561: a boxed session's route gets the keys itself; any other gets them once, now
       if (!boxed) await this.bedrockStartKeys(bk, input.shiftId);
       // GWP-600: a woken CEO shift reads in the runner's read box; any failure starts today's restricted profile instead
-      if (input.ceoReadBox && input.kind === 'ceo' && input.agent.roleKey === 'ceo') {
+      if (isCeoReadBoxShift(input)) {
         try {
           return await this.startCeoReadBox(input, account, bk);
         } catch (err) {

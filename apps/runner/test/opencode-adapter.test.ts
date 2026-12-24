@@ -1165,3 +1165,87 @@ describe('GWP-570: opencode in the macOS Seatbelt box', () => {
     expect(opencodeProviderConfig([])).toEqual({});
   });
 });
+
+describe('GWP-625: the CEO read box on opencode', () => {
+  const ceoAgent = { roleKey: 'ceo', permissions: { ...PERMS, allowedTools: ['read', 'shell', 'web'] } };
+  const input = (w: Awaited<ReturnType<typeof world>>, over: object = {}) =>
+    ({
+      shiftId: 's-rb',
+      prompt: 'wake',
+      instructionsMarkdown: '',
+      cwd: w.sb.scratch,
+      sandbox: w.sb,
+      env: { PATH: '/usr/bin', HOME: w.sb.home, AOM_SHIFT_TOKEN: 'tok', AOM_IPC_SOCKET: '/run/ipc.sock' },
+      maxShiftMinutes: 5,
+      agent: w.agent(ceoAgent),
+      orgId: ORG,
+      kind: 'ceo',
+      ceoReadBox: true,
+      ceoReadClones: ['/clone'],
+      readDirs: ['/clone', '/vault'],
+      ...over,
+    }) as never;
+  const run = async (w: Awaited<ReturnType<typeof world>>, over: object = {}) => {
+    const s = await w.adapter.start(input(w, over));
+    for await (const _ of s.events());
+  };
+
+  it('reads the clones read-only with the box-enforced aom-only shell and no shell host', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await run(w);
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.readDirs).toEqual(['/clone', '/vault']);
+    expect(l.aomOnlyShell).toBe(true);
+    expect(l.replaceShell).toBe(true);
+    expect(l.noShellHosts).toBe(true);
+    expect(l.extraHosts).toEqual([]);
+    const cfg = JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
+    expect(cfg.permission.external_directory).toMatchObject({
+      '*': 'deny',
+      '/clone': 'allow',
+      '/clone/*': 'allow',
+    });
+    expect(cfg.permission.bash).toMatchObject({ '*': 'deny', aom: 'allow' });
+  });
+
+  it('runs restricted, with no clone, when the box probe fails', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    (w.adapter as any).host.sandboxProbe = () => ({ ok: false, reason: 'no bwrap' });
+    expect(w.adapter.ceoReadBoxMissing()).toMatch(/no bwrap/);
+    await expect(run(w)).rejects.toThrow(/sandbox is unavailable/);
+  });
+
+  it("refuses the read box on macOS and starts today's restricted shift", async () => {
+    const w = await world([{ id: 'openai', key: 'k' }], undefined, 'darwin');
+    expect(w.adapter.ceoReadBoxMissing()).toMatch(/Linux/);
+    await run(w);
+    const l = w.macLaunches.at(-1) as never as { readDirs?: string[]; sandbox: { readDirs: string[] } };
+    expect(l.sandbox.readDirs).toEqual(['/vault']);
+  });
+
+  it('retries once restricted when the read box launch fails', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const host = (w.adapter as any).host;
+    const real = host.launch;
+    let n = 0;
+    host.launch = async (l: HarnessLaunch) => {
+      if (n++ === 0) throw new Error('box would not start');
+      return real(l);
+    };
+    await run(w);
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.readDirs).toEqual(['/vault']);
+    expect(l.aomOnlyShell).toBeUndefined();
+    expect(l.noShellHosts).toBeUndefined();
+    const cfg = JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
+    expect(cfg.permission.external_directory).toBe('deny');
+  });
+
+  it('without the read box a CEO shift is as before', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await run(w, { ceoReadBox: false });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.aomOnlyShell).toBeUndefined();
+    expect(l.noShellHosts).toBeUndefined();
+  });
+});
