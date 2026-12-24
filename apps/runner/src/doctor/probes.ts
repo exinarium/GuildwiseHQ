@@ -18,6 +18,8 @@ import { connectionLine } from '../health/connection.ts';
 import { freeBytes } from '../health/disk.ts';
 import { healthFetch, loadInstanceCa } from '../health/instance-ca.ts';
 import { headlessAdapters } from '../integrations/headless.ts';
+import { MergeCheckClient } from '../merge-check/client.ts';
+import { mergeCheckSocket } from '../merge-check/service.ts';
 import { entryConfigPath, entryDir, type PairingEntry } from '../pairings.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { daemonSocket } from '../policy/docker-env.ts';
@@ -132,6 +134,17 @@ export function realDoctorProbes(o: {
         ]),
       ),
     probeBwrap: () => probeBwrap(),
+    mergeCheck: async () => {
+      const instance = instanceOfUser(currentUser());
+      const unit = `/etc/systemd/system/guildwise-runner${instance ? `-${instance}` : ''}-merge-check.service`;
+      if (!existsSync(unit)) return { unitInstalled: false, unavailable: undefined };
+      try {
+        const h = await new MergeCheckClient(mergeCheckSocket(o.root), 5_000).health();
+        return { unitInstalled: true, unavailable: h.unavailable };
+      } catch {
+        return { unitInstalled: true, unavailable: undefined };
+      }
+    },
     usernsRestricted: () => {
       try {
         return readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1';
