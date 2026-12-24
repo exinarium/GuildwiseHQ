@@ -25,9 +25,36 @@ const real = (p: string): string => {
 
 export const inside = (p: string, root: string): boolean => p === root || p.startsWith(`${root}${sep}`);
 
-/** Ids of the holders of `cwd` other than this repair's own hold. */
-export const otherHolders = (cwd: string, ownPrefix: string): string[] =>
-  worktreeHolders(cwd).filter((h) => !h.startsWith(ownPrefix));
+/**
+ * Ids of the holders of `cwd` other than the named `except` ids (a stopped shift's) and at most `ownHolds` holds with
+ * `ownPrefix` (this repair's own). The default skips every `ownPrefix` hold; a repair passes 0 before it holds the
+ * worktree and 1 inside its hold, so another repair still running there (a long one, which keeps only its worktree
+ * hold after its backup) counts as busy.
+ */
+export const otherHolders = (
+  cwd: string,
+  ownPrefix: string,
+  except?: ReadonlySet<string>,
+  ownHolds = Number.POSITIVE_INFINITY,
+): string[] => {
+  let own = ownHolds;
+  return worktreeHolders(cwd).filter((h) => {
+    if (except?.has(h)) return false;
+    if (h.startsWith(ownPrefix) && own > 0) {
+      own--;
+      return false;
+    }
+    return true;
+  });
+};
+
+/** The refusal for a busy worktree: another repair's hold names `repair_running`, any other a working shift. */
+export function busyRefusal(busy: string[], ownPrefix: string, fallback: string): Refusal {
+  const repairs = busy.filter((h) => h.startsWith(ownPrefix));
+  return repairs.length > 0 && repairs.length === busy.length
+    ? refusal('repair_running', `another repair works in this worktree now (${repairs.join(', ')})`)
+    : refusal('shift_holds_worktree', busy.join(', ') || fallback);
+}
 
 /** A path in the runner's private data (other than the card's worktree and clone), the authority or install folder. */
 export function signInPath(deps: RepairDeps, p: string, allowed: string[]): boolean {
@@ -40,6 +67,7 @@ export function signInPath(deps: RepairDeps, p: string, allowed: string[]): bool
 export async function resolveRepairTarget(
   deps: RepairDeps,
   ownHoldPrefix: string,
+  except?: ReadonlySet<string>,
 ): Promise<{ target: RepairTarget } | { refused: Refusal }> {
   const c = deps.card;
   if (!c || !c.worktreePath || !c.branch || !c.remoteUrlNormalized || !c.projectKey || !c.ref)
@@ -73,9 +101,12 @@ export async function resolveRepairTarget(
       ),
     };
   if (signInPath(deps, worktree, [root])) return { refused: refusal('sign_in', worktree) };
-  const busy = otherHolders(worktree, ownHoldPrefix);
-  if (busy.length > 0 || deps.cardShiftActive?.(c.ref))
+  // before this repair holds the worktree: any repair hold there is another repair's
+  const busy = otherHolders(worktree, ownHoldPrefix, except, 0);
+  const shiftActive = except?.size ? deps.cardShiftActive?.(c.ref, except) : deps.cardShiftActive?.(c.ref);
+  if (shiftActive)
     return { refused: refusal('shift_holds_worktree', busy.join(', ') || `a shift of ${c.ref}`) };
+  if (busy.length > 0) return { refused: busyRefusal(busy, ownHoldPrefix, `a shift of ${c.ref}`) };
   const commonOut = await git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const adminOut = await git(worktree, ['rev-parse', '--absolute-git-dir']);
   if (commonOut.exitCode !== 0 || adminOut.exitCode !== 0)

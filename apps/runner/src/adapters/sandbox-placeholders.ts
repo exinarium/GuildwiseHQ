@@ -175,6 +175,20 @@ export function usedSince(cwd: string, sinceMs: number): boolean {
   return (worktreeUsers.get(key)?.size ?? 0) > 0 || (worktreeLastUse.get(key) ?? -1) >= sinceMs;
 }
 
+/**
+ * Drops `id`'s hold on every worktree (a stopped shift's leaked hold, `clear-stopped-shift`); the worktrees it held.
+ */
+export function dropWorktreeHolder(id: string): string[] {
+  const dropped: string[] = [];
+  for (const [key, set] of worktreeUsers) {
+    if (!set.delete(id)) continue;
+    dropped.push(key);
+    if (set.size === 0) worktreeUsers.delete(key);
+    worktreeLastUse.set(key, Date.now());
+  }
+  return dropped;
+}
+
 /** The ids registered as working in `cwd` right now (shifts, chats and the runner's own git work). */
 export function worktreeHolders(cwd: string): string[] {
   return [...(worktreeUsers.get(resolve(cwd)) ?? [])];

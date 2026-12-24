@@ -6,7 +6,7 @@ import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';
 import { SetupAreaSchema } from '../setup/proposal.ts';
 import { ConflictMoveSchema } from './conflict-move.ts';
-import { RepairRequestSchema } from './repair.ts';
+import { RepairCheckSchema, RepairRequestSchema } from './repair.ts';
 
 /**
  * DevOps shifts (docs/ARCHITECTURE.md section 16.2). A DevOps shift has no card: it works one request and ends with
@@ -268,6 +268,10 @@ export const DevopsShiftSchema = z.object({
       remoteUrlNormalized: z.string().max(500).optional(),
       /** The working branch of the card's repository: the runner runs the maintenance benchmark only on it. */
       workingBranch: z.string().max(200).optional(),
+      /** The project's sub folder in the card repository (where `reinstall-packages` installs). */
+      projectPath: z.string().max(400).optional(),
+      /** What `restart-check` may run for this card: confirmed checks, unit suites and the assistant pack check. */
+      repairChecks: z.array(RepairCheckSchema).max(50).optional(),
       /** Files attached to the card (`aom card attachments` copies them next to the shift). */
       attachments: z.array(BriefAttachmentSchema).optional(),
       /** Latest comments, oldest first. */

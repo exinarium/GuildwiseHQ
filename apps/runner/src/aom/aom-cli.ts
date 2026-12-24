@@ -89,17 +89,18 @@ import {
 /** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
 function repairParamsOf(p: Parsed): Record<string, unknown> {
   const params: Record<string, unknown> = {};
-  for (const k of ['to', 'lock', 'ref', 'id']) {
+  for (const k of ['to', 'lock', 'ref', 'id', 'shift', 'check']) {
     const v = p.flags.get(k)?.[0];
     if (v !== undefined) params[k] = v;
   }
+  if (p.flags.has('online')) params.online = true;
   const paths = p.flags.get('path');
   if (paths?.length) params.paths = paths;
   return params;
 }
 
 const REPAIR_USAGE =
-  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id>  [--dry-run]';
+  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages |clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, max 10>]  [--dry-run]';
 
 export interface AomIo {
   out(s: string): void;
@@ -149,6 +150,7 @@ const BOOLEAN_FLAGS = new Set([
   'wait',
   'docker',
   'dry-run',
+  'online',
   'keep-card',
   'investigation',
   'agree',
@@ -3203,12 +3205,47 @@ const VERBS: Record<string, Verb> = {
   repair: async (ctx, p) => {
     const action = p.positionals[0];
     if (!action) throw new UsageError(REPAIR_USAGE);
+    if (action === 'status') {
+      const id = one(p, 'id');
+      if (!id) throw new UsageError(REPAIR_USAGE);
+      const waitMin = Math.min(10, Math.max(0, Number(one(p, 'wait') ?? 0) || 0));
+      const now = ctx.now ?? Date.now;
+      const sleep = ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+      const until = now() + waitMin * 60_000;
+      for (;;) {
+        const s = (await rpc(ctx, 'devops.repair.status', { id })) as {
+          running?: boolean;
+          unknown?: boolean;
+          since?: string;
+          decision?: string;
+          report?: string;
+          error?: string;
+        };
+        if (s.running && now() < until) {
+          await sleep(5000);
+          continue;
+        }
+        if (s.running) {
+          ctx.io.out(`${id} is still running (since ${s.since}).\n`);
+          return 1;
+        }
+        if (s.unknown || s.error) {
+          ctx.io.out(
+            `${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted). A long repair cut short by a restart is put back with aom repair undo --id ${id}.`}\n`,
+          );
+          return 1;
+        }
+        ctx.io.out(`${s.report ?? JSON.stringify(s)}\n`);
+        return s.decision === 'done' || s.decision === 'nothing_to_do' ? 0 : 1;
+      }
+    }
     const r = (await rpc(ctx, 'devops.repair', {
       action,
       params: repairParamsOf(p),
       ...(has(p, 'dry-run') ? { dryRun: true } : {}),
-    })) as { id?: string; decision?: string; report?: string };
+    })) as { id?: string; decision?: string; report?: string; started?: boolean };
     ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
+    if (r.started) return 0;
     if (r.id && r.decision && r.decision !== 'refused' && action !== 'list')
       ctx.io.out(`Repair id: ${r.id}\n`);
     return r.decision === 'done' || r.decision === 'nothing_to_do' ? 0 : 1;

@@ -641,6 +641,12 @@ export async function sweepInstallCaches(
 /** One install per worktree at a time. */
 const running = new Set<string>();
 
+/** Does an `aom devops install` run in `dir` (or a folder inside it) right now? */
+export function installRunning(dir: string): boolean {
+  const key = resolve(dir);
+  return [...running].some((r) => r === key || r.startsWith(`${key}${sep}`));
+}
+
 /** What an install may leave behind besides the staged files: Yarn PnP state (node_modules go back per package folder). */
 const PNP_OUTPUTS = ['.pnp.cjs', '.pnp.loader.mjs', join('.yarn', 'install-state.gz')];
 
