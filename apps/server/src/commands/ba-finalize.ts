@@ -8,6 +8,7 @@ import { agentActor, cardMessage, projectScope } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import {
   finalizeTail,
+  orderGateRefusal,
   ownerApprovalLapse,
   ownerApprovalLapsedEvents,
   requirementGap,
@@ -158,6 +159,9 @@ export async function baFinalizeEvents(
         'Recorded. The code changed after the owner approved it, so nothing was merged: the card is back at the owner approval. Finish now.',
       action,
     };
+  // The order between cards: nothing lands before a card it depends on, nor untested after it landed.
+  const held = await orderGateRefusal(tx, card);
+  if (held) return { ok: false, error: held.message };
   // The requirement checklist gate (GWP-114): the BA's fresh checklist, else the reviewer's stored one.
   const fresh = input.checklist;
   const recorded: AppendInput[] = fresh

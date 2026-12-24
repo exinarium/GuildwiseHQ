@@ -26,7 +26,7 @@ import { agentCapBlocked } from '../provider-keys/caps.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { type AgentView, agentView, groupHoldSql, isCandidate } from './candidates.ts';
-import { dependencyStates } from './dependencies.ts';
+import { dependencyStates, orderRecheckDueSql } from './dependencies.ts';
 
 /**
  * How long a group's builder keeps the rest of it after its last build claim (hard clause, renewed on every claim; it only
@@ -247,7 +247,7 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         !card.worktree_card_id &&
         !card.investigation_only &&
         String(card.stage).startsWith('investigate') &&
-        (await dependencyStates(tx, card.id)).some((d) => !d.landed)
+        (await dependencyStates(tx, card.id)).some((d) => !d.landed && d.actsAs === 'code')
       )
         worktree.readOnly = true;
       if (stage.id === 'planning' && path === null && !card.worktree_card_id) worktree.readOnly = true;
@@ -351,6 +351,24 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       ],
       { tx },
     );
+    // A build sent back because an 'only the order' dependency landed after the card was verified starts on the working
+    // branch with that code, so the build's handoff checks run on it (the rule holds until the next build handoff). Once
+    // that rebase conflicted (a RebaseConflict after the latest re-check), the builder merges the working branch by hand
+    // as in any conflict: rebasing again would only hit the same conflict on every claim.
+    const recheckRebase =
+      card.stage === 'build' &&
+      worktree !== null &&
+      !worktree.created &&
+      !worktree.readOnly &&
+      !card.worktree_card_id &&
+      !!(await one(
+        tx,
+        `SELECT 1 AS due FROM cards c WHERE c.id = $1 AND ${orderRecheckDueSql('c')}
+            AND NOT EXISTS (SELECT 1 FROM events rc WHERE rc.stream_id = $2 AND rc.type = 'RebaseConflict'
+                              AND rc.seq > COALESCE((SELECT max(rd.seq) FROM events rd
+                                                      WHERE rd.stream_id = $2 AND rd.type = 'DependencyRecheckDue'), 0))`,
+        [card.id, streamId.card(card.id)],
+      ));
     return {
       cardId: card.id,
       agentId: a.id,
@@ -363,13 +381,14 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       // A classic card with a review verdict is not rebased before the stages after the review: the reviewed commit is
       // the one that is tested and landed (the landing itself rebases), as in the lean team flow.
       rebase:
-        (stage?.rebaseBefore ?? false) &&
-        !(
-          wf &&
-          isClassicVerdictWorkflow(wf.definition) &&
-          card.reviewed_sha &&
-          POST_REVIEW_STAGES.has(card.stage)
-        ),
+        recheckRebase ||
+        ((stage?.rebaseBefore ?? false) &&
+          !(
+            wf &&
+            isClassicVerdictWorkflow(wf.definition) &&
+            card.reviewed_sha &&
+            POST_REVIEW_STAGES.has(card.stage)
+          )),
       ...(syncMain ? { syncMain } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),

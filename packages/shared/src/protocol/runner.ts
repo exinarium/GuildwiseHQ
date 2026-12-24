@@ -452,6 +452,8 @@ export const ShiftBriefSchema = z.object({
         status: z.string(),
         /** The dependency's work is in the working branch (merged at Finalize, or done): it counts as satisfied. */
         landed: z.boolean().optional(),
+        /** 'code' (needs the code) or 'order' (only the order: the card is built now and merges after it). */
+        kind: z.enum(['code', 'order']).optional(),
       }),
     ),
     /** Files attached to the card: the runner copies them into a read-only folder next to the shift. */

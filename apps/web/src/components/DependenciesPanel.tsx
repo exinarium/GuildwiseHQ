@@ -1,20 +1,28 @@
-import type { CardDto } from '@aom/shared';
+import { type CardDto, DEPENDENCY_KIND_LABEL, dependencyKindOf } from '@aom/shared';
 import { Badge, Panel } from './ui.tsx';
 
 type Dependency = CardDto['dependencies'][number];
 
 const QA_STAGES = new Set(['qa_steps', 'manual_qa']);
 
-/** What a dependency's state means for this card: waiting for it, or its work is in the working branch. */
-export function dependencyLine(d: Dependency): { text: string; landed: boolean } {
+/**
+ * What a dependency's state means for this card: waiting for it, or its work is in the working branch. An 'only the
+ * order' dependency that has not landed does not hold the build: the card is built now and merges after it.
+ */
+export function dependencyLine(d: Dependency): { text: string; landed: boolean; orderOnly?: true } {
   if (d.status === 'cancelled') return { text: `${d.ref} cancelled`, landed: true };
   if (d.status === 'done') return { text: `${d.ref} landed`, landed: true };
   if (d.landed) {
     const where = d.stage && QA_STAGES.has(d.stage) ? 'in manual QA' : 'finalized, still open';
     return { text: `${d.ref} landed (${where})`, landed: true };
   }
+  if (dependencyKindOf(d.kind) === 'order')
+    return { text: `builds now; merges after ${d.ref} lands`, landed: false, orderOnly: true };
   return { text: `waiting for ${d.ref} to land`, landed: false };
 }
+
+/** "needs the code" / "only the order" (an older response without a kind reads as needs the code). */
+export const kindText = (d: Dependency): string => DEPENDENCY_KIND_LABEL[dependencyKindOf(d.kind)];
 
 /** "set by Ada · 24 Dec": who set the order and when (nothing for orders older than the record). */
 export function setByText(d: Dependency): string {
@@ -43,9 +51,14 @@ export function DependenciesPanel({ card }: { card: CardDto }) {
             const line = dependencyLine(d);
             return (
               <li key={d.cardId} data-testid="dependency-line" className="flex flex-wrap items-center gap-2">
-                <Badge tone={line.landed ? 'green' : 'amber'}>{line.landed ? 'Landed' : 'Waiting'}</Badge>
+                <Badge tone={line.landed ? 'green' : line.orderOnly ? 'blue' : 'amber'}>
+                  {line.landed ? 'Landed' : line.orderOnly ? 'Order only' : 'Waiting'}
+                </Badge>
                 <span>{line.text}</span>
                 <span className="text-muted">{d.title}</span>
+                <span className="text-muted" data-testid="dependency-kind">
+                  {kindText(d)}
+                </span>
                 {d.addedBy && (
                   <span className="text-muted" data-testid="dependency-set-by">
                     {setByText(d)}
