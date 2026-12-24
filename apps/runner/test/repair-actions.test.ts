@@ -5,6 +5,8 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -15,13 +17,13 @@ import { recordDevopsAudit } from '../src/devops/audit.ts';
 import { repairAuditFile } from '../src/devops/repair/audit.ts';
 import { pruneBackups } from '../src/devops/repair/backup.ts';
 import { markWorktree, statusPath, unquoteGitPath } from '../src/devops/repair/marks.ts';
-import { repairCardOf, repairDepsFor } from '../src/devops/repair/rpc.ts';
+import { repairCardOf, repairDepsFor, runnerInstallRoots } from '../src/devops/repair/rpc.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
 import type { RepairDeps } from '../src/devops/repair/types.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
 import { BranchMoves, runnerChain, runnerMoveNote, setBranchMoves } from '../src/git/branch-moves.ts';
 import { ruleA, setTipStore, TipStore } from '../src/git/pushable-tips.ts';
-import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
+import { cleanupTmp, makeConfig, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -620,6 +622,20 @@ describe('repair: backup retention', () => {
     const removed = await pruneBackups(f.dataDir, Date.now(), { maxBytes: 1 });
     expect(removed[0]).toBe(a.id);
   });
+
+  it('the runner prunes them at start too, not only before the next repair writes a backup', async () => {
+    const f = fixture();
+    f.commit('base.txt');
+    sh(f.wt, 'git', ['checkout', '-q', '--detach']);
+    f.commit('one.txt');
+    const r = await runRepair(f.deps, { action: 'worktree-reattach', params: {} });
+    expect(r.decision, r.report).toBe('done');
+    const { Runner } = await import('../src/runner.ts');
+    const runner = new Runner({ config: makeConfig('ws://127.0.0.1:9'), dataDir: f.dataDir });
+    expect(await runner.pruneRepairBackups()).toEqual([]);
+    expect(await runner.pruneRepairBackups(Date.now() + 31 * 24 * 3600 * 1000)).toEqual([r.id]);
+    expect(existsSync(join(f.dataDir, 'repairs', r.id))).toBe(false);
+  });
 });
 
 describe('repair: the rpc of a DevOps shift', () => {
@@ -671,11 +687,42 @@ describe('repair: the rpc of a DevOps shift', () => {
     expect(d.isDevops).toBe(true);
     expect(d.by).toEqual({ shiftId: 'shift-1', agentId: 'agent-1', requestId: 'req-1' });
     expect(d.protectedBranches).toContain('development');
-    expect(d.privateRoots).toEqual(['/data', '/policy']);
+    expect(d.privateRoots).toEqual(['/data', '/policy', ...runnerInstallRoots()]);
     expect(d.guard.secretRoots).toContain('/data/secrets');
     expect(repairDepsFor({ ...host, msg: msg({ agent: { agentId: 'a', isDevops: false } }) }).isDevops).toBe(
       false,
     );
+  });
+
+  it("puts the runner's own installation folder on the sign_in refusal list", () => {
+    const host = {
+      dataDir: '/data',
+      worktreesRoot: '/data/worktrees',
+      policyRoot: '/policy',
+      ledger: BranchLedger.forRoot(tmp()),
+      readOnlyScan: false,
+      cardShiftActive: () => false,
+    };
+    expect(repairDepsFor({ ...host, msg: msg(), installRoots: ['/opt/runner'] }).privateRoots).toEqual([
+      '/data',
+      '/policy',
+      '/opt/runner',
+    ]);
+    // an installed layout: <root>/<version>/aom-runner/dist/aom-runner.mjs with <root>/current pointing at it
+    const root = tmp('aom-install-');
+    const pkg = join(root, '1.2.3', 'aom-runner');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'dist', 'aom-runner.mjs'), '');
+    symlinkSync(pkg, join(root, 'current'));
+    expect(runnerInstallRoots(join(pkg, 'dist', 'aom-runner.mjs'))).toEqual([realpathSync(root)]);
+    // any other entry: the package folder it runs from
+    const other = tmp('aom-checkout-');
+    mkdirSync(join(other, 'runner', 'dist'), { recursive: true });
+    writeFileSync(join(other, 'runner', 'dist', 'cli.mjs'), '');
+    expect(runnerInstallRoots(join(other, 'runner', 'dist', 'cli.mjs'))).toEqual([
+      join(realpathSync(other), 'runner'),
+    ]);
+    expect(runnerInstallRoots(join(other, 'missing.mjs'))).toEqual([]);
   });
 
   it('drops repair entries the guard hook sends (only the runner writes them)', () => {
