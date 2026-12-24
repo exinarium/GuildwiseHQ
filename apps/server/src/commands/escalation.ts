@@ -9,6 +9,8 @@ import {
 } from '@aom/shared';
 import { ceoDecisionItemEvents } from '../ceo/decisions.ts';
 import { ceoActive, ceoReachable } from '../ceo/state.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
+import { routeConsultation } from '../consultations/routing.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
@@ -205,50 +207,30 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
   const agents = await onlineAgents(ctx, db, i);
   const { route: ceo, unreachable } = await ceoRoute(ctx, db, i);
   if (i.from === 'ba' || i.askerRole === 'ba') return ceo ?? desk;
-  if (i.from === 'raise') {
+  if (i.from === 'raise' && i.topic === 'requirements') {
+    // Requirements go to the BA as its own step (then the CEO), unless an active CEO decides in the BA's place.
     const topic = await topicRoute(db, i, agents, !!ceo || !!unreachable);
-    if (topic)
-      return topic.level === 'peer'
-        ? {
-            ...topic,
-            reason: {
-              code: topic.agentRole === 'architect' ? 'subject_architect' : 'subject_builder',
-              text: `${topic.agentName} fits the ${i.topic} question about the asking card`,
-              ...(topic.agentRole ? { role: topic.agentRole } : {}),
-            },
-          }
-        : topic;
+    if (topic) return topic;
   }
   if (i.from === 'raise' && i.via !== 'ba') {
-    // The card's previous holder (someone else's last handoff), then seniors of the asker's role.
-    const prev = i.cardId
-      ? await one<{ agent_id: string }>(
-          db,
-          `SELECT agent_id FROM card_handoffs WHERE card_id=$1 AND agent_id IS NOT NULL AND agent_id IS DISTINCT FROM $2
-            ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
-          [i.cardId, i.askerAgentId],
-        )
-      : undefined;
-    const holder = agents.find((a) => a.id === prev?.agent_id && a.role_key !== 'ba');
-    if (holder)
-      return {
-        ...asRoute(holder, 'peer'),
-        reason: {
-          code: 'previous_holder',
-          text: `${holder.name} held the asking card before`,
-          role: holder.role_key,
-        },
-      };
-    const senior = agents.find((a) => a.seniority === 'senior' && a.role_key === i.askerRole);
-    if (senior)
-      return {
-        ...asRoute(senior, 'peer'),
-        reason: {
-          code: 'senior_of_role',
-          text: `${senior.name} is a senior ${senior.role_key}, the asker's role`,
-          role: senior.role_key,
-        },
-      };
+    // GWP-615: the colleague who knows most (who designed, built, reviewed or tested the card; then the card's previous
+    // holder; then a senior of the fitting role), through the one router of consultations.
+    const route = await routeConsultation(ctx, db, {
+      orgId: i.orgId,
+      askerAgentId: i.askerAgentId,
+      askerRole: i.askerRole,
+      askerCardId: i.cardId,
+      subject: i.cardId ? { cardId: i.cardId } : {},
+      topic: i.topic ?? null,
+      ceoDecides: !!ceo || !!unreachable,
+      exclude: i.tried,
+    });
+    // Only a senior steps in for nobody on the card (today's rule): any agent of the role is left to the next step.
+    const picked = route && route.reason.code !== 'any_of_role' ? route : null;
+    const agent = picked ? agents.find((a) => a.id === picked.agentId) : undefined;
+    // With an active CEO the BA is skipped (the CEO decides what the BA used to answer).
+    if (picked && agent && !(agent.role_key === 'ba' && (ceo || unreachable)))
+      return { ...asRoute(agent, agent.role_key === 'ba' ? 'ba' : 'peer'), reason: picked.reason };
   }
   // With an active CEO the BA is skipped: the CEO decides what the BA used to answer from the ledger.
   if (ceo) return ceo;
@@ -468,6 +450,20 @@ export async function escalateEvents(
         { deskItemId: item.id },
       ),
     );
+  // GWP-615: a question passed on to a colleague is asked as a linked read-only consultation when it can be (the same
+  // colleague step as a new question); else today's question shift carries it.
+  if (route.level === 'peer' && route.routedAgentId && item.asked_by_agent_id)
+    await startColleagueStep(ctx, tx, {
+      orgId: item.org_id,
+      projectId: item.project_id ?? null,
+      cardId: item.card_id ?? null,
+      deskItemId: item.id,
+      askerAgentId: item.asked_by_agent_id,
+      colleagueAgentId: route.routedAgentId,
+      question: String(item.body || item.title),
+      options: ((item.options ?? []) as Array<{ label?: string }>).flatMap((o) => (o.label ? [o.label] : [])),
+      routing: route.reason ?? null,
+    });
   return { events, route };
 }
 

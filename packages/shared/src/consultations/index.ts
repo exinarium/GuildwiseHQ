@@ -161,6 +161,15 @@ export const ConsultShiftSchema = z.object({
   maxDepth: z.number().int().min(0),
   /** The org's reserved consult slots per workstation; the runner caps it at CONSULT_SLOTS_HARD_MAX. */
   slots: z.number().int().min(1),
+  /** GWP-615: a group or file-order conversation: shared turns, one outcome. */
+  group: z
+    .object({
+      participants: z.array(z.string().max(200)).max(10),
+      turnsLeft: z.number().int().min(0),
+      proposal: z.string().max(2400).nullable(),
+      agreed: z.array(z.string().max(200)).max(10),
+    })
+    .optional(),
 });
 export type ConsultShift = z.infer<typeof ConsultShiftSchema>;
 
@@ -188,6 +197,20 @@ export function renderConsultShift(c: ConsultShift): string {
     lines.push(
       `Round ${t.round}, ${t.role} ${t.author} (${t.kind}):\n${renderConsultationParts(t.parts, `Turn by ${t.author}`)}`,
     );
+  if (c.group) {
+    lines.push(
+      `This is a group conversation with ${c.group.participants.join(', ')}: you take turns (${c.group.turnsLeft} turn(s) left for the whole group), and it ends with one outcome when everyone agrees with the same proposal, when everyone votes no answer, or at the limit.`,
+    );
+    lines.push(
+      c.group.proposal
+        ? `Current proposal: ${c.group.proposal}\nAgreed so far: ${c.group.agreed.join(', ') || 'nobody'}.`
+        : 'There is no proposal yet.',
+    );
+    lines.push(
+      'End with exactly one of: `aom consult agree [--text "..."]` (agree with the current proposal), `aom consult answer --text "..."` or `aom consult decide --text "..."` (make a new proposal), or `aom consult no-answer --text "<why>"`.',
+    );
+    return lines.join('\n\n');
+  }
   lines.push(
     'End with exactly one of: `aom consult answer --text "..."`, `aom consult decide --text "..."`, `aom consult no-answer --text "<why>"`, or `aom consult clarify --text "<what you need to know>"`.',
   );

@@ -231,6 +231,15 @@ describe('aom consult', () => {
   });
 });
 
+describe('aom ceo act consult --group', () => {
+  it('is a switch: the next flag is not taken as its value', () => {
+    const p = parseArgs(['act', 'consult', '--group', '--agent', 'Ann', '--agent', 'Kim'], 'ceo');
+    expect(p.flags.get('group')).toEqual(['true']);
+    expect(p.flags.get('agent')).toEqual(['Ann', 'Kim']);
+    expect(p.positionals).toEqual(['act', 'consult']);
+  });
+});
+
 describe('aom consult ask --wait', () => {
   it('parses an optional duration', () => {
     expect(parseArgs(['ask', '--wait', '5m', '--agent', 'Kate'], 'consult').flags.get('wait')).toEqual([

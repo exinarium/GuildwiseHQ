@@ -6,6 +6,7 @@ import {
   groupTurnCap,
   stepGroupConsultation,
 } from '../src/consultations/group.ts';
+import { renderConsultShift } from '../src/consultations/index.ts';
 
 const base = (over: Partial<GroupState> = {}): GroupState => ({
   participants: ['a', 'b', 'c'],
@@ -89,5 +90,41 @@ describe('group consultation reducer', () => {
         noAnswer: [],
       }),
     ).toBeNull();
+  });
+});
+
+describe('the consult shift of a group', () => {
+  const shift = {
+    id: '00000000-0000-4000-8000-000000000001',
+    question: [{ kind: 'text' as const, text: 'Which cache layer?' }],
+    turns: [],
+    askedBy: 'Ada (ceo)',
+    subject: { project: 'GWP' },
+    deadlineAt: '2026-12-24T12:00:00.000Z',
+    roundsLeft: 2,
+    depth: 0,
+    maxDepth: 2,
+    slots: 1,
+  };
+  it('names the participants, the turns left, the proposal and how to agree; clarify is not offered', () => {
+    const text = renderConsultShift({
+      ...shift,
+      group: {
+        participants: ['Ann', 'Ivan', 'Kim'],
+        turnsLeft: 5,
+        proposal: '(answer) LRU',
+        agreed: ['Ann'],
+      },
+    });
+    expect(text).toContain('group conversation with Ann, Ivan, Kim');
+    expect(text).toContain('5 turn(s) left');
+    expect(text).toContain('Current proposal: (answer) LRU');
+    expect(text).toContain('aom consult agree');
+    expect(text).not.toContain('aom consult clarify');
+  });
+  it('a single consultation keeps its own ending lines', () => {
+    const text = renderConsultShift(shift);
+    expect(text).toContain('aom consult clarify');
+    expect(text).not.toContain('group conversation');
   });
 });

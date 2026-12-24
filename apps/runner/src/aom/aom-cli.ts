@@ -170,6 +170,7 @@ const BOOLEAN_FLAGS = new Set([
   'dev',
   'shell-check',
   'no-wait',
+  'group',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
