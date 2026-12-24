@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, platform, userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   APP_ERROR_TEXT,
   ClaudeAccountKeySchema,
@@ -11,6 +11,7 @@ import {
   devcontainerText,
   FORGE_LABELS,
   INTEGRATION_STATE_LABELS,
+  mergeCheckVerdict,
   RunnerPairRequestSchema,
 } from '@aom/shared';
 import { Command } from 'commander';
@@ -70,6 +71,9 @@ import { headlessAdapters, headlessEnv } from './integrations/headless.ts';
 import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
 import { createLogger } from './log.ts';
+import { MergeCheckClient } from './merge-check/client.ts';
+import { createMergeCheckService } from './merge-check/main.ts';
+import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
 import {
   exportPairingProof,
@@ -322,6 +326,51 @@ function devcontainer(path: string | undefined, opts: { server: string; name?: s
   process.stdout.write(
     devcontainerText({ name: opts.name ?? 'Guildwise workstation', serverUrl: opts.server, stacks }),
   );
+}
+
+/** `merge-check serve`: the service process (its own system unit; exits 0 when `current` moves to another version). */
+async function mergeCheckServe(opts: { dataDir?: string }): Promise<void> {
+  const { root, entries } = selectPairings(opts);
+  const paths = runnerPaths(root);
+  const log = createLogger(join(paths.logs, 'merge-check.log'));
+  const config = loadConfig(entryConfigPath(root, entries[0] as PairingEntry));
+  const layout = detectLayout(process.argv[1]);
+  const service = createMergeCheckService({
+    dataDir: root,
+    config,
+    version: RUNNER_VERSION,
+    packageDir: layout?.packageDir ?? resolve(dirname(process.argv[1] ?? '.'), '..'),
+    ...(layout ? { currentLink: layout.current } : {}),
+    log,
+  });
+  await service.recover();
+  await service.listen();
+  service.watchUpdates();
+  log.info(`merge-check ${RUNNER_VERSION} serving (${service.healthView().unavailable ?? 'ready'})`);
+  const stop = () => void service.stop().then(() => process.exit(0));
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+}
+
+async function mergeCheckStatus(opts: { dataDir?: string }): Promise<void> {
+  const root = resolveDataDir(opts.dataDir);
+  try {
+    const h = await new MergeCheckClient(mergeCheckSocket(root), 5_000).health();
+    console.log(JSON.stringify(h, null, 2));
+  } catch (err) {
+    console.error(
+      `the merge-check service does not answer: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exitCode = 1;
+  }
+}
+
+async function mergeCheckRun(opts: { dataDir?: string; job: string }): Promise<void> {
+  const root = resolveDataDir(opts.dataDir);
+  const job = JSON.parse(readFileSync(resolve(opts.job), 'utf8'));
+  const view = await new MergeCheckClient(mergeCheckSocket(root)).run(job);
+  console.log(JSON.stringify(view, null, 2));
+  process.exitCode = view.result && mergeCheckVerdict(view.result) === 'passed' ? 0 : 1;
 }
 
 async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> {
@@ -1959,6 +2008,25 @@ export function buildProgram(): Command {
     .option('--mock', 'enable the mock runtime for this process (also AOM_RUNNER_MOCK=1)')
     .option(...dataDirOpt)
     .action(start);
+  const mergeCheck = program
+    .command('merge-check')
+    .description('the merge-check service: test suites in a sealed box before a merge');
+  mergeCheck
+    .command('serve', { hidden: true })
+    .description('run the merge-check service (started by its own system unit)')
+    .option(...dataDirOpt)
+    .action(mergeCheckServe);
+  mergeCheck
+    .command('status')
+    .description('show whether the merge-check service runs, its limits and its queue')
+    .option(...dataDirOpt)
+    .action(mergeCheckStatus);
+  mergeCheck
+    .command('run', { hidden: true })
+    .description('submit a job (JSON file) to the local service and print the result')
+    .requiredOption('--job <file.json>', 'the job')
+    .option(...dataDirOpt)
+    .action(mergeCheckRun);
   program
     .command('status')
     .description('show configuration and process state (of every pairing)')

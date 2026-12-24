@@ -3280,6 +3280,47 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
   waits do not ask again (they report "waiting for your yes"), and a newer CI checks version replaces the older waiting
   item. A denied or expired item is asked again by the next run.
 
+### Merge check service (Linux with systemd)
+
+The merge check runs the confirmed unit suites on a card merged onto the newest working branch, before the merge. It is
+plain code in its own process (`aom-runner merge-check serve`), started by a second system unit next to the runner's:
+
+- **Install and update.** `guildwise-admin service install` writes `guildwise-runner-merge-check.service` (an instance:
+  `guildwise-runner-<name>-merge-check.service`) together with the runner unit; `service remove` removes both and
+  `service start|stop|restart` controls both. The unit is `PartOf` and `WantedBy` the runner unit, so it stops, starts
+  and restarts with it. It runs `<runner root>/current/aom-runner`, so a runner update also updates it: the service
+  watches `current` and, when it moves, puts the running job back in the queue and exits; systemd starts the new
+  version. A computer installed before the merge check gets the unit with `guildwise-admin fix merge-check-unit` (also
+  through `fix --needed`; `guildwise-runner doctor` shows the "Merge check" line with that fix).
+- **Limits.** Root sets the totals in the unit: `--merge-check-cpu` (`CPUQuota`, default half of the cores, at least
+  `100%`) and `--merge-check-memory` (`MemoryMax`, default a quarter of the RAM, at least 4G), with low CPU and IO
+  weights, so shifts keep their share. Each job gets its own cgroup below them (`Delegate=cpu memory pids`); the runner
+  config block `mergeCheck` (`cpus`, `memoryMb`, `pids`, `jobMinutes`, `tmpfsMb`, `concurrency`; whole numbers,
+  checked when the config is read) narrows a job, never above the
+  totals. A job over its time is killed as a whole (`cgroup.kill`) and reported `timed_out`, never green. A job that
+  runs out of memory is killed in its own cgroup and the service goes on (`OOMPolicy=continue`).
+- **Queue.** Jobs are kept under `<data>/merge-check/jobs/`. After a stop, crash or update the queue resumes and the job
+  that was running runs again from the start (after three cut attempts it ends `interrupted`); before that, what the cut
+  run left is removed: its cgroup, the box folder, and the checkout with its worktree entry in the clone. A result is
+  written only when the job is done, so a half-run is never green. Done jobs are kept 14 days (at most 500); a pruned
+  job's `refs/merge-check/<jobId>` pin is dropped from the clone.
+- **The box.** Merges run outside the box with hooks off; the tested commit is kept as `refs/merge-check/<jobId>`. The
+  tests run in a bubblewrap box built from an allow-list: system folders read-only, a throw-away checkout, a throw-away
+  `/tmp` and HOME (removed after each job), the toolchains and the package cache (writable only while dependencies are
+  installed). The toolchains are the agents' list (see "Agent toolchains": detected, `toolchainPaths`, `dotnetRoot`,
+  and DevOps-registered ones once pinned; never the DevOps tool prefix): their folders are bound read-only at the same
+  path, their bin folders go on `PATH` and their variables into the environment. A toolchain folder the box may not show
+  (a credential folder, the home itself, the runner data) is left out and named in the service log; so is an approved
+  program installed in such a folder. The home folder, sign-ins, SSH keys, the runner data and secrets are not there at all, the environment
+  carries no tokens, and there is no network except the project's declared test services. Inside, tests may start a
+  nested bubblewrap, use Unix sockets, start a throw-away Postgres and nginx, and run the approved `claude`, `codex`,
+  `gemini` and `opencode` programs (no sign-in). A program that is not installed is listed as missing in
+  `guildwise-runner merge-check status`.
+- **Elsewhere** (macOS, WSL without systemd, the background launcher) the service answers every job "unavailable" and
+  the run after the merge stays the only check. It never runs a job without its limits.
+- **Real-box tests** need a host outside any sandbox:
+  `AOM_BOX_REAL=1 pnpm --filter @aom/runner exec vitest run test/merge-check-box-real.test.ts`.
+
 ### Local test services
 
 A local test service is a loopback service (name, host, port) that a project's Owner declares in Project settings >

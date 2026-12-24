@@ -54,6 +54,7 @@ export const PREFLIGHT_CHECK_IDS = [
   'pnpm',
   'docker-daemon',
   'devops-box',
+  'merge-check',
   'docker-server-stack',
   'sealing-key',
   'repos',
@@ -87,5 +88,6 @@ export const PREFLIGHT_FIX_IDS = [
   'upgrade-to-wsl2',
   'userns-bwrap',
   'set-up-docker',
+  'merge-check-unit',
 ] as const;
 export type PreflightFixId = (typeof PREFLIGHT_FIX_IDS)[number];
