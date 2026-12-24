@@ -25,10 +25,12 @@ const PROJECT_COLUMNS: Record<string, string> = {
 
 /**
  * Removes every row that belongs to a project, in foreign-key order (the `ProjectDeleted` projector). Owned by the
- * project: its cards and everything hanging off them, its threads, desk items, ledger entries, schedules, feed and
- * research rows, repositories, vault registration and members. Other rows that merely point at its cards are detached
- * (a parent/worktree reference, a DevOps request, a workstation hold, an intake mapping). Idempotent: a rebuild replays it after the events
- * that created the rows.
+ * project: its cards and everything hanging off them (sub-workflow links included), its threads, desk items, ledger
+ * entries, consultations with their answerers, turns and refusals (the one case where a consultation is deleted),
+ * schedules, feed and research rows, graphs, repositories, vault registration and members. Other rows that merely
+ * point at its cards, Desk items or consultations are detached (a parent/worktree reference, a DevOps request, a
+ * workstation hold, an intake mapping, a ledger entry's source Desk item, a consultation of another project).
+ * Idempotent: a rebuild replays it after the events that created the rows.
  */
 export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void> {
   const P = [projectId];
@@ -54,6 +56,26 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
       WHERE project_id=$1 OR card_id IN (${cards})`,
     P,
   );
+  // Consultations (migrations 3070, 3072): the project's own go with their answerers, turns and refusals; one of
+  // another project (or of none) only loses its pointers into this project, nested ones included.
+  const consults = 'SELECT id FROM consultations WHERE project_id=$1';
+  await exec(tx, `UPDATE consultations SET parent_id = NULL WHERE parent_id IN (${consults})`, P);
+  for (const [col, doomed] of [
+    ['card_id', cards],
+    ['asker_card_id', cards],
+    ['desk_item_id', desk],
+    ['escalated_desk_item_id', desk],
+  ] as const) {
+    await exec(
+      tx,
+      `UPDATE consultations SET ${col} = NULL
+        WHERE ${col} IN (${doomed}) AND project_id IS DISTINCT FROM $1::uuid`,
+      P,
+    );
+  }
+  for (const t of ['consultation_answerers', 'consultation_turns', 'consultation_refusals'])
+    await exec(tx, `DELETE FROM ${t} WHERE consultation_id IN (${consults})`, P);
+  await exec(tx, 'DELETE FROM consultations WHERE project_id=$1', P);
   // Run environments and plans of the project (migrations 1890, 1900).
   await exec(tx, 'DELETE FROM backlog_items WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM backlog_item_cards WHERE project_id=$1', P);
@@ -69,11 +91,14 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(tx, 'DELETE FROM deploy_ops WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM deploy_target_moves WHERE project_id=$1', P);
   await exec(tx, 'UPDATE intakes SET mapped_project_id = NULL WHERE mapped_project_id=$1', P);
+  // A ledger entry the project does not own (`IS NOT TRUE`: an organization entry has no card, and NULL IN (...) is
+  // NULL) keeps its row and loses only its links into the project.
+  const notOwnedLedger = `(project_id IS NOT DISTINCT FROM $1::uuid OR card_id IN (${cards})) IS NOT TRUE`;
   await exec(
     tx,
     `UPDATE ledger_entries SET superseded_by = NULL
       WHERE superseded_by IN (SELECT id FROM ledger_entries WHERE project_id=$1 OR card_id IN (${cards}))
-        AND NOT (project_id IS NOT DISTINCT FROM $1::uuid OR card_id IN (${cards}))`,
+        AND ${notOwnedLedger}`,
     P,
   );
   // Phases, their follow-ups, deploy targets and the BA tasks (the follow-ups' DevOps requests belong to workstations).
@@ -94,6 +119,14 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(
     tx,
     `DELETE FROM card_dependencies WHERE card_id IN (${cards}) OR depends_on_card_id IN (${cards})`,
+    P,
+  );
+  // A sub-workflow run links two cards (possibly of two projects) and has no nullable key: the link goes when either
+  // side does (archiving the project already ended its children and released their parents).
+  await exec(
+    tx,
+    `DELETE FROM subworkflow_runs
+      WHERE parent_card_id IN (${cards}) OR child_card_id IN (${cards}) OR child_project_id=$1`,
     P,
   );
   await exec(tx, `DELETE FROM card_blockers WHERE card_id IN (${cards}) OR desk_item_id IN (${desk})`, P);
@@ -123,11 +156,15 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(tx, `DELETE FROM chat_archives WHERE thread_id IN (${threads})`, P);
   await exec(tx, `DELETE FROM chat_reads WHERE thread_id IN (${threads})`, P);
   await exec(tx, `DELETE FROM threads WHERE id IN (${threads})`, P);
+  // An entry of another project (or of the organization) recorded from one of this project's Desk items stays,
+  // without the link; the project's own entries go.
   await exec(
     tx,
-    `DELETE FROM ledger_entries WHERE project_id=$1 OR card_id IN (${cards}) OR source_desk_item_id IN (${desk})`,
+    `UPDATE ledger_entries SET source_desk_item_id = NULL
+      WHERE source_desk_item_id IN (${desk}) AND ${notOwnedLedger}`,
     P,
   );
+  await exec(tx, `DELETE FROM ledger_entries WHERE project_id=$1 OR card_id IN (${cards})`, P);
   await exec(tx, `DELETE FROM desk_items WHERE id IN (${desk})`, P);
   // Journeys of the project, in foreign-key order (step runs point at its cards).
   const instances = 'SELECT id FROM journey_instances WHERE project_id=$1';
@@ -197,6 +234,7 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     'release_ships',
     'release_proposals',
     'schedules',
+    'project_graphs',
   ]) {
     await exec(tx, `DELETE FROM ${t} WHERE project_id=$1`, P);
   }
