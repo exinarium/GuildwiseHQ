@@ -24,9 +24,9 @@ function oldRefused(runtime: string, role: RoleForRuntimeCheck, env: RuntimeEnvi
   if (!CLI_HARNESS_RUNTIMES.includes(runtime)) return false;
   // DevOps runs in the runner's safety box on opencode (GWP-443)
   if ((role.isDevops || role.roleKey === 'devops') && runtime === 'opencode') return false;
-  // and on Gemini and Codex in the runner's harness sandbox (GWP-509); Codex in its own sandbox stays refused
+  // and on Gemini in the runner's harness sandbox (GWP-509); Codex refused everywhere (GWP-576: its exec tool form)
   if ((role.isDevops || role.roleKey === 'devops') && (runtime === 'gemini' || runtime === 'codex'))
-    return runtime === 'codex' && env.harness === false;
+    return runtime === 'codex';
   // the CEO runs its restricted profile where the shell can be limited to aom (GWP-444)
   if (role.roleKey === 'ceo') return runtime === 'codex' && env.harness === false;
   if (role.isDevops || role.roleKey === 'devops') return true;
