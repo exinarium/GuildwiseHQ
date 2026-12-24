@@ -2,7 +2,13 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { type AgentPermissions, TEST_SERVICE_HOSTS, testServiceDomain } from '@aom/shared';
-import { HOME_SECRET_ENTRIES } from '../devops/home-secrets.ts';
+import {
+  captureSignInEnv,
+  HOME_SECRET_ENTRIES,
+  homeSecretGlobs,
+  homeSecretPaths,
+  ownerSignInDirs,
+} from '../devops/home-secrets.ts';
 import { commonDirFence, gitWriteScope, protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import {
   TEST_SERVICE_ROLES,
@@ -248,8 +254,28 @@ export const REGISTRY_DOMAINS = [
   'objects.githubusercontent.com',
 ];
 
+/** The folders a session is given to work in; no sign-in folder covering one of them is denied. */
+function ownDirs(ctx: Pick<ClaudePolicyContext, 'agentDir'>): string[] {
+  return [ctx.agentDir];
+}
+
 /** Credential stores in the real home that no agent has any business reading (devops/home-secrets.ts). */
 export const HOME_SECRETS: readonly string[] = HOME_SECRET_ENTRIES;
+
+/**
+ * Every concrete secret path in the real home: globs expanded, folders moved by the runner's own variables, and the
+ * owner-chosen account folders in `extra`. Never `join(home, entry)`: a glob entry would match nothing.
+ */
+export function homeSecretsOf(
+  realHome: string,
+  extra?: readonly string[],
+  own: readonly string[] = [],
+): string[] {
+  return homeSecretPaths(realHome, {
+    env: captureSignInEnv(),
+    extra: [...ownerSignInDirs(own), ...(extra ?? [])],
+  });
+}
 
 /**
  * Browsers (Playwright/Chromium) need `socket(AF_UNIX)`, which the Linux sandbox's seccomp filter blocks entirely
@@ -546,7 +572,7 @@ function sandboxBlock(
       ? denyAround(ctx.runnerRoot, ctx.cwd)
       : [ctx.runnerRoot]),
     ...(ctx.otherAgentTmps ?? []),
-    ...HOME_SECRETS.map((p) => join(ctx.realHome, p)),
+    ...homeSecretsOf(ctx.realHome, undefined, ownDirs(ctx)),
     ...(ctx.accountDirs ?? []),
     ...(ctx.policyDir ? [ctx.policyDir] : []),
     ...(profile.browser ? browserMask(ctx) : []),
@@ -762,10 +788,12 @@ function commonDenies(ctx: ClaudePolicyContext, configDir: string): string[] {
   return [
     ...RUNNER_PRIVATE.map((p) => `Read(${ruleAbs(join(ctx.runnerRoot, p))}/**)`),
     ...RUNNER_PRIVATE.map((p) => `Read(${ruleAbs(join(ctx.runnerRoot, p))})`),
-    ...HOME_SECRETS.flatMap((p) => [
-      `Read(${ruleAbs(join(ctx.realHome, p))}/**)`,
-      `Read(${ruleAbs(join(ctx.realHome, p))})`,
+    ...homeSecretsOf(ctx.realHome, undefined, ownDirs(ctx)).flatMap((p) => [
+      `Read(${ruleAbs(p)}/**)`,
+      `Read(${ruleAbs(p)})`,
     ]),
+    // a folder made after the session started (a new account folder) is caught by the glob rules
+    ...homeSecretGlobs(ctx.realHome).flatMap((g) => g.rules.map((r) => `Read(${ruleAbs(r)})`)),
     ...(ctx.accountDirs ?? []).flatMap((d) => [`Read(${ruleAbs(d)}/**)`, `Read(${ruleAbs(d)})`]),
     `Edit(${ruleAbs(configDir)}/**)`,
     ...ctx.addDirs.map((d) => `Edit(${ruleAbs(d)}/**)`),
@@ -897,7 +925,7 @@ export function scanSandboxBlock(
       ctx.runnerRoot,
       ...(ctx.otherAgentTmps ?? []),
       ...(ctx.accountDirs ?? []),
-      ...HOME_SECRETS.map((p) => join(ctx.realHome, p)),
+      ...homeSecretsOf(ctx.realHome, undefined, ownDirs(ctx)),
       '/var/run/docker.sock',
       '/run/docker.sock',
       '/run/containerd',
@@ -1678,7 +1706,7 @@ export function toolchainReadPaths(
     const p = resolve(raw.startsWith('~') ? join(realHome, raw.slice(1)) : raw);
     out.add(p);
   }
-  const secrets = HOME_SECRETS.map((s) => join(realHome, s));
+  const secrets = homeSecretsOf(realHome);
   return [...out].filter(
     (p) =>
       p !== '/' &&

@@ -14,7 +14,7 @@ import {
 import { type AccessRead, type GuardGitHubLimit, readGuardLimit } from '../forge/github-access.ts';
 import { boundAccess, checkGitHubRepo, type RepoOp, type RepoTarget } from '../forge/repo-limit.ts';
 import { redactSecrets } from '../redact.ts';
-import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
+import { homeSecretPaths, isHomeSecretPath } from './home-secrets.ts';
 
 /**
  * Guardrails of the DevOps engineer (the one agent that runs outside the OS sandbox, as the user). Enforced by a Claude
@@ -49,6 +49,8 @@ export interface GuardConfig {
   scratch?: string;
   /** Folders a scan may not read at all (the runner's secrets and keys), besides the user's own credential folders. */
   secretRoots?: string[];
+  /** Sign-in folders outside the fixed list: moved by the runner's variables, and the owner-chosen account folders. */
+  signInDirs?: string[];
   /** For a shift: its kind, copied into every audit entry. */
   shiftKind?: 'devops' | 'release_prep';
   /** Branches this session may not change at all (release prep: the release branch). Empty for devops shifts and chats. */
@@ -1079,7 +1081,7 @@ export function alwaysPathRefusal(
     ...(o.runnerRoot ? [resolve(o.runnerRoot)] : []),
     ...(o.policyRoot ? [resolve(o.policyRoot)] : []),
     ...(o.worktrees ? [resolve(o.worktrees)] : []),
-    ...HOME_SECRET_ENTRIES.map((e) => join(home, e)),
+    ...homeSecretPaths(home),
     ...SHELL_STARTUP.map((e) => join(home, e)),
   ];
   for (const p of sensitive) {
@@ -2412,39 +2414,13 @@ const SCAN_SPECS: Record<string, FlagSpec> = {
   },
 };
 
-/** Reads that would leak a credential, as path rules. */
-const SECRET_HOME_DIRS = [
-  '.ssh',
-  '.aws',
-  '.azure',
-  '.kube',
-  '.gnupg',
-  '.docker',
-  '.config/gcloud',
-  '.config/gh',
-  '.config/helm',
-  '.config/doctl',
-  '.config/rclone',
-  '.terraform.d',
-  '.vault-token',
-  '.netrc',
-  '.npmrc',
-  '.pypirc',
-  '.git-credentials',
-  '.gem/credentials',
-  '.config/git/credentials',
-  '.pgpass',
-  '.my.cnf',
-  '.claude',
-  '.claude.json',
-];
 const SECRET_FILE_NAMES =
   /(^|\/)(\.env(\.[^/]*)?|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks|kdbx)|credentials(\.json)?|secrets?\.(env|json|ya?ml)|secret\.env|\.netrc|\.pgpass|\.htpasswd|known_hosts|authorized_keys|service-?account[^/]*\.json)$/i;
 const ENV_TEMPLATES = /(^|\/)\.env\.(example|sample|template|dist|defaults)$/i;
 
 function secretDirs(cfg: GuardConfig): string[] {
   return [
-    ...SECRET_HOME_DIRS.map((d) => join(cfg.home, d)),
+    ...homeSecretPaths(cfg.home, { extra: cfg.signInDirs ?? [] }),
     ...(cfg.secretRoots ?? []),
     '/proc/self/environ',
     '/etc/shadow',
@@ -2467,6 +2443,8 @@ function secretPath(word: string, cwd: string, cfg: GuardConfig, recursive: bool
     const p = abs.replace(/\/+$/, '') || '/';
     if (/^\/proc\/[^/]+\/environ$/.test(p) || /^\/proc\/[^/]+\/(cmdline|fd)(\/|$)/.test(p)) return p;
     if (SECRET_FILE_NAMES.test(p) && !ENV_TEMPLATES.test(p)) return p;
+    // a folder made after the guard file was written (a new `*-gw-*` account folder) and a link into a secret folder
+    if (isHomeSecretPath(p, cfg.home, { extra: cfg.signInDirs ?? [] })) return p;
     for (const d of secretDirs(cfg)) {
       if (p === d || p.startsWith(`${d}/`)) return p;
       // searching a folder that contains a credential folder

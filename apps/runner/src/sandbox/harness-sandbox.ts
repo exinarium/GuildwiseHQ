@@ -1,5 +1,7 @@
 import { lstatSync, readlinkSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
+import { homeSecretsOf } from '../adapters/claude-policy.ts';
 import { gitAdminDirOf } from '../adapters/codex.ts';
 import { scanMasksFor } from '../adapters/read-only-dirs.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
@@ -144,6 +146,8 @@ export type HarnessMountInput = Omit<
   'proxySocket' | 'bridgePort' | 'hiddenFromShell'
 > & {
   proxySocket?: string;
+  /** The owner's real home (default: the OS user's): its secret paths are masked inside any folder bound from it. */
+  realHome?: string;
 };
 
 /**
@@ -289,6 +293,17 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
   for (const p of protectedGitPaths(i.cwd))
     if (inside(i.cwd, p) || i.gitDirs.some((g) => inside(g, p)))
       mounts.push({ kind: 'ro-bind', src: p, dest: p });
+  // A sign-in folder or credential file inside a bound folder (a folder bound from the owner's home) is hidden again:
+  // an empty tmpfs over a folder, /dev/null over a file.
+  const bound = mounts.filter((m) => m.kind === 'bind' || m.kind === 'ro-bind').map((m) => m.dest);
+  for (const s of homeSecretsOf(i.realHome ?? homedir(), undefined, [i.home])) {
+    if (!bound.some((b) => b !== s && inside(b, s))) continue;
+    try {
+      mounts.push(statSync(s).isDirectory() ? { kind: 'tmpfs', dest: s } : { kind: 'ro-null', dest: s });
+    } catch {
+      // not there: nothing to hide
+    }
+  }
   return mounts;
 }
 

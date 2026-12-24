@@ -290,6 +290,7 @@ import {
   type ToolGate,
 } from './devops/dependency-install.ts';
 import { redactCommand } from './devops/guard.ts';
+import { setOwnerSignInDirs } from './devops/home-secrets.ts';
 import {
   describeCacheRemovals,
   type JobCacheResult,
@@ -1237,6 +1238,12 @@ export class Runner {
       accounts: () => this.freshConfig().runtimes.gemini?.accounts ?? [],
       mainFolder: () => geminiMainFolder(this.freshConfig().runtimes.gemini, homedir()),
     });
+    // every owner-chosen account folder joins the one secret list (deny lists, Mac profiles, DevOps guard)
+    setOwnerSignInDirs(() => [
+      ...this.claudeAccounts.list().flatMap((a) => (a.configDir ? [a.configDir] : [])),
+      ...this.codexAccounts.list().map((a) => a.folder),
+      ...this.geminiAccounts.list().map((a) => a.folder),
+    ]);
     this.adapters =
       opts.adapters ??
       buildAdapters(

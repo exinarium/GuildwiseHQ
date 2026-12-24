@@ -23,6 +23,10 @@ export interface MacProfileInput {
   ipcSocket?: string;
   /** The Docker gatekeeper's socket (outer box with Docker allowed): the only Docker the box can reach. */
   dockerSocket?: string;
+  /** Folders no process in the box may read (the one list of home secrets, resolved). The outer level still reads `~/.ssh` and `~/.gitconfig`. */
+  hiddenReads?: readonly string[];
+  /** SBPL regexes for named account folders (`~/.codex-gw-<key>`), also those made later. */
+  hiddenReadPatterns?: readonly string[];
   /**
    * GWP-584: a DevOps release prep (outer level only): no git sign-in is readable, and the worktree's git pointer files
    * (`protectedGitPaths` inside the working folder, at least `<worktree>/.git`) are never writable.
@@ -93,6 +97,17 @@ export const MAC_SYSTEM_READ: readonly string[] = [
   '/private/var/db/timezone',
 ];
 
+/** The extra deny of the DevOps profile (Seatbelt: the last matching rule wins, so what the level reads on purpose stays out). */
+function devopsHiddenReads(i: MacProfileInput): string[] {
+  const keep = i.level === 'outer' ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : [];
+  const paths = (i.hiddenReads ?? []).filter((p) => !keep.some((k) => p === k || p.startsWith(`${k}/`)));
+  const items = [
+    ...paths.map((p) => `(subpath ${lit(p)})`),
+    ...(i.hiddenReadPatterns ?? []).map((p) => `(regex #"${p.replaceAll('"', '\\"')}")`),
+  ];
+  return items.length ? [`(deny file-read* ${items.join(' ')})`] : [];
+}
+
 export function macDevopsProfile(i: MacProfileInput): string {
   // fail closed: the narrowing exists for the outer box only
   if (i.releasePrep && i.level !== 'outer') throw new Error('release prep runs only in the outer box');
@@ -122,6 +137,7 @@ export function macDevopsProfile(i: MacProfileInput): string {
       ? [`(deny file-write* ${subpaths(i.releasePrep.gitPointers)})`]
       : []),
     `(deny file-read* (subpath ${lit(`${i.home}/.claude`)}) (literal ${lit(`${i.home}/.claude.json`)}) (subpath ${lit(`${i.home}/Library/Keychains`)}))`,
+    ...devopsHiddenReads(i),
     // GWP-584, GWP-600: no git sign-in is readable in a release prep or the CEO read box, whatever the read list holds
     ...(i.releasePrep || i.gitCredentials === false
       ? [`(deny file-read* ${subpaths(MAC_GIT_SIGN_IN_ENTRIES.map((e) => `${i.home}/${e}`))})`]

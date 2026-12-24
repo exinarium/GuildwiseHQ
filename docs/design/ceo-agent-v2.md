@@ -257,7 +257,8 @@ The snapshot reuses `queries/desk.ts`, `hr/metrics.ts`, `reporter/digest.ts`, `q
 | Source | Hook | Urgency |
 | --- | --- | --- |
 | Desk item created or question routed to `desk` | the existing routing interceptor: when the CEO is active, held and urgent items go to the CEO instead of the BA's `desk_triage`/`urgent_note` | as today: urgent at once, others batched |
-| Signal raised or updated (`loop`, `blocked` > 4 h, `unclaimed`, `rework`, `finalize_failures`, `repeated_approval`, `budget`) | `BaSignalRaised`/`Updated` subscription | the signal's urgency |
+| Signal raised or updated (`loop`, `blocked` > 4 h, `rework`, `finalize_failures`, `repeated_approval`, `budget`) | `BaSignalRaised`/`Updated` subscription | the signal's urgency |
+| Unclaimed cards (one condition per organization: the set of cards and their stage and workability level) | the operator loop, every 5 min, only when the set grows, a card's state changes, or a deadline falls due; a known set is held back and listed under "Still open" in the next brief. A changed set wakes about the first new card; a wake the queue holds back (one already waiting on that card, or Ada acted on it in the last 30 min) is not remembered, so the next pass asks again | normal (urgent when `unclaimed` is in `urgentSignals`) |
 | Watchdog stopped a shift, or the shift ended `timeout`/`crashed` twice for an agent | `ShiftEnded` subscription | normal |
 | `claude_auth_expired`, `mcp_needs_sign_in`, workstation offline > 1 h with queued work | notice creation | urgent |
 | `TesterBottleneck`; HR recommendation generated | events | normal |
@@ -271,6 +272,8 @@ The snapshot reuses `queries/desk.ts`, `hr/metrics.ts`, `reporter/digest.ts`, `q
 **Batching**: the normal window is 5 min (configurable 1–60). Urgent wakes start at once and absorb every pending wake. One CEO shift at a time per org.
 
 **Caps**: `maxWakesPerHour` (default 12). Beyond the cap, wakes wait for the next slot, and a stuck backlog over 1 h falls back (§5.4).
+
+**Counts**: every wake is counted per reason and hour in `ceo_wake_counts` (`woken` or `held`); `aom ceo snapshot --section wakes` shows the last 48 hours.
 
 **Dedup**: `(org, subject, reason)` coalesce while pending. A subject the CEO acted on in the last 30 min is not woken again for the same reason unless it escalates (loop guard).
 

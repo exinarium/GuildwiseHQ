@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { OPERATOR, type OperatorEntry, type OperatorKind, type OperatorOutcome } from '@aom/shared';
+import {
+  OPERATOR,
+  type OperatorEntry,
+  type OperatorKind,
+  type OperatorOutcome,
+  type WakeMemory,
+} from '@aom/shared';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { triageEntriesOfPeriod } from './backlog-triage.ts';
 
@@ -11,6 +17,24 @@ export interface LogRow {
   kind: OperatorKind;
   outcome: OperatorOutcome;
   verdict: string;
+  first_seen_at: Date;
+  wake_state: string | null;
+  wake_members: WakeMemory['members'] | null;
+  woke_at: Date | null;
+}
+
+const LOG_ROW_COLUMNS = 'id, key, kind, outcome, verdict, first_seen_at, wake_state, wake_members, woke_at';
+
+/**
+ * What Ada was last told about the row's condition. A `woke_ada` row from before the memory was kept counts as woken at
+ * its first sighting with no known state; any other row never woke her (null: the condition is new to her).
+ */
+export function memoryOf(row: LogRow): WakeMemory | null {
+  const members = row.wake_members ?? {};
+  if (row.woke_at || row.wake_state !== null || Object.keys(members).length)
+    return { state: row.wake_state, members, wokeAt: iso(row.woke_at) };
+  if (row.outcome === 'woke_ada') return { state: null, members: {}, wokeAt: iso(row.first_seen_at) };
+  return null;
 }
 
 export interface NewLogRow {
@@ -33,8 +57,23 @@ export interface NewLogRow {
 export async function openRow(db: Queryable, orgId: string, key: string): Promise<LogRow | undefined> {
   return one<LogRow>(
     db,
-    `SELECT id, key, kind, outcome, verdict FROM ceo_operator_log WHERE org_id=$1 AND key=$2 AND status='open'`,
+    `SELECT ${LOG_ROW_COLUMNS} FROM ceo_operator_log WHERE org_id=$1 AND key=$2 AND status='open'`,
     [orgId, key],
+  );
+}
+
+/** The latest row of a key closed within the cool-down (its memory says what Ada was told before it cleared). */
+export async function lastClosedWithinCooldown(
+  db: Queryable,
+  orgId: string,
+  key: string,
+  now: Date,
+): Promise<LogRow | undefined> {
+  return one<LogRow>(
+    db,
+    `SELECT ${LOG_ROW_COLUMNS} FROM ceo_operator_log WHERE org_id=$1 AND key=$2 AND status='closed' AND closed_at > $3
+      ORDER BY closed_at DESC LIMIT 1`,
+    [orgId, key, new Date(now.getTime() - OPERATOR.cooldownHours * 3_600_000)],
   );
 }
 
@@ -45,20 +84,25 @@ export async function closedWithinCooldown(
   key: string,
   now: Date,
 ): Promise<boolean> {
-  return !!(await one(
-    db,
-    `SELECT 1 FROM ceo_operator_log WHERE org_id=$1 AND key=$2 AND status='closed' AND closed_at > $3 LIMIT 1`,
-    [orgId, key, new Date(now.getTime() - OPERATOR.cooldownHours * 3_600_000)],
-  ));
+  return !!(await lastClosedWithinCooldown(db, orgId, key, now));
 }
 
-export async function insertRow(db: Queryable, r: NewLogRow, now: Date): Promise<string> {
+const memoryParams = (m: WakeMemory | undefined) =>
+  m ? [m.state, JSON.stringify(m.members), m.wokeAt] : [null, '{}', null];
+
+export async function insertRow(
+  db: Queryable,
+  r: NewLogRow,
+  now: Date,
+  memory?: WakeMemory | undefined,
+): Promise<string> {
   const id = randomUUID();
   await exec(
     db,
     `INSERT INTO ceo_operator_log (id, org_id, project_id, key, kind, status, verdict, outcome, saw, did, why,
-       subject_kind, subject_id, link_label, ceo_action_id, level, first_seen_at, last_seen_at)
-     VALUES ($1,$2,$3,$4,$5,'open',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)
+       subject_kind, subject_id, link_label, ceo_action_id, level, first_seen_at, last_seen_at,
+       wake_state, wake_members, woke_at)
+     VALUES ($1,$2,$3,$4,$5,'open',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18::jsonb,$19)
      ON CONFLICT (org_id, key) WHERE status = 'open' DO NOTHING`,
     [
       id,
@@ -77,17 +121,31 @@ export async function insertRow(db: Queryable, r: NewLogRow, now: Date): Promise
       r.actionId ?? null,
       r.level,
       now,
+      ...memoryParams(memory),
     ],
   );
   return id;
 }
 
-/** The verdict changed while the row was open (the owner moved a switch): the row is brought up to date in place. */
-export async function updateRow(db: Queryable, id: string, r: NewLogRow, now: Date): Promise<void> {
+/**
+ * The verdict changed while the row was open (the owner moved a switch), or Ada was woken again: the row is brought up
+ * to date in place. A memory is written only with a wake that was sent; without one the row keeps what it remembers.
+ */
+export async function updateRow(
+  db: Queryable,
+  id: string,
+  r: NewLogRow,
+  now: Date,
+  memory?: WakeMemory | undefined,
+): Promise<void> {
   await exec(
     db,
     `UPDATE ceo_operator_log SET verdict=$2, outcome=$3, saw=$4, did=$5, why=$6, subject_kind=$7, subject_id=$8,
-       link_label=$9, ceo_action_id=$10, level=$11, last_seen_at=$12 WHERE id=$1`,
+       link_label=$9, ceo_action_id=$10, level=$11, last_seen_at=$12,
+       wake_state=CASE WHEN $13 THEN $14 ELSE wake_state END,
+       wake_members=CASE WHEN $13 THEN $15::jsonb ELSE wake_members END,
+       woke_at=CASE WHEN $13 THEN $16::timestamptz ELSE woke_at END
+     WHERE id=$1`,
     [
       id,
       r.verdict,
@@ -101,7 +159,44 @@ export async function updateRow(db: Queryable, id: string, r: NewLogRow, now: Da
       r.actionId ?? null,
       r.level,
       now,
+      !!memory,
+      ...memoryParams(memory),
     ],
+  );
+}
+
+/** Ada already knows the condition: the row remembers what it looks like now, with no wake. */
+export async function rememberRow(
+  db: Queryable,
+  id: string,
+  memory: WakeMemory,
+  saw: string,
+  now: Date,
+): Promise<void> {
+  await exec(
+    db,
+    `UPDATE ceo_operator_log SET last_seen_at=$2, saw=$3, wake_state=$4, wake_members=$5::jsonb WHERE id=$1`,
+    [id, now, saw, memory.state, JSON.stringify(memory.members)],
+  );
+}
+
+/** The conditions still open that Ada was told of, or that wait for the owner, oldest first (for her brief). */
+export async function openConditions(db: Queryable, orgId: string, limit = 20) {
+  return rows<{
+    key: string;
+    kind: string;
+    outcome: string;
+    saw: string;
+    subject_kind: string | null;
+    subject_id: string | null;
+    first_seen_at: Date;
+    woke_at: Date | null;
+  }>(
+    db,
+    `SELECT key, kind, outcome, saw, subject_kind, subject_id, first_seen_at, woke_at FROM ceo_operator_log
+      WHERE org_id=$1 AND status='open' AND outcome IN ('woke_ada','reported','left_for_owner')
+      ORDER BY first_seen_at, key LIMIT $2`,
+    [orgId, limit],
   );
 }
 

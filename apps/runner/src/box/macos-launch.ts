@@ -14,7 +14,13 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathLimitedEditRefusal } from '@aom/shared';
 import { type HarnessLaunch, type LaunchedHarness, SHELL_DOMAINS } from '../adapters/harness-session.ts';
-import { HOME_SECRET_ENTRIES as HOME_SECRETS } from '../devops/home-secrets.ts';
+import {
+  captureSignInEnv,
+  homeSecretGlobs,
+  homeSecretPaths,
+  ownerSignInDirs,
+  type SignInEnv,
+} from '../devops/home-secrets.ts';
 import { protectedGitPaths } from '../git/harden.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, type Mount, proxyEnv } from '../sandbox/harness-sandbox.ts';
@@ -88,7 +94,13 @@ export async function launchMacBox(o: {
   });
   const bridge = await startTcpBridge(join(dir, 'p.sock'));
   const file = join(dir, `devops-${o.profile.level}.sb`);
-  writeFileSync(file, macDevopsProfile({ ...o.profile, proxyPort: bridge.port }), { mode: 0o600 });
+  const hiddenReads = o.profile.hiddenReads ?? homeSecretPaths(o.profile.home, { env: captureSignInEnv() });
+  const hiddenReadPatterns = o.profile.hiddenReadPatterns ?? macHiddenReadPatterns(o.profile.home);
+  writeFileSync(
+    file,
+    macDevopsProfile({ ...o.profile, hiddenReads, hiddenReadPatterns, proxyPort: bridge.port }),
+    { mode: 0o600 },
+  );
   return {
     command: macBoxCommand(file, o.cmd, bridge.port),
     port: bridge.port,
@@ -167,44 +179,26 @@ export interface MacScopedLaunch extends Omit<HarnessLaunch, 'cmd'> {
   missing?: () => string | null;
 }
 
-/** Login folders of the runtimes the runner drives: never readable from any macOS box (the runner copies what it needs). */
-export const MAC_RUNTIME_LOGIN_ENTRIES: readonly string[] = [
-  '.gemini',
-  '.codex',
-  '.config/opencode',
-  '.local/share/opencode',
-  'Library/Application Support/opencode',
-];
-
-/** The reads every macOS box hides: the runner's data dir, the owner's secrets and runtime logins, and `extra`. */
+/**
+ * The reads every macOS box hides: the runner's data dir, every sign-in folder of the one list of home secrets (the other AI
+ * tools included, the folders moved by the runner's variables, `~/.<tool>-gw-<key>` account folders), and `extra` (the
+ * owner-chosen account folders). `env` is the runner's own environment, never an agent's.
+ */
 export function macHiddenReads(
   root: string,
   realHome: string,
-  env: NodeJS.ProcessEnv,
+  env: NodeJS.ProcessEnv | SignInEnv,
   extra: string[] = [],
 ): string[] {
-  const fromEnv = [
-    env.GEMINI_CLI_HOME && join(env.GEMINI_CLI_HOME, '.gemini'),
-    env.CODEX_HOME,
-    env.XDG_CONFIG_HOME && join(env.XDG_CONFIG_HOME, 'opencode'),
-    env.XDG_DATA_HOME && join(env.XDG_DATA_HOME, 'opencode'),
-  ].filter((p): p is string => !!p);
+  const all = [...ownerSignInDirs(), ...extra];
   return [
-    ...new Set([
-      root,
-      ...HOME_SECRETS.map((p) => join(realHome, p)),
-      ...MAC_RUNTIME_LOGIN_ENTRIES.map((p) => join(realHome, p)),
-      ...fromEnv,
-      ...extra,
-    ]),
+    ...new Set([root, ...homeSecretPaths(realHome, { env: captureSignInEnv(env), extra: all }), ...all]),
   ];
 }
 
-const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** SBPL regexes for the named login account folders (`~/.gemini-gw-<key>`, `~/.codex-gw-<key>`), also those added later. */
+/** SBPL regexes for the named account folders (`~/.gemini-gw-<key>` and the like), also those made later. */
 export function macHiddenReadPatterns(realHome: string): string[] {
-  return [`^${reEscape(realHome)}/\\.(gemini|codex)-gw-[^/]+(/|$)`];
+  return homeSecretGlobs(realHome).map((g) => g.sbpl);
 }
 
 /**
