@@ -23,6 +23,7 @@ import {
   CAPABILITY_REGISTRY_FEATURE,
   CEO_DIAGNOSTICS_CAPABILITY,
   CEO_FULL_POWER_CAPABILITY,
+  CEO_READ_BOX_CAPABILITY,
   CHAT_ACCOUNTS_CAPABILITY,
   CHAT_ACTIVITY_FEATURE,
   CHECKS_CAPABILITY,
@@ -3696,10 +3697,24 @@ export class Runner {
         ...(this.freshConfig().ceo.fullPower ? [CEO_FULL_POWER_CAPABILITY] : []),
         // Logs and status of this workstation for the CEO (`runner.diagnostics`, `aom runner logs|status`).
         CEO_DIAGNOSTICS_CAPABILITY,
+        // GWP-600: a woken CEO shift can read in the runner's read box here (narrower than full power; no local opt-in)
+        ...(this.ceoReadBoxReady() ? [CEO_READ_BOX_CAPABILITY] : []),
       ],
       maxRunEnvironments: this.freshConfig().maxRunEnvironments,
       integrationsVersion: INTEGRATIONS_VERSION,
     };
+  }
+
+  /** GWP-600: some runtime here can start the CEO read box now (its own check; any error counts as no). */
+  private ceoReadBoxReady(): boolean {
+    for (const a of this.adapters.values()) {
+      try {
+        if (a.ceoReadBoxMissing && a.ceoReadBoxMissing() === null) return true;
+      } catch {
+        // a failing check is a missing box
+      }
+    }
+    return false;
   }
 
   private async rescan(): Promise<void> {

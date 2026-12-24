@@ -237,6 +237,7 @@ const modelAction: ActionDef<z.infer<typeof ModelP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s model is not changed this way` };
@@ -301,6 +302,7 @@ const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s seniority is not changed this way` };
@@ -343,6 +345,7 @@ const allow: ActionDef<z.infer<typeof AllowP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s projects are not set this way` };
@@ -382,6 +385,7 @@ const bench: ActionDef<z.infer<typeof AgentOnlyP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name} cannot be benched` };
@@ -418,6 +422,7 @@ const retire: ActionDef<z.infer<typeof AgentOnlyP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name} cannot be retired this way` };
@@ -813,7 +818,14 @@ const applyRec: ActionDef<z.infer<typeof RecP>> = {
     const listed = (await listRecommendations(env.ctx, who(env))).find((l) => l.rec.id === p.id);
     if (!listed) return refuse('that recommendation no longer applies');
     const rec = listed.rec;
-    const base = { subjectKind: 'hr', subjectId: rec.id, subjectLabel: truncate(rec.title, 120) };
+    // GWP-600: a recommendation about the CEO's own agent is a change to its own rights (the owner-only floor records it)
+    const target = (rec.action as { agentId?: string }).agentId;
+    const base = {
+      subjectKind: 'hr',
+      subjectId: rec.id,
+      subjectLabel: truncate(rec.title, 120),
+      ...(target ? { targetAgentId: target } : {}),
+    };
     if (rec.action.type === 'none' || !rec.canApply)
       return { ...base, refuse: 'this recommendation is advice only' };
     return { ...base, classOverride: REC_CLASS[rec.action.type] ?? 'hr.apply_recommendation', data: { rec } };

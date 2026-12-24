@@ -140,6 +140,7 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
+import { ceoReadRepos, type ShiftProfile, selectShiftProfile } from '../ceo/profile.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
@@ -2911,10 +2912,24 @@ export class ShiftSupervisor {
       ) ?? [];
     // The project's reference repositories (read-only), for a card shift and a BA task shift (the server sends repositories
     // there only for a repository-scoping task given to an architect); only clones this runner found itself.
+    // GWP-600: a woken CEO shift reads in the runner's read box (the batch's project clones only); chosen from the message's
+    // kind, agent and the server's `ceo.readBox` and this runtime's own check, never from any text of the batch
+    const ceoProfile: ShiftProfile =
+      msg.kind === 'ceo'
+        ? selectShiftProfile(msg, {
+            readBoxAvailable: () =>
+              adapter.ceoReadBoxMissing?.() ??
+              (adapter.ceoReadBoxMissing ? null : 'this runtime has no read box'),
+          })
+        : { kind: 'restricted' };
+    if (msg.kind === 'ceo' && msg.ceo?.readBox)
+      this.log.info(
+        `shift ${msg.shiftId}: ${ceoProfile.kind === 'read_box' ? 'CEO read box' : `restricted: ${ceoProfile.why ?? 'not offered'}`}`,
+      );
     const registeredFolders =
-      msg.kind === 'card' || msg.kind === 'ba_task'
+      msg.kind === 'card' || msg.kind === 'ba_task' || ceoProfile.kind === 'read_box'
         ? await resolveReadRepos(
-            msg.readRepos,
+            msg.kind === 'ceo' ? ceoReadRepos(msg.readRepos) : msg.readRepos,
             {
               findRepo: this.deps.findRepo,
               ...(this.deps.findLocal ? { findLocal: this.deps.findLocal } : {}),
@@ -2948,7 +2963,10 @@ export class ShiftSupervisor {
     );
     if (msg.kind === 'card')
       texts.instructions += `\n${renderReadableFolders(mergeReadFolders(readFolders, vaultReadFolder), { workingDir: cwd })}\n`;
-    else if (msg.kind === 'ba_task' && registeredFolders.length + vaultReadFolder.length > 0)
+    else if (
+      (msg.kind === 'ba_task' || ceoProfile.kind === 'read_box') &&
+      registeredFolders.length + vaultReadFolder.length > 0
+    )
       texts.instructions += `\n${renderReadableFolders(mergeReadFolders(registeredFolders, vaultReadFolder), { workingDir: cwd })}\n`;
     else if (vaultReadFolder.length > 0)
       texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
@@ -3338,6 +3356,9 @@ export class ShiftSupervisor {
           : {}),
         ...(s.scratchClone ? { boxReadOnly: s.scratchClone.protectedPaths } : {}),
         ...(s.browserMcp ? { browserMcp: true as const } : {}),
+        ...(ceoProfile.kind === 'read_box'
+          ? { ceoReadBox: true, ceoReadClones: registeredFolders.map((f) => f.path) }
+          : {}),
         ...(s.devopsMode === 'outside'
           ? {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),

@@ -38,6 +38,13 @@ import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import type { GrantContext } from '../box/folder-check.ts';
 import { GUARDED_MARKER, writeDevopsGuardShell } from '../box/guard-shell.ts';
 import {
+  type HarnessBoxCli,
+  harnessDevopsWork,
+  launchHarnessDevopsBox,
+  modelRouteProblem,
+  modelRouteRefusal,
+} from '../box/harness-devops-box.ts';
+import {
   type BoxPlanInput,
   boxSandbox,
   MODEL_UPSTREAM,
@@ -293,9 +300,7 @@ export function opencodeBoxProviderConfig(p: ProviderConfig, plan: ModelProxyPla
 
 /** GWP-564: the refusal of a DevOps box whose audited model route cannot be set up (it never runs without it). */
 export function opencodeModelRouteRefusal(provider: string, why: string): Error {
-  return new Error(
-    `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], `the runner could not set up the audited model route for ${provider || 'the provider'} (${why}), and DevOps never runs without it`)}`,
-  );
+  return modelRouteRefusal(provider, why);
 }
 
 // ------------------------------------------------------------------------------------------------ permissions
@@ -386,11 +391,7 @@ type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsB
 
 /** GWP-519: the DevOps work a shift start asks of opencode; `unboxed`: a DevOps shift with no box request. */
 export function opencodeDevopsWork(input: DevopsShiftInput): DevopsWork | 'unboxed' {
-  if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep') return 'prep';
-  // GWP-563: a read-only scan runs only in the inner box; one that is not boxed there is refused as unboxed
-  if (input.devopsGuard?.readOnlyScan) return input.boxRequestId && input.devopsBox ? 'scan' : 'unboxed';
-  if (!input.boxRequestId) return 'unboxed';
-  return input.devopsBox ? 'box' : 'outer';
+  return harnessDevopsWork(input);
 }
 
 /**
@@ -915,13 +916,9 @@ export class OpencodeAdapter implements RuntimeAdapter {
   /** GWP-564: why the audited model route of `p` cannot be built (a dry plan without an observer), or null. */
   private modelRouteProblem(p: ProviderConfig, model: string): string | null {
     const m = this.boxModelCredential(p, model);
-    if ('problem' in m) return m.problem;
-    try {
-      modelProxyPlan(m.cred, m.upstream ?? MODEL_UPSTREAM, { serverTools: 'none' });
-      return null;
-    } catch (e) {
-      return e instanceof Error ? e.message : 'the model route could not be built';
-    }
+    return modelRouteProblem(
+      'problem' in m ? { provider: p.id, problem: m.problem } : { provider: p.id, ...m, shellTools: [] },
+    );
   }
 
   /** GWP-519: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
@@ -954,435 +951,104 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   /**
-   * GWP-443: a DevOps request shift or chat turn in the runner's inner safety box (the same plan as Claude Code's inner box):
-   * an empty read-only root, only the request folder, the box's config dir and tmp writable, plus the remembered Always
-   * folders bound by their checked fd and recorded before the bind; the project's clones read-only; card worktrees not
-   * mounted; no Docker; the model only through the proxy's routes (no key in the box). Fails closed.
-   *
-   * GWP-518: a shift without `devopsBox` (approved work) gets the outer box: the real home read-only, the card worktrees read-only, once and Always folders bound by fd,
-   * and the DevOps guard shell over the box's bash, so every command the CLI starts is judged by the same guard, guard file and
-   * audit as Claude Code's hook.
-   *
-   * GWP-565: the outer box also gets, each only where its own protection opens (as Claude Code's outer box, the same helpers):
-   * Docker only through the runner's gatekeeper (its socket folder read-only in the box, `DOCKER_HOST` only to it), and the
-   * write in the DevOps tools folder (`devops` read-write by checked fd, pinned versions read-only). The inner box and chats
-   * never get either.
-   *
-   *
-   * GWP-563: a read-only scan (`devopsGuard.readOnlyScan`) is always the inner level, with no write grant, Docker, tool write
-   * or outer egress (refused, never narrowed), and the guard shell holding the scan allowlist and its audit; its scratch is
-   * the request folder. Release prep runs outside any box and is refused before this.
+   * GWP-443/518/563/564/565/566: opencode as the one DevOps launcher (box/harness-devops-box.ts) starts it: the model's
+   * provider only through the audited model route (its key the route's bearer), the instructions in `AGENTS.md`, the
+   * inline config with the box's permission section, and the stream parser with the proxy's view of auth failures and limits.
    */
-  private async startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
-    const shift = chat ? undefined : (input as ShiftStartInput);
-    const scan = shift?.devopsGuard?.readOnlyScan === true;
-    // a scan is always the inner level
-    const outer = shift !== undefined && !shift.devopsBox && !scan;
-    // the levels with the guard shell: the outer box, and a scan in the inner box
-    const guarded = outer || scan;
-    // GWP-566: a release prep runs in the outer box narrowed for it (no grants, no tool folder, no Docker, no credentials)
-    // (judged by the shift's kind, not its level: a prep asking for the inner box is refused by the backstop below)
-    const prep = shift !== undefined && opencodeDevopsWork(shift) === 'prep';
-    const prepBox = prep ? shift?.releasePrepBox : undefined;
-    if (shift && scan) {
-      // GWP-563 backstop: a read-only scan gets no write grant, no Docker, no tool write and no outer egress
-      if (
-        !shift.devopsBox ||
-        shift.alwaysWriteFolders?.length ||
-        shift.onceWriteFolders?.length ||
-        shift.dockerGate ||
-        shift.toolchainWrite ||
-        shift.outerEgress
-      )
-        throw new Error(
-          `runtime_role_refused: ${devopsGuaranteeProblem(['grants'], 'a read-only scan gets no write grant, Docker, tool write or outer network: it runs only in the inner box')}`,
-        );
-      const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan', this.guardShellEnv());
-      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
-    }
-    if (shift && prep) {
-      // GWP-566 backstop: before any folder, tool write or gatekeeper is opened
-      const problem = releasePrepBoxProblem(shift);
-      if (problem) throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], problem)}`);
-    }
-    if (shift && outer) {
-      const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', prep ? 'prep' : 'outer', this.guardShellEnv());
-      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
-    }
-    const missing = this.boxMissing({
-      model: input.agent.model,
-      ...(input.orgId ? { orgId: input.orgId } : {}),
-      ...(input.account ? { account: input.account } : {}),
-    });
-    if (missing) throw new Error(`the safety box for DevOps cannot start on this computer: ${missing}`);
-    // GWP-564: the model only through Claude Code's model proxy plan (one route: the model's provider), fed into the ledger
-    // that writes the DevOps audit; a shift never runs without it
-    const used = this.providerOf(input.agent.model, input.orgId, input.account);
-    const m = this.boxModelCredential(used, input.agent.model);
-    if ('problem' in m) throw opencodeModelRouteRefusal(used.id, m.problem);
-    const audit = shift ? boxAuditOf(shift) : undefined;
-    if (shift && !audit)
-      throw opencodeModelRouteRefusal(used.id, 'the runner did not attach the model-call audit to this box');
-    const ledger = new ModelLedger({
-      ...ledgerAuditOptions(audit),
-      dialect: m.dialect,
-      shellTools: ['bash'],
-    });
-    let plan: ModelProxyPlan;
-    try {
-      plan = modelProxyPlan(m.cred, m.upstream ?? MODEL_UPSTREAM, {
-        serverTools: 'none',
-        observe: ledger.observer(),
-      });
-    } catch (e) {
-      throw opencodeModelRouteRefusal(
-        used.id,
-        e instanceof Error ? e.message : 'the model route could not be built',
-      );
-    }
-    const bin = this.boxedBin();
-    const requestId = 'shiftId' in input ? (input.boxRequestId as string) : `chat-${input.chatId}`;
-    const agentDir = dirname(input.sandbox.home);
-    const configDir = boxConfigDir(agentDir, outer ? 'outer' : 'inner', requestId);
-    const tmp = join(input.sandbox.tmp, requestId);
-    mkdirSync(tmp, { recursive: true, mode: 0o700 });
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    // the guard file and guard shell (outer box, scan) sit beside the config dir, read-only in the box: the session cannot rewrite them
-    const guardDir = `${configDir}.guard`;
-    if (guarded) rmSync(guardDir, { recursive: true, force: true });
-    const boxHome = join(configDir, 'home');
-    mkdirSync(boxHome, { recursive: true, mode: 0o700 });
-    const ohome = join(configDir, 'opencode');
-    for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
-      mkdirSync(d, { recursive: true, mode: 0o700 });
-    const root = this.paths?.root ?? dirname(dirname(agentDir));
-    const script = selfCommand('aom').at(-1);
-    const aomReadPaths = [this.paths?.bin ?? join(root, 'bin'), ...(script ? [dirname(script)] : [])];
-    const toolchainDirs = toolchainReadPaths(
-      [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
-      process.execPath,
-      this.realHome(),
-    );
-    const boxReadOnly = 'shiftId' in input ? (input.boxReadOnly ?? []) : [];
-    const planBase: BoxPlanInput = {
-      level: outer ? 'outer' : 'inner',
-      requestDir: input.cwd,
-      configDir,
-      tmp,
-      aomReadPaths,
-      plumbingReadPaths: guarded ? [guardDir, ...boxReadOnly] : boxReadOnly,
-      claudeBin: bin.real,
-      cliInstallDirs: opencodeInstallDirs(bin.real),
-      toolchainReadDirs: toolchainDirs,
-      // GWP-566: release prep reads its clone (the worktree's objects and admin dir) read-only
-      cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prepBox ? [prepBox.clone] : [])])],
-      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
-      ...(outer
-        ? {
-            outer: {
-              devopsTools: join(root, 'devops-tools'),
-              cardWorktrees: join(root, 'worktrees'),
-              realHome: this.realHome(),
-              ...(prep ? { releasePrep: true as const } : {}),
-            },
-          }
-        : {}),
-    };
-    const nl = {
-      home: this.realHome(),
-      policyRoot: localPolicyDir(),
-      worktrees: join(root, 'worktrees'),
-      runnerRoot: root,
-    };
-    const grantCtx = (): GrantContext => {
-      const plain = boxSandbox(planBase);
-      return {
-        roots: shift?.ceilingRoots ?? [],
-        nl,
-        avoid: [
-          ...new Set([
-            ...harnessMounts(plain).map((m) => m.dest),
-            ...plain.readonly,
-            ...plain.writable,
-            configDir,
-            tmp,
-            input.cwd,
-            ...(guarded ? [guardDir] : []),
-            ...systemRoBinds(),
-            ...toolchainDirs,
-            toolchainsRoot(accountHome()),
-            ...(shift?.toolchainWrite ? [shift.toolchainWrite.root] : []),
-          ]),
-        ],
-        accountHome: accountHome(),
-        extraDeny: devopsGrantExtraDeny(),
-      };
-    };
-    // the remembered Always folders (shifts only: a chat has no grants), with the same checks and record as Claude Code's
-    let grants: OpenedGrants | undefined;
-    let grantContext: GrantContext | undefined;
-    let guard: { cfg: GuardConfig; file: string; shell: string } | undefined;
-    let grantDirs: string[] = [];
-    let pathGrant: NonNullable<GuardConfig['pathGrant']> | undefined;
-    // gate-fixes-3 (B1, REVIEW B-1), GWP-565: the outer box's tool-folder write, before the guard file (the writer entry
-    // first, then the pinned subroots read fresh); null where the "download tools" tick is off or the folder checks fail.
-    // The inner box and chats never get it (the supervisor sends `toolchainWrite` and `dockerGate` for outside runs only).
-    const tcw: OpenedToolchainWrite | null =
-      shift && outer && !prep
-        ? openOuterToolchainWrite(shift.toolchainWrite, {
-            platform: this.host.platform ?? process.platform,
-            shiftId: shift.shiftId,
-            policyDir: localPolicyDir(),
-            nl,
-            ...(this.host.afterToolchainWriter ? { afterWriter: this.host.afterToolchainWriter } : {}),
-          })
-        : null;
-    const dropToolWrite = () => {
-      for (const f of tcw?.folders.splice(0) ?? []) f.close();
-      tcw?.release();
-    };
-    // the outer box's guard configuration: the same builder and the same Docker route and tool write as Claude Code's
-    const outerGuardConfig = (
-      s: ShiftStartInput,
-      dirs: string[],
-      pg: NonNullable<GuardConfig['pathGrant']>,
-    ) =>
-      devopsGuardConfig({
-        paths: this.paths,
-        realHome: this.realHome(),
-        guard: s.devopsGuard,
-        kind: 'shift',
-        sandbox: s.sandbox,
-        dockerRoute: { kind: 'outer', docker: !!s.dockerGate },
-        toolchainWrite: tcw?.write ?? null,
-        grants: { dirs, pathGrant: pg },
-      });
-    const always = shift ? (shift.alwaysWriteFolders ?? []) : [];
-    try {
-      if (shift && prep) {
-        // GWP-566: release prep opens no grant folder (its worktree, the cwd, is its only writable work folder, never recorded)
-        pathGrant = { roots: [], boxHome, deny: devopsGrantExtraDeny(), unavailable: PREP_WRITE_TEXT };
-      } else if (shift && outer) {
-        // the outer box: once (re-derived from the approved commands by the guard) and Always folders, then the guard file
-        // with exactly the folders the box binds (the same order and builder as Claude Code's outer box)
-        const spell = (p: string) => pathSpellings(p, this.realHome());
-        pathGrant = {
-          roots: (shift.ceilingRoots ?? []).flatMap(spell),
-          boxHome,
-          deny: devopsGrantExtraDeny(),
+  private boxCli(): HarnessBoxCli {
+    return {
+      runtime: OPENCODE_RUNTIME,
+      short: 'opencode',
+      bin: () => this.boxedBin(),
+      installDirs: (real) => opencodeInstallDirs(real),
+      boxMissing: (agent) => this.boxMissing(agent),
+      guardShellEnv: () => this.guardShellEnv(),
+      modelRoute: (input) => {
+        const used = this.providerOf(input.agent.model, input.orgId, input.account);
+        const m = this.boxModelCredential(used, input.agent.model);
+        if ('problem' in m) return { provider: used.id, problem: m.problem };
+        return {
+          provider: used.id,
+          cred: m.cred,
+          ...(m.upstream ? { upstream: m.upstream } : {}),
+          dialect: m.dialect,
+          shellTools: ['bash'],
         };
-        grantContext = grantCtx();
-        const base = outerGuardConfig(shift, [], pathGrant);
-        if (!base) throw new Error('the DevOps guard could not be attached to the outer box');
-        grants = openBoxGrants(
-          shift,
-          base,
-          grantContext,
-          shift.alwaysWriteFolders ?? shift.devopsGuard?.access?.allowedPaths ?? [],
-          this.paths?.root,
-        );
-        grantDirs = [...grants.always, ...grants.once].map((f) => f.real);
-      } else if (always.length && shift) {
-        grants = openBoxGrants(shift, undefined, grantCtx(), always, this.paths?.root);
-      }
-    } catch (err) {
-      dropToolWrite();
-      throw err;
-    }
-    // gate-fixes-3 (R2-3, S6): the tool-folder fds come after every Desk folder grant, so a grant covering the tool folder
-    // can never re-open a pinned version read-write (bubblewrap applies the fd binds in this order)
-    const opened: Array<OpenedGrants['always'][number] | OpenedToolchainWrite['folders'][number]> = outer
-      ? [...(grants?.always ?? []), ...(grants?.once ?? []), ...(tcw?.folders.splice(0) ?? [])]
-      : (grants?.always ?? []);
-    // R4-B2: Docker only through the gatekeeper (started below, closed with the session or on a failed start)
-    let docker: BoxDockerGate | undefined;
-    try {
-      if (shift && outer && pathGrant) {
-        const cfg = outerGuardConfig(shift, grantDirs, pathGrant);
-        if (!cfg) throw new Error('the DevOps guard could not be attached to the outer box');
-        const file = writeDevopsGuardFile(guardDir, cfg, 'shift');
-        const shell = writeDevopsGuardShell(guardDir, {
-          realShell: GUARD_REAL_SHELL_IN_BOX,
-          guardFile: file,
-          aom: selfCommand('aom'),
-        });
-        guard = { cfg, file, shell };
-      } else if (shift && scan) {
-        // GWP-563: the scan's guard: the read-only allowlist and audit, its scratch the request folder (the devops-done file check)
-        const cfg = devopsGuardConfig({
-          paths: this.paths,
-          realHome: this.realHome(),
-          guard: shift.devopsGuard,
-          kind: 'shift',
-          sandbox: { home: boxHome, scratch: input.cwd, tmp },
-          dockerRoute: { kind: 'none' },
-          toolchainWrite: null,
-        });
-        if (!cfg?.readOnlyScan) throw new Error('the DevOps scan guard could not be attached to the box');
-        const file = writeDevopsGuardFile(guardDir, cfg, 'shift');
-        const shell = writeDevopsGuardShell(guardDir, {
-          realShell: GUARD_REAL_SHELL_IN_BOX,
-          guardFile: file,
-          aom: selfCommand('aom'),
-        });
-        guard = { cfg, file, shell };
-      }
-      // REVIEW S5: a card worktree is only ever bound read-only into a container (devops-launch.ts)
-      if (shift && outer && shift.dockerGate)
-        docker = await startBoxDockerGate(shift.dockerGate, {
-          cwd: input.cwd,
-          worktrees: join(root, 'worktrees'),
-        });
-      const boxPlan = boxSandbox({
-        ...planBase,
-        // the gatekeeper's folder (its socket) read-only in the box; the real daemon socket is never bound
-        ...(docker ? { plumbingReadPaths: [...(planBase.plumbingReadPaths ?? []), docker.dir] } : {}),
-        ...(opened.length
-          ? {
-              fdBinds: opened.map((f, i) => ({
-                fdIndex: 3 + i,
-                real: f.real,
-                // a pinned tool version is bound read-only
-                writable: f.writable !== false,
-              })),
-            }
-          : {}),
-      });
-      const sandboxPlan = guard
-        ? { ...boxPlan, guardShell: { shim: guard.shell, real: realShellPath() } }
-        : boxPlan;
-      const instructions = `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, this.realHome(), prep ? PREP_WRITE_TEXT : undefined)}`;
-      const agentsFile = join(configDir, 'AGENTS.md');
-      writeFileAtomic(agentsFile, instructions);
-      const cmd = buildOpencodeCommand(
-        {
-          prompt: chat ? (input as ChatStartInput).message : (input as ShiftStartInput).prompt,
-          model: input.agent.model,
-          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-          sessionEnv: { ...this.sessionEnv(input), HOME: boxHome, TMPDIR: tmp },
-          configContent: {
-            $schema: 'https://opencode.ai/config.json',
-            // GWP-564: only the model's provider, its key the route's bearer; titles go to the same model (and path)
-            enabled_providers: [used.id],
-            provider: opencodeBoxProviderConfig(used, plan),
+      },
+      command: (o) => {
+        const input = o.input;
+        const used = this.providerOf(input.agent.model, input.orgId, input.account);
+        const ohome = join(o.configDir, 'opencode');
+        for (const x of ['config', 'data', 'cache', 'state'].map((y) => join(ohome, y)))
+          mkdirSync(x, { recursive: true, mode: 0o700 });
+        const agentsFile = join(o.configDir, 'AGENTS.md');
+        writeFileAtomic(agentsFile, o.instructions);
+        const cmd = buildOpencodeCommand(
+          {
+            prompt: o.chat ? (input as ChatStartInput).message : (input as ShiftStartInput).prompt,
             model: input.agent.model,
-            small_model: input.agent.model,
-            autoupdate: false,
-            share: 'disabled',
-            permission: opencodeBoxPermission(input.agent.permissions, input.agent.roleKey),
-            instructions: [agentsFile],
+            ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+            sessionEnv: { ...this.sessionEnv(input), HOME: o.boxHome, TMPDIR: o.tmp },
+            configContent: {
+              $schema: 'https://opencode.ai/config.json',
+              // GWP-564: only the model's provider, its key the route's bearer; titles go to the same model (and path)
+              enabled_providers: [used.id],
+              provider: opencodeBoxProviderConfig(used, o.plan),
+              model: input.agent.model,
+              small_model: input.agent.model,
+              autoupdate: false,
+              share: 'disabled',
+              permission: opencodeBoxPermission(input.agent.permissions, input.agent.roleKey),
+              instructions: [agentsFile],
+            },
+            ohome,
           },
-          ohome,
-        },
-        this.cfg,
-        this.parentEnv(),
-      );
-      const env: Record<string, string> = { ...cmd.env };
-      if (guard) {
-        // for the agent's information (the guard shell has the file baked in); git over ssh only through the egress proxy,
-        // and only in the outer box (a scan has no push)
-        env.AOM_DEVOPS_GUARD = guard.file;
-        // GWP-566: release prep never pushes and has no ssh path at all
-        if (outer && !prep) env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
-      }
-      // the marker that lets a nested shell skip the guard is never in the CLI's environment
-      delete env[GUARDED_MARKER];
-      if (outer) {
-        // R4-B2: the outer box reaches Docker only through the gatekeeper; an inherited daemon address or context never
-        // passes into the box
-        delete env.DOCKER_HOST;
-        delete env.DOCKER_CONTEXT;
-        if (docker) Object.assign(env, docker.env);
-      }
-      const routes = [plan.route];
-      const egress = outer && !prep ? shift?.outerEgress : undefined;
-      // GWP-519: only the owner's entries the box's model routes go to (never the rest of the list)
-      const privateEndpoints = [
-        ...devopsBoxPrivateEndpoints(routes, this.store?.endpoints() ?? []),
-        ...(egress?.privateEndpoints ?? []),
-      ];
-      const harness = await (this.host.launch ?? launchInHarnessSandbox)({
-        routes,
-        // S5: no direct line to any model service; the model only through the routes
-        cliHosts: [],
-        // a scan gets no extra hosts (as Claude Code's scan sandbox)
-        extraHosts: scan
-          ? []
-          : [
-              ...this.cfg.extraAllowedDomains,
-              ...(egress?.hosts ?? []),
-              // gate-fixes-3 (b, S1): GitHub's download hosts, outer box only, and only when the tool-folder write really
-              // opened (the "download tools" tick and the folder checks): a dropped grant gets no hosts either
-              ...(tcw
-                ? impliedHosts([...SHELL_DOMAINS, ...this.cfg.extraAllowedDomains, ...(egress?.hosts ?? [])])
-                : []),
-            ],
-        ...(privateEndpoints.length ? { privateEndpoints } : {}),
-        ...(egress?.endpoints.length ? { publicEndpoints: egress.endpoints } : {}),
-        ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
-        sandbox: sandboxPlan,
-        // the install is bound by its real folder: start it by its checked real path
-        cmd: { bin: bin.real, args: cmd.args, env },
-      });
-      const parser = new OpencodeStreamParser({
-        model: input.agent.model,
-        chat,
-        ...(used.apiKey ? { key: { source: used.source ?? 'workstation', provider: used.id } } : {}),
-      });
-      // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
-      const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
-      const dk = docker;
-      const session = spawnSession({
-        otherBranchesFenced: true,
-        bin: harness.command.bin,
-        args: harness.command.args,
-        cwd: input.cwd,
-        env: harness.command.env,
-        inheritEnv: false,
-        ...(opened.length ? { extraFds: opened.map((f) => f.fd) } : {}),
-        input: cmd.stdin,
-        parseLine: (l) => parser.parseLine(l),
-        usage: () => parser.usage(),
-        contextTokens: () => parser.contextTokens(),
-        ...(input.logFile ? { logFile: input.logFile } : {}),
-        exitError: () => (parser.resultError ? `opencode: ${parser.resultError}` : undefined),
-        // GWP-564: the proxy's view (the upstream status, outside the box) first
-        authFailure: (_stderr) => ledger.authFailed || parser.authFailure,
-        usageLimit: (stderr) =>
-          ledger.usageLimit() ??
-          opencodeUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
-          opencodeUsageLimit(stderr, this.host.now?.()),
-        onExit: async () => {
-          try {
-            await harness.cleanup();
-          } finally {
-            rmSync(agentsFile, { force: true });
-            if (guarded) rmSync(guardDir, { recursive: true, force: true });
-            await releaseWriters();
-            tcw?.release();
-            await dk?.close();
-          }
-        },
-      });
-      // the session owns the gatekeeper from here (closed in onExit)
-      docker = undefined;
-      // B5: the guard the runner wrote, kept in memory for the runner's own judgement of a held or refused command
-      return guard
-        ? Object.assign(session, {
-            guardConfig: guard.cfg,
-            ...(grantContext ? { grantContext } : {}),
-            ...(grantDirs.length ? { grantFolders: grantDirs } : {}),
-          })
-        : session;
-    } catch (err) {
-      if (guarded) rmSync(guardDir, { recursive: true, force: true });
-      await docker?.close();
-      tcw?.release();
-      throw err;
-    } finally {
-      // the child holds its own copies of the fds after spawn
-      for (const f of opened) f.close();
-    }
+          this.cfg,
+          this.parentEnv(),
+        );
+        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [agentsFile] };
+      },
+      session: (input, chat, ledger) => {
+        const used = this.providerOf(input.agent.model, input.orgId, input.account);
+        const parser = new OpencodeStreamParser({
+          model: input.agent.model,
+          chat,
+          ...(used.apiKey ? { key: { source: used.source ?? 'workstation', provider: used.id } } : {}),
+        });
+        return {
+          parseLine: (l) => parser.parseLine(l),
+          usage: () => parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          exitError: () => (parser.resultError ? `opencode: ${parser.resultError}` : undefined),
+          // GWP-564: the proxy's view (the upstream status, outside the box) first
+          authFailure: (_stderr) => ledger.authFailed || parser.authFailure,
+          usageLimit: (stderr) =>
+            ledger.usageLimit() ??
+            opencodeUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
+            opencodeUsageLimit(stderr, this.host.now?.()),
+        };
+      },
+    };
+  }
+
+  /**
+   * GWP-443/518/563/565/566: a DevOps request shift or chat turn in the runner's safety box, through the one DevOps launcher
+   * of the harness CLIs (launchHarnessDevopsBox): the inner box, the outer box with the guard shell (Docker only through the
+   * gatekeeper, the tool-folder write), a read-only scan in the inner box, release prep in its narrowed outer box; the model
+   * only through the audited model route. Fails closed.
+   */
+  private startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    return launchHarnessDevopsBox(this.boxCli(), input, chat, {
+      paths: this.paths,
+      realHome: this.realHome(),
+      toolchainPaths: this.cfg.toolchainPaths,
+      extraAllowedDomains: this.cfg.extraAllowedDomains,
+      endpoints: this.store?.endpoints() ?? [],
+      launch: this.host.launch,
+      ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
+      platform: this.host.platform,
+      afterToolchainWriter: this.host.afterToolchainWriter,
+    });
   }
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {

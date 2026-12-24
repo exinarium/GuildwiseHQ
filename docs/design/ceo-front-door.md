@@ -267,6 +267,16 @@ env = the owner's environment + AOM_IPC_URL, AOM_IPC_SOCKET, AOM_SHIFT_TOKEN (sc
   `aom ceo job start --kind direct-edit --why "<owner's words>"` and retry." After `job start` the hook passes for the
   rest of the turn. This is a nudge plus a log, not a security boundary.
 
+**Woken shifts: the read box and the owner-only floor (GWP-600).** A wake never gets the full-power profile. On a workstation
+that announces `ceo-read-box:1` it reads in the runner's read box (docs/RUNNER.md "CEO read box"): project code, designs on
+card branches, the organization's shift logs, `aom ceo show ci` and the Merge state block of `aom ceo show card`. Behind it, a
+fixed owner-only floor (`ownerOnlyOf` in `packages/shared/src/ceo/owner-only.ts`) is enforced once in the server's `runAction`
+for every wake call, before the limits and the policy, whether it would act or recommend: production releases, secrets,
+spending, deletion, members, and the CEO's own rights, policy and involvement level. It is not part of `CeoPolicy`, so no level,
+switch or delegation lifts it for a wake. Each refusal is a `CeoActionTaken` with mode `refused` and cause `owner_only`; an
+action name that does not exist is recorded with class `unknown` and cause `unknown_action`. Owner turns, order turns and
+accepted recommendations keep their behaviour.
+
 ### 3.4 `order` turns (owner standing orders with full power)
 
 **What exists.** Standing orders are `ledger_entries` with `scope='standing_order'`, edited in place, with versions kept.

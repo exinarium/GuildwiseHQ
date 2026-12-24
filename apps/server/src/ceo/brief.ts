@@ -8,6 +8,7 @@ import {
   involvementOf,
   ledgerToday,
   OWNER_RESERVED_LABEL,
+  ownerOnlyBriefText,
   renderCeoData,
   renderFloorReportFallback,
   sumScores,
@@ -344,6 +345,8 @@ export async function buildCeoBrief(
   });
   if (past) parts.push(past);
   parts.push(`## What you may do\n${policyInWords(ceo.effectivePolicy)}`);
+  // The fixed owner-only floor: the same text for every batch, from no record (the engine enforces the same list).
+  parts.push(ownerOnlyBriefText());
   const orders = await ordersBriefSection(ctx.pool, ceo.orgId);
   if (orders) parts.push(orders);
   const reviewDue = await reviewDueBriefSection(ctx.pool, ceo.orgId, ledgerToday(ctx.clock.now()));
@@ -592,4 +595,23 @@ export async function buildOwnerContext(
 /** Kept for callers that need the owner-chat brief in one piece (older callers and tests): the static brief. */
 export async function buildChatBrief(ctx: Ctx, ceo: CeoState, agent: Row): Promise<string> {
   return buildOwnerBrief(ctx, ceo, agent);
+}
+
+/**
+ * GWP-600: the fixed "What you can read" section of a woken CEO shift in the runner's read box. It names only the reads the
+ * box and the server give (the repository names come from the project's repository rows, never from wake text).
+ */
+export function ceoReadableText(repoNames: readonly string[]): string {
+  return [
+    '## What you can read',
+    '',
+    'This shift runs in a read box on your workstation: you read, you never write a repository, and nothing leaves but your model calls and `aom`.',
+    '- The board and cards: `aom ceo snapshot`, `aom ceo show card <REF>` (with its Merge state block), `aom ceo search`.',
+    '- CI runs of a project: `aom ceo show ci <PROJECT>` (the last runs, an open failing streak and its fix card).',
+    '- Shift logs of this organization: `aom ceo diag workstation <name> --kind shifts` lists them; add `--name <shiftId>.jsonl` to read one.',
+    repoNames.length
+      ? `- Project code (read-only, listed under the readable folders): ${repoNames.join(', ')}. Designs on a card branch: \`git -C <clone> show <card-branch>:docs/investigations/<file>\`.`
+      : '- No project code is mounted for this batch.',
+    '- Secret files (.env, keys, certificates) are not readable, and runner, service, env, audit and server logs stay with the owner.',
+  ].join('\n');
 }

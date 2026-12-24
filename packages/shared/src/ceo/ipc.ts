@@ -109,7 +109,17 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('snapshot'), section: z.string().max(40).optional() }),
   z.object({
     op: z.literal('show'),
-    kind: z.enum(['card', 'agent', 'project', 'shift', 'desk-item', 'workstation', 'document', 'decision']),
+    kind: z.enum([
+      'card',
+      'agent',
+      'project',
+      'shift',
+      'desk-item',
+      'workstation',
+      'document',
+      'decision',
+      'ci',
+    ]),
     ref: z.string().min(1).max(200),
   }),
   z.object({
@@ -344,6 +354,11 @@ export const CeoShiftSchema = z.object({
   /** Fully rendered prompt body for the session (snapshot, events, memories, policy in plain words). */
   brief: z.string(),
   localDate: z.string().optional(),
+  /**
+   * Run the shift in the runner's read box (project clones read-only, no network but the model route). The server sets
+   * it only from the CEO workstation's capability, never from wake text; a runner that cannot hold the box ignores it.
+   */
+  readBox: z.boolean().optional(),
 });
 export type CeoShift = z.infer<typeof CeoShiftSchema>;
 

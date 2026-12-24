@@ -195,6 +195,17 @@ export interface ShiftStartInput {
   /** quiet-approvals S7: paths inside the box's writable folder that stay read-only (a scratch clone's git config and hooks). */
   boxReadOnly?: string[];
   /**
+   * GWP-600: a woken CEO shift in the runner's read box (`selectShiftProfile`): the outer box narrowed (no git credentials, no
+   * tool folder, no worktrees folder), the batch's project clones (`readDirs`) read-only with secret files masked, the model
+   * route as the only way out. Set by the supervisor only; an adapter that cannot start it falls back to the restricted profile.
+   */
+  ceoReadBox?: boolean;
+  /**
+   * GWP-600: the project clones among `readDirs` that only the read box opens. A read box that cannot start drops these (and
+   * only these): the organization vault folders a restricted CEO shift reads stay in `readDirs`.
+   */
+  ceoReadClones?: string[];
+  /**
    * Serve the typed browser tool (`mcp__aom_browser__browser`, docs/RUNNER.md "Typed tool") in this shift. Set by the
    * supervisor only for a browser shift whose `aom browser` is available, on an adapter with `browserMcp`, when switched on.
    */
@@ -468,6 +479,11 @@ export interface RuntimeAdapter {
    * (Claude Code on macOS), or null. Absent: null. The route refuses the prep with it, before any yes.
    */
   prepBoxMissing?(): string | null;
+  /**
+   * GWP-600: why a woken CEO shift cannot get the read box on this computer with this runtime, or null. Absent: the runtime
+   * never holds it (the shift runs restricted, as before).
+   */
+  ceoReadBoxMissing?(): string | null;
   /**
    * GWP-519: a runtime whose outer DevOps box is guarded by the runner's guard shell (opencode) implements this: why the guard
    * shell cannot run on this computer, or null. Claude Code (its own hook) does not. Fail closed: a reason refuses outer work.

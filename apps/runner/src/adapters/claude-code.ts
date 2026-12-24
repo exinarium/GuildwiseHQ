@@ -70,6 +70,7 @@ import {
   launchMacBox,
   launchMacScopedBox,
   macBoxMissing,
+  macCeoReadBoxReads,
   macGitPointers,
   macHiddenReads,
   probeMacScopedBox,
@@ -192,6 +193,23 @@ export const devopsBackendUnboxed = (what: string): string =>
     `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
   );
 
+/**
+ * GWP-600: the restricted shift a woken CEO gets when its read box cannot start: the project clones only the box opens are
+ * dropped, every other read folder (the organization vaults) stays as a restricted CEO shift has it today. Without the list of
+ * clones nothing can be told apart, so every read folder is dropped (fail closed). Pure.
+ */
+export function ceoReadBoxFallback<T extends Pick<ShiftStartInput, 'readDirs' | 'ceoReadClones'>>(
+  input: T,
+): T & { ceoReadBox: false } {
+  const { ceoReadClones: clones, ...rest } = input;
+  const drop = new Set(clones ?? []);
+  return {
+    ...(rest as T),
+    ceoReadBox: false,
+    readDirs: clones ? (input.readDirs ?? []).filter((d) => !drop.has(d)) : [],
+  };
+}
+
 /** The agent a box is judged for (its model picks the credential the proxy carries). */
 type BoxAgent = { model: string; orgId?: string; account?: string };
 
@@ -240,6 +258,7 @@ import {
 } from './claude-backend.ts';
 import {
   agentEnv,
+  buildCeoReadBoxSettings,
   buildCeoSettings,
   buildChatSettings,
   buildDevopsBoxSettings,
@@ -1773,6 +1792,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     try {
       // GWP-561: a boxed session's route gets the keys itself; any other gets them once, now
       if (!boxed) await this.bedrockStartKeys(bk, input.shiftId);
+      // GWP-600: a woken CEO shift reads in the runner's read box; any failure starts today's restricted profile instead
+      if (input.ceoReadBox && input.kind === 'ceo' && input.agent.roleKey === 'ceo') {
+        try {
+          return await this.startCeoReadBox(input, account, bk);
+        } catch (err) {
+          process.stderr.write(
+            `WARN CEO read box: ${err instanceof Error ? err.message : String(err)}; the shift runs restricted\n`,
+          );
+          input = ceoReadBoxFallback(input);
+        }
+      }
       return await this.startShiftSession(input, account, bk, scope ?? undefined);
     } catch (err) {
       bk?.cleanup();
@@ -3110,6 +3140,182 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       });
     } catch (err) {
       end();
+      throw err;
+    }
+  }
+
+  /** GWP-600: why a woken CEO shift cannot get the read box here (the box itself, this computer's Claude credential), or null. */
+  ceoReadBoxMissing(): string | null {
+    if (realClaudeBlocked()) return 'Claude Code cannot start here';
+    try {
+      this.boxedBin();
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    return this.boxMissing();
+  }
+
+  /**
+   * GWP-600: the plan input of a woken CEO shift's read box: the outer level narrowed by `ceoRead` (no git credentials, no
+   * tool folder, no card worktrees folder), the shift's scratch as the working folder, the batch's project clones read-only
+   * (secret files masked by the box), the vaults read-only, `aom` and the shift's own credential folder. Pure.
+   */
+  ceoReadBoxPlanInput(
+    input: Pick<ShiftStartInput, 'sandbox' | 'readDirs' | 'env' | 'cwd'>,
+    o: { configDir: string; tmp: string; bin: string; root: string; aomReadPaths: string[] },
+  ): BoxPlanInput {
+    return {
+      level: 'outer',
+      requestDir: input.sandbox.scratch,
+      configDir: o.configDir,
+      tmp: o.tmp,
+      aomReadPaths: o.aomReadPaths,
+      claudeBin: o.bin,
+      toolchainReadDirs: [],
+      cloneDirs: [...new Set(input.readDirs ?? [])],
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      outer: {
+        devopsTools: join(o.root, 'devops-tools'),
+        cardWorktrees: join(o.root, 'worktrees'),
+        realHome: this.realHome(),
+        ceoRead: true,
+      },
+    };
+  }
+
+  /**
+   * GWP-600: a woken CEO shift in the runner's read box (docs/RUNNER.md "CEO read box"). The box is the boundary: read-only
+   * binds, secret masks, and the model route (no web search) plus the IPC socket as the only way out; no extra host. A backend
+   * model is not carried yet (it throws, and the caller starts today's restricted profile).
+   */
+  private async startCeoReadBox(
+    input: ShiftStartInput,
+    account: ReturnType<ClaudeCodeAdapter['account']>,
+    bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
+  ): Promise<RuntimeSession> {
+    if (bk) throw new Error('the read box does not carry a backend model yet');
+    const bin = this.boxedBin();
+    const missing = this.boxMissing();
+    if (missing) throw new Error(missing);
+    const cred = this.modelCredential(input.account);
+    if (!cred) throw new Error(NEEDS_API_KEY);
+    const agentDir = dirname(input.sandbox.home);
+    const root = this.paths?.root ?? dirname(dirname(agentDir));
+    const configDir = boxConfigDir(agentDir, 'outer', `ceo-${input.shiftId}`);
+    const tmp = join(input.sandbox.tmp, `ceo-${input.shiftId}`);
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    mkdirSync(input.sandbox.scratch, { recursive: true, mode: 0o700 });
+    const policyCtx = this.policy(input, input.sandbox.scratch, false);
+    const settings = buildCeoReadBoxSettings(
+      policyCtx,
+      { ...input.sandbox, configDir },
+      input.readDirs ?? [],
+    );
+    resetBoxConfigDir(configDir, {
+      settings,
+      mcp: { mcpServers: {} },
+      instructions: input.instructionsMarkdown,
+      ...(input.resumeSessionId ? { keepSession: input.resumeSessionId } : {}),
+    });
+    const home = join(configDir, 'home');
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const planInput = this.ceoReadBoxPlanInput(input, {
+      configDir,
+      tmp,
+      bin: bin.real,
+      root,
+      aomReadPaths: policyCtx.aomReadPaths,
+    });
+    const sb = boxSandbox(planInput);
+    const darwin = this.host.platform === 'darwin';
+    const bound = new Set(darwin ? [] : boundDirsOf(sb));
+    writeBoxSettings(
+      configDir,
+      withBoxWorkDirs(
+        settings,
+        darwin
+          ? boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)
+          : boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+      ),
+    );
+    // no web search, no extra host: the model route and the IPC socket only
+    const mr = this.modelRoute('none', this.auditOf(input));
+    const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
+    const cmd = buildClaudeCommand(
+      {
+        ...input,
+        cwd: input.sandbox.scratch,
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
+      this.noClaudeToken(this.liveFor(account)),
+      {},
+    );
+    const parser = new ClaudeStreamParser();
+    const common = {
+      parseLine: (l: string) => parser.parseLine(l),
+      usage: () => mr.ledger.usage(),
+      authFailure: () => mr.ledger.authFailed,
+      usageLimit: () => mr.ledger.usageLimit(),
+      contextTokens: () => parser.contextTokens(),
+      logFile: input.logFile,
+      exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+    };
+    if (darwin) {
+      const launch = await launchMacBox({
+        profile: {
+          level: 'outer',
+          home: this.realHome(),
+          // the clones' secret files are denied as the Linux box masks them (Bash reads them, not only the built-in tools)
+          ...macCeoReadBoxReads(sb),
+          writePaths: [sb.cwd, home, tmp, ...sb.writable],
+          gitCredentials: false,
+          ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+        },
+        routes: [plan.route],
+        allowedHosts: [],
+        cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
+      });
+      return spawnSession({
+        bin: launch.command.bin,
+        args: launch.command.args,
+        cwd: sb.cwd,
+        env: boxedModelEnv(launch.command.env, plan, launch.port, undefined, {}),
+        inheritEnv: false,
+        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+        ...common,
+        onExit: async () => {
+          rmSync(join(configDir, 'settings.json'), { force: true });
+          await launch.cleanup();
+        },
+      });
+    }
+    const env = boxedModelEnv(cmd.env, plan, BRIDGE_PORT, undefined, {});
+    const launch = await (this.host.launch ?? launchInHarnessSandbox)({
+      routes: [plan.route],
+      cliHosts: [],
+      extraHosts: [],
+      ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
+      sandbox: sb,
+      cmd: { bin: bin.real, args: cmd.args, env },
+    });
+    try {
+      return spawnSession({
+        bin: launch.command.bin,
+        args: launch.command.args,
+        cwd: sb.cwd,
+        env: launch.command.env,
+        inheritEnv: false,
+        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+        ...common,
+        onExit: async () => {
+          rmSync(join(configDir, 'settings.json'), { force: true });
+          await launch.cleanup();
+        },
+      });
+    } catch (err) {
+      await launch.cleanup();
       throw err;
     }
   }
