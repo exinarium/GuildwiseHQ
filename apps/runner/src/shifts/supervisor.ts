@@ -150,7 +150,7 @@ import { assistantPackApplies, regenerateAssistantPack } from '../checks/assista
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
+import { capture, forgetCheckResultsIn, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
@@ -5981,12 +5981,25 @@ export class ShiftSupervisor {
       return { ok: false, error: '`aom devops install` is not available on this workstation' };
     const parsed = parseDependencyChange(params);
     if (!parsed.ok) return { ok: false, error: parsed.reason };
-    return this.deps.devopsInstall({
-      shiftId: s.msg.shiftId,
-      dir: s.worktree.path,
-      repo: s.msg.worktree.remoteUrlNormalized,
-      change: parsed.change,
-    });
+    const dir = s.worktree.path;
+    try {
+      return await this.deps.devopsInstall({
+        shiftId: s.msg.shiftId,
+        dir,
+        repo: s.msg.worktree.remoteUrlNormalized,
+        change: parsed.change,
+      });
+    } finally {
+      // the environment of this worktree changed (also after a failed or partial install): the cached check results of
+      // its shifts are from before, so the next `aom handoff` runs the checks again
+      this.forgetCheckResults(dir);
+    }
+  }
+
+  /** Drops the cached handoff check results of every shift working in `dir` (other worktrees keep theirs). */
+  private forgetCheckResults(dir: string): void {
+    const n = forgetCheckResultsIn(this.active.values(), dir);
+    if (n) this.log.info(`handoff checks: cached results of ${n} shift(s) in ${dir} dropped after a package install`);
   }
 
   /** REVIEW S3: the origin URLs of the request's main clones (the runner's own clones: trusted config). */

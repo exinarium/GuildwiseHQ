@@ -697,6 +697,26 @@ function splitFindings(
 }
 
 /**
+ * After a package install in `dir`, every shift working there gets an EMPTY check cache (the environment changed, the
+ * cached results are from before it). The map is replaced, not cleared: a check run already in flight keeps writing into
+ * the old map, so its pre-install results are not cached. Shifts in other worktrees keep theirs. Returns how many shifts
+ * lost their cache.
+ */
+export function forgetCheckResultsIn(
+  shifts: Iterable<{ worktree?: { path: string } | undefined; checkCache?: Map<string, unknown> | undefined }>,
+  dir: string,
+): number {
+  const key = resolve(dir);
+  let n = 0;
+  for (const s of shifts)
+    if (s.worktree && resolve(s.worktree.path) === key && s.checkCache) {
+      s.checkCache = new Map();
+      n++;
+    }
+  return n;
+}
+
+/**
  * Runs the confirmed checks of the card's repository on the committed tree (the worktree, after the autocommit), one after
  * the other under a shared budget, in the order format, lint, typecheck; then a builder's unit test runs under their own
  * budget, up to `concurrency` at a time (never two that name the same `exclusive` resource); their rows keep the job order. Whole repository: a finding in any file refuses the handoff (findings are grouped by "this card changed" only to

@@ -2990,6 +2990,8 @@ they share one total (below).
   the check, its command, the last 20 output lines for an error or timeout, the fix command, the log path, and what to do:
   fix it, commit and hand off again, or `aom question --topic environment` when the check itself cannot run. A project with
   no confirmed check of a kind is unaffected, except for the built-in assistant pack check below. Error and timeout results are never cached; other results are cached per head.
+  A package install through `aom devops install` in the worktree drops the cached results of the shifts working there
+  (other worktrees keep theirs); a run already in flight finishes as it is and is not cached.
 - **Assistant pack (GWP-120).** The assistant knowledge pack (`apps/server/src/assistant/pack`: `index.md` and `topics/*.md`) is
   generated from the in-app help articles (`apps/web/src/help/articles/`), `docs/assistant/topics/`,
   `docs/assistant/product-facts.md` and the generator itself (`pack-builder.ts`, `scripts/build-assistant-pack.ts`). A built-in
