@@ -85,6 +85,10 @@ export const CEO_ACTIONS = [
   'ci-fix-card',
   /** `aom ceo act pin-bump`: ask for a deploy repository's submodule pin to move to the latest merge. */
   'pin-bump',
+  /** `aom ceo act devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed --note "..."`: close a DevOps request you filed, with its outcome on the card. */
+  'devops-close',
+  /** `aom ceo act repair --request <id> --action <name> [--params '<json>']`: run a repair yourself, only when DevOps is stuck, offline or the problem (the server measures it). */
+  'repair',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;

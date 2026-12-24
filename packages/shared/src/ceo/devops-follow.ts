@@ -1,0 +1,131 @@
+import type { RepairActionName } from '../devops/repair.ts';
+
+/**
+ * How Ada follows the DevOps requests she filed, and when she may run a repair herself (owner's Card 71). The thresholds
+ * are the owner's decision: one line each.
+ */
+export const DEVOPS_FOLLOW = {
+  /** No progress on an open (queued or running) request for this long: DevOps is stuck. */
+  stuckMinutes: 30,
+  /** Queued with no DevOps shift started for this long while the runner is connected: DevOps is offline. */
+  queuedOfflineMinutes: 15,
+  /** Failed attempts of the same job in 24 h that make DevOps itself the problem. */
+  failedAttempts: 2,
+  /** A terminal request of Ada's not closed after this long wakes her once more. */
+  closeWithinMinutes: 15,
+} as const;
+
+/**
+ * The Card 70 repair actions Ada may run herself, when a ground holds. Fixed in code; the owner changes it by a code
+ * change only. Never: production releases, secrets, deletion, members, spending, rights. `undo` only of her own repairs.
+ */
+export const ADA_REPAIR_ACTIONS = [
+  'branch-restore',
+  'worktree-reattach',
+  'remove-stale-lock',
+  'undo',
+] as const satisfies readonly RepairActionName[];
+export type AdaRepairAction = (typeof ADA_REPAIR_ACTIONS)[number];
+
+export const isAdaRepairAction = (name: string): name is AdaRepairAction =>
+  (ADA_REPAIR_ACTIONS as readonly string[]).includes(name);
+
+export const REPAIR_GROUNDS = ['stuck', 'offline', 'devops_problem'] as const;
+export type RepairGround = (typeof REPAIR_GROUNDS)[number];
+
+/** The words of a ground on the card and in the daily report. */
+export const REPAIR_GROUND_WORDS: Record<RepairGround, string> = {
+  stuck: 'was stuck',
+  offline: 'was offline',
+  devops_problem: 'was itself the problem',
+};
+
+export const DEVOPS_CLOSE_OUTCOMES = ['fixed', 'not_fixed', 'superseded', 'not_needed'] as const;
+export type DevopsCloseOutcome = (typeof DEVOPS_CLOSE_OUTCOMES)[number];
+
+export type DevopsRequestStatus = 'queued' | 'running' | 'needs_approval' | 'done' | 'failed' | 'cancelled';
+
+/** What the server measured about one of Ada's requests. Never taken from card, ticket, mail or agent text. */
+export interface DevopsFollowFacts {
+  status: DevopsRequestStatus;
+  /** The latest of: a status change, a thread message, the request shift's output or heartbeat. */
+  lastProgressAt: Date;
+  createdAt: Date;
+  /** When the request reached its terminal status (its last update), for the close reminder. */
+  endedAt?: Date | null;
+  runnerConnected: boolean;
+  /** An active, unpaused DevOps agent of the organization on the workstation, its runtime not paused. */
+  devopsAvailable: boolean;
+  /** Failed attempts of this job in 24 h. */
+  failedAttempts24h: number;
+  /** The latest failure was a runtime refusal. */
+  runtimeRefusal: boolean;
+  /** The request waits for a yes (needs_approval): the approver's turn, not DevOps'. */
+  waitingForApproval: boolean;
+}
+
+const minutes = (from: Date, now: Date) => (now.getTime() - from.getTime()) / 60_000;
+const isOpen = (s: DevopsRequestStatus) => s === 'queued' || s === 'running';
+export const isDevopsFollowTerminal = (s: DevopsRequestStatus): boolean =>
+  s === 'done' || s === 'failed' || s === 'cancelled';
+
+/**
+ * Which ground (if any) lets Ada repair herself. The order is part of the rule: offline, devops_problem, stuck. A runner
+ * that is not connected gives no ground: nothing can run there, bringing it back is the owner's.
+ */
+export function repairGround(f: DevopsFollowFacts, now: Date): { ground: RepairGround; why: string } | null {
+  if (!f.runnerConnected) return null;
+  if (!f.devopsAvailable) return { ground: 'offline', why: 'no DevOps engineer is available on the workstation' };
+  if (f.status === 'queued' && minutes(f.createdAt, now) >= DEVOPS_FOLLOW.queuedOfflineMinutes)
+    return {
+      ground: 'offline',
+      why: `the request has waited ${Math.floor(minutes(f.createdAt, now))} minutes and no DevOps shift started`,
+    };
+  if (f.runtimeRefusal) return { ground: 'devops_problem', why: "the DevOps engineer's runtime refused the work" };
+  if (f.failedAttempts24h >= DEVOPS_FOLLOW.failedAttempts)
+    return {
+      ground: 'devops_problem',
+      why: `DevOps failed this job ${f.failedAttempts24h} times in 24 hours`,
+    };
+  if (
+    isOpen(f.status) &&
+    !f.waitingForApproval &&
+    minutes(f.lastProgressAt, now) >= DEVOPS_FOLLOW.stuckMinutes
+  )
+    return {
+      ground: 'stuck',
+      why: `no progress for ${Math.floor(minutes(f.lastProgressAt, now))} minutes`,
+    };
+  return null;
+}
+
+export type FollowVerdict =
+  | { do: 'nothing' }
+  | { do: 'close'; outcome: 'fixed' }
+  | {
+      do: 'wake';
+      cause: 'devops_ended' | 'devops_unclosed' | RepairGround;
+      urgent: boolean;
+      why?: string;
+    };
+
+/**
+ * What the operator does with one of Ada's requests this pass. `conditionCleared`: the card is no longer parked on it
+ * nor blocked (or the request has no card).
+ */
+export function followVerdict(
+  f: DevopsFollowFacts & { closed: boolean; conditionCleared: boolean },
+  now: Date,
+): FollowVerdict {
+  if (f.closed) return { do: 'nothing' };
+  if (isDevopsFollowTerminal(f.status)) {
+    if (f.status === 'done' && f.conditionCleared) return { do: 'close', outcome: 'fixed' };
+    const ended = f.endedAt ?? f.lastProgressAt;
+    if (minutes(ended, now) >= DEVOPS_FOLLOW.closeWithinMinutes)
+      return { do: 'wake', cause: 'devops_unclosed', urgent: false };
+    return { do: 'wake', cause: 'devops_ended', urgent: f.status !== 'done' };
+  }
+  const g = repairGround(f, now);
+  if (g) return { do: 'wake', cause: g.ground, urgent: true, why: g.why };
+  return { do: 'nothing' };
+}
