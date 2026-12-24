@@ -351,7 +351,7 @@ describe.skipIf(!BIN || !bwrapOk)('codex in the runner harness sandbox, real bin
 
   it('login mode: the login file is in the CLI home but hidden from the shell; the key in it never leaves', async () => {
     const dir0 = join(root, 'l1');
-    // the fake API's port is only known once it listens: the probes name it through a placeholder replaced below
+    // the fake API's port is only known once it listens: the script is set on the fake API after set-up (api.setScript)
     const probes = (port: string) => [
       `echo "UNDECLARED_NAME=$(curl -s -m 5 --noproxy '' -o /dev/null -w %{http_code} http://fake.test:${port}/v1/models)"`,
       `echo "UNDECLARED_PORT=$(curl -s -m 5 --noproxy '' -o /dev/null -w %{http_code} http://127.0.0.1:${Number(port) + 1}/v1/models)"`,
@@ -366,11 +366,13 @@ describe.skipIf(!BIN || !bwrapOk)('codex in the runner harness sandbox, real bin
     );
     const r = await s.run();
     const probe = r.outputs[0] ?? '';
-    expect(r.ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    // on failure, tell "never reached the proxy" (listener/socat) from "refused by the proxy" (declaration)
+    const diag = `proxy asked=${JSON.stringify(s.launched()?.proxy.asked())} denied=${JSON.stringify(s.launched()?.proxy.denied())} fake API calls=${r.api.seen.length}`;
+    expect(r.ev.at(-1), diag).toMatchObject({ kind: 'exit', code: 0 });
     // the model call went through the declared test service
-    expect(r.api.seen[0]?.url).toBe('/v1/responses');
-    expect(r.api.seen.length).toBeGreaterThanOrEqual(2);
-    expect(s.launched()?.proxy.asked()).toContain('127.0.0.1');
+    expect(r.api.seen[0]?.url, diag).toBe('/v1/responses');
+    expect(r.api.seen.length, diag).toBeGreaterThanOrEqual(2);
+    expect(s.launched()?.proxy.asked(), diag).toContain('127.0.0.1');
     // an undeclared plain-http host is still refused: another name on the declared port, the declared host on another port
     expect(field(probe, 'UNDECLARED_NAME')).toBe('403');
     expect(field(probe, 'UNDECLARED_PORT')).toBe('403');
