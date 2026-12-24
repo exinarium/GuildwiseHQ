@@ -334,7 +334,9 @@ describe('dependency kinds', () => {
     await at(c.id, 'finalize');
     expect(await mayLand(c.id)).toBe(true);
     await land(c.id, 'now()');
-    const landed = await q('SELECT title FROM cards WHERE id = ANY($1) ORDER BY landed_at', [[a.id, b.id, c.id]]);
+    const landed = await q('SELECT title FROM cards WHERE id = ANY($1) ORDER BY landed_at', [
+      [a.id, b.id, c.id],
+    ]);
     expect(landed.map((x) => x.title)).toEqual(['A', 'B', 'C']);
   });
 
