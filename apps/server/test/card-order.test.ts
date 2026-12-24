@@ -37,4 +37,13 @@ describe('orderHoldsStage (the board mirror of the dispatcher rule)', () => {
     expect(orderHoldsStage(card({ stage: 'investigate', worktree_path: '/w' }))).toBe(false);
     expect(orderHoldsStage(card({ stage: 'investigate', repo_id: null }))).toBe(false);
   });
+
+  it('does not hold the architect design stage that may run read-only, but holds an investigation-only card', () => {
+    expect(orderHoldsStage(card({ stage: 'investigate' }), 'architect')).toBe(false);
+    expect(orderHoldsStage(card({ stage: 'investigate', investigation_only: false }), 'architect')).toBe(
+      false,
+    );
+    expect(orderHoldsStage(card({ stage: 'investigate', investigation_only: true }), 'architect')).toBe(true);
+    expect(orderHoldsStage(card({ stage: 'build' }), 'architect')).toBe(true);
+  });
 });

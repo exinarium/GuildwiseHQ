@@ -3217,7 +3217,8 @@ refused the same way for everyone. A change is one `CardUpdated{dependencies}` p
 prerequisite that was added or removed; `card_dependencies` records who set each order and when (`added_by_kind`, `added_by_id`,
 `added_at`), and the projection writes a diff so an unchanged order keeps them. `draft-cards` items take `dependsOn` (a 1-based
 position in the file, or the ref of an existing card); the cards and their orders are created in one transaction, gated by the
-stricter of `card.create_via_ba` and `card.order`. The class `card.order` is decided by default at every involvement level (it can
-always be undone with `depend-restore`); a stored `never` refuses it. `queries/workability.ts` reports a card an order holds as
-`waiting` with `waitsFor` (the rule mirrors `dispatcher/candidates.ts` in `orderHoldsStage`), and `detectUnclaimed` raises no wake
+stricter of `card.create_via_ba` and `card.order`. The class `card.order` recommends by default (Hands-on); at Check-ins and Hands-off the
+involvement row (`INVOLVEMENT_WRITES`, like `ci.fix_card`) makes it decided (it can always be undone with `depend-restore`), and a
+stored `never` refuses it. `queries/workability.ts` reports a card an order holds as
+`blocked` with `waitsFor` (the rule mirrors `dispatcher/candidates.ts` in `orderHoldsStage`), and `detectUnclaimed` raises no wake
 for it.
