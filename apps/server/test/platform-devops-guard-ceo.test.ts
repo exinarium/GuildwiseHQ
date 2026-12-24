@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type CeoPolicy, involvementPreset, PLATFORM_DEVOPS_GUARD, streamId } from '@aom/shared';
+import {
+  type CeoPolicy,
+  involvementPreset,
+  OWNER_ONLY_LABEL,
+  PLATFORM_DEVOPS_GUARD,
+  streamId,
+} from '@aom/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { act, appoint, ledgerEntry, startCeoShift, wakeNow } from './helpers/ceo.ts';
@@ -142,6 +148,9 @@ describe('Ada asks DevOps on the platform project', () => {
     expect(res.result.status, JSON.stringify(res.result)).toBe('refused');
     expect(JSON.stringify(res.result)).not.toContain('platform guard');
     expect(JSON.stringify(res.result)).toContain("always the owner's");
+    // the real reason: production DevOps work, not deletion
+    expect(JSON.stringify(res.result)).toContain(OWNER_ONLY_LABEL.production_devops);
+    expect(JSON.stringify(res.result)).not.toContain(OWNER_ONLY_LABEL.deletion);
     expect((await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n).toBe(before);
   });
 });

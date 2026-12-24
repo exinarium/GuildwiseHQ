@@ -60,6 +60,7 @@ export function ownerOnlyOfPrepared(env: ActionEnv, cls: string, prepared: Prepa
         ? { kind: item.kind, subkind: item.subkind ?? null, data: item.data }
         : null,
     production: prepared.production === true,
+    devopsProduction: prepared.devopsProduction === true,
     targetsSelf:
       prepared.targetsSelf === true || (!!prepared.targetAgentId && prepared.targetAgentId === env.agentId),
     secretRead: prepared.secretRead === true,

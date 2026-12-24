@@ -8,6 +8,7 @@ import { CEO_PERMISSION_SUBKIND } from './turns.ts';
  */
 export const OWNER_ONLY = [
   'production_release',
+  'production_devops',
   'secrets',
   'spending',
   'deletion',
@@ -18,6 +19,7 @@ export type OwnerOnly = (typeof OWNER_ONLY)[number];
 
 export const OWNER_ONLY_LABEL: Record<OwnerOnly, string> = {
   production_release: 'Releases and deploys to production or a live environment',
+  production_devops: 'DevOps work that destroys or changes production',
   secrets: 'Reading or changing secrets, sign-ins and keys',
   spending: 'Spending money or changing a budget',
   deletion: 'Deleting projects, data or anything that cannot be brought back',
@@ -70,6 +72,11 @@ export interface OwnerOnlyFacts {
   targetsSelf?: boolean | undefined;
   /** A read that is owner-only (environment, server, runner logs). */
   secretRead?: boolean | undefined;
+  /**
+   * A DevOps request that names production work (production, a deploy, a release or a rollback). It only picks the
+   * reason: it counts only together with reservedKey 'devops_destructive', which is owner-only on its own.
+   */
+  devopsProduction?: boolean | undefined;
 }
 
 function ownerOnlyOfItem(item: NonNullable<OwnerOnlyFacts['item']>): OwnerOnly | null {
@@ -103,6 +110,7 @@ export function ownerOnlyOf(f: OwnerOnlyFacts): OwnerOnly | null {
   if (f.targetsSelf === true) return 'own_rights';
   if (f.secretRead === true) return 'secrets';
   if (f.production === true) return 'production_release';
+  if (f.reservedKey === 'devops_destructive' && f.devopsProduction === true) return 'production_devops';
   const byReserved = f.reservedKey ? OWNER_ONLY_OF_RESERVED[f.reservedKey] : undefined;
   if (byReserved) return byReserved;
   if (f.item) return ownerOnlyOfItem(f.item);

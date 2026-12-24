@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { OWNER_ONLY_LABEL } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDevOpsRequestIn } from '../src/commands/devops.ts';
 import { withAppendTx } from '../src/db/tx.ts';
@@ -178,8 +179,13 @@ describe('p3 card 4: aom ceo devops --again', () => {
     const res = await devops(start.shiftId, { text: "run yesterday's job again", again: x });
     expect(res.status, res.message).toBe('refused');
     expect(res.message).toContain("always the owner's");
+    // the repeated job's own wording names production: that is the reason, not deletion
+    expect(res.message).toContain(OWNER_ONLY_LABEL.production_devops);
+    expect(res.message).not.toContain(OWNER_ONLY_LABEL.deletion);
     expect((await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n).toBe(before);
-    expect(await refusedRows()).toHaveLength(refusedBefore + 1);
+    const refused = await refusedRows();
+    expect(refused).toHaveLength(refusedBefore + 1);
+    expect(refused.at(-1)!.result).toEqual({ ownerOnly: 'production_devops' });
   });
 
   it("B1: a repeat of a job the owner accepted as owner-reserved stays the owner's (refused for a wake), whatever both texts say", async () => {
@@ -204,7 +210,12 @@ describe('p3 card 4: aom ceo devops --again', () => {
     const res = await devops(start.shiftId, { text: 'tidy it again', again: x });
     expect(res.status, res.message).toBe('refused');
     expect(res.message).toContain("always the owner's");
+    // nothing names production: the work keeps its own reason
+    expect(res.message).toContain(OWNER_ONLY_LABEL.deletion);
+    expect(res.message).not.toContain(OWNER_ONLY_LABEL.production_devops);
     expect((await q(`SELECT count(*)::int AS n FROM devops_requests`))[0]!.n).toBe(before);
-    expect(await refusedRows()).toHaveLength(refusedBefore + 1);
+    const refused = await refusedRows();
+    expect(refused).toHaveLength(refusedBefore + 1);
+    expect(refused.at(-1)!.result).toEqual({ ownerOnly: 'deletion' });
   });
 });
