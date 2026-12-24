@@ -334,16 +334,23 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       { tx },
     );
     // A build sent back because an 'only the order' dependency landed after the card was verified starts on the working
-    // branch with that code, so the build's handoff checks run on it (the rule holds until the next build handoff).
+    // branch with that code, so the build's handoff checks run on it (the rule holds until the next build handoff). Once
+    // that rebase conflicted (a RebaseConflict after the latest re-check), the builder merges the working branch by hand
+    // as in any conflict: rebasing again would only hit the same conflict on every claim.
     const recheckRebase =
       card.stage === 'build' &&
       worktree !== null &&
       !worktree.created &&
       !worktree.readOnly &&
       !card.worktree_card_id &&
-      !!(await one(tx, `SELECT 1 AS due FROM cards c WHERE c.id = $1 AND ${orderRecheckDueSql('c')}`, [
-        card.id,
-      ]));
+      !!(await one(
+        tx,
+        `SELECT 1 AS due FROM cards c WHERE c.id = $1 AND ${orderRecheckDueSql('c')}
+            AND NOT EXISTS (SELECT 1 FROM events rc WHERE rc.stream_id = $2 AND rc.type = 'RebaseConflict'
+                              AND rc.seq > COALESCE((SELECT max(rd.seq) FROM events rd
+                                                      WHERE rd.stream_id = $2 AND rd.type = 'DependencyRecheckDue'), 0))`,
+        [card.id, streamId.card(card.id)],
+      ));
     return {
       cardId: card.id,
       agentId: a.id,

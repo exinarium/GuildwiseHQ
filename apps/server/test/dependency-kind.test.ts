@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cardDependRpc } from '../src/commands/card-facts.ts';
+import { projectScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { orderGateRefusal, queueExecute } from '../src/commands/finalize.ts';
 import { agentView, isCandidate } from '../src/dispatcher/candidates.ts';
 import { claim } from '../src/dispatcher/claim.ts';
@@ -279,6 +281,59 @@ describe('dependency kinds', () => {
     // once that build handed off (its checks ran on A's code), the rule no longer holds
     await handoffAt(b.id, 'build', 'handoff', '0 seconds', '0 seconds');
     expect((await orderGate(ctx().pool, b)).recheck).toEqual([]);
+  });
+
+  it('a re-check rebase that conflicted is not tried again: the next build claim does not rebase (AC7)', async () => {
+    await reset();
+    const t = await team();
+    const { a, b } = await pair('order');
+    await q(
+      `UPDATE cards SET worktree_path='/w/b', branch_name='b-branch', home_workstation_id=$2 WHERE id=$1`,
+      [b.id, w.workstationId],
+    );
+    await handoffAt(b.id, 'build', 'handoff', '2 hours', '3 hours');
+    await handoffAt(b.id, 'review', 'approve', '90 minutes', '100 minutes');
+    await at(b.id, 'finalize');
+    await land(a.id, "now() - interval '1 minute'");
+    expect(await orderGatePass(ctx())).toBe(1);
+    const claimB = async () => {
+      const r = await claim(ctx(), { cardId: b.id, agentId: t.builder.id, expectedStage: 'build' });
+      expect(r).not.toBeNull();
+      await q(
+        `UPDATE cards SET claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                status='queued' WHERE id=$1`,
+        [b.id],
+      );
+      return r!;
+    };
+    expect((await claimB()).rebase).toBe(true);
+    // that rebase conflicted: the card is back in Build for the builder to merge the working branch by hand
+    const row = await cardRow(b.id);
+    const conflict = () =>
+      ctx().store.append([
+        {
+          streamId: streamId.card(b.id),
+          event: {
+            type: 'RebaseConflict',
+            payload: {
+              cardId: b.id,
+              stage: 'build',
+              baseBranch: 'development',
+              conflictedFiles: ['a.ts'],
+              realConflict: true,
+            },
+          },
+          actor: SYSTEM_ACTOR,
+          scope: projectScope(row.org_id, row.project_id),
+        },
+      ]);
+    await conflict();
+    await q(`UPDATE cards SET status='queued' WHERE id=$1`, [b.id]);
+    expect((await cardRow(b.id)).stage).toBe('build');
+    // the re-check is still due (no build handoff yet), but the claim no longer rebases
+    expect((await orderGate(ctx().pool, b)).recheck).not.toEqual([]);
+    expect((await claimB()).rebase).toBe(false);
+    expect((await claimB()).rebase).toBe(false);
   });
 
   it('a reopened card loses its landed_at stamp, and its next landing is stamped again (AC7)', async () => {
