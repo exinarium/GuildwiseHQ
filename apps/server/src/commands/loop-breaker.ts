@@ -11,9 +11,9 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
-import { cardEscalationChoices } from './card-escalation.ts';
 
 /** Shift end outcomes that count as a failed shift when no report was written. */
 const FAILED_OUTCOMES = ['no_report', 'crashed', 'timeout', 'lost'];

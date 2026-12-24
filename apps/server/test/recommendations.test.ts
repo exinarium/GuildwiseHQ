@@ -13,8 +13,8 @@ import {
   resetHr,
 } from './helpers/hr.ts';
 import { pipeline } from './helpers/pipeline.ts';
-import { createWorld, fullFields, ok, until, type World } from './helpers/world.ts';
 import { twoOptions } from './helpers/questions.ts';
+import { createWorld, fullFields, ok, until, type World } from './helpers/world.ts';
 
 // Each rule fires on its fixture and not on a control fixture (docs/PLAN.md M9 AC). Fixtures are real event logs: cards
 // go through the dispatcher and a fake runner, so the track record is built by the projectors from the events.

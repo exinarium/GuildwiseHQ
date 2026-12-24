@@ -295,7 +295,12 @@ describe('choices a creator stores', () => {
 
   it('a batch question can carry a one-line reason for its recommendation', () => {
     expect(
-      BatchAskDataSchema.parse({ question: 'Which?', options: ['a', 'b'], recommend: 1, why: 'Matches the ticket.' }),
+      BatchAskDataSchema.parse({
+        question: 'Which?',
+        options: ['a', 'b'],
+        recommend: 1,
+        why: 'Matches the ticket.',
+      }),
     ).toMatchObject({ why: 'Matches the ticket.' });
     expect(BatchAskDataSchema.safeParse({ question: 'Which?', why: 'x'.repeat(201) }).success).toBe(false);
   });

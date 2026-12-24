@@ -27,7 +27,13 @@ const scope = () => ({ orgId, projectId: w.projectId, audience: 'project' as con
 const system = { kind: 'system', id: null } as const;
 
 type Kind = 'approval' | 'escalation' | 'alert' | 'tool';
-const ALERTS = ['phase_results', 'workstation_local_step', 'budget_paused', 'repo_create_failed', 'release_failed'];
+const ALERTS = [
+  'phase_results',
+  'workstation_local_step',
+  'budget_paused',
+  'repo_create_failed',
+  'release_failed',
+];
 const ESCALATIONS = [
   'vault_conflict',
   'loop_parked',
@@ -98,7 +104,12 @@ async function waitingWithAdaNote(kind: Kind, subkind: string | undefined): Prom
       streamId: streamId.desk(deskItemId),
       event: {
         type: 'DeskItemAnnotated',
-        payload: { deskItemId, note: 'Ada: seen this; context added.', by: { kind: 'system' }, relatedDeskItemIds: [] },
+        payload: {
+          deskItemId,
+          note: 'Ada: seen this; context added.',
+          by: { kind: 'system' },
+          relatedDeskItemIds: [],
+        },
       },
       actor: system,
       scope: scope(),

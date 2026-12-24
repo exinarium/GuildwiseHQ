@@ -17,13 +17,13 @@ import type { Tx } from '../db/tx.ts';
 import { devopsQueueSentence } from '../dispatcher/devops.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
 import { DUPLICATE_SIMILARITY, questionSimilarity } from './escalation.ts';
 import { rejectionBackoffEvents } from './loop-breaker.ts';
 import { releaseClaimEvents } from './shifts.ts';
 import { environmentNotReadyEvents } from './testing.ts';
-import { cardEscalationChoices } from './card-escalation.ts';
 
 type QuestionReport = Extract<ShiftReport, { kind: 'question' }>;
 

@@ -5,9 +5,9 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { hireLeanTeam, leanPipeline, planned, resetLean } from './helpers/lean.ts';
 import { cardRow } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, type World } from './helpers/world.ts';
-import { twoOptions } from './helpers/questions.ts';
 
 /**
  * A card that reaches planning without the fields the planner needs (a webhook card) goes back to the BA's specify step,

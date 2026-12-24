@@ -5,8 +5,8 @@ import { releaseInvolvementHoldsWithoutCeo } from '../src/ceo/signals.ts';
 import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import { twoStoredOptions } from './helpers/questions.ts';
 import { addMember, type Member } from './helpers/members.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 let w: World;

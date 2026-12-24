@@ -6,9 +6,9 @@ import { one } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
-import { cardEscalationChoices } from './card-escalation.ts';
 
 /** G-Q2: how many times DevOps tries before the conflict goes to the desk. */
 export const MAX_CONFLICT_ATTEMPTS = 2;
