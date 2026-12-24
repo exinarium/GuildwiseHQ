@@ -208,12 +208,29 @@ export interface ParsedShellLine {
   compound: boolean;
 }
 
-/** Shell reserved words that only introduce what follows at command position: dropped, the next word is the command. */
-const LEADING_WORDS = new Set(['!', '{', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', 'coproc']);
+/**
+ * Shell reserved words that only introduce what follows at command position: dropped, the next word is the command.
+ * `time` and `coproc` are dropped too, with what belongs to them (`time -p`, `coproc NAME {`).
+ */
+const LEADING_WORDS = new Set(['!', '{', 'then', 'do', 'else', 'elif', 'if', 'while', 'until']);
 /** Shell reserved words that end a construct at command position: dropped, what follows is a new segment. */
 const CLOSING_WORDS = new Set(['}', 'fi', 'done', 'esac']);
 const FUNC_HEADER = /^[A-Za-z_][\w.:-]*\(\)$/;
 const FUNC_NAME = /^[A-Za-z_][\w.:-]*$/;
+/** Words that are never a function name. */
+const RESERVED = new Set([
+  ...LEADING_WORDS,
+  ...CLOSING_WORDS,
+  'time',
+  'coproc',
+  'function',
+  'case',
+  'for',
+  'select',
+  'in',
+]);
+/** `NAME=(` / `NAME+=(` / `NAME[i]=(`: the `(` opens an array, not a subshell. */
+const ARRAY_ASSIGN = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=$/;
 const MAX_SHELL_NESTING = 32;
 
 interface PendingHeredoc {
@@ -258,6 +275,12 @@ function lexShell(
   let raw = '';
   let redirectNext = false;
   let expectFuncName = false;
+  /** After the `time` keyword: its `-p` option is dropped too. */
+  let afterTime = false;
+  /** After the `coproc` keyword: a NAME in front of `{` or `(` is the coprocess name, not the command. */
+  let afterCoproc = false;
+  /** Index of the character being read (where the word that ends now ends). */
+  let pos = start;
   let closeAfter = false;
   const scopes: number[] = [];
   let nextScope = 1;
@@ -271,10 +294,37 @@ function lexShell(
     }
   };
   const atCommand = () => words.length === 0 && !inWord && !redirectNext;
+  /** A `{ ` group or a `(` subshell starts at `p` (after blanks). */
+  const groupFollows = (p: number): boolean => {
+    let j = p;
+    while (text[j] === ' ' || text[j] === '\t') j++;
+    return (
+      text[j] === '(' || (text[j] === '{' && (j + 1 >= text.length || /[\s(]/.test(text[j + 1] as string)))
+    );
+  };
   /** A word at command position: true when it is a reserved word that is dropped. */
   const reserved = (w: string): boolean => {
     if (expectFuncName) {
       expectFuncName = false;
+      return true;
+    }
+    if (afterTime) {
+      afterTime = false;
+      if (w === '-p') return true;
+    }
+    if (afterCoproc) {
+      afterCoproc = false;
+      // `coproc NAME { ...; }` / `coproc NAME ( ... )`: NAME only names the coprocess
+      if (FUNC_NAME.test(w) && groupFollows(pos)) return true;
+    }
+    if (w === 'time') {
+      compound = true;
+      afterTime = true;
+      return true;
+    }
+    if (w === 'coproc') {
+      compound = true;
+      afterCoproc = true;
       return true;
     }
     if (LEADING_WORDS.has(w) || FUNC_HEADER.test(w)) {
@@ -441,6 +491,7 @@ function lexShell(
   let q: '"' | "'" | null = null;
   for (let i = start; i < text.length; i++) {
     const c = text[i] as string;
+    pos = i;
     if (q === "'") {
       raw += c;
       if (c === q) q = null;
@@ -549,15 +600,46 @@ function lexShell(
       continue;
     }
     if (c === '(') {
+      // in bash an unquoted ( always ends the word in front of it: `if(`, `!(`, `time(`, `coproc NAME(` and `{(`
+      // drop a reserved word and open a subshell, `f()` is a function header; only `NAME=(` keeps it (an array)
+      if (inWord && words.length === 0 && !redirectNext && !(!curQuoted && ARRAY_ASSIGN.test(cur))) {
+        const close = /^\(\s*\)/.exec(text.slice(i));
+        if (close && !curQuoted && FUNC_NAME.test(cur) && !RESERVED.has(cur)) {
+          // `f()` / `function f()` / `f( )`: the body follows at command position
+          compound = true;
+          expectFuncName = false;
+          afterCoproc = false;
+          afterTime = false;
+          cur = '';
+          inWord = false;
+          raw = raw.slice(0, wordRawStart);
+          i += close[0].length - 1;
+          continue;
+        }
+        endWord();
+      }
       if (atCommand()) {
         endSeg();
         scopes.push(nextScope++);
         compound = true;
         continue;
       }
+      // what may hold a ( inside a word: `NAME=(a b)`, `for ((;;))`, `[[ ( -f a ) ]]` and `f ()`; anything else is
+      // a syntax error in bash and is refused rather than guessed
+      const first = words[0] ?? '';
+      const inWordOk = inWord && !curQuoted && ARRAY_ASSIGN.test(cur);
+      const spacedOk =
+        !inWord &&
+        !redirectNext &&
+        ((first === 'for' && words.length === 1 && text[i + 1] === '(') ||
+          (words.length === 1 && FUNC_NAME.test(first) && /^\(\s*\)/.test(text.slice(i))));
+      // `[[ ( -f a ) ]]`, `[[ $x == @(a|b) ]]`
+      if (!inWordOk && !spacedOk && !(first === '[[' && !words.includes(']]'))) fail('an unexpected (');
       const e = readGroupWord(i);
       take(i, e);
       i = e;
+      // `)` ends the word: `f ()(ssh h)` opens a new subshell after the header
+      endWord();
       continue;
     }
     if (c === ')') {
@@ -683,6 +765,7 @@ function lexShell(
     raw += c;
   }
   if (q) fail('an unterminated quote');
+  pos = text.length;
   endSeg();
   if (nested) fail('an unterminated $(');
   if (scopes.length > 0) fail('an unbalanced (');
@@ -858,7 +941,8 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 
 const normWs = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const baseName = (w: string): string => w.slice(w.lastIndexOf('/') + 1);
-const isAssign = (w: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
+/** `X=v`, `X+=v`, `X[i]=v` in front of a command (or on their own). */
+const isAssign = (w: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/.test(w);
 
 /** What a refused root step says since 1.10.0 (no `aom sudo`, no sudo grant). */
 const OWNER_TEXT = 'this runner has no root (1.10.0): tell the machine owner the exact command to run';
@@ -2223,7 +2307,7 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
   while (words.length > 0 && isAssign(words[0] as string)) {
     const w = words.shift() as string;
-    const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)=(.*)$/.exec(w);
+    const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)\+?=(.*)$/.exec(w);
     if (
       m &&
       !(m[1] === 'DOCKER_HOST' && m[2]?.startsWith('unix://')) &&
@@ -2242,7 +2326,7 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   // `export DOCKER_HOST=tcp://...`
   if (cmd === 'export' || cmd === 'declare' || cmd === 'set') {
     for (const w of words.slice(1)) {
-      const m = /^(DOCKER_HOST|DOCKER_CONTEXT)=(.*)$/.exec(w);
+      const m = /^(DOCKER_HOST|DOCKER_CONTEXT)\+?=(.*)$/.exec(w);
       if (
         m &&
         !(m[1] === 'DOCKER_HOST' && m[2]?.startsWith('unix://')) &&
@@ -2287,6 +2371,12 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     words.splice(0, words.length, ...rest);
     cmd = baseName(words[0] as string);
   }
+
+  // GWP-636: a command word that is a lone brace or holds a ( ) or backtick means the line was not read the way the
+  // shell reads it (a group, a subshell or a substitution would hide the command): refused, never guessed
+  const head = words[0] as string;
+  if (head === '{' || head === '}' || /[()`]/.test(head))
+    return refuse('shell_syntax', shellSyntaxText(`the command word ${head}`));
 
   const policyFenced = policyFence(cmd, words, seg, c);
   if (policyFenced) return policyFenced;
@@ -2518,8 +2608,11 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
         : seg.words;
       if (assigns.length && assigns.every((w) => isAssign(w) || /^-[a-zA-Z]+$/.test(w))) {
         for (const w of assigns.filter((x) => isAssign(x))) {
-          const name = w.slice(0, w.indexOf('='));
+          const lhs = w.slice(0, w.indexOf('='));
+          const name = lhs.replace(/(\[.*\])?\+?$/, '');
           const value = w.slice(w.indexOf('=') + 1);
+          // `D+=x` and `D[1]=x` keep what D may already name
+          if (lhs !== name && here.homeVars?.has(name)) continue;
           if (mayBeHome(value, here.homeVars)) here.homeVars?.add(name);
           else here.homeVars?.delete(name);
         }

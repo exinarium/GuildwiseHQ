@@ -242,6 +242,25 @@ const SUBSHELL_FORMS: Array<[string, (cmd: string) => string]> = [
   ['"$(cmd)"', (cmd) => `echo "$(${cmd})"`],
   ['backticks', (cmd) => `echo \`${cmd}\``],
   ['{ cmd; }', (cmd) => `{ ${cmd}; }`],
+  // a ( ends the word in front of it, and `time`, `coproc NAME` and `f()` lead into a group or a subshell
+  ['time (cmd)', (cmd) => `time (${cmd})`],
+  ['time { cmd; }', (cmd) => `time { ${cmd}; }`],
+  ['time -p (cmd)', (cmd) => `time -p (${cmd})`],
+  ['time(cmd)', (cmd) => `time(${cmd})`],
+  ['if(cmd)', (cmd) => `if(${cmd}) then :; fi`],
+  ['then(cmd)', (cmd) => `if true; then(${cmd}); fi`],
+  ['while(cmd)', (cmd) => `while(${cmd}) do :; done`],
+  ['do(cmd)', (cmd) => `while false; do(${cmd}); done`],
+  ['!(cmd)', (cmd) => `!(${cmd})`],
+  ['{(cmd);}', (cmd) => `{(${cmd});}`],
+  ['f(){ cmd; }', (cmd) => `f(){ ${cmd}; }; f`],
+  ['f()(cmd)', (cmd) => `f()(${cmd})`],
+  ['f( ){ cmd; }', (cmd) => `f( ){ ${cmd}; }`],
+  ['f ()(cmd)', (cmd) => `f ()(${cmd})`],
+  ['function f(){ cmd; }', (cmd) => `function f(){ ${cmd}; }`],
+  ['coproc N { cmd; }', (cmd) => `coproc N { ${cmd}; }`],
+  ['coproc N (cmd)', (cmd) => `coproc N (${cmd})`],
+  ['coproc N(cmd)', (cmd) => `coproc N(${cmd})`],
 ];
 
 describe('GWP-636: a command inside a subshell, a substitution or a group is judged like the plain command', () => {
@@ -258,7 +277,9 @@ describe('GWP-636: a command inside a subshell, a substitution or a group is jud
     });
   });
 
-  describe.each(SUBSHELL_FORMS.filter(([f]) => f === '(cmd)' || f === '{ cmd; }'))('%s', (_form, wrap) => {
+  describe.each(
+    SUBSHELL_FORMS.filter(([f]) => ['(cmd)', '{ cmd; }', 'time (cmd)', 'f(){ cmd; }'].includes(f)),
+  )('%s', (_form, wrap) => {
     it.each(allowedRows)('%s (%s) keeps the plain verdict', (command) => {
       const plain = classifyCommand(command, cfg(), CWD);
       const v = classifyCommand(wrap(command), cfg(), CWD);
@@ -297,6 +318,10 @@ describe('GWP-636: a command inside a subshell, a substitution or a group is jud
     ['{ echo x; } > /dev/sda', 'disk_tools'],
     ['(sudo ls)', 'user_admin'],
     ['{ rm -rf /etc; }', 'delete_outside'],
+    // an assignment in front of the command, also `+=` and an array element
+    ['A+=1 ssh h', 'off_workstation'],
+    ['A[0]=1 ssh h', 'off_workstation'],
+    ['DOCKER_HOST+=tcp://x docker ps', 'off_workstation'],
   ])('%s is refused (%s)', (command, rule) => {
     // from a folder outside the delete roots: `(cd /tmp)` does not move the `rm` after it
     const v = classifyCommand(command, cfg(), '/home/u/src');
@@ -315,6 +340,12 @@ describe('GWP-636: a command inside a subshell, a substitution or a group is jud
     'bash -c "(ls"',
     'echo <(ssh h',
     'case x in a) ssh h;;',
+    // a ( after a word that is not a reserved word, a function name or an array assignment
+    'echo (ssh h)',
+    'a=(x) (ssh h)',
+    '[[ x ]] (ssh h)',
+    '"if"(ssh h)',
+    'env (ssh h)',
   ])('%s cannot be read and is refused (shell_syntax)', (command) => {
     const v = classifyCommand(command, cfg(), CWD);
     expect(v).toMatchObject({ decision: 'refused', rule: 'shell_syntax' });
@@ -337,9 +368,28 @@ describe('GWP-636: a command inside a subshell, a substitution or a group is jud
     'if [ -f x ]; then echo y; else echo n; fi',
     'while read l; do echo "$l"; done < /tmp/in',
     'echo done; echo fi',
+    'arr+=(c)',
+    'arr[1]=x',
+    '[[ $x == @(a|b) ]] && echo y',
+    'time ls',
+    'time -p ls',
+    'coproc N { ls; }',
+    'f( ) { echo hi; }; f',
   ])('%s is allowed', (command) => {
     const v = classifyCommand(command, cfg(), CWD);
     expect(v.decision, `${command}: ${v.reason ?? ''}`).toBe('allowed');
+  });
+
+  it.each([
+    ['$(echo ssh) h', '$(echo ssh)'],
+    ['`echo ssh` h', '`echo ssh`'],
+    ['nohup { ssh h; }', '{'],
+    ["'(ssh h)'", '(ssh h)'],
+    ["'}' x", '}'],
+  ])('%s: a command word with a (, a backtick or a lone brace is refused (shell_syntax)', (command, word) => {
+    const v = classifyCommand(command, cfg(), CWD);
+    expect(v).toMatchObject({ decision: 'refused', rule: 'shell_syntax' });
+    expect(v.reason).toContain(`cannot read this command line (the command word ${word})`);
   });
 
   it('(cd repo && git status) gets the verdict of cd repo && git status', () => {
