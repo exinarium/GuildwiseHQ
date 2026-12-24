@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DESK_DEFAULT_NOTE } from '../desk/choices.ts';
 import { IsoTime } from './common.ts';
 
 /**
@@ -42,7 +43,15 @@ export type QaPassRequest = z.infer<typeof QaPassRequestSchema>;
 export const QaSkipRequestSchema = z.object({ reason: z.string().trim().max(5000).optional() });
 export type QaSkipRequest = z.infer<typeof QaSkipRequestSchema>;
 /** `POST /api/cards/:id/qa/send-back`: the comment is required; the builder reads it as a review comment. */
-export const QaSendBackRequestSchema = z.object({ comment: z.string().trim().min(1).max(10000) });
+/** The comment is optional: without one the server records a fixed default (no answer needs free text). */
+export const QaSendBackRequestSchema = z.object({
+  comment: z
+    .string()
+    .trim()
+    .max(10000)
+    .optional()
+    .transform((v) => v || DESK_DEFAULT_NOTE.sendBack),
+});
 export type QaSendBackRequest = z.infer<typeof QaSendBackRequestSchema>;
 /** `POST /api/cards/:id/qa/assign` */
 export const QaAssignRequestSchema = z.object({ userId: z.uuid() });

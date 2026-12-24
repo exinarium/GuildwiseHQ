@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ApprovalSendBackRequestSchema,
   DESK_CHOICE_SPECS,
+  DESK_DEFAULT_NOTE,
   DESK_CHOICE_SUBKINDS,
   type DeskDecisionInput,
   DeskItemDecisionSchema,
@@ -9,6 +11,8 @@ import {
   deskDecisionFor,
   PHASE_DESK_SUBKIND,
   PLATFORM_DESK_SUBKIND,
+  QaSendBackRequestSchema,
+  ReopenPhaseRequestSchema,
   RELEASE_SIGNATURE_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
@@ -198,5 +202,15 @@ describe('deskDecisionFor', () => {
   it('recommends a tool on the trusted list and declines one off it', () => {
     expect(deskDecisionFor(input('tool', null, { data: { onList: true } }))?.recommended.choiceId).toBe('approved');
     expect(deskDecisionFor(input('tool', null, { data: { onList: false } }))?.recommended.choiceId).toBe('rejected');
+  });
+});
+
+describe('optional notes', () => {
+  it('a send back, a QA send back and a phase reopen need no text; the default is recorded', () => {
+    expect(ApprovalSendBackRequestSchema.parse({})).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
+    expect(ApprovalSendBackRequestSchema.parse({ comment: '  ' })).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
+    expect(ApprovalSendBackRequestSchema.parse({ comment: 'Missing X' })).toEqual({ comment: 'Missing X' });
+    expect(QaSendBackRequestSchema.parse({})).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
+    expect(ReopenPhaseRequestSchema.parse({})).toEqual({ reason: DESK_DEFAULT_NOTE.reopen });
   });
 });
