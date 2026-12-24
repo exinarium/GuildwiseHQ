@@ -6147,12 +6147,12 @@ export class ShiftSupervisor {
     return { folder: g };
   }
 
-  /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */
   /** What routine housekeeping (devops/housekeeping.ts) reuses of the DevOps hygiene routine: ledger and app auth. */
   housekeepingDeps(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth' | 'ledger'> {
     return { ledger: this.ledger, ...this.devopsAppAuth(plan) };
   }
 
+  /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */
   private devopsAppAuth(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth'> {
     const creds = this.deps.shiftCredentials?.(plan);
     if (!creds?.appFor) return {};

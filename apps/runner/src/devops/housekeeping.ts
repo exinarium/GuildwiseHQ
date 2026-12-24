@@ -192,37 +192,44 @@ export function removalBusyPaths(input: {
   return out;
 }
 
+const runKey = (p: HousekeepingRunPayload) => `${p.trigger}\0${p.cardId ?? ''}`;
+
 export class Housekeeping {
-  private running: Promise<HousekeepingResult> | null = null;
-  private queued: { p: HousekeepingRunPayload; promise: Promise<HousekeepingResult> } | null = null;
+  /** Settles when the last run asked for has finished; null when nothing is running or waiting. */
+  private tail: Promise<void> | null = null;
+  /** Runs asked for that have not started yet, in order. */
+  private waiting: Array<{ key: string; promise: Promise<HousekeepingResult> }> = [];
 
   constructor(private readonly deps: HousekeepingDeps) {}
 
   /**
-   * One run at a time: a run asked for while one is in flight waits for it, then runs once (a later ask for the same
-   * kind joins the queued one). Never throws: an error is in the result's `error`, and the run is still audited.
+   * One run at a time, in the order asked: a run asked for while others are running or waiting starts after the last of
+   * them (a FIFO), and a later ask for the same kind (trigger and card) joins the one still waiting. Never throws: an
+   * error is in the result's `error`, and the run is still audited.
    */
   run(p: HousekeepingRunPayload): Promise<HousekeepingResult> {
-    if (!this.running) return this.start(p);
-    if (this.queued && this.queued.p.trigger === p.trigger && this.queued.p.cardId === p.cardId)
-      return this.queued.promise.then((r) => ({ ...r, runId: p.runId }));
-    const prev = this.running;
-    const promise = prev
-      .catch(() => null)
-      .then(() => {
-        if (this.queued?.promise === promise) this.queued = null;
-        return this.start(p);
+    const key = runKey(p);
+    const same = this.waiting.find((w) => w.key === key);
+    if (same) return same.promise.then((r) => ({ ...r, runId: p.runId }));
+    let promise: Promise<HousekeepingResult>;
+    if (!this.tail) promise = this.once(p);
+    else {
+      promise = this.tail.then(() => {
+        this.waiting = this.waiting.filter((w) => w.promise !== promise);
+        return this.once(p);
       });
-    this.queued = { p, promise };
+      this.waiting.push({ key, promise });
+    }
+    const tail: Promise<void> = promise.then(
+      () => this.settled(tail),
+      () => this.settled(tail),
+    );
+    this.tail = tail;
     return promise;
   }
 
-  private start(p: HousekeepingRunPayload): Promise<HousekeepingResult> {
-    const r = this.once(p).finally(() => {
-      if (this.running === r) this.running = null;
-    });
-    this.running = r;
-    return r;
+  private settled(tail: Promise<void>): void {
+    if (this.tail === tail) this.tail = null;
   }
 
   private async once(p: HousekeepingRunPayload): Promise<HousekeepingResult> {

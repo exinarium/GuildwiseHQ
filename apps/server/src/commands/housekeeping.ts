@@ -344,36 +344,60 @@ export async function applyHousekeepingResult(
   const runId = payload.runId ?? randomUUID();
   const trigger = (payload.trigger ?? 'schedule') as HousekeepingResult['trigger'];
   const now = ctx.clock.now().toISOString();
-  await withAppendTx(ctx.pool, async (tx) => {
-    const repos = await reposOf(tx, spec);
-    const events: AppendInput[] = [];
-    if (!parsed?.success) {
-      const why = String(error ?? (parsed ? 'the runner sent an unreadable result' : 'the run failed')).slice(
-        0,
-        400,
-      );
+  // A run that failed (or a result nobody can read) is still recorded: the audit says why, and the cadence moves on.
+  const recordFailed = (why: string) =>
+    withAppendTx(ctx.pool, async (tx) => {
+      const repos = await reposOf(tx, spec);
       const orgs = new Set(repos.map((r) => r.orgId));
       if (!orgs.size) {
         const o = await ownerOrg(tx, workstationId);
         if (o) orgs.add(o);
       }
-      for (const orgId of orgs)
-        events.push(
-          ranEvent(workstationId, orgId, {
-            runId,
-            trigger,
-            cardId: payload.cardId,
-            startedAt: now,
-            finishedAt: now,
-            repos: [],
-            error: why,
-          }),
-        );
+      const events: AppendInput[] = [...orgs].map((orgId) =>
+        ranEvent(workstationId, orgId, {
+          runId,
+          trigger,
+          cardId: payload.cardId,
+          startedAt: now,
+          finishedAt: now,
+          repos: [],
+          error: why.slice(0, 400),
+        }),
+      );
       events.push(...(await failingEvents(tx, workstationId, [...orgs][0] ?? null)));
       if (events.length) await ctx.store.append(events, { tx });
-      return;
-    }
-    const res = await withSweepCards(tx, parsed.data, repos);
+    });
+  if (!parsed?.success) {
+    await recordFailed(String(error ?? (parsed ? 'the runner sent an unreadable result' : 'the run failed')));
+    ctx.services.dispatcher.trigger();
+    return;
+  }
+  try {
+    await applyRun(ctx, workstationId, payload, spec, runId, trigger, parsed.data);
+  } catch (err) {
+    // Nothing of the run was stored (the transaction rolled back). Record it as failed, so the audit shows it and the
+    // next scheduled run waits for the cadence instead of being queued again on every tick.
+    ctx.log.warn({ err, workstationId, runId }, 'housekeeping result could not be applied');
+    await recordFailed(
+      `the server could not apply the result: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  ctx.services.dispatcher.trigger();
+}
+
+async function applyRun(
+  ctx: Ctx,
+  workstationId: string,
+  payload: { cardId?: string },
+  spec: HygieneSpec,
+  runId: string,
+  trigger: HousekeepingResult['trigger'],
+  data: HousekeepingResult,
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const repos = await reposOf(tx, spec);
+    const events: AppendInput[] = [];
+    const res = await withSweepCards(tx, data, repos);
     // The sweep's worktrees of one repository: named by the runner (repository or clone), else inside the clone.
     const sweepOf = (spec1: HygieneRepoSpec | undefined) => {
       const mine = (w: {
@@ -499,7 +523,6 @@ export async function applyHousekeepingResult(
     if (res.error) events.push(...(await failingEvents(tx, workstationId, [...byOrg.keys()][0] ?? null)));
     if (events.length) await ctx.store.append(events, { tx });
   });
-  ctx.services.dispatcher.trigger();
 }
 
 const trimSlash = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p);

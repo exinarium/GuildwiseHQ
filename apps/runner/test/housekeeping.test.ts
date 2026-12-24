@@ -220,6 +220,55 @@ describe('routine housekeeping (no DevOps shift)', () => {
     expect(line.error).toContain('boom');
   });
 
+  it('runs one at a time in the order asked, even with three different runs; a same-kind ask joins the waiting one', async () => {
+    const repo = makeRepo();
+    let active = 0;
+    let most = 0;
+    const started: number[] = [];
+    let n = 0;
+    const hk = new Housekeeping({
+      // Each run is in here for a while; two runs at once would both be inside together.
+      identity: async () => {
+        started.push(++n);
+        active++;
+        most = Math.max(most, active);
+        await new Promise((r) => setTimeout(r, 20));
+        active--;
+        return null;
+      },
+      busyPaths: () => {
+        throw new Error('stop here');
+      },
+      hygieneDeps: () => ({}),
+      repoRoots: () => [repo.scanRoot],
+      worktreeRoots: () => [],
+      auditFile: join(tmp(), 'logs', 'housekeeping.jsonl'),
+    });
+    const spec = repoSpec(repo);
+    const id = (c: string) => `019e3f6a-7b1c-7a2d-8c3e-0123456789${c}`;
+    const finished: string[] = [];
+    const ask = (runId: string, over: Partial<HousekeepingRunPayload>) =>
+      hk.run(payload(spec, { runId, ...over })).then((r) => {
+        finished.push(r.runId);
+        return r;
+      });
+    const all = await Promise.all([
+      ask(id('a1'), { trigger: 'schedule' }),
+      ask(id('a2'), { trigger: 'card_finalized', cardId: CARD }),
+      ask(id('a3'), { trigger: 'card_finalized', cardId: id('c9') }),
+      ask(id('a4'), { trigger: 'card_finalized', cardId: CARD }),
+    ]);
+    expect(most).toBe(1);
+    // Three runs (the fourth joined the waiting run for the same card), started and finished in the order asked.
+    expect(started).toEqual([1, 2, 3]);
+    expect(all.map((r) => r.runId)).toEqual([id('a1'), id('a2'), id('a3'), id('a4')]);
+    expect(all[3]?.cardId).toBe(CARD);
+    expect(finished.filter((r) => r !== id('a4'))).toEqual([id('a1'), id('a2'), id('a3')]);
+    // Idle again: the next run starts at once.
+    await hk.run(payload(spec, { runId: id('a5') }));
+    expect(started).toEqual([1, 2, 3, 4]);
+  });
+
   it('the audit file is masked, private and rotated', async () => {
     const file = join(tmp(), 'logs', 'h.jsonl');
     await appendHousekeepingAudit(file, { detail: 'token ghp_0123456789abcdefghijklmnopqrstuvwxyzAB' }, 10);

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HOUSEKEEPING_CAPABILITY } from '@aom/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyHousekeepingResult, enqueueHousekeeping } from '../src/commands/housekeeping.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -257,6 +257,123 @@ describe('what was left alone (AC3) and the audit record (AC4)', () => {
     expect(conflicts[0]?.summary).toContain('CONFLICT (content): src/a.ts');
     // and no second housekeeping request for the same thing
     expect((await housekeepingRequests()).filter((x) => x.context?.rule === 'sync_conflict')).toHaveLength(0);
+  });
+
+  const conflictResult = (payload: any) =>
+    result(payload, {
+      problem: { kind: 'conflict', detail: 'CONFLICT (content): src/b.ts' },
+      skipped: [
+        { kind: 'sync', rule: 'sync_conflict', branch: 'main', detail: 'conflict', needsPerson: true },
+      ],
+    });
+  const conflictDesk = () =>
+    q(`SELECT * FROM desk_items WHERE subject_key=$1 ORDER BY created_at`, [
+      `housekeeping_conflict:${w.repoId}`,
+    ]);
+  const conflictRequests = () =>
+    q(`SELECT * FROM devops_requests WHERE origin='conflict' AND workstation_id=$1`, [w.workstationId]);
+  /** The run's command is answered (no longer in flight), as the gateway does before applying the result. */
+  const answered = (payload: any) =>
+    q(`UPDATE runner_commands SET status='done', done_at=now() WHERE payload->>'runId' = $1`, [
+      payload.runId,
+    ]);
+
+  it('a sync conflict with no DevOps engineer: the run is recorded, one pinned Desk item, and the next tick queues nothing', async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='conflict'`);
+    await q(`DELETE FROM desk_items WHERE subject_key=$1`, [`housekeeping_conflict:${w.repoId}`]);
+    await q(
+      `UPDATE workstations SET housekeeping_last_at = now() - interval '48 hours', hygiene_interval_hours=24 WHERE id=$1`,
+      [w.workstationId],
+    );
+    await devops(false);
+    try {
+      const payload = await specNow();
+      await answered(payload);
+      await applyHousekeepingResult(ctx(), w.workstationId, payload, true, conflictResult(payload));
+      const [row] = await q(`SELECT * FROM housekeeping_runs WHERE id=$1`, [payload.runId]);
+      expect(row).toMatchObject({ workstation_id: w.workstationId, error: null });
+      expect(row?.data.repos[0].skipped[0]).toMatchObject({ rule: 'sync_conflict' });
+      expect(await conflictRequests()).toHaveLength(0);
+      const items = await conflictDesk();
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ pinned: true, subkind: 'conflict_unresolved' });
+      expect(items[0]?.body).toContain('CONFLICT (content): src/b.ts');
+      // the cadence moved on: the next scheduler tick inside it queues no new run
+      expect(await ctx().services.scheduler.runHousekeeping()).toEqual([]);
+      expect((await runs()).filter((c) => c.status !== 'done')).toHaveLength(0);
+      // the same conflict on the next run: still one open Desk item
+      await applyHousekeepingResult(ctx(), w.workstationId, payload, true, {
+        ...conflictResult(payload),
+        runId: randomUUID(),
+      });
+      expect(await conflictDesk()).toHaveLength(1);
+    } finally {
+      await devops(true);
+    }
+  });
+
+  it("a sync conflict never goes to another organization's DevOps engineer on a shared workstation", async () => {
+    await q(`DELETE FROM devops_requests WHERE origin='conflict'`);
+    await q(`DELETE FROM desk_items WHERE subject_key=$1`, [`housekeeping_conflict:${w.repoId}`]);
+    const otherOrg = await w.t.createOrg(w.owner.id, 'Guest org');
+    const engineers = await q(
+      `SELECT id, org_id FROM agents WHERE workstation_id=$1 AND role_key='devops' AND is_devops`,
+      [w.workstationId],
+    );
+    expect(engineers.length).toBeGreaterThan(0);
+    // The only DevOps engineer on this workstation now works for the other organization.
+    await q(`UPDATE agents SET org_id=$2 WHERE workstation_id=$1 AND role_key='devops'`, [
+      w.workstationId,
+      otherOrg,
+    ]);
+    try {
+      const payload = await specNow();
+      await applyHousekeepingResult(ctx(), w.workstationId, payload, true, conflictResult(payload));
+      const all = await q(
+        `SELECT * FROM devops_requests WHERE workstation_id=$1 AND created_at > now() - interval '1 minute'
+        AND (origin='conflict' OR summary LIKE '%src/b.ts%')`,
+        [w.workstationId],
+      );
+      expect(all).toHaveLength(0);
+      expect(await conflictDesk()).toHaveLength(1);
+      expect(await q(`SELECT 1 FROM housekeeping_runs WHERE id=$1`, [payload.runId])).toHaveLength(1);
+    } finally {
+      for (const e of engineers) await q(`UPDATE agents SET org_id=$2 WHERE id=$1`, [e.id, e.org_id]);
+    }
+  });
+
+  it('a result the server cannot apply is still recorded as a failed run, so the next tick waits for the cadence', async () => {
+    await q(
+      `UPDATE workstations SET housekeeping_last_at = now() - interval '48 hours', hygiene_interval_hours=24 WHERE id=$1`,
+      [w.workstationId],
+    );
+    const payload = await specNow();
+    await answered(payload);
+    const store = ctx().store;
+    const append = store.append.bind(store);
+    let failed = false;
+    const spy = vi.spyOn(store, 'append').mockImplementation(async (...args) => {
+      if (!failed) {
+        failed = true;
+        throw new Error('append broke');
+      }
+      return append(...args);
+    });
+    try {
+      await applyHousekeepingResult(
+        ctx(),
+        w.workstationId,
+        payload,
+        true,
+        result(payload, { actions: ['x'] }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(failed).toBe(true);
+    const [row] = await q(`SELECT * FROM housekeeping_runs WHERE id=$1`, [payload.runId]);
+    expect(row?.error).toContain('append broke');
+    expect(await ctx().services.scheduler.runHousekeeping()).toEqual([]);
   });
 
   it('with no DevOps engineer the unsafe removal becomes one pinned Desk item instead', async () => {
