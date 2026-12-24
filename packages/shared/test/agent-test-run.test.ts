@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AgentTestRunRequestSchema,
+  agentTestPathProblem,
+  agentTestPlan,
+  agentTestRunStatusOf,
+  agentTestRunText,
+  extractTestPaths,
+  type IntegrationSuite,
+  isTestFilePath,
+  type MergeCheckResult,
+  suiteForTestFile,
+} from '../src/index.ts';
+
+const REPO = '018f0000-0000-7000-8000-000000000002';
+const OTHER = '018f0000-0000-7000-8000-000000000003';
+const suite = (over: Partial<IntegrationSuite>): IntegrationSuite => ({
+  name: 'unit',
+  repoId: REPO,
+  cwd: '.',
+  cmd: ['vitest', 'run'],
+  handoffCmd: ['vitest', 'run', '{files}'],
+  kind: 'unit',
+  timeoutMin: 20,
+  destructive: false,
+  confirmed: true,
+  ...over,
+});
+
+describe('isTestFilePath', () => {
+  it.each([
+    'apps/runner/test/a.ts',
+    'src/a.test.ts',
+    'src/a.spec.tsx',
+    'x/__tests__/b.mjs',
+    'Foo/BarTests.cs',
+    'pkg/test_x.py',
+    'pkg/x_test.py',
+    'cmd/x_test.go',
+  ])('accepts %s', (p) => expect(isTestFilePath(p)).toBe(true));
+  it.each(['src/a.ts', 'test/', 'test/*.ts', 'README.md', 'test/data.json', 'src/test.ts'])('refuses %s', (p) =>
+    expect(isTestFilePath(p)).toBe(false),
+  );
+});
+
+describe('agentTestPathProblem', () => {
+  it('refuses paths that leave the repository, options, absolute paths and non-test files', () => {
+    expect(agentTestPathProblem('../x.test.ts')).toBe('leaves the repository');
+    expect(agentTestPathProblem('/etc/passwd')).toBe('not relative to the repository');
+    expect(agentTestPathProblem('-x.test.ts')).toBe('starts with "-"');
+    expect(agentTestPathProblem('a//b.test.ts')).toBe('not a normalised path');
+    expect(agentTestPathProblem('a\nb.test.ts')).toBe('control characters');
+    expect(agentTestPathProblem('src/a.ts')).toBe('not a test file');
+    expect(agentTestPathProblem('x'.repeat(301))).toContain('longer than');
+    expect(agentTestPathProblem('apps/runner/test/a.test.ts')).toBeNull();
+  });
+});
+
+describe('AgentTestRunRequestSchema', () => {
+  it('refuses a card, a repository or a command from the agent', () => {
+    const ok = { files: ['a.test.ts'], headSha: 'a'.repeat(40) };
+    expect(AgentTestRunRequestSchema.safeParse(ok).success).toBe(true);
+    for (const extra of [{ card: 'GWP-1' }, { repo: 'x' }, { cmd: ['sh'] }])
+      expect(AgentTestRunRequestSchema.safeParse({ ...ok, ...extra }).success).toBe(false);
+    expect(AgentTestRunRequestSchema.safeParse({ ...ok, files: Array(21).fill('a.test.ts') }).success).toBe(false);
+  });
+});
+
+describe('suiteForTestFile', () => {
+  const suites = [
+    suite({ name: 'root' }),
+    suite({ name: 'runner', cwd: 'apps/runner' }),
+    suite({ name: 'no-files', cwd: 'apps/web', handoffCmd: undefined }),
+    suite({ name: 'e2e', cwd: 'e2e', kind: 'e2e' as IntegrationSuite['kind'] }),
+    suite({ name: 'other repo', cwd: 'apps/server', repoId: OTHER }),
+    suite({ name: 'unconfirmed', cwd: 'packages/shared', confirmed: false }),
+  ];
+  it('takes the deepest confirmed unit suite with {files} and gives the path relative to it', () => {
+    expect(suiteForTestFile(suites, REPO, 'apps/runner/test/a.test.ts')).toMatchObject({
+      suite: { name: 'runner' },
+      rel: 'test/a.test.ts',
+    });
+  });
+  it('never picks a suite without {files}, of another repository, not confirmed or not unit', () => {
+    expect(suiteForTestFile(suites, REPO, 'apps/web/src/a.test.tsx')).toMatchObject({ suite: { name: 'root' } });
+    expect(suiteForTestFile(suites, REPO, 'apps/server/test/a.test.ts')).toMatchObject({ suite: { name: 'root' } });
+    expect(suiteForTestFile([suites[2] as IntegrationSuite], REPO, 'apps/web/a.test.ts')).toHaveProperty('problem');
+    expect(suiteForTestFile([suites[3] as IntegrationSuite], REPO, 'e2e/a.spec.ts')).toHaveProperty('problem');
+  });
+  it('groups the files per suite and names the files no suite runs', () => {
+    const plan = agentTestPlan([suites[1] as IntegrationSuite], REPO, [
+      'apps/runner/test/a.test.ts',
+      'apps/runner/test/b.test.ts',
+      'e2e/x.spec.ts',
+    ]);
+    expect(plan.tests).toEqual([{ suite: suites[1], files: ['test/a.test.ts', 'test/b.test.ts'] }]);
+    expect(plan.problems[0]).toContain('no confirmed suite can run e2e/x.spec.ts');
+  });
+});
+
+describe('agentTestRunText', () => {
+  const result: MergeCheckResult = {
+    jobId: '018f0000-0000-7000-8000-000000000009',
+    status: 'done',
+    reason: null,
+    reasonKind: null,
+    tested: { base: 'b'.repeat(40), merges: [{ ref: 'GWP-1', commit: 'c'.repeat(40) }], commit: 'd'.repeat(40), tree: 'e'.repeat(40) },
+    conflict: null,
+    suites: [
+      {
+        name: 'runner',
+        outcome: 'failed',
+        passed: 9,
+        failed: 1,
+        skipped: 0,
+        durationMs: 112_000,
+        failing: [{ file: 'test/a.test.ts', name: 'refuses', message: 'expected x' }],
+        outputTail: null,
+        log: 'runner.log',
+        files: ['test/a.test.ts'],
+      },
+    ],
+    attempts: 1,
+    startedAt: 0,
+    finishedAt: 1,
+    durationMs: 130_000,
+  };
+  it('reads the verdict from the service result', () => {
+    expect(agentTestRunStatusOf(result)).toBe('failed');
+    expect(agentTestRunStatusOf({ ...result, status: 'cancelled' })).toBe('cancelled');
+    expect(agentTestRunStatusOf({ ...result, status: 'conflict' })).toBe('conflict');
+  });
+  it('prints the verdict, the suites, the failing tests and the tested commits', () => {
+    const t = agentTestRunText({
+      runId: result.jobId,
+      status: 'failed',
+      reason: null,
+      files: ['apps/runner/test/a.test.ts'],
+      place: null,
+      suites: result.suites,
+      tested: result.tested,
+      conflict: null,
+      durationMs: 130_000,
+      baseBranch: 'development',
+      cardBranch: 'gwp-1',
+      queuedMs: 40_000,
+    });
+    expect(t).toContain('FAILED');
+    expect(t).toContain('runner: FAILED, 1 failed, 9 passed, 1m 52s');
+    expect(t).toContain('- test/a.test.ts > refuses: expected x');
+    expect(t).toContain('Tested: development bbbbbbb + card gwp-1 ccccccc (merge ddddddd)');
+    expect(t).toContain('Queued 40s, ran 2m 10s');
+  });
+});
+
+describe('extractTestPaths', () => {
+  it('finds test-file paths in a text', () => {
+    expect(extractTestPaths('Run `apps/runner/test/a.test.ts` and e2e/x.spec.ts. Also src/a.ts')).toEqual([
+      'apps/runner/test/a.test.ts',
+      'e2e/x.spec.ts',
+    ]);
+  });
+});

@@ -167,6 +167,7 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import { AgentTestRunPayloadSchema } from '../runs/agent-test-run.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
@@ -1714,6 +1715,8 @@ export const RunnerCommandNameSchema = z.enum([
   'ci.write',
   'ci.run',
   'postmerge.run',
+  'testrun.request',
+  'testrun.cancel',
   'suite.run',
   'suite.cancel',
   'deploy.hostkey',
@@ -1910,6 +1913,9 @@ export const CommandPayloadSchemas = {
   'ci.run': CiRunPayloadSchema,
   /** The full unit suites of one repository after a merge (`post-merge-units:1`). */
   'postmerge.run': PostMergeRunPayloadSchema,
+  /** Named test files of a card, asked for by an agent in a shift, through the merge-check service (`agent-test-run:1`). */
+  'testrun.request': AgentTestRunPayloadSchema,
+  'testrun.cancel': z.object({ runId: z.uuid() }),
   /** The whole end-to-end suite of a regression, in batches, in a test copy (`suite-job:1`). */
   'suite.run': SuiteJobPayloadSchema,
   'suite.cancel': z.object({ jobId: z.uuid() }),
@@ -2727,6 +2733,12 @@ export const PostMergeProgressSchema = msg('postmerge.progress', {
   runId: z.uuid(),
   phase: z.enum(['started', 'waiting', 'resumed']),
 });
+/** An agent's test run waits in the merge-check queue (place) or runs (best effort, not acked). */
+export const TestRunProgressSchema = msg('testrun.progress', {
+  runId: z.uuid(),
+  state: z.enum(['queued', 'running']),
+  position: z.number().int().min(0).nullable(),
+});
 /** A regression suite job started, planned its batches, or began or finished one (best effort, not acked). */
 export const SuiteJobProgressSchema = msg('suite.progress', SuiteJobProgressPayloadSchema.shape);
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
@@ -3426,6 +3438,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   DeployProgressSchema,
   CiProgressSchema,
   PostMergeProgressSchema,
+  TestRunProgressSchema,
   SuiteJobProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
