@@ -39,6 +39,8 @@ import {
   COMMIT_STATUS_CAPABILITY,
   CONSULT_CHAIN_CAPABILITY,
   COPY_ADDRESS_CAPABILITY,
+  type CardRestackPayload,
+  type CardRestackResult,
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
@@ -172,6 +174,7 @@ import {
   SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
   signOffFor,
+  STACK_CAPABILITY,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
@@ -370,10 +373,12 @@ import {
   AppIdentityError,
   type AppTokenProbe,
   appIdentityWire,
+  boundPostAsFor,
   NO_IDENTITY_WIRE,
   resolveCommitIdentity,
   setGitHubIdentity,
 } from './git/identity.ts';
+import { restackCard } from './git/restack.ts';
 import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
@@ -2228,6 +2233,35 @@ export class Runner {
     return actorScope(this.forgeEnv, this.appBroker(), plan, appRepos.forRoot(this.paths.root));
   }
 
+  /**
+   * `card.restack` (build ahead): updates a card built on another card's branch onto that card's new head, or onto the
+   * working branch after it landed. A shift working in the card's worktree is never disturbed: the answer is `busy` and
+   * the server asks again.
+   */
+  private async restack(p: CardRestackPayload): Promise<CardRestackResult> {
+    const repo = await this.findRepo(p.remoteUrlNormalized);
+    if (!repo) return { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` };
+    const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
+    if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
+    if (!existsSync(worktree)) return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+    const scope = this.scopeFor(p.postAs);
+    const refusal = appOriginRefusal(scope, repo.remoteUrl);
+    if (refusal) return { ok: false, error: refusal };
+    try {
+      return await restackCard({
+        worktree,
+        repoPath: repo.localPath,
+        payload: { ...p, signOff: p.signOff || signOffFor(p.postAs, p.remoteUrlNormalized) },
+        commitAs: p.commitAs ?? null,
+        postAs: boundPostAsFor(p.postAs, p.remoteUrlNormalized, this.appProbe),
+        ...(p.postAs ? { auth: scope.auth } : {}),
+      });
+    } catch (err) {
+      if (err instanceof AppIdentityError) return { ok: false, error: appIdentityWire(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   /** `repo.open_pr` as the project's app when it has one (an ssh origin or a mint failure is the answer, not a crash). */
   private async openPrAs(
     p: RepoOpenPrPayload,
@@ -3628,6 +3662,7 @@ export class Runner {
         QUESTION_CONTINUE_CAPABILITY,
         CONSULT_CHAIN_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
+        STACK_CAPABILITY,
         DESIGN_REVIEW_CAPABILITY,
         RELEASE_FACTS_CAPABILITY,
         PR_LIST_CAPABILITY,
@@ -7073,6 +7108,8 @@ export class Runner {
         done(true, await this.vaults.move(CommandPayloadSchemas['vault.move'].parse(payload)));
       } else if (command === 'vault.merge') {
         done(true, await this.vaults.merge(CommandPayloadSchemas['vault.merge'].parse(payload)));
+      } else if (command === 'card.restack') {
+        done(true, await this.restack(CommandPayloadSchemas['card.restack'].parse(payload)));
       } else if (command === 'finalize.execute') {
         const p = CommandPayloadSchemas['finalize.execute'].parse(payload);
         const repo = await this.findRepo(p.remoteUrlNormalized);
