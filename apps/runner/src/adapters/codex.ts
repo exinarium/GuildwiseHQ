@@ -758,6 +758,17 @@ export interface CodexHost {
 const CODEX_SHORT = RUNTIME_GUARANTEES[CODEX_RUNTIME]?.short ?? 'Codex';
 
 /**
+ * GWP-576: the Codex versions whose real program passed the guard-shell proof (`test/codex-devops-guard-real.test.ts`: every
+ * shell command Codex runs in the outer box reaches the runner's guard shell, and a command the guard refuses never runs).
+ * Empty until that proof has passed on a devbox; while it is empty, Codex outer work, scans and release prep stay refused.
+ */
+export const CODEX_GUARD_SHELL_PROVEN: readonly string[] = [];
+
+/** GWP-576: the reason Codex outer work is refused while the real-program guard-shell proof has not passed. */
+export const CODEX_GUARD_SHELL_UNPROVEN =
+  "it has not yet been checked that every command Codex starts goes through the runner's guard shell: the real-program proof (Codex 0.163 run as DevOps in the outer box, every shell command it runs checked against the guard shell) has not passed";
+
+/**
  * GWP-509: why the runner's guard shell cannot be shown to sit in front of every command Codex starts in the DevOps outer box,
  * or null. Codex runs commands through the runner user's login shell (`<shell> -c`), so a login shell the guard shell does not
  * cover (zsh, fish) would bypass it. And until a real Codex binary has been checked to send every command (its exec and unified
@@ -768,7 +779,7 @@ export function codexShellCoverage(
   loginShell: string,
   covered: readonly string[] = guardShellPaths(),
   real: string = realShellPath(),
-  verified = false,
+  verified = CODEX_GUARD_SHELL_PROVEN.length > 0,
 ): string | null {
   const resolved = (p: string): string => {
     try {
@@ -785,8 +796,7 @@ export function codexShellCoverage(
       covered.some((c) => resolved(c) === resolved(shell)));
   if (!ok)
     return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
-  if (!verified)
-    return "it has not yet been checked that every command Codex starts goes through the runner's guard shell";
+  if (!verified) return CODEX_GUARD_SHELL_UNPROVEN;
   return null;
 }
 

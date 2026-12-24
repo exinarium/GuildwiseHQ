@@ -1,7 +1,12 @@
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { CodexAdapter, codexShellCoverage } from '../src/adapters/codex.ts';
+import {
+  CODEX_GUARD_SHELL_PROVEN,
+  CODEX_GUARD_SHELL_UNPROVEN,
+  CodexAdapter,
+  codexShellCoverage,
+} from '../src/adapters/codex.ts';
 import { GeminiAdapter, geminiBoxPolicy } from '../src/adapters/gemini.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import type { RuntimeAdapter } from '../src/adapters/types.ts';
@@ -445,6 +450,30 @@ describe('GWP-509: Codex in its own sandbox and its login shell', () => {
     );
     await w.start({ boxRequestId: 'r', devopsBox: true });
     expect(w.launches).toHaveLength(1);
+  });
+
+  it('GWP-576: while the real-Codex proof has not passed, scans and release prep are refused too, naming the failed proof', async () => {
+    expect(CODEX_GUARD_SHELL_PROVEN).toEqual([]);
+    expect(CODEX_GUARD_SHELL_UNPROVEN).toMatch(/real-program proof \(Codex 0\.163 .*\) has not passed/);
+    const w = await world('codex', { coverage: codexShellCoverage(guardShellPaths()[0] as string) });
+    const escaped = CODEX_GUARD_SHELL_UNPROVEN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const unproven = new RegExp(`^codex_role_refused: .*${escaped}`);
+    await expect(w.start({ boxRequestId: 'r', devopsBox: false })).rejects.toThrow(unproven);
+    const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
+    await expect(
+      w.start({ boxRequestId: 'r', devopsBox: true, devopsGuard: { ...guard, readOnlyScan: true } }),
+    ).rejects.toThrow(unproven);
+    const clone = join(w.t, 'clone');
+    mkdirSync(clone, { recursive: true });
+    await expect(
+      w.start({
+        kind: 'release_prep',
+        boxRequestId: 'prep-s1',
+        releasePrepBox: { worktree: w.cwd, clone },
+        devopsGuard: { ...guard, shiftKind: 'release_prep', noPush: true },
+      }),
+    ).rejects.toThrow(unproven);
+    expect(w.launches).toHaveLength(0);
   });
 
   it('Codex in the box gets a fresh CODEX_HOME with the instructions and the rules, never auth.json', async () => {

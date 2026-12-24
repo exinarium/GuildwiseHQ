@@ -127,6 +127,41 @@ describe('a DevOps request refused for the runtime', () => {
     expect(line?.data?.runtimeRefusal).toMatchObject({ runtime, why: WHY });
   });
 
+  // GWP-576: the differences that remain on the Gemini CLI and Codex (docs/RUNNER.md, "DevOps on every runtime and
+  // backend"): each reaches the request and the card thread with its own reason, never re-queued
+  it.each([
+    [
+      'codex',
+      'codex_role_refused',
+      "DevOps needs its approval ceiling, which cannot be held here: it has not yet been checked that every command Codex starts goes through the runner's guard shell: the real-program proof (Codex 0.163 run as DevOps in the outer box, every shell command it runs checked against the guard shell) has not passed",
+    ],
+    [
+      'codex',
+      'codex_role_refused',
+      "DevOps needs its approval ceiling, which cannot be held here: Codex starts commands with this computer's login shell (/usr/bin/zsh), which the runner's guard shell does not cover: make bash the runner user's login shell",
+    ],
+    [
+      'gemini',
+      'runtime_role_refused',
+      'the runner could not set up the audited model route for google (no Google Gemini key on this workstation), and DevOps never runs without it',
+    ],
+    [
+      'codex',
+      'codex_role_refused',
+      'the runner could not set up the audited model route for openai (the runner did not attach the model-call audit to this box), and DevOps never runs without it',
+    ],
+  ])('%s, %s: a remaining difference is closed with its own reason', async (name, prefix, why) => {
+    const id = await request(`deploy the app (${name}: ${why.slice(0, 40)})`);
+    const shiftId = await dispatched(id);
+    const runtime = await runtimeOf(shiftId);
+    await reject(shiftId, { detail: `${prefix}: ${why}` });
+    const rec = await row(id);
+    expect(rec.status).toBe('failed');
+    expect(rec.context.runtimeRefusal).toEqual({ runtime, what: 'this DevOps request', why });
+    expect(rec.result_summary).toContain(why);
+    expect(await eventTypes(id)).not.toContain('DevOpsRequestRequeued');
+  });
+
   it('is not offered again on the next two passes, until Retry', async () => {
     const id = await request('scan the app, then try again');
     const shiftId = await dispatched(id);
@@ -198,8 +233,12 @@ describe('the DevOps engineer moves to a runtime that can do the work', () => {
         m.data?.runtimeReopened === true &&
         (requestId === undefined || m.data?.devopsRequestId === requestId),
     );
-  // A runtime that does work in the safety box but no read-only scan, and one that does both.
+  // A runtime that does work in the safety box but no read-only scan, and one that does both. Since GWP-576 every boxed
+  // runtime runs scans, so the Codex row stands in for a box-only runtime here (its scan flag off for this file only).
   const ids = Object.keys(RUNTIME_GUARANTEES);
+  const codexRow = RUNTIME_GUARANTEES.codex as { devopsScanInBox?: boolean } | undefined;
+  if (codexRow && !ids.some((id) => !devopsWorkProblem(id, '', 'box') && devopsWorkProblem(id, '', 'scan')))
+    codexRow.devopsScanInBox = false;
   const boxOnly = ids.find((id) => !devopsWorkProblem(id, '', 'box') && devopsWorkProblem(id, '', 'scan'));
   const both = ids.find(
     (id) => id !== 'mock' && !devopsWorkProblem(id, '', 'box') && !devopsWorkProblem(id, '', 'scan'),
