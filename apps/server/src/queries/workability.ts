@@ -118,12 +118,12 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     const project = (await rows(ctx.pool, 'SELECT status FROM projects WHERE id=$1', [c.project_id]))[0];
     if (project?.status !== 'active') continue;
     // An order holds it: nothing moves until the prerequisite lands or the order is removed, whoever is hired. This is
-    // amber (waiting), not red: nothing is wrong, and the card moves on its own.
+    // reported blocked (the order is the reason); it moves on its own once the prerequisite lands or the order is removed.
     const holding = waits.get(c.id);
-    if (holding?.length && orderHoldsStage(c as Parameters<typeof orderHoldsStage>[0])) {
+    if (holding?.length && orderHoldsStage(c as Parameters<typeof orderHoldsStage>[0], stage.claimRole)) {
       out.set(c.id, {
         ok: false,
-        level: 'waiting',
+        level: 'blocked',
         reason: `Waiting for ${nameList(holding)} to land (an order set on this card). It moves on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`,
         waitsFor: holding,
       });

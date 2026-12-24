@@ -190,15 +190,15 @@ describe('card workability (could any agent ever take the current stage)', () =>
 });
 
 describe('an order between cards (a card waits for another card to land)', () => {
-  it('is waiting (amber) while the prerequisite is open, and workable again when the order is removed or the prerequisite is done', async () => {
+  it('is blocked while the prerequisite is open, and workable again when the order is removed or the prerequisite is done', async () => {
     await freshState();
     await hireTeam(w);
     const base = await w.card({ title: 'Prerequisite' });
     const card = await w.card({ title: 'Waits', dependencies: [base.id] });
     const wk = await detail(card.id);
-    expect(wk).toMatchObject({ ok: false, level: 'waiting', waitsFor: [base.ref] });
+    expect(wk).toMatchObject({ ok: false, level: 'blocked', waitsFor: [base.ref] });
     expect(wk.reason).toContain(`Waiting for ${base.ref} to land`);
-    expect((await tile(card.id)).workability).toMatchObject({ level: 'waiting', waitsFor: [base.ref] });
+    expect((await tile(card.id)).workability).toMatchObject({ level: 'blocked', waitsFor: [base.ref] });
     // the order is removed: workable
     await ok(
       w.t.req('PATCH', `/api/cards/${card.id}`, { cookie: w.owner.cookie, body: { dependencies: [] } }),

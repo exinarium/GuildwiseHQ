@@ -17,6 +17,8 @@ beforeAll(async () => {
   await graduate(w);
   await wakeNow(w);
   shiftId = (await startCeoShift(w, r)).shiftId;
+  // The default (Hands-on) recommends; the cases below run as at Check-ins and Hands-off, where the involvement row decides.
+  await setMode('card.order', 'decide');
 });
 afterAll(async () => {
   r.close();
@@ -49,6 +51,18 @@ const order = async (name: string, params: Record<string, unknown>) =>
   result(await act(r, shiftId, name as never, params, { key: `order-${++key}` }));
 
 describe('Ada sets, changes and removes the order between cards', () => {
+  it('recommends at the default (Hands-on) and writes nothing', async () => {
+    await setMode('card.order', 'recommend');
+    try {
+      const a = await w.card({ title: 'Default A' });
+      const b = await w.card({ title: 'Default B' });
+      expect((await order('depend-add', { card: a.ref, on: b.ref })).status).toBe('recommended');
+      expect(await waitsFor(a.id)).toEqual([]);
+    } finally {
+      await setMode('card.order', 'decide');
+    }
+  });
+
   it('adds, changes and removes an order; both threads, the panel and the blocked verdict follow, with Ada as author', async () => {
     const a = await w.card({ title: 'Waiting card' });
     const b = await w.card({ title: 'First prerequisite' });
@@ -72,8 +86,8 @@ describe('Ada sets, changes and removes the order between cards', () => {
     // the panel (card DTO) says who set it
     const dto = await ok<any>(owner('GET', `/api/cards/${a.id}`));
     expect(dto.card.dependencies[0]).toMatchObject({ ref: b.ref, addedBy: { kind: 'agent', name: 'Ada' } });
-    // the board's verdict: waiting (amber, not blocked) for the prerequisite
-    expect(dto.workability).toMatchObject({ ok: false, level: 'waiting', waitsFor: [b.ref] });
+    // the board's verdict: blocked by the prerequisite
+    expect(dto.workability).toMatchObject({ ok: false, level: 'blocked', waitsFor: [b.ref] });
 
     const change = await order('depend-change', { card: a.ref, from: b.ref, to: c.ref });
     expect(change.status).toBe('executed');

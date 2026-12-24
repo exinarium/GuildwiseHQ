@@ -290,7 +290,7 @@ export const DEFAULT_CEO_POLICY: CeoPolicy = {
     'card.approve_step': recommend,
     'card.create_via_ba': decide,
     'card.specify': decide,
-    'card.order': decide,
+    'card.order': recommend,
     'ci.fix_card': decide,
     'delivery.pin_bump': decide,
     'backlog.manage': decide,

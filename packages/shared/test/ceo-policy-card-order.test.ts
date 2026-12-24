@@ -19,8 +19,11 @@ describe('the card.order policy class (set, change or remove the order between c
     for (const a of ['depend-add', 'depend-change', 'depend-remove']) expect(CEO_ACTIONS).toContain(a);
   });
 
-  it('is decided by default (like the priority: it can always be undone), refused on never, recommended on recommend', () => {
-    expect(evaluatePolicy(DEFAULT_CEO_POLICY, CLS, base).verdict).toBe('allow');
+  it('is recommended by default, refused on never, allowed on decide', () => {
+    expect(evaluatePolicy(DEFAULT_CEO_POLICY, CLS, base).verdict).toBe('recommend');
+    const dec = clonePolicy(DEFAULT_CEO_POLICY);
+    dec.classes[CLS] = { mode: 'decide' };
+    expect(evaluatePolicy(dec, CLS, base).verdict).toBe('allow');
     const never = clonePolicy(DEFAULT_CEO_POLICY);
     never.classes[CLS] = { mode: 'never' };
     expect(evaluatePolicy(never, CLS, base).verdict).toBe('deny');

@@ -27,17 +27,24 @@ export interface DependencyState {
 /**
  * Whether the order gate holds a card at its current stage: the TS mirror of the waiting rule in dispatcher/candidates.ts
  * (keep the two in step). Not at planning; the design stage only while it would have to cut a branch; every other stage.
- * It leaves out the per-runner read-only design exception: a design stage that could run read-only is not reported waiting.
+ * The architect's design stage that may run read-only (no worktree, not investigation-only) is not held: whether a runner
+ * can do that is per runner, so the board does not report it waiting.
  */
-export function orderHoldsStage(c: {
-  stage: string;
-  repo_id: string | null;
-  worktree_path: string | null;
-  worktree_card_id: string | null;
-}): boolean {
+export function orderHoldsStage(
+  c: {
+    stage: string;
+    repo_id: string | null;
+    worktree_path: string | null;
+    worktree_card_id: string | null;
+    investigation_only?: boolean | null;
+  },
+  claimRole?: string | null,
+): boolean {
   if (c.stage === 'planning') return false;
   if (!c.stage.startsWith('investigate')) return true;
-  return c.repo_id !== null && c.worktree_path === null && c.worktree_card_id === null;
+  const cutsBranch = c.repo_id !== null && c.worktree_path === null && c.worktree_card_id === null;
+  if (!cutsBranch) return false;
+  return !(claimRole === 'architect' && c.investigation_only !== true);
 }
 
 /** The dependencies of a card with whether each one has landed. */
