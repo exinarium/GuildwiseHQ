@@ -7,7 +7,15 @@ import {
 } from '../src/commands/merge-check-queue.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import { cardRow, hireTeam, pipeline, testPass } from './helpers/pipeline.ts';
+import {
+  approve,
+  cardRow,
+  DIFF_SMALL,
+  handoff,
+  hireTeam,
+  pipeline,
+  testPass,
+} from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
@@ -77,11 +85,28 @@ async function armLane(): Promise<string> {
   return repo.branch;
 }
 
-async function finalize(title: string) {
+/** The service merges a card by its full commit id: every report of the card binds this head. */
+const HEAD = 'f'.repeat(40);
+
+/** One shift of the pipeline, started at `head` (the pipeline helper starts every shift at a short fake head). */
+async function runAt(agent: string, report: Record<string, unknown>, head: string, extra = {}) {
+  const start = await p.next(agent);
+  await p.startShift(r, start, head);
+  await p.report(r, start.shiftId, report, extra);
+  r.ended(start.shiftId, 'reported');
+  await until(
+    async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'ended']))[0],
+    3000,
+    'shift ended',
+  );
+}
+
+async function finalize(title: string, head = HEAD) {
   await hireTeam(w);
   const card = await w.card({ title });
-  await p.toTest('Bea', ['Rex']);
-  await p.run('Tess', testPass());
+  await runAt('Bea', handoff(), head, DIFF_SMALL);
+  await runAt('Rex', approve(), head);
+  await runAt('Tess', testPass(), head);
   const from = r.received.length;
   const out = await ok<any>(
     w.t.req('POST', `/api/cards/${card.id}/finalize`, { cookie: w.owner.cookie, body: {} }),
@@ -205,7 +230,7 @@ describe('merge check queue', () => {
     expect(row.finalize_state).toBeNull();
     const [entry] = await q('SELECT * FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(entry.status).toBe('red');
-    const msgs = await q(`SELECT body FROM thread_messages WHERE card_id=$1 AND kind='evidence'`, [card.id]);
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='evidence'`, [card.id]);
     expect(msgs.map((m) => m.body).join('\n')).toMatch(/x\.test\.ts[\s\S]*full log: expected 1 to be 2/);
     expect(
       r.received

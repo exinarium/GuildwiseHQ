@@ -234,7 +234,10 @@ export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string 
     key,
   );
   if (open.some((e) => e.status === 'landing')) return null;
-  const queued = open.filter((e) => e.status === 'queued');
+  // the service merges a card by its full commit id: an entry without one cannot be tested, so it never lands
+  const untestable = open.filter((e) => e.status === 'queued' && !FULL_SHA.test(String(e.card_sha ?? '')));
+  if (untestable.length) await ctx.store.append(await untestableEvents(tx, lane, untestable), { tx });
+  const queued = open.filter((e) => e.status === 'queued' && !untestable.includes(e));
   const first = queued[0];
   if (!first) return null;
   if (
@@ -272,6 +275,40 @@ export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string 
     tests: suites.map((suite) => ({ suite })),
     baseCommit: null,
   });
+}
+
+const FULL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/** Entries whose head is not a full commit id leave the queue; the card stays in Finalize with the reason. */
+async function untestableEvents(tx: Tx, lane: Lane, entries: Row[]): Promise<AppendInput[]> {
+  const out: AppendInput[] = [];
+  const at = new Date().toISOString();
+  for (const e of entries) {
+    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id])) as Row;
+    out.push(
+      event(lane, 'MergeCheckEntryWithdrawn', {
+        entryId: e.id,
+        projectId: lane.projectId,
+        reason: 'the card head is not a full commit id',
+        at,
+      }),
+      {
+        streamId: streamId.card(card.id),
+        event: {
+          type: 'FinalizeFailed',
+          payload: {
+            cardId: card.id,
+            action: e.action,
+            error: `the merge check cannot test ${card.ref}: its head (${String(e.card_sha ?? '').slice(0, 64) || 'none'}) is not a full commit id. Nothing was merged.`,
+            conflictedFiles: [],
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: projectScope(card.org_id, card.project_id),
+      },
+    );
+  }
+  return out;
 }
 
 /** A job for the lane's service: the cards of a batch, the working branch alone, or a confirm run of one candidate. */
