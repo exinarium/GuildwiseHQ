@@ -695,7 +695,7 @@ function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
     json = JSON.parse(text);
   } catch {
     throw new UsageError(
-      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"..."}]}',
+      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"...","security":true,"neverRan":true}]} (security and neverRan are optional)',
     );
   }
   const parsed = RequirementChecklistSchema.safeParse(json);

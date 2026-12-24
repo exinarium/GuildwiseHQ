@@ -110,7 +110,7 @@ describe('the architect role', () => {
 
   it('the BA v10 instructions cover the intake flags and the investigation-only finalize; the builder reads the design', () => {
     const ba = getBuiltinRole('ba');
-    expect(ba?.version).toBe(20);
+    expect(ba?.version).toBe(21);
     for (const s of [
       'designNeeded',
       'investigationOnly',
