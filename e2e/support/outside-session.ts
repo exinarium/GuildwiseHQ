@@ -18,6 +18,7 @@ export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey', 'ma
 export const LOCAL_APPROVAL_TEST_PROJECTS = [
   'devops',
   'devops-cancel',
+  'phases',
   'hygiene',
   'test-loop',
   'research',
@@ -26,6 +27,7 @@ export const LOCAL_APPROVAL_TEST_PROJECTS = [
   'interests-migration',
   'ranking',
   'convert',
+  'journey-waits',
 ];
 
 /** The Docker run projects (their setup and teardown come as dependencies) that DevOps ran before as `docker`. */

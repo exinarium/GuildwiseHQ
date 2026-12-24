@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, IN_AGENT_SESSION, PHASER, paths } from '../support/env.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, PHASER, paths } from '../support/env.ts';
 import {
   addRepoRoot,
   grantDevops,
@@ -332,7 +332,10 @@ test('AC3: both cards finish; the BA reports the phase on the desk with the merg
   expect((await phase('PHS-P1'))!.status).toBe('running_followups');
 });
 
+// AC4 to AC7: the follow-ups need a DevOps shift, which needs the owner's grant. The setup writes it only outside an agent
+// session, so inside one these tests skip; `pnpm -C e2e outside-shift` runs them.
 test('AC4: the deploy goes to DevOps, the regression card is claimed on this workstation and passes, the BA does the custom item; 3 succeeded', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await phaseWhen(
     'PHS-P1',
     'reporting the results',
@@ -392,6 +395,7 @@ test('AC4: the deploy goes to DevOps, the regression card is claimed on this wor
 });
 
 test('AC5: a deploy that fails stops the rest: the regression is skipped and the results notice is pinned', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const p = await newPhase('Phase 2: failing deploy', [
     { kind: 'deploy', targetId: localTargetId, note: '[no_report]' },
     { kind: 'regression', platform: 'web', targetId: localTargetId },
@@ -431,6 +435,7 @@ test('AC5: a deploy that fails stops the rest: the regression is skipped and the
 });
 
 test('AC6: rejecting the follow-ups asks DevOps for nothing', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const p = await newPhase('Phase 3: rejected', [
     { kind: 'deploy', targetId: localTargetId },
     { kind: 'regression', platform: 'web' },
@@ -463,6 +468,7 @@ test('AC6: rejecting the follow-ups asks DevOps for nothing', async () => {
 // The card lands with the `merge` completion action (`push_branch` was retired, 93879629): the runner merges the card branch
 // into the working branch itself, the server verifies that, the phase counts the card, and the runner deletes the merged branch.
 test('AC7: a merged card branch counts for its phase; the runner then deletes the branch, locally and on the remote', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const p = await newPhase('Phase 4: merged branch', []);
   const c = await createCard('Merged branch card', { completionAction: 'merge' });
   await put(c.id, p.id);
