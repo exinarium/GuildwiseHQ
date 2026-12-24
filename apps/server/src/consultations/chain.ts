@@ -1,20 +1,23 @@
+import { randomUUID } from 'node:crypto';
 import {
   CONSULT_CHAIN,
   CONSULT_CHAIN_CAPABILITY,
   CONSULT_READ_ONLY_RUNTIMES,
   type ConsultationEndReason,
   type ConsultationOutcome,
+  optionId,
   type RoutingReason,
   splitUntrustedParts,
   streamId,
 } from '@aom/shared';
+import { ceoActive, ceoReachable } from '../ceo/state.ts';
 import { changeCardOrderIn, currentPrerequisites, lockCard } from '../commands/card-order.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
-import { isOpenRefused, openConsultation } from '../commands/consultations.ts';
+import { endConsultation, isOpenRefused, openConsultation } from '../commands/consultations.ts';
 import { answerQuestionEvents, escalateEvents } from '../commands/escalation.ts';
 import type { Ctx } from '../context.ts';
-import { one, type Queryable, type Row } from '../db/sql.ts';
-import type { Tx } from '../db/tx.ts';
+import { one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 
 /**
@@ -34,6 +37,117 @@ export async function afterConsultationEnded(
   if (!c) return;
   if (c.kind === 'question' && c.desk_item_id) await carryQuestion(ctx, tx, c, end);
   else if (c.kind === 'order' && end.outcome === 'decision') await applyAgreedOrder(ctx, tx, c);
+  else if (end.outcome === 'no_answer' && end.reason !== 'asker_ended' && adviceForAda(c))
+    await askAdaAfterNoAnswer(ctx, tx, c, end);
+}
+
+/** An agent's own consultation (advice or a group it opened, not a nested one): Ada is the next step on no answer. */
+const adviceForAda = (c: Row): boolean =>
+  c.asker_kind === 'agent' && !c.parent_id && (c.kind === 'advice' || c.kind === 'group' || c.kind === 'order');
+
+/**
+ * No colleague could answer an agent's consultation (4.4 B.2): Ada gets a non-blocking question, when she is active and
+ * reachable. She answers it or passes it to the owner; that is the only way an advice consultation reaches the owner.
+ * Without Ada nothing is raised (the consultation stays ended with no answer).
+ */
+async function askAdaAfterNoAnswer(
+  ctx: Ctx,
+  tx: Tx,
+  c: Row,
+  end: { reason: ConsultationEndReason; detail?: string | undefined },
+): Promise<void> {
+  const ceo = await ceoActive(tx, c.org_id as string);
+  if (!ceo?.agentId || ceo.agentId === c.asker_agent_id) return;
+  if (!(await ceoReachable(tx, c.org_id as string, ctx.clock.now())).ok) return;
+  const asker = await one(tx, 'SELECT id, name, role_key FROM agents WHERE id=$1', [c.asker_agent_id]);
+  if (!asker) return;
+  const first = await one(
+    tx,
+    `SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND role='asker' ORDER BY event_seq LIMIT 1`,
+    [c.id],
+  );
+  const parts = ((first?.parts ?? []) as Array<{ text: string }>).map((p) => p.text).join('\n');
+  const why = end.detail ?? end.reason.replace(/_/g, ' ');
+  const deskItemId = randomUUID();
+  const cardId = (c.asker_card_id ?? c.card_id ?? null) as string | null;
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'QuestionRaised',
+          payload: {
+            deskItemId,
+            ...(cardId ? { cardId, affectedCardIds: [cardId] } : {}),
+            ...(c.project_id ? { projectId: c.project_id } : {}),
+            askedBy: { kind: 'agent', agentId: asker.id, role: asker.role_key ?? null },
+            doing: `asked colleagues in consultation ${c.id}; no one could answer (${why})`,
+            question: parts.trim().slice(0, 4000) || 'A consultation ended with no answer.',
+            options: [
+              { id: optionId(0), label: 'Answer it' },
+              { id: optionId(1), label: 'Pass it to the owner' },
+            ],
+            recommendation: optionId(0),
+            recommendationReason: 'No colleague could answer; Ada answers before the owner is asked.',
+            blocking: false,
+            routedTo: 'agent',
+            routedAgentId: ceo.agentId,
+            chainLevel: 'ceo',
+            data: { consultationId: c.id, routeReason: 'colleague_no_answer' },
+          },
+        } as never,
+        actor: SYSTEM_ACTOR,
+        scope: scopeOf(c),
+      },
+      {
+        streamId: streamId.consultation(c.id),
+        event: {
+          type: 'ConsultationEscalated',
+          payload: { consultationId: c.id, toStep: 'ada', deskItemId, at: ctx.clock.now().toISOString() },
+        } as never,
+        actor: SYSTEM_ACTOR,
+        scope: scopeOf(c),
+      },
+    ],
+    { tx },
+  );
+}
+
+/**
+ * The time limit of the colleague step (4.4): a colleague step nobody took up within `colleagueStartMinutes` ends with
+ * no answer ("not started in time"), so the question goes on to Ada, then the owner. Runs in the dispatcher tick next
+ * to `consultationPass`. Returns the ids of the consultations it ended.
+ */
+export async function consultChainPass(ctx: Ctx): Promise<string[]> {
+  const cutoff = new Date(ctx.clock.now().getTime() - CONSULT_CHAIN.colleagueStartMinutes * 60_000);
+  const due = await rows(
+    ctx.pool,
+    `SELECT id FROM consultations
+      WHERE kind='question' AND status='open' AND rounds_used = 0 AND current_shift_id IS NULL AND opened_at <= $1
+      ORDER BY opened_at, id`,
+    [cutoff],
+  );
+  const ended: string[] = [];
+  for (const d of due)
+    await withAppendTx(ctx.pool, async (tx) => {
+      const c = await one(
+        tx,
+        `SELECT id FROM consultations WHERE id=$1 AND status='open' AND rounds_used = 0 AND current_shift_id IS NULL
+          FOR UPDATE`,
+        [d.id],
+      );
+      if (!c) return;
+      const r = await endConsultation(
+        ctx,
+        tx,
+        c.id as string,
+        'no_answer',
+        'no_answer',
+        `not started within ${CONSULT_CHAIN.colleagueStartMinutes} minutes`,
+      );
+      if (r.ended) ended.push(c.id as string);
+    });
+  return ended;
 }
 
 /**

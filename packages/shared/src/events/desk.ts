@@ -94,6 +94,13 @@ export const deskEvents = [
       note: z.string(),
       /** M7: the step the question moves to. */
       chainLevel: ChainLevelSchema.optional(),
+      /**
+       * Ada missed a question held for her and the question clock asked a colleague instead: when the colleague cannot
+       * answer, the question goes straight to the owner's Desk, not back to Ada. Merged into the item's `data`.
+       */
+      adaMissed: z
+        .object({ at: z.string(), colleagueAgentId: Id, colleagueName: z.string().max(200).optional() })
+        .optional(),
     }),
   ),
   defineEvent(

@@ -379,6 +379,24 @@ const truncate = (s: string, n: number): string => {
 const where = (r: Route): string =>
   r.routedTo === 'manager' ? "the manager's desk" : `${r.agentName} (${r.agentRole})`;
 
+/** The question clock's record that Ada missed the question and a colleague was asked instead (4.10). */
+export interface AdaMissed {
+  at: string;
+  colleagueAgentId: string;
+  colleagueName?: string;
+}
+
+export const adaMissedOf = (item: Row): AdaMissed | null =>
+  ((item.data ?? {}) as { adaMissed?: AdaMissed }).adaMissed ?? null;
+
+const hhmm = (d: Date): string => d.toISOString().slice(11, 16);
+
+/** "Ada could not take it at 10:12; Ivan was asked at 10:12 and did not answer by 10:32". */
+export const adaMissedNote = (m: AdaMissed, now: Date): string => {
+  const at = hhmm(new Date(m.at));
+  return `Ada could not take it at ${at}; ${m.colleagueName ?? 'a colleague'} was asked at ${at} and did not answer by ${hhmm(now)}`;
+};
+
 /** `QuestionEscalated` plus a note on the card thread. `by` is the agent passing it on (null: the system). */
 export async function escalateEvents(
   ctx: Ctx,
@@ -398,8 +416,13 @@ export async function escalateEvents(
         : item.routed_agent_id
           ? await currentLevel(tx, item.routed_agent_id)
           : 'desk';
-  const route: Route = opts.toDesk
-    ? { routedTo: 'manager', level: 'desk' }
+  // GWP-615 (4.10): Ada already missed this question and a colleague was asked in her place; when the colleague passes
+  // it on, it goes straight to the owner's Desk (not back to Ada), naming who was asked and when.
+  const missed = adaMissedOf(item);
+  const text = missed && !opts.toDesk ? `${note} (${adaMissedNote(missed, ctx.clock.now())})` : note;
+  const route: Route =
+    opts.toDesk || missed
+      ? { routedTo: 'manager', level: 'desk' }
     : await nextRoute(ctx, tx, {
         orgId: item.org_id,
         projectId: item.project_id,
@@ -432,7 +455,7 @@ export async function escalateEvents(
           ...(by ? { fromAgentId: by.id } : {}),
           routedTo: route.routedTo,
           ...(route.routedAgentId ? { routedAgentId: route.routedAgentId } : {}),
-          note,
+          note: text,
           chainLevel: route.level,
         },
       },
@@ -446,7 +469,7 @@ export async function escalateEvents(
         card,
         { kind: 'system' },
         'system',
-        `${by ? `${by.name} (${by.role_key})` : 'The question'} passed the question on to ${where(route)}: ${note}`,
+        `${by ? `${by.name} (${by.role_key})` : 'The question'} passed the question on to ${where(route)}: ${text}`,
         { deskItemId: item.id },
       ),
     );
