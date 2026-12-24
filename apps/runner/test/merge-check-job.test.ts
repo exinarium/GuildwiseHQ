@@ -313,6 +313,40 @@ describe('runJob', () => {
     const res = await runJob(mkJob(r, ['true'], []), d as never);
     expect(res).toMatchObject({ status: 'not_run', reasonKind: 'unavailable' });
   });
+
+  it('answers could_not_run for a named file missing after the merge and runs the present one', async () => {
+    const r = repo();
+    const launched: string[][] = [];
+    const { d } = deps(r, {
+      launch: async (o: { argv: string[] }) => {
+        launched.push(o.argv);
+        return { cmd: 'true', args: [], env: { PATH: '/usr/bin:/bin' } };
+      },
+    });
+    const job = mkJob(r, ['true'], [{ ref: 'GWP-2', branch: 'c2', commit: r.c2 }]);
+    const suite = {
+      ...(job.tests[0]?.suite as MergeCheckJob['tests'][0]['suite']),
+      handoffCmd: ['t', '{files}'],
+    };
+    const res = await runJob(
+      {
+        ...job,
+        tests: [
+          { suite, files: ['b.txt', 'gone.test.ts'] },
+          { suite: { ...suite, name: 'other' }, files: ['b.txt'] },
+        ],
+      },
+      d as never,
+    );
+    expect(res.suites[0]).toMatchObject({
+      outcome: 'could_not_run',
+      reason: 'named test file not in the merged checkout: gone.test.ts',
+      files: ['b.txt', 'gone.test.ts'],
+    });
+    expect(res.suites[1]?.outcome).toBe('passed');
+    expect(launched).toEqual([['t', 'b.txt']]);
+    expect(mergeCheckVerdict(res)).toBe('no_verdict');
+  });
 });
 
 describe('the box', () => {

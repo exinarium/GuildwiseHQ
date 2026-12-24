@@ -394,6 +394,9 @@ export const RpcMethodSchema = z.enum([
   'env.suites.propose',
   /** `aom test suite`: the runner parses the report, attaches the log and sends the result to the server. */
   'test.suite',
+  /** `aom test run <file>...`: named test files of the shift's own card through the merge-check service, and its runs. */
+  'test.files',
+  'test.files.status',
   /** `aom runner restart`: answered by the runner itself (owner turns and DevOps shifts); the restart waits for the reply. */
   'runner.restart',
   /** `aom runner status|logs`: answered by the runner itself, in the CEO's full-power owner turn only (docs/investigations/ceo-full-power.md). */

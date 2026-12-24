@@ -139,6 +139,7 @@ import {
   skillRpc,
 } from '../capabilities/registry.ts';
 import { ceoReadRepos, type ShiftProfile, selectShiftProfile } from '../ceo/profile.ts';
+import { testFilesRpc } from '../checks/agent-test-run.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
@@ -370,6 +371,8 @@ import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '.
 import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
 import { isMaintenanceChangeRpc, isMaintenanceRpc, KIND_OF } from '../maintenance/rpc.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
+import { MergeCheckClient } from '../merge-check/client.ts';
+import { mergeCheckSocket } from '../merge-check/service.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { devopsOuterProblem } from '../policy/devops-route.ts';
@@ -4598,6 +4601,13 @@ export class ShiftSupervisor {
           return this.deps.browser.rpc(s.msg.shiftId, req.params);
         }
         if (req.method.startsWith('run.')) return this.runRpc(s, req.method, req.params);
+        // `aom test run`: named test files of the shift's own card through the merge-check service
+        if (req.method === 'test.files') return this.testFilesRpc(s, req.params ?? {});
+        if (req.method === 'test.files.status') {
+          if (s.msg.kind !== 'card' || s.msg.agent.isDevops)
+            return { ok: false, error: "only a card shift can run its card's tests" } as IpcRpcResponse;
+          return this.deps.rpc(s.msg.shiftId, 'test.files.status', req.params ?? {});
+        }
         if (req.method.startsWith('env.') || req.method === 'test.suite')
           return this.testerRpc(s, req.method, req.params);
         if (req.method.startsWith('toolchain.'))
@@ -4866,6 +4876,22 @@ export class ShiftSupervisor {
       method,
       params,
     );
+  }
+
+  /**
+   * `aom test run <file>...`: the runner checks each path at the committed head and the service's health, and forwards
+   * only the files and the head; the server takes the card and the repository from the shift.
+   */
+  private async testFilesRpc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    return (await testFilesRpc({
+      kind: s.msg.kind,
+      isDevops: s.msg.agent.isDevops === true,
+      worktree: s.worktree?.path,
+      params,
+      git: (cwd, args) => git(cwd, args),
+      health: () => new MergeCheckClient(mergeCheckSocket(this.deps.paths.root), 5_000).health(),
+      forward: (p) => this.deps.rpc(s.msg.shiftId, 'test.files', p),
+    })) as IpcRpcResponse;
   }
 
   /** The commit of the card's repository in the running environment (shown in the results table). */

@@ -64,6 +64,7 @@ import { OutboundHistory } from '../components/OutboundHistory.tsx';
 import { PublicationPanel } from '../components/PublicationPanel.tsx';
 import { QaPanel } from '../components/QaPanel.tsx';
 import { ReviewRiskPanel, RiskBadge } from '../components/ReviewRiskPanel.tsx';
+import { AgentTestRuns } from '../components/runs/AgentTestRuns.tsx';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunList } from '../components/runs/RunPanel.tsx';
 import { IntegrationTestsToggle, SuiteResultsPanel } from '../components/runs/SuiteResults.tsx';
@@ -689,6 +690,7 @@ export function CardDetailView({
                 />
               )}
               {data.testing && <SuiteResultsPanel cardId={card.id} testing={data.testing} />}
+              {data.testing && <AgentTestRuns cardId={card.id} runs={data.testing.agentRuns} />}
               {data.testing && <EvidencePanel testing={data.testing} handoffs={handoffs} />}
             </Sec>
             <Sec t="activity">

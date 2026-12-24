@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AGENT_TEST_RUN_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -87,6 +88,75 @@ describe('requirement gate: owner / API finalize', () => {
     expect((await eventsOfType('FinalizeRequested')).filter((e) => e.cardId === card.id)).toHaveLength(0);
     // dismissing is not a decision
     await resolve(items[0]!.id, 'dismissed', 400);
+  });
+
+  it('names no runnable test nobody ran: tests the service cannot run are marked, a test that ran shows its run', async () => {
+    const box = 'apps/runner/test/box.test.ts';
+    const card = await cardAtFinalize([
+      item(`${box} refuses a symlink`, 'not_met'),
+      item('Login works', 'not_met', { reason: 'e2e/login.spec.ts was not run' }),
+      item('Queue order kept', 'not_met', { tests: ['apps/runner/test/store.test.ts'] }),
+    ]);
+    const suite = (name: string, cwd: string) => ({
+      name,
+      repoId: w.repoId,
+      cwd,
+      cmd: ['vitest', 'run'],
+      handoffCmd: ['vitest', 'run', '{files}'],
+      kind: 'unit',
+      timeoutMin: 20,
+      destructive: false,
+      confirmed: true,
+    });
+    const [before] = await q('SELECT integration_tests FROM projects WHERE id=$1', [w.projectId]);
+    await q(
+      `UPDATE projects SET integration_tests = jsonb_set(COALESCE(integration_tests, '{}'::jsonb), '{suites}', $2::jsonb)
+        WHERE id=$1`,
+      [w.projectId, JSON.stringify([suite('runner', 'apps/runner')])],
+    );
+    await q(
+      `UPDATE workstation_capabilities SET capabilities = array_remove(capabilities, $2) || ARRAY[$2]
+        WHERE workstation_id=$1`,
+      [w.workstationId, AGENT_TEST_RUN_CAPABILITY],
+    );
+    await q('UPDATE cards SET repo_id=$2, home_workstation_id=$3 WHERE id=$1', [
+      card.id,
+      w.repoId,
+      w.workstationId,
+    ]);
+    const head = (await cardRow(card.id)).head_sha ?? 'c'.repeat(40);
+    const runId = randomUUID();
+    await q(
+      `INSERT INTO card_test_runs (id, card_id, project_id, repo_id, files, status, head_sha, requested_at)
+        VALUES ($1,$2,$3,$4,$5::jsonb,'failed',$6,now())`,
+      [runId, card.id, w.projectId, w.repoId, JSON.stringify(['apps/runner/test/store.test.ts']), head],
+    );
+    try {
+      // The owner's finalize is never blocked by it: the gap opens on the Desk as today.
+      const out = await finalize(card.id);
+      expect(out).toMatchObject({ state: 'awaiting_approval', gate: 'requirement_gap' });
+      const [gap] = await gapItems(card.id);
+      expect(gap!.title).not.toContain(box);
+      expect(gap!.body).not.toContain(box);
+      expect(gap!.title).toContain(
+        'a test file the test service can run (not run at this commit) refuses a symlink',
+      );
+      expect(gap!.body).toContain('e2e/login.spec.ts (the test service cannot run this:');
+      expect(gap!.body).toContain(
+        `apps/runner/test/store.test.ts (T-${runId.slice(-8)}: FAILED in the test service)`,
+      );
+      // What "Finish anyway" files stays the items as they were.
+      expect(gap!.data.missing[0].text).toBe(`${box} refuses a symlink`);
+    } finally {
+      await q(
+        `UPDATE workstation_capabilities SET capabilities = array_remove(capabilities, $2) WHERE workstation_id=$1`,
+        [w.workstationId, AGENT_TEST_RUN_CAPABILITY],
+      );
+      await q('UPDATE projects SET integration_tests=$2 WHERE id=$1', [
+        w.projectId,
+        before!.integration_tests,
+      ]);
+    }
   });
 
   it('a card moved back to Finalize while its Desk item is open is held again on that same item', async () => {

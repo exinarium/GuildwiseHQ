@@ -3328,6 +3328,20 @@ plain code in its own process (`aom-runner merge-check serve`), started by a sec
   run left is removed: its cgroup, the box folder, and the checkout with its worktree entry in the clone. A result is
   written only when the job is done, so a half-run is never green. Done jobs are kept 14 days (at most 500); a pruned
   job's `refs/merge-check/<jobId>` pin is dropped from the clone.
+- **Request jobs (`aom test run`).** During a shift an agent can run named test files of its own card:
+  `aom test run <test file>...` (at most 20 files; `--no-wait` returns at once, `aom test runs` lists the card's runs).
+  The runner checks each path at the committed card head (a relative test file that exists, no symlink), asks the
+  server, which takes the card and the repository from the shift only, maps each file to the deepest confirmed unit
+  suite whose `handoffCmd` has `{files}` and sends the runner command `testrun.request` with the suite and the files
+  relative to its folder, never a command line. The runner fetches the working branch for the base commit and submits a
+  job with purpose `request` (the job id is the run id). Request jobs are a class of their own: every waiting merge and
+  baseline job starts before them (`queueOrder` in `store.ts`; inside a class the order stays first in, first out), so
+  they never jump the merge queue. Each has its own limit of 20 minutes (`jobMinutes`), within the service's
+  processor and memory totals, and runs in the same box as a merge job. A named file that is not there after the merge
+  ends the job `could_not_run`. The runner redacts the logs again with its own secrets before they leave the computer.
+  Limits per card: one open run at a time and 30 a day; a run with no answer within 60 minutes is closed as an error.
+  The runner announces `agent-test-run:1`; when the service does not answer its health check, the command is refused
+  with that reason.
 - **The box.** Merges run outside the box with hooks off; the tested commit is kept as `refs/merge-check/<jobId>`. The
   tests run in a bubblewrap box built from an allow-list: system folders read-only, a throw-away checkout, a throw-away
   `/tmp` and HOME (removed after each job), the toolchains and the package cache (writable only while dependencies are

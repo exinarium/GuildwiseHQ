@@ -41,6 +41,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { annotatedGapItems } from './agent-test-runs.ts';
 import { addBacklogItemIn } from './backlog.ts';
 import { loadManageable } from './cards.ts';
 import { identityFieldsFor } from './commit-as.ts';
@@ -425,8 +426,11 @@ export async function requirementGapEvents(
   who: { requestedBy: string; actor: AppendInput['actor']; via: 'ba' | 'manager' },
 ): Promise<{ deskItemId: string; events: AppendInput[] }> {
   const scope = projectScope(card.org_id, card.project_id);
-  const title = requirementGapTitle(card.ref, missing);
-  const body = requirementGapBody(card.ref, missing);
+  // "Would finish without" never names a test the test service can run: only the title and body are marked, the
+  // stored items (what "Finish anyway" files) stay as they are.
+  const shown = await annotatedGapItems(tx, card, missing);
+  const title = requirementGapTitle(card.ref, shown);
+  const body = requirementGapBody(card.ref, shown);
   const open = await one(
     tx,
     `SELECT id, data FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open' ORDER BY created_at LIMIT 1`,

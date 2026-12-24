@@ -65,6 +65,15 @@ export class MergeCheckClient {
     return (await this.call('DELETE', `/v1/jobs/${encodeURIComponent(jobId)}`)).status === 202;
   }
 
+  /** The full redacted log of one suite of a job; null when there is none. */
+  async logs(jobId: string, name: string): Promise<string | null> {
+    const r = await this.call<string>(
+      'GET',
+      `/v1/jobs/${encodeURIComponent(jobId)}/logs/${encodeURIComponent(name)}`,
+    );
+    return r.status === 200 && typeof r.body === 'string' ? r.body : null;
+  }
+
   async health(): Promise<MergeCheckHealth> {
     return (await this.call<MergeCheckHealth>('GET', '/v1/health')).body;
   }
