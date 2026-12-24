@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, involvementPreset } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { operatorStep } from '../src/ceo/operator.ts';
-import { questionClockStep } from '../src/ceo/question-clock.ts';
+import { firstActionWhy, questionClockStep } from '../src/ceo/question-clock.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -143,6 +143,7 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     await questionClockStep(ctx(), w.t.clock.now());
     row = await logRow(`question:${item}`);
     expect(row).toMatchObject({ first_action: 'ada:answer', outcome: 'acted' });
+    expect(row.why).toBe('Ada acted on the question (answer)');
     expect(
       Math.round((new Date(row.first_action_at).getTime() - new Date(row.first_seen_at).getTime()) / 60_000),
     ).toBe(6);
@@ -234,6 +235,8 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     await questionClockStep(ctx(), w.t.clock.now());
     const row = await logRow(`question:${item}`);
     expect(row).toMatchObject({ first_action: 'with_owner', outcome: 'left_for_owner' });
+    // The daily report shows a reason for every entry.
+    expect(row.why).toMatch(/asked on your Desk/);
     expect(await q(`SELECT 1 FROM ceo_wakes WHERE org_id=$1 AND subject_id=$2`, [org, item])).toHaveLength(0);
     // Answered: the row closes.
     await q(`UPDATE desk_items SET status='answered', answered_at=$2, updated_at=$2 WHERE id=$1`, [
@@ -243,6 +246,20 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     minutes(1);
     await questionClockStep(ctx(), w.t.clock.now());
     expect((await logRow(`question:${item}`))?.status).toBe('closed');
+  });
+});
+
+describe('every first action on a question carries a reason for the report', () => {
+  it.each([
+    'with_owner',
+    'answered',
+    'taken_by:Mary',
+    'passed_on:escalated',
+    'passed_on:owner',
+    'ada:route',
+    'passed_on:system',
+  ])('%s has a reason', (label) => {
+    expect(firstActionWhy(label).length).toBeGreaterThan(0);
   });
 });
 

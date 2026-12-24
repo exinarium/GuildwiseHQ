@@ -212,6 +212,17 @@ const outcomeOf = (label: string): OperatorOutcome =>
     ? 'acted'
     : 'left_for_owner';
 
+/** Why the first action counts, for the report: every entry carries a reason. */
+export const firstActionWhy = (label: string): string => {
+  if (label === 'with_owner') return 'the question was asked on your Desk: it is yours to answer';
+  if (label === 'answered') return 'the question was answered';
+  if (label.startsWith('taken_by:')) return `${label.slice('taken_by:'.length)} took the question`;
+  if (label === 'passed_on:escalated') return 'the question went up the chain';
+  if (label === 'passed_on:owner') return 'the question was passed to you';
+  if (label.startsWith('ada:')) return `Ada acted on the question (${label.slice('ada:'.length)})`;
+  return 'the question was passed on';
+};
+
 async function recordFirstAction(ctx: Ctx, rowId: string, item: Row, first: FirstAction, now: Date) {
   const asked = new Date(item.created_at);
   const minutes = Math.max(0, Math.round((first.at.getTime() - asked.getTime()) / 60_000));
@@ -222,7 +233,7 @@ async function recordFirstAction(ctx: Ctx, rowId: string, item: Row, first: Firs
     firstAction: first.label,
     outcome: outcomeOf(first.label),
     did: line,
-    why: first.why ?? null,
+    why: first.why ?? firstActionWhy(first.label),
   });
   const cardId = item.card_id ?? item.affected_card_ids?.[0];
   if (!cardId) return;
