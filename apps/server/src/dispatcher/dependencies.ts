@@ -76,10 +76,12 @@ export function dependencyHoldsStage(
 
 /**
  * SQL: the newest time card `c`'s code was verified: its latest review approval, or else its latest build handoff (a
- * workflow with no review). Pre-review and review rebase onto the working branch at shift start, so what landed before
- * the approval is in the reviewed commit.
+ * workflow with no review). Measured at the START of that shift: review rebases onto the working branch when its shift
+ * starts, so only what landed before then is in the reviewed commit; what landed during the shift is not (and test and
+ * the landing rebase run no checks). A handoff without a shift falls back to its own time.
  */
-const lastVerifiedSql = (c: string): string => `COALESCE((SELECT max(h.created_at) FROM card_handoffs h
+const lastVerifiedSql = (c: string): string => `COALESCE((SELECT max(COALESCE(vs.started_at, h.created_at))
+     FROM card_handoffs h LEFT JOIN shifts vs ON vs.id = h.shift_id
      WHERE h.card_id = ${c}.id AND ((h.stage IN ('review','merge_review') AND h.outcome = 'approve') OR h.stage = 'build')),
    '-infinity'::timestamptz)`;
 

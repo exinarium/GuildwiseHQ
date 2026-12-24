@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cardDependRpc } from '../src/commands/card-facts.ts';
 import { orderGateRefusal, queueExecute } from '../src/commands/finalize.ts';
 import { agentView, isCandidate } from '../src/dispatcher/candidates.ts';
+import { claim } from '../src/dispatcher/claim.ts';
 import { dependencyHoldsStage, orderGate } from '../src/dispatcher/dependencies.ts';
 import { orderGatePass } from '../src/dispatcher/order-gate.ts';
 import { cardWorkability } from '../src/queries/workability.ts';
@@ -73,13 +74,28 @@ const land = (id: string, when = "now() - interval '1 minute'") =>
     `UPDATE cards SET stage='done', status='done', merged_into_working_at=${when}, landed_at=${when} WHERE id=$1`,
     [id],
   );
-/** A handoff of `stage` with `outcome` on the card, `ago` before now. */
-const handoffAt = (cardId: string, stage: string, outcome: string, ago: string) =>
-  q(
-    `INSERT INTO card_handoffs (id, card_id, stage, outcome, note, event_seq, created_at)
-     VALUES ($1,$2,$3,$4,'n',0, now() - $5::interval)`,
-    [randomUUID(), cardId, stage, outcome, ago],
+/**
+ * A handoff of `stage` with `outcome` on the card, `ago` before now; with `startedAgo`, made in a shift that started that
+ * long before now.
+ */
+async function handoffAt(cardId: string, stage: string, outcome: string, ago: string, startedAgo?: string) {
+  let shiftId: string | null = null;
+  if (startedAgo) {
+    shiftId = randomUUID();
+    await q(
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, started_at)
+       SELECT $1, c.org_id, (SELECT id FROM agents ORDER BY name LIMIT 1), $3, c.id, 'card', $4, 'ended', 'claude', 'm',
+              now() - $5::interval
+         FROM cards c WHERE c.id = $2`,
+      [shiftId, cardId, w.workstationId, stage, startedAgo],
+    );
+  }
+  await q(
+    `INSERT INTO card_handoffs (id, card_id, shift_id, stage, outcome, note, event_seq, created_at)
+     VALUES ($1,$2,$3,$4,$5,'n',0, now() - $6::interval)`,
+    [randomUUID(), cardId, shiftId, stage, outcome, ago],
   );
+}
 const roleFor: Record<string, 'builder' | 'reviewer' | 'tester' | 'ba'> = {
   build: 'builder',
   review: 'reviewer',
@@ -174,8 +190,9 @@ describe('dependency kinds', () => {
     const wk = (await cardWorkability(ctx(), [await cardRow(b.id)])).get(b.id);
     expect(wk).toMatchObject({ level: 'blocked', waitsFor: [a.ref] });
     expect(wk?.reason).toContain('before it merges');
-    // A lands before B's review approval: the reviewed commit had A's code, B goes on by itself
-    await handoffAt(b.id, 'review', 'approve', '1 second');
+    // A landed before B's review shift started (review rebases at its start): the reviewed commit had A's code, B goes
+    // on by itself
+    await handoffAt(b.id, 'review', 'approve', '1 second', '30 minutes');
     await land(a.id, "now() - interval '1 hour'");
     expect(await isCandidate(ctx().pool, await viewOf(t.ba.id), b.id)).toBe(true);
     expect(await orderGateRefusal(ctx().pool, await cardRow(b.id))).toBeNull();
@@ -213,6 +230,71 @@ describe('dependency kinds', () => {
     await at(b.id, 'finalize');
     expect(await isCandidate(ctx().pool, await viewOf(t.ba.id), b.id)).toBe(true);
     expect(await orderGatePass(ctx())).toBe(0);
+  });
+
+  it('A lands while B is in its review shift: the approval does not cover A, B is checked again (AC7)', async () => {
+    await reset();
+    const t = await team();
+    const { a, b } = await pair('order');
+    // B's review shift started (and rebased) 30 minutes ago, A landed 10 minutes ago, the approval came a minute ago
+    await handoffAt(b.id, 'build', 'handoff', '2 hours', '3 hours');
+    await handoffAt(b.id, 'review', 'approve', '1 minute', '30 minutes');
+    await at(b.id, 'finalize');
+    await land(a.id, "now() - interval '10 minutes'");
+    expect(await isCandidate(ctx().pool, await viewOf(t.ba.id), b.id)).toBe(false);
+    expect((await orderGateRefusal(ctx().pool, await cardRow(b.id)))?.code).toBe('dependency_recheck_due');
+    await expect(queueExecute(ctx().pool as never, await cardRow(b.id), 'merge')).rejects.toThrow();
+    expect(await orderGatePass(ctx())).toBe(1);
+    expect((await cardRow(b.id)).stage).toBe('build');
+  });
+
+  it('the re-check build starts on the working branch: its claim rebases, a plain rework build does not (AC7)', async () => {
+    await reset();
+    const t = await team();
+    const { a, b } = await pair('order');
+    await q(
+      `UPDATE cards SET worktree_path='/w/b', branch_name='b-branch', home_workstation_id=$2 WHERE id=$1`,
+      [b.id, w.workstationId],
+    );
+    await handoffAt(b.id, 'build', 'handoff', '2 hours', '3 hours');
+    await handoffAt(b.id, 'review', 'approve', '90 minutes', '100 minutes');
+    await at(b.id, 'build');
+    const claimB = async () => {
+      const r = await claim(ctx(), { cardId: b.id, agentId: t.builder.id, expectedStage: 'build' });
+      expect(r).not.toBeNull();
+      await q(
+        `UPDATE cards SET claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                status='queued' WHERE id=$1`,
+        [b.id],
+      );
+      return r!;
+    };
+    // a rework build with A still open: no rebase (build does not rebase)
+    expect((await claimB()).rebase).toBe(false);
+    // A landed after B's approval: the gate sends B back, and the re-check build rebases onto the working branch
+    await at(b.id, 'finalize');
+    await land(a.id, "now() - interval '1 minute'");
+    expect(await orderGatePass(ctx())).toBe(1);
+    expect((await claimB()).rebase).toBe(true);
+    // once that build handed off (its checks ran on A's code), the rule no longer holds
+    await handoffAt(b.id, 'build', 'handoff', '0 seconds', '0 seconds');
+    expect((await orderGate(ctx().pool, b)).recheck).toEqual([]);
+  });
+
+  it('a reopened card loses its landed_at stamp, and its next landing is stamped again (AC7)', async () => {
+    await reset();
+    const a = await w.card({ title: 'A' });
+    await q(`UPDATE cards SET status='done', stage='done' WHERE id=$1`, [a.id]);
+    await w.card({ title: 'any event' });
+    expect((await cardRow(a.id)).landed_at).not.toBeNull();
+    await q(`UPDATE cards SET status='queued', stage='build', merged_into_working_at=NULL WHERE id=$1`, [
+      a.id,
+    ]);
+    await w.card({ title: 'another event' });
+    expect((await cardRow(a.id)).landed_at).toBeNull();
+    await q(`UPDATE cards SET merged_into_working_at=now() WHERE id=$1`, [a.id]);
+    await w.card({ title: 'a third event' });
+    expect((await cardRow(a.id)).landed_at).not.toBeNull();
   });
 
   it('A <- B <- C, all only the order: neither lands before its dependency, and they land A, B, C (AC6)', async () => {

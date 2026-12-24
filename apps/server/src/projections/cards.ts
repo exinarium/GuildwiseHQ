@@ -285,9 +285,15 @@ export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> 
 /**
  * Stamps `landed_at` on every card that counts as landed (done, cancelled or merged into the working branch) and has no
  * stamp yet, with the event's time: the first event after which it counted as landed. Runs after every event, so a replay
- * gives the same values. The 'only the order' re-check compares it with the dependent card's last verification.
+ * gives the same values. The 'only the order' re-check compares it with the dependent card's last verification. A card
+ * that no longer counts as landed (reopened) loses its stamp, so its next landing is stamped again.
  */
 export async function markLanded(tx: Tx, e: StoredEvent): Promise<void> {
+  await exec(
+    tx,
+    `UPDATE cards SET landed_at=NULL
+      WHERE landed_at IS NOT NULL AND status NOT IN ('done','cancelled') AND merged_into_working_at IS NULL`,
+  );
   await exec(
     tx,
     `UPDATE cards SET landed_at=$1

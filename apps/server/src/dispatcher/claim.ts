@@ -26,7 +26,7 @@ import { agentCapBlocked } from '../provider-keys/caps.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { type AgentView, agentView, isCandidate } from './candidates.ts';
-import { dependencyStates } from './dependencies.ts';
+import { dependencyStates, orderRecheckDueSql } from './dependencies.ts';
 
 /** How long the first builder of a group keeps the rest of it after its last build claim (hard clause, renewed on every claim). */
 export const GROUP_BUILDER_HOURS = 24;
@@ -333,6 +333,17 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       ],
       { tx },
     );
+    // A build sent back because an 'only the order' dependency landed after the card was verified starts on the working
+    // branch with that code, so the build's handoff checks run on it (the rule holds until the next build handoff).
+    const recheckRebase =
+      card.stage === 'build' &&
+      worktree !== null &&
+      !worktree.created &&
+      !worktree.readOnly &&
+      !card.worktree_card_id &&
+      !!(await one(tx, `SELECT 1 AS due FROM cards c WHERE c.id = $1 AND ${orderRecheckDueSql('c')}`, [
+        card.id,
+      ]));
     return {
       cardId: card.id,
       agentId: a.id,
@@ -345,13 +356,14 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       // A classic card with a review verdict is not rebased before the stages after the review: the reviewed commit is
       // the one that is tested and landed (the landing itself rebases), as in the lean team flow.
       rebase:
-        (stage?.rebaseBefore ?? false) &&
-        !(
-          wf &&
-          isClassicVerdictWorkflow(wf.definition) &&
-          card.reviewed_sha &&
-          POST_REVIEW_STAGES.has(card.stage)
-        ),
+        recheckRebase ||
+        ((stage?.rebaseBefore ?? false) &&
+          !(
+            wf &&
+            isClassicVerdictWorkflow(wf.definition) &&
+            card.reviewed_sha &&
+            POST_REVIEW_STAGES.has(card.stage)
+          )),
       ...(syncMain ? { syncMain } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),
