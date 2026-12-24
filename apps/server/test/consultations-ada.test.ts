@@ -1,7 +1,8 @@
-import { hasUntrustedBlock, renderCardConsultations } from '@aom/shared';
+import { DEFAULT_CEO_LIMITS, hasUntrustedBlock, renderCardConsultations } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { recordAnswererReport, sweepConsultationDeadlines } from '../src/commands/consultations.ts';
 import { withAppendTx } from '../src/db/tx.ts';
+import { consultationResultDetail, enqueueWake } from '../src/ceo/wakes.ts';
 import { cardConsultations } from '../src/queries/consultations.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -39,8 +40,6 @@ beforeEach(async () => {
   w.t.clock.setOffset(0);
   await q("UPDATE consultations SET status='ended', outcome='no_answer' WHERE status <> 'ended'");
   await q('UPDATE organizations SET consultation_limits=NULL WHERE id=$1', [orgId]);
-  // The generic per-subject daily cap of Ada's actions is not what these tests are about.
-  await q(`DELETE FROM ceo_actions WHERE class='consult.agent'`);
 });
 
 const ctx = () => w.t.app.ctx;
@@ -125,6 +124,26 @@ describe('Ada opens a consultation', () => {
     });
   });
 
+  it('asks the same agent more often than the per-subject daily cap of Ada actions (AC1, "ask any agent")', async () => {
+    const cap = DEFAULT_CEO_LIMITS.maxActionsPerSubjectPerDay;
+    const ids: string[] = [];
+    for (let i = 0; i < cap + 2; i++) {
+      const res = await act(r, shiftId, 'consult', { agent: 'Kim', question: `Question number ${i + 1}?` });
+      expect(res.ok && res.result?.result?.consultationId, JSON.stringify(res)).toBeTruthy();
+      ids.push(res.result.result.consultationId as string);
+      // keep the org under its open limit; the daily count of Ada's decided actions is untouched
+      await q("UPDATE consultations SET status='ended', outcome='no_answer' WHERE id=$1", [ids[i]]);
+    }
+    expect(new Set(ids).size).toBe(cap + 2);
+    // every consultation is its own subject, recorded with the id it was opened under
+    const rows = await q(
+      `SELECT subject_kind, subject_id FROM ceo_actions WHERE class='consult.agent' AND subject_id = ANY($1::text[])`,
+      [ids],
+    );
+    expect(rows).toHaveLength(cap + 2);
+    expect(rows.every((x) => x.subject_kind === 'consultation')).toBe(true);
+  });
+
   it('keeps the one-way message action and its class apart (requirement 9)', async () => {
     const card = await w.card({ title: 'Message stays' });
     const res = await act(r, shiftId, 'message', { card: card.ref, text: 'A note.' });
@@ -184,6 +203,74 @@ describe('Ada is told the result', () => {
       answer: 'The dispatcher module.',
       limitReached: false,
     });
+  });
+});
+
+describe('the record', () => {
+  it('the audit export holds the start and the end of a consultation (AC7)', async () => {
+    const res = await act(r, shiftId, 'consult', { agent: 'Kim', question: 'Which tables does the pass read?' });
+    const id = res.result.result.consultationId as string;
+    const end = await act(r, shiftId, 'consult-reply', { id, end: 'no longer needed' });
+    expect(end.ok, JSON.stringify(end)).toBe(true);
+    const exported = async (type: string) => {
+      const got = await w.t.req('GET', `/api/org/audit/export?format=json&type=${type}`, {
+        cookie: w.owner.cookie,
+        headers: { 'x-aom-org': orgId },
+      });
+      expect(got.status, JSON.stringify(got.body)).toBe(200);
+      const list = (typeof got.body === 'string' ? JSON.parse(got.body) : got.body) as Array<Record<string, any>>;
+      return list.filter((x) => x.stream === `consultation-${id}`);
+    };
+    const opened = await exported('ConsultationOpened');
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.payload).toMatchObject({ consultationId: id, askerKind: 'ceo' });
+    const ended = await exported('ConsultationEnded');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]!.payload).toMatchObject({ consultationId: id, outcome: 'no_answer' });
+  });
+
+  it('the consultation_result wake is enqueued once per consultation and outcome', async () => {
+    const res = await act(r, shiftId, 'consult', { agent: 'Kim', question: 'Is the lock needed?' });
+    const id = res.result.result.consultationId as string;
+    const shift = '00000000-0000-4000-8000-0000000000c3';
+    await q(`UPDATE consultations SET status='running', current_shift_id=$2 WHERE id=$1`, [id, shift]);
+    await withAppendTx(ctx().pool, (tx) =>
+      recordAnswererReport(ctx(), tx, {
+        consultationId: id,
+        shiftId: shift,
+        agentId: arch,
+        op: 'answer',
+        parts: [{ kind: 'text', text: 'Yes, two passes share it.' }],
+      }),
+    );
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM ceo_wakes WHERE reason='consultation_result' AND subject_id=$1`, [id]))[0],
+      5000,
+      'consultation_result wake',
+    );
+    // the same end seen again (a replay, a second listener) adds no second wake
+    const detail = await consultationResultDetail(ctx().pool, adaId, id);
+    expect(detail).toBeTruthy();
+    const again = await enqueueWake(
+      ctx().pool,
+      orgId,
+      {
+        reason: 'consultation_result',
+        urgency: 'normal',
+        subjectKind: 'consultation',
+        subjectId: id,
+        subjectLabel: 'again',
+        detail: detail!,
+        dedupe: { key: `consultation:${id}:result`, state: detail!.outcome },
+        untrusted: true,
+      },
+      ctx().clock.now(),
+    );
+    expect(again).toBe(false);
+    expect(
+      await q(`SELECT 1 FROM ceo_wakes WHERE reason='consultation_result' AND subject_id=$1`, [id]),
+    ).toHaveLength(1);
   });
 });
 

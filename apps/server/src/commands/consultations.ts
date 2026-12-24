@@ -79,6 +79,8 @@ const ev = (
 });
 
 export interface OpenConsultationInput {
+  /** A caller that already named the consultation (Ada's action records it as its subject); a fresh id otherwise. */
+  consultationId?: string;
   orgId: string;
   askerKind: 'ceo' | 'agent';
   askerAgentId: string;
@@ -198,7 +200,7 @@ export async function openConsultation(
       `the organization already has ${limits.maxOpenPerOrg} open consultations`,
     );
 
-  const consultationId = randomUUID();
+  const consultationId = input.consultationId ?? randomUUID();
   const projectId = input.projectId ?? (parent?.project_id as string | undefined) ?? undefined;
   await ctx.store.append(
     [

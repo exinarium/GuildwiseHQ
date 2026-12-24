@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { CeoActionName, ConsultationPart } from '@aom/shared';
 import { z } from 'zod';
 import { isOpenRefused, openConsultation, recordAskerReply } from '../commands/consultations.ts';
@@ -73,11 +74,14 @@ const consult: ActionDef<ConsultP> = {
       projectId = proj.id as string;
     }
     const label = agents.map((a) => `${a.name} (${a.role_key})`).join(', ');
+    // Every consultation is its own subject: the per-subject daily cap must not cap how often Ada may ask one agent
+    // (the open limit and the hourly cap still bound her). The owner's corrections stay per agent through `situation`.
     return {
-      subjectKind: 'agent',
-      subjectId: agents[0]?.id as string,
+      subjectKind: 'consultation',
+      subjectId: randomUUID(),
       subjectLabel: truncate(label, 120),
       targetAgentId: agents[0]?.id as string,
+      situation: `consult.agent|agent:${agents[0]?.id as string}`,
       data: { agentIds: agents.map((a) => a.id as string), projectId, cardId },
     };
   },
@@ -88,6 +92,7 @@ const consult: ActionDef<ConsultP> = {
       question.push({ kind: 'untrusted', label: p.quoteLabel || 'Quoted text', text: p.quote });
     const r = await withAppendTx(env.ctx.pool, (tx) =>
       openConsultation(env.ctx, tx, {
+        consultationId: pr.subjectId,
         orgId: env.orgId,
         askerKind: 'ceo',
         askerAgentId: env.agentId,

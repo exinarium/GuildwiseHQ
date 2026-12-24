@@ -44,6 +44,9 @@ export interface NewWake {
   dedupe?: { key: string; state: string } | undefined;
 }
 
+/** The wake that brings the CEO the outcome of a consultation she opened. */
+const CONSULTATION_RESULT_REASON = 'consultation_result';
+
 /** How long a handled subject stays quiet while its state does not change. */
 export const HANDLED_SUBJECT_MS = 24 * 3_600_000;
 
@@ -243,8 +246,13 @@ async function writeWake(db: Queryable, orgId: string, w: NewWake, now: Date): P
         await exec(db, `UPDATE ceo_wakes SET urgency='urgent' WHERE id=$1`, [pending.id]);
       return false;
     }
-    // (A decision review is about a decision the CEO took on this very subject: its own recent action is the point.)
-    if (w.urgency !== 'urgent' && w.reason !== CEO_DECISION_REVIEW_REASON) {
+    // (A decision review is about a decision the CEO took on this very subject: its own recent action is the point. So is
+    // a consultation's result: the CEO opened it to get this answer; the dedupe key keeps it to one wake.)
+    if (
+      w.urgency !== 'urgent' &&
+      w.reason !== CEO_DECISION_REVIEW_REASON &&
+      w.reason !== CONSULTATION_RESULT_REASON
+    ) {
       const recent = await one(
         db,
         `SELECT 1 FROM ceo_actions WHERE org_id=$1 AND subject_kind=$2 AND subject_id=$3 AND created_at > $4 AND mode IN ('decided','recommended')`,
@@ -346,7 +354,7 @@ export function registerCeoWakes(ctx: Ctx): () => void {
           ctx.pool,
           orgId,
           {
-            reason: 'consultation_result',
+            reason: CONSULTATION_RESULT_REASON,
             urgency: 'normal',
             subjectKind: 'consultation',
             subjectId: result.id,
