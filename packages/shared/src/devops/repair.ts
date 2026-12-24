@@ -139,5 +139,7 @@ export type RepairAudit = z.infer<typeof RepairAuditSchema>;
 
 /** IPC method of `aom repair`. */
 export const REPAIR_RPC = 'devops.repair';
+/** IPC method of `aom repair status`: the result of a long repair running in the background. */
+export const REPAIR_STATUS_RPC = 'devops.repair.status';
 /** A server that stores kind `repair` audit rows. */
 export const REPAIR_FEATURE = 'devops-repair:1';

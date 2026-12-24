@@ -71,6 +71,7 @@ import {
   type PublishRequest,
   postAsFor,
   REPAIR_RPC,
+  REPAIR_STATUS_RPC,
   type ReadableFolder,
   type RebaseErrorInfo,
   type RepoReport,
@@ -240,7 +241,7 @@ import {
   maintenanceSweepLine,
 } from '../devops/maintenance-actions.ts';
 import { markWorktree } from '../devops/repair/marks.ts';
-import { repairRpc } from '../devops/repair/rpc.ts';
+import { repairRpc, repairStatusRpc } from '../devops/repair/rpc.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -4353,9 +4354,10 @@ export class ShiftSupervisor {
         policyRoot: localPolicyDir(),
         ledger: this.ledger,
         readOnlyScan: isReadOnlyScan(msg),
-        cardShiftActive: (ref) =>
+        cardShiftActive: (ref, except) =>
           [...this.active.values()].some(
-            (a) => a !== s && a.msg.kind !== 'devops' && a.msg.brief?.card?.ref === ref,
+            (a) =>
+              a !== s && a.msg.kind !== 'devops' && a.msg.brief?.card?.ref === ref && !except?.has(a.msg.shiftId),
           ),
         fenceCheck: () => this.checkCardFence(s),
         fenceRefresh: async () => {
@@ -4426,6 +4428,8 @@ export class ShiftSupervisor {
         // GWP-597: `aom repair` is answered by the runner itself (also in the box and in a scan: the service lets a scan
         // reach only `list` and dry-runs, and refuses every caller that is not a DevOps shift)
         if (req.method === REPAIR_RPC) return this.repairRpc(s, req.params);
+        if (req.method === REPAIR_STATUS_RPC)
+          return { ok: true, result: repairStatusRpc(req.params ?? {}) } as IpcRpcResponse;
         // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
         if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
           return { ok: false, error: scanRpcRefusal(req.method) } as IpcRpcResponse;
