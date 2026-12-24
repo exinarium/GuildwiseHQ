@@ -65,9 +65,9 @@ describe('gapFinishRefusal (AC1, AC2)', () => {
   it('refuses an empty, short or copied reason', () => {
     expect(gapFinishRefusal([item()], [{ ...ok, reason: '' }])).toMatch(/own words/);
     expect(gapFinishRefusal([item()], [{ ...ok, reason: 'device' }])).toMatch(/own words/);
-    expect(gapFinishRefusal([item()], [{ ...ok, reason: ' the upload FAILED on the simulator build ' }])).toMatch(
-      /repeats the finalize reason/,
-    );
+    expect(
+      gapFinishRefusal([item()], [{ ...ok, reason: ' the upload FAILED on the simulator build ' }]),
+    ).toMatch(/repeats the finalize reason/);
   });
 
   it('refuses when a missing item has no gap, is named twice or is out of range', () => {
@@ -80,7 +80,9 @@ describe('gapFinishRefusal (AC1, AC2)', () => {
 
   it('refuses a security item or a never-ran check without a check run', () => {
     expect(gapFinishRefusal([item({ security: true })], [ok])).toMatch(/security criterion.*Card 69/);
-    expect(gapFinishRefusal([item({ text: 'Secrets never leak to the log' })], [ok])).toMatch(/security criterion/);
+    expect(gapFinishRefusal([item({ text: 'Secrets never leak to the log' })], [ok])).toMatch(
+      /security criterion/,
+    );
     expect(gapFinishRefusal([item({ verdict: 'deferred' })], [ok])).toMatch(/never ran.*Card 69/);
     expect(gapFinishRefusal([item({ reason: 'not tested on a device' })], [ok])).toMatch(/never ran/);
     expect(gapFinishRefusal([item({ neverRan: true })], [ok])).toMatch(/never ran/);
@@ -118,7 +120,9 @@ describe('checkRunRefusal (AC2)', () => {
     expect(checkRunRefusal(run({ cardId: 'card-2' }), at)).toMatch(/another card/);
     expect(checkRunRefusal(run({ status: 'running' }), at)).toMatch(/did not finish/);
     expect(checkRunRefusal(run({ status: 'error' }), at)).toMatch(/did not finish/);
-    expect(checkRunRefusal(run({ finishedAt: new Date('2026-12-24T09:00:00Z') }), at)).toMatch(/before this gap/);
+    expect(checkRunRefusal(run({ finishedAt: new Date('2026-12-24T09:00:00Z') }), at)).toMatch(
+      /before this gap/,
+    );
     expect(checkRunRefusal(run({ headSha: 'def' }), at)).toMatch(/another commit/);
   });
 });

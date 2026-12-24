@@ -14,7 +14,15 @@ describe('criterionStatus: "never ran" is told apart from "failed"', () => {
   });
 
   it('maps a check that never ran to unclear with neverRan', () => {
-    for (const v of ['never ran', 'not run', 'not tested', 'untested', 'skipped', "didn't run", 'could not run'])
+    for (const v of [
+      'never ran',
+      'not run',
+      'not tested',
+      'untested',
+      'skipped',
+      "didn't run",
+      'could not run',
+    ])
       expect(criterionStatus(v)).toEqual({ status: 'unclear', neverRan: true });
   });
 

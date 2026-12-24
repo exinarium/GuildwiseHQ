@@ -182,9 +182,7 @@ function prepareOutput(raw: unknown, log?: (line: string) => void): unknown {
     )(
       Array.isArray(v)
         ? v.map((c) =>
-            c && typeof c === 'object'
-              ? { ...c, ...criterionStatus((c as { status?: unknown }).status) }
-              : c,
+            c && typeof c === 'object' ? { ...c, ...criterionStatus((c as { status?: unknown }).status) } : c,
           )
         : v,
     ),

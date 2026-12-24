@@ -951,8 +951,7 @@ export async function resolveRequirementGapIn(
           cardId: card.id,
           deskItemId: item.id,
           acceptedBy: user.id,
-          decidedBy:
-            decider.kind === 'ceo' ? { kind: 'ceo', agentId: decider.agentId } : { kind: 'owner' },
+          decidedBy: decider.kind === 'ceo' ? { kind: 'ceo', agentId: decider.agentId } : { kind: 'owner' },
           items: created,
         },
       },

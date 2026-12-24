@@ -1,7 +1,7 @@
 import {
   type CeoActionName,
-  type ChecklistItem,
   CHECK_RUNS_UNAVAILABLE,
+  type ChecklistItem,
   type CheckRunRecord,
   checkRunRefusal,
   DESK_SUBKIND,
@@ -54,7 +54,8 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
     if (!card || card.finalize_state !== 'awaiting_approval' || card.finalize_desk_item_id !== item.id)
       return { ...base, refuse: 'the card no longer waits on this decision' };
     const stored = env.ceo.storedPolicy ?? env.ceo.policy;
-    const ada = involvementRoute(stored, 'approval', DESK_SUBKIND.requirementGap, { addresseeIsOwner: true }) === 'ada';
+    const ada =
+      involvementRoute(stored, 'approval', DESK_SUBKIND.requirementGap, { addresseeIsOwner: true }) === 'ada';
     const routed: Prepared = {
       ...base,
       deskMode: ada ? 'decide' : 'recommend',
@@ -104,7 +105,9 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
     let ws: string | null = null;
     let closed = false;
     await withAppendTx(env.ctx.pool, async (tx) => {
-      const locked = await one(tx, `SELECT * FROM desk_items WHERE id=$1 AND status='open' FOR UPDATE`, [item.id]);
+      const locked = await one(tx, `SELECT * FROM desk_items WHERE id=$1 AND status='open' FOR UPDATE`, [
+        item.id,
+      ]);
       if (!locked) return;
       closed = true;
       ws = await resolveRequirementGapIn(env.ctx, tx, env.owner, locked, resolution, p.note, {
@@ -128,7 +131,8 @@ const finishWithGap: ActionDef<FinishWithGapParams> = {
         { tx },
       );
     });
-    if (!closed) return { message: 'This decision was already taken.', result: { item: item.id, already_closed: true } };
+    if (!closed)
+      return { message: 'This decision was already taken.', result: { item: item.id, already_closed: true } };
     if (ws) await env.ctx.services.gateway.deliverPending(ws);
     env.ctx.services.dispatcher.trigger();
     return {

@@ -30,7 +30,8 @@ export const GAP_REASON_REFUSAL =
 export const CHECK_RUNS_UNAVAILABLE =
   'the check run (Card 69) is not available on this server yet, so a security criterion or a check that never ran cannot be finished with a gap; keep it open or leave it for the owner';
 
-const isReasonClass = (v: string): v is GapReasonClass => (GAP_REASON_CLASSES as readonly string[]).includes(v);
+const isReasonClass = (v: string): v is GapReasonClass =>
+  (GAP_REASON_CLASSES as readonly string[]).includes(v);
 
 /** The label of an item in a refusal: "item 2 (Works offline)". */
 const label = (n: number, m: ChecklistItem | undefined): string =>
@@ -44,7 +45,10 @@ export const gapNeedsCheckRun = (m: ChecklistItem, g: Pick<GapFinish, 'neverRan'
  * The first rule a set of gaps breaks (coverage, reason class, reason text, a check run named where one is needed), or
  * null. Check runs themselves are looked up by the server (`checkRunRefusal`).
  */
-export function gapFinishRefusal(missing: readonly ChecklistItem[], gaps: readonly GapFinish[]): string | null {
+export function gapFinishRefusal(
+  missing: readonly ChecklistItem[],
+  gaps: readonly GapFinish[],
+): string | null {
   if (missing.length === 0) return 'this decision lists no missing item';
   const seen = new Map<number, number>();
   for (const g of gaps) seen.set(g.item, (seen.get(g.item) ?? 0) + 1);
@@ -60,7 +64,8 @@ export function gapFinishRefusal(missing: readonly ChecklistItem[], gaps: readon
     const m = missing[g.item - 1] as ChecklistItem;
     if (!isReasonClass(g.reasonClass)) return `${label(g.item, m)}: ${GAP_REASON_REFUSAL}`;
     const reason = g.reason.trim();
-    if (reason.length < 10) return `${label(g.item, m)}: give the reason in your own words (at least 10 characters)`;
+    if (reason.length < 10)
+      return `${label(g.item, m)}: give the reason in your own words (at least 10 characters)`;
     if (normaliseItemText(reason) === normaliseItemText(m.reason))
       return `${label(g.item, m)}: the reason repeats the finalize reason; give the reason in your own words`;
     if (gapNeedsCheckRun(m, g) && !g.checkRun) {
