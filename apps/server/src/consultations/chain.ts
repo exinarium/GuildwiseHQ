@@ -272,16 +272,54 @@ async function carryQuestion(
 }
 
 /**
+ * The two cards a file order may name: the asking card (`asker_card_id`) and the other card of the consultation
+ * (`card_id`). Agents may only order their own two cards, never block any other card (adding other dependencies stays
+ * with the architect, planner or BA). Checked at the ask, at every turn and again before the order is applied.
+ */
+export async function orderCardsOf(
+  db: Queryable,
+  c: { project_id?: unknown; asker_card_id?: unknown; card_id?: unknown },
+  order: { first: string; after: string },
+): Promise<{ first?: Row; then?: Row; refused?: string }> {
+  if (!c.project_id) return { refused: 'a file order needs a project' };
+  const cardOf = (ref: string) =>
+    one(db, 'SELECT * FROM cards WHERE project_id=$1 AND upper(ref)=upper($2)', [c.project_id, ref.trim()]);
+  const first = await cardOf(order.first);
+  const then = await cardOf(order.after);
+  const found = { ...(first ? { first } : {}), ...(then ? { then } : {}) };
+  if (!first) return { ...found, refused: `no card ${order.first} in this project` };
+  if (!then) return { ...found, refused: `no card ${order.after} in this project` };
+  if (first.id === then.id) return { ...found, refused: 'a file order names two different cards' };
+  const askerCard = typeof c.asker_card_id === 'string' ? c.asker_card_id : null;
+  const otherCard = typeof c.card_id === 'string' ? c.card_id : null;
+  if (!askerCard || !otherCard || askerCard === otherCard)
+    return {
+      ...found,
+      refused:
+        'a file order is between the asking card and the card it is about (ask from the card with --about-card)',
+    };
+  const allowed = [askerCard, otherCard];
+  if (!allowed.includes(first.id as string) || !allowed.includes(then.id as string)) {
+    const refs = await rows(db, 'SELECT ref FROM cards WHERE id = ANY($1::uuid[]) ORDER BY ref', [allowed]);
+    return {
+      ...found,
+      refused: `a file order may only name the two cards of this consultation (${refs.map((r) => r.ref).join(' and ')})`,
+    };
+  }
+  return { first, then };
+}
+
+/**
  * The order two agents agreed on becomes a dependency of the "then" card on the "first" card, through the one writer of
- * a card's prerequisites. A cycle, a closed card or another project leaves it unapplied, with the reason recorded.
+ * a card's prerequisites. A cycle, a closed card or another project leaves it unapplied, with the reason recorded; an
+ * order that names a card outside the consultation is never applied.
  */
 export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> {
   const order = (c.proposal as { order?: { first: string; after: string }; by?: string } | null)?.order;
   if (!order || !c.project_id) return;
-  const cardOf = (ref: string) =>
-    one(tx, 'SELECT * FROM cards WHERE project_id=$1 AND upper(ref)=upper($2)', [c.project_id, ref.trim()]);
-  const first = await cardOf(order.first);
-  const then = await cardOf(order.after);
+  const bound = await orderCardsOf(tx, c, order);
+  const first = bound.first;
+  const then = bound.then;
   const record = async (applied: boolean, reason?: string) => {
     if (!first || !then) return;
     await ctx.store.append(
@@ -306,7 +344,12 @@ export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> 
       { tx },
     );
   };
-  if (!first || !then || first.id === then.id) return;
+  if (bound.refused) {
+    // Checked again here: an order that names a card outside the consultation is never applied.
+    await record(false, bound.refused);
+    return;
+  }
+  if (!first || !then) return;
   const lastAgree = await one(
     tx,
     `SELECT t.author_agent_id, a.name FROM consultation_turns t JOIN agents a ON a.id = t.author_agent_id

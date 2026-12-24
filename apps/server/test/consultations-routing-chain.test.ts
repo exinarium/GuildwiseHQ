@@ -3,6 +3,7 @@ import { CONSULT_CHAIN_CAPABILITY, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { projectScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import {
+  applyConsultReport,
   endConsultation,
   markConsultationDispatched,
   openConsultation,
@@ -12,7 +13,7 @@ import { isOwnerOnlyItem } from '../src/commands/escalation.ts';
 import { startColleagueStep } from '../src/consultations/chain.ts';
 import { routeConsultation } from '../src/consultations/routing.ts';
 import { withAppendTx } from '../src/db/tx.ts';
-import { raiseOwnerOnlyQuestion } from '../src/runner-gateway/consult-rpc.ts';
+import { consultAskRpc, raiseOwnerOnlyQuestion } from '../src/runner-gateway/consult-rpc.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, markOnline, type World } from './helpers/world.ts';
 
@@ -281,5 +282,251 @@ describe('two cards that change the same file', () => {
     expect(applied[0]!.payload).toMatchObject({ applied: true, firstCardId: cardB.id, thenCardId: cardA.id });
     const desksAfter = (await q(`SELECT count(*)::int AS n FROM desk_items WHERE routed_to='manager'`))[0]!.n;
     expect(desksAfter).toBe(desksBefore);
+  });
+});
+
+/** A running card shift of `agentId` on `cardId` (the asker of `aom consult ask`). */
+async function cardShift(agentId: string, cardId: string): Promise<any> {
+  const id = randomUUID();
+  await q(
+    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, started_at)
+     VALUES ($1,$2,$3,$4,$5,'card','build','running','mock','mock',now())`,
+    [id, orgId, agentId, w.workstationId, cardId],
+  );
+  return (await q('SELECT * FROM shifts WHERE id=$1', [id]))[0]!;
+}
+
+/** Dispatches the next turn of `consultationId` to `agentId` and returns its consult shift row. */
+async function consultTurn(consultationId: string, agentId: string): Promise<any> {
+  const id = randomUUID();
+  await q(
+    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, kind, status, runtime, model, started_at, consultation_id)
+     VALUES ($1,$2,$3,$4,'consult','running','mock','mock',now(),$5)`,
+    [id, orgId, agentId, w.workstationId, consultationId],
+  );
+  await tx((t) => markConsultationDispatched(ctx(), t, consultationId, id, agentId));
+  return (await q('SELECT * FROM shifts WHERE id=$1', [id]))[0]!;
+}
+
+const ownerItems = async () =>
+  (await q(`SELECT count(*)::int AS n FROM desk_items WHERE routed_to='manager'`))[0]!.n as number;
+const refOfCard = async (id: string) =>
+  (await q('SELECT ref FROM cards WHERE id=$1', [id]))[0]!.ref as string;
+const dependsOn = async (cardId: string) =>
+  (await q('SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [cardId])).map(
+    (d) => d.depends_on_card_id as string,
+  );
+const orderApplied = (consultationId: string) =>
+  q(`SELECT payload FROM events WHERE stream_id=$1 AND type='ConsultationOrderApplied'`, [
+    `consultation-${consultationId}`,
+  ]);
+
+describe('a file order agreed through aom consult (the real path)', () => {
+  /** Two fresh cards: X (asked from, built by Ann) and Y (built by Ivan, the routed colleague). */
+  async function twoCards() {
+    const x = await w.card({ title: 'Card X' });
+    const y = await w.card({ title: 'Card Y' });
+    await q(`UPDATE cards SET original_builder_agent_id=$2 WHERE id=$1`, [x.id, builderA]);
+    await q(`UPDATE cards SET original_builder_agent_id=$2 WHERE id=$1`, [y.id, builderB]);
+    return { x, y, xRef: await refOfCard(x.id), yRef: await refOfCard(y.id) };
+  }
+
+  it('the asker proposes, the colleague agrees: the dependency, ConsultationOrderApplied and no owner item', async () => {
+    const { x, y, xRef, yRef } = await twoCards();
+    const before = await ownerItems();
+    const asker = await cardShift(builderA, x.id);
+    const [ok, res, err] = await consultAskRpc(ctx(), asker, {
+      question: 'We both change src/cache.ts; who goes first?',
+      aboutCard: yRef,
+      aboutFile: 'src/cache.ts',
+      proposeOrder: { first: yRef, after: xRef },
+    });
+    expect(err).toBeUndefined();
+    expect(ok).toBe(true);
+    const id = (res as { consultationId: string }).consultationId;
+    const c = (await q('SELECT * FROM consultations WHERE id=$1', [id]))[0]!;
+    expect(c).toMatchObject({ kind: 'order', asker_card_id: x.id, card_id: y.id });
+    // routed to the agent who built card Y, with the reason
+    const answerers = await q(
+      'SELECT agent_id, routing, stance FROM consultation_answerers WHERE consultation_id=$1 ORDER BY position',
+      [id],
+    );
+    expect(answerers.map((a) => a.agent_id)).toEqual([builderB, builderA]);
+    expect(answerers[0]!.routing).toMatchObject({ code: 'subject_builder', subjectCardId: y.id });
+    // the opening is the asker's proposal: the asker already agrees
+    expect(answerers[1]!.stance).toMatchObject({ agree: true });
+
+    const ivanTurn = await consultTurn(id, builderB);
+    const out = await tx((t) =>
+      applyConsultReport(ctx(), t, { kind: 'consult', op: 'agree', text: 'Fine, mine first.' }, ivanTurn),
+    );
+    expect(out).toEqual({ accepted: true });
+    expect((await q('SELECT status, outcome FROM consultations WHERE id=$1', [id]))[0]).toMatchObject({
+      status: 'ended',
+      outcome: 'decision',
+    });
+    expect(await dependsOn(x.id)).toContain(y.id);
+    expect(await dependsOn(y.id)).not.toContain(x.id);
+    const applied = await orderApplied(id);
+    expect(applied).toHaveLength(1);
+    expect(applied[0]!.payload).toMatchObject({ applied: true, firstCardId: y.id, thenCardId: x.id });
+    expect(await ownerItems()).toBe(before);
+  });
+
+  it('a counter-proposal that the asker agrees to is the order applied', async () => {
+    const { x, y, xRef, yRef } = await twoCards();
+    const before = await ownerItems();
+    const asker = await cardShift(builderA, x.id);
+    const [ok, res] = await consultAskRpc(ctx(), asker, {
+      question: 'We both change src/db/sql.ts; may mine go first?',
+      aboutCard: yRef,
+      proposeOrder: { first: xRef, after: yRef },
+    });
+    expect(ok).toBe(true);
+    const id = (res as { consultationId: string }).consultationId;
+    // Ivan counters: his card first
+    const ivanTurn = await consultTurn(id, builderB);
+    expect(
+      await tx((t) =>
+        applyConsultReport(
+          ctx(),
+          t,
+          {
+            kind: 'consult',
+            op: 'decision',
+            text: 'Mine is nearly done; mine first.',
+            order: { first: yRef, after: xRef },
+          },
+          ivanTurn,
+        ),
+      ),
+    ).toEqual({ accepted: true });
+    expect((await q('SELECT status FROM consultations WHERE id=$1', [id]))[0]!.status).not.toBe('ended');
+    expect(await dependsOn(x.id)).not.toContain(y.id);
+    // the asker takes the last turn and agrees with the counter-proposal
+    const annTurn = await consultTurn(id, builderA);
+    expect(
+      await tx((t) =>
+        applyConsultReport(ctx(), t, { kind: 'consult', op: 'agree', text: 'Agreed.' }, annTurn),
+      ),
+    ).toEqual({ accepted: true });
+    expect(await dependsOn(x.id)).toContain(y.id);
+    expect(await dependsOn(y.id)).not.toContain(x.id);
+    expect((await orderApplied(id))[0]!.payload).toMatchObject({
+      applied: true,
+      firstCardId: y.id,
+      thenCardId: x.id,
+    });
+    expect(await ownerItems()).toBe(before);
+  });
+
+  it('an order that names a card outside the consultation is refused at the ask, at a turn and when applied', async () => {
+    const { x, y, xRef, yRef } = await twoCards();
+    const foreign = await w.card({ title: 'Somebody else’s card' });
+    const foreignRef = await refOfCard(foreign.id);
+    const asker = await cardShift(builderA, x.id);
+
+    // at the ask
+    const [okAsk, , errAsk] = await consultAskRpc(ctx(), asker, {
+      question: 'Who goes first?',
+      aboutCard: yRef,
+      proposeOrder: { first: xRef, after: foreignRef },
+    });
+    expect(okAsk).toBe(false);
+    expect(errAsk).toContain('may only name the two cards');
+    // without the other card named, an order has no second card
+    const [okNoOther, , errNoOther] = await consultAskRpc(ctx(), asker, {
+      question: 'Who goes first?',
+      agent: 'Ivan',
+      proposeOrder: { first: xRef, after: yRef },
+    });
+    expect(okNoOther).toBe(false);
+    expect(errNoOther).toContain('--about-card');
+
+    // at a turn
+    const [ok, res] = await consultAskRpc(ctx(), asker, {
+      question: 'We both change src/a.ts; who goes first?',
+      aboutCard: yRef,
+      proposeOrder: { first: xRef, after: yRef },
+    });
+    expect(ok).toBe(true);
+    const id = (res as { consultationId: string }).consultationId;
+    const ivanTurn = await consultTurn(id, builderB);
+    const out = await tx((t) =>
+      applyConsultReport(
+        ctx(),
+        t,
+        {
+          kind: 'consult',
+          op: 'decision',
+          text: 'That one first.',
+          order: { first: foreignRef, after: xRef },
+        },
+        ivanTurn,
+      ),
+    );
+    expect(out.accepted).toBe(false);
+    expect(out.error).toContain('may only name the two cards');
+
+    // and when applied (a proposal written past the checks is still never applied)
+    const r: any = await tx((t) =>
+      openConsultation(ctx(), t, {
+        orgId,
+        askerKind: 'agent',
+        askerAgentId: builderA,
+        answererAgentIds: [builderB],
+        question: [{ kind: 'text', text: 'Who goes first?' }],
+        projectId: w.projectId,
+        cardId: y.id,
+        askerCardId: x.id,
+        kind: 'order',
+        askerTakesTurns: true,
+        proposal: {
+          kind: 'decision',
+          text: 'X first',
+          order: { first: xRef, after: yRef },
+          by: builderA,
+          turn: 0,
+        },
+      }),
+    );
+    await q(`UPDATE consultations SET proposal=$2::jsonb WHERE id=$1`, [
+      r.consultationId,
+      JSON.stringify({
+        kind: 'decision',
+        text: 'foreign first',
+        order: { first: foreignRef, after: xRef },
+        by: builderA,
+        turn: 1,
+      }),
+    ]);
+    await tx((t) => endConsultation(ctx(), t, r.consultationId, 'decision', 'answered'));
+    expect(await dependsOn(x.id)).not.toContain(foreign.id);
+    expect((await orderApplied(r.consultationId))[0]!.payload).toMatchObject({ applied: false });
+
+    // the core refuses a foreign order at the open too
+    await expect(
+      tx((t) =>
+        openConsultation(ctx(), t, {
+          orgId,
+          askerKind: 'agent',
+          askerAgentId: builderA,
+          answererAgentIds: [builderB],
+          question: [{ kind: 'text', text: 'Who goes first?' }],
+          projectId: w.projectId,
+          cardId: y.id,
+          askerCardId: x.id,
+          kind: 'order',
+          askerTakesTurns: true,
+          proposal: {
+            kind: 'decision',
+            text: 'F first',
+            order: { first: foreignRef, after: yRef },
+            by: builderA,
+            turn: 0,
+          },
+        }),
+      ),
+    ).rejects.toThrow('may only name the two cards');
   });
 });

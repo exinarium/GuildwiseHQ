@@ -20,6 +20,7 @@ import {
   recordAskerReply,
   recordConsultationRefusal,
 } from '../commands/consultations.ts';
+import { orderCardsOf } from '../consultations/chain.ts';
 import { routeConsultation } from '../consultations/routing.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -137,6 +138,23 @@ export async function consultAskRpc(
     routing = route.reason;
   }
   const question: ConsultationPart[] = splitUntrustedParts(text, 'Question');
+  // A file order is between the asking card and the card it is about (named, or the one the routing found); it may
+  // name no other card (checked again in openConsultation, at every turn and before it is applied).
+  const orderCardId = proposeOrder
+    ? ((subjectCardRow?.id as string | undefined) ?? routing?.subjectCardId)
+    : undefined;
+  if (proposeOrder) {
+    if (!shift.card_id)
+      return [false, undefined, 'a file order is proposed from the shift of one of the two cards'];
+    if (!orderCardId || orderCardId === shift.card_id)
+      return [false, undefined, 'name the other card of the file order with --about-card <REF>'];
+    const bound = await orderCardsOf(
+      ctx.pool,
+      { project_id: projectId, asker_card_id: shift.card_id, card_id: orderCardId },
+      proposeOrder,
+    );
+    if (bound.refused) return [false, undefined, `refused: ${bound.refused}`];
+  }
   try {
     const r = await withAppendTx(ctx.pool, (tx) =>
       openConsultation(ctx, tx, {
@@ -147,13 +165,15 @@ export async function consultAskRpc(
         answererAgentIds: [answererId],
         question,
         ...(projectId ? { projectId } : {}),
-        ...(subjectCardRow
-          ? { cardId: subjectCardRow.id as string }
-          : shift.card_id
-            ? { cardId: shift.card_id }
-            : parent?.card_id
-              ? { cardId: parent.card_id }
-              : {}),
+        ...(orderCardId
+          ? { cardId: orderCardId }
+          : subjectCardRow
+            ? { cardId: subjectCardRow.id as string }
+            : shift.card_id
+              ? { cardId: shift.card_id }
+              : parent?.card_id
+                ? { cardId: parent.card_id }
+                : {}),
         ...(aboutBranch ? { branch: aboutBranch } : parent?.branch ? { branch: parent.branch } : {}),
         ...(aboutFile ? { file: aboutFile } : {}),
         ...(shift.card_id ? { askerCardId: shift.card_id as string } : {}),

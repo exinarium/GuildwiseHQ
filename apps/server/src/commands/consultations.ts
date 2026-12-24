@@ -29,7 +29,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { OrgAccess } from '../auth/org-context.ts';
-import { afterConsultationEnded } from '../consultations/chain.ts';
+import { afterConsultationEnded, orderCardsOf } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -234,6 +234,17 @@ export async function openConsultation(
   }
   const notAllowed = await consultAllowanceProblem(tx, input.orgId, answerers, input.projectId);
   if (notAllowed) throw new HttpError(403, 'answerer_project_not_allowed', notAllowed);
+  if (input.proposal?.order) {
+    // A file order binds only the asking card and the card the consultation is about.
+    if (input.kind !== 'order')
+      throw badRequest('order_kind', 'an order is only proposed in a file-order consultation');
+    const bound = await orderCardsOf(
+      tx,
+      { project_id: input.projectId, asker_card_id: input.askerCardId, card_id: input.cardId },
+      input.proposal.order,
+    );
+    if (bound.refused) throw new HttpError(403, 'order_cards', bound.refused);
+  }
   const question = safeParts(input.question).filter((p) => p.text.trim());
   if (question.length === 0) throw badRequest('question_required', 'a consultation needs a question');
 
@@ -519,6 +530,12 @@ async function recordGroupTurn(
 ): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
   if (input.op === 'clarify')
     throw conflict('consultation_state', 'in a group, propose (answer or decide), agree or vote no-answer');
+  if (input.order && (input.op === 'answer' || input.op === 'decision')) {
+    if (c.kind !== 'order')
+      throw conflict('consultation_state', '`--order` is only for a file-order consultation');
+    const bound = await orderCardsOf(tx, c, input.order);
+    if (bound.refused) throw forbidden(bound.refused);
+  }
   const participants = (
     await rows(
       tx,
