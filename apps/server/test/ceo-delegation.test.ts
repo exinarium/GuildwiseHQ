@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
+import { delegationsBriefSection } from '../src/ceo/brief.ts';
+import { showDecision } from '../src/ceo/decision-memory.ts';
 import { delegationSweep } from '../src/ceo/delegation.ts';
+import { updateTask } from '../src/ceo/tasks.ts';
 import { appoint, ceo, graduate, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -263,6 +267,53 @@ describe('a card route', () => {
     const d = await delegation(res.result.delegationId);
     expect(d).toMatchObject({ route: 'card', who: 'the BA', status: 'active', target_kind: 'card' });
     expect((await q('SELECT 1 FROM cards WHERE id=$1', [d.target_id]))).toHaveLength(1);
+  });
+});
+
+describe('following and closing a delegated request', () => {
+  it('show decision lists the routes tried; done posts Ada’s note in the chat', async () => {
+    const task = await newTask('The test site is slow (closing)');
+    const res = await delegateDevops(task, 'The test site is slow: find the cause and fix it.');
+    const text = await showDecision(w.t.app.ctx, w.owner.id, task);
+    expect(text).toMatch(/routes tried for this request:\n1\. devops .* active: DevOps/);
+
+    const ceoId = String((await q('SELECT agent_id FROM ceo_settings WHERE org_id=$1', [w.owner.id]))[0]!.agent_id);
+    // Any existing thread stands in for the owner's chat here.
+    const d = await delegation(res.delegationId);
+    const thread = String((await q('SELECT thread_id FROM devops_requests WHERE id=$1', [d.target_id]))[0]!.thread_id);
+    const before = (await q('SELECT 1 FROM thread_messages WHERE thread_id=$1', [thread])).length;
+    await q('UPDATE ceo_tasks SET thread_id=$2 WHERE id=$1', [task, thread]);
+    await updateTask(
+      w.t.app.ctx,
+      w.owner.id,
+      task,
+      { status: 'done', note: 'DevOps restarted the database; the site is fast again.' },
+      'ceo',
+      { kind: 'agent', id: ceoId },
+    );
+    const posted = await q(
+      `SELECT body, data FROM thread_messages WHERE thread_id=$1 AND data->'delegation'->>'final'='true'`,
+      [thread],
+    );
+    expect((await q('SELECT 1 FROM thread_messages WHERE thread_id=$1', [thread])).length).toBe(before + 1);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.body).toMatch(/site is fast again/);
+    expect((posted[0]!.data as any).delegation).toMatchObject({ id: res.delegationId, status: 'done', final: true });
+  });
+
+  it('the wake brief lists the attempts, the suggestions and fences the outside result', () => {
+    const t = randomUUID();
+    const text = delegationsBriefSection(
+      [
+        { task_id: t, attempt: 1, route: 'devops', who: 'DevOps on devbox', status: 'failed', cause: 'event', result: 'host looks fine' },
+      ],
+      [{ reason: 'delegation_failed', subject_id: t, detail: { suggestions: [{ route: 'consult', why: 'an architect' }] } }],
+    );
+    expect(text).toContain('## Requests you are following');
+    expect(text).toContain('1. devops (DevOps on devbox): failed (event)');
+    expect(text).toContain('next route suggestions: consult (an architect)');
+    expect(text).toMatch(/not checked, not the owner[\s\S]*host looks fine/);
+    expect(delegationsBriefSection([], [])).toBeNull();
   });
 });
 

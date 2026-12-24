@@ -124,6 +124,34 @@ export async function updateTask(
   ]);
   // A finished task tells the owner (once).
   if (patch.status === 'done' && cur.status !== 'done') {
+    // A delegated request: Ada's result also reaches the chat the owner asked in, as her message.
+    if (actor.kind === 'agent' && patch.note && cur.thread_id) {
+      const last = await one(
+        ctx.pool,
+        'SELECT id, attempt FROM ceo_delegations WHERE task_id=$1 ORDER BY attempt DESC LIMIT 1',
+        [taskId],
+      );
+      if (last)
+        await ctx.store.append([
+          {
+            streamId: streamId.thread(String(cur.thread_id)),
+            event: {
+              type: 'ThreadMessagePosted',
+              payload: {
+                threadId: String(cur.thread_id),
+                messageId: randomUUID(),
+                authorKind: 'agent',
+                authorAgentId: actor.id,
+                kind: 'chat',
+                body: patch.note,
+                data: { delegation: { id: String(last.id), taskId, attempt: last.attempt, status: 'done', final: true } },
+              },
+            },
+            actor: agentActor(actor.id),
+            scope: orgScope(orgId),
+          },
+        ]);
+    }
     const ceo = await loadCeo(ctx.pool, orgId);
     if (ceo)
       await notifyOwner(ctx, orgId, {

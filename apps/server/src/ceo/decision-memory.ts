@@ -297,6 +297,24 @@ export async function decisionsBriefSection(
 }
 
 /** `aom ceo show decision <ref>`: the recorded decisions about a card, an action or a desk item, from the stored reason. */
+/** A delegated request's route attempts (who, why, how each ended), for `aom ceo show decision <task id>`. */
+async function delegationAttempts(ctx: Ctx, orgId: string, ids: string[]): Promise<string | null> {
+  const list = await rows(
+    ctx.pool,
+    `SELECT attempt, route, who, why, status, cause, started_at, ended_at FROM ceo_delegations
+      WHERE org_id=$1 AND task_id::text = ANY($2::text[]) ORDER BY attempt`,
+    [orgId, ids],
+  );
+  if (!list.length) return null;
+  return [
+    'routes tried for this request:',
+    ...list.map(
+      (d) =>
+        `${d.attempt}. ${d.route} ${stamp(d.started_at)}${d.ended_at ? ` .. ${stamp(d.ended_at)}` : ''} ${d.status}${d.cause ? ` (${d.cause})` : ''}: ${clip(flat(`${d.who}: ${d.why}`), 300)}`,
+    ),
+  ].join('\n');
+}
+
 export async function showDecision(ctx: Ctx, orgId: string, ref: string): Promise<string> {
   const r = ref.trim();
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(r)) return `no recorded decision for ${clip(r, 60)}`;
@@ -341,7 +359,8 @@ export async function showDecision(ctx: Ctx, orgId: string, ref: string): Promis
           : ['not corrected']),
       ].join('\n');
     });
-    return blocks.join('\n\n');
+    const attempts = await delegationAttempts(ctx, orgId, idList);
+    return [...blocks, ...(attempts ? [attempts] : [])].join('\n\n');
   }
   // Decisions from before the memory existed, or erased: the action audit still holds the stored reason.
   const acts = await rows(
