@@ -51,6 +51,8 @@ export interface NewLogRow {
   subjectId?: string | undefined;
   linkLabel?: string | undefined;
   actionId?: string | undefined;
+  /** The Desk item the row is about, whatever its subject: the daily report lists each item once. */
+  deskItemId?: string | undefined;
   level: string;
 }
 
@@ -101,8 +103,8 @@ export async function insertRow(
     db,
     `INSERT INTO ceo_operator_log (id, org_id, project_id, key, kind, status, verdict, outcome, saw, did, why,
        subject_kind, subject_id, link_label, ceo_action_id, level, first_seen_at, last_seen_at,
-       wake_state, wake_members, woke_at)
-     VALUES ($1,$2,$3,$4,$5,'open',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18::jsonb,$19)
+       wake_state, wake_members, woke_at, desk_item_id)
+     VALUES ($1,$2,$3,$4,$5,'open',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18::jsonb,$19,$20)
      ON CONFLICT (org_id, key) WHERE status = 'open' DO NOTHING`,
     [
       id,
@@ -122,6 +124,7 @@ export async function insertRow(
       r.level,
       now,
       ...memoryParams(memory),
+      r.deskItemId ?? null,
     ],
   );
   return id;
@@ -144,7 +147,8 @@ export async function updateRow(
        link_label=$9, ceo_action_id=$10, level=$11, last_seen_at=$12,
        wake_state=CASE WHEN $13 THEN $14 ELSE wake_state END,
        wake_members=CASE WHEN $13 THEN $15::jsonb ELSE wake_members END,
-       woke_at=CASE WHEN $13 THEN $16::timestamptz ELSE woke_at END
+       woke_at=CASE WHEN $13 THEN $16::timestamptz ELSE woke_at END,
+       desk_item_id=COALESCE($17::uuid, desk_item_id)
      WHERE id=$1`,
     [
       id,
@@ -161,6 +165,7 @@ export async function updateRow(
       now,
       !!memory,
       ...memoryParams(memory),
+      r.deskItemId ?? null,
     ],
   );
 }
@@ -305,7 +310,14 @@ export async function operatorEntriesOfPeriod(
   );
   // One entry per Desk item: a question the pass already reported on (its own row links the item) shows that row only;
   // the question clock's row keeps the time to first action for the record.
-  const reported = new Set(all.filter((r) => r.kind !== 'question').map((r) => r.subject_id));
+  // The pass's row names the item in desk_item_id (its subject may be the card); older rows only by their subject.
+  const reported = new Set(
+    all
+      .filter((r) => r.kind !== 'question')
+      .flatMap((r) => [r.desk_item_id, r.subject_id])
+      .filter(Boolean)
+      .map(String),
+  );
   const list = all.filter(
     (r) => r.kind !== 'question' || !reported.has(String(r.key).slice('question:'.length)),
   );
