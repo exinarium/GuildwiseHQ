@@ -190,7 +190,7 @@ import {
   fenceViolation,
   snapshotCardWorktrees,
 } from '../devops/card-fence.ts';
-import { applySafeFixes, biomeFixPlans } from '../devops/conflict-autofix.ts';
+import { applySafeFixes, biomeFixPlans, CONFLICT_AUTOFIX_TIMEOUT_MS } from '../devops/conflict-autofix.ts';
 import {
   applyConflictResolution,
   type ConflictRefSnapshot,
@@ -9319,11 +9319,11 @@ const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * The longest the checks before a conflict move can take (offline submodule fill, offline install, the checks, one after
- * the other): the end of a conflict shift waits at most this long for the report that carries the move.
+ * The longest the checks before a conflict move can take (offline submodule fill, offline install, the safe fixes, the
+ * checks, one after the other): the end of a conflict shift waits at most this long for the report that carries the move.
  */
 export const CONFLICT_SUBMIT_WAIT_MS =
-  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CONFLICT_AUTOFIX_TIMEOUT_MS + CHECKS_BUDGET_MS;
 
 /** After a stop, the shift end waits this long for the aborted pre-move checks to be killed and reaped. */
 export const CONFLICT_ABORT_GRACE_MS = 10_000;

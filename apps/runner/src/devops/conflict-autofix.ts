@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import type { IntegrationSuite } from '@aom/shared';
+import { readJson, scriptOf } from '../checks/detect.ts';
 import { type CheckLaunch, capture, MISSING_TOOL } from '../checks/run.ts';
 import { git } from '../git/git.ts';
 import { SAFE_GIT_ARGS, SAFE_GIT_ENV } from '../git/scratch-clone.ts';
@@ -32,7 +33,21 @@ export type AutoFixResult =
   /** The fix step itself failed (missing linter, crash, timeout): the resolution does not land. */
   | { kind: 'failed'; reason: string };
 
-const usesBiome = (s: Pick<IntegrationSuite, 'cmd'>) => s.cmd.some((a) => /(^|[/\\])biome(\.\w+)?$/.test(a));
+const BIOME_ARG = /(^|[/\\])biome(\.\w+)?$/;
+
+/**
+ * Whether the suite runs Biome: directly (`biome check .`, `pnpm exec biome …`, `npx biome …`) or through a package
+ * script (`pnpm lint`, `npm run lint`, `yarn lint`) whose body in the package.json at the suite folder (or the
+ * repository root) runs Biome. The script itself is never run: only Biome, with its own safe-fix flags.
+ */
+function usesBiome(s: Pick<IntegrationSuite, 'cmd'>, worktree: string, cwd: string): boolean {
+  if (s.cmd.some((a) => BIOME_ARG.test(a))) return true;
+  const script = scriptOf(s.cmd);
+  if (!script) return false;
+  const pkg = readJson(join(cwd, 'package.json')) ?? readJson(join(worktree, 'package.json'));
+  const body = pkg?.scripts[script];
+  return typeof body === 'string' && /(^|[\s/\\])biome(\.\w+)?(\s|$)/.test(body);
+}
 
 /**
  * The Biome runs for the scope: one per distinct folder of a confirmed check suite that runs Biome and has a
@@ -46,11 +61,10 @@ export function biomeFixPlans(
   const plans: FixPlan[] = [];
   const seen = new Set<string>();
   for (const s of suites) {
-    if (!usesBiome(s)) continue;
     const rel = normalize(s.cwd || '.');
     if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) continue;
     const cwd = join(worktree, rel);
-    if (seen.has(cwd)) continue;
+    if (seen.has(cwd) || !usesBiome(s, worktree, cwd)) continue;
     seen.add(cwd);
     if (!existsSync(join(cwd, 'biome.json')) && !existsSync(join(cwd, 'biome.jsonc'))) continue;
     const files = scope

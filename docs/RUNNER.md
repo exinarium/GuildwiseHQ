@@ -2454,8 +2454,9 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
 - **Format and lint first, safe fixes, findings back to the shift (GWP-634).** Between the install and the checks of the
   bullet above: for a card target (never a working branch, whose tip must stay one merge with two parents), when the
   install finished and the shift has a commit identity, the runner applies Biome's **safe** fixes (`biome check --write
-  --no-errors-on-unmatched --files-ignore-unknown=true --colors=off <files>`, never `--unsafe`) only to the files the
-  merge produced: regular files that differ from the branch head and from every merged-in parent
+  --no-errors-on-unmatched --files-ignore-unknown=true --colors=off <files>`, never `--unsafe`; planned for each check
+  folder with a `biome.json(c)` whose check runs Biome directly or through a package script such as `pnpm lint` whose
+  body runs Biome; the script itself is never run) only to the files the merge produced: regular files that differ from the branch head and from every merged-in parent
   (`resolutionOwnPaths`, at most 500). A change is committed in the check worktree as a separate commit (`Apply safe lint
   and format fixes to the conflict resolution`, signed off when the setting is on), kept on
   `refs/guildwise/quarantine/<shift>/autofix/<conflict branch>`, guarded again, and that commit is what is checked and

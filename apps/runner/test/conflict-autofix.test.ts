@@ -125,6 +125,43 @@ describe('biomeFixPlans', () => {
     expect(plans[0]?.argv.some((a) => /unsafe/.test(a))).toBe(false);
   });
 
+  it('plans a Biome run for a package script that runs Biome (pnpm lint, npm run lint, yarn lint), never the script', () => {
+    const { dir } = mergedRepo();
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { lint: 'biome check .' } }));
+    for (const cmd of [
+      ['pnpm', 'lint', '--max-diagnostics=none', '--diagnostic-level=error'],
+      ['pnpm', '-r', '--if-present', 'lint'],
+      ['npm', 'run', 'lint'],
+      ['yarn', 'lint'],
+    ]) {
+      const plans = biomeFixPlans(dir, [{ cwd: '.', cmd }], ['a.ts']);
+      expect(plans, cmd.join(' ')).toHaveLength(1);
+      expect(plans[0]?.argv[0]).toMatch(/biome$/);
+      expect(plans[0]?.argv.slice(1, 3)).toEqual(['check', '--write']);
+      expect(plans[0]?.argv).not.toContain('lint');
+    }
+  });
+
+  it('plans nothing for a package script that does not run Biome, or a script that is missing', () => {
+    const { dir } = mergedRepo();
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint .' } }));
+    expect(biomeFixPlans(dir, [{ cwd: '.', cmd: ['pnpm', 'lint'] }], ['a.ts'])).toEqual([]);
+    expect(biomeFixPlans(dir, [{ cwd: '.', cmd: ['pnpm', 'format:check'] }], ['a.ts'])).toEqual([]);
+  });
+
+  it('a non-Biome suite in a folder does not hide the Biome suite of the same folder', () => {
+    const { dir } = mergedRepo();
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ scripts: { typecheck: 'tsc --noEmit', lint: 'biome check .' } }),
+    );
+    const suites = [
+      { cwd: '.', cmd: ['pnpm', 'typecheck'] },
+      { cwd: '.', cmd: ['pnpm', 'lint'] },
+    ];
+    expect(biomeFixPlans(dir, suites, ['a.ts'])).toHaveLength(1);
+  });
+
   it('plans nothing without a Biome check, a biome.json or files', () => {
     const { dir } = mergedRepo();
     expect(biomeFixPlans(dir, [{ cwd: '.', cmd: ['eslint', '.'] }], ['a.ts'])).toEqual([]);
@@ -162,6 +199,35 @@ describe('applySafeFixes', () => {
     expect(sh(dir, 'git', ['log', '-1', '--format=%an %ae', r.sha]).trim()).toBe('Toy Dev dev@toy.test');
     expect(readFileSync(join(dir, 'c.ts'), 'utf8')).toBe(c0);
     expect(readFileSync(join(dir, 'b.ts'), 'utf8')).toBe(b0);
+  }, 60_000);
+
+  it('fixes the import order when the lint check is a package script (pnpm lint -> biome check .)', async () => {
+    const { dir, candidate } = mergedRepo();
+    // the package.json is committed with the resolution, as in a repository whose lint check is `pnpm lint`
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { lint: 'biome check .' } }));
+    sh(dir, 'git', ['add', 'package.json']);
+    sh(dir, 'git', ['commit', '-q', '--amend', '--no-edit']);
+    const tip = rev(dir);
+    const scope = ['a.ts', 'c.ts'];
+    const suites = [
+      { cwd: '.', cmd: ['pnpm', 'lint', '--max-diagnostics=none', '--diagnostic-level=error'] },
+    ];
+    const r = await applySafeFixes({
+      worktree: dir,
+      candidate: tip,
+      scope,
+      plans: withBin(biomeFixPlans(dir, suites, scope)),
+      launch: plainLaunch,
+      identity: ID,
+      signOff: true,
+    });
+    expect(candidate).not.toBe(tip);
+    expect(r.kind).toBe('fixed');
+    if (r.kind !== 'fixed') return;
+    expect(r.files).toEqual(['a.ts']);
+    expect(rev(dir, `${r.sha}^`)).toBe(tip);
+    expect(sh(dir, 'git', ['diff', '--name-only', tip, r.sha]).trim()).toBe('a.ts');
+    expect(sh(dir, 'git', ['show', `${r.sha}:a.ts`])).toMatch(/import \{ x \}[\s\S]*import \{ y \}/);
   }, 60_000);
 
   it('an unsafe-only problem in a resolution file and a lint issue in an untouched file: nothing changes', async () => {
