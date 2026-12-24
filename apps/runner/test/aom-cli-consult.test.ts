@@ -81,7 +81,9 @@ describe('aom consult', () => {
   it('ask without --wait prints the opened consultation and does not poll', async () => {
     const t = await setup();
     expect(await t.run('consult', 'ask', '--agent', 'Kate', '--question', 'Who goes first?')).toBe(0);
-    expect(t.rpcs).toEqual([{ method: 'consult.ask', params: { agent: 'Kate', question: 'Who goes first?' } }]);
+    expect(t.rpcs).toEqual([
+      { method: 'consult.ask', params: { agent: 'Kate', question: 'Who goes first?' } },
+    ]);
     expect(t.out.join('')).toContain(ID);
   });
 
@@ -94,7 +96,9 @@ describe('aom consult', () => {
 
 describe('aom consult ask --wait', () => {
   it('parses an optional duration', () => {
-    expect(parseArgs(['ask', '--wait', '5m', '--agent', 'Kate'], 'consult').flags.get('wait')).toEqual(['5m']);
+    expect(parseArgs(['ask', '--wait', '5m', '--agent', 'Kate'], 'consult').flags.get('wait')).toEqual([
+      '5m',
+    ]);
     const bare = parseArgs(['ask', '--agent', 'Kate', '--wait'], 'consult');
     expect(bare.flags.get('wait')).toEqual(['true']);
     expect(bare.positionals).toEqual(['ask']);
@@ -118,7 +122,9 @@ describe('aom consult ask --wait', () => {
         ],
       },
     ]);
-    expect(await t.run('consult', 'ask', '--agent', 'Kate', '--question', 'Who goes first?', '--wait', '5m')).toBe(0);
+    expect(
+      await t.run('consult', 'ask', '--agent', 'Kate', '--question', 'Who goes first?', '--wait', '5m'),
+    ).toBe(0);
     expect(t.sleeps).toEqual([15_000]);
     const out = t.out.join('');
     expect(out).toContain('ended: decision');
@@ -131,7 +137,9 @@ describe('aom consult ask --wait', () => {
 
   it('prints pending when the wait is over and never parks the card', async () => {
     const t = await setup([{ status: 'open', turns: [] }]);
-    expect(await t.run('consult', 'ask', '--agent', 'Kate', '--question', 'Who goes first?', '--wait', '1m')).toBe(0);
+    expect(
+      await t.run('consult', 'ask', '--agent', 'Kate', '--question', 'Who goes first?', '--wait', '1m'),
+    ).toBe(0);
     expect(t.sleeps).toEqual([15_000, 15_000, 15_000, 15_000]);
     expect(t.out.join('')).toContain(`Consultation ${ID}: pending`);
     expect(t.reports).toHaveLength(0);
