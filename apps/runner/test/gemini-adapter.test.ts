@@ -1606,3 +1606,64 @@ describe('GWP-570: the Gemini CLI in the macOS Seatbelt box', () => {
     expect(geminiSettings({ auth: 'gemini-api-key' }).tools).toEqual({ sandbox: false });
   });
 });
+
+describe('GWP-625: the CEO read box on the Gemini CLI', () => {
+  const ceoAgent = { roleKey: 'ceo', permissions: { ...PERMS, allowedTools: ['read', 'shell', 'web'] } };
+  const run = async (w: Awaited<ReturnType<typeof world>>, over: object = {}) => {
+    const s = await w.adapter.start({
+      shiftId: 's-rb',
+      orgId: ORG,
+      prompt: 'wake',
+      instructionsMarkdown: '',
+      cwd: w.sb.scratch,
+      sandbox: w.sb,
+      env: { PATH: '/usr/bin', HOME: w.sb.home, AOM_SHIFT_TOKEN: 'tok', AOM_IPC_SOCKET: '/run/ipc.sock' },
+      maxShiftMinutes: 5,
+      agent: w.agent(ceoAgent),
+      kind: 'ceo',
+      ceoReadBox: true,
+      ceoReadClones: ['/clone'],
+      readDirs: ['/clone', '/vault'],
+      ...over,
+    } as never);
+    for await (const _ of s.events());
+  };
+
+  it('reads the clones with the box-enforced aom-only shell and no shell host', async () => {
+    const w = await world({ key: 'org' });
+    await run(w);
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.readDirs).toEqual(['/clone', '/vault']);
+    expect(l.aomOnlyShell).toBe(true);
+    expect(l.replaceShell).toBe(true);
+    expect(l.noShellHosts).toBe(true);
+    expect(l.extraHosts).toEqual([]);
+    expect(l.hiddenFromShell).toBeDefined();
+    expect(l.cmd.args[l.cmd.args.indexOf('--include-directories') + 1]?.split(',')).toContain('/clone');
+  });
+
+  it('retries once restricted when the read box launch fails', async () => {
+    const w = await world({ key: 'org' });
+    const host = (w.adapter as any).host;
+    const real = host.launch;
+    let n = 0;
+    host.launch = async (l: HarnessLaunch) => {
+      if (n++ === 0) throw new Error('box would not start');
+      return real(l);
+    };
+    await run(w);
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.readDirs).toEqual(['/vault']);
+    expect(l.aomOnlyShell).toBeUndefined();
+    expect(l.noShellHosts).toBeUndefined();
+  });
+
+  it('gives a reason on macOS and on a failed probe', async () => {
+    const mac = await world({ key: 'org', platform: 'darwin' });
+    expect(mac.adapter.ceoReadBoxMissing()).toMatch(/Gemini CLI: .*Linux/);
+    const w = await world({ key: 'org' });
+    expect(w.adapter.ceoReadBoxMissing()).toBeNull();
+    (w.adapter as any).host.sandboxProbe = () => ({ ok: false, reason: 'no bwrap' });
+    expect(w.adapter.ceoReadBoxMissing()).toMatch(/no bwrap/);
+  });
+});

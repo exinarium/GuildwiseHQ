@@ -81,6 +81,7 @@ import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
+import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
 import {
   AOM_SESSIONS_DIR,
@@ -310,6 +311,8 @@ export interface OpencodePermissionInput {
   roleKey: string;
   /** A chat: it reads and talks, its shell is `aom` only. */
   chat: boolean;
+  /** A CEO read box: the project clones (read-only folders in the box) opencode may read outside its working folder. */
+  readDirs?: string[];
 }
 
 /**
@@ -336,7 +339,18 @@ export function opencodePermission(i: OpencodePermissionInput): Record<string, u
     webfetch: tools.includes('web') ? 'allow' : 'deny',
     websearch: 'deny',
     codesearch: 'deny',
-    external_directory: 'deny',
+    // the last matching rule wins: everything refused, then each read folder of a CEO read box
+    external_directory: i.readDirs?.length
+      ? {
+          '*': 'deny',
+          ...Object.fromEntries(
+            i.readDirs.flatMap((d) => [
+              [d, 'allow'],
+              [`${d}/*`, 'allow'],
+            ]),
+          ),
+        }
+      : 'deny',
     doom_loop: 'deny',
     question: 'deny',
   };
@@ -513,6 +527,15 @@ export class OpencodeAdapter implements RuntimeAdapter {
     return (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
   }
 
+  /** GWP-625: why a woken CEO shift cannot get the read box here, or null. */
+  ceoReadBoxMissing(): string | null {
+    return harnessReadBoxMissing({
+      runtime: 'opencode',
+      platform: this.platform(),
+      probe: () => this.sandboxProblem(),
+    });
+  }
+
   private platform(): NodeJS.Platform {
     return this.host.platform ?? process.platform;
   }
@@ -679,6 +702,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      /** GWP-625: a woken CEO's read box: the clones readable, the box's aom-only shim, no shell host. */
+      readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
     const sb = this.sandboxProblem();
@@ -737,6 +762,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      readBox?: boolean;
     },
     used: ProviderConfig,
     all: ProviderConfig[],
@@ -772,7 +798,12 @@ export class OpencodeAdapter implements RuntimeAdapter {
             model: input.agent.model,
             autoupdate: false,
             share: 'disabled',
-            permission: opencodePermission({ perms: opts.perms, roleKey: opts.roleKey, chat: opts.chat }),
+            permission: opencodePermission({
+              perms: opts.perms,
+              roleKey: opts.roleKey,
+              chat: opts.chat,
+              ...(opts.readBox ? { readDirs: input.readDirs ?? [] } : {}),
+            }),
             // the session's own instructions first (as the global file was), then the repository's own AGENTS.md, read as the
             // other runtimes read theirs (its opencode.json and `.opencode/` are not)
             ...(instructions.length ? { instructions } : {}),
@@ -801,6 +832,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       routes,
       ...(this.store?.endpoints().length ? { privateEndpoints: this.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
+      ...(opts.readBox ? { aomOnlyShell: true, replaceShell: true, noShellHosts: true as const } : {}),
       ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
       sandbox: {
         cwd: input.cwd,
@@ -838,6 +870,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     let harness: LaunchedHarness;
+    if (seatbelt && opts.readBox)
+      throw new Error("the read box needs the runner's bubblewrap box, not Seatbelt");
     if (seatbelt) {
       // macOS: the whole CLI in the runner's Seatbelt box. The keys are not in the box (routes + bearer).
       const { cmd: _c, ...rest } = launch;
@@ -1062,16 +1096,32 @@ export class OpencodeAdapter implements RuntimeAdapter {
     }
     if (isCeoSession(input)) {
       // GWP-444: the CEO's restricted profile (aom-only shell, its scratch only, no web, no extra host)
-      const ceo = harnessCeoProfile({ ...input, chat: false });
-      return this.run(input, {
-        prompt: input.prompt,
-        chat: false,
-        readOnlyCwd: false,
-        mayCommit: false,
-        perms: ceo.perms,
-        roleKey: input.agent.roleKey,
-        extraHosts: ceo.extraHosts,
-      });
+      const ceoOpts = (i: ShiftStartInput, readBox: boolean) => {
+        const ceo = harnessCeoProfile({ ...i, chat: false });
+        return {
+          prompt: i.prompt,
+          chat: false,
+          readOnlyCwd: false,
+          mayCommit: false,
+          perms: ceo.perms,
+          roleKey: i.agent.roleKey,
+          extraHosts: ceo.extraHosts,
+          ...(readBox ? { readBox } : {}),
+        };
+      };
+      // GWP-625: a woken CEO shift reads the project clones in the box; any failure starts today's restricted profile instead
+      if (isCeoReadBoxShift(input)) {
+        const why = this.ceoReadBoxMissing();
+        if (!why) {
+          try {
+            return await this.run(input, ceoOpts(input, true));
+          } catch (err) {
+            warnReadBox(err instanceof Error ? err.message : String(err));
+          }
+        } else warnReadBox(why);
+        input = ceoReadBoxFallback(input);
+      }
+      return this.run(input, ceoOpts(input, false));
     }
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');

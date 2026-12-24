@@ -49,6 +49,7 @@ import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
+import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
 import {
   AOM_SESSIONS_DIR,
@@ -840,6 +841,15 @@ export class GeminiAdapter implements RuntimeAdapter {
     return (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
   }
 
+  /** GWP-625: why a woken CEO shift cannot get the read box here, or null. */
+  ceoReadBoxMissing(): string | null {
+    return harnessReadBoxMissing({
+      runtime: 'Gemini CLI',
+      platform: this.platform(),
+      probe: () => this.sandboxProblem(),
+    });
+  }
+
   private platform(): NodeJS.Platform {
     return this.host.platform ?? process.platform;
   }
@@ -1325,6 +1335,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      /** GWP-625: a woken CEO's read box: the box's aom-only shim and no shell host (the clones come in `readDirs`). */
+      readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
     const sel = this.assertCanRun(input.orgId, input.account);
@@ -1370,6 +1382,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      readBox?: boolean;
     },
     sel: ReturnType<GeminiAdapter['assertCanRun']>,
     home: ReturnType<GeminiAdapter['prepareHome']>,
@@ -1445,9 +1458,12 @@ export class GeminiAdapter implements RuntimeAdapter {
       // Both modes: a key session leaves the agent's login copy in place, so its shell must not see it either.
       hiddenFromShell: loginPaths.filter((p) => existsSync(dirname(p))),
       unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH'],
+      ...(opts.readBox ? { aomOnlyShell: true, replaceShell: true, noShellHosts: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     let harness: LaunchedHarness;
+    if (seatbelt && opts.readBox)
+      throw new Error("the read box needs the runner's bubblewrap box, not Seatbelt");
     if (seatbelt) {
       // macOS: the whole CLI in the runner's Seatbelt box. No second sandbox for the shell exists there, so nothing is
       // hidden by a shim: the key is not in the box (route + bearer) and the login copies are masked outright.
@@ -1529,16 +1545,32 @@ export class GeminiAdapter implements RuntimeAdapter {
     }
     if (isCeoSession(input)) {
       // GWP-444: the CEO's restricted profile (aom-only shell, its scratch only, no web, no extra host)
-      const ceo = harnessCeoProfile({ ...input, chat: false });
-      return this.run(input, {
-        prompt: input.prompt,
-        chat: false,
-        readOnlyCwd: false,
-        mayCommit: false,
-        perms: ceo.perms,
-        roleKey: input.agent.roleKey,
-        extraHosts: ceo.extraHosts,
-      });
+      const ceoOpts = (i: ShiftStartInput, readBox: boolean) => {
+        const ceo = harnessCeoProfile({ ...i, chat: false });
+        return {
+          prompt: i.prompt,
+          chat: false,
+          readOnlyCwd: false,
+          mayCommit: false,
+          perms: ceo.perms,
+          roleKey: i.agent.roleKey,
+          extraHosts: ceo.extraHosts,
+          ...(readBox ? { readBox } : {}),
+        };
+      };
+      // GWP-625: a woken CEO shift reads the project clones in the box; any failure starts today's restricted profile instead
+      if (isCeoReadBoxShift(input)) {
+        const why = this.ceoReadBoxMissing();
+        if (!why) {
+          try {
+            return await this.run(input, ceoOpts(input, true));
+          } catch (err) {
+            warnReadBox(err instanceof Error ? err.message : String(err));
+          }
+        } else warnReadBox(why);
+        input = ceoReadBoxFallback(input);
+      }
+      return this.run(input, ceoOpts(input, false));
     }
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
