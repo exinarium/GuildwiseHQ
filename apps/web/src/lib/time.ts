@@ -13,6 +13,11 @@ export function formatDateTime(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString() : '';
 }
 
+/** A local clock time (hours and minutes), for a time within the day such as "waits until 14:05". */
+export function formatClockTime(iso: string | null | undefined): string {
+  return iso ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+}
+
 export function formatDate(iso: string | null | undefined): string {
   return iso
     ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })

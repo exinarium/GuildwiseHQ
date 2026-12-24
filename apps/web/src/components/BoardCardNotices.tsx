@@ -1,6 +1,6 @@
 import { type BoardCard, HYGIENE_PROBLEM_LABEL, type HygieneProblemKind } from '@aom/shared';
 import { Link } from 'react-router';
-import { formatDateTime } from '../lib/time.ts';
+import { formatClockTime, formatDateTime } from '../lib/time.ts';
 import { CardNotice } from './CardNotice.tsx';
 
 const FIX = 'font-medium underline';
@@ -68,7 +68,9 @@ export function GroupReservationNotice({ reservation }: { reservation: BoardCard
     ? `Reserved for ${name}, who works on ${workingOn.ref} of the same group`
     : reservation.online
       ? `Reserved for ${name} (free, will be offered next)`
-      : `Reserved for ${name}, who is offline (until ${formatDateTime(reservation.until)} at the latest)`;
+      : reservation.waitsUntil
+        ? `Reserved for ${name}, who is offline. Waits until ${formatClockTime(reservation.waitsUntil)}, then any builder may take it.`
+        : `Reserved for ${name}, who is offline (until ${formatDateTime(reservation.until)} at the latest)`;
   return (
     <CardNotice
       testId="group-reservation"

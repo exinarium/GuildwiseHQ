@@ -56,6 +56,7 @@ import { escapeLike, iso, one, type Queryable, type Row, rows } from '../db/sql.
 import {
   affinityInForceSql,
   groupHoldSql,
+  holdReleaseAtSql,
   ONLINE_WINDOW_MS,
   stageRoleSql,
 } from '../dispatcher/candidates.ts';
@@ -567,7 +568,8 @@ export async function boardNotices(
 /**
  * The queued build cards (of `cardIds`) a group reservation holds for its builder, with the same SQL as the dispatcher
  * (candidates.ts groupHoldSql), so the board names the builder exactly while the dispatcher waits for it: who, the card
- * of the same group it is building (none when free) and whether it is online.
+ * of the same group it is building (none when free), whether it is online and, while it is free and offline, until when
+ * the card waits for it (the offline grace of groupHoldSql, or the reservation's end if sooner).
  */
 async function groupReservations(ctx: Ctx, cardIds: string[]): Promise<Map<string, GroupReservation>> {
   const out = new Map<string, GroupReservation>();
@@ -575,13 +577,17 @@ async function groupReservations(ctx: Ctx, cardIds: string[]): Promise<Map<strin
   const now = ctx.clock.now();
   const held = await rows(
     ctx.pool,
-    `SELECT c.id AS card_id, h.agent_id, h.name, h.until, h.online, w.id AS working_id, w.ref AS working_ref
+    `SELECT c.id AS card_id, h.agent_id, h.name, h.until, h.online, h.waits_until,
+            w.id AS working_id, w.ref AS working_ref
        FROM cards c
        JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
        CROSS JOIN LATERAL (
          SELECT ga.id AS agent_id, ga.name, g.until,
-                EXISTS (SELECT 1 FROM workstations ws WHERE ws.id = ga.workstation_id AND ws.connected
-                          AND ws.last_seen_at > $3) AS online
+                COALESCE(gws.connected AND gws.last_seen_at > $3, false) AS online,
+                CASE WHEN NOT COALESCE(gws.connected AND gws.last_seen_at > $3, false)
+                          AND NOT EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id
+                                           AND hc.claim_id IS NOT NULL AND hc.id <> c.id)
+                     THEN LEAST(g.until, ${holdReleaseAtSql('gws')}) END AS waits_until
            FROM ${groupHoldSql('$2::timestamptz')}) h
        LEFT JOIN LATERAL (
          SELECT hc.id, hc.ref FROM cards hc
@@ -600,6 +606,7 @@ async function groupReservations(ctx: Ctx, cardIds: string[]): Promise<Map<strin
       workingOn: h.working_id ? { id: h.working_id, ref: h.working_ref } : null,
       online: !!h.online,
       until: iso(h.until) as string,
+      waitsUntil: iso(h.waits_until),
     });
   return out;
 }
