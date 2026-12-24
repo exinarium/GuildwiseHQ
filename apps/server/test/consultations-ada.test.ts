@@ -1,7 +1,11 @@
 import { DEFAULT_CEO_LIMITS, hasUntrustedBlock, renderCardConsultations } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { consultationResultDetail, enqueueWake } from '../src/ceo/wakes.ts';
-import { recordAnswererReport, sweepConsultationDeadlines } from '../src/commands/consultations.ts';
+import {
+  consultRecommendKey,
+  recordAnswererReport,
+  sweepConsultationDeadlines,
+} from '../src/commands/consultations.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { cardConsultations } from '../src/queries/consultations.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
@@ -142,6 +146,57 @@ describe('Ada opens a consultation', () => {
     );
     expect(rows).toHaveLength(cap + 2);
     expect(rows.every((x) => x.subject_kind === 'consultation')).toBe(true);
+  });
+
+  it('carries one consultation through all its rounds: open, 4 replies and the end are all decided, none capped', async () => {
+    const limits = await w.t.req('PATCH', '/api/org/consultation-limits', {
+      cookie: w.owner.cookie,
+      body: { maxRounds: 5 },
+    });
+    expect(limits.status, JSON.stringify(limits.body)).toBe(200);
+    const open = await act(r, shiftId, 'consult', {
+      agent: 'Kim',
+      question: 'How does the sweep pick?',
+      rounds: 5,
+    });
+    expect(open.result?.status, JSON.stringify(open)).toBe('executed');
+    const id = open.result.result.consultationId as string;
+    expect(open.result.result.maxRounds).toBe(5);
+    for (let round = 1; round <= 4; round++) {
+      const shift = `00000000-0000-4000-8000-0000000001${String(round).padStart(2, '0')}`;
+      await q(`UPDATE consultations SET status='running', current_shift_id=$2 WHERE id=$1`, [id, shift]);
+      await withAppendTx(ctx().pool, (tx) =>
+        recordAnswererReport(ctx(), tx, {
+          consultationId: id,
+          shiftId: shift,
+          agentId: arch,
+          op: 'clarify',
+          parts: [{ kind: 'text', text: `Question back, round ${round}?` }],
+        }),
+      );
+      expect((await q('SELECT status FROM consultations WHERE id=$1', [id]))[0]!.status).toBe(
+        'awaiting_asker',
+      );
+      const reply = await act(r, shiftId, 'consult-reply', { id, text: `Reply ${round}.` });
+      expect(reply.result?.status, JSON.stringify(reply)).toBe('executed');
+      expect(reply.result.result.status).toBe('open');
+    }
+    const end = await act(r, shiftId, 'consult-reply', { id, end: 'enough for now' });
+    expect(end.result?.status, JSON.stringify(end)).toBe('executed');
+    expect(
+      (await q('SELECT status, end_reason, rounds_used FROM consultations WHERE id=$1', [id]))[0],
+    ).toEqual({
+      status: 'ended',
+      end_reason: 'asker_ended',
+      rounds_used: 4,
+    });
+    const decided = await q(
+      `SELECT mode FROM ceo_actions WHERE class='consult.agent' AND subject_kind='consultation' AND subject_id=$1`,
+      [id],
+    );
+    expect(decided).toHaveLength(6);
+    expect(decided.length).toBeGreaterThan(DEFAULT_CEO_LIMITS.maxActionsPerSubjectPerDay);
+    expect(decided.every((x) => x.mode === 'decided')).toBe(true);
   });
 
   it('keeps the one-way message action and its class apart (requirement 9)', async () => {
@@ -340,5 +395,55 @@ describe('org consultation limits', () => {
     expect((await owner('PATCH', { slotsPerWorkstation: 9 })).status).toBe(400);
     expect((await owner('PATCH', { maxDepth: -1 })).status).toBe(400);
     expect((await owner('PATCH', { grantWrite: true })).status).toBe(400);
+  });
+});
+
+describe('a consultation Ada may only recommend', () => {
+  const setMode = async (mode: string) => {
+    const got = await w.t.req('GET', '/api/ceo/policy', { cookie: w.owner.cookie });
+    expect(got.status, JSON.stringify(got.body)).toBe(200);
+    const policy = got.body.policy;
+    policy.classes['consult.agent'].mode = mode;
+    const put = await w.t.req('PUT', '/api/ceo/policy', { cookie: w.owner.cookie, body: { policy } });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+  };
+
+  it('the same consultation recommended again matches the open desk item; another question is a new one', async () => {
+    await setMode('recommend');
+    try {
+      const first = await act(r, shiftId, 'consult', { agent: 'Kim', question: 'Is the lock order safe?' });
+      expect(first.result?.status, JSON.stringify(first)).toBe('recommended');
+      const deskItemId = first.result.deskItemId as string;
+      expect(deskItemId).toBeTruthy();
+      // the subject id is fresh on every call; the recommendation is matched on the agents, the question and the subject
+      const again = await act(r, shiftId, 'consult', {
+        agent: 'Kim',
+        question: '  is the LOCK order   safe? ',
+      });
+      expect(again.result?.status, JSON.stringify(again)).toBe('recommended');
+      expect(again.result.deskItemId).toBe(deskItemId);
+      const other = await act(r, shiftId, 'consult', { agent: 'Kim', question: 'Which pass runs first?' });
+      expect(other.result?.deskItemId).toBeTruthy();
+      expect(other.result.deskItemId).not.toBe(deskItemId);
+      const open = await q(
+        `SELECT data->>'recommendKey' AS k FROM desk_items WHERE subkind='ceo_recommendation' AND status='open'
+           AND data->>'class'='consult.agent'`,
+      );
+      expect(open).toHaveLength(2);
+      expect(open.every((x) => String(x.k).startsWith('consult:'))).toBe(true);
+      // nothing was opened while Ada may only recommend
+      expect(await q(`SELECT 1 FROM consultations WHERE status <> 'ended'`)).toHaveLength(0);
+    } finally {
+      await setMode('decide');
+    }
+  });
+
+  it('the key is the same for the agents in any order and differs for another subject', () => {
+    const a = '00000000-0000-4000-8000-00000000000a';
+    const b = '00000000-0000-4000-8000-00000000000b';
+    const key = consultRecommendKey([a, b], 'Who goes first?', { projectId: 'p1' });
+    expect(consultRecommendKey([b, a, b], ' who goes  FIRST? ', { projectId: 'p1' })).toBe(key);
+    expect(consultRecommendKey([a, b], 'Who goes first?', { projectId: 'p1', cardId: 'c1' })).not.toBe(key);
+    expect(consultRecommendKey([a], 'Who goes first?', { projectId: 'p1' })).not.toBe(key);
   });
 });

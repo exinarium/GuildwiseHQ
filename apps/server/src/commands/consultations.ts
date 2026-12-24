@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   type ConsultationEndReason,
   type ConsultationLimits,
@@ -93,6 +93,22 @@ export interface OpenConsultationInput {
   branch?: string;
   rounds?: number;
   minutes?: number;
+}
+
+/** The same consultation asked again (Ada's recommendation of it is matched on this): the same agents (in any order), the same question and the same subject. */
+export function consultRecommendKey(
+  agentIds: string[],
+  question: string,
+  subject: { projectId?: string | undefined; cardId?: string | undefined; branch?: string | undefined },
+): string {
+  const canonical = JSON.stringify([
+    [...new Set(agentIds)].sort(),
+    question.replace(/\s+/g, ' ').trim().toLowerCase(),
+    subject.projectId ?? '',
+    subject.cardId ?? '',
+    subject.branch ?? '',
+  ]);
+  return `consult:${createHash('sha256').update(canonical).digest('hex').slice(0, 32)}`;
 }
 
 /** A nested consultation the budget refuses: recorded on the parent and returned (not thrown, so the record commits). */

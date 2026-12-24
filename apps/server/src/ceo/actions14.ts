@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { CeoActionName, ConsultationPart } from '@aom/shared';
 import { z } from 'zod';
-import { isOpenRefused, openConsultation, recordAskerReply } from '../commands/consultations.ts';
+import {
+  consultRecommendKey,
+  isOpenRefused,
+  openConsultation,
+  recordAskerReply,
+} from '../commands/consultations.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentByName, cardOf, refuse, truncate } from './actions.ts';
@@ -74,15 +79,20 @@ const consult: ActionDef<ConsultP> = {
       projectId = proj.id as string;
     }
     const label = agents.map((a) => `${a.name} (${a.role_key})`).join(', ');
-    // Every consultation is its own subject: the per-subject daily cap must not cap how often Ada may ask one agent
-    // (the open limit and the hourly cap still bound her). The owner's corrections stay per agent through `situation`.
+    const agentIds = agents.map((a) => a.id as string);
+    // Every consultation is its own subject, and its own round limit and deadline bound what Ada does on it: the
+    // per-subject daily cap does not apply (the org's open limit and the hourly cap still do). The owner's corrections
+    // stay per agent through `situation`; a recommendation made again (same agents, question and subject) is matched
+    // through `recommendKey`, since the fresh subject id never repeats.
     return {
       subjectKind: 'consultation',
       subjectId: randomUUID(),
       subjectLabel: truncate(label, 120),
-      targetAgentId: agents[0]?.id as string,
-      situation: `consult.agent|agent:${agents[0]?.id as string}`,
-      data: { agentIds: agents.map((a) => a.id as string), projectId, cardId },
+      targetAgentId: agentIds[0] as string,
+      situation: `consult.agent|agent:${agentIds[0] as string}`,
+      boundedBySubject: true,
+      recommendKey: consultRecommendKey(agentIds, p.question, { projectId, cardId, branch: p.branch }),
+      data: { agentIds, projectId, cardId },
     };
   },
   async execute(env, p, pr) {
@@ -145,7 +155,13 @@ const consultReply: ActionDef<ConsultReplyP> = {
       env.orgId,
     ]);
     if (!c) return refuse(`consultation ${p.id} not found`);
-    const base = { subjectKind: 'consultation', subjectId: c.id as string, subjectLabel: 'the consultation' };
+    // The consultation's round limit and deadline bound the replies: Ada carries it through all its rounds.
+    const base = {
+      subjectKind: 'consultation',
+      subjectId: c.id as string,
+      subjectLabel: 'the consultation',
+      boundedBySubject: true,
+    };
     if (c.asker_agent_id !== env.agentId)
       return { ...base, refuse: 'only the asker replies on a consultation' };
     if (c.status === 'ended') return { ...base, refuse: `the consultation already ended (${c.outcome})` };
