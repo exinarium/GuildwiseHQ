@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AGENT_TEST_RUN_INSTRUCTION,
   AgentTestRunRequestSchema,
+  BUILTIN_ROLES,
+  ENVIRONMENT_HELP_SECTION,
+  gapTestProblems,
   agentTestPathProblem,
   agentTestPlan,
   agentTestRunStatusOf,
@@ -160,5 +164,42 @@ describe('extractTestPaths', () => {
       'apps/runner/test/a.test.ts',
       'e2e/x.spec.ts',
     ]);
+  });
+});
+
+describe('gapTestProblems', () => {
+  const item = (text: string, tests?: string[]) => ({ text, reason: 'not run', ...(tests ? { tests } : {}) });
+  const runnable = (f: string) => f.startsWith('apps/runner/');
+  it('names a runnable test that was not run, passed or failed', () => {
+    const items = [item('the box refuses a symlink', ['apps/runner/test/box.test.ts'])];
+    expect(gapTestProblems(items, runnable, [])[0]).toContain('run `aom test run apps/runner/test/box.test.ts` first');
+    expect(
+      gapTestProblems(items, runnable, [{ files: ['apps/runner/test/box.test.ts'], status: 'passed' }])[0],
+    ).toContain('mark the item met');
+    expect(
+      gapTestProblems(items, runnable, [{ files: ['apps/runner/test/box.test.ts'], status: 'failed' }])[0],
+    ).toContain('send the card back to build');
+  });
+  it('finds test paths in the item text and leaves tests the service cannot run alone', () => {
+    expect(gapTestProblems([item('covered by apps/runner/test/a.test.ts')], runnable, [])).toHaveLength(1);
+    expect(gapTestProblems([item('e2e/login.spec.ts passes')], runnable, [])).toEqual([]);
+    expect(gapTestProblems([item('a manual check on the devbox')], runnable, [])).toEqual([]);
+    expect(gapTestProblems([item('x', ['apps/runner/test/a.test.ts'])], () => false, [])).toEqual([]);
+  });
+  it('treats a file whose last run found the service unavailable as not runnable', () => {
+    const runs = [{ files: ['apps/runner/test/a.test.ts'], status: 'no_verdict' as const, unavailable: true }];
+    expect(gapTestProblems([item('x', ['apps/runner/test/a.test.ts'])], runnable, runs)).toEqual([]);
+  });
+});
+
+describe('the agent instructions', () => {
+  it('tell agents to run tests with aom test run instead of asking the owner', () => {
+    expect(AGENT_TEST_RUN_INSTRUCTION).toContain('aom test run <test file>');
+    expect(AGENT_TEST_RUN_INSTRUCTION).toContain('Never ask the owner, the manager or DevOps to run a test for you');
+    expect(ENVIRONMENT_HELP_SECTION).toContain('To run a test, use `aom test run <test file>...`, not `aom devops`');
+    for (const key of ['builder', 'tester', 'reviewer', 'ba']) {
+      const role = BUILTIN_ROLES.find((r) => r.key === key);
+      expect(role?.instructions, key).toContain('aom test run');
+    }
   });
 });

@@ -267,3 +267,48 @@ export function extractTestPaths(text: string): string[] {
   }
   return out;
 }
+
+/** The test files an unmet checklist item names: its `tests` and the test paths in its text and reason. */
+export function itemTestPaths(item: { text: string; reason: string; tests?: string[] | undefined }): string[] {
+  const out = [...(item.tests ?? [])];
+  for (const p of extractTestPaths(`${item.text} ${item.reason}`)) if (!out.includes(p)) out.push(p);
+  return out;
+}
+
+/** The newest run of the card at its current head that included a file. */
+export interface GapRun {
+  files: readonly string[];
+  status: AgentTestRunStatus;
+  /** The service could not run it (its result was not_run / unavailable): the file counts as not runnable. */
+  unavailable?: boolean;
+}
+
+/**
+ * "Would finish without" never names a test the test service can run: for each unmet item that names a runnable test,
+ * what to do first. `runnable(path)`: the service is on and a confirmed suite maps the path. `runs`: the card's runs at
+ * its current head, newest first. Empty: nothing stands in the way.
+ */
+export function gapTestProblems(
+  items: readonly { text: string; reason: string; tests?: string[] | undefined }[],
+  runnable: (path: string) => boolean,
+  runs: readonly GapRun[],
+): string[] {
+  const problems: string[] = [];
+  for (const item of items) {
+    const label = item.text.length > 80 ? `${item.text.slice(0, 77)}...` : item.text;
+    for (const f of itemTestPaths(item)) {
+      if (!runnable(f)) continue;
+      const run = runs.find((r) => r.files.includes(f));
+      if (run?.unavailable) continue;
+      if (!run || run.status === 'queued' || run.status === 'running' || run.status === 'cancelled' || run.status === 'error')
+        problems.push(`"${label}" names ${f}, which the test service can run: run \`aom test run ${f}\` first`);
+      else if (run.status === 'passed')
+        problems.push(`"${label}": ${f} passed in the test service: mark the item met`);
+      else
+        problems.push(
+          `"${label}": ${f} fails in the test service: send the card back to build with the run as proof, do not finish without it`,
+        );
+    }
+  }
+  return problems;
+}

@@ -12,10 +12,13 @@ import {
   agentTestPlan,
   agentTestRunStatusOf,
   agentTestRunText,
+  type GapRun,
+  gapTestProblems,
   LocalTestServicesSchema,
   type MergeCheckResult,
   MergeCheckResultSchema,
   streamId,
+  suiteForTestFile,
   unitSuites,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
@@ -360,4 +363,35 @@ export async function applyAgentTestRunResult(
       { tx },
     );
   });
+}
+
+/**
+ * The unmet items of a finalize that name a test the test service can run (`gapTestProblems`): the BA runs it first.
+ * Tests the service cannot run (end-to-end specs, a workstation without the service) keep the Desk gap as before.
+ */
+export async function finalizeGapTestProblems(
+  db: Queryable,
+  card: Row,
+  missing: readonly { text: string; reason: string; tests?: string[] | undefined }[],
+): Promise<string[]> {
+  if (missing.length === 0 || !card.repo_id) return [];
+  const svc = await testServiceOn(db, card.project_id, card.home_workstation_id);
+  if (!svc.on) return [];
+  const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
+  const suites = unitSuites(integrationTestsOf(project), card.repo_id);
+  const runnable = (f: string) => !('problem' in suiteForTestFile(suites, card.repo_id, f));
+  const list = await rows(
+    db,
+    `SELECT files, status, result FROM card_test_runs WHERE card_id=$1 ${card.head_sha ? 'AND head_sha=$2' : ''}
+      ORDER BY requested_at DESC LIMIT 50`,
+    card.head_sha ? [card.id, card.head_sha] : [card.id],
+  );
+  const runs: GapRun[] = list.map((r) => ({
+    files: (r.files as string[]) ?? [],
+    status: r.status,
+    unavailable:
+      (r.result as { status?: string; reasonKind?: string } | null)?.status === 'not_run' &&
+      (r.result as { reasonKind?: string } | null)?.reasonKind === 'unavailable',
+  }));
+  return gapTestProblems(missing, runnable, runs);
 }
