@@ -89,7 +89,7 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
         ? card.origin
         : null,
     suiteResults: await suiteResultsOf(ctx.pool, card.id),
-    agentRuns: await agentTestRunsOf(ctx.pool, card.id),
+    agentRuns: await agentTestRunsOf(ctx.pool, card.id, undefined, ctx.clock.now()),
     testEnvironment: env
       ? {
           envId: env.id,

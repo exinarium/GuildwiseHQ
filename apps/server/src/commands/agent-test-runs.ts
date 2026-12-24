@@ -23,7 +23,7 @@ import {
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { addAttachmentIn } from './card-attachments.ts';
@@ -42,6 +42,11 @@ type RpcResult = [boolean, unknown?, string?];
 
 /** How long a `testrun.request` waits to be picked up by the workstation. */
 const DELIVERY_MS = 30 * 60_000;
+/**
+ * An open run with no answer after this long never gets one: the command expired before the workstation took it, or the
+ * runner died. The delivery window, the job limit and a grace for the queue and the report.
+ */
+export const AGENT_TEST_RUN_STALE_MS = DELIVERY_MS + (AGENT_TEST_RUN_JOB_MINUTES + 10) * 60_000;
 /** The runs `aom test runs` and the card show. */
 export const AGENT_TEST_RUNS_SHOWN = 20;
 
@@ -64,6 +69,52 @@ export async function testServiceOn(
 }
 
 const shortId = (id: string) => `T-${id.slice(-8)}`;
+
+/**
+ * Finishes the card's open runs that are past `AGENT_TEST_RUN_STALE_MS` as `error`, so they no longer hold the one open
+ * run of the card or show as queued for good. A late answer for such a run is ignored (it is no longer open).
+ */
+export async function closeStaleAgentTestRuns(ctx: Ctx, tx: Tx, card: Row): Promise<number> {
+  const now = ctx.clock.now();
+  const stale = await rows(
+    tx,
+    `SELECT id FROM card_test_runs WHERE card_id=$1 AND status IN ('queued','running') AND requested_at < $2
+      ORDER BY requested_at FOR UPDATE`,
+    [card.id, new Date(now.getTime() - AGENT_TEST_RUN_STALE_MS)],
+  );
+  if (stale.length === 0) return 0;
+  const minutes = Math.round(AGENT_TEST_RUN_STALE_MS / 60_000);
+  const reason = `no answer from the workstation within ${minutes} minutes (it was offline or the runner stopped); run it again`;
+  await ctx.store.append(
+    stale.flatMap((s) => [
+      {
+        streamId: streamId.card(card.id),
+        event: {
+          type: 'CardTestRunFinished',
+          payload: {
+            runId: s.id,
+            cardId: card.id,
+            status: 'error',
+            reason,
+            baseSha: null,
+            testedSha: null,
+            durationMs: null,
+            result: null,
+            logAttachmentIds: {},
+            at: now.toISOString(),
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: projectScope(card.org_id, card.project_id),
+      } as AppendInput,
+      cardMessage(card, { kind: 'system' }, 'system', `Test run ${shortId(s.id)}: ERROR, ${reason}.`, {
+        testRunId: s.id,
+      }),
+    ]),
+    { tx },
+  );
+  return stale.length;
+}
 
 /** `test.files`: queue a run of named test files of the shift's own card. */
 export async function agentTestRunRequestRpc(
@@ -101,6 +152,7 @@ export async function agentTestRunRequestRpc(
       result = [false, undefined, `the test service is not available here (${svc.reason})`];
       return;
     }
+    await closeStaleAgentTestRuns(ctx, tx, card);
     const open = await one(
       tx,
       `SELECT id FROM card_test_runs WHERE card_id=$1 AND status IN ('queued','running') LIMIT 1`,
@@ -197,13 +249,18 @@ export async function agentTestRunRequestRpc(
   return result;
 }
 
-function toDto(r: Row): AgentTestRunDto {
+function toDto(r: Row, now?: Date): AgentTestRunDto {
   const res = MergeCheckResultSchema.safeParse(r.result);
   const result: MergeCheckResult | null = res.success ? res.data : null;
+  // a stale open run reads as what it becomes when it is next closed (closeStaleAgentTestRuns)
+  const stale =
+    now !== undefined &&
+    (r.status === 'queued' || r.status === 'running') &&
+    new Date(r.requested_at).getTime() < now.getTime() - AGENT_TEST_RUN_STALE_MS;
   return {
     runId: r.id,
-    status: r.status,
-    reason: r.reason ?? null,
+    status: stale ? 'error' : r.status,
+    reason: stale ? 'no answer from the workstation; run it again' : (r.reason ?? null),
     files: (r.files as string[]) ?? [],
     place: r.place ?? null,
     headSha: r.head_sha,
@@ -221,11 +278,15 @@ function toDto(r: Row): AgentTestRunDto {
   };
 }
 
-/** The test runs of a card, newest first (the card's Testing tab, `aom test runs`). */
+/**
+ * The test runs of a card, newest first (the card's Testing tab, `aom test runs`). With `now`, an open run past
+ * `AGENT_TEST_RUN_STALE_MS` reads as an error, so the card page never shows it queued for good.
+ */
 export async function agentTestRunsOf(
   db: Queryable,
   cardId: string,
   runId?: string,
+  now?: Date,
 ): Promise<AgentTestRunDto[]> {
   const list = await rows(
     db,
@@ -233,7 +294,7 @@ export async function agentTestRunsOf(
       WHERE r.card_id=$1 ${runId ? 'AND r.id=$3' : ''} ORDER BY r.requested_at DESC LIMIT $2`,
     runId ? [cardId, AGENT_TEST_RUNS_SHOWN, runId] : [cardId, AGENT_TEST_RUNS_SHOWN],
   );
-  return list.map(toDto);
+  return list.map((r) => toDto(r, now));
 }
 
 /** `test.files.status`: the runs of the shift's own card only (another card's run id is unknown). */
@@ -245,6 +306,10 @@ export async function agentTestRunStatusRpc(
   const parsed = AgentTestRunStatusRequestSchema.safeParse(params);
   if (!parsed.success) return [false, undefined, 'aom test runs takes a run id only'];
   if (!shift.card_id) return [false, undefined, "only a card shift can run its card's tests"];
+  await withAppendTx(ctx.pool, async (tx) => {
+    const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [shift.card_id]);
+    if (card) await closeStaleAgentTestRuns(ctx, tx, card);
+  });
   const runs = await agentTestRunsOf(ctx.pool, shift.card_id, parsed.data.runId);
   if (parsed.data.runId && runs.length === 0) return [false, undefined, 'unknown run'];
   return [true, { runs: parsed.data.runId ? runs : runs.slice(0, 5) }];

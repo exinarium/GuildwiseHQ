@@ -1,6 +1,7 @@
 import { AGENT_TEST_RUN_CAPABILITY, type AgentTestRunCommandResult } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  AGENT_TEST_RUN_STALE_MS,
   agentTestRunsOf,
   applyAgentTestRunProgress,
   applyAgentTestRunResult,
@@ -204,6 +205,50 @@ describe('test.files (aom test run)', () => {
     const res = await rpc(sid, 'test.files', { files: ['apps/runner/test/a.test.ts'], headSha: HEAD });
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/test service is not available/);
+  });
+
+  it('closes an open run that never got an answer, so the card can run its tests again', async () => {
+    const { card, sid } = await setup();
+    const from = r.received.length;
+    const first = await rpc(sid, 'test.files', { files: ['apps/runner/test/a.test.ts'], headSha: HEAD });
+    const runId = (first.result as { runId: string }).runId;
+    const cmd = (await r.waitFor('command', (f) => f.command === 'testrun.request', 5000, from)) as any;
+
+    // not stale yet: still the one open run of the card
+    const early = await rpc(sid, 'test.files', { files: ['apps/runner/test/a.test.ts'], headSha: HEAD });
+    expect(early.error).toMatch(/still open/);
+
+    // the workstation never answers (offline past the delivery window, or the runner died)
+    const old = new Date(ctx().clock.now().getTime() - AGENT_TEST_RUN_STALE_MS - 60_000);
+    await q(`UPDATE card_test_runs SET requested_at=$2 WHERE id=$1`, [runId, old]);
+    // the card page shows it as an error before anything closes it
+    expect((await agentTestRunsOf(ctx().pool, card.id, undefined, ctx().clock.now()))[0]).toMatchObject({
+      runId,
+      status: 'error',
+    });
+
+    const status = await rpc(sid, 'test.files.status', { runId });
+    expect((status.result as { runs: Array<{ status: string; reason: string }> }).runs[0]).toMatchObject({
+      status: 'error',
+      reason: expect.stringMatching(/no answer from the workstation/),
+    });
+    const thread = await q('SELECT body FROM thread_messages WHERE thread_id=$1', [card.id]);
+    expect(thread.some((m) => /Test run T-.*: ERROR, no answer/.test(m.body))).toBe(true);
+
+    const again = await rpc(sid, 'test.files', { files: ['apps/runner/test/a.test.ts'], headSha: HEAD });
+    expect(again.ok).toBe(true);
+
+    // a late answer for the closed run changes nothing
+    await applyAgentTestRunResult(
+      ctx(),
+      w.workstationId,
+      cmd.commandId,
+      cmd.payload,
+      true,
+      finished(runId, 'passed'),
+    );
+    const [closed] = await q('SELECT status FROM card_test_runs WHERE id=$1', [runId]);
+    expect(closed.status).toBe('error');
   });
 
   it('finishes the run as error when the workstation could not take it', async () => {
