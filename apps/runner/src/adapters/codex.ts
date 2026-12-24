@@ -30,6 +30,7 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
+import { stripShellStartupEnv } from '../box/guard-shell.ts';
 import {
   type HarnessBoxCli,
   type HarnessModelRoute,
@@ -1869,7 +1870,12 @@ export class CodexAdapter implements RuntimeAdapter {
     const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
     // macOS: the bridge's loopback port is reachable by other local processes, so the key route checks a stand-in of its own
     const bearer = seatbelt ? `aom-codex-box-${randomBytes(24).toString('base64url')}` : undefined;
+    // Q68: no shell tool, or a chat: the box's shell runs `aom ...` and nothing else, whatever Codex's own rules say
+    const aomOnly = !o.perms.allowedTools.includes('shell') || o.chat;
     const cmdFor = (port: number): CodexCommand => {
+      const shellEnv = { ...this.shellEnv(input), ...proxyEnv(port) };
+      // GWP-638: Codex sets these on every command it starts (shell_environment_policy), past the launch's own strip
+      if (aomOnly) stripShellStartupEnv(shellEnv);
       const c = buildCodexHarnessCommand(
         {
           prompt: o.prompt,
@@ -1877,7 +1883,7 @@ export class CodexAdapter implements RuntimeAdapter {
           model: input.agent.model,
           ...(input.agent.effort ? { effort: input.agent.effort } : {}),
           ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-          shellEnv: { ...this.shellEnv(input), ...proxyEnv(port) },
+          shellEnv,
           web: o.perms.allowedTools.includes('web'),
           codexHome: own.dir,
           auth: sel.via,
@@ -1929,8 +1935,7 @@ export class CodexAdapter implements RuntimeAdapter {
       unsetForShell: ['CODEX_API_KEY', 'CODEX_HOME'],
       // Codex starts `/bin/bash` by its absolute path: the masking shell is mounted over the box's bash
       replaceShell: true,
-      // Q68: no shell tool, or a chat: the box's shell runs `aom ...` and nothing else, whatever Codex's own rules say
-      ...(!o.perms.allowedTools.includes('shell') || o.chat ? { aomOnlyShell: true as const } : {}),
+      ...(aomOnly ? { aomOnlyShell: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     let harness: LaunchedHarness;

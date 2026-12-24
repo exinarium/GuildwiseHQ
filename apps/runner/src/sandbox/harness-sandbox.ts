@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, statSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { homeSecretsOf } from '../adapters/claude-policy.ts';
@@ -65,6 +65,11 @@ export interface HarnessSandboxInput {
    * starts is checked by the DevOps guard first; the real bash is reachable only at `GUARD_REAL_SHELL_IN_BOX`.
    */
   guardShell?: { shim: string; real: string };
+  /**
+   * GWP-638: the session's shell is the aom-only shim. The launcher is then the real bash started --noprofile --norc -p (no
+   * startup file, no BASH_ENV/ENV file, no imported function before the CLI starts).
+   */
+  aomOnlyShell?: boolean;
   nugetFallbackDir?: string;
   dotnetShmDir?: string;
   /** pnpm 12's fixed lock folders under /tmp that passed `usablePnpmLockDirs` (Linux); writable. */
@@ -357,8 +362,13 @@ export function shellShimScript(
     throw new Error('the aom-only shell needs bash as the shim interpreter');
   const list = hidden.map((p) => `'${p}'`).join(' ');
   const unsets = unset.map((v) => `--unsetenv '${v}'`).join(' ');
-  const evalLine = String.raw`eval "exec '${bwrap}' --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --bind / / --proc /proc --dev /dev $masks ${unsets} -- '${realShell}' \"\$@\""`;
-  return `#!${interpreter}
+  // aom-only: the startup variables the prologue collected, referenced and never interpolated (a hostile name cannot break the
+  // quoting of the eval)
+  const strip = aomOnly ? String.raw` \"\${aom_strip[@]}\"` : '';
+  const evalLine = String.raw`eval "exec '${bwrap}' --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --bind / / --proc /proc --dev /dev $masks ${unsets}${strip} -- '${realShell}' \"\$@\""`;
+  // aom-only: the shim itself runs privileged (one shebang word only), so no BASH_ENV/ENV file and no imported function (one
+  // named `exec` or `shift` would take over the check) runs before or inside it
+  return `#!${interpreter}${aomOnly ? ' -p' : ''}
 ${aomOnly ? aomOnlyPrologue(aomOnly.trustedScripts) : ''}masks=""
 for f in ${list || "''"}; do
   [ -n "$f" ] || continue
@@ -376,6 +386,11 @@ ${evalLine}
  * subshell, glob, brace or newline outside quotes, and no `$`, backtick, backslash or `!` inside double quotes, so what runs is the
  * runner's `aom` command and nothing the model composed around it. `bash <script>` is allowed for the runner's own scripts
  * (`trustedScripts`, read-only in the box), which is how a `#!/usr/bin/env bash` helper starts. (Owner decision Q68.)
+ *
+ * After the check the real shell is started from the checked values only, never with the caller's own arguments (GWP-638): a
+ * non-login, non-interactive bash with `--noprofile --norc -p` (`-l`/`--login` is accepted and dropped), so it reads no startup
+ * file, no BASH_ENV/ENV file and no imported function. BASH_ENV, ENV, SHELLOPTS, BASHOPTS and every exported function are taken
+ * out of its environment as well, so the commands it starts do not get them either.
  */
 function aomOnlyPrologue(trustedScripts: string[]): string {
   const trusted = trustedScripts.map((t) => `${t.replace(/\/+$/, '')}/*`).join('|');
@@ -402,7 +417,6 @@ aom_valid() {
   done
   [ "$st" -eq 0 ]
 }
-aom_orig=("$@")
 aom_cmd=""; aom_mode=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -413,11 +427,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "$aom_mode" in
-  c) [ "$#" -eq 0 ] || aom_refuse; aom_valid "$aom_cmd" || aom_refuse ;;
-  file) ${trusted ? `case "$1" in *..*) aom_refuse ;; ${trusted}) ;; *) aom_refuse ;; esac` : 'aom_refuse'} ;;
+  c) [ "$#" -eq 0 ] || aom_refuse; aom_valid "$aom_cmd" || aom_refuse
+     set -- --noprofile --norc -p -c "$aom_cmd" ;;
+  file) ${trusted ? `case "$1" in *..*) aom_refuse ;; ${trusted}) ;; *) aom_refuse ;; esac` : 'aom_refuse'}
+     set -- --noprofile --norc -p "$@" ;;
   *) aom_refuse ;;
 esac
-set -- "\${aom_orig[@]}"
+unset BASH_ENV ENV
+aom_strip=(--unsetenv BASH_ENV --unsetenv ENV --unsetenv SHELLOPTS --unsetenv BASHOPTS)
+while IFS= read -r -d '' aom_kv; do
+  case "$aom_kv" in BASH_FUNC_*=*) aom_strip+=(--unsetenv "\${aom_kv%%=*}") ;; esac
+done < /proc/self/environ
 `;
 }
 
@@ -459,25 +479,39 @@ export function wrapInHarnessSandbox(
   // runner-bare-bin (blocker 2): Claude Code's env scrub wraps every Bash call and hook in its own bubblewrap; under this box's
   // `--disable-userns` that nested sandbox cannot start (ENOSPC). The box is the sandbox: the scrub is off in it, never nested.
   if (i.devopsBox) env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = '0';
-  // GWP-623: the guarded launcher is a non-login bash that reads no startup file (~/.bashrc of the persistent box home is read
-  // by a bash with piped stdin and no SHLVL), no BASH_ENV/ENV file and no imported function, before any check can run
-  const guardedFlags = i.guardShell ? ['--noprofile', '--norc', '-p'] : [];
+  // the launcher must not be the masking shim itself: with the shim over `bash`, it runs the real shell
+  const launcher = i.guardShell
+    ? GUARD_REAL_SHELL_IN_BOX
+    : i.shellOverride
+      ? REAL_SHELL_IN_BOX
+      : i.aomOnlyShell
+        ? realShellPath() // the box's own bash: without shellOverride only PATH holds the shim
+        : '/bin/sh';
+  // GWP-623, GWP-638: a launcher that is bash is a non-login bash that reads no startup file (~/.bashrc of the persistent box
+  // home is read by a bash with piped stdin and no SHLVL, with the CLI's unmasked view), no BASH_ENV/ENV file and no imported
+  // function, before the CLI starts. `-p` does not take BASH_ENV out of the CLI's environment (the tester's bridges stay).
+  const cleanFlags = launcherIsBash(i) ? ['--noprofile', '--norc', '-p'] : [];
   return {
     bin: i.bwrap ?? 'bwrap',
-    // the launcher must not be the masking shim itself: with the shim over `bash`, it runs the real shell
-    args: [
-      ...harnessBwrapArgs(i),
-      '--',
-      i.guardShell ? GUARD_REAL_SHELL_IN_BOX : i.shellOverride ? REAL_SHELL_IN_BOX : '/bin/sh',
-      ...guardedFlags,
-      '-c',
-      script,
-      'sh',
-      cmd.bin,
-      ...cmd.args,
-    ],
+    args: [...harnessBwrapArgs(i), '--', launcher, ...cleanFlags, '-c', script, 'sh', cmd.bin, ...cmd.args],
     env,
   };
+}
+
+/** Is the box launcher of `wrapInHarnessSandbox` a bash (which then gets `--noprofile --norc -p`)? */
+function launcherIsBash(i: HarnessSandboxInput): boolean {
+  if (i.guardShell || i.aomOnlyShell) return true;
+  if (i.shellOverride) return /bash$/.test(i.shellOverride.real);
+  return binShIsBash();
+}
+
+/** `/bin/sh` is bash on this host (some distributions): as `sh` it still imports exported functions, so it gets the flags too. */
+export function binShIsBash(): boolean {
+  try {
+    return /(^|\/)bash$/.test(realpathSync('/bin/sh'));
+  } catch {
+    return false;
+  }
 }
 
 /** Which `bash` the shim wraps: the host's, found in the standard places (inside the sandbox `/usr` and the links are there). */

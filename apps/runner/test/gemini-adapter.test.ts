@@ -29,7 +29,7 @@ import {
   geminiUsageLimit,
   isGeminiAuthFailureText,
 } from '../src/adapters/gemini-stream-parser.ts';
-import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
@@ -1640,6 +1640,22 @@ describe('GWP-625: the CEO read box on the Gemini CLI', () => {
     expect(l.extraHosts).toEqual([]);
     expect(l.hiddenFromShell).toBeDefined();
     expect(l.cmd.args[l.cmd.args.indexOf('--include-directories') + 1]?.split(',')).toContain('/clone');
+    // GWP-638: the CLI of the read box gets no variable that makes bash run a startup file or an imported function
+    const env = harnessCliEnv({
+      ...l,
+      cmd: {
+        ...l.cmd,
+        env: {
+          ...l.cmd.env,
+          BASH_ENV: '/h/x',
+          ENV: '/h/y',
+          SHELLOPTS: 'xtrace',
+          'BASH_FUNC_aom%%': '() { :; }',
+        },
+      },
+    });
+    for (const k of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASH_FUNC_aom%%']) expect(env[k], k).toBeUndefined();
+    expect(env.AOM_SHIFT_TOKEN).toBe(l.cmd.env.AOM_SHIFT_TOKEN);
   });
 
   it('retries once restricted when the read box launch fails', async () => {
