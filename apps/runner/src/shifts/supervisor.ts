@@ -298,7 +298,7 @@ import {
 } from '../git/architect-git.ts';
 import { BranchLedger } from '../git/branch-ledger.ts';
 import { type RunnerMove, runnerChain, runnerMoveNote } from '../git/branch-moves.ts';
-import { computeCardDiff } from '../git/card-diff.ts';
+import { cardChangedPaths, computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { computeDiffStats, riskTier } from '../git/diffstat.ts';
@@ -5420,17 +5420,19 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
     // Build ahead: the base of a stacked card is its base card's commit (verified in the branch): the guard and the
-    // agent's base count only the commits after it as this card's own.
+    // agent's base count only the commits after it as this card's own. Origin is still read below: its default branch
+    // and its tips stay the guard's protected branches and trusted tips (the base card's commit is not on origin, so it
+    // is never a trusted origin sha).
     const stack = s.msg.worktree?.stack;
-    if (stack && !stack.landed && wt.stackedOn) return wt.stackedOn.baseSha;
-    if (preShift.base) {
+    const stackBase = stack && !stack.landed && wt.stackedOn ? wt.stackedOn.baseSha : undefined;
+    if (preShift.base && !stackBase) {
       s.baseFromOrigin = true;
       if (preShift.originHead !== undefined) s.originHead = preShift.originHead;
       return preShift.base;
     }
-    if (!(await hasRemote(wt.path))) return undefined;
+    if (!(await hasRemote(wt.path))) return stackBase;
     const clone = await cloneRootOf(wt.path);
-    if (!clone) return undefined;
+    if (!clone) return stackBase;
     const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
     const a = auth ? await originAuth(wt.path, auth) : undefined;
     const branches = [
@@ -5470,10 +5472,11 @@ export class ShiftSupervisor {
           : redactOriginReason(err instanceof Error ? err.message : String(err));
       s.originReadError = { repo, branch: wt.baseBranch, reason };
       s.originHeadWhy = err instanceof Error ? err.message : String(err);
-      return undefined;
+      return stackBase;
     }
     s.originHead = read.refs.head?.branch ?? null;
     s.originStartTips = Object.fromEntries(read.refs.tips);
+    if (stackBase) return stackBase;
     if (read.tip && read.present) {
       s.baseFromOrigin = true;
       return read.tip;
@@ -7379,7 +7382,7 @@ export class ShiftSupervisor {
         typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
       let changedPaths = Array.isArray(attach.changedPaths)
         ? (attach.changedPaths as string[])
-        : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+        : await cardChangedPaths(wt.path, wt.baseBranch, msg.worktree?.stack);
       if (
         cb.suites.length === 0 &&
         units.length === 0 &&
@@ -7473,7 +7476,7 @@ export class ShiftSupervisor {
               );
               state.packNote = ` assistant pack regenerated (${gen.files.length} files).`;
               headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
-              changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+              changedPaths = await cardChangedPaths(wt.path, wt.baseBranch, msg.worktree?.stack);
               state.att = {
                 ...attach,
                 headSha,
