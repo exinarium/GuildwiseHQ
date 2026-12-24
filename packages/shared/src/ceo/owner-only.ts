@@ -123,10 +123,7 @@ const OWNER_ONLY_QUESTION_WORDS: ReadonlyArray<[OwnerOnly, RegExp]> = [
     'spending',
     /\b(budgets?|spend(?:ing)? (?:money|more)|pay for|payments?|invoices?|plan upgrade|upgrade (?:the|our) plan)\b/i,
   ],
-  [
-    'secrets',
-    /\b(secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|private keys?)\b/i,
-  ],
+  ['secrets', /\b(secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|private keys?)\b/i],
   [
     'members',
     /\b(permissions?|grant (?:\w+ )?access|access to grant|invite (?:a |an )?(?:member|user|person)|role of (?:a|the) (?:person|member|user))\b/i,

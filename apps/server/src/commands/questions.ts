@@ -6,6 +6,7 @@ import {
   getStage,
   type LedgerMatch,
   optionId,
+  ownerOnlyOfQuestion,
   type ShiftReport,
   streamId,
 } from '@aom/shared';
@@ -163,7 +164,12 @@ export async function raiseQuestion(
   // time limit at each step (`QUESTION_STALL_MS`), exactly as with routing off; only approvals and pinned items go
   // straight to the manager (owner decision, 2026-10-06).
   const viaBa = (await reportingOf(tx, card.org_id)).routeViaBa && !report.blocking;
+  // GWP-615: a decision only the owner may take goes straight to the owner's Desk; no agent answers it.
+  const ownerOnly = envPlan
+    ? null
+    : ownerOnlyOfQuestion({ topic: report.topic ?? null, text: report.text, options: report.options });
   const route = await nextRoute(ctx, tx, {
+    ...(ownerOnly ? { ownerOnly: true } : {}),
     orgId: card.org_id,
     projectId: card.project_id,
     cardId: card.id,
@@ -228,7 +234,9 @@ export async function raiseQuestion(
                 ...(envPlan.recurrenceOf ? { recurrenceOf: envPlan.recurrenceOf.id } : {}),
               },
             }
-          : {}),
+          : ownerOnly
+            ? { data: { ownerOnly: { category: ownerOnly } } }
+            : {}),
       },
     },
     actor: agentActor(agent.id),

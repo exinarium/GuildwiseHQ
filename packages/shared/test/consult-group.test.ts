@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   consensusOf,
-  type GroupState,
   GroupStanceError,
+  type GroupState,
   groupTurnCap,
   stepGroupConsultation,
 } from '../src/consultations/group.ts';
@@ -45,17 +45,17 @@ describe('group consultation reducer', () => {
         type: 'propose',
         kind: 'decision',
         text: 'x',
-        order: { first: 'GWP-1', then: 'GWP-2' },
+        order: { first: 'GWP-1', after: 'GWP-2' },
       }),
     };
     const t = stepGroupConsultation(s, 'b', {
       type: 'propose',
       kind: 'decision',
       text: 'y',
-      order: { first: 'GWP-2', then: 'GWP-1' },
+      order: { first: 'GWP-2', after: 'GWP-1' },
     });
     expect(t).toMatchObject({ status: 'open', agreed: ['b'] });
-    expect(t.proposal?.order).toEqual({ first: 'GWP-2', then: 'GWP-1' });
+    expect(t.proposal?.order).toEqual({ first: 'GWP-2', after: 'GWP-1' });
     const t2 = stepGroupConsultation({ ...s, ...t }, 'a', { type: 'agree' });
     expect(t2).toMatchObject({ status: 'ended', outcome: 'decision' });
     expect(t2.proposal?.order?.first).toBe('GWP-2');

@@ -8,7 +8,7 @@ import type { ConsultationEndReason, ConsultationOutcome } from './index.ts';
 
 export interface GroupOrder {
   first: string;
-  then: string;
+  after: string;
 }
 
 export interface GroupProposal {
@@ -39,7 +39,13 @@ export interface GroupState {
 }
 
 export type GroupStep =
-  | { status: 'open'; roundsUsed: number; proposal: GroupProposal | null; agreed: string[]; noAnswer: string[] }
+  | {
+      status: 'open';
+      roundsUsed: number;
+      proposal: GroupProposal | null;
+      agreed: string[];
+      noAnswer: string[];
+    }
   | {
       status: 'ended';
       roundsUsed: number;

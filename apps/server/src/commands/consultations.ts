@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   type ConsultationEndReason,
+  type ConsultationKind,
   type ConsultationLimits,
   ConsultationLimitsSchema,
   type ConsultationOutcome,
@@ -13,15 +14,22 @@ import {
   cleanUntrustedText,
   consultationBudget,
   consultationLimitsOf,
+  type GroupProposal,
+  type GroupStance,
+  GroupStanceError,
   isBudgetRefusal,
   isOrgManager,
   mapPartText,
+  ownerOnlyOfQuestion,
+  type RoutingReason,
   redactSecretShapes,
   splitUntrustedParts,
   stepConsultation,
+  stepGroupConsultation,
   streamId,
 } from '@aom/shared';
 import type { OrgAccess } from '../auth/org-context.ts';
+import { afterConsultationEnded } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -93,6 +101,20 @@ export interface OpenConsultationInput {
   branch?: string;
   rounds?: number;
   minutes?: number;
+  /** GWP-615: advice (default), the colleague step of a card question, a file order or a group. */
+  kind?: ConsultationKind;
+  /** GWP-615: the asking shift's card (the consultation shows on its brief). */
+  askerCardId?: string;
+  /** GWP-615: the card question this consultation carries (kind `question`). */
+  deskItemId?: string;
+  /** GWP-615: `--about-file`. */
+  file?: string;
+  /** GWP-615: why each answerer was chosen, aligned with `answererAgentIds`. */
+  routing?: (RoutingReason | null)[];
+  /** GWP-615: the asker takes turns too (a group or a file order): it is added as the last answerer. */
+  askerTakesTurns?: boolean;
+  /** GWP-615: the proposal the opening counts as (a file order). */
+  proposal?: GroupProposal;
 }
 
 /** The same consultation asked again (Ada's recommendation of it is matched on this): the same agents (in any order), the same question and the same subject. */
@@ -177,10 +199,14 @@ export async function openConsultation(
   input: OpenConsultationInput,
 ): Promise<{ consultationId: string; deadlineAt: Date; maxRounds: number; depth: number } | OpenRefused> {
   const now = ctx.clock.now();
-  const answerers = [...new Set(input.answererAgentIds)];
-  if (answerers.length === 0) throw badRequest('answerer_required', 'name at least one agent to ask');
-  if (answerers.includes(input.askerAgentId))
-    throw badRequest('ask_yourself', 'an agent cannot consult itself');
+  const named = [...new Set(input.answererAgentIds)];
+  if (named.length === 0) throw badRequest('answerer_required', 'name at least one agent to ask');
+  if (named.includes(input.askerAgentId)) throw badRequest('ask_yourself', 'an agent cannot consult itself');
+  const takesTurns =
+    input.askerTakesTurns === true &&
+    input.askerKind === 'agent' &&
+    (input.kind === 'group' || input.kind === 'order');
+  const answerers = takesTurns ? [...named, input.askerAgentId] : named;
   const active = await rows(
     tx,
     `SELECT id FROM agents WHERE org_id=$1 AND status='active' AND id = ANY($2::uuid[])`,
@@ -292,6 +318,14 @@ export async function openConsultation(
           limits: { maxRounds: budget.maxRounds, deadlineAt: budget.deadlineAt.toISOString() },
           ...(parent ? { parentId: parent.id } : {}),
           depth: budget.depth,
+          ...(input.kind && input.kind !== 'advice' ? { kind: input.kind } : {}),
+          ...(input.askerCardId ? { askerCardId: input.askerCardId } : {}),
+          ...(input.deskItemId ? { deskItemId: input.deskItemId } : {}),
+          ...(input.file ? { file: input.file } : {}),
+          ...(input.routing?.some(Boolean)
+            ? { routing: answerers.map((_, i) => input.routing?.[i] ?? null) }
+            : {}),
+          ...(input.proposal ? { proposal: input.proposal as unknown as Record<string, unknown> } : {}),
           at: now.toISOString(),
         },
         input.askerKind === 'agent' ? agentActor(input.askerAgentId) : SYSTEM_ACTOR,
@@ -360,6 +394,8 @@ export async function endConsultation(
     );
     running.push(...r.runningShiftIds);
   }
+  // GWP-615: the chain goes on (a linked card question is answered or escalated; an agreed order is applied).
+  await afterConsultationEnded(ctx, tx, id, { outcome, reason, detail });
   return { ended: true, runningShiftIds: running };
 }
 
@@ -405,13 +441,21 @@ export async function recordAnswererReport(
     consultationId: string;
     shiftId: string;
     agentId: string;
-    op: 'answer' | 'decision' | 'no_answer' | 'clarify';
+    op: 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree';
     parts: ConsultationPart[];
+    order?: { first: string; after: string };
   },
 ): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
   const c = await lockRow(tx, input.consultationId);
   if (c.current_shift_id !== input.shiftId)
     throw conflict('consultation_state', 'this shift is not the running turn of the consultation');
+  if (input.op === 'decision' && (await consultationIsOwnerOnly(tx, c.id as string)))
+    throw forbidden(
+      "this is the owner's decision (approvals, budgets, rights): give advice with `aom consult answer`, never a decision",
+    );
+  if (c.kind === 'group' || c.kind === 'order') return recordGroupTurn(ctx, tx, c, input);
+  if (input.op === 'agree')
+    throw conflict('consultation_state', '`agree` is only for a group or a file-order consultation');
   const t = step(c, { type: 'answerer', op: input.op });
   const at = ctx.clock.now().toISOString();
   const kind = input.op === 'decision' ? 'decision' : input.op;
@@ -445,6 +489,109 @@ export async function recordAnswererReport(
   return { status: t.status };
 }
 
+/** The opening question of a consultation is owner-only (approvals, budgets, rights): agents give advice, never a decision. */
+async function consultationIsOwnerOnly(db: Queryable, id: string): Promise<boolean> {
+  const q = await one(
+    db,
+    `SELECT parts FROM consultation_turns WHERE consultation_id=$1 AND kind='question' ORDER BY event_seq LIMIT 1`,
+    [id],
+  );
+  const text = ((q?.parts ?? []) as ConsultationPart[]).map((p) => p.text).join('\n');
+  return ownerOnlyOfQuestion({ text }) !== null;
+}
+
+/**
+ * A turn of a group or file-order consultation (GWP-615 section 4.5): `answer`/`decision` propose, `agree` agrees with
+ * the current proposal, `no_answer` votes no answer; `clarify` is refused. It ends at consensus or at the group's turn
+ * cap (rounds × participants); otherwise the next participant's turn is dispatched.
+ */
+async function recordGroupTurn(
+  ctx: Ctx,
+  tx: Tx,
+  c: Row,
+  input: {
+    shiftId: string;
+    agentId: string;
+    op: 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree';
+    parts: ConsultationPart[];
+    order?: { first: string; after: string };
+  },
+): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
+  if (input.op === 'clarify')
+    throw conflict('consultation_state', 'in a group, propose (answer or decide), agree or vote no-answer');
+  const participants = (
+    await rows(
+      tx,
+      'SELECT agent_id, stance FROM consultation_answerers WHERE consultation_id=$1 ORDER BY position',
+      [c.id],
+    )
+  ).map((r) => ({
+    id: r.agent_id as string,
+    stance: (r.stance ?? {}) as { agree?: boolean; noAnswer?: boolean },
+  }));
+  const text = input.parts.map((p) => p.text).join('\n');
+  const stance: GroupStance =
+    input.op === 'agree'
+      ? { type: 'agree' }
+      : input.op === 'no_answer'
+        ? { type: 'no_answer' }
+        : {
+            type: 'propose',
+            kind: input.op,
+            text: redactSecretShapes(text).slice(0, 2000),
+            ...(input.order ? { order: input.order } : {}),
+          };
+  let t: ReturnType<typeof stepGroupConsultation>;
+  try {
+    t = stepGroupConsultation(
+      {
+        participants: participants.map((p) => p.id),
+        maxRounds: Number(c.max_rounds),
+        roundsUsed: Number(c.rounds_used),
+        proposal: (c.proposal ?? null) as GroupProposal | null,
+        agreed: participants.filter((p) => p.stance.agree).map((p) => p.id),
+        noAnswer: participants.filter((p) => p.stance.noAnswer).map((p) => p.id),
+      },
+      input.agentId,
+      stance,
+    );
+  } catch (err) {
+    if (err instanceof GroupStanceError) throw conflict('consultation_state', err.message);
+    throw err;
+  }
+  const at = ctx.clock.now().toISOString();
+  await ctx.store.append(
+    [
+      ev(
+        c as never,
+        'ConsultationTurnRecorded',
+        {
+          consultationId: c.id,
+          turnId: randomUUID(),
+          round: t.roundsUsed,
+          authorAgentId: input.agentId,
+          role: 'answerer',
+          kind: input.op,
+          parts: safeParts(input.parts),
+          shiftId: input.shiftId,
+          ...(t.status !== 'ended' ? { status: 'open' } : {}),
+          roundsUsed: t.roundsUsed,
+          group: { proposal: t.proposal, agreed: t.agreed, noAnswer: t.noAnswer },
+          at,
+        },
+        agentActor(input.agentId),
+      ),
+    ],
+    { tx },
+  );
+  if (t.status === 'ended') {
+    const detail = t.detail ?? (t.outcome !== 'no_answer' && t.proposal ? t.proposal.text : undefined);
+    await endConsultation(ctx, tx, c.id, t.outcome, t.reason, detail, t.roundsUsed);
+    return { status: 'ended', outcome: t.outcome, reason: t.reason };
+  }
+  return { status: 'open' };
+}
+
 /**
  * The one report of a consult shift (`aom consult answer|decide|no-answer|clarify`). Nothing else is accepted: a consult
  * shift reports no outcome on a card, raises no desk item and changes nothing.
@@ -469,7 +616,8 @@ export async function applyConsultReport(
         'in a consultation you only answer: `aom consult answer|decide|no-answer|clarify --text "..."`; nothing else is accepted',
     };
   }
-  const op = report.op as 'answer' | 'decision' | 'no_answer' | 'clarify';
+  const op = report.op as 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree';
+  const order = report.order as { first: string; after: string } | undefined;
   try {
     await recordAnswererReport(ctx, tx, {
       consultationId: shift.consultation_id,
@@ -477,6 +625,7 @@ export async function applyConsultReport(
       agentId: shift.agent_id,
       op,
       parts: [{ kind: 'text', text: String(report.text ?? '') }],
+      ...(order ? { order } : {}),
     });
   } catch (err) {
     return { accepted: false, error: err instanceof Error ? err.message : String(err) };

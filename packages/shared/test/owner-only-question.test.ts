@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ownerOnlyOfQuestion } from '../src/ceo/owner-only.ts';
-import { QUESTION_TOPICS } from '../src/questions/index.ts';
 import { RoutingReasonSchema, routingLine } from '../src/consultations/routing.ts';
 import { ConsultReportSchema } from '../src/protocol/ipc.ts';
+import { QUESTION_TOPICS } from '../src/questions/index.ts';
 
 describe('ownerOnlyOfQuestion', () => {
   it.each([
@@ -23,9 +23,9 @@ describe('ownerOnlyOfQuestion', () => {
   });
 
   it('options count too', () => {
-    expect(
-      ownerOnlyOfQuestion({ text: 'How do we go on?', options: ['wait', 'upgrade our plan'] }),
-    ).toBe('spending');
+    expect(ownerOnlyOfQuestion({ text: 'How do we go on?', options: ['wait', 'upgrade our plan'] })).toBe(
+      'spending',
+    );
   });
 
   it.each([
@@ -58,8 +58,8 @@ describe('routing reason and consult report', () => {
         kind: 'consult',
         op: 'decision',
         text: 'mine first',
-        order: { first: 'GWP-1', then: 'GWP-2' },
+        order: { first: 'GWP-1', after: 'GWP-2' },
       }).order,
-    ).toEqual({ first: 'GWP-1', then: 'GWP-2' });
+    ).toEqual({ first: 'GWP-1', after: 'GWP-2' });
   });
 });

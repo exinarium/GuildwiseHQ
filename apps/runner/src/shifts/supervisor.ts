@@ -29,6 +29,7 @@ import {
   CHECKS_POLICY,
   type CheckEvidence,
   type CheckNotRun,
+  CONSULT_READ_ONLY_RUNTIMES,
   type ConflictMove,
   checkStatusPasses,
   consultRefusalText,
@@ -954,8 +955,9 @@ const HARNESS_READ_BOX_NOTE =
   'Read the project folders listed above with your file tools. Your shell runs only aom: git is not available, so a design on a card branch is read through aom or the vault.';
 
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
+
 /** Runtimes whose adapter enforces the read-only consult session policy (GWP-614); any other refuses a consult shift. The server checks the same set. */
-export { CONSULT_READ_ONLY_RUNTIMES } from '@aom/shared';
+export { CONSULT_READ_ONLY_RUNTIMES };
 
 /** The tracker ticket key the card came from (`DCPL-4276`), the only reference that may appear in a commit message. */
 const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;

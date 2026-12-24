@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type ChainLevel, DESK_SUBKIND, type DeskActor, streamId } from '@aom/shared';
+import { type ChainLevel, DESK_SUBKIND, type DeskActor, ownerOnlyOf, streamId } from '@aom/shared';
 import { ceoDecisionItemEvents } from '../ceo/decisions.ts';
 import { ceoActive, ceoReachable } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
@@ -50,10 +50,16 @@ export interface RouteInput {
   subkind?: string | null;
   /** An environment problem: only the owner can fix a host, so it goes straight to the desk. */
   environment?: boolean;
+  /** GWP-615: an owner-only decision (approvals, budgets, rights) is never routed to an agent. */
+  ownerOnly?: boolean;
 }
 
 /** Active, non-DevOps agents of the org on a connected workstation whose runtime is available, least recently busy first. */
-async function onlineAgents(ctx: Ctx, db: Queryable, i: RouteInput): Promise<Row[]> {
+export async function onlineAgents(
+  ctx: Ctx,
+  db: Queryable,
+  i: Pick<RouteInput, 'orgId' | 'projectId' | 'tried' | 'askerAgentId'>,
+): Promise<Row[]> {
   const since = new Date(ctx.clock.now().getTime() - ONLINE_WINDOW_MS);
   const list = await rows(
     db,
@@ -185,6 +191,7 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
   const desk: Route = { routedTo: 'manager', level: 'desk' };
   if (i.from === 'desk' || i.from === 'ceo' || i.askerRole === 'ceo') return desk;
   if (i.environment || i.subkind === DESK_SUBKIND.environmentProblem) return desk;
+  if (i.ownerOnly) return desk;
   if (i.subkind === DESK_SUBKIND.stopLoss && i.from !== 'raise') return desk;
   const agents = await onlineAgents(ctx, db, i);
   const { route: ceo, unreachable } = await ceoRoute(ctx, db, i);
@@ -213,6 +220,17 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
   if (unreachable) return desk;
   const ba = agents.find((a) => a.role_key === 'ba');
   return ba ? asRoute(ba, 'ba') : desk;
+}
+
+/** A desk item only the owner may decide: marked owner-only when raised, an approval, or owner-only by its level. */
+export function isOwnerOnlyItem(item: Row): boolean {
+  const data = (item.data ?? {}) as { ownerOnly?: unknown };
+  if (data.ownerOnly) return true;
+  if (item.kind === 'approval') return true;
+  return (
+    ownerOnlyOf({ cls: '', item: { kind: item.kind, subkind: item.subkind ?? null, data: item.data } }) !==
+    null
+  );
 }
 
 /** Ids of the agents already in the item's trail (they are not asked again). */
@@ -375,6 +393,7 @@ export async function escalateEvents(
         tried: triedAgents(item),
         topic: item.topic ?? null,
         subkind: item.subkind ?? null,
+        ownerOnly: isOwnerOnlyItem(item),
       });
   // A question reaching the BA or the desk that matches an open one is attached to it, not asked a second time.
   if (route.level !== 'peer') {
@@ -457,6 +476,104 @@ export function endQuestionShift(
 }
 
 /**
+ * The events of answering a desk question: `QuestionAnswered` (cards it blocks go back to the queue unless `keep`), the
+ * feature-scope ledger entry, the card thread note and, for the CEO, the decision item. Used by `aom answer` and by a
+ * consultation that answered the question it carries (GWP-615).
+ */
+export async function answerQuestionEvents(
+  tx: Tx,
+  item: Row,
+  agent: Row,
+  a: { text: string; optionId?: string; keep?: string },
+): Promise<AppendInput[]> {
+  const blocked = await rows<{ card_id: string }>(
+    tx,
+    `SELECT b.card_id FROM card_blockers b JOIN cards c ON c.id = b.card_id
+      WHERE b.desk_item_id = $1 AND c.status = 'blocked'
+        AND NOT EXISTS (SELECT 1 FROM card_blockers o WHERE o.card_id = b.card_id AND o.desk_item_id <> $1)`,
+    [item.id],
+  );
+  const by: DeskActor = { kind: 'agent', agentId: agent.id, role: agent.role_key };
+  // A CEO answer says so wherever it shows: the card thread, the ledger entry (tag) and the desk item.
+  const isCeo = agent.role_key === 'ceo';
+  const threadText = isCeo ? `CEO decision: ${a.text}` : a.text;
+  const entryId = randomUUID();
+  const events: AppendInput[] = [
+    {
+      streamId: streamId.desk(item.id),
+      event: {
+        type: 'QuestionAnswered',
+        payload: {
+          deskItemId: item.id,
+          answer: a.text,
+          ...(a.optionId ? { answerOption: a.optionId } : {}),
+          answeredBy: by,
+          ledgerEntryId: entryId,
+          unblockedCardIds: a.keep ? [] : blocked.map((b) => b.card_id),
+          ...(a.keep ? { keepBlockedUntil: a.keep } : {}),
+        },
+      },
+      actor: agentActor(agent.id),
+      scope: itemScope(item),
+    },
+    {
+      streamId: streamId.ledger(entryId),
+      event: {
+        type: 'LedgerEntryAdded',
+        payload: {
+          entryId,
+          scope: 'feature',
+          ...(item.project_id ? { projectId: item.project_id } : {}),
+          ...(item.card_id ? { cardId: item.card_id } : {}),
+          title: truncate(item.title, 120),
+          body: `Question: ${String(item.title).trim()}\n\n${isCeo ? `Answer (CEO decision, ${agent.name})` : 'Answer'}: ${a.text.trim()}`,
+          tags: isCeo ? ['ceo-decision'] : [],
+          sourceDeskItemId: item.id,
+        },
+      },
+      actor: agentActor(agent.id),
+      scope: itemScope(item),
+    },
+  ];
+  const card = item.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]) : undefined;
+  if (card)
+    events.push(
+      cardMessage(card, { kind: 'agent', agentId: agent.id }, 'answer', threadText, {
+        deskItemId: item.id,
+        answeredBy: `${agent.name} (${agent.role_key})`,
+      }),
+    );
+  events.push(
+    ...(await mergedAnswerNotes(
+      tx,
+      item,
+      blocked.map((b) => b.card_id),
+      { kind: 'agent', agentId: agent.id },
+      threadText,
+      { answeredBy: `${agent.name} (${agent.role_key})` },
+    )),
+  );
+  // The CEO's answer shows on the owner's desk as a decision to acknowledge or correct (informational, no push).
+  if (isCeo)
+    events.push(
+      ...ceoDecisionItemEvents({
+        orgId: item.org_id,
+        projectId: item.project_id ?? null,
+        cardId: item.card_id ?? null,
+        ceoAgentId: agent.id,
+        ceoName: agent.name,
+        cls: 'desk.answer_question',
+        source: 'chain',
+        question: item.title,
+        questionItemId: item.id,
+        decision: a.text,
+        reason: 'The question was routed to the CEO, which answered it.',
+      }),
+    );
+  return events;
+}
+
+/**
  * `aom answer` / `aom escalate` in a question shift. Answering closes the item for every card it blocks and is
  * recorded once as a feature-scope ledger entry attached to the card, attributed to the answering agent, so ledger
  * search and the duplicate check find it (only the manager's answers also become vault decision files);
@@ -489,6 +606,12 @@ export async function applyQuestionReport(
   if (item.routed_agent_id !== agent.id)
     return { accepted: false, error: 'this question is no longer routed to you. Finish now.' };
 
+  if (report.kind === 'answer' && isOwnerOnlyItem(item))
+    return {
+      accepted: false,
+      error:
+        'only the owner decides this (approvals, budgets, rights): pass it on with `aom escalate`. Nobody else may answer it.',
+    };
   if (report.kind === 'answer') {
     const optionId = report.optionId as string | undefined;
     const keep = (report.keepBlockedUntil as string | undefined)?.trim() || undefined;
@@ -500,90 +623,11 @@ export async function applyQuestionReport(
         error:
           'an environment problem is decided by the owner (whether it is fixed or DevOps should fix it): escalate it with `aom escalate`.',
       };
-    const blocked = await rows<{ card_id: string }>(
-      tx,
-      `SELECT b.card_id FROM card_blockers b JOIN cards c ON c.id = b.card_id
-        WHERE b.desk_item_id = $1 AND c.status = 'blocked'
-          AND NOT EXISTS (SELECT 1 FROM card_blockers o WHERE o.card_id = b.card_id AND o.desk_item_id <> $1)`,
-      [item.id],
-    );
-    const by: DeskActor = { kind: 'agent', agentId: agent.id, role: agent.role_key };
-    // A CEO answer says so wherever it shows: the card thread, the ledger entry (tag) and the desk item.
-    const isCeo = agent.role_key === 'ceo';
-    const threadText = isCeo ? `CEO decision: ${report.text as string}` : (report.text as string);
-    const entryId = randomUUID();
-    const events: AppendInput[] = [
-      {
-        streamId: streamId.desk(item.id),
-        event: {
-          type: 'QuestionAnswered',
-          payload: {
-            deskItemId: item.id,
-            answer: report.text as string,
-            ...(optionId ? { answerOption: optionId } : {}),
-            answeredBy: by,
-            ledgerEntryId: entryId,
-            unblockedCardIds: keep ? [] : blocked.map((b) => b.card_id),
-            ...(keep ? { keepBlockedUntil: keep } : {}),
-          },
-        },
-        actor: agentActor(agent.id),
-        scope: itemScope(item),
-      },
-      {
-        streamId: streamId.ledger(entryId),
-        event: {
-          type: 'LedgerEntryAdded',
-          payload: {
-            entryId,
-            scope: 'feature',
-            ...(item.project_id ? { projectId: item.project_id } : {}),
-            ...(item.card_id ? { cardId: item.card_id } : {}),
-            title: truncate(item.title, 120),
-            body: `Question: ${String(item.title).trim()}\n\n${isCeo ? `Answer (CEO decision, ${agent.name})` : 'Answer'}: ${String(report.text).trim()}`,
-            tags: isCeo ? ['ceo-decision'] : [],
-            sourceDeskItemId: item.id,
-          },
-        },
-        actor: agentActor(agent.id),
-        scope: itemScope(item),
-      },
-    ];
-    const card = item.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]) : undefined;
-    if (card)
-      events.push(
-        cardMessage(card, { kind: 'agent', agentId: agent.id }, 'answer', threadText, {
-          deskItemId: item.id,
-          answeredBy: `${agent.name} (${agent.role_key})`,
-        }),
-      );
-    events.push(
-      ...(await mergedAnswerNotes(
-        tx,
-        item,
-        blocked.map((b) => b.card_id),
-        { kind: 'agent', agentId: agent.id },
-        threadText,
-        { answeredBy: `${agent.name} (${agent.role_key})` },
-      )),
-    );
-    // The CEO's answer shows on the owner's desk as a decision to acknowledge or correct (informational, no push).
-    if (isCeo)
-      events.push(
-        ...ceoDecisionItemEvents({
-          orgId: item.org_id,
-          projectId: item.project_id ?? null,
-          cardId: item.card_id ?? null,
-          ceoAgentId: agent.id,
-          ceoName: agent.name,
-          cls: 'desk.answer_question',
-          source: 'chain',
-          question: item.title,
-          questionItemId: item.id,
-          decision: report.text as string,
-          reason: 'The question was routed to the CEO, which answered it.',
-        }),
-      );
+    const events = await answerQuestionEvents(tx, item, agent, {
+      text: report.text as string,
+      ...(optionId ? { optionId } : {}),
+      ...(keep ? { keep } : {}),
+    });
     await ctx.store.append(events, { tx });
     return {
       accepted: true,
