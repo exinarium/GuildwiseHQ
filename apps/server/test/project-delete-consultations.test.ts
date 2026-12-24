@@ -111,7 +111,9 @@ const open = async (over: Record<string, unknown>): Promise<string> => {
   return (r as { consultationId: string }).consultationId;
 };
 const refuse = (consultationId: string) =>
-  tx((t) => recordConsultationRefusal(ctx(), t, { consultationId, rule: 'tool', detail: 'not allowed here' }));
+  tx((t) =>
+    recordConsultationRefusal(ctx(), t, { consultationId, rule: 'tool', detail: 'not allowed here' }),
+  );
 const fakeShift = async (agentId: string, consultationId: string) => {
   const id = randomUUID();
   await q(
@@ -322,9 +324,9 @@ describe('deleting a project with consultations', () => {
         [p1],
       )
     ).map((r) => r.id as string);
-    sweepFks = (
-      await q<Fk>(FKS, [['projects', 'cards', 'desk_items', 'consultations']])
-    ).filter((k) => k.columns.length === 1);
+    sweepFks = (await q<Fk>(FKS, [['projects', 'cards', 'desk_items', 'consultations']])).filter(
+      (k) => k.columns.length === 1,
+    );
     expect(sweepFks.some((k) => k.table === 'consultation_turns')).toBe(true);
   });
 
@@ -416,7 +418,9 @@ describe('the schema guard', () => {
 
   it('fails on a new table with an unhandled key, and accepts one the database cascades', async () => {
     await inRolledBackTransaction(async (db) => {
-      await db.query('CREATE TABLE fk_probe_uncovered (id uuid PRIMARY KEY, card_id uuid REFERENCES cards(id))');
+      await db.query(
+        'CREATE TABLE fk_probe_uncovered (id uuid PRIMARY KEY, card_id uuid REFERENCES cards(id))',
+      );
       await db.query(
         'CREATE TABLE fk_probe_cascade (id uuid PRIMARY KEY, desk_item_id uuid REFERENCES desk_items(id) ON DELETE CASCADE)',
       );
