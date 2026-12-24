@@ -25,7 +25,10 @@ export const DeskChoiceEffectSchema = z.discriminatedUnion('via', [
   /** POST /api/cards/:id/qa/{pass,skip,send-back}. */
   z.object({ via: z.literal('qa'), action: z.enum(['pass', 'skip', 'send_back']) }),
   z.object({ via: z.literal('journey_gate'), decision: z.enum(['approved', 'rejected']) }),
-  z.object({ via: z.literal('journey_wait'), action: z.enum(['extend', 'continue', 'cancel', 'resend-link']) }),
+  z.object({
+    via: z.literal('journey_wait'),
+    action: z.enum(['extend', 'continue', 'cancel', 'resend-link']),
+  }),
   z.object({ via: z.literal('phase_reopen') }),
   /** Decided where the passkey is given (the release sheet, the computer): the Desk shows the way there. */
   z.object({ via: z.literal('elsewhere'), where: z.enum(['release_sheet', 'workstation']) }),
@@ -138,23 +141,37 @@ const c = (
   extra: Partial<Omit<DeskChoice, 'id' | 'label' | 'effect'>> = {},
 ): DeskChoice => ({ id, label, effect, passkey: false, note: 'none', ...extra });
 
-const resolve = (resolution: 'approved' | 'rejected' | 'acknowledged') => ({ via: 'resolve' as const, resolution });
+const resolve = (resolution: 'approved' | 'rejected' | 'acknowledged') => ({
+  via: 'resolve' as const,
+  resolution,
+});
 const approved = (label: string, passkey = false) => c('approved', label, resolve('approved'), { passkey });
-const rejected = (label: string, note: 'optional' | 'none' = 'none') => c('rejected', label, resolve('rejected'), { note });
+const rejected = (label: string, note: 'optional' | 'none' = 'none') =>
+  c('rejected', label, resolve('rejected'), { note });
 const acknowledged = (label = 'Acknowledge') => c('acknowledged', label, resolve('acknowledged'));
 const dismiss = (label = 'Not needed any more') => c(DISMISS_CHOICE_ID, label, { via: 'dismiss' });
 const ownJudgement = () =>
-  c(OWN_JUDGEMENT_CHOICE_ID, 'Use your own judgement', { via: 'answer', text: OWN_JUDGEMENT_ANSWER }, { note: 'optional' });
+  c(
+    OWN_JUDGEMENT_CHOICE_ID,
+    'Use your own judgement',
+    { via: 'answer', text: OWN_JUDGEMENT_ANSWER },
+    { note: 'optional' },
+  );
 const rec = (choiceId: string, reason: string) => ({ choiceId, reason });
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 function storedOptions(input: DeskDecisionInput): DeskChoice[] {
   return input.options.map((o) =>
-    c(o.id, o.label.slice(0, 120), { via: 'answer', optionId: o.id }, {
-      note: 'optional',
-      ...(o.description ? { description: o.description.slice(0, 300) } : {}),
-    }),
+    c(
+      o.id,
+      o.label.slice(0, 120),
+      { via: 'answer', optionId: o.id },
+      {
+        note: 'optional',
+        ...(o.description ? { description: o.description.slice(0, 300) } : {}),
+      },
+    ),
   );
 }
 
@@ -182,9 +199,24 @@ function cardEscalation(key: string): DeskChoiceSpec {
     min: 2,
     build: () => ({
       choices: [
-        c(CARD_ESCALATION_OPTIONS.toBa, 'Send to the BA to rework the card', { via: 'answer', optionId: 'to_ba' }, { note: 'optional' }),
-        c(CARD_ESCALATION_OPTIONS.retry, 'Try again as it is', { via: 'answer', optionId: 'retry' }, { note: 'optional' }),
-        c(CARD_ESCALATION_OPTIONS.cancel, 'Cancel the card', { via: 'answer', optionId: 'cancel_card' }, { note: 'optional' }),
+        c(
+          CARD_ESCALATION_OPTIONS.toBa,
+          'Send to the BA to rework the card',
+          { via: 'answer', optionId: 'to_ba' },
+          { note: 'optional' },
+        ),
+        c(
+          CARD_ESCALATION_OPTIONS.retry,
+          'Try again as it is',
+          { via: 'answer', optionId: 'retry' },
+          { note: 'optional' },
+        ),
+        c(
+          CARD_ESCALATION_OPTIONS.cancel,
+          'Cancel the card',
+          { via: 'answer', optionId: 'cancel_card' },
+          { note: 'optional' },
+        ),
       ],
       recommended: rec('to_ba', 'Trying again unchanged repeats the loop; the BA rewrites the card first.'),
     }),
@@ -192,14 +224,22 @@ function cardEscalation(key: string): DeskChoiceSpec {
 }
 
 /** Escalations that already store complete options: those, plus "Not needed any more". */
-function optionEscalation(key: string, fallback: string | 'first_option', reason: string, withDismiss = true): DeskChoiceSpec {
+function optionEscalation(
+  key: string,
+  fallback: string | 'first_option',
+  reason: string,
+  withDismiss = true,
+): DeskChoiceSpec {
   return {
     key,
     min: 2,
     build: (i) => {
       const choices = [...storedOptions(i), ...(withDismiss ? [dismiss()] : [])];
       const first = i.options[0]?.id;
-      return { choices, recommended: rec(fallback === 'first_option' ? (first ?? DISMISS_CHOICE_ID) : fallback, reason) };
+      return {
+        choices,
+        recommended: rec(fallback === 'first_option' ? (first ?? DISMISS_CHOICE_ID) : fallback, reason),
+      };
     },
   };
 }
@@ -208,10 +248,18 @@ const PLATFORM_APPROVAL_REASON = (i: DeskDecisionInput) =>
   `Requested by ${i.askerName ?? 'the platform'}; the checks are in the item.`;
 
 const SPECS: DeskChoiceSpec[] = [
-  approveReject('requirement_gap', ['Finish anyway', 'Keep it open'], 'rejected',
-    'Nothing is skipped: the card goes back to Build for the missing requirement.'),
-  approveReject('large_merge', ['Approve merge', 'Reject'], 'approved',
-    'Review and the merge checks passed; the merge is what the card waits for.'),
+  approveReject(
+    'requirement_gap',
+    ['Finish anyway', 'Keep it open'],
+    'rejected',
+    'Nothing is skipped: the card goes back to Build for the missing requirement.',
+  ),
+  approveReject(
+    'large_merge',
+    ['Approve merge', 'Reject'],
+    'approved',
+    'Review and the merge checks passed; the merge is what the card waits for.',
+  ),
   {
     key: 'approval_step',
     min: 2,
@@ -235,14 +283,36 @@ const SPECS: DeskChoiceSpec[] = [
       recommended: rec('pass', 'Pass once the steps above work for you.'),
     }),
   },
-  approveReject('ceo_recommendation', ['Do it', 'Not now'], 'approved',
-    (i) => str(i.data?.reason)?.split('\n')[0] ?? 'Ada proposes this; the reason is above.'),
-  approveReject('taste_rule', ['Approve', 'Reject'], 'approved',
-    (i) => `Proposed by ${i.askerName ?? 'a colleague'}; you can edit the wording first.`),
-  approveReject('standing_order', ['Approve', 'Reject'], 'approved',
-    (i) => `Proposed by ${i.askerName ?? 'a colleague'}; you can edit the wording first.`),
-  approveReject('repo_create', ['Create repository', 'Reject'], 'approved', 'A card needs this repository to start.'),
-  approveReject('pack_assignment', ['Allow the pack', 'Decline'], 'approved', "Requested for this project's work."),
+  approveReject(
+    'ceo_recommendation',
+    ['Do it', 'Not now'],
+    'approved',
+    (i) => str(i.data?.reason)?.split('\n')[0] ?? 'Ada proposes this; the reason is above.',
+  ),
+  approveReject(
+    'taste_rule',
+    ['Approve', 'Reject'],
+    'approved',
+    (i) => `Proposed by ${i.askerName ?? 'a colleague'}; you can edit the wording first.`,
+  ),
+  approveReject(
+    'standing_order',
+    ['Approve', 'Reject'],
+    'approved',
+    (i) => `Proposed by ${i.askerName ?? 'a colleague'}; you can edit the wording first.`,
+  ),
+  approveReject(
+    'repo_create',
+    ['Create repository', 'Reject'],
+    'approved',
+    'A card needs this repository to start.',
+  ),
+  approveReject(
+    'pack_assignment',
+    ['Allow the pack', 'Decline'],
+    'approved',
+    "Requested for this project's work.",
+  ),
   {
     key: 'playbook_workstation',
     min: 2,
@@ -255,12 +325,28 @@ const SPECS: DeskChoiceSpec[] = [
         }),
       );
       const choices = [...ws, rejected('Decline')];
-      return { choices, recommended: rec(ws[0]?.id ?? 'rejected', ws[0] ? 'Your first workstation that can run it.' : 'No workstation can run it.') };
+      return {
+        choices,
+        recommended: rec(
+          ws[0]?.id ?? 'rejected',
+          ws[0] ? 'Your first workstation that can run it.' : 'No workstation can run it.',
+        ),
+      };
     },
   },
-  approveReject('devops', ['Allow once', 'Reject'], 'approved', 'Runs this one command; nothing else changes.'),
+  approveReject(
+    'devops',
+    ['Allow once', 'Reject'],
+    'approved',
+    'Runs this one command; nothing else changes.',
+  ),
   approveReject('ceo_permission', ['Allow', 'Deny'], 'rejected', 'Nothing runs until you allow it.'),
-  approveReject('size_exception', ['Approve', 'Reject'], 'approved', 'The architect asked to keep it as one PR.'),
+  approveReject(
+    'size_exception',
+    ['Approve', 'Reject'],
+    'approved',
+    'The architect asked to keep it as one PR.',
+  ),
   {
     key: 'outbound',
     min: 2,
@@ -270,7 +356,8 @@ const SPECS: DeskChoiceSpec[] = [
     }),
   },
   approveReject('ship_release', ['Approve release', 'Reject'], 'approved', (i) =>
-    i.releaseVersion ? `Releases version ${i.releaseVersion} as proposed.` : 'Releases the proposed version.'),
+    i.releaseVersion ? `Releases version ${i.releaseVersion} as proposed.` : 'Releases the proposed version.',
+  ),
   approveReject('platform_deploy_approval', ['Approve', 'Reject'], 'approved', PLATFORM_APPROVAL_REASON),
   approveReject('platform_downtime_approval', ['Approve', 'Reject'], 'approved', PLATFORM_APPROVAL_REASON),
   approveReject('agent_gate', ['Approve', 'Reject'], 'approved', PLATFORM_APPROVAL_REASON),
@@ -281,7 +368,12 @@ const SPECS: DeskChoiceSpec[] = [
     min: 2,
     build: () => ({
       choices: [
-        c('sign', 'Sign it', { via: 'elsewhere', where: 'release_sheet' }, { passkey: true, onWorkstation: false }),
+        c(
+          'sign',
+          'Sign it',
+          { via: 'elsewhere', where: 'release_sheet' },
+          { passkey: true, onWorkstation: false },
+        ),
         dismiss('Not this release'),
       ],
       recommended: rec('sign', 'This release waits only for your signature.'),
@@ -305,9 +397,14 @@ const SPECS: DeskChoiceSpec[] = [
     min: 2,
     build: (i) => ({
       choices: [
-        c('approve', 'Approve', i.holdRelayed === false
-          ? { via: 'elsewhere', where: 'workstation' }
-          : { via: 'workstation_hold', action: 'approve' }, { passkey: !!i.passkey, ...(i.holdRelayed === false ? { onWorkstation: true } : {}) }),
+        c(
+          'approve',
+          'Approve',
+          i.holdRelayed === false
+            ? { via: 'elsewhere', where: 'workstation' }
+            : { via: 'workstation_hold', action: 'approve' },
+          { passkey: !!i.passkey, ...(i.holdRelayed === false ? { onWorkstation: true } : {}) },
+        ),
         c('deny', 'Deny', { via: 'workstation_hold', action: 'deny' }),
       ],
       recommended: rec('deny', 'Nothing runs until you approve it on the computer.'),
@@ -364,14 +461,20 @@ const SPECS: DeskChoiceSpec[] = [
             recommended: rec('approved', 'The phase is done; the follow-ups come from its results.'),
           }
         : {
-            choices: [acknowledged(), c('reopen', 'Reopen phase', { via: 'phase_reopen' }, { note: 'optional' })],
+            choices: [
+              acknowledged(),
+              c('reopen', 'Reopen phase', { via: 'phase_reopen' }, { note: 'optional' }),
+            ],
             recommended: rec('acknowledged', 'The phase is done; nothing else waits on it.'),
           },
   },
   {
     key: 'phase_results',
     min: 1,
-    build: () => ({ choices: [acknowledged()], recommended: rec('acknowledged', 'The results are in; nothing waits on them.') }),
+    build: () => ({
+      choices: [acknowledged()],
+      recommended: rec('acknowledged', 'The results are in; nothing waits on them.'),
+    }),
   },
   {
     key: 'journey_gate',
@@ -390,7 +493,9 @@ const SPECS: DeskChoiceSpec[] = [
     build: (i) => ({
       choices: [
         c('extend', 'Wait 1 more day', { via: 'journey_wait', action: 'extend' }),
-        ...(i.data?.waitKind === 'gate' ? [] : [c('continue', 'Continue the journey', { via: 'journey_wait', action: 'continue' })]),
+        ...(i.data?.waitKind === 'gate'
+          ? []
+          : [c('continue', 'Continue the journey', { via: 'journey_wait', action: 'continue' })]),
         c('cancel', 'Cancel the journey', { via: 'journey_wait', action: 'cancel' }),
       ],
       recommended: rec('extend', 'One more day loses nothing.'),
@@ -400,7 +505,10 @@ const SPECS: DeskChoiceSpec[] = [
     key: 'journey_wait_link',
     min: 1,
     build: () => ({
-      choices: [c('resend', 'Make a new link', { via: 'journey_wait', action: 'resend-link' }), dismiss('Done')],
+      choices: [
+        c('resend', 'Make a new link', { via: 'journey_wait', action: 'resend-link' }),
+        dismiss('Done'),
+      ],
       recommended: rec('resend', 'The client needs a working link to go on.'),
     }),
   },
@@ -412,7 +520,12 @@ const SPECS: DeskChoiceSpec[] = [
     min: 2,
     build: () => ({
       choices: [
-        c('resolved', 'I resolved it: carry on', { via: 'answer', optionId: 'resolved' }, { note: 'optional' }),
+        c(
+          'resolved',
+          'I resolved it: carry on',
+          { via: 'answer', optionId: 'resolved' },
+          { note: 'optional' },
+        ),
         c('retry', 'Let DevOps try again', { via: 'answer', optionId: 'retry' }, { note: 'optional' }),
         c('cancel_card', 'Cancel the card', { via: 'answer', optionId: 'cancel_card' }, { note: 'optional' }),
       ],
@@ -427,7 +540,12 @@ const SPECS: DeskChoiceSpec[] = [
       const ids = new Set(stored.map((s) => s.id));
       const extra = [
         c('cancel_card', 'Cancel the card', { via: 'answer', optionId: 'cancel_card' }, { note: 'optional' }),
-        c('to_ba', 'Send to the BA to split or rework', { via: 'answer', optionId: 'to_ba' }, { note: 'optional' }),
+        c(
+          'to_ba',
+          'Send to the BA to split or rework',
+          { via: 'answer', optionId: 'to_ba' },
+          { note: 'optional' },
+        ),
       ].filter((x) => !ids.has(x.id));
       const choices = [...stored, ...extra];
       return {
@@ -464,8 +582,12 @@ const SPECS: DeskChoiceSpec[] = [
     min: 2,
     build: (i) => ({
       choices: [...storedOptions(i), ownJudgement(), dismiss()],
-      recommended: rec(i.options[0]?.id ?? OWN_JUDGEMENT_CHOICE_ID,
-        i.options[0] ? 'The first option the asker gave.' : 'The asker goes on and notes the assumption on the card.'),
+      recommended: rec(
+        i.options[0]?.id ?? OWN_JUDGEMENT_CHOICE_ID,
+        i.options[0]
+          ? 'The first option the asker gave.'
+          : 'The asker goes on and notes the assumption on the card.',
+      ),
     }),
   },
   {
@@ -473,15 +595,22 @@ const SPECS: DeskChoiceSpec[] = [
     min: 2,
     build: (i) => ({
       choices: [...storedOptions(i), ownJudgement(), dismiss()],
-      recommended: rec(i.options[0]?.id ?? OWN_JUDGEMENT_CHOICE_ID,
-        i.options[0] ? 'The first option the asker gave.' : 'The work goes on and the assumption is noted on the card.'),
+      recommended: rec(
+        i.options[0]?.id ?? OWN_JUDGEMENT_CHOICE_ID,
+        i.options[0]
+          ? 'The first option the asker gave.'
+          : 'The work goes on and the assumption is noted on the card.',
+      ),
     }),
   },
   {
     key: 'budget_paused',
     min: 1,
     build: () => ({
-      choices: [c('override', 'Override for this month', { via: 'budget', action: 'override' }), acknowledged()],
+      choices: [
+        c('override', 'Override for this month', { via: 'budget', action: 'override' }),
+        acknowledged(),
+      ],
       recommended: rec('acknowledged', 'The budget is there to stop spending; raise it only on purpose.'),
     }),
   },
@@ -504,7 +633,10 @@ const SPECS: DeskChoiceSpec[] = [
   {
     key: '*alert',
     min: 1,
-    build: () => ({ choices: [acknowledged()], recommended: rec('acknowledged', 'Seen; nothing else is needed.') }),
+    build: () => ({
+      choices: [acknowledged()],
+      recommended: rec('acknowledged', 'Seen; nothing else is needed.'),
+    }),
   },
 ];
 
@@ -512,15 +644,20 @@ const SPECS: DeskChoiceSpec[] = [
 export const DESK_CHOICE_SPECS: ReadonlyArray<DeskChoiceSpec> = SPECS;
 
 /** Every subkind the registry knows (the list test iterates it). */
-export const DESK_CHOICE_SUBKINDS: readonly string[] = SPECS.map((s) => s.key).filter((k) => !k.startsWith('*'));
+export const DESK_CHOICE_SUBKINDS: readonly string[] = SPECS.map((s) => s.key).filter(
+  (k) => !k.startsWith('*'),
+);
 
 /** Kinds that always ask something (even when not blocking). */
 const ASKING_KINDS: ReadonlySet<string> = new Set(['question', 'escalation', 'tool']);
 
 /** The item asks the owner something: a decision, a blocking item, a question, an escalation or a tool request. */
-export function deskItemAsks(i: Pick<DeskDecisionInput, 'kind' | 'subkind' | 'blocking' | 'isDecision'>): boolean {
+export function deskItemAsks(
+  i: Pick<DeskDecisionInput, 'kind' | 'subkind' | 'blocking' | 'isDecision'>,
+): boolean {
   if (i.kind === 'rating') return false;
-  if (i.subkind === 'phase_proposal' || i.subkind === 'phase_done' || i.subkind === 'journey_gate') return true;
+  if (i.subkind === 'phase_proposal' || i.subkind === 'phase_done' || i.subkind === 'journey_gate')
+    return true;
   if (i.subkind === 'journey_wait_escalated' || i.subkind === 'journey_wait_link') return true;
   return i.isDecision || i.blocking || ASKING_KINDS.has(i.kind);
 }
@@ -593,8 +730,12 @@ export function deskDecisionFor(input: DeskDecisionInput): DeskItemDecision | nu
   const asker = input.recommendation ? built.choices.find((ch) => ch.id === input.recommendation) : undefined;
   if (asker) {
     const reason =
-      oneLine(input.recommendationReason ?? '') || `${input.askerName ?? 'The asker'} recommends this option.`;
-    return { choices: built.choices, recommended: { choiceId: asker.id, reason: oneLine(reason), by: 'asker' } };
+      oneLine(input.recommendationReason ?? '') ||
+      `${input.askerName ?? 'The asker'} recommends this option.`;
+    return {
+      choices: built.choices,
+      recommended: { choiceId: asker.id, reason: oneLine(reason), by: 'asker' },
+    };
   }
   const fallback = built.choices.find((ch) => ch.id === built.recommended.choiceId) ?? built.choices[0];
   return {

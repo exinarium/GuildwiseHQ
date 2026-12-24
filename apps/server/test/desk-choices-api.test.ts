@@ -91,7 +91,12 @@ async function adaNote(deskItemId: string, recommendation?: { text: string; reas
       streamId: streamId.desk(deskItemId),
       event: {
         type: 'DeskItemAnnotated',
-        payload: { deskItemId, note: 'Ada: seen this; context added.', by: { kind: 'system' }, relatedDeskItemIds: [] },
+        payload: {
+          deskItemId,
+          note: 'Ada: seen this; context added.',
+          by: { kind: 'system' },
+          relatedDeskItemIds: [],
+        },
       },
       actor: system,
       scope: scope(),
@@ -99,10 +104,10 @@ async function adaNote(deskItemId: string, recommendation?: { text: string; reas
   ]);
   if (recommendation) {
     const actionId = randomUUID();
-    await q(
-      `UPDATE desk_items SET ceo_recommendation=$2 WHERE id=$1`,
-      [deskItemId, { actionId, option: null, text: recommendation.text, reason: recommendation.reason, confidence: 0.8 }],
-    );
+    await q(`UPDATE desk_items SET ceo_recommendation=$2 WHERE id=$1`, [
+      deskItemId,
+      { actionId, option: null, text: recommendation.text, reason: recommendation.reason, confidence: 0.8 },
+    ]);
   }
 }
 
@@ -138,7 +143,12 @@ describe('Desk API: choices and a recommendation on every item that asks the own
   it.each(cases)('%s/%s: complete choices, kept after an Ada note', async (kind, subkind) => {
     const opts =
       subkind === 'unmapped_ticket' || subkind === 'playbook_workstation' || subkind === 'tester_loop'
-        ? { options: [{ id: randomUUID(), label: 'First' }, { id: randomUUID(), label: 'Second' }] }
+        ? {
+            options: [
+              { id: randomUUID(), label: 'First' },
+              { id: randomUUID(), label: 'Second' },
+            ],
+          }
         : {};
     const id = await created(kind, subkind, opts);
     const before = await find(id);
@@ -154,7 +164,14 @@ describe('Desk API: choices and a recommendation on every item that asks the own
   });
 
   it('workstation_hold: the row gives Approve / Deny with the passkey the server requires', () => {
-    const row = { kind: 'approval', subkind: 'workstation_hold', status: 'open', blocking: true, options: [], data: {} };
+    const row = {
+      kind: 'approval',
+      subkind: 'workstation_hold',
+      status: 'open',
+      blocking: true,
+      options: [],
+      data: {},
+    };
     const d = deskDecisionOf(row, { passkey: true });
     expectComplete(d);
     expect(d?.choices.map((c) => c.id)).toEqual(['approve', 'deny']);
@@ -210,7 +227,11 @@ describe('Desk API: choices and a recommendation on every item that asks the own
     const ada = await created('approval', 'requirement_gap');
     await adaNote(ada, { text: 'Finish anyway', reason: 'Only a doc link is missing.' });
     const item = await find(ada);
-    expect(item.decision.recommended).toEqual({ choiceId: 'approved', reason: 'Only a doc link is missing.', by: 'ada' });
+    expect(item.decision.recommended).toEqual({
+      choiceId: 'approved',
+      reason: 'Only a doc link is missing.',
+      by: 'ada',
+    });
     expect(item.attention).toBe('fyi'); // requirement_gap waits only while its card points at it (no card here)
   });
 

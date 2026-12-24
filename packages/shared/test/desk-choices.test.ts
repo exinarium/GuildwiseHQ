@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ApprovalSendBackRequestSchema,
   DESK_CHOICE_SPECS,
-  DESK_DEFAULT_NOTE,
   DESK_CHOICE_SUBKINDS,
+  DESK_DEFAULT_NOTE,
   type DeskDecisionInput,
   DeskItemDecisionSchema,
   DeskItemKind,
@@ -12,8 +12,8 @@ import {
   PHASE_DESK_SUBKIND,
   PLATFORM_DESK_SUBKIND,
   QaSendBackRequestSchema,
-  ReopenPhaseRequestSchema,
   RELEASE_SIGNATURE_SUBKIND,
+  ReopenPhaseRequestSchema,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
 } from '../src/index.ts';
@@ -74,7 +74,11 @@ const KIND_OF: Record<string, DeskItemKind> = {
   release_failed: 'alert',
 };
 
-function input(kind: DeskItemKind, subkind: string | null, over: Partial<DeskDecisionInput> = {}): DeskDecisionInput {
+function input(
+  kind: DeskItemKind,
+  subkind: string | null,
+  over: Partial<DeskDecisionInput> = {},
+): DeskDecisionInput {
   return {
     kind,
     subkind,
@@ -154,12 +158,20 @@ describe('deskDecisionFor', () => {
         ada: { option: null, text: 'Finish anyway', reason: 'Only a doc link is missing.\nMore text.' },
       }),
     );
-    expect(d?.recommended).toEqual({ choiceId: 'approved', reason: 'Only a doc link is missing.', by: 'ada' });
+    expect(d?.recommended).toEqual({
+      choiceId: 'approved',
+      reason: 'Only a doc link is missing.',
+      by: 'ada',
+    });
   });
 
   it("uses the asker's recommendation with its reason", () => {
     const d = deskDecisionFor(
-      input('question', null, { recommendation: 'o2', recommendationReason: 'Cheaper.', askerName: 'Barbara' }),
+      input('question', null, {
+        recommendation: 'o2',
+        recommendationReason: 'Cheaper.',
+        askerName: 'Barbara',
+      }),
     );
     expect(d?.recommended).toEqual({ choiceId: 'o2', reason: 'Cheaper.', by: 'asker' });
     const plain = deskDecisionFor(input('question', null, { recommendation: 'o1', askerName: 'Barbara' }));
@@ -200,15 +212,21 @@ describe('deskDecisionFor', () => {
   });
 
   it('recommends a tool on the trusted list and declines one off it', () => {
-    expect(deskDecisionFor(input('tool', null, { data: { onList: true } }))?.recommended.choiceId).toBe('approved');
-    expect(deskDecisionFor(input('tool', null, { data: { onList: false } }))?.recommended.choiceId).toBe('rejected');
+    expect(deskDecisionFor(input('tool', null, { data: { onList: true } }))?.recommended.choiceId).toBe(
+      'approved',
+    );
+    expect(deskDecisionFor(input('tool', null, { data: { onList: false } }))?.recommended.choiceId).toBe(
+      'rejected',
+    );
   });
 });
 
 describe('optional notes', () => {
   it('a send back, a QA send back and a phase reopen need no text; the default is recorded', () => {
     expect(ApprovalSendBackRequestSchema.parse({})).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
-    expect(ApprovalSendBackRequestSchema.parse({ comment: '  ' })).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
+    expect(ApprovalSendBackRequestSchema.parse({ comment: '  ' })).toEqual({
+      comment: DESK_DEFAULT_NOTE.sendBack,
+    });
     expect(ApprovalSendBackRequestSchema.parse({ comment: 'Missing X' })).toEqual({ comment: 'Missing X' });
     expect(QaSendBackRequestSchema.parse({})).toEqual({ comment: DESK_DEFAULT_NOTE.sendBack });
     expect(ReopenPhaseRequestSchema.parse({})).toEqual({ reason: DESK_DEFAULT_NOTE.reopen });

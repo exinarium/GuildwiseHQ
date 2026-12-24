@@ -16,7 +16,11 @@ export interface DeskDecisionLive {
  */
 export function deskDecisionOf(r: Row, live: DeskDecisionLive = {}): DeskItemDecision | null {
   const data = (r.data && typeof r.data === 'object' ? r.data : {}) as Record<string, unknown>;
-  const ceo = r.ceo_recommendation as { option?: string | null; text?: string | null; reason?: string } | null;
+  const ceo = r.ceo_recommendation as {
+    option?: string | null;
+    text?: string | null;
+    reason?: string;
+  } | null;
   return deskDecisionFor({
     kind: r.kind,
     subkind: r.subkind ?? null,

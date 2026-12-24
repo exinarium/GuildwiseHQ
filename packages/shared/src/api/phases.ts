@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { DESK_DEFAULT_NOTE } from '../desk/choices.ts';
 import { StoredCompletionAction } from '../cards/types.ts';
 import { DeployKeyDtoSchema, ReachabilityDtoSchema } from '../delivery/connect.ts';
+import { DESK_DEFAULT_NOTE } from '../desk/choices.ts';
 import {
   BaTaskKind,
   BaTaskStatus,
