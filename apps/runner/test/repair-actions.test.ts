@@ -5,6 +5,8 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -15,7 +17,7 @@ import { recordDevopsAudit } from '../src/devops/audit.ts';
 import { repairAuditFile } from '../src/devops/repair/audit.ts';
 import { pruneBackups } from '../src/devops/repair/backup.ts';
 import { markWorktree, statusPath, unquoteGitPath } from '../src/devops/repair/marks.ts';
-import { repairCardOf, repairDepsFor } from '../src/devops/repair/rpc.ts';
+import { repairCardOf, repairDepsFor, runnerInstallRoots } from '../src/devops/repair/rpc.ts';
 import { runRepair } from '../src/devops/repair/service.ts';
 import type { RepairDeps } from '../src/devops/repair/types.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
@@ -685,11 +687,42 @@ describe('repair: the rpc of a DevOps shift', () => {
     expect(d.isDevops).toBe(true);
     expect(d.by).toEqual({ shiftId: 'shift-1', agentId: 'agent-1', requestId: 'req-1' });
     expect(d.protectedBranches).toContain('development');
-    expect(d.privateRoots).toEqual(['/data', '/policy']);
+    expect(d.privateRoots).toEqual(['/data', '/policy', ...runnerInstallRoots()]);
     expect(d.guard.secretRoots).toContain('/data/secrets');
     expect(repairDepsFor({ ...host, msg: msg({ agent: { agentId: 'a', isDevops: false } }) }).isDevops).toBe(
       false,
     );
+  });
+
+  it("puts the runner's own installation folder on the sign_in refusal list", () => {
+    const host = {
+      dataDir: '/data',
+      worktreesRoot: '/data/worktrees',
+      policyRoot: '/policy',
+      ledger: BranchLedger.forRoot(tmp()),
+      readOnlyScan: false,
+      cardShiftActive: () => false,
+    };
+    expect(repairDepsFor({ ...host, msg: msg(), installRoots: ['/opt/runner'] }).privateRoots).toEqual([
+      '/data',
+      '/policy',
+      '/opt/runner',
+    ]);
+    // an installed layout: <root>/<version>/aom-runner/dist/aom-runner.mjs with <root>/current pointing at it
+    const root = tmp('aom-install-');
+    const pkg = join(root, '1.2.3', 'aom-runner');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'dist', 'aom-runner.mjs'), '');
+    symlinkSync(pkg, join(root, 'current'));
+    expect(runnerInstallRoots(join(pkg, 'dist', 'aom-runner.mjs'))).toEqual([realpathSync(root)]);
+    // any other entry: the package folder it runs from
+    const other = tmp('aom-checkout-');
+    mkdirSync(join(other, 'runner', 'dist'), { recursive: true });
+    writeFileSync(join(other, 'runner', 'dist', 'cli.mjs'), '');
+    expect(runnerInstallRoots(join(other, 'runner', 'dist', 'cli.mjs'))).toEqual([
+      join(realpathSync(other), 'runner'),
+    ]);
+    expect(runnerInstallRoots(join(other, 'missing.mjs'))).toEqual([]);
   });
 
   it('drops repair entries the guard hook sends (only the runner writes them)', () => {
