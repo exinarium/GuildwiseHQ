@@ -1316,7 +1316,6 @@ async function shiftReadRepos(
 
 const DEVOPS_MAX_SHIFT_MINUTES = 30;
 
-/** The card a DevOps request was filed for: fields, project, repository and the latest comments (oldest first). */
 /**
  * What `restart-check` may run for a card (GWP-598): the repository's confirmed checks, its unit suites and the built-in
  * assistant pack check, from the same functions as the handoff checks. Never E2E or integration suites.
@@ -1330,6 +1329,7 @@ export function repairChecksOf(project: Record<string, unknown>, repoId: string)
   ].slice(0, 50);
 }
 
+/** The card a DevOps request was filed for: fields, project, repository and the latest comments (oldest first). */
 export async function devopsCardBrief(
   ctx: Ctx,
   cardId: string,
@@ -1337,7 +1337,10 @@ export async function devopsCardBrief(
 ): Promise<DevopsShift['card'] | undefined> {
   const card = await one(ctx.pool, 'SELECT * FROM cards WHERE id=$1 AND org_id=$2', [cardId, orgId]);
   if (!card) return undefined;
-  const project = await one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [card.project_id]);
+  // integration_tests: the restartable checks (repairChecksOf); nothing else of the project row reaches the brief
+  const project = await one(ctx.pool, 'SELECT key, name, working_branch, integration_tests FROM projects WHERE id=$1', [
+    card.project_id,
+  ]);
   const repo = card.repo_id
     ? await one(
         ctx.pool,
