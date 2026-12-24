@@ -1,0 +1,563 @@
+import { mkdirSync, rmSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { join } from 'node:path';
+import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { apiAs, inviteAndAccept } from '../support/api.ts';
+import { q, waitFor } from '../support/db.ts';
+import { ADMIN, BASE_URL, paths, runEmail, shotPath } from '../support/env.ts';
+import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { git } from '../support/vault.ts';
+
+// The merge check before finalize: a merge card of a lane that ran green on the working branch alone waits in the queue
+// of its working branch ('checking') and lands only when its check is green, with exactly the tested tree; a red card
+// goes back to Build with the failing tests and the log and never reaches the working branch; a job that ends on the
+// service's limit pauses the lane with one Desk item, and answering it on the Desk page tests the waiting card again.
+// One user, one paired runner (mock runtime) on the toy repo, a builder and a reviewer. The merge-check service on the
+// runner is a scripted stand-in on the service's socket (HTTP over a Unix socket, the real service's API): the real
+// runner announces merge-check:1 because the socket exists, hands it every `mergecheck.run` job and lands a green chain
+// itself with `mergecheck.land` (no rebase, final tree compared with the tested one, one push).
+test.describe.configure({ mode: 'serial', timeout: 240_000 });
+
+const OWNER = { email: runEmail('mergeq'), name: 'E2E MergeQ', password: 'mergeq-password-12345' };
+const HOME = paths.runnerHome('mergeq');
+const SOCKET = join(HOME, 'merge-check', 'sock', 'service.sock');
+let page: Page;
+let api: APIRequestContext;
+let projectId: string;
+let repoId: string;
+
+// ------------------------------------------------------------------------------------- the scripted merge-check service
+
+type Verdict = 'pass' | 'fail' | 'limit' | 'hold';
+interface Job {
+  jobId: string;
+  purpose: 'merge' | 'request' | 'baseline';
+  base: { branch: string; commit: string };
+  merges: Array<{ ref: string; branch: string; commit: string }>;
+  tests: Array<{ suite: { name: string } }>;
+}
+interface Held {
+  job: Job;
+  view: Record<string, unknown>;
+  logs: Record<string, string>;
+}
+
+/** The failing test of the red card and the line of its full log that must reach the card. */
+const FAILING = { file: 'test/total.test.js', name: 'adds the shipping fee' };
+const LOG_LINE = 'AssertionError: expected 12 to equal 15 (full log line from the merge check)';
+
+class FakeService {
+  readonly jobs = new Map<string, Held>();
+  /** Every job as it arrived, in order. */
+  readonly arrived: Job[] = [];
+  /** What the next job gets; per card ref (a job with that card merged), else `byDefault`. */
+  readonly byRef = new Map<string, Verdict>();
+  byDefault: Verdict = 'pass';
+  private server: Server | null = null;
+
+  verdictFor(job: Job): Verdict {
+    for (const m of job.merges) {
+      const v = this.byRef.get(m.ref);
+      if (v) return v;
+    }
+    return this.byDefault;
+  }
+
+  /** What the real service would test: the merges onto the base, in order, in the runner's clone of the toy repo. */
+  private tested(job: Job): {
+    base: string;
+    merges: Array<{ ref: string; commit: string }>;
+    commit: string;
+    tree: string;
+  } {
+    let tree = git(paths.toyClone, 'rev-parse', `${job.base.commit}^{tree}`).trim();
+    let head = job.base.commit;
+    for (const m of job.merges) {
+      tree = git(paths.toyClone, 'merge-tree', '--write-tree', head, m.commit)
+        .trim()
+        .split('\n')[0] as string;
+      head = git(
+        paths.toyClone,
+        'commit-tree',
+        tree,
+        '-p',
+        head,
+        '-p',
+        m.commit,
+        '-m',
+        `merge-check ${m.ref}`,
+      ).trim();
+    }
+    return {
+      base: job.base.commit,
+      merges: job.merges.map((m) => ({ ref: m.ref, commit: m.commit })),
+      commit: head,
+      tree,
+    };
+  }
+
+  private finish(h: Held, verdict: Exclude<Verdict, 'hold'>): void {
+    const now = Date.now();
+    const name = h.job.tests[0]?.suite.name ?? 'unit';
+    const failed = verdict === 'fail';
+    const result =
+      verdict === 'limit'
+        ? {
+            jobId: h.job.jobId,
+            status: 'timed_out',
+            reason: 'the job ran out of its time limit',
+            reasonKind: 'limit',
+            tested: null,
+            conflict: null,
+            suites: [],
+          }
+        : {
+            jobId: h.job.jobId,
+            status: 'done',
+            reason: null,
+            reasonKind: null,
+            tested: this.tested(h.job),
+            conflict: null,
+            suites: [
+              {
+                name,
+                outcome: failed ? 'failed' : 'passed',
+                reason: null,
+                passed: 7,
+                failed: failed ? 1 : 0,
+                skipped: 0,
+                durationMs: 1200,
+                failing: failed ? [FAILING] : [],
+                outputTail: failed ? `FAIL ${FAILING.file} > ${FAILING.name}` : null,
+                log: failed ? 'unit.log' : null,
+              },
+            ],
+          };
+    if (failed) h.logs['unit.log'] = `RUN ${FAILING.file}\n${LOG_LINE}\n`;
+    h.view = {
+      ...h.view,
+      state: 'done',
+      position: null,
+      result: { ...result, attempts: 1, startedAt: now - 1200, finishedAt: now, durationMs: 1200 },
+    };
+  }
+
+  private async body(req: IncomingMessage): Promise<unknown> {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
+  }
+
+  async listen(): Promise<void> {
+    mkdirSync(join(SOCKET, '..'), { recursive: true, mode: 0o700 });
+    rmSync(SOCKET, { force: true });
+    this.server = createServer(async (req, res) => {
+      const json = (status: number, b: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(b));
+      };
+      const url = new URL(req.url ?? '/', 'http://service');
+      const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // v1, jobs, <id>, logs, <name>
+      if (url.pathname === '/v1/health')
+        return json(200, { version: 'e2e', packageDir: '', unavailable: null });
+      if (req.method === 'POST' && url.pathname === '/v1/jobs') {
+        const job = (await this.body(req)) as Job;
+        const h: Held = {
+          job,
+          logs: {},
+          view: {
+            jobId: job.jobId,
+            state: 'running',
+            position: null,
+            acceptedAt: Date.now(),
+            startedAt: Date.now(),
+            attempts: 1,
+            result: null,
+          },
+        };
+        this.jobs.set(job.jobId, h);
+        this.arrived.push(job);
+        const v = this.verdictFor(job);
+        if (v !== 'hold') this.finish(h, v);
+        return json(202, h.view);
+      }
+      if (req.method === 'GET' && url.pathname === '/v1/jobs')
+        return json(
+          200,
+          [...this.jobs.values()].map((h) => h.view),
+        );
+      const h = parts[2] ? this.jobs.get(parts[2]) : undefined;
+      if (!h) return json(404, { error: 'no such job' });
+      if (req.method === 'DELETE') {
+        h.view = { ...h.view, state: 'done' };
+        return json(202, { cancelled: true });
+      }
+      if (parts[3] === 'logs') {
+        const text = h.logs[parts[4] ?? ''];
+        if (text === undefined) return json(404, { error: 'no such log' });
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        return res.end(text);
+      }
+      // a long poll: up to a second for the job to end
+      const until = Date.now() + Math.min(Number(url.searchParams.get('waitMs') ?? 0), 1000);
+      while (h.view.state !== 'done' && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+      return json(200, h.view);
+    });
+    await new Promise<void>((resolve) => this.server?.listen(SOCKET, resolve));
+  }
+
+  /** Ends a held job now. */
+  release(jobId: string, verdict: Exclude<Verdict, 'hold'>): void {
+    const h = this.jobs.get(jobId);
+    if (h) this.finish(h, verdict);
+  }
+
+  close(): Promise<void> {
+    return new Promise((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+  }
+}
+
+const service = new FakeService();
+const jobsWith = (ref: string) => service.arrived.filter((j) => j.merges.some((m) => m.ref === ref));
+const waitJob = (what: string, pred: (j: Job) => boolean, ms = 60_000) =>
+  waitFor(
+    what,
+    async () => service.arrived.find(pred) ?? null,
+    (j) => !!j,
+    ms,
+  ) as Promise<Job>;
+
+// ----------------------------------------------------------------------------------------------------------- helpers
+
+interface CardRow {
+  id: string;
+  ref: string;
+  stage: string;
+  status: string;
+  finalize_state: string | null;
+  head_sha: string | null;
+}
+const card = async (ref: string) => (await q<CardRow>('SELECT * FROM cards WHERE ref=$1', [ref]))[0];
+const waitCard = async (ref: string, what: string, pred: (c: CardRow | undefined) => boolean, ms = 120_000) =>
+  (await waitFor(`${ref} ${what}`, () => card(ref), pred, ms)) as CardRow;
+const thread = async (cardId: string) =>
+  (
+    await q<{ body: string }>(
+      'SELECT body FROM thread_messages WHERE thread_id=$1 ORDER BY created_at, event_seq',
+      [cardId],
+    )
+  ).map((m) => m.body);
+const entries = (cardId: string) =>
+  q<{ status: string; branch: string }>('SELECT status, branch FROM merge_check_entries WHERE card_id=$1', [
+    cardId,
+  ]);
+const lane = async () =>
+  (
+    await q<{ armed: boolean; paused: boolean }>(
+      'SELECT armed, paused FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2',
+      [projectId, repoId],
+    )
+  )[0];
+const pauseItems = () =>
+  q<{ id: string; title: string; status: string }>(
+    `SELECT id, title, status FROM desk_items WHERE project_id=$1 AND subkind='merge_check_paused' ORDER BY created_at`,
+    [projectId],
+  );
+const originMain = () => git(paths.origin, 'rev-parse', 'main').trim();
+const onOrigin = (ref: string): boolean => {
+  try {
+    git(paths.origin, 'cat-file', '-e', `main:.guildwise-mock/${ref}.txt`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function createCard(title: string) {
+  const res = await api.post('/api/cards', {
+    data: {
+      projectId,
+      title,
+      cardType: 'feature',
+      repoId,
+      completionAction: 'merge',
+      fields: {
+        context: 'The toy project adds a shipping fee.',
+        affectedAreas: 'index.js',
+        constraints: 'Keep the fee in one place.',
+        testPlan: 'Run the unit tests',
+        requirements: 'Add the fee.',
+        acceptanceCriteria: ['The fee is added'],
+      },
+      specify: true,
+    },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  const body = await res.json();
+  // specified at once: nothing required is missing
+  expect(body.missing ?? body.card?.missing ?? []).toEqual([]);
+  return body.card as { id: string; ref: string };
+}
+
+/** Reviewed, then waiting in Finalize for the owner (no BA and no tester on this team). */
+async function atFinalize(ref: string): Promise<CardRow> {
+  const reviewed = await waitCard(
+    ref,
+    'reviewed',
+    (c) => !!c && ['test', 'finalize'].includes(c.stage) && c.status !== 'running',
+    180_000,
+  );
+  if (reviewed.stage !== 'finalize' || reviewed.status !== 'queued') {
+    const move = await api.post(`/api/cards/${reviewed.id}/move`, {
+      data: { toStage: 'finalize', reason: 'tested elsewhere in this spec' },
+    });
+    expect(move.ok(), await move.text()).toBeTruthy();
+  }
+  return waitCard(ref, 'queued in Finalize', (c) => c?.stage === 'finalize' && c.status === 'queued', 30_000);
+}
+
+async function pressFinalize(ref: string): Promise<void> {
+  await page.goto(`/cards/${ref}`);
+  const panel = page.getByTestId('finalize-panel');
+  await expect(panel.getByTestId('finalize-plain-action')).toContainText('straight into main');
+  await panel.getByTestId('finalize-button').click();
+}
+
+// ------------------------------------------------------------------------------------------------------------- tests
+
+const refs: { arming: string; waiting: string; red: string } = { arming: '', waiting: '', red: '' };
+const ids: { arming: string; waiting: string; red: string } = { arming: '', waiting: '', red: '' };
+
+test.beforeAll(async ({ browser }) => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  await inviteAndAccept(admin, OWNER);
+  api = await apiAs(OWNER.email, OWNER.password);
+  page = await (await browser.newContext({ storageState: await api.storageState() })).newPage();
+});
+
+test.afterAll(async () => {
+  await service.close();
+});
+
+test('setup: the merge-check service socket, a paired mock runner that announces merge-check:1, project MCQ on the toy repo', async () => {
+  await service.listen();
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
+  pairRunner(BASE_URL, code, 'Merge Check Box', HOME);
+  addRepoRoot(paths.repoRoot, HOME);
+  startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
+  const ws = await waitFor(
+    'runner connected',
+    async () =>
+      (await (await api.get('/api/workstations')).json()).workstations as Array<{
+        id: string;
+        connected: boolean;
+      }>,
+    (w) => w[0]?.connected === true,
+    30_000,
+  );
+  const workstationId = ws[0]?.id as string;
+  // the runner offers the merge check only because the service's socket exists
+  const caps = await waitFor(
+    'the merge-check capabilities',
+    async () =>
+      (
+        await q<{ capabilities: string[] }>(
+          'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
+          [workstationId],
+        )
+      )[0]?.capabilities ?? [],
+    (c) => c.includes('merge-check:1') && c.includes('merge-check-land:1'),
+    30_000,
+  );
+  expect(caps).toContain('merge-check:1');
+  const proj = await api.post('/api/projects', { data: { key: 'MCQ', name: 'Merge check queue project' } });
+  expect(proj.status(), await proj.text()).toBe(201);
+  projectId = (await proj.json()).project.id;
+  expect((await api.put(`/api/projects/${projectId}/manual-qa`, { data: { enabled: false } })).status()).toBe(
+    200,
+  );
+  const add = await api.post(`/api/projects/${projectId}/repos`, {
+    data: { name: 'toy', remoteUrl: paths.origin, workingBranch: 'main' },
+  });
+  expect(add.status(), await add.text()).toBe(201);
+  repoId = (await add.json()).repos[0].id;
+  await waitFor(
+    'the workstation holds the toy repo',
+    async () => (await (await api.get('/api/workstations')).json()).workstations[0].repos.length,
+    (n) => n === 1,
+    30_000,
+  );
+  for (const [name, roleKey] of [
+    ['Mira', 'builder'],
+    ['Quin', 'reviewer'],
+  ] as const) {
+    const hire = await api.post('/api/agents', {
+      data: { name, roleKey, seniority: 'senior', workstationId, projectId, runtime: 'mock' },
+    });
+    expect(hire.status(), `${name}: ${await hire.text()}`).toBe(201);
+  }
+});
+
+test('three merge cards reach Finalize; the project gets one confirmed unit suite', async () => {
+  test.setTimeout(600_000);
+  const a = await createCard('Arming card');
+  const b = await createCard('Waiting card');
+  const c = await createCard('Red card');
+  refs.arming = a.ref;
+  refs.waiting = b.ref;
+  refs.red = c.ref;
+  ids.arming = a.id;
+  ids.waiting = b.id;
+  ids.red = c.id;
+  for (const ref of [a.ref, b.ref, c.ref]) await atFinalize(ref);
+  // one confirmed unit suite of the toy repo: what the merge check runs (set once the cards are built)
+  const url = `/api/projects/${projectId}/integration-tests`;
+  const settings = (await (await api.get(url)).json()).settings as Record<string, unknown>;
+  const put = await api.put(url, {
+    data: {
+      settings: {
+        ...settings,
+        suites: [
+          {
+            name: 'unit',
+            repoId,
+            cwd: '.',
+            cmd: ['npm', 'test'],
+            kind: 'unit',
+            timeoutMin: 10,
+            handoffCmd: ['npx', 'vitest', 'related', '--run', '{files}'],
+            handoffTimeoutMin: 5,
+            confirmed: true,
+          },
+        ],
+      },
+    },
+  });
+  expect(put.status(), await put.text()).toBe(200);
+  // the run after the merge is the switch of another change; off here so only the merge check runs suites
+  await q('UPDATE projects SET post_merge_units=false WHERE id=$1', [projectId]);
+  expect(
+    (
+      await q<{ merge_check_enabled: boolean }>('SELECT merge_check_enabled FROM projects WHERE id=$1', [
+        projectId,
+      ])
+    )[0]?.merge_check_enabled,
+  ).toBe(true);
+});
+
+test('the first card of a lane lands as today and arms the lane with a job of the working branch alone', async () => {
+  const before = originMain();
+  await pressFinalize(refs.arming);
+  await waitCard(refs.arming, 'done', (x) => x?.status === 'done');
+  expect(onOrigin(refs.arming)).toBe(true);
+  expect(originMain()).not.toBe(before);
+  expect(await entries(ids.arming)).toHaveLength(0);
+  const baseline = await waitJob('the baseline job', (j) => j.purpose === 'baseline');
+  expect(baseline.merges).toEqual([]);
+  expect(baseline.tests.map((t) => t.suite.name)).toEqual(['unit']);
+  await waitFor('the lane armed', lane, (l) => l?.armed === true, 30_000);
+});
+
+test('a card of an armed lane waits in the queue (checking) and does not land; a job that ends on the limit pauses the lane with one Desk item', async () => {
+  service.byRef.set(refs.waiting, 'limit');
+  const before = originMain();
+  await pressFinalize(refs.waiting);
+  const queued = await waitCard(refs.waiting, 'checking', (x) => x?.finalize_state === 'checking', 30_000);
+  expect(queued.stage).toBe('finalize');
+  const job = await waitJob('the job of the waiting card', (j) =>
+    j.merges.some((m) => m.ref === refs.waiting),
+  );
+  expect(job.purpose).toBe('merge');
+  expect(job.merges.map((m) => m.ref)).toEqual([refs.waiting]);
+  // the runner filled in origin's tip as the base
+  expect(job.base.commit).toBe(before);
+  await waitFor('the lane paused', lane, (l) => l?.paused === true, 60_000);
+  const items = await pauseItems();
+  expect(items).toHaveLength(1);
+  expect(items[0]?.status).toBe('open');
+  expect(items[0]?.title).toBe('The merge check of main is paused');
+  // nothing landed untested: the card still waits, origin is unchanged
+  const waiting = await card(refs.waiting);
+  expect(waiting?.status).not.toBe('done');
+  expect(waiting?.finalize_state).toBe('checking');
+  expect((await entries(ids.waiting))[0]?.status).toBe('queued');
+  expect(originMain()).toBe(before);
+  expect(onOrigin(refs.waiting)).toBe(false);
+  expect(jobsWith(refs.waiting)).toHaveLength(1);
+  expect(await thread(ids.waiting)).toEqual(
+    expect.arrayContaining([expect.stringContaining('In the merge check queue of main, place 1')]),
+  );
+});
+
+test('"It is fixed: test again" on the Desk page resumes the lane: the waiting card is tested and lands with exactly the tested tree', async () => {
+  service.byRef.set(refs.waiting, 'pass');
+  const [item] = await pauseItems();
+  await page.goto('/desk');
+  await page.getByTestId('desk-list').getByRole('button', { name: item?.title, exact: true }).click();
+  const article = page.getByRole('article', { name: item?.title });
+  await expect(article).toBeVisible();
+  await expect(article).toContainText('nothing lands untested');
+  await page.screenshot({ path: shotPath('merge-check-paused-desk.png'), fullPage: true });
+  const fixed = article.getByRole('radio', { name: /^It is fixed: test again/ });
+  await fixed.check();
+  await expect(fixed).toBeChecked();
+  await article.getByRole('button', { name: 'Answer' }).click();
+  await expect(article).toHaveCount(0);
+  await waitFor('the item answered', pauseItems, (xs) => xs[0]?.status === 'answered', 30_000);
+  await waitFor('the lane resumed', lane, (l) => l?.paused === false, 30_000);
+  // a new job for the waiting card
+  await waitFor(
+    'a second job of the waiting card',
+    async () => jobsWith(refs.waiting).length,
+    (n) => n >= 2,
+    60_000,
+  );
+  const second = jobsWith(refs.waiting)[1] as Job;
+  await waitCard(refs.waiting, 'done', (x) => x?.status === 'done');
+  expect(onOrigin(refs.waiting)).toBe(true);
+  // exactly the tested result landed: origin's main has the tested tree on top of the tested base
+  const tested = service.jobs.get(second.jobId)?.view.result as { tested: { base: string; tree: string } };
+  expect(git(paths.origin, 'rev-parse', 'main^{tree}').trim()).toBe(tested.tested.tree);
+  expect(git(paths.origin, 'rev-parse', 'main^1').trim()).toBe(tested.tested.base);
+  expect((await entries(ids.waiting))[0]?.status).toBe('landed');
+  // only one open pause item was ever made for this lane
+  expect((await pauseItems()).filter((i) => i.status === 'open')).toHaveLength(0);
+});
+
+test('a red card never reaches the working branch: it goes back to Build with the failing test and the log on the card', async () => {
+  service.byRef.set(refs.red, 'fail');
+  const before = originMain();
+  await pressFinalize(refs.red);
+  await waitCard(
+    refs.red,
+    'checking',
+    (x) => x?.finalize_state === 'checking' || x?.stage === 'build',
+    30_000,
+  );
+  await waitFor(
+    'the red card back in Build',
+    async () =>
+      (
+        await q<{ to_stage: string }>(
+          `SELECT t.to_stage FROM card_transitions t WHERE t.card_id=$1 AND t.from_stage='finalize' ORDER BY t.id`,
+          [ids.red],
+        )
+      ).map((t) => t.to_stage),
+    (s) => s.includes('build'),
+    120_000,
+  );
+  expect(originMain()).toBe(before);
+  expect(onOrigin(refs.red)).toBe(false);
+  const failed = await waitFor(
+    'the failure on the card',
+    () => thread(ids.red),
+    (t) => t.some((b) => b.includes(FAILING.name)) && t.some((b) => b.includes(LOG_LINE)),
+    30_000,
+  );
+  expect(failed.join('\n')).toContain(FAILING.file);
+  const e = await q<{ status: string }>('SELECT status FROM merge_check_entries WHERE card_id=$1', [ids.red]);
+  expect(e.map((x) => x.status)).not.toContain('landed');
+  // every job that merged the red card was red, and no landing of it reached origin
+  expect(jobsWith(refs.red).length).toBeGreaterThanOrEqual(1);
+});
