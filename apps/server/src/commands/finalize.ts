@@ -38,6 +38,7 @@ import { involvementLevelOf, involvementSwitch } from '../ceo/involvement.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { dependencyRefs, orderGate } from '../dispatcher/dependencies.ts';
 import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -236,6 +237,28 @@ export function finalizeNaming(
   };
 }
 
+/**
+ * Why the card may not land now because of its order (null when it may): a dependency of any kind that has not landed,
+ * or an 'only the order' dependency that landed after the card was verified (it is checked again with that code first).
+ */
+export async function orderGateRefusal(
+  db: Queryable,
+  card: Row,
+): Promise<{ code: 'waits_for_dependency' | 'dependency_recheck_due'; message: string } | null> {
+  const g = await orderGate(db, card as { id: string });
+  if (g.waitingFor.length)
+    return {
+      code: 'waits_for_dependency',
+      message: `${card.ref} waits for ${dependencyRefs(g.waitingFor)} to land before it merges`,
+    };
+  if (g.recheck.length)
+    return {
+      code: 'dependency_recheck_due',
+      message: `${dependencyRefs(g.recheck)} landed after ${card.ref} was reviewed: ${card.ref} is checked again with that code before it merges`,
+    };
+  return null;
+}
+
 /** `finalize.execute` for the card's home workstation (the runner executes the completion action; no agent). */
 export async function queueExecute(
   tx: Tx,
@@ -243,6 +266,9 @@ export async function queueExecute(
   action: CompletionAction,
   opts: { expectedSha?: string | undefined } = {},
 ): Promise<string> {
+  // Every landing path comes here: a card never lands before a card it depends on, nor untested after it landed.
+  const held = await orderGateRefusal(tx, card);
+  if (held) throw conflict(held.code, held.message);
   if (!card.home_workstation_id || !card.repo_id || !card.branch_name)
     throw conflict('no_worktree', 'the card has no worktree on a workstation to finalize from');
   const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [card.repo_id])) as Row;
@@ -653,6 +679,8 @@ export async function requestFinalize(
     const inherited = await effectiveCompletionAction(tx, card);
     const action: CompletionAction | null = req.action ?? inherited;
     if (!action) throw conflict('no_completion_action', 'the card has no completion action');
+    const held = await orderGateRefusal(tx, card);
+    if (held) throw conflict(held.code, held.message);
     // code kept on a computer has no pull requests: never queue one against the local origin
     if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
     // The review and test verdicts are for one commit: a branch that moved since goes back, nothing is landed.
@@ -742,6 +770,32 @@ export async function requestFinalize(
   return out;
 }
 
+/**
+ * A desk approval that cannot land because of the card's order: the finalize attempt ends (`FinalizeFailed`, the card
+ * returns to the Finalize queue, where the dispatcher holds it until its order allows), with a note on the thread.
+ */
+function orderHeldEvents(
+  card: Row,
+  action: CompletionAction,
+  message: string,
+  deskItemId: string,
+  actor: AppendInput['actor'],
+  scope: AppendInput['scope'],
+): AppendInput[] {
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'FinalizeFailed',
+        payload: { cardId: card.id, action, error: message, conflictedFiles: [], deskItemId },
+      },
+      actor,
+      scope,
+    },
+    cardMessage(card, { kind: 'system' }, 'system', `Not merged: ${message}.`),
+  ];
+}
+
 /** Desk resolution of a large-merge approval (called inside the desk resolve transaction). */
 export async function resolveLargeMergeIn(
   ctx: Ctx,
@@ -757,6 +811,11 @@ export async function resolveLargeMergeIn(
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const scope = projectScope(card.org_id, card.project_id);
   if (resolution === 'approved') {
+    const held = await orderGateRefusal(tx, card);
+    if (held) {
+      await ctx.store.append(orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope), { tx });
+      return null;
+    }
     // The approval waited, so the verdicts are checked again (lean and classic); a classic landing is bound to their commit.
     let expectedSha = opts.expectedSha;
     if (!expectedSha) {
@@ -899,6 +958,11 @@ export async function resolveRequirementGapIn(
     return null;
   }
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
+  const held = await orderGateRefusal(tx, card);
+  if (held) {
+    await ctx.store.append(orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope), { tx });
+    return null;
+  }
   const created: {
     text: string;
     kind: 'requirement' | 'acceptance';

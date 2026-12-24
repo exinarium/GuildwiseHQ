@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DependencyKind } from '../cards/dependency-kind.ts';
 import { StoredBuildEvidenceSchema } from '../cards/lean-v6.ts';
 import { NeedsSplitReason, StoredNeedsSplitProposalSchema } from '../cards/needs-split.ts';
 import {
@@ -35,6 +36,8 @@ export const CardChangesSchema = z
     riskTier: RiskTier.nullable(),
     riskTierOverridden: z.boolean(),
     dependencies: z.array(Id),
+    /** The kind of the named orders (new ones and changed ones); an order not named keeps its kind, a new one is `code`. */
+    dependencyKinds: z.record(Id, DependencyKind),
     ownerUserId: Id,
     /** Run the investigate & design stage (architect) before build. */
     designNeeded: z.boolean(),
@@ -89,6 +92,8 @@ export const cardEvents = [
       completionAction: StoredCompletionAction.optional(),
       riskTier: RiskTier.optional(),
       dependencies: z.array(Id).default([]),
+      /** The kind of each dependency; a dependency not named here is `code` (needs the code). */
+      dependencyKinds: z.record(Id, DependencyKind).optional(),
       requiredCapabilities: z.array(z.string()).default([]),
       /** A regression card of a phase follow-up runs where the local stack was deployed. */
       homeWorkstationId: Id.optional(),
@@ -401,6 +406,19 @@ export const cardEvents = [
        * budget. Absent on older events, which count.
        */
       realConflict: z.boolean().optional(),
+    }),
+  ),
+  /**
+   * An 'only the order' dependency landed with code after the card was verified: the card goes back to Build to take the
+   * working branch and run its checks, review and tests again before it merges. Not counted against the build passes.
+   */
+  defineEvent(
+    'DependencyRecheckDue',
+    z.object({
+      cardId: Id,
+      dependencies: z.array(z.object({ cardId: Id, ref: z.string() })).min(1),
+      fromStage: Stage,
+      toStage: z.literal('build'),
     }),
   ),
   defineEvent(

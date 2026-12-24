@@ -244,7 +244,7 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         !card.worktree_card_id &&
         !card.investigation_only &&
         String(card.stage).startsWith('investigate') &&
-        (await dependencyStates(tx, card.id)).some((d) => !d.landed)
+        (await dependencyStates(tx, card.id)).some((d) => !d.landed && d.kind === 'code')
       )
         worktree.readOnly = true;
       if (stage.id === 'planning' && path === null && !card.worktree_card_id) worktree.readOnly = true;

@@ -779,7 +779,8 @@ export async function applyShiftReport(
         const inv = payloadData as InvestigationData;
         const pending = card.design_review?.state === 'waiting';
         const states = await dependencyStates(tx, cardId);
-        const unlanded = states.filter((d) => !d.landed);
+        // Only 'needs the code' dependencies count: an 'only the order' card's design goes straight on to Build.
+        const unlanded = states.filter((d) => !d.landed && d.kind === 'code');
         // A design made before the dependencies landed (no card branch yet): its assumptions are recorded and the card
         // is held in the design stage until they land (backlog #80).
         const early =

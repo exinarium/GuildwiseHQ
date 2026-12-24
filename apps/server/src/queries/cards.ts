@@ -205,8 +205,12 @@ export async function toCardDto(ctx: Ctx, c: Row): Promise<CardDto> {
       landed: d.landed,
       ...(d.addedBy ? { addedBy: d.addedBy } : {}),
       ...(d.addedAt ? { addedAt: iso(d.addedAt) } : {}),
+      kind: d.kind,
     })),
-    designReview: designReviewOf(c, deps),
+    designReview: designReviewOf(
+      c,
+      deps.filter((d) => d.kind === 'code'),
+    ),
     designApproval: designApprovalDto(c.design_approval),
     createdAt: iso(c.created_at) as string,
     updatedAt: iso(c.updated_at) as string,
@@ -679,7 +683,7 @@ export async function getBoard(
     for (const d of await rows(
       ctx.pool,
       `SELECT d.card_id, dc.ref FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-        WHERE d.card_id = ANY($1::uuid[]) AND NOT ${landedSql('dc')} ORDER BY dc.number`,
+        WHERE d.card_id = ANY($1::uuid[]) AND d.kind = 'code' AND NOT ${landedSql('dc')} ORDER BY dc.number`,
       [heldIds],
     ))
       heldRefs.set(d.card_id, [...(heldRefs.get(d.card_id) ?? []), d.ref]);

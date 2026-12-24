@@ -60,12 +60,14 @@ const STOP_LOSS_REASON = "The architect's arbitration recommends one more build 
  * a real rebase conflict. $1 = card id, $2 = card stream. The cause of a pass is every entry into Build from another
  * stage in its window; the rule relies on `card_transitions` recording every such move (all moves go through the
  * projections' recordTransition). Rebase-only: at least one entry is a `RebaseConflict` marked `realConflict`, no other
- * entry, and no person's grant in the window (that is a second cause, so the pass counts).
+ * entry, and no person's grant in the window (that is a second cause, so the pass counts). A `DependencyRecheckDue` entry
+ * (an 'only the order' dependency landed after the card was verified) counts as such a free entry.
  */
 const rebaseOnlyWindow = (lo: string, hi: string) => {
   const inWindow = (col: string) => `${col} > COALESCE(${lo}, 0) AND ${col} < COALESCE(${hi}, ${MAX_SEQ})`;
   const entry = `t.card_id = $1 AND t.to_stage = 'build' AND t.from_stage IS DISTINCT FROM 'build' AND ${inWindow('t.event_seq')}`;
-  const marked = `t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true'`;
+  // A re-check after an 'only the order' dependency landed is free too: nothing was wrong with the card.
+  const marked = `((t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true') OR t.reason = 'DependencyRecheckDue')`;
   return `(
     EXISTS (SELECT 1 FROM card_transitions t JOIN events ev ON ev.seq = t.event_seq WHERE ${entry} AND ${marked})
     AND NOT EXISTS (SELECT 1 FROM card_transitions t LEFT JOIN events ev ON ev.seq = t.event_seq
