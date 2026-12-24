@@ -1,0 +1,204 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { HousekeepingRunPayload, HygieneRepoSpec } from '@aom/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { appendHousekeepingAudit, Housekeeping } from '../src/devops/housekeeping.ts';
+import { BranchLedger } from '../src/git/branch-ledger.ts';
+import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
+
+cleanupTmp();
+
+const U = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
+const RUN = '019e3f6a-7b1c-7a2d-8c3e-0123456789f1';
+const CARD = '019e3f6a-7b1c-7a2d-8c3e-0123456789c1';
+const saved: Record<string, string | undefined> = {};
+const GIT_ENV: Record<string, string> = {
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.test',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.test',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+};
+beforeAll(() => {
+  for (const [k, v] of Object.entries(GIT_ENV)) {
+    saved[k] = process.env[k];
+    process.env[k] = v;
+  }
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+const repoSpec = (repo: TestRepo, over: Partial<HygieneRepoSpec> = {}): HygieneRepoSpec => ({
+  repoId: U,
+  projectId: U,
+  projectKey: 'TOY',
+  projectName: 'Toy',
+  name: 'toy',
+  localPath: repo.clone,
+  remoteUrl: repo.origin,
+  workingBranch: 'main',
+  branchSource: 'repo',
+  branchPrefix: 'guildwise/',
+  finishedBranches: [],
+  mainBranch: null,
+  finishedCards: [],
+  ...over,
+});
+
+const payload = (spec: HygieneRepoSpec, over: Partial<HousekeepingRunPayload> = {}): HousekeepingRunPayload => ({
+  runId: RUN,
+  trigger: 'schedule',
+  spec: { trigger: 'schedule', repos: [spec] },
+  postAs: null,
+  ...over,
+});
+
+function housekeeping(repo: TestRepo, worktrees: string, busy: string[] = []) {
+  const auditFile = join(tmp(), 'logs', 'housekeeping.jsonl');
+  const ledger = new BranchLedger(join(tmp(), 'card-branches.json'));
+  const hk = new Housekeeping({
+    busyPaths: () => busy,
+    hygieneDeps: () => ({ ledger }),
+    repoRoots: () => [repo.scanRoot],
+    worktreeRoots: () => [worktrees],
+    identity: async () => ({ name: 'Test', email: 'test@example.test' }),
+    auditFile,
+  });
+  const audit = () =>
+    readFileSync(auditFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  return { hk, audit, auditFile };
+}
+
+/** Another person's commit on origin's main (the clone is then behind). */
+function pushFromElsewhere(repo: TestRepo, file: string, text: string) {
+  const other = join(tmp(), 'other');
+  sh(tmp(), 'git', ['clone', repo.origin, other]);
+  writeFileSync(join(other, file), text);
+  sh(other, 'git', ['add', '-A']);
+  sh(other, 'git', ['commit', '-m', `elsewhere ${file}`]);
+  sh(other, 'git', ['push', 'origin', 'HEAD:main']);
+}
+
+/** A finished card's worktree whose one commit is merged into main on origin. */
+function finishedCardWorktree(repo: TestRepo, worktrees: string) {
+  const path = join(worktrees, 'TOY-aaaaaaaa', 'TOY-1');
+  mkdirSync(join(worktrees, 'TOY-aaaaaaaa'), { recursive: true });
+  sh(repo.clone, 'git', ['worktree', 'add', '-b', 'guildwise/toy-1', path, 'main']);
+  writeFileSync(join(path, 'card.txt'), 'card work\n');
+  sh(path, 'git', ['add', '-A']);
+  sh(path, 'git', ['commit', '-m', 'card work']);
+  sh(repo.clone, 'git', ['merge', '--ff-only', 'guildwise/toy-1']);
+  sh(repo.clone, 'git', ['push', 'origin', 'main']);
+  return path;
+}
+
+describe('routine housekeeping (no DevOps shift)', () => {
+  it('a scheduled run fast-forwards a working branch that is behind origin and writes an audit line', async () => {
+    const repo = makeRepo();
+    pushFromElsewhere(repo, 'other.txt', 'from elsewhere\n');
+    const { hk, audit } = housekeeping(repo, join(tmp(), 'worktrees'));
+    const r = await hk.run(payload(repoSpec(repo)));
+    expect(r.error).toBeUndefined();
+    expect(existsSync(join(repo.clone, 'other.txt'))).toBe(true);
+    const line = audit()[0] as { runId: string; trigger: string; repos: { synced: string[] }[] };
+    expect(line).toMatchObject({ runId: RUN, trigger: 'schedule' });
+    expect(line.repos[0]?.synced.length).toBeGreaterThan(0);
+  });
+
+  it("removes a finished card's clean, merged worktree and branch after the card is finalized", async () => {
+    const repo = makeRepo();
+    const worktrees = join(tmp(), 'worktrees');
+    const path = finishedCardWorktree(repo, worktrees);
+    const { hk, audit } = housekeeping(repo, worktrees);
+    const spec = repoSpec(repo, { finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }] });
+    const r = await hk.run(
+      payload(spec, { trigger: 'card_finalized', cardId: CARD, spec: { trigger: 'card_finalized', repos: [spec] } }),
+    );
+    expect(r.report.repos[0]?.cleaned[0]).toMatchObject({ branch: 'guildwise/toy-1', worktree: true, local: true });
+    expect(existsSync(path)).toBe(false);
+    const line = audit()[0] as { cardId: string; repos: { removed: { branch: string }[] }[] };
+    expect(line.cardId).toBe(CARD);
+    expect(line.repos[0]?.removed[0]?.branch).toBe('guildwise/toy-1');
+  });
+
+  it('keeps a finished card worktree a shift holds, and says so in the skips and the audit', async () => {
+    const repo = makeRepo();
+    const worktrees = join(tmp(), 'worktrees');
+    const path = finishedCardWorktree(repo, worktrees);
+    const { hk, audit } = housekeeping(repo, worktrees, [path]);
+    const spec = repoSpec(repo, { finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }] });
+    const r = await hk.run(payload(spec));
+    expect(existsSync(path)).toBe(true);
+    expect(r.report.repos[0]?.skipped).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'worktree', rule: 'held_by_shift', cardId: CARD })]),
+    );
+    const line = audit()[0] as { repos: { skipped: { rule: string }[] }[] };
+    expect(line.repos[0]?.skipped.map((s) => s.rule)).toContain('held_by_shift');
+  });
+
+  it('keeps a finished card worktree with unsaved work: a skip that needs a person, nothing forced', async () => {
+    const repo = makeRepo();
+    const worktrees = join(tmp(), 'worktrees');
+    const path = finishedCardWorktree(repo, worktrees);
+    writeFileSync(join(path, 'unsaved.txt'), 'not committed');
+    const { hk } = housekeeping(repo, worktrees);
+    const spec = repoSpec(repo, { finishedCards: [{ cardId: CARD, ref: 'TOY-1', branch: 'guildwise/toy-1' }] });
+    const r = await hk.run(payload(spec));
+    expect(existsSync(join(path, 'unsaved.txt'))).toBe(true);
+    expect(r.report.repos[0]?.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'uncommitted', needsPerson: true, branch: 'guildwise/toy-1', path }),
+      ]),
+    );
+  });
+
+  it('a working branch whose update conflicts is not forced: a sync_conflict skip that needs a person', async () => {
+    const repo = makeRepo();
+    pushFromElsewhere(repo, 'README.md', '# theirs\n');
+    writeFileSync(join(repo.clone, 'README.md'), '# ours\n');
+    sh(repo.clone, 'git', ['commit', '-am', 'ours']);
+    const before = sh(repo.clone, 'git', ['rev-parse', 'main']);
+    const { hk } = housekeeping(repo, join(tmp(), 'worktrees'));
+    const r = await hk.run(payload(repoSpec(repo)));
+    expect(r.report.repos[0]?.problem?.kind).toBe('conflict');
+    expect(r.report.repos[0]?.skipped).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'sync', rule: 'sync_conflict', needsPerson: true })]),
+    );
+    expect(sh(repo.clone, 'git', ['rev-parse', 'main'])).toBe(before);
+  });
+
+  it('a run that throws still writes an audit line with the error', async () => {
+    const repo = makeRepo();
+    const auditFile = join(tmp(), 'logs', 'housekeeping.jsonl');
+    const hk = new Housekeeping({
+      busyPaths: () => {
+        throw new Error(`boom in ${process.env.HOME ?? '/home'}/secret-place`);
+      },
+      hygieneDeps: () => ({}),
+      repoRoots: () => [repo.scanRoot],
+      worktreeRoots: () => [],
+      identity: async () => null,
+      auditFile,
+    });
+    const r = await hk.run(payload(repoSpec(repo)));
+    expect(r.error).toContain('boom');
+    const line = JSON.parse(readFileSync(auditFile, 'utf8').trim()) as { error: string };
+    expect(line.error).toContain('boom');
+  });
+
+  it('the audit file is masked, private and rotated', async () => {
+    const file = join(tmp(), 'logs', 'h.jsonl');
+    await appendHousekeepingAudit(file, { detail: 'token ghp_0123456789abcdefghijklmnopqrstuvwxyzAB' }, 10);
+    expect(readFileSync(file, 'utf8')).not.toContain('ghp_0123456789abcdefghijklmnopqrstuvwxyzAB');
+    await appendHousekeepingAudit(file, { n: 2 }, 10);
+    expect(existsSync(`${file}.1`)).toBe(true);
+  });
+});
