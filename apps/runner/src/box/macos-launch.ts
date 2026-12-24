@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathLimitedEditRefusal } from '@aom/shared';
 import { type HarnessLaunch, type LaunchedHarness, SHELL_DOMAINS } from '../adapters/harness-session.ts';
 import {
@@ -21,6 +21,7 @@ import {
   ownerSignInDirs,
   type SignInEnv,
 } from '../devops/home-secrets.ts';
+import { protectedGitPaths } from '../git/harden.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, type Mount, proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { isModelApiHost } from './launch.ts';
@@ -334,4 +335,30 @@ export function probeMacScopedBox(
 /** Test hook: forget the cached Seatbelt probe. */
 export function resetMacScopedProbe(): void {
   scopedProbeCache = undefined;
+}
+
+/**
+ * GWP-584: the git pointer paths of a release prep's worktree on macOS (never writable): `<cwd>/.git` always, and the other
+ * `protectedGitPaths` that lie inside the worktree. Listed in the spelling given and the resolved one (Seatbelt checks the
+ * resolved path, e.g. `/private/var` for `/var`). The admin folder's entries lie outside the writable paths already.
+ */
+export function macGitPointers(cwd: string, realpath: (p: string) => string = realpathSync): string[] {
+  const resolved = (p: string): string => {
+    try {
+      return realpath(p);
+    } catch {
+      return p;
+    }
+  };
+  const roots = [...new Set([cwd, resolved(cwd)])];
+  const relOf = (p: string): string | undefined => {
+    for (const r of roots) if (p.startsWith(`${r}${sep}`)) return p.slice(r.length);
+    return undefined;
+  };
+  const out = new Set<string>(roots.map((r) => join(r, '.git')));
+  for (const p of protectedGitPaths(cwd)) {
+    const rel = relOf(p);
+    if (rel) for (const r of roots) out.add(`${r}${rel}`);
+  }
+  return [...out];
 }

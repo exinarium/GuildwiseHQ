@@ -49,7 +49,7 @@ describe('backendRoleProblem with the workstation switch', () => {
         expect(backendRoleProblem({ ...agent, workstationOverride })).toBe(backendRoleProblem(agent));
   });
 
-  it('a matching switch does not lift what the DevOps box cannot carry: a Bedrock ARN, or scans and release prep on a backend', () => {
+  it('a matching switch does not lift what the DevOps box cannot carry: a Bedrock ARN, or a scan on a backend; release prep on a backend runs in the box (GWP-566)', () => {
     const arn = 'arn:aws:bedrock:us-east-1:123:application-inference-profile/abc';
     const model = `bedrock:${arn}`;
     const adapter = new ClaudeCodeAdapter(
@@ -82,10 +82,12 @@ describe('backendRoleProblem with the workstation switch', () => {
       }),
     ).toBeNull();
     expect(adapter.boxModelMissing({ model })).toMatch(/not ARNs/);
-    // work the box does not carry stays refused on every backend; no switch reaches this rule
-    for (const m of [devops.model, devopsBedrock.model, devopsVertex.model])
-      for (const work of ['scan', 'prep'] as const)
-        expect(devopsWorkProblem('claude-code', m, work)).toMatch(/outside the runner's safety box/);
+    for (const m of [devops.model, devopsBedrock.model, devopsVertex.model]) {
+      // a read-only scan runs outside any box: still refused on every backend; no switch reaches this rule
+      expect(devopsWorkProblem('claude-code', m, 'scan')).toMatch(/outside the runner's safety box/);
+      // GWP-566: release prep runs in the outer box narrowed for it, which carries the backend's model calls
+      expect(devopsWorkProblem('claude-code', m, 'prep')).toBeNull();
+    }
   });
 
   it('other roles are unchanged', () => {

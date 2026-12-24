@@ -6,7 +6,8 @@
  *   SecurityServer (the keychain);
  * - network to the egress proxy (a loopback port), and the runner's IPC socket.
  * Both deny writes to `~/Library/LaunchAgents`. The outer profile reads git credentials (`~/.ssh`, `~/.gitconfig`), never the
- * AI login (the model proxy adds it). Seatbelt checks the resolved path, so no fd bind is needed there (round 6).
+ * AI login (the model proxy adds it); a release prep's outer profile (GWP-584) reads none of the git sign-ins and cannot write
+ * the worktree's git pointer. Seatbelt checks the resolved path, so no fd bind is needed there (round 6).
  *
  * Not tested on a Mac here (no Mac on the DevBox): unit tests check the generated text only; Mac QA is required.
  */
@@ -26,7 +27,22 @@ export interface MacProfileInput {
   hiddenReads?: readonly string[];
   /** SBPL regexes for named account folders (`~/.codex-gw-<key>`), also those made later. */
   hiddenReadPatterns?: readonly string[];
+  /**
+   * GWP-584: a DevOps release prep (outer level only): no git sign-in is readable, and the worktree's git pointer files
+   * (`protectedGitPaths` inside the working folder, at least `<worktree>/.git`) are never writable.
+   */
+  releasePrep?: { gitPointers: readonly string[] };
 }
+
+/** GWP-584: the git sign-ins in the owner's home, never readable from a release prep's box (Seatbelt: the last rule wins). */
+export const MAC_GIT_SIGN_IN_ENTRIES: readonly string[] = [
+  '.ssh',
+  '.gitconfig',
+  '.git-credentials',
+  '.config/git',
+  '.netrc',
+  '.config/gh',
+];
 
 /** Services a CLI and its tools need; nothing that starts jobs, opens apps, sends AppleEvents or reaches the keychain. */
 export const MACH_ALLOW: readonly string[] = [
@@ -86,12 +102,14 @@ function devopsHiddenReads(i: MacProfileInput): string[] {
 }
 
 export function macDevopsProfile(i: MacProfileInput): string {
+  // fail closed: the narrowing exists for the outer box only
+  if (i.releasePrep && i.level !== 'outer') throw new Error('release prep runs only in the outer box');
   // the order of the profile text is unchanged: `/dev` stays where it was in the list
   const sys = [...MAC_SYSTEM_READ.slice(0, 6), '/dev', ...MAC_SYSTEM_READ.slice(6)];
   const read = [
     ...sys,
     ...i.readPaths,
-    ...(i.level === 'outer' ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : []),
+    ...(i.level === 'outer' && !i.releasePrep ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : []),
   ];
   const lines = [
     '(version 1)',
@@ -105,8 +123,16 @@ export function macDevopsProfile(i: MacProfileInput): string {
     '(allow file-read-metadata (literal "/") (literal "/private") (literal "/var") (literal "/tmp"))',
     `(allow file-write* ${i.writePaths.map((p) => `(subpath ${lit(p)})`).join(' ')} (literal "/dev/null") (literal "/dev/tty"))`,
     `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
+    // GWP-584: the worktree's git pointer is read-only (also a `.git` folder made after an unlink), after the write allow
+    ...(i.releasePrep?.gitPointers.length
+      ? [`(deny file-write* ${subpaths(i.releasePrep.gitPointers)})`]
+      : []),
     `(deny file-read* (subpath ${lit(`${i.home}/.claude`)}) (literal ${lit(`${i.home}/.claude.json`)}) (subpath ${lit(`${i.home}/Library/Keychains`)}))`,
     ...devopsHiddenReads(i),
+    // GWP-584: no git sign-in is readable in a release prep, whatever the read list holds
+    ...(i.releasePrep
+      ? [`(deny file-read* ${subpaths(MAC_GIT_SIGN_IN_ENTRIES.map((e) => `${i.home}/${e}`))})`]
+      : []),
     `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,
     `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
     ...(i.ipcSocket ? [`(allow network-outbound (literal ${lit(i.ipcSocket)}))`] : []),
