@@ -319,6 +319,8 @@ export async function createCardIn(
   const completionAction: CompletionAction | undefined = req.completionAction;
   const dependencies = req.dependencies ?? [];
   await assertOrder(tx, { projectId: project.id, next: dependencies });
+  const dependencyKinds = req.dependencyKinds ?? {};
+  assertKindsWithin(dependencyKinds, dependencies);
 
   const number = Number(
     (await one(tx, 'SELECT next_card_number FROM projects WHERE id=$1 FOR UPDATE', [project.id]))
@@ -372,6 +374,7 @@ export async function createCardIn(
             : {}),
           completionAction,
           dependencies,
+          ...(Object.keys(dependencyKinds).length ? { dependencyKinds } : {}),
           requiredCapabilities: [],
         },
       },
@@ -403,6 +406,13 @@ export async function loadManageable(tx: Tx, user: AuthSession['user'], idOrRef:
     throw forbidden('only the card owner or the project owner can do this');
   }
   return card;
+}
+
+/** A dependency kind may only name a card that is (or becomes) a dependency of the card. */
+function assertKindsWithin(kinds: Record<string, unknown>, dependencies: string[]): void {
+  const stray = Object.keys(kinds).filter((id) => !dependencies.includes(id));
+  if (stray.length)
+    throw badRequest('invalid_dependency', 'dependencyKinds names a card that is not a dependency of this card');
 }
 
 /**
@@ -584,6 +594,11 @@ export async function patchCardIn(
     });
     changes.dependencies = patch.dependencies;
   }
+  if (patch.dependencyKinds !== undefined) {
+    const set = patch.dependencies ?? (await currentPrerequisites(tx, card.id));
+    assertKindsWithin(patch.dependencyKinds, set);
+    if (Object.keys(patch.dependencyKinds).length) changes.dependencyKinds = patch.dependencyKinds;
+  }
   if (patch.integrationTests !== undefined) {
     const current = (changes.fields ?? card.fields ?? {}) as Record<string, unknown>;
     if (current.integrationTests !== patch.integrationTests) {
@@ -607,6 +622,8 @@ export async function patchCardIn(
           await currentPrerequisites(tx, card.id),
           changes.dependencies,
           await orderAuthor(tx, user, acting.actor),
+          undefined,
+          changes.dependencyKinds,
         )
       ).notes
     : [];
@@ -914,7 +931,11 @@ export async function moveCardIn(
       ? `The card went to ${routed.toStage} first: ${routed.note}, then it moves on to ${stage.label}.`
       : undefined;
     if (stage.kind === 'agent' && toStage !== 'planning' && !toStage.startsWith('investigate')) {
-      const unlanded = (await dependencyStates(tx, card.id)).filter((d) => !d.landed);
+      // Only what holds the target stage: an 'only the order' dependency holds only Finalize.
+      const hasFinalize = !!wf && getStage(wf.definition, 'finalize') !== undefined;
+      const unlanded = (await dependencyStates(tx, card.id)).filter(
+        (d) => !d.landed && (d.kind === 'code' || !hasFinalize || toStage === 'finalize'),
+      );
       if (unlanded.length)
         notice = `The card moved, but nothing will run in ${stage.label} until ${unlanded.map((d) => d.ref).join(', ')} ${unlanded.length === 1 ? 'has' : 'have'} landed.`;
     }
