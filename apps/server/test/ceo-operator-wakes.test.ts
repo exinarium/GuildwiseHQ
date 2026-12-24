@@ -185,6 +185,59 @@ describe('operator wakes for unclaimed cards', () => {
     });
   });
 
+  it('a card that joins after Ada acted on the oldest one wakes her about the new card', async () => {
+    const a = await newCard('Acted on A');
+    await signal('unclaimed', a);
+    await step();
+    expect(await operatorWakes()).toHaveLength(1);
+    // Ada reassigns A (it stays unclaimed); within the 30 minutes of that action, B joins the set.
+    await q(
+      `INSERT INTO ceo_actions (id, org_id, class, action, mode, status, confidence, idem_key, subject_kind, subject_id, created_at, event_seq)
+       VALUES ($1,$2,'card.reassign','reassign','decided','done',0.9,$3,'card',$4,$5,0)`,
+      [randomUUID(), org, randomUUID(), a.id, w.t.clock.now()],
+    );
+    const b = await newCard('Joins B');
+    await signal('unclaimed', b);
+    await step();
+    const wakes = await operatorWakes();
+    expect(wakes).toHaveLength(2);
+    expect(wakes[1]).toMatchObject({ subject_id: b.id });
+    expect(wakes[1]?.detail).toMatchObject({ cause: 'unclaimed', why: 'changed', added: [b.ref] });
+    expect(Object.keys((await unclaimedRow())?.wake_members ?? {}).sort()).toEqual([a.id, b.id].sort());
+    await q(`DELETE FROM ceo_actions WHERE org_id=$1 AND subject_id=$2`, [org, a.id]);
+  });
+
+  it('a wake held back by enqueueWake is not remembered: the change wakes Ada on a later pass', async () => {
+    const a = await newCard('Held A');
+    await signal('unclaimed', a);
+    await step();
+    const b = await newCard('Held B');
+    await signal('unclaimed', b);
+    // A wake about B already waits (not yet taken): the operator's wake coalesces into it and is held back.
+    await q(
+      `INSERT INTO ceo_wakes (org_id, reason, urgency, subject_kind, subject_id, subject_label, detail, created_at)
+       VALUES ($1,'operator_stuck','normal','card',$2,$3,'{}',$4)`,
+      [org, b.id, b.ref, w.t.clock.now()],
+    );
+    w.t.clock.advance(5 * 60_000 + 1000);
+    await operatorStep(ctx(), w.t.clock.now());
+    expect(await operatorWakes()).toHaveLength(2); // the first wake and the waiting one, nothing new
+    let row = await unclaimedRow();
+    expect(Object.keys(row?.wake_members ?? {})).toEqual([a.id]);
+    expect(row?.did).toContain('held back');
+    // The waiting wake is handled: the next pass still sees B as new and wakes Ada about it.
+    await q(`UPDATE ceo_wakes SET status='done' WHERE org_id=$1 AND status='pending'`, [org]);
+    await step();
+    const wakes = await operatorWakes();
+    expect(wakes).toHaveLength(3);
+    expect(wakes[2]?.detail).toMatchObject({ cause: 'unclaimed', why: 'changed', added: [b.ref] });
+    row = await unclaimedRow();
+    expect(Object.keys(row?.wake_members ?? {}).sort()).toEqual([a.id, b.id].sort());
+    // Known from now on.
+    await step();
+    expect(await operatorWakes()).toHaveLength(3);
+  });
+
   it('a raised unclaimed signal wakes nobody on the event path; it is counted as held', async () => {
     const a = await newCard('Event path');
     const signalId = randomUUID();

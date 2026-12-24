@@ -191,13 +191,16 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
     if (v.do === 'act' && acted >= OPERATOR.maxActsPerPass) continue;
     // Held back by the cap: nothing is remembered, so the next pass sees it as new or changed again.
     if (v.do === 'wake' && woke >= OPERATOR.maxWakesPerPass && !f.wake?.urgent) continue;
-    const row = await carryOut(ctx, ceo, f, v, level, now, decision);
-    const memory = row.outcome === 'woke_ada' ? decision?.memory : undefined;
+    const { wakeSent, ...row } = await carryOut(ctx, ceo, f, v, level, now, decision);
+    // Only a wake that was really written is remembered: one held back (a wake already waits on the subject, or Ada
+    // just acted on it) leaves the memory as it was, so the next pass sees the change again and asks again.
+    const memory = row.outcome === 'woke_ada' && wakeSent ? decision?.memory : undefined;
     if (open) await updateRow(ctx.pool, open.id, row, now, memory);
     else await insertRow(ctx.pool, row, now, memory);
     // One triage run is one act, finished or not (it continues on the next pass).
     if (row.outcome === 'acted' || row.outcome === 'in_progress') acted++;
-    else if (row.outcome === 'woke_ada') woke++;
+    else if (row.outcome === 'woke_ada' && wakeSent) woke++;
+    else if (row.outcome === 'woke_ada') held++;
     recorded++;
   }
   await closeCleared(
@@ -564,16 +567,19 @@ async function carryOut(
   level: InvolvementLevel,
   now: Date,
   decision?: WakeDecision | undefined,
-): Promise<NewLogRow> {
+): Promise<NewLogRow & { wakeSent?: boolean }> {
+  // A set that changed wakes Ada about the first member that is new to her, not about the oldest one: she may just
+  // have acted on the oldest card, and a wake about it would be held back while the new card is not known to her.
+  const subject = wakeSubject(f, v.do === 'wake' ? decision : undefined);
   const base = {
     orgId: ceo.orgId,
     projectId: f.projectId,
     key: f.key,
     kind: f.kind,
     saw: f.saw,
-    subjectKind: f.subject.kind,
-    subjectId: f.subject.id,
-    linkLabel: f.subject.label,
+    subjectKind: subject.kind,
+    subjectId: subject.id,
+    linkLabel: subject.label,
     level,
   };
   if (v.do === 'desk')
@@ -584,15 +590,15 @@ async function carryOut(
     const w = f.wake ?? { cause: f.kind, urgent: false };
     const why = decision?.why ?? 'new';
     const added = (decision?.added ?? []).map((id) => f.memberLabels?.[id] ?? id);
-    await enqueueWake(
+    const wakeSent = await enqueueWake(
       ctx.pool,
       ceo.orgId,
       {
         reason: 'operator_stuck',
         urgency: w.urgent ? 'urgent' : 'normal',
-        subjectKind: f.subject.kind === 'project' ? 'project' : f.subject.kind,
-        subjectId: f.subject.id,
-        subjectLabel: f.subject.label,
+        subjectKind: subject.kind === 'project' ? 'project' : subject.kind,
+        subjectId: subject.id,
+        subjectLabel: subject.label,
         detail: {
           cause: w.cause,
           saw: f.saw,
@@ -611,8 +617,18 @@ async function carryOut(
       },
       now,
     );
+    if (!wakeSent)
+      return {
+        ...base,
+        verdict: 'wake',
+        outcome: 'woke_ada',
+        did: `A wake for it is held back for now (a wake on ${subject.label} is already waiting, or Ada just acted on it); asked again on the next pass (${w.cause}).`,
+        why: v.reason,
+        wakeSent,
+      };
     return {
       ...base,
+      wakeSent,
       verdict: 'wake',
       outcome: 'woke_ada',
       did:
@@ -700,6 +716,15 @@ async function carryOut(
       actionId: r.actionId,
     };
   return { ...base, verdict: 'act', outcome: 'failed', did: `${f.act.action} was refused.`, why: r.message };
+}
+
+/** The subject a wake is about: the first member new to Ada when a set changed, else the condition's own subject. */
+function wakeSubject(f: Found, d: WakeDecision | undefined): Found['subject'] {
+  const id = d?.added[0];
+  if (!id || !f.members || f.subject.kind !== 'card') return f.subject;
+  const n = Object.keys(f.members).length;
+  const ref = f.memberLabels?.[id] ?? id;
+  return { kind: 'card', id, label: n > 1 ? `${ref} +${n - 1} more` : ref };
 }
 
 /** A short hash of what the decision remembers and when it woke Ada (for the wake's dedupe state). */
