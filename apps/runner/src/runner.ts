@@ -250,6 +250,7 @@ import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
 import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
+import { prepareAdapter } from './checks/prepare-adapter.ts';
 import { capture } from './checks/run.ts';
 import { SuiteJobs } from './checks/suite-jobs.ts';
 import { CiExecutor } from './ci/executor.ts';
@@ -5688,19 +5689,7 @@ export class Runner {
       logsDir: this.paths.logs,
       findRepo: (n) => this.findRepo(n),
       checkLaunch: (o) => this.runs.checkLaunch(o),
-      prepare: async (o) => {
-        const r = await prepareWorktree({
-          worktree: o.worktree,
-          ...(o.projectPath ? { projectPath: o.projectPath } : {}),
-          launch: o.launch,
-          platform: process.platform as Platform,
-          trustLockfile: cfg.prepTrustLockfile !== false,
-        });
-        const bad = r.steps.find((s) => s.status === 'failed');
-        return r.ok
-          ? { ok: true }
-          : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
-      },
+      prepare: prepareAdapter({ trustLockfile: cfg.prepTrustLockfile !== false }),
       services: (declared) =>
         allowedServices(decidePostMergeServices(declared, process.platform, this.supervisor.runnerPorts())),
       busy: () =>
@@ -5738,8 +5727,9 @@ export class Runner {
           if (l?.tmp) rmSync(l.tmp, { recursive: true, force: true });
         }
       },
-      prepare: async (o) => {
-        const r = await prepareWorktree({
+      prepare: (o) => {
+        const prepare = prepareAdapter({ trustLockfile: cfg.prepTrustLockfile !== false });
+        return prepare({
           worktree: o.worktree,
           ...(o.projectPath ? { projectPath: o.projectPath } : {}),
           launch: (argv, key) =>
@@ -5749,13 +5739,7 @@ export class Runner {
               argv,
               network: 'none',
             }) as never,
-          platform: process.platform as Platform,
-          trustLockfile: cfg.prepTrustLockfile !== false,
         });
-        const bad = r.steps.find((s) => s.status === 'failed');
-        return r.ok
-          ? { ok: true }
-          : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
       },
       busy: () =>
         this.supervisor.checksBusy() || this.ciExec.inFlight() > 0 || !this.supervisor.hasFreeSlot(),

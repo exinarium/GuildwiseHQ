@@ -128,6 +128,11 @@ export interface RuntimeGuarantees {
    */
   devopsPrepInBox?: boolean;
   /**
+   * GWP-576: why the runner's safety box cannot carry this CLI's DevOps sessions yet, though it is built for them (`devopsBox`):
+   * every DevOps session is refused with this reason, before anything is held.
+   */
+  devopsBoxRefused?: string;
+  /**
    * `pathScopedWrites` holds only in the runner's own sandbox (the harness box on Linux, the Seatbelt box on macOS:
    * `RuntimeEnvironment.osWriteLimit`); the CLI's own sandbox (Codex's permission profile on macOS or with `sandbox: 'native'`)
    * has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
@@ -202,6 +207,15 @@ export const writeLimitRefusal = (workstation: string, runtimeLabel: string, rea
 export const WRITE_LIMIT_UNKNOWN_NOTE =
   "This computer has not reported yet whether it can keep this agent's writes inside its allowed paths. The hire goes ahead; if it cannot, the agent's shifts are refused when they start.";
 
+/**
+ * GWP-576: why DevOps on Codex is refused (the inner box too). Codex 0.163 sends no plain shell function tools: its tools come
+ * in an `additional_tools` input item, and every command is a `custom_tool_call` to `exec`, a JavaScript tool. The audited model
+ * route never lets an unknown tool through and its ledger reads only shell function calls, so no Codex command could be
+ * recorded or checked.
+ */
+export const CODEX_DEVOPS_TOOL_FORM_REFUSED =
+  "Codex sends its commands as JavaScript to its own exec tool, which the runner's audited model route cannot read, so it cannot record or check each command: use Claude Code, opencode or the Gemini CLI";
+
 /** What each runtime's sandbox can and cannot give a role. Claude Code is the reference and is not listed. */
 export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
   [CODEX_RUNTIME]: {
@@ -218,6 +232,12 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     devopsBox: true,
     devopsBoxNeedsHarness: true,
     devopsGuardShell: true,
+    // GWP-576: scans in the inner box and release prep in the narrowed outer box, both behind the guard shell (refused where
+    // the runner's guard shell does not cover every command Codex starts: `guardShellMissing`)
+    devopsScanInBox: true,
+    devopsPrepInBox: true,
+    // GWP-576: the devbox run of Codex 0.163 showed its commands come as a JavaScript `exec` custom tool, not shell functions
+    devopsBoxRefused: CODEX_DEVOPS_TOOL_FORM_REFUSED,
   },
   [GEMINI_RUNTIME]: {
     runtime: GEMINI_RUNTIME,
@@ -229,6 +249,9 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     // the runner launches the Gemini CLI in its DevOps safety box: the inner box, and the outer box with the guard shell
     devopsBox: true,
     devopsGuardShell: true,
+    // GWP-576: a read-only scan runs in the inner box, release prep in the narrowed outer box, both with the guard shell
+    devopsScanInBox: true,
+    devopsPrepInBox: true,
   },
   [OPENCODE_RUNTIME]: {
     runtime: OPENCODE_RUNTIME,
@@ -247,13 +270,13 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
   },
 };
 
-/** Does the runner run this runtime's read-only DevOps scans in its inner box (opencode)? False for Claude Code. */
+/** Does the runner run this runtime's read-only DevOps scans in its inner box (opencode, the Gemini CLI, Codex)? False for Claude Code. */
 export const devopsScanInBox = (runtime: string): boolean => {
   const g = RUNTIME_GUARANTEES[runtime];
   return g?.devopsScanInBox === true && g.devopsGuardShell === true;
 };
 
-/** Does the runner run this runtime's DevOps release prep in its outer box (opencode)? False for Claude Code. */
+/** Does the runner run this runtime's DevOps release prep in its outer box (opencode, the Gemini CLI, Codex)? False for Claude Code. */
 export const devopsPrepInBox = (runtime: string): boolean => {
   const g = RUNTIME_GUARANTEES[runtime];
   return g?.devopsPrepInBox === true && g.devopsGuardShell === true;
@@ -406,6 +429,7 @@ export function devopsRuntimeProblem(runtime: string, env: RuntimeEnvironment = 
       ALL_DEVOPS_GUARANTEES,
       `${g.short} runs in its own sandbox on this workstation, where the runner cannot put its safety box and command guard around it: set the runner to use its own sandbox for ${g.short} (runtimes.${g.runtime}.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer`,
     );
+  if (g.devopsBoxRefused) return devopsGuaranteeProblem(ALL_DEVOPS_GUARANTEES, g.devopsBoxRefused);
   return null;
 }
 

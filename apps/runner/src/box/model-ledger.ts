@@ -34,7 +34,15 @@ export interface LedgerOptions {
   dialect?: LedgerDialect;
   /** GWP-564: the tool names that are the shell (default `['Bash']`, Claude Code's; opencode's is `['bash']`). */
   shellTools?: readonly string[];
+  /**
+   * GWP-576: how to read the command out of a shell call's arguments (Codex: a `command` string or argv, or `cmd`); absent:
+   * the `command` string (Claude Code's, opencode's and the Gemini CLI's).
+   */
+  commandOf?: LedgerCommandOf;
 }
+
+/** GWP-576: the command text of a shell call's arguments, or undefined when there is none. */
+export type LedgerCommandOf = (args: Record<string, unknown>) => string | undefined;
 
 /** GWP-564: the model API formats the ledger reads. */
 export type LedgerDialect = 'anthropic' | 'openai-responses' | 'openai-chat' | 'gemini';
@@ -157,15 +165,19 @@ export class ModelLedger {
     if (!id || this.requested.has(id)) return;
     this.requested.add(id);
     let command = '';
+    const read =
+      this.o.commandOf ??
+      ((a: Record<string, unknown>) => (typeof a.command === 'string' ? a.command : undefined));
     if (tooLong) command = '[too long]';
     else if (typeof input === 'string') {
       try {
-        const j = JSON.parse(input || '{}') as { command?: unknown };
-        command = typeof j.command === 'string' ? j.command : '';
+        const j = JSON.parse(input || '{}') as unknown;
+        if (j === null) throw new Error('null input');
+        command = isRec(j) ? (read(j) ?? '') : '';
       } catch {
         command = '[unreadable input]';
       }
-    } else if (input && typeof input.command === 'string') command = input.command;
+    } else if (input) command = read(input) ?? '';
     this.record(`proxy:requested ${id}`, command || '[no command]');
   }
 

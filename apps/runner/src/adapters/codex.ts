@@ -32,10 +32,12 @@ import { execa } from 'execa';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import {
   type HarnessBoxCli,
+  type HarnessModelRoute,
   harnessDevopsRefusal,
-  harnessOuterLacks,
   launchHarnessDevopsBox,
+  modelRouteProblem,
 } from '../box/harness-devops-box.ts';
+import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
 import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
@@ -503,6 +505,40 @@ export interface CodexHarnessCommandInput {
   /** `key`: Codex is pointed at the runner's proxy route and given a dummy key; the real one is added upstream. */
   auth: 'login' | 'key';
   bridgePort: number;
+  /**
+   * GWP-576 (the DevOps box): the audited model route (its prefix behind the bridge port) and the per-session bearer Codex
+   * sends as its key, in place of the `/openai` stand-in; and Codex pinned to plain function tools (CODEX_BOX_OVERRIDES).
+   */
+  route?: { prefix: string; bearer: string };
+}
+
+/**
+ * GWP-576: the `-c` overrides of a DevOps box that keep Codex to plain function tools, so every request passes the unchanged
+ * request filter (no `custom` tool, no `additional_tools`) and the ledger sees each shell command: no JavaScript code mode,
+ * no freeform `apply_patch`, no `local_shell`, no web search. `--strict-config` refuses a key this Codex does not know (the start
+ * fails closed).
+ */
+export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  // Codex 0.163 knows these two; `features.local_shell` and `include_apply_patch_tool` stop it under --strict-config
+  ['features.code_mode', false],
+  ['features.apply_patch_freeform', false],
+];
+
+/** GWP-576: the shell tools a Codex request offers in the DevOps box (the ledger records each call as `proxy:requested`). */
+export const CODEX_SHELL_TOOLS: readonly string[] = ['shell', 'shell_command', 'exec_command'];
+
+/**
+ * GWP-576: the command of a Codex shell call for the ledger: a `command` string, a `cmd` string (unified exec), or a `command`
+ * argv joined shell-quoted.
+ */
+export function codexLedgerCommand(args: Record<string, unknown>): string | undefined {
+  const c = args.command ?? args.cmd;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c) && c.every((x) => typeof x === 'string'))
+    return (c as string[])
+      .map((x) => (/^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`))
+      .join(' ');
+  return undefined;
 }
 
 /**
@@ -534,8 +570,9 @@ export function buildCodexHarnessCommand(
   // (login mode keeps the owner's own choice, a ChatGPT sign-in or a stored API key)
   if (i.auth === 'key') {
     overrides.push(['forced_login_method', 'api']);
-    overrides.push(['openai_base_url', `http://127.0.0.1:${i.bridgePort}/openai/v1`]);
+    overrides.push(['openai_base_url', `http://127.0.0.1:${i.bridgePort}${i.route?.prefix ?? '/openai'}/v1`]);
   }
+  if (i.route) for (const [k, v] of CODEX_BOX_OVERRIDES) overrides.push([k, v]);
   if (i.effort && EFFORTS.includes(i.effort)) overrides.push(['model_reasoning_effort', i.effort]);
   const args = [
     'exec',
@@ -553,7 +590,7 @@ export function buildCodexHarnessCommand(
     args.push('resume', '--', i.resumeSessionId, '-');
   else args.push('--', '-');
   const provider: Record<string, string> =
-    i.auth === 'key' ? { CODEX_API_KEY: 'aom-key-is-added-by-the-runner' } : {};
+    i.auth === 'key' ? { CODEX_API_KEY: i.route?.bearer ?? 'aom-key-is-added-by-the-runner' } : {};
   return {
     bin: cfg.bin,
     args,
@@ -727,6 +764,17 @@ export interface CodexHost {
 const CODEX_SHORT = RUNTIME_GUARANTEES[CODEX_RUNTIME]?.short ?? 'Codex';
 
 /**
+ * GWP-576: the Codex versions whose real program passed the guard-shell proof (`test/codex-devops-guard-real.test.ts`: every
+ * shell command Codex runs in the outer box reaches the runner's guard shell, and a command the guard refuses never runs).
+ * Empty until that proof has passed on a devbox; while it is empty, Codex outer work, scans and release prep stay refused.
+ */
+export const CODEX_GUARD_SHELL_PROVEN: readonly string[] = [];
+
+/** GWP-576: the reason Codex outer work is refused while the real-program guard-shell proof has not passed. */
+export const CODEX_GUARD_SHELL_UNPROVEN =
+  "it has not yet been checked that every command Codex starts goes through the runner's guard shell: the real-program proof (Codex 0.163 run as DevOps in the outer box, every shell command it runs checked against the guard shell) has not passed";
+
+/**
  * GWP-509: why the runner's guard shell cannot be shown to sit in front of every command Codex starts in the DevOps outer box,
  * or null. Codex runs commands through the runner user's login shell (`<shell> -c`), so a login shell the guard shell does not
  * cover (zsh, fish) would bypass it. And until a real Codex binary has been checked to send every command (its exec and unified
@@ -737,7 +785,7 @@ export function codexShellCoverage(
   loginShell: string,
   covered: readonly string[] = guardShellPaths(),
   real: string = realShellPath(),
-  verified = false,
+  verified = CODEX_GUARD_SHELL_PROVEN.length > 0,
 ): string | null {
   const resolved = (p: string): string => {
     try {
@@ -754,8 +802,7 @@ export function codexShellCoverage(
       covered.some((c) => resolved(c) === resolved(shell)));
   if (!ok)
     return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
-  if (!verified)
-    return "it has not yet been checked that every command Codex starts goes through the runner's guard shell";
+  if (!verified) return CODEX_GUARD_SHELL_UNPROVEN;
   return null;
 }
 
@@ -1100,7 +1147,36 @@ export class CodexAdapter implements RuntimeAdapter {
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId))
       return 'Codex has no OpenAI key on this workstation for DevOps: add one under Workstations > Model providers or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
+    // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
+    const why = modelRouteProblem(this.devopsModelRoute(agent));
+    if (why) return `Codex cannot be carried by the runner's audited model route for DevOps: ${why}`;
     return null;
+  }
+
+  /**
+   * GWP-576: the audited model route of a Codex DevOps box: the `openai` provider route (`/v1/responses` only, the Responses
+   * request filter, the ledger reading Codex's shell tools), its key added outside the box.
+   */
+  private devopsModelRoute(agent: {
+    model: string;
+    orgId?: string | undefined;
+  }): HarnessModelRoute | { provider: string; problem: string } {
+    const key = this.devopsKey(agent.orgId);
+    if (!key) return { provider: 'openai', problem: 'no OpenAI key on this workstation' };
+    return {
+      provider: 'openai',
+      cred: {
+        kind: 'provider',
+        provider: 'openai',
+        apiKey: key.apiKey,
+        baseUrl: this.host.upstream?.url ?? PROVIDER_UPSTREAMS.openai,
+        model: agent.model,
+        source: key.source,
+      },
+      dialect: 'openai-responses',
+      shellTools: CODEX_SHELL_TOOLS,
+      commandOf: codexLedgerCommand,
+    };
   }
 
   /**
@@ -1111,11 +1187,6 @@ export class CodexAdapter implements RuntimeAdapter {
     const probe = (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
     if (probe) return probe;
     return (this.host.shellCoverage ?? (() => codexShellCoverage(userInfo().shell ?? '')))();
-  }
-
-  /** GWP-509: Codex's outer box has no Docker gatekeeper and no tool-folder write yet. */
-  outerBoxLacks(): { docker?: string; toolWrite?: string } {
-    return harnessOuterLacks(CODEX_SHORT);
   }
 
   private devopsEnv(): RuntimeEnvironment {
@@ -1156,6 +1227,7 @@ export class CodexAdapter implements RuntimeAdapter {
       installDirs: (real) => [...new Set([dirname(real), ...codexInstallDirs(real)])],
       boxMissing: (agent) => this.boxMissing(agent),
       guardShellEnv: () => this.devopsEnv(),
+      modelRoute: (input) => this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId }),
       command: (o) => {
         const codexHome = join(o.configDir, 'codex');
         rmSync(codexHome, { recursive: true, force: true });
@@ -1179,6 +1251,8 @@ export class CodexAdapter implements RuntimeAdapter {
             codexHome,
             auth: 'key',
             bridgePort: BRIDGE_PORT,
+            // GWP-576: the audited route and its per-session bearer (never the key), and plain function tools only
+            route: { prefix: o.plan.route.prefix, bearer: o.plan.bearer },
           },
           this.cfg,
           this.parentEnv(),
@@ -1186,15 +1260,7 @@ export class CodexAdapter implements RuntimeAdapter {
         this.withExtra(cmd);
         return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [codexHome] };
       },
-      routes: (input) => [
-        {
-          prefix: '/openai',
-          upstream: this.host.upstream?.url ?? 'https://api.openai.com',
-          headers: { authorization: `Bearer ${key(input).apiKey}` },
-          ...(this.host.upstream ? { allowPrivateUpstream: true, orgSourced: false } : {}),
-        },
-      ],
-      session: (input, chat) => {
+      session: (input, chat, ledger) => {
         const parser = new CodexStreamParser({
           model: input.agent.model,
           chat,
@@ -1205,8 +1271,10 @@ export class CodexAdapter implements RuntimeAdapter {
           usage: () => parser.usage(),
           contextTokens: () => parser.contextTokens(),
           exitError: () => (parser.resultError ? `codex: ${parser.resultError}` : undefined),
-          authFailure: () => parser.authFailure,
+          // GWP-576: the proxy's view (the upstream status, outside the box) first
+          authFailure: () => ledger.authFailed || parser.authFailure,
           usageLimit: (stderr) =>
+            ledger.usageLimit() ??
             codexUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
             codexUsageLimit(stderr, this.host.now?.()),
         };
@@ -1225,6 +1293,7 @@ export class CodexAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
+      platform: this.host.platform,
     });
   }
 

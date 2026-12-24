@@ -45,6 +45,8 @@ export interface LegacyProbes {
   uid: number | null;
   rootlessDaemon(sockPath: string): Promise<boolean>;
   probeBwrap(): BwrapProbe;
+  /** Linux: is the merge-check unit installed, and what does the service answer (null: ready, a reason: it cannot run jobs, undefined: no answer)? */
+  mergeCheck?(): Promise<{ unitInstalled: boolean; unavailable: string | null | undefined }>;
   /** Linux: `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` is 1 (the `userns-bwrap` admin fix applies). */
   usernsRestricted?(): boolean;
   t12Warning(dockerHost: string | undefined): string | null;
@@ -272,6 +274,37 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
         'DevOps safety box',
         bwrapFix(bw.ok ? true : 'warn'),
       );
+    }
+    if (p.platform === 'linux' && p.mergeCheck) {
+      const mc = await p.mergeCheck();
+      const title = 'Merge check';
+      if (!mc.unitInstalled)
+        line(
+          'warn',
+          'merge check',
+          'the merge-check service is not installed: the tests run after the merge only (administrator fix merge-check-unit)',
+          'merge-check',
+          title,
+          'merge-check-unit',
+        );
+      else if (mc.unavailable === undefined)
+        line('warn', 'merge check', 'the merge-check service does not answer', 'merge-check', title);
+      else if (mc.unavailable)
+        line(
+          'warn',
+          'merge check',
+          `the merge-check service cannot run jobs: ${mc.unavailable}`,
+          'merge-check',
+          title,
+        );
+      else
+        line(
+          true,
+          'merge check',
+          'the merge-check service runs and has its job limits',
+          'merge-check',
+          title,
+        );
     }
     // quiet-approvals T12: the runner's daemon also runs a Guildwise server stack (accepted for a local UAT only)
     if (pol.docker !== 'none') {
