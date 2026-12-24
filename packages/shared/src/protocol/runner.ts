@@ -1579,10 +1579,11 @@ export const SHIFT_LIMIT_SOURCE_LABEL: Record<ShiftLimitSource, string> = {
 };
 /**
  * Shift kinds that take no slot of the workstation's shift limit: chat turns (owner chat, CEO owner/order turns and
- * @mention work) and the CEO shift (it has its own slot, one at a time). The runner, the dispatcher and the
- * Workstations page all count with this one rule.
+ * @mention work), the CEO shift (it has its own slot, one at a time) and consult shifts (a small reserved capacity of
+ * their own, `slotsPerWorkstation`, capped by CONSULT_SLOTS_HARD_MAX). The runner, the dispatcher and the Workstations
+ * page all count with this one rule.
  */
-export const SHIFT_KINDS_OUTSIDE_LIMIT = ['chat', 'ceo'] as const;
+export const SHIFT_KINDS_OUTSIDE_LIMIT = ['chat', 'ceo', 'consult'] as const;
 export function takesShiftSlot(kind: string): boolean {
   return !(SHIFT_KINDS_OUTSIDE_LIMIT as readonly string[]).includes(kind);
 }

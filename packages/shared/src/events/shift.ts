@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AccountKeySchema } from '../claude/accounts.ts';
 import { defineEvent, Id, Stage, Usage } from './define.ts';
 
-export const ShiftKind = z.enum(['card', 'chat', 'question', 'devops', 'ba_task', 'ceo', 'release_prep']);
+export const ShiftKind = z.enum(['card', 'chat', 'question', 'devops', 'ba_task', 'ceo', 'release_prep', 'consult']);
 export type ShiftKind = z.infer<typeof ShiftKind>;
 
 export const ShiftEndOutcome = z.enum([
@@ -48,6 +48,8 @@ export const shiftEvents = [
       accountKey: AccountKeySchema.optional(),
       /** A CEO chat turn: `owner` (the Owner's message) or `order` (an Owner-authorized standing order); absent otherwise. */
       mode: z.enum(['owner', 'order']).optional(),
+      /** A consult shift: the consultation it answers. */
+      consultationId: Id.optional(),
       /** Additive: set from the runner's `shift.started`; the server learns the worktree path here. */
       worktree: z
         .object({
