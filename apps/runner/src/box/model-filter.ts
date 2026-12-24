@@ -924,7 +924,11 @@ function stripTools(tools: JsonValue[], nested: boolean): JsonValue[] {
       continue;
     }
     if (t.type === 'namespace' && !nested && Array.isArray(t.tools)) {
-      const kept = stripTools(t.tools as JsonValue[], true);
+      // only the `functions` namespace is the runner's tool set: function tools of another namespace are never kept
+      // (other tool types stay, so the checks refuse the request with their name)
+      const kept = stripTools(t.tools as JsonValue[], true).filter(
+        (x) => t.name === 'functions' || !isObj(x) || (x.type !== 'function' && x.type !== 'custom'),
+      );
       if (kept.length) out.push({ ...(t as Obj), tools: kept } as JsonValue);
     } else if (t.type === 'function' && !(isStr(t.name) && CODEX_DECLARED_TOOLS.includes(t.name))) continue;
     else out.push(t);
@@ -1087,7 +1091,8 @@ function checkCodexItem(t: string, o: Obj, c: PCtx): void {
     if (!isStr(o.call_id)) refuse('custom_tool_call_output.call_id');
     checkContent(o.output, c, 'custom_tool_call_output.output');
   } else if (t === 'function_call') {
-    if (o.namespace !== undefined && !isStr(o.namespace)) refuse('function_call.namespace');
+    if (o.namespace !== undefined && o.namespace !== 'functions')
+      refuse('function_call.namespace must be functions');
     if (!CODEX_DECLARED_TOOLS.includes(o.name as string))
       refuse(`function_call "${String(o.name).slice(0, 60)}" is not on the Codex DevOps allow list`);
   }

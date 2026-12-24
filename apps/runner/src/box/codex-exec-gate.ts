@@ -490,6 +490,8 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
     const what = `${type}${typeof it.name === 'string' ? ` ${it.name}` : ''}`.slice(0, 200);
     if (type === 'function_call') {
       const name = typeof it.name === 'string' ? it.name : '';
+      if (it.namespace !== undefined && it.namespace !== 'functions')
+        return { refuse: `the call to ${name || 'a tool'} is in another namespace than functions`, what };
       const raw = typeof it.arguments === 'string' ? it.arguments : '';
       if (!id) return { refuse: `the model's ${name || 'tool'} call has no id to record it under`, what };
       if (raw.length > CODEX_SCRIPT_CAP) return { refuse: `the arguments of ${name} are over 1 MiB`, what };

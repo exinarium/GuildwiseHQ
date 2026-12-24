@@ -98,6 +98,27 @@ describe('codex profile: the real Codex 0.163 / 0.180 request shape (namespaces)
       { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] },
     ]);
   });
+  it('drops an allowed tool name offered in a namespace other than functions', () => {
+    const r = run({
+      ...req([]),
+      input: [
+        {
+          type: 'additional_tools',
+          id: 'at_1',
+          role: 'developer',
+          tools: [
+            { type: 'namespace', name: 'other', description: 'd', tools: [EXEC] },
+            { type: 'namespace', name: 'functions', description: 'd', tools: [WAIT] },
+          ],
+        },
+      ],
+    });
+    expect(tools(r)).toEqual([{ type: 'namespace', name: 'functions', description: 'd', tools: [WAIT] }]);
+  });
+  it('refuses a function_call history item from another namespace', () => {
+    const call = { type: 'function_call', call_id: 'c', name: 'wait', arguments: '{}', namespace: 'other' };
+    expect(refusal(run({ model: 'gpt-6-sol', input: [call] }))).toMatch(/namespace/);
+  });
   it('still refuses a non-function tool inside a namespace', () => {
     const bad = [{ type: 'namespace', name: 'functions', tools: [EXEC, { type: 'web_search' }] }];
     expect(refusal(run(req(bad)))).toMatch(/web_search/);
