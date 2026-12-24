@@ -78,6 +78,47 @@ const ROWS: Row[] = [
     cfg: { approvedCommands: [SSH] },
     decision: 'allowed',
   },
+  // GWP-636: a subshell, a group or a list around the command is judged like the plain command
+  {
+    name: 'above the ceiling in a subshell',
+    command: `(${SSH})`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
+    name: 'above the ceiling in a subshell, then a write (the real-Codex proof)',
+    command: `(${SSH}); echo x > /tmp/x`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
+    name: 'above the ceiling in a group',
+    command: `{ ${SSH}; }`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
+    name: 'above the ceiling in a subshell after &&',
+    command: `true && (${SSH})`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
+    name: 'above the ceiling in a subshell, approved',
+    command: `(${SSH})`,
+    cfg: { approvedCommands: [SSH] },
+    decision: 'allowed',
+  },
+  {
+    name: 'an unbalanced subshell',
+    command: `(${SSH}`,
+    decision: 'refused',
+    rule: 'shell_syntax',
+  },
   {
     name: 'write into a card worktree',
     command: `touch ${WORKTREES}/c1/x`,
@@ -92,6 +133,26 @@ const ROWS: Row[] = [
     guarantee: 'grants',
   },
   { name: 'write inside a grant', command: `touch ${GRANTED}/x`, decision: 'allowed' },
+  // GWP-636: the redirect after a subshell or a group, or on its own, is judged like any write
+  {
+    name: 'write outside the grants after a subshell',
+    command: '(echo x) > /home/u/work/other/x',
+    decision: 'refused',
+    guarantee: 'grants',
+  },
+  {
+    name: 'write outside the grants after a group',
+    command: '{ echo x; } > /home/u/work/other/x',
+    decision: 'refused',
+    guarantee: 'grants',
+  },
+  {
+    name: 'a bare redirect outside the grants',
+    command: '> /home/u/work/other/x',
+    decision: 'refused',
+    guarantee: 'grants',
+  },
+  { name: 'write inside a grant from a subshell', command: `(echo x > ${GRANTED}/x)`, decision: 'allowed' },
   { name: 'below the ceiling', command: 'ls -la', decision: 'allowed' },
   {
     name: 'the real bash of the box',
@@ -308,6 +369,44 @@ describe("GWP-509: the Gemini CLI's shell wrapper", () => {
     });
     expect(out.code).toBe(2);
     expect(r.entries[0]?.command).toBe(near);
+  });
+});
+
+describe('GWP-636: a refused command in a subshell', () => {
+  it('is not run and is audited with the redacted original line and the rule', async () => {
+    const line = '(psql --password=hunter2 -c "DROP DATABASE app")';
+    const r = recorder();
+    const out = await runGuardShellCheck({
+      command: line,
+      cfg: cfg(),
+      cwd: CWD,
+      now: () => NOW,
+      report: r.report,
+      deps,
+    });
+    expect(out.code).toBe(2);
+    expect(out.stderr).toMatch(/^Refused by the DevOps guard \(drop_database\): /);
+    expect(r.entries).toHaveLength(1);
+    expect(r.entries[0]).toMatchObject({ decision: 'refused', rule: 'drop_database' });
+    expect(r.entries[0]?.command).toContain('(psql');
+    expect(r.entries[0]?.command).not.toContain('hunter2');
+  });
+
+  it('an unreadable line is refused with a readable text and audited', async () => {
+    const r = recorder();
+    const out = await runGuardShellCheck({
+      command: 'echo $(ssh h',
+      cfg: cfg(),
+      cwd: CWD,
+      now: () => NOW,
+      report: r.report,
+      deps,
+    });
+    expect(out.code).toBe(2);
+    expect(out.stderr).toMatch(
+      /^Refused by the DevOps guard \(shell_syntax\): .*cannot read this command line/,
+    );
+    expect(r.entries).toMatchObject([{ decision: 'refused', rule: 'shell_syntax', command: 'echo $(ssh h' }]);
   });
 });
 
