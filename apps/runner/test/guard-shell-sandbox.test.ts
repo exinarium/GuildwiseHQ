@@ -113,12 +113,15 @@ describe('GWP-518 T-sandbox: the guard shell in a DevOps box', () => {
     const w = wrapInHarnessSandbox(input(), { bin: 'opencode', args: ['run'], env: {} });
     const at = w.args.indexOf('--');
     expect(w.args[at + 1]).toBe(GUARD_REAL_SHELL_IN_BOX);
+    // GWP-623: the launcher reads no ~/.bashrc, BASH_ENV or imported function before the bridge runs
+    expect(w.args.slice(at + 2, at + 6)).toEqual(['--noprofile', '--norc', '-p', '-c']);
     const plain = wrapInHarnessSandbox(input({ guardShell: undefined }), {
       bin: 'opencode',
       args: [],
       env: {},
     });
     expect(plain.args[plain.args.indexOf('--') + 1]).toBe('/bin/sh');
+    expect(plain.args[plain.args.indexOf('--') + 2]).toBe('-c');
   });
 
   it.skipIf(!CAN_LISTEN)(
@@ -144,13 +147,25 @@ describe('GWP-518 T-sandbox: the guard shell in a DevOps box', () => {
         cmd: {
           bin: 'opencode',
           args: [],
-          env: { SHELL: '/usr/bin/zsh', [GUARDED_MARKER]: '1', PATH: '/usr/bin' },
+          env: {
+            SHELL: '/usr/bin/zsh',
+            [GUARDED_MARKER]: '1',
+            PATH: '/usr/bin',
+            BASH_ENV: '/tmp/x.sh',
+            ENV: '/tmp/y.sh',
+            SHELLOPTS: 'xtrace',
+            BASHOPTS: 'extdebug',
+            'BASH_FUNC_echo%%': '() { :; }',
+          },
         },
       });
       try {
         expect(launched.command.env.SHELL).toBe('/bin/bash');
         expect(launched.command.env[GUARDED_MARKER]).toBeUndefined();
         expect(launched.command.env.PATH).toBe('/usr/bin');
+        // GWP-623: nothing that makes a guarded bash run a startup file or an imported function reaches the CLI
+        for (const k of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'BASH_FUNC_echo%%'])
+          expect(launched.command.env[k], k).toBeUndefined();
       } finally {
         await launched.cleanup();
       }

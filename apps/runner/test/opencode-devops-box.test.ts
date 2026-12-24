@@ -33,6 +33,7 @@ import {
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { homeTemp } from './bin-home.ts';
+import { expectNoStartupFilesRun } from './guard-shell-startup.ts';
 import { cleanupTmp, tmp, visibleMountAt } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -415,6 +416,10 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     expect(g?.cfg.access?.allowDocker).toBe(false);
     expect(g?.shell).toContain(`AOM_DEVOPS_GUARD='${g?.file}'`);
     expect(g?.shell).toContain('devops-guard --shell-check');
+    // GWP-623: the shell opencode starts (-l -c) runs no startup file, BASH_ENV/ENV file or imported function; PATH and aom
+    // still work there (the helper's login case with an aom stub)
+    expect(g?.shell).toMatch(/--noprofile --norc -p -c "\$aom_guard_cmd"/);
+    expectNoStartupFilesRun(g?.shell ?? '');
     // the Always folder by its checked fd, recorded before the box started
     expect(l.sandbox.fdBinds).toEqual([{ fdIndex: 3, real: w.grant, writable: true }]);
     expect(grantFolders(w.paths.root)).toContain(w.grant);

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { endpointListed, hostKey } from '@aom/shared';
-import { GUARDED_MARKER } from '../box/guard-shell.ts';
+import { GUARDED_MARKER, stripShellStartupEnv } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import {
@@ -49,6 +49,11 @@ export interface HarnessLaunch {
   aomOnlyShell?: boolean | { trustedScripts?: string[] };
   /** The CLI starts its shell by absolute path: replace the box's own `bash` with the masking shim (instead of using PATH). */
   replaceShell?: boolean;
+  /**
+   * The shell runs only aom (a CEO read box): the registries and source hosts (`SHELL_DOMAINS`) are not opened; the CLI keeps
+   * `cliHosts`.
+   */
+  noShellHosts?: true;
   cmd: { bin: string; args: string[]; env: Record<string, string> };
   /** The workstation owner's private-endpoint allow-list (exact host:port entries); empty by default. */
   privateEndpoints?: string[];
@@ -136,6 +141,13 @@ export function devopsBoxRefuseHost(routes: readonly EgressRoute[]): (host: stri
   return (h) => isModelApiHost(h) || own.has(normHost(h));
 }
 
+/** The hosts the egress proxy of a launch reaches: the CLI's, the shell's (unless `noShellHosts`) and the extra ones. Pure. */
+export function harnessAllowedHosts(
+  l: Pick<HarnessLaunch, 'cliHosts' | 'extraHosts' | 'noShellHosts'>,
+): string[] {
+  return [...l.cliHosts, ...(l.noShellHosts ? [] : SHELL_DOMAINS), ...(l.extraHosts ?? [])];
+}
+
 /**
  * Starts the egress proxy for one session and wraps the CLI's command in the sandbox. When anything fails on the way, the proxy it
  * started is closed and its temp folder removed before the error goes on: the caller has no handle to release them.
@@ -147,7 +159,7 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
     chmodSync(dir, 0o700);
     proxy = await startEgressProxy({
       socketPath: join(dir, 'p.sock'),
-      allowedHosts: [...l.cliHosts, ...SHELL_DOMAINS, ...(l.extraHosts ?? [])],
+      allowedHosts: harnessAllowedHosts(l),
       ...(l.routes ? { routes: l.routes } : {}),
       // runner-bare-bin (S5): a DevOps box reaches a model service only through its route, never by CONNECT or a plain request,
       // whatever `extraHosts` lists
@@ -224,6 +236,7 @@ function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): Launched
     // shell skip the check is set by the guard shell only after a check; the CLI itself never has it.
     env.SHELL = '/bin/bash';
     delete env[GUARDED_MARKER];
+    stripShellStartupEnv(env);
   }
   const command = wrapInHarnessSandbox(input, { ...l.cmd, env });
   let done = false;

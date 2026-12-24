@@ -193,22 +193,9 @@ export const devopsBackendUnboxed = (what: string): string =>
     `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
   );
 
-/**
- * GWP-600: the restricted shift a woken CEO gets when its read box cannot start: the project clones only the box opens are
- * dropped, every other read folder (the organization vaults) stays as a restricted CEO shift has it today. Without the list of
- * clones nothing can be told apart, so every read folder is dropped (fail closed). Pure.
- */
-export function ceoReadBoxFallback<T extends Pick<ShiftStartInput, 'readDirs' | 'ceoReadClones'>>(
-  input: T,
-): T & { ceoReadBox: false } {
-  const { ceoReadClones: clones, ...rest } = input;
-  const drop = new Set(clones ?? []);
-  return {
-    ...(rest as T),
-    ceoReadBox: false,
-    readDirs: clones ? (input.readDirs ?? []).filter((d) => !drop.has(d)) : [],
-  };
-}
+export { ceoReadBoxFallback } from './ceo-read-box.ts';
+
+import { ceoReadBoxFallback, isCeoReadBoxShift } from './ceo-read-box.ts';
 
 /** The agent a box is judged for (its model picks the credential the proxy carries). */
 type BoxAgent = { model: string; orgId?: string; account?: string };
@@ -923,6 +910,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       seatbeltProbe?: () => { ok: boolean; reason: string };
       /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
       macLaunch?: typeof launchMacScopedBox;
+      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, the real sandbox-exec). Never passed by registry.ts. */
+      macBoxMissing?: () => string | null;
       /**
        * Test hook (GWP-522): the fetch a boxed Vertex route mints its access token with, and a token endpoint other than Google's
        * (a fake on 127.0.0.1). Never passed by registry.ts.
@@ -1051,7 +1040,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   boxMissing(agent?: BoxAgent): string | null {
     // macOS: the boxes are Seatbelt profiles applied by the runner (S5)
-    if (this.host.platform === 'darwin') return macBoxMissing() ?? this.boxModelMissing(agent);
+    if (this.host.platform === 'darwin')
+      return (this.host.macBoxMissing ?? macBoxMissing)() ?? this.boxModelMissing(agent);
     const missing = sandboxMissing(this.host.platform, this.host.pathVar);
     if (missing) return missing;
     const bw = probeBwrap();
@@ -1793,7 +1783,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // GWP-561: a boxed session's route gets the keys itself; any other gets them once, now
       if (!boxed) await this.bedrockStartKeys(bk, input.shiftId);
       // GWP-600: a woken CEO shift reads in the runner's read box; any failure starts today's restricted profile instead
-      if (input.ceoReadBox && input.kind === 'ceo' && input.agent.roleKey === 'ceo') {
+      if (isCeoReadBoxShift(input)) {
         try {
           return await this.startCeoReadBox(input, account, bk);
         } catch (err) {
@@ -2294,7 +2284,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     /** GWP-584: a DevOps release prep: its worktree and the clone it reads (outer level only). */
     prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
-    const missing = macBoxMissing();
+    const missing = (this.host.macBoxMissing ?? macBoxMissing)();
     if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
     const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
