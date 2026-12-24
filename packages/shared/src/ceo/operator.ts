@@ -12,6 +12,8 @@ import type { OwnerReservedKey } from './policy.ts';
 export const OPERATOR_KINDS = [
   'stuck',
   'environment',
+  /** Ada follows each DevOps request she filed until she closes it (owner's Card 71). */
+  'devops_follow',
   'ci_red',
   'pin_lag',
   'draft_ready',
@@ -54,6 +56,7 @@ export const OPERATOR_ORDER: readonly OperatorKind[] = [
   'board_still',
   'ci_red',
   'environment',
+  'devops_follow',
   'merge_conflict',
   'merge_check',
   'blocked',

@@ -35,7 +35,7 @@ export const MAINTENANCE_WORDS = {
   setupDefault:
     'Maintenance permission: Off. You can turn it on later in Settings on this computer, with your approval passkey.',
   turnOnInSettings: 'Turn it on in Settings',
-  line: 'Lets DevOps do routine upkeep for your organization on this computer without asking you each time: save documents to the vault and delivery files, clean up leftover test containers, re-run CI, run the review benchmark with your main sign-in, and put back a tool folder it changed.',
+  line: 'Lets DevOps do routine upkeep for your organization on this computer without asking you each time: save documents to the vault and delivery files, clean up leftover test containers, re-run CI, run the review benchmark with your main sign-in, and put back a tool folder it changed. It also lets Ada run a named repair of a card branch or worktree (restore the branch, reattach the worktree, remove a stale lock, or undo a repair of hers), with a backup, only when DevOps is stuck, offline or itself the problem.',
   bounds:
     'Only for this organization, only on this computer. It never removes your data, reads your secrets or changes your live sites. Every action is written to the DevOps log.',
   switchOff: 'You can switch it off at any time. It stops at once.',

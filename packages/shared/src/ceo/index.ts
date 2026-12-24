@@ -1,6 +1,7 @@
 export * from './compensation.ts';
 export * from './decided-for-you.ts';
 export * from './delegation.ts';
+export * from './devops-follow.ts';
 export * from './diagnostics.ts';
 export * from './gap-finish.ts';
 export * from './involvement.ts';
