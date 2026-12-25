@@ -105,6 +105,8 @@ export type IntegrationSuite = z.infer<typeof IntegrationSuiteSchema>;
 
 export const DEFAULT_KEEP_ON_FAILURE_MIN = 60;
 export const DEFAULT_FLAKY_RETRY = 1;
+/** A card waiting for a free test environment longer than this (minutes) is reported to Ada, once per wait. */
+export const DEFAULT_ENV_WAIT_ALERT_MIN = 120;
 export const HANDOFF_BUDGET_CAP_DEFAULT_MIN = 20;
 /** The least cap: the fixed total a handoff had before the budget became the sum of the suites' limits. */
 export const HANDOFF_BUDGET_CAP_MIN_MIN = 8;
@@ -121,6 +123,8 @@ export const IntegrationTestsSchema = z.object({
   images: z.array(PostMergeImageSchema).max(10).default([]),
   /** A failed card's environment is kept this long for inspection (0: stop at once). */
   keepOnFailureMin: z.number().int().min(0).max(1440).default(DEFAULT_KEEP_ON_FAILURE_MIN),
+  /** A card that waits longer than this for a free test environment (minutes) is reported to Ada once. */
+  envWaitAlertMin: z.number().int().min(10).max(1440).default(DEFAULT_ENV_WAIT_ALERT_MIN),
   /** A failing suite is run again this many times; a pass on a retry is reported as flaky. */
   flakyRetry: z.number().int().min(0).max(3).default(DEFAULT_FLAKY_RETRY),
   /** The most one handoff's checks and unit runs may take together (minutes); the total is the sum of their own limits, at most this. */

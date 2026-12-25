@@ -24,6 +24,7 @@ const SIGNALS = [
   'repo_hygiene',
   'budget',
   'high_risk_waiting',
+  'env_wait',
 ] as const;
 const SIGNAL_LABEL: Record<(typeof SIGNALS)[number], string> = {
   loop: 'A card keeps failing (loop)',
@@ -35,6 +36,7 @@ const SIGNAL_LABEL: Record<(typeof SIGNALS)[number], string> = {
   repo_hygiene: 'Repository hygiene',
   budget: 'A budget warning',
   high_risk_waiting: 'A high-risk card waiting for approval',
+  env_wait: 'A card waiting a long time for a test environment',
 };
 
 type Draft = Pick<

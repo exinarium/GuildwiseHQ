@@ -191,6 +191,8 @@ export const SignalKind = z.enum([
   'budget',
   /** A card the reviewer rated high risk has waited on a manager or owner approval for too long (report only). */
   'high_risk_waiting',
+  /** A card waits for a free test environment on its workstation for longer than the project allows (report only). */
+  'env_wait',
 ]);
 export type SignalKind = z.infer<typeof SignalKind>;
 export const SignalUrgency = z.enum(['urgent', 'normal']);
@@ -208,6 +210,7 @@ export const SIGNAL_LABEL: Record<SignalKind, string> = {
   repo_hygiene: 'Repository hygiene',
   budget: 'Budget',
   high_risk_waiting: 'High-risk card waiting',
+  env_wait: 'Waiting for a test environment',
 };
 
 /** What a signal is about; free-form evidence the BA and the template read. */

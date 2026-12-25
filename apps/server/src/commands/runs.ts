@@ -6,6 +6,7 @@ import {
   DEFAULT_RUN_PORT_RANGE,
   DESK_SUBKIND,
   type DevopsRun,
+  ENV_LIMIT_CODE,
   type ExtendRunRequest,
   envUrls,
   expandEnvId,
@@ -25,6 +26,7 @@ import {
   type RunRestartPayload,
   type RunSettingsResponse,
   RunSettingsSchema,
+  RunStartAnswerSchema,
   type RunStartPayload,
   type RunStatus,
   RunStatusSchema,
@@ -53,6 +55,7 @@ import { cardMessage, projectScope, runnerActor, SYSTEM_ACTOR, userActor } from 
 import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn, threadMessage } from './devops.ts';
 import { isRealConflict, rebaseConflictEvents, rebaseErrorText } from './rebase.ts';
+import { applyEnvLimitRefusal, envWaitAcceptedIn } from './test-environments.ts';
 import { deliver } from './workstation-setup.ts';
 
 /**
@@ -460,7 +463,7 @@ export const branchKey = (sources: Array<{ repoId: string; branch: string }>): s
 export async function capsOf(db: Queryable, workstationId: string) {
   const c = await one(
     db,
-    'SELECT capabilities, max_run_environments FROM workstation_capabilities WHERE workstation_id=$1',
+    'SELECT capabilities, max_run_environments, env_full_at FROM workstation_capabilities WHERE workstation_id=$1',
     [workstationId],
   );
   return {
@@ -470,6 +473,8 @@ export async function capsOf(db: Queryable, workstationId: string) {
     /** `runs:3`: test environments for cards (rebase of the card branch, forwarders, suites). */
     testEnv: ((c?.capabilities ?? []) as string[]).includes('runs:3'),
     max: (c?.max_run_environments as number | null) ?? DEFAULT_MAX_RUN_ENVIRONMENTS,
+    /** When the runner last refused a start because it was full (`env_limit`); absent: it never did. */
+    envFullAt: (c?.env_full_at as Date | null) ?? null,
   };
 }
 
@@ -1496,8 +1501,26 @@ export async function applyRunStartResult(
   result: unknown,
   error: string | undefined,
 ): Promise<void> {
+  const answer = RunStartAnswerSchema.safeParse(result ?? {}).data;
   const res = (result ?? {}) as { ok?: boolean; error?: string };
-  if (ok && res.ok !== false) return;
+  if (ok && res.ok !== false) {
+    await envWaitAcceptedIn(ctx, String(payload.envId));
+    return;
+  }
+  // The workstation is full: a test environment of a card waits for a free one. Only the code decides, never the text.
+  if (
+    answer?.code === ENV_LIMIT_CODE &&
+    (await applyEnvLimitRefusal(ctx, workstationId, String(payload.envId), answer))
+  ) {
+    await applyRunStatus(ctx, workstationId, {
+      envId: String(payload.envId),
+      state: 'stopped',
+      services: [],
+      error: (answer.error ?? 'the workstation runs its limit of environments').slice(0, 2000),
+      endReason: 'stopped',
+    });
+    return;
+  }
   const reason = (res.error ?? error ?? 'the runner could not prepare the environment').slice(0, 2000);
   await applyRunStatus(ctx, workstationId, {
     envId: String(payload.envId),
@@ -1912,7 +1935,7 @@ export async function pastPurpose(
  * Re-checks a test copy's card under its lock before a shift_ended stop: a claim that lands in the same moment wins.
  * Other causes need no re-check (the row itself is locked).
  */
-async function stillPastPurpose(tx: Tx, env: Row, cause: RunStopCause): Promise<boolean> {
+export async function stillPastPurpose(tx: Tx, env: Row, cause: RunStopCause): Promise<boolean> {
   if (cause !== 'shift_ended' && cause !== 'ttl') return true;
   if (env.purpose !== 'test' || !env.card_id) return true;
   const card = await one(tx, 'SELECT claim_id FROM cards WHERE id=$1 FOR UPDATE', [env.card_id]);

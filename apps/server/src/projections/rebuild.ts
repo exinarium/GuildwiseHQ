@@ -13,6 +13,8 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     restoreWhere:
       'org_id IN (SELECT id FROM organizations) AND project_id IN (SELECT id FROM projects) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
   },
+  // cards that wait for a free test environment (migration 3076): operational, never replayed from events
+  { table: 'test_env_waits', restoreWhere: 'card_id IN (SELECT id FROM cards)' },
   { table: 'copy_access_grants', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'copy_sessions', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'auth_sessions', restoreWhere: 'user_id IN (SELECT id FROM users)' },
