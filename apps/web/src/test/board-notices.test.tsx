@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { CardTile } from '../components/BoardView.tsx';
+import { formatClockTime } from '../lib/time.ts';
 
 const PROJECT = '0192f3a0-0000-7000-8000-000000000001';
 
@@ -37,6 +38,19 @@ describe('board card notices', () => {
     renderTile(tile());
     for (const id of ['blocked-reason', 'budget-warning', 'hygiene-warning', 'group-reservation'])
       expect(screen.queryByTestId(id)).toBeNull();
+  });
+
+  it('says a BA task waits for a free shift, and since when', () => {
+    const since = '2026-12-25T10:20:00.000Z';
+    renderTile(tile({ status: 'draft', stage: 'draft', baWait: { reason: 'shift_limit', since } }));
+    expect(screen.getByTestId('ba-wait-text').textContent).toBe(
+      `BA task waits for a free shift since ${formatClockTime(since)}`,
+    );
+  });
+
+  it('shows no BA wait notice without a wait', () => {
+    renderTile(tile({ status: 'draft', stage: 'draft' }));
+    expect(screen.queryByTestId('ba-wait')).toBeNull();
   });
 
   it('writes the reason behind Blocked and links to the desk', () => {

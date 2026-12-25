@@ -109,7 +109,7 @@ import { moveStageOptions } from '../lib/moveStages.ts';
 import { landingText } from '../lib/outcomes.ts';
 import { priorityLabel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
-import { formatDateTime } from '../lib/time.ts';
+import { formatClockTime, formatDateTime } from '../lib/time.ts';
 import { verdictRows } from '../lib/verdict-rows.ts';
 
 type CardTab = 'brief' | 'thread' | 'shifts' | 'activity' | 'files';
@@ -508,6 +508,14 @@ export function CardDetailView({
             </span>
           ))}
           . Answer it on the desk to put this card back in the queue.
+        </Callout>
+      )}
+
+      {data.baWait && (
+        <Callout tone="warning" role="status" data-testid="card-ba-wait" className="mb-4">
+          BA task waits for a free shift since {formatClockTime(data.baWait.since)}. The workstation of the BA
+          is at its shift limit; once the task has waited two minutes, it gets the next free shift before a
+          new card.
         </Callout>
       )}
 

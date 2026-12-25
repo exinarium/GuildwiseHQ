@@ -139,7 +139,14 @@ export const devopsEvents = [
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */
   defineEvent(
     'DevOpsShiftDispatched',
-    z.object({ requestId: Id, shiftId: Id, agentId: Id, workstationId: Id }),
+    z.object({
+      requestId: Id,
+      shiftId: Id,
+      agentId: Id,
+      workstationId: Id,
+      /** Started ahead of the queued cards because the request waited too long (the workstation's reserved shift). */
+      reserved: z.boolean().optional(),
+    }),
   ),
   /** Additive: `changeId` makes the projection deterministic on replay. */
   defineEvent(
