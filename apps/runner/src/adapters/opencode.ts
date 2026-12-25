@@ -436,6 +436,19 @@ export function opencodeBoxPins(shell: string): Record<string, unknown> {
   return { shell, mcp: {}, formatter: false, lsp: false, plugin: [], snapshot: false };
 }
 
+/**
+ * GWP-654: the `.gitignore` opencode writes in its global config folder at its start when the file is not there (its own
+ * content, one name per line). The runner writes it into the box's read-only config folder first: opencode stops when it
+ * cannot write it.
+ */
+export const OPENCODE_CONFIG_GITIGNORE = [
+  'node_modules',
+  'package.json',
+  'package-lock.json',
+  'bun.lock',
+  '.gitignore',
+].join('\n');
+
 type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>;
 
 /** GWP-519: the DevOps work a shift start asks of opencode; `unboxed`: a DevOps shift with no box request. */
@@ -1052,9 +1065,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
         for (const x of ['data', 'cache', 'state'].map((y) => join(ohome, y)))
           mkdirSync(x, { recursive: true, mode: 0o700 });
         // GWP-654: the global config folder is the runner's, empty and read-only in the box: no config file, plugin, tool,
-        // agent or command folder can be planted there (opencode needs its `opencode` folder to exist, it never writes in it)
+        // agent or command folder can be planted there. opencode needs its `opencode` folder to exist and writes a `.gitignore`
+        // in it at its start unless that file is there with its content: the runner writes it first, so the folder stays read-only
         const configHome = join(o.roDir, 'opencode-config');
         mkdirSync(join(configHome, 'opencode'), { recursive: true, mode: 0o700 });
+        writeFileAtomic(join(configHome, 'opencode', '.gitignore'), OPENCODE_CONFIG_GITIGNORE);
         const agentsFile = join(o.configDir, 'AGENTS.md');
         writeFileAtomic(agentsFile, o.instructions);
         const cmd = buildOpencodeCommand(

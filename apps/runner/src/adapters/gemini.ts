@@ -176,6 +176,29 @@ export function geminiBoxSystemSettings(): Record<string, unknown> {
   };
 }
 
+const isPlainObject = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** `over` on top of `base`, object by object; an empty object or any other value in `over` replaces what `base` has. */
+function mergeSettings(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = out[k];
+    out[k] = isPlainObject(b) && isPlainObject(v) && Object.keys(v).length ? mergeSettings(b, v) : v;
+  }
+  return out;
+}
+
+/**
+ * GWP-654: the DevOps box's user `settings.json` (`home/.gemini/settings.json`, rewritten at every start): the agent's settings
+ * with the box pins of {@link geminiBoxSystemSettings} on top. The CLI skips a system settings file whose folder is not owned by
+ * root, which a file the runner writes never is, so the pins have to be in the user layer too; the workspace layer that could
+ * outrank them is hidden behind the tmpfs mask on `<cwd>/.gemini`.
+ */
+export function geminiBoxSettings(i: GeminiSettingsInput): Record<string, unknown> {
+  return mergeSettings(geminiSettings(i), geminiBoxSystemSettings());
+}
+
 /**
  * GWP-654: what of a DevOps box's config dir survives a start on the Gemini CLI: only the saved chats
  * (`home/.gemini/tmp/<project hash>/chats/`) and the project hash map (`home/.gemini/projects.json`) when a session is resumed.
@@ -1092,7 +1115,8 @@ export class GeminiAdapter implements RuntimeAdapter {
         this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId, account: input.account }),
       keepState: (resume) => geminiBoxKeepState(resume),
       command: (o) => {
-        // GWP-654: the system settings, read-only in the box (they outrank the user and workspace settings)
+        // GWP-654: the system settings, read-only in the box. The CLI skips them where their folder is not owned by root (it
+        // never is here), so the same pins are in the user settings below, which the runner rewrites at every start
         const systemSettings = join(o.roDir, 'gemini-system.json');
         writeFileAtomic(systemSettings, `${JSON.stringify(geminiBoxSystemSettings(), null, 2)}\n`);
         // GWP-654: the request folder's workspace config (`.gemini`: settings, `.env`) is hidden behind an empty tmpfs; a link
@@ -1102,7 +1126,7 @@ export class GeminiAdapter implements RuntimeAdapter {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         writeFileAtomic(
           join(dir, 'settings.json'),
-          `${JSON.stringify(geminiSettings({ auth: 'gemini-api-key' }), null, 2)}\n`,
+          `${JSON.stringify(geminiBoxSettings({ auth: 'gemini-api-key' }), null, 2)}\n`,
         );
         const instructionsFile = join(dir, 'GEMINI.md');
         writeFileAtomic(instructionsFile, o.instructions);

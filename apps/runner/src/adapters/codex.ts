@@ -581,6 +581,8 @@ export function buildCodexHarnessCommand(
     ['sandbox_mode', 'danger-full-access'],
     ['shell_environment_policy', { inherit: 'none', set: i.shellEnv }],
     ['allow_login_shell', false],
+    // GWP-654: no notify command, whatever a config file says (Codex 0.163 and 0.180 accept it under --strict-config)
+    ['notify', []],
     ['web_search', i.web ? 'live' : 'disabled'],
     ['cli_auth_credentials_store', 'file'],
     ['analytics', { enabled: false }],

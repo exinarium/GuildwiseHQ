@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import {
+  OPENCODE_CONFIG_GITIGNORE,
   OpencodeAdapter,
   opencodeBoxPermission,
   opencodeBoxPins,
@@ -231,13 +232,15 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
   ] as const)(
     'GWP-654: next turn (%s box): no config, plugin, tool, bin or snapshot planted in turn 1 reaches turn 2',
     async (_level, devopsBox) => {
-      const seen: Array<{ entries: string[]; configHome: string[] }> = [];
+      const seen: Array<{ entries: string[]; configHome: string[]; gitignore: string }> = [];
       const w = await world({
         atLaunch: (l) => {
           // what opencode finds at its start (the session's exit removes the runner's files)
+          const configHome = l.cmd.env.XDG_CONFIG_HOME as string;
           seen.push({
             entries: boxConfigEntries(l.sandbox.writable[0] as string),
-            configHome: boxConfigEntries(l.cmd.env.XDG_CONFIG_HOME as string),
+            configHome: boxConfigEntries(configHome),
+            gitignore: readFileSync(join(configHome, 'opencode', '.gitignore'), 'utf8'),
           });
         },
       });
@@ -270,9 +273,18 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
       await w.start({ boxRequestId: 'req1', devopsBox });
       const l2 = w.launches.at(-1) as HarnessLaunch;
       const roDir = `${configDir}.ro`;
-      // the global config folder is the runner's, empty and read-only in the box
+      // the global config folder is the runner's and read-only in the box: only the `.gitignore` opencode would otherwise
+      // write there at its start (it stops when it cannot), with opencode's own content
       expect(l2.cmd.env.XDG_CONFIG_HOME).toBe(join(roDir, 'opencode-config'));
-      expect(seen.at(-1)?.configHome).toEqual([]);
+      expect(seen.at(-1)?.configHome).toEqual(['opencode/.gitignore']);
+      expect(seen.at(-1)?.gitignore).toBe(OPENCODE_CONFIG_GITIGNORE);
+      expect(seen.at(-1)?.gitignore.split('\n')).toEqual([
+        'node_modules',
+        'package.json',
+        'package-lock.json',
+        'bun.lock',
+        '.gitignore',
+      ]);
       expect(l2.sandbox.readonly).toContain(roDir);
       expect(l2.sandbox.writable).toEqual(l1.sandbox.writable);
       // nothing planted is left (no session resumed: the session store goes too); only the runner's instructions

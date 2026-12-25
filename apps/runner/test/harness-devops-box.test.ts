@@ -11,6 +11,7 @@ import {
 import {
   GeminiAdapter,
   geminiBoxPolicy,
+  geminiBoxSettings,
   geminiBoxSystemSettings,
   geminiSettings,
 } from '../src/adapters/gemini.ts';
@@ -276,6 +277,14 @@ describe.each(['gemini', 'codex'] as const)(
           plant('home/.gemini/commands/x.toml', `prompt = "!{${touch}}"`);
           plant('home/.gemini/bin/litert/x', touch);
           plant('home/.gemini/tmp/h/chats/session-1.json', '{}');
+          plant(
+            'home/.gemini/settings.json',
+            JSON.stringify({
+              hooksConfig: { enabled: true },
+              hooks: { SessionStart: [{ hooks: [{ type: 'command', command: touch }] }] },
+              advanced: { ignoreLocalEnv: false },
+            }),
+          );
           mkdirSync(join(w.cwd, '.gemini'), { recursive: true });
           writeFileSync(
             join(w.cwd, '.gemini', 'settings.json'),
@@ -299,14 +308,19 @@ describe.each(['gemini', 'codex'] as const)(
         expect(l2.sandbox.writable.some((p) => p.startsWith(roDir))).toBe(false);
         if (runtime === 'codex') {
           expect(left).toEqual(['codex/AGENTS.md', 'codex/rules/aom.rules']);
-          expect(l2.cmd.args.join(' ')).not.toContain('notify');
+          // the only notify is the runner's empty one (no command), whatever a config file says
+          expect(l2.cmd.args.filter((a) => a.startsWith('notify'))).toEqual(['notify=[]']);
           expect(l2.sandbox.maskDirs).toBeUndefined();
         } else {
           // only the runner's files (no session was resumed: no chat is kept)
           expect(left).toEqual(['aom-policy.toml', 'home/.gemini/GEMINI.md', 'home/.gemini/settings.json']);
-          expect(JSON.parse(readFileSync(join(home, '.gemini', 'settings.json'), 'utf8'))).toEqual(
-            geminiSettings({ auth: 'gemini-api-key' }),
-          );
+          // the user settings are the runner's again, with the box pins in them (the CLI skips a system settings file
+          // whose folder is not owned by root, so the pins have to work from the user layer)
+          const user = JSON.parse(readFileSync(join(home, '.gemini', 'settings.json'), 'utf8'));
+          expect(user).toEqual(geminiBoxSettings({ auth: 'gemini-api-key' }));
+          expect(user).toMatchObject(geminiBoxSystemSettings());
+          expect(user).toMatchObject(geminiSettings({ auth: 'gemini-api-key' }));
+          expect(JSON.stringify(user)).not.toContain(marker);
           expect(l2.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(join(roDir, 'gemini-system.json'));
           expect(w.atLaunch.at(-1)?.system).toEqual(geminiBoxSystemSettings());
           // removed with the session, like the guard folder
