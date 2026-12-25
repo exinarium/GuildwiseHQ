@@ -264,6 +264,35 @@ describe('aom maintenance benchmark-status --wait', () => {
     expect(t.out.join('')).toContain('"state": "failed"');
   });
 
+  it('--wait keeps polling while a stopped or finished run still runs its end steps, then prints the final answer', async () => {
+    for (const early of ['stopped', 'timed_out', 'completed', 'failed']) {
+      let n = 0;
+      const t = await cli(() =>
+        ++n <= 2
+          ? { state: early, ended: false, exit: null, withheld: 0, flagged: [], copiedTo: null }
+          : { state: early, ended: true, exit: 0, withheld: 2, flagged: ['a.txt'], copiedTo: '/out/B1' },
+      );
+      expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '10')).toBe(0);
+      expect(t.calls).toHaveLength(3);
+      expect(t.sleeps).toEqual([10_000, 10_000]);
+      const printed = JSON.parse(t.out.join('')) as Record<string, unknown>;
+      expect(printed).toMatchObject({ state: early, ended: true, withheld: 2, copiedTo: '/out/B1' });
+    }
+  });
+
+  it('an answer without the ended field (an older runner) ends the wait once the run is not running', async () => {
+    const t = await cli(() => ({ state: 'stopped' }));
+    expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '10')).toBe(0);
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('end steps still running at the deadline: prints what it has, exit 0', async () => {
+    const t = await cli(() => ({ state: 'completed', ended: false }));
+    expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '1')).toBe(0);
+    expect(t.clock).toBe(60_000);
+    expect(t.out.join('')).toContain('"ended": false');
+  });
+
   it('still running at the deadline: prints the running status, exit 0', async () => {
     const t = await cli(() => ({ state: 'running' }));
     expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '1')).toBe(0);

@@ -3937,7 +3937,9 @@ const VERBS: Record<string, Verb> = {
       for (;;) {
         r = await rpc(ctx, 'maintenance.benchmark.status', { runId });
         const left = until - now();
-        if ((r as { state?: string } | null)?.state !== 'running' || left <= 0) break;
+        // the run is over only when its end steps (copy, scan) ran too: `ended: false` while they still run
+        const s = r as { state?: string; ended?: boolean } | null;
+        if ((s?.state !== 'running' && s?.ended !== false) || left <= 0) break;
         await sleepOf(ctx)(Math.min(BENCHMARK_POLL_MS, left));
       }
     } else if (sub === 'restore-points') r = await rpc(ctx, 'maintenance.restore.list');
@@ -4501,10 +4503,10 @@ export const USAGE = `usage: aom <verb> [options]
   run info | status | logs <svc> | step --name <n> -- <cmd> | service --name <n> --port http:5000:ENV_VAR --health <url> -- <cmd> | ready | fail --reason <t>   DevOps engineer of a "run this branch" request: the runner starts and supervises the services (see your instructions)
 `;
 
-/** Runs the CLI; returns the exit code (0 ok, 1 error or rejected report, 2 not available). */
 /** Every verb `runAom` dispatches (each needs its `AOM_LOOSE_WORDS` entries). */
 export const AOM_VERBS: readonly string[] = Object.keys(VERBS);
 
+/** Runs the CLI; returns the exit code (0 ok, 1 error or rejected report, 2 not available). */
 export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
   const [verb, ...rest] = argv;
   if (!verb || verb === '--help' || verb === 'help') {
