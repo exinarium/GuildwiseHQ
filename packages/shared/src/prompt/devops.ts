@@ -9,9 +9,11 @@ import {
   DEVOPS_CARD_BOUNDARY,
   DEVOPS_CARD_BOUNDARY_SHORT,
   DEVOPS_REQUEST_NOTICE,
+  DEVOPS_SCAN_REQUEST_NOTICE,
   hasOrgTextBlock,
   hasUntrustedBlock,
   ORG_TEXT_NOTICE,
+  ORG_TEXT_NOTICE_SCAN,
   oneLineText,
   renderOrgText,
   renderProgramOutput,
@@ -173,7 +175,7 @@ function renderScanAccess(): string {
       'This is a read-only scan. The runner refuses every command that starts, stops, builds, installs, downloads, connects or writes, and every `aom` command except these:',
       ...devopsScanOffered().map((c) => `- \`${c.usage}\`: ${c.what}.`),
       '',
-      'The role text above describes DevOps work in general: its other commands (approvals, questions, installs, tool registration, repositories, git) do not work in a scan. When something needs more than a read, say so in the notes or questions of the proposal and in your summary.',
+      'The role text above describes DevOps work in general: its other commands (approvals, installs, tool registration, repositories, git) do not work in a scan. When something needs more than a read, say so in the notes or questions of the proposal and in your summary.',
     ].join('\n'),
   ].join('\n\n');
 }
@@ -545,6 +547,8 @@ export function renderDevopsPrompt(
   extra: { brokerClones?: readonly BrokerClone[] } = {},
 ): string {
   const out: string[] = [];
+  // a read-only scan is told the same rules without naming commands it cannot run
+  const scan = isDevopsScan(devops);
   out.push('# DevOps request');
   const by = oneLineText(devops.requestedBy.name ?? devops.requestedBy.kind, 80);
   // Block labels are capped like the names next to them.
@@ -556,7 +560,7 @@ export function renderDevopsPrompt(
   out.push(
     devops.fromWorkstationOwner
       ? devops.summary.trim()
-      : `${DEVOPS_REQUEST_NOTICE}\n${renderOrgText(`Request from ${by}`, devops.summary)}`,
+      : `${scan ? DEVOPS_SCAN_REQUEST_NOTICE : DEVOPS_REQUEST_NOTICE}\n${renderOrgText(`Request from ${by}`, devops.summary)}`,
   );
   if (devops.card) {
     out.push('## Card');
@@ -570,7 +574,8 @@ export function renderDevopsPrompt(
       `This project does not require the owner's approval for merges: resolve the conflict of card ${devops.conflictCard.ref} yourself as the request says (merge in a scratch worktree on your conflict/ branch; the runner then moves ${devops.conflictCard.branch} forward itself); do not ask for approval for that. Still ask (\`aom devops-approval\`) for anything destructive (deleting branches, force-push, reset of shared branches) or outside your granted access.`,
     );
   }
-  const broker = renderBrokerClones(extra.brokerClones);
+  // a read-only scan neither fetches nor pushes: the broker's `aom git` commands are not for it
+  const broker = scan ? '' : renderBrokerClones(extra.brokerClones);
   if (broker) out.push(broker);
   if (devops.run) out.push(renderRunSection(devops.run));
   if (devops.scan) out.push(renderScanSection(devops.scan));
@@ -618,7 +623,7 @@ export function renderDevopsPrompt(
   }
   out.push('## Your job in this shift');
   out.push(
-    devops.scan
+    scan
       ? 'This is a scan request: read the project as described above (read-only), submit the proposal with `aom setup propose`, then report with `aom devops-done`.'
       : devops.run
         ? 'This is a run request: bring the environment up with `aom run` as described above, then report with `aom devops-done`.'
@@ -627,6 +632,7 @@ export function renderDevopsPrompt(
           : 'Do the request within your granted access, then report with `aom devops-done` or `aom devops-approval` (approval) / `aom devops-question` (a question).',
   );
   // One notice for every ORG TEXT block, right after the request's head.
-  if (out.some(hasOrgTextBlock)) out.splice(2, 0, `## How to read this request\n${ORG_TEXT_NOTICE}`);
+  if (out.some(hasOrgTextBlock))
+    out.splice(2, 0, `## How to read this request\n${scan ? ORG_TEXT_NOTICE_SCAN : ORG_TEXT_NOTICE}`);
   return `${out.join('\n\n')}\n`;
 }

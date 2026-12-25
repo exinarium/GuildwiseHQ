@@ -37,7 +37,7 @@ const EXAMPLES: Record<DevopsScanCommandName, string> = {
   'deploy probe': 'aom deploy probe --target test --dir /srv/app',
   'deploy status': 'aom deploy status --project WEB',
   'devops-done': 'aom devops-done --summary "found the compose file"',
-  'devops-question': 'aom devops-question --question "which service is the app"',
+  'devops-question': 'aom devops-question --text "which service is the app" --reason "A) web B) api"',
   repair: 'aom repair list',
 };
 

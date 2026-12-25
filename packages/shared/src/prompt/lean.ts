@@ -57,12 +57,30 @@ const BA_NEW_REPOS = ['New repositories'];
 
 export type ShiftKindName = 'card' | 'question' | 'devops' | 'ba_task' | 'ceo' | 'release_prep' | 'consult';
 
-/** The `##` sections of a role's instructions the shift does not use. Only the BA's long role text is trimmed. */
+/**
+ * The DevOps role's `##` sections on commands a read-only scan cannot use: approvals, git and repositories, the card,
+ * repository hygiene and running a project.
+ */
+export const DEVOPS_SCAN_DROP = [
+  'Asking for approval',
+  'Git, vaults and new repositories',
+  'Connecting to a git host',
+  'A request filed for a card',
+  'Repository hygiene',
+  'Running a project',
+] as const;
+
+/**
+ * The `##` sections of a role's instructions the shift does not use. The BA's long role text is trimmed, and a read-only
+ * DevOps scan drops the DevOps passages on commands it cannot run.
+ */
 export function roleSectionsToDrop(
   roleKey: string,
   kind: ShiftKindName,
-  opts: { batchIntake?: boolean } = {},
+  opts: { batchIntake?: boolean; readOnlyScan?: boolean } = {},
 ): string[] {
+  // a read-only scan is always a DevOps shift, whatever the organisation calls its DevOps role
+  if (kind === 'devops' && opts.readOnlyScan) return [...DEVOPS_SCAN_DROP];
   if (roleKey !== 'ba') return [];
   if (kind === 'question')
     return [...BA_CHAT, ...BA_FINALIZE, ...BA_OUTBOUND, ...BA_PHASES, ...BA_REPORTING, ...BA_NEW_REPOS];
