@@ -1,4 +1,4 @@
-import { DESK_LEVEL_TEXT, type DeskItemDto } from '@aom/shared';
+import { DEPENDENCY_CANCELLED_SUBKIND, DESK_LEVEL_TEXT, type DeskItemDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -87,6 +87,26 @@ describe('Desk level on an item', () => {
     expect(chip).toHaveAttribute('data-level', 'passkey');
     expect(chip).toHaveTextContent('Needs your passkey');
     expect(screen.getByTestId('desk-level-text')).toHaveTextContent(PASSKEY);
+  });
+
+  it('shows Routine on a cancelled dependency waiting for a decision, next to its summary', () => {
+    wrap(
+      <DeskItem
+        item={item({
+          subkind: DEPENDENCY_CANCELLED_SUBKIND,
+          title: 'P5-14 was cancelled: what happens to P5-15?',
+          data: { cancelledRef: 'P5-14', cancelledTitle: 'Base work', kind: 'order', builtOnSha: null },
+          level: 'routine',
+          levelReason: 'question',
+          levelText: ROUTINE,
+        })}
+      />,
+    );
+    const chip = screen.getByTestId('desk-level');
+    expect(chip).toHaveAttribute('data-level', 'routine');
+    expect(chip).toHaveTextContent('Routine');
+    expect(screen.getByTestId('desk-level-text')).toHaveTextContent(ROUTINE);
+    expect(screen.getByTestId('dependency-cancelled-summary')).toHaveTextContent('P5-14');
   });
 
   it('shows the level under an approval step (ApprovalDeskItem)', () => {
