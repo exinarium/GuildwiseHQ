@@ -112,6 +112,18 @@ export const consultationEvents = [
       reason: ConsultationEndReason,
       detail: z.string().max(2000).optional(),
       roundsUsed: z.number().int().nonnegative().optional(),
+      /** The one who ended it flagged the outcome as something others need (it goes to the ledger). */
+      shared: z.boolean().optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** The owner's daily report listed these ended consultations (outcomes only); they are not listed again. */
+  defineEvent(
+    'ConsultationsReported',
+    z.object({
+      orgId: Id,
+      deskItemId: Id,
+      consultationIds: z.array(Id).max(500),
       at: IsoDate,
     }),
   ),
@@ -134,6 +146,10 @@ export const consultationEvents = [
       thenCardId: Id,
       applied: z.boolean(),
       reason: z.string().max(500).optional(),
+      /** Why it was not applied (GWP-649): a cycle, a closed or landed card, an order that already holds, or refused. */
+      code: z.enum(['cycle', 'closed', 'landed', 'already', 'refused']).optional(),
+      /** The refs of the cards of the dependency cycle, when `code` is 'cycle'. */
+      cycle: z.array(z.string().max(50)).max(50).optional(),
       at: IsoDate,
     }),
   ),

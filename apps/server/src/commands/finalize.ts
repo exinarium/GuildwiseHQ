@@ -51,6 +51,7 @@ import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { excludedCommits } from './dependency-decisions.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { assertNotLocalProject } from './local-repo.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
@@ -246,8 +247,25 @@ export function finalizeNaming(
 export async function orderGateRefusal(
   db: Queryable,
   card: Row,
-): Promise<{ code: 'waits_for_dependency' | 'dependency_recheck_due'; message: string } | null> {
+): Promise<{
+  code: 'dependency_decision_open' | 'stacked_unlanded' | 'waits_for_dependency' | 'dependency_recheck_due';
+  message: string;
+} | null> {
   const g = await orderGate(db, card as { id: string });
+  if (g.decisions.length)
+    return {
+      code: 'dependency_decision_open',
+      message: `${card.ref} waits for a decision on cancelled ${g.decisions.map((d) => d.cancelledRef).join(', ')}${
+        g.decisions.some((d) => d.state === 'rebuild_pending')
+          ? ' (its branch is being rebuilt without that code)'
+          : ''
+      }: it does not merge until then`,
+    };
+  if (g.stackedOn)
+    return {
+      code: 'stacked_unlanded',
+      message: `${card.ref} is built on ${g.stackedOn.ref}'s branch: it is moved onto the working branch and checked again after ${g.stackedOn.ref} has landed, and only then merged`,
+    };
   if (g.waitingFor.length)
     return {
       code: 'waits_for_dependency',
@@ -319,6 +337,9 @@ export async function queueExecute(
         ? { expectedSha: card.head_sha as string }
         : {}),
   };
+  // A cancelled card's commit the branch was built on: the runner refuses to land a branch that still carries it.
+  const excluded = await excludedCommits(tx, card.id);
+  if (excluded.length) payload.excludedCommits = excluded;
   await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
   return card.home_workstation_id;
 }

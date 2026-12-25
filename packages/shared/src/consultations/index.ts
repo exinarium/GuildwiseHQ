@@ -418,6 +418,7 @@ export function renderCardConsultations(
     reason?: string | undefined;
     answer?: readonly ConsultationPart[] | undefined;
     answeredBy?: string | undefined;
+    order?: { applied: boolean; reason?: string | undefined } | undefined;
   }>,
 ): string {
   const lines: string[] = [];
@@ -427,7 +428,14 @@ export function renderCardConsultations(
       c.status === 'ended'
         ? `- Consultation ${c.id}: ended, ${c.outcome ?? 'no_answer'}${c.reason ? ` (${c.reason})` : ''}${c.answeredBy ? `, by ${c.answeredBy}` : ''}. Advice only, never an approval.`
         : `- Consultation ${c.id}: ${c.status} (pending advice).`;
-    lines.push(head, renderConsultationParts(c.question, 'Question'));
+    lines.push(head);
+    if (c.order)
+      lines.push(
+        c.order.applied
+          ? 'Order applied.'
+          : renderOrgText('Order not applied', c.order.reason ?? 'no reason recorded'),
+      );
+    lines.push(renderConsultationParts(c.question, 'Question'));
     if (c.answer?.length) lines.push(renderConsultationParts(c.answer, 'Answer'));
   }
   return lines.join('\n\n');

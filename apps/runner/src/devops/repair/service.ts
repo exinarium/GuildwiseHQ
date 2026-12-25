@@ -11,7 +11,7 @@ import {
   restoreBackup,
   saveManifest,
 } from './backup.ts';
-import { parseRepairRequest, REPAIR_ACTIONS } from './registry.ts';
+import { CEO_ALLOWED, parseRepairRequest, REPAIR_ACTIONS } from './registry.ts';
 import { captureState, type RepairState } from './state.ts';
 import { busyRefusal, cloneHolders, otherHolders, planRefusal, resolveRepairTarget } from './target.ts';
 import type { Refusal, RepairContext, RepairDeps, RepairPlan, RepairResult } from './types.ts';
@@ -61,7 +61,14 @@ export async function runRepair(
   if ('refused' in parsed) return refused(parsed.action, parsed.refused, {}, false);
   const { action, params, dryRun } = parsed;
   const undoOf = action.name === 'undo' ? (params.id as string) : null;
-  if (!deps.isDevops) return refused(action.name, refusal('not_devops'), params, dryRun);
+  if (deps.caller === 'ceo') {
+    // Ada, through the server's `repair.run` (owner's Card 71): the runner's own list, the per-computer permission, and
+    // `undo` only of her own repairs. The server already checked the ground; these checks never trust it alone.
+    if (!CEO_ALLOWED.has(action.name)) return refused(action.name, refusal('not_for_ada'), params, dryRun);
+    if (!deps.adaAllowed?.()) return refused(action.name, refusal('permission_off'), params, dryRun);
+    if (undoOf && readManifest(deps.dataDir, undoOf)?.by?.kind !== 'ceo')
+      return refused(action.name, refusal('not_own_repair', undoOf), params, dryRun);
+  } else if (!deps.isDevops) return refused(action.name, refusal('not_devops'), params, dryRun);
   if (deps.readOnlyScan && !action.readOnly && !dryRun)
     return refused(action.name, refusal('not_devops'), params, dryRun);
   if (action.name === 'list') {

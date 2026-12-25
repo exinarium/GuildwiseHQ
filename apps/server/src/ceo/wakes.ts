@@ -141,6 +141,30 @@ const NO_WAKE_SUBKINDS = new Set([
 ]);
 
 /**
+ * Whether a new Desk item wakes the CEO (its DeskItemCreated wake). One rule for the wake and for the push that waits
+ * for her advice (push/notifier.ts), so the push never waits for advice that no wake asks for.
+ */
+export function wakesCeoForDeskItem(
+  item: {
+    kind: string | null | undefined;
+    subkind: string | null | undefined;
+    askedByAgentId: string | null | undefined;
+    involvement: string | null | undefined;
+  },
+  ceoAgentId: string | null | undefined,
+): boolean {
+  const sub = item.subkind ?? '';
+  if (NO_WAKE_SUBKINDS.has(sub) || item.kind === 'rating') return false;
+  // gate-fixes-3 (S5): a DevOps approval is the owner's alone (the CEO cannot approve DevOps actions); a wake only
+  // made the CEO relay it as an "Urgent" notice beside the item. The item is pinned, blocking and pushed already. A
+  // DevOps question still wakes the CEO. One the involvement level held for the CEO (GW2-07 switch "DevOps outside
+  // the project") is hers to answer with approve-devops: it wakes her, or it would wait out the hold unanswered.
+  if (item.kind === 'approval' && sub === 'devops' && !item.involvement) return false;
+  if (ceoAgentId && item.askedByAgentId === ceoAgentId) return false;
+  return true;
+}
+
+/**
  * The durable subject of a desk item: with a card, the card and the kind of item (the state is the card's stage and status,
  * so "the card is in Manual QA" is one subject until it moves on); without one, the kind and title of the item.
  */
@@ -544,13 +568,18 @@ export function registerCeoWakes(ctx: Ctx): () => void {
       }
       case 'DeskItemCreated': {
         const sub = p.subkind ?? '';
-        if (NO_WAKE_SUBKINDS.has(sub) || p.kind === 'rating') return;
-        // gate-fixes-3 (S5): a DevOps approval is the owner's alone (the CEO cannot approve DevOps actions); a wake only
-        // made the CEO relay it as an "Urgent" notice beside the item. The item is pinned, blocking and pushed already. A
-        // DevOps question still wakes the CEO. One the involvement level held for the CEO (GW2-07 switch "DevOps outside
-        // the project") is hers to answer with approve-devops: it wakes her, or it would wait out the hold unanswered.
-        if (p.kind === 'approval' && sub === 'devops' && !p.triage?.involvement) return;
-        if (p.askedBy?.agentId === ceo.agentId) return;
+        if (
+          !wakesCeoForDeskItem(
+            {
+              kind: p.kind,
+              subkind: sub,
+              askedByAgentId: p.askedBy?.agentId ?? null,
+              involvement: p.triage?.involvement ?? null,
+            },
+            ceo.agentId,
+          )
+        )
+          return;
         const auth = sub === 'claude_auth_expired' || sub === 'mcp_needs_sign_in';
         // The same subject (a card and what is asked about it, or an alert of one title) is handled once until it changes.
         const dedupe = await deskSubject(ctx.pool, p);

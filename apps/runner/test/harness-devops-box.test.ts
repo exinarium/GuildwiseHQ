@@ -1,12 +1,12 @@
-import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CODEX_DEVOPS_TOOL_FORM_REFUSED, RUNTIME_GUARANTEES } from '@aom/shared';
+import { CODEX_DEVOPS_PROVEN_VERSIONS } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  CODEX_GUARD_SHELL_PROVEN,
-  CODEX_GUARD_SHELL_UNPROVEN,
   CodexAdapter,
+  codexBinaryVersion,
   codexShellCoverage,
+  codexVersionToken,
 } from '../src/adapters/codex.ts';
 import { GeminiAdapter, geminiBoxPolicy } from '../src/adapters/gemini.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
@@ -21,7 +21,7 @@ import { guardShellPaths, realShellPath } from '../src/sandbox/harness-sandbox.t
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { expectNoStartupFilesRun } from './guard-shell-startup.ts';
-import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
+import { fakeCodexBin } from './helpers/fake-codex-bin.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -61,6 +61,8 @@ async function world(
     /** Codex: the guard shell covers every command (the login-shell check); default: covered */
     coverage?: string | null;
     sandbox?: 'harness' | 'native';
+    /** Codex: the binary the box starts (default: a stand-in that reports the proven 0.163.0) */
+    codexBin?: () => { path: string; real: string };
   } = {},
 ) {
   const t = tmp();
@@ -113,6 +115,7 @@ async function world(
             store,
             harnessProbe: () => ({ ok: true, reason: 'test' }),
             shellCoverage: () => (o.coverage === undefined ? null : o.coverage),
+            boxedBin: o.codexBin ?? (() => PROVEN_BIN),
           },
         );
   const agent = {
@@ -167,10 +170,12 @@ async function world(
 
 const SHORT = { gemini: 'Gemini CLI', codex: 'Codex' } as const;
 
+/** GWP-650: a stand-in codex binary that reports a proven version (the DevOps box reads the version from the binary). */
+const PROVEN_BIN = fakeCodexBin('0.163.0');
+
 describe.each(['gemini', 'codex'] as const)(
   'GWP-509: DevOps on %s in the runner-built safety box',
   (runtime) => {
-    if (runtime === 'codex') liftCodexToolFormRefusal();
     it('starts a DevOps request in the inner box: no key, login or guard shell in the box; the model through the route', async () => {
       const w = await world(runtime);
       await w.start({ boxRequestId: 'req1', devopsBox: true });
@@ -414,38 +419,145 @@ describe.each(['gemini', 'codex'] as const)(
         harnessDevopsRefusal(runtime, { kind: 'devops', boxRequestId: 'r', devopsBox: true }),
       ).toBeNull();
       expect((w.adapter as RuntimeAdapter).devopsEnvironment?.() ?? {}).toEqual(
-        runtime === 'codex' ? { harness: true } : {},
+        runtime === 'codex' ? { harness: true, runtimeVersion: '0.163.0' } : {},
       );
     });
   },
 );
 
-describe('GWP-576: DevOps on Codex refused for its tool form', () => {
-  it('a request, approved outer work, a scan and release prep are refused with the reason before any launch; a chat too', async () => {
-    const w = await world('codex');
-    expect(RUNTIME_GUARANTEES.codex?.devopsBoxRefused).toBe(CODEX_DEVOPS_TOOL_FORM_REFUSED);
-    await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(
-      CODEX_DEVOPS_TOOL_FORM_REFUSED,
-    );
-    await expect(w.start({ boxRequestId: 'req2' })).rejects.toThrow(CODEX_DEVOPS_TOOL_FORM_REFUSED);
-    await expect(w.start({ kind: 'release_prep', boxRequestId: 'r' })).rejects.toThrow(
-      CODEX_DEVOPS_TOOL_FORM_REFUSED,
-    );
-    await expect(w.chat()).rejects.toThrow(CODEX_DEVOPS_TOOL_FORM_REFUSED);
+const UNPROVEN = (v: string) =>
+  new RegExp(
+    `Codex ${v.replace(/\./g, '\\.')} is installed here, but DevOps runs only on Codex 0\\.163\\.0 and 0\\.180\\.0`,
+  );
+const UNKNOWN =
+  /the Codex version here is unknown \(the runner could not read it\), but DevOps runs only on Codex 0\.163\.0 and 0\.180\.0/;
+
+describe('GWP-650: DevOps on Codex only on the proven versions', () => {
+  it('the version token is the whole word after codex-cli on the first line, nothing else', () => {
+    expect(codexVersionToken('codex-cli 0.163.0\n')).toBe('0.163.0');
+    expect(codexVersionToken('\n  codex 0.180.0  \n')).toBe('0.180.0');
+    expect(codexVersionToken('codex-cli 0.163.0-alpha.2')).toBe('0.163.0-alpha.2');
+    expect(codexVersionToken('codex-cli 0.163.0 (build x)')).toBeNull();
+    expect(codexVersionToken('0.163.0')).toBeNull();
+    expect(codexVersionToken('')).toBeNull();
+    expect(codexVersionToken('warning: x\ncodex-cli 0.163.0')).toBeNull();
+  });
+
+  it('the binary version is read from the file, cached by its identity and read again after it changes', () => {
+    const b = fakeCodexBin('0.163.0');
+    expect(codexBinaryVersion(b.real)).toBe('0.163.0');
+    expect(codexBinaryVersion(b.real)).toBe('0.163.0');
+    writeFileSync(b.real, '#!/bin/sh\nprintf "codex-cli 0.170.0-rc.1\\n"\n');
+    expect(codexBinaryVersion(b.real)).toBe('0.170.0-rc.1');
+    expect(codexBinaryVersion(fakeCodexBin(null).real)).toBeNull();
+    expect(codexBinaryVersion(fakeCodexBin('0.163.0', 'something else').real)).toBeNull();
+    expect(codexBinaryVersion(join(b.real, 'missing'))).toBeNull();
+  });
+
+  it('codexShellCoverage: the proven versions pass; one proven version never proves another', () => {
+    const covered = guardShellPaths();
+    const bash = covered[0] as string;
+    expect(CODEX_DEVOPS_PROVEN_VERSIONS).toEqual(['0.163.0', '0.180.0']);
+    for (const v of ['0.163.0', '0.180.0'])
+      expect(codexShellCoverage(bash, covered, realShellPath(), v)).toBeNull();
+    for (const v of ['0.162.0', '0.170.0', '0.181.0', '0.163.0-alpha.1'])
+      expect(codexShellCoverage(bash, covered, realShellPath(), v)).toMatch(UNPROVEN(v));
+    for (const v of ['', null, undefined, 'garbage'])
+      expect(codexShellCoverage(bash, covered, realShellPath(), v)).toMatch(UNKNOWN);
+    // the login-shell check comes first, whatever the version
+    expect(codexShellCoverage('/usr/bin/zsh', covered, realShellPath(), '0.163.0')).toMatch(/make bash/);
+  });
+
+  it.each(['0.163.0', '0.180.0'])(
+    'Codex %s: a request, outer work, a scan, release prep and a chat start',
+    async (v) => {
+      const bin = fakeCodexBin(v);
+      const w = await world('codex', { codexBin: () => bin });
+      expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({
+        harness: true,
+        runtimeVersion: v,
+      });
+      expect(w.adapter.guardShellMissing?.()).toBeNull();
+      await w.start({ boxRequestId: 'req1', devopsBox: true });
+      await w.start({ boxRequestId: 'req2', devopsBox: false });
+      const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
+      await w.start({ boxRequestId: 'r', devopsBox: true, devopsGuard: { ...guard, readOnlyScan: true } });
+      const clone = join(w.t, 'clone');
+      mkdirSync(clone, { recursive: true });
+      await w.start({
+        kind: 'release_prep',
+        boxRequestId: 'prep-s1',
+        releasePrepBox: { worktree: w.cwd, clone },
+        devopsGuard: { ...guard, shiftKind: 'release_prep', noPush: true },
+      });
+      await w.chat({ devopsBox: true });
+      expect(w.launches).toHaveLength(5);
+    },
+  );
+
+  it.each([
+    ['0.170.0', UNPROVEN('0.170.0')],
+    ['0.181.0', UNPROVEN('0.181.0')],
+    ['0.162.0', UNPROVEN('0.162.0')],
+    [null, UNKNOWN],
+  ] as const)('Codex %s: every DevOps session is refused before anything is built', async (v, why) => {
+    const bin = fakeCodexBin(v);
+    const w = await world('codex', { codexBin: () => bin });
+    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({ harness: true, runtimeVersion: v });
+    const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
+    for (const over of [
+      { boxRequestId: 'req1', devopsBox: true },
+      { boxRequestId: 'req2', devopsBox: false },
+      { boxRequestId: 'r', devopsBox: true, devopsGuard: { ...guard, readOnlyScan: true } },
+    ])
+      await expect(w.start(over)).rejects.toThrow(why);
+    await expect(w.chat({ devopsBox: true })).rejects.toThrow(why);
     expect(w.launches).toHaveLength(0);
   });
-  it('GWP-622: the refusal names the exec tool form and stays until the real-program proof has passed', async () => {
-    const { CODEX_GUARD_SHELL_PROVEN } = await import('../src/adapters/codex.ts');
-    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).toMatch(/JavaScript .*exec tool/);
-    expect(CODEX_GUARD_SHELL_PROVEN).toEqual([]);
+
+  it('a binary that cannot be resolved reads as unknown and is refused', async () => {
+    const w = await world('codex', {
+      codexBin: () => {
+        throw new Error('could not start codex: not found');
+      },
+    });
+    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({
+      harness: true,
+      runtimeVersion: null,
+    });
+    await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(UNKNOWN);
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it('the binary is checked again at launch: one swapped to 0.181.0 after the early checks is refused', async () => {
+    const good = fakeCodexBin('0.163.0');
+    const bad = fakeCodexBin('0.181.0');
+    // a first start counts the lookups: the last one is the launch's own
+    let n = 0;
+    const probe = await world('codex', {
+      codexBin: () => {
+        n++;
+        return good;
+      },
+    });
+    await probe.start({ boxRequestId: 'req1', devopsBox: true });
+    expect(probe.launches).toHaveLength(1);
+    // the early checks see the proven binary; the launch resolves the swapped one
+    let calls = 0;
+    const w = await world('codex', { codexBin: () => (++calls < n ? good : bad) });
+    await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(UNPROVEN('0.181.0'));
+    expect(calls).toBe(n);
+    expect(w.launches).toHaveLength(0);
   });
 });
 
 describe('GWP-509: Codex in its own sandbox and its login shell', () => {
-  liftCodexToolFormRefusal();
   it('Codex in its own sandbox: refused before anything starts, naming the reason and the way out', async () => {
     const w = await world('codex', { sandbox: 'native' });
-    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({ harness: false });
+    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({
+      harness: false,
+      runtimeVersion: '0.163.0',
+    });
     const missing = w.adapter.boxMissing() as string;
     expect(missing).toMatch(/own sandbox/);
     expect(missing).toContain('runtimes.codex.sandbox "harness"');
@@ -463,37 +575,24 @@ describe('GWP-509: Codex in its own sandbox and its login shell', () => {
 
   it('a login shell the guard shell does not cover refuses the outer box, naming it', () => {
     const covered = guardShellPaths();
-    expect(codexShellCoverage('/usr/bin/zsh', covered, realShellPath(), true)).toMatch(
+    expect(codexShellCoverage('/usr/bin/zsh', covered, realShellPath(), '0.163.0')).toMatch(
       /login shell \(\/usr\/bin\/zsh\), which the runner's guard shell does not cover: make bash/,
     );
-    expect(codexShellCoverage('', covered, realShellPath(), true)).toMatch(/none set/);
-    expect(codexShellCoverage(covered[0] as string, covered, realShellPath(), true)).toBeNull();
-    // until a real Codex has been checked to send every command through it, the outer box stays refused (fail closed)
-    expect(codexShellCoverage(covered[0] as string, covered, realShellPath())).toMatch(
-      /not yet been checked/,
-    );
+    expect(codexShellCoverage('', covered, realShellPath(), '0.163.0')).toMatch(/none set/);
+    expect(codexShellCoverage(covered[0] as string, covered, realShellPath(), '0.163.0')).toBeNull();
   });
 
-  it('by default Codex outer work is refused through guardShellMissing; the inner box runs', async () => {
-    const w = await world('codex', { coverage: codexShellCoverage(guardShellPaths()[0] as string) });
-    await expect(w.start({ boxRequestId: 'r', devopsBox: false })).rejects.toThrow(
-      /^codex_role_refused: DevOps needs its approval ceiling, which cannot be held here: .*not yet been checked/,
-    );
-    await w.start({ boxRequestId: 'r', devopsBox: true });
-    expect(w.launches).toHaveLength(1);
-  });
-
-  it('GWP-576: while the real-Codex proof has not passed, scans and release prep are refused too, naming the failed proof', async () => {
-    expect(CODEX_GUARD_SHELL_PROVEN).toEqual([]);
-    expect(CODEX_GUARD_SHELL_UNPROVEN).toMatch(/real-program proof \(Codex 0\.163 .*\) has not passed/);
-    const w = await world('codex', { coverage: codexShellCoverage(guardShellPaths()[0] as string) });
-    const escaped = CODEX_GUARD_SHELL_UNPROVEN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const unproven = new RegExp(`^codex_role_refused: .*${escaped}`);
-    await expect(w.start({ boxRequestId: 'r', devopsBox: false })).rejects.toThrow(unproven);
+  it('a login shell the guard shell does not cover: outer work, scans and release prep refused; the inner box runs', async () => {
+    const w = await world('codex', {
+      coverage: codexShellCoverage('/usr/bin/zsh', [], '/bin/bash', '0.163.0'),
+    });
+    const zsh =
+      /^codex_role_refused: DevOps needs its approval ceiling, which cannot be held here: .*make bash/;
+    await expect(w.start({ boxRequestId: 'r', devopsBox: false })).rejects.toThrow(zsh);
     const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
     await expect(
       w.start({ boxRequestId: 'r', devopsBox: true, devopsGuard: { ...guard, readOnlyScan: true } }),
-    ).rejects.toThrow(unproven);
+    ).rejects.toThrow(zsh);
     const clone = join(w.t, 'clone');
     mkdirSync(clone, { recursive: true });
     await expect(
@@ -503,8 +602,10 @@ describe('GWP-509: Codex in its own sandbox and its login shell', () => {
         releasePrepBox: { worktree: w.cwd, clone },
         devopsGuard: { ...guard, shiftKind: 'release_prep', noPush: true },
       }),
-    ).rejects.toThrow(unproven);
+    ).rejects.toThrow(zsh);
     expect(w.launches).toHaveLength(0);
+    await w.start({ boxRequestId: 'r', devopsBox: true });
+    expect(w.launches).toHaveLength(1);
   });
 
   it('Codex in the box gets a fresh CODEX_HOME with the instructions and the rules, never auth.json', async () => {

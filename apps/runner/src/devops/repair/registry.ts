@@ -39,6 +39,17 @@ export const REPAIR_ACTIONS: ReadonlyMap<RepairActionName, RepairAction<any>> = 
   ['restart-check', restartCheck],
 ]);
 
+/**
+ * The repairs Ada may run herself (through the server's `repair.run`). The runner's own copy: it never trusts the
+ * server's list alone. `undo` only of a repair Ada ran.
+ */
+export const CEO_ALLOWED: ReadonlySet<RepairActionName> = new Set<RepairActionName>([
+  'branch-restore',
+  'worktree-reattach',
+  'remove-stale-lock',
+  'undo',
+]);
+
 export interface ParsedRepair {
   // biome-ignore lint/suspicious/noExplicitAny: each action has its own params type
   action: RepairAction<any>;

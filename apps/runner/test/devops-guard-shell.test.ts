@@ -100,6 +100,28 @@ const ROWS: Row[] = [
     rule: 'off_workstation',
     guarantee: 'approval',
   },
+  // GWP-641: hidden forms are judged like the plain command
+  {
+    name: 'above the ceiling piped to a shell as text',
+    command: `echo '${SSH}' | bash`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
+    name: 'above the ceiling through a variable',
+    command: 'X=ssh; $X deploy@host uptime',
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
+  {
+    name: 'above the ceiling behind a wrapper option with a value',
+    command: `timeout --signal KILL 5 ${SSH}`,
+    decision: 'refused',
+    rule: 'off_workstation',
+    guarantee: 'approval',
+  },
   {
     name: 'above the ceiling in a subshell after &&',
     command: `true && (${SSH})`,

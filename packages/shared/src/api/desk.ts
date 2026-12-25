@@ -4,6 +4,7 @@ import { DecisionPolicy } from '../cards/types.ts';
 import { CompensationResultSchema } from '../ceo/compensation.ts';
 import { DecidedChangeSchema, DecidedEntrySchema, DecidedSubjectSchema } from '../ceo/decided-for-you.ts';
 import { OPERATOR_KINDS } from '../ceo/operator.ts';
+import { ConsultationReportEntrySchema } from '../consultations/audit.ts';
 import { DeskItemDecisionSchema } from '../desk/choices.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
 import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
@@ -394,6 +395,10 @@ export const DeskItemDtoSchema = z.object({
           more: z.number().int(),
           moreWhat: z.string(),
         })
+        .optional(),
+      /** "Team consultations": outcomes of the consultations that ended since the last report, never their turns. */
+      consultations: z
+        .object({ entries: z.array(ConsultationReportEntrySchema), more: z.number().int() })
         .optional(),
       /** Off-board jobs that keep coming back ("Things you keep asking me"). */
       repeats: z

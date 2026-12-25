@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { git } from '../../git/git.ts';
 import type { TipRecord } from '../../git/pushable-tips.ts';
 import { captureState, type RepairState, stateDiff } from './state.ts';
-import type { RepairCard, RepairTarget, RepairTouches } from './types.ts';
+import type { RepairCard, RepairDeps, RepairTarget, RepairTouches } from './types.ts';
 
 export const REPAIR_ANCHOR_PREFIX = 'refs/guildwise/repair';
 
@@ -45,7 +45,7 @@ export interface RepairManifest {
   repoKey: string;
   clonePath: string;
   worktreePath: string;
-  by: { shiftId: string; agentId?: string; requestId?: string };
+  by: RepairDeps['by'];
   at: string;
   touches: RepairTouches;
   before: RepairState;

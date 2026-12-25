@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveTurnModel } from '../src/chat/ceo-turns.ts';
 import { defaultModelFor } from '../src/sessions/board-state.ts';
 import { runtimeProblem } from '../src/sessions/offer.ts';
-import { closeAdminPool } from './helpers/db.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
 import { designer, emptyScopeRole } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, type World } from './helpers/world.ts';
@@ -122,6 +122,44 @@ describe('hiring on the Codex runtime', () => {
     const res = await move('Scoped mover', SCOPED_ROLE);
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
+  });
+});
+
+describe('GWP-650: the DevOps engineer on Codex follows the reported version', () => {
+  const devopsId = async (): Promise<string> =>
+    String(
+      (
+        await q(`SELECT id FROM agents WHERE is_devops AND workstation_id=$1 AND status='active' LIMIT 1`, [
+          w.workstationId,
+        ])
+      )[0]?.id,
+    );
+  const moveTo = (id: string, runtime: string, model: string) =>
+    w.t.req('PATCH', `/api/agents/${id}`, { cookie: w.owner.cookie, body: { runtime, model } });
+  afterAll(async () => {
+    await report(codex());
+  });
+
+  it.each(['0.163.0', '0.180.0'])('Codex %s: the move onto Codex is accepted', async (version) => {
+    await report(codex({ version }));
+    const id = await devopsId();
+    const res = await moveTo(id, 'codex', 'gpt-6-sol');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((await moveTo(id, 'claude-code', 'sonnet')).status).toBe(200);
+  });
+
+  it.each([
+    ['0.170.0', 'Codex 0.170.0 is installed here'],
+    ['0.181.0', 'Codex 0.181.0 is installed here'],
+    ['unknown', 'the Codex version here is unknown'],
+  ])('Codex %s: the move is refused naming the version and the proven ones', async (version, shown) => {
+    await report(codex({ version }));
+    const res = await moveTo(await devopsId(), 'codex', 'gpt-6-sol');
+    expect(res.status).toBe(400);
+    const body = JSON.stringify(res.body);
+    expect(body).toContain('runtime_not_for_role');
+    expect(body).toContain(shown);
+    expect(body).toContain('DevOps runs only on Codex 0.163.0 and 0.180.0');
   });
 });
 

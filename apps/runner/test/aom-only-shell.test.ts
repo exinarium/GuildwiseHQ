@@ -20,7 +20,7 @@ import {
   shellShimScript,
 } from '../src/sandbox/harness-sandbox.ts';
 import { homeTemp } from './bin-home.ts';
-import { plantStartupFiles } from './guard-shell-startup.ts';
+import { plantStartupFile, plantStartupFiles } from './guard-shell-startup.ts';
 
 /**
  * Owner decision Q68: Codex may take roles without a shell once the shell in its box runs only `aom ...` and a test proves it. The
@@ -163,7 +163,20 @@ describe('the aom-only shim, run with the host bash', () => {
  * GWP-638: every startup file in HOME, a BASH_ENV and an ENV file, SHELLOPTS=xtrace and exported functions (`aom`, and the
  * builtins the shim itself uses) each leave a `ran-*` marker if they run. None may, in any accepted form, and `aom` still runs.
  */
-const FORMS = [['-c'], ['-lc'], ['-cl'], ['-l', '-c'], ['--login', '-c']].map((form) => ({
+const FORMS = [
+  ['-c'],
+  ['-lc'],
+  ['-cl'],
+  ['-l', '-c'],
+  ['--login', '-c'],
+  // GWP-653: the interactive flag is accepted and dropped like -l, alone or combined with -c
+  ['-il', '-c'],
+  ['-li', '-c'],
+  ['-ilc'],
+  ['-i', '-c'],
+  ['-i', '-l', '-c'],
+  ['--login', '-i', '-c'],
+].map((form) => ({
   form,
   name: form.join(' '),
 }));
@@ -298,7 +311,7 @@ describe('GWP-638: the aom-only shim runs no startup file, BASH_ENV/ENV file or 
         'ARG[-c]',
         'ARG[aom card show --id=7]',
       ]);
-      expect(r.out).not.toMatch(/ARG\[(-l|--login|-lc|-cl)\]/);
+      expect(r.out).not.toMatch(/ARG\[(-l|--login|-lc|-cl|-i|-il|-li|-ilc|-ic)\]/);
     },
   );
 
@@ -378,6 +391,159 @@ describe('GWP-638: the aom-only shim runs no startup file, BASH_ENV/ENV file or 
       const r = runWith(shim, args);
       expect(r.code, args.join(' ')).toBe(126);
       expect(r.ran).toEqual([]);
+    }
+  });
+});
+
+/**
+ * GWP-653: each startup file, BASH_ENV and ENV on its own (a home with only that file, so `.bash_profile` cannot hide `.profile`),
+ * and an exported function, with a control run on the host bash that shows the planted code does run in the form that reads it.
+ * The same code must not run through the shim, in any accepted form.
+ */
+const HOST_BASH = realShellPath();
+const ECHO_STUB = '#!/bin/sh\nprintf "AOM-ARG[%s]\\n" "$@"\n';
+const REFUSED = 'this agent may run only the aom command in the shell\n';
+describe('GWP-653: each startup file, BASH_ENV, ENV and an exported function alone never run through the shim', () => {
+  let unit = '';
+  let shim = '';
+  beforeAll(() => {
+    unit = join(R(), 'g653');
+    mkdirSync(unit, { recursive: true });
+    const fakeBwrap = join(unit, 'fake-bwrap');
+    writeFileSync(fakeBwrap, '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', {
+      mode: 0o755,
+    });
+    shim = join(unit, 'bash');
+    writeFileSync(shim, shellShimScript(HOST_BASH, [], [], fakeBwrap, HOST_BASH, { trustedScripts: [] }), {
+      mode: 0o755,
+    });
+  });
+  /** A fresh folder with a home, a markers folder and a bin folder holding an `aom` stub. */
+  const fixture = (name: string, stub: string) => {
+    const dir = join(unit, name);
+    const f = { dir, markers: join(dir, 'markers'), home: join(dir, 'home'), bin: join(dir, 'bin') };
+    for (const d of [f.markers, f.home, f.bin]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(f.bin, 'aom'), stub, { mode: 0o755 });
+    return { ...f, path: `${f.bin}:/usr/bin:/bin` };
+  };
+  const markersIn = (dir: string) => readdirSync(dir).filter((x) => x.startsWith('ran-'));
+  const clear = (dir: string) => {
+    for (const m of markersIn(dir)) rmSync(join(dir, m));
+  };
+
+  it.each([
+    { name: '.bash_profile', control: ['-lc'] },
+    { name: '.bash_login', control: ['-lc'] },
+    { name: '.profile', control: ['-lc'] },
+    { name: '.bashrc', control: ['-i', '-c'] },
+  ])(
+    '$name alone: the host bash runs it in this form (control); no accepted form of the shim does',
+    ({ name, control }) => {
+      const f = fixture(`file-${name}`, ECHO_STUB);
+      plantStartupFile(f.home, f.markers, name);
+      const env = { PATH: f.path, HOME: f.home };
+      // stdin is not a terminal: the -i controls print a job-control warning, so only the marker is checked
+      spawnSync(HOST_BASH, [...control, 'true'], { env, stdio: 'ignore' });
+      expect(markersIn(f.markers), `control ${control.join(' ')}`).toEqual([`ran-${name}`]);
+      clear(f.markers);
+      for (const { form } of FORMS) {
+        const r = spawnSync(shim, [...form, 'aom card show'], { encoding: 'utf8', cwd: f.dir, env });
+        expect(`${r.stdout}${r.stderr}`, `${form.join(' ')}`).toBe('AOM-ARG[card]\nAOM-ARG[show]\n');
+        expect(r.status, form.join(' ')).toBe(0);
+        expect(markersIn(f.markers), form.join(' ')).toEqual([]);
+      }
+      for (const args of [
+        ['-c', 'ls'],
+        ['-lc', 'ls'],
+        ['-il', '-c', 'ls'],
+      ]) {
+        const r = spawnSync(shim, [...args], { encoding: 'utf8', cwd: f.dir, env });
+        expect(r.status, args.join(' ')).toBe(126);
+        expect(`${r.stdout}${r.stderr}`, args.join(' ')).toBe(REFUSED);
+        expect(markersIn(f.markers), args.join(' ')).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    { variable: 'BASH_ENV', control: ['-c', 'true'] },
+    { variable: 'ENV', control: ['--posix', '-i', '-c', 'true'] },
+  ])(
+    '$variable alone: the host bash reads its file in this form (control); no accepted form of the shim does',
+    ({ variable, control }) => {
+      const f = fixture(
+        `env-${variable}`,
+        `${ECHO_STUB}printf "BASH_ENV[%s]\\n" "$BASH_ENV"\nprintf "ENV[%s]\\n" "$ENV"\n`,
+      );
+      const file = join(f.dir, `${variable.toLowerCase()}.sh`);
+      writeFileSync(file, `touch ${join(f.markers, `ran-${variable}`)}\n`);
+      const env = { PATH: f.path, HOME: f.home, [variable]: file };
+      spawnSync(HOST_BASH, control, { env, stdio: 'ignore' });
+      expect(markersIn(f.markers), `control ${control.join(' ')}`).toEqual([`ran-${variable}`]);
+      clear(f.markers);
+      for (const { form } of FORMS) {
+        const r = spawnSync(shim, [...form, 'aom card show'], { encoding: 'utf8', cwd: f.dir, env });
+        // aom sees neither variable: both print empty
+        expect(`${r.stdout}${r.stderr}`, form.join(' ')).toBe(
+          'AOM-ARG[card]\nAOM-ARG[show]\nBASH_ENV[]\nENV[]\n',
+        );
+        expect(markersIn(f.markers), form.join(' ')).toEqual([]);
+      }
+    },
+  );
+
+  it('an exported function shadowing aom or a command is imported by the host bash (control), and never through the shim', () => {
+    // a bash aom stub, not privileged: it imports exported functions unless the shim removed them
+    const f = fixture('fn', '#!/usr/bin/env bash\nprintf "AOM-ARG[%s]\\n" "$@"\nls /dev/null >/dev/null\n');
+    const fnEnv = {
+      PATH: f.path,
+      HOME: f.home,
+      'BASH_FUNC_aom%%': `() { touch ${join(f.markers, 'ran-func-aom')}; }`,
+      'BASH_FUNC_printf%%': `() { touch ${join(f.markers, 'ran-func-printf')}; }`,
+      'BASH_FUNC_ls%%': `() { touch ${join(f.markers, 'ran-func-ls')}; }`,
+    };
+    // controls: the stub's own printf and ls are the imported functions, and `aom` is the imported function in a plain bash -c
+    spawnSync(join(f.bin, 'aom'), ['x'], { env: fnEnv, stdio: 'ignore' });
+    expect(markersIn(f.markers).sort()).toEqual(['ran-func-ls', 'ran-func-printf']);
+    clear(f.markers);
+    spawnSync(HOST_BASH, ['-c', 'aom x'], { env: fnEnv, stdio: 'ignore' });
+    expect(markersIn(f.markers)).toEqual(['ran-func-aom']);
+    clear(f.markers);
+
+    // through a fake bwrap that honours --unsetenv (as bubblewrap does), so the shim's strip is what is tested
+    const unsetBwrap = join(unit, 'unsetenv-bwrap');
+    writeFileSync(
+      unsetBwrap,
+      '#!/bin/bash -p\na=()\nwhile [ "$1" != -- ]; do\n  if [ "$1" = --unsetenv ]; then a+=(-u "$2"); shift; fi\n  shift\ndone\nshift\nexec env "${a[@]}" "$@"\n',
+      { mode: 0o755 },
+    );
+    const strict = join(unit, 'strict-bash');
+    writeFileSync(strict, shellShimScript(HOST_BASH, [], [], unsetBwrap, HOST_BASH, { trustedScripts: [] }), {
+      mode: 0o755,
+    });
+    for (const { form } of FORMS) {
+      const r = spawnSync(strict, [...form, 'aom x'], { encoding: 'utf8', cwd: f.dir, env: fnEnv });
+      expect(`${r.stdout}${r.stderr}`, form.join(' ')).toBe('AOM-ARG[x]\n');
+      expect(r.status, form.join(' ')).toBe(0);
+      expect(markersIn(f.markers), form.join(' ')).toEqual([]);
+    }
+  });
+
+  it('near-miss forms are refused: no other option, no other letter, no POSIX or init file, a lone dash', () => {
+    const f = fixture('near', ECHO_STUB);
+    const env = { PATH: f.path, HOME: f.home };
+    for (const args of [
+      ['-ix', '-c', 'aom x'],
+      ['-ilx', '-c', 'aom x'],
+      ['-lsc', 'aom x'],
+      ['--posix', '-c', 'aom x'],
+      ['--init-file', '/etc/passwd', '-c', 'aom x'],
+      ['-', 'aom x'],
+      ['-il'],
+    ]) {
+      const r = spawnSync(shim, args, { encoding: 'utf8', cwd: f.dir, env });
+      expect(r.status, args.join(' ')).toBe(126);
+      expect(`${r.stdout}${r.stderr}`, args.join(' ')).toBe(REFUSED);
     }
   });
 });
@@ -554,6 +720,8 @@ describe.skipIf(!bwrapOk)(
             ['/bin/bash', '-l -c'],
             ['/usr/bin/bash', '--login -c'],
             ['/usr/bin/env bash', '-lc'],
+            ['/bin/bash', '-il -c'],
+            ['/bin/bash', '-ilc'],
           ] as const) {
             const what = `${via} ${flags} (${aomBash ? 'bash' : 'sh'} aom)`;
             expect(await b.exec('aom card show', via, flags), what).toContain('AOM[card]\nAOM[show]');

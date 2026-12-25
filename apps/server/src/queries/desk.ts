@@ -648,6 +648,7 @@ export function toDeskDto(
             ...(r.data.ceo.decidedForYou ? { decidedForYou: r.data.ceo.decidedForYou } : {}),
             ...(r.data.ceo.handledByTeam ? { handledByTeam: r.data.ceo.handledByTeam } : {}),
             ...(r.data.ceo.operator ? { operator: r.data.ceo.operator } : {}),
+            ...(r.data.ceo.consultations ? { consultations: r.data.ceo.consultations } : {}),
             scores: r.data.ceo.scores ?? [],
             fallback: r.data.fallback === true,
           },

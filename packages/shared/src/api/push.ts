@@ -192,9 +192,13 @@ export const PushActionSchema = z.object({
 });
 export type PushAction = z.infer<typeof PushActionSchema>;
 
+/** A notification must read in full on a watch: a short title, and a body of at most two sentences. */
+export const PUSH_TITLE_MAX = 40;
+export const PUSH_BODY_MAX = 160;
+
 export const PushPayloadSchema = z.object({
-  title: z.string(),
-  body: z.string(),
+  title: z.string().max(PUSH_TITLE_MAX),
+  body: z.string().max(PUSH_BODY_MAX),
   url: z.string(),
   tag: z.string(),
   badge: z.number().int().nonnegative(),
@@ -233,8 +237,8 @@ export type UndoAnswerRequest = z.infer<typeof UndoAnswerRequestSchema>;
 /** The original notification again, with fresh buttons (the answer's token was spent). */
 export const UndoAnswerResponseSchema = z.object({
   deskItemId: z.uuid(),
-  title: z.string(),
-  body: z.string(),
+  title: z.string().max(PUSH_TITLE_MAX),
+  body: z.string().max(PUSH_BODY_MAX),
   url: z.string(),
   actions: z.array(PushActionSchema).max(3),
 });

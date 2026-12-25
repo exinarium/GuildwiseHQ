@@ -36,6 +36,7 @@ import {
   resolveRequirementGapIn,
 } from '../commands/finalize.ts';
 import { decideGroup } from '../consultations/group-approval.ts';
+import { consultationLedgerCheck } from '../consultations/dedup.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentByName, cardOf, ceoBy, itemScope, refuse, truncate } from './actions.ts';
@@ -72,6 +73,8 @@ const ConsultP = z
     minutes: z.coerce.number().int().min(1).max(120).optional(),
     /** A group conversation (2 to 5 agents): shared turns, one outcome, the limits counted for the whole group. */
     group: z.coerce.boolean().optional(),
+    /** Ask even when the ledger already has an entry that is practically the same question. */
+    force: z.coerce.boolean().optional(),
   })
   .strict()
   .refine((p) => !p.group || p.agent.length >= 2, {
@@ -115,6 +118,14 @@ const consult: ActionDef<ConsultP> = {
     const agentIds = agents.map((a) => a.id as string);
     const notAllowed = await consultAllowanceProblem(db, env.orgId, agentIds, projectId);
     if (notAllowed) return refuse(notAllowed);
+    // The same question should not be asked twice: the ledger is checked first (earlier consultation outcomes on top).
+    const dup = await consultationLedgerCheck(db, {
+      orgId: env.orgId,
+      projectId: projectId ?? null,
+      question: p.question,
+      force: !!p.force,
+    });
+    if (dup) return refuse(dup.refusal);
     const label = agents.map((a) => `${a.name} (${a.role_key})`).join(', ');
     // Every consultation is its own subject, and its own round limit and deadline bound what Ada does on it: the
     // per-subject daily cap does not apply (the org's open limit and the hourly cap still do). The owner's corrections
@@ -242,6 +253,8 @@ const ConsultCloseP = z
     id: z.uuid(),
     outcome: z.enum(['answer', 'decision', 'no_answer']),
     text: z.string().trim().min(3).max(2000),
+    /** The outcome is something others need: it is written to the ledger with a link to the consultation. */
+    share: z.coerce.boolean().optional(),
   })
   .strict();
 type ConsultCloseP = z.infer<typeof ConsultCloseP>;
@@ -283,6 +296,8 @@ const consultClose: ActionDef<ConsultCloseP> = {
         p.outcome,
         p.outcome === 'no_answer' ? 'asker_ended' : 'answered',
         `Closed by the moderator: ${p.text}`,
+        undefined,
+        { shared: !!p.share },
       ),
     );
     env.ctx.services.dispatcher.trigger();

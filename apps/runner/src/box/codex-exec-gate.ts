@@ -457,11 +457,25 @@ function toSV(v: unknown, depth = 0): SV {
 }
 
 /**
+ * GWP-650: the function calls a gate built without the request accepts: the directly callable tools in the `functions`
+ * namespace only (a call without a namespace is refused, fail closed).
+ */
+const DEFAULT_DECLARED: ReadonlySet<string> = new Set(CODEX_DIRECT_TOOLS.map((n) => `functions/${n}`));
+
+/**
  * The gate of the Codex DevOps route: it holds each tool-call item of the model's streamed answer until its `done` event, checks
  * it (the allow list and the exec form), records it in the ledger, and only then forwards it. A call it cannot check or record
- * is refused: the held events are dropped, the latch is set, and the proxy ends the answer with `response.failed`.
+ * is refused: the held events are dropped, the latch is set, and the proxy ends the answer with `response.failed`. GWP-650: a
+ * `function_call` must name a (namespace, tool) pair the request offered (`declared`, from `codexDeclaredFunctions` of the body
+ * as sent): in Codex's code-mode form, where tools come only in the `functions` namespace, a call without a namespace is refused.
  */
-export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }): ResponseGate {
+export function codexResponseGate(o: {
+  ledger: GateLedger;
+  latch: CodexLatch;
+  /** The `<namespace>/<name>` keys the request offered (`/<name>` outside a namespace); absent: `functions/` only. */
+  declared?: ReadonlySet<string>;
+}): ResponseGate {
+  const offered = o.declared ?? DEFAULT_DECLARED;
   let buf = Buffer.alloc(0);
   const held: Buffer[] = [];
   let heldBytes = 0;
@@ -490,8 +504,20 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
     const what = `${type}${typeof it.name === 'string' ? ` ${it.name}` : ''}`.slice(0, 200);
     if (type === 'function_call') {
       const name = typeof it.name === 'string' ? it.name : '';
-      if (it.namespace !== undefined && it.namespace !== 'functions')
-        return { refuse: `the call to ${name || 'a tool'} is in another namespace than functions`, what };
+      const ns = it.namespace;
+      const label = (name || 'a tool').slice(0, 60);
+      if (ns !== undefined && typeof ns !== 'string')
+        return { refuse: `the call to ${label} has a bad namespace`, what };
+      if (!offered.has(`${ns ?? ''}/${name}`))
+        return {
+          refuse:
+            ns === undefined
+              ? offered.has(`functions/${name}`)
+                ? `the call to ${label} names no namespace, and the request offered it only in functions`
+                : `the call to ${label} was not offered in this request`
+              : `the call to ${label} is in namespace "${ns.slice(0, 40)}", which the request did not offer`,
+          what,
+        };
       const raw = typeof it.arguments === 'string' ? it.arguments : '';
       if (!id) return { refuse: `the model's ${name || 'tool'} call has no id to record it under`, what };
       if (raw.length > CODEX_SCRIPT_CAP) return { refuse: `the arguments of ${name} are over 1 MiB`, what };
@@ -511,6 +537,8 @@ export function codexResponseGate(o: { ledger: GateLedger; latch: CodexLatch }):
           refuse: `custom tool "${String(it.name).slice(0, 60)}" is not allowed from a DevOps box`,
           what,
         };
+      if (it.namespace !== undefined && it.namespace !== 'functions')
+        return { refuse: 'the exec call is in another namespace than functions', what };
       if (!id) return { refuse: "the model's exec call has no id to record it under", what };
       const input = typeof it.input === 'string' ? it.input : undefined;
       if (input === undefined) return { refuse: 'the exec call has no script', what };

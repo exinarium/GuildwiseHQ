@@ -133,6 +133,11 @@ export interface RuntimeGuarantees {
    */
   devopsBoxRefused?: string;
   /**
+   * GWP-650: DevOps runs only on these exact versions of this CLI (`RuntimeEnvironment.runtimeVersion`); any other, or one that
+   * could not be read, is refused. No ranges.
+   */
+  devopsProvenVersions?: readonly string[];
+  /**
    * `pathScopedWrites` holds only in the runner's own sandbox (the harness box on Linux, the Seatbelt box on macOS:
    * `RuntimeEnvironment.osWriteLimit`); the CLI's own sandbox (Codex's permission profile on macOS or with `sandbox: 'native'`)
    * has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
@@ -208,13 +213,36 @@ export const WRITE_LIMIT_UNKNOWN_NOTE =
   "This computer has not reported yet whether it can keep this agent's writes inside its allowed paths. The hire goes ahead; if it cannot, the agent's shifts are refused when they start.";
 
 /**
- * GWP-576: why DevOps on Codex is refused (the inner box too). Codex 0.163 sends no plain shell function tools: its tools come
- * in an `additional_tools` input item, and every command is a `custom_tool_call` to `exec`, a JavaScript tool. The audited model
- * route never lets an unknown tool through and its ledger reads only shell function calls, so no Codex command could be
- * recorded or checked.
+ * GWP-650: a Codex DevOps session asked for a tool, a namespace or an exec script the runner does not allow: the call did not
+ * run, and the session ends with this text and the reason (the ledger and the DevOps audit hold the detail).
  */
 export const CODEX_DEVOPS_TOOL_FORM_REFUSED =
-  "Codex sends its commands as JavaScript to its own exec tool, which the runner's audited model route cannot read, so it cannot record or check each command: use Claude Code, opencode or the Gemini CLI";
+  'the runner refused a Codex tool call in a DevOps box because it is not on the allow list (a tool or namespace other than the allowed tools in functions, or an exec script outside the checked form), so it did not run';
+
+/**
+ * The Codex versions whose real program passed the DevOps proof on a devbox (codex-devops-guard-real.test.ts, 24 Dec 2026:
+ * every command through the guard shell and the audited route, a refused command without effect). Exact versions only: a
+ * new version needs a new proof and a change here.
+ */
+export const CODEX_DEVOPS_PROVEN_VERSIONS: readonly string[] = ['0.163.0', '0.180.0'];
+
+/** A version string the refusal may show (x.y.z with an optional pre-release/build part); anything else reads as unknown. */
+const SHOWN_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?(?:\+[0-9A-Za-z.-]{1,40})?$/;
+
+/** Why DevOps cannot run on this version of a runtime with proven versions, or null for a proven one (exact match only). */
+export function devopsVersionProblem(
+  short: string,
+  proven: readonly string[],
+  version: string | null,
+): string | null {
+  if (version !== null && proven.includes(version)) return null;
+  const list = proven.join(' and ');
+  const what =
+    version !== null && SHOWN_VERSION.test(version)
+      ? `${short} ${version} is installed here`
+      : `the ${short} version here is unknown (the runner could not read it)`;
+  return `${what}, but DevOps runs only on ${short} ${list}, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer`;
+}
 
 /** What each runtime's sandbox can and cannot give a role. Claude Code is the reference and is not listed. */
 export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
@@ -236,8 +264,8 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     // the runner's guard shell does not cover every command Codex starts: `guardShellMissing`)
     devopsScanInBox: true,
     devopsPrepInBox: true,
-    // GWP-576: the devbox run of Codex 0.163 showed its commands come as a JavaScript `exec` custom tool, not shell functions
-    devopsBoxRefused: CODEX_DEVOPS_TOOL_FORM_REFUSED,
+    // GWP-650: DevOps runs only on the Codex versions proven on a devbox; any other, or an unreadable one, is refused
+    devopsProvenVersions: CODEX_DEVOPS_PROVEN_VERSIONS,
   },
   [GEMINI_RUNTIME]: {
     runtime: GEMINI_RUNTIME,
@@ -301,6 +329,12 @@ export interface RuntimeEnvironment {
    * runtime with `devopsScanInBox` (the scan's allowlist and audit sit in the guard shell).
    */
   guardShellMissing?: string;
+  /**
+   * The runtime's version as this computer read it (`RuntimeInfo.version`); null when it could not be read. Absent: the caller
+   * does not know (the web picker, a server path without the workstation's report); the runner always sets it for a runtime
+   * with `devopsProvenVersions`. Exact comparison, no ranges.
+   */
+  runtimeVersion?: string | null;
 }
 
 /** The reason when the runner's write limit for path-limited edit cannot start on this workstation. */
@@ -429,6 +463,10 @@ export function devopsRuntimeProblem(runtime: string, env: RuntimeEnvironment = 
       ALL_DEVOPS_GUARANTEES,
       `${g.short} runs in its own sandbox on this workstation, where the runner cannot put its safety box and command guard around it: set the runner to use its own sandbox for ${g.short} (runtimes.${g.runtime}.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer`,
     );
+  if (g.devopsProvenVersions && env.runtimeVersion !== undefined) {
+    const v = devopsVersionProblem(g.short, g.devopsProvenVersions, env.runtimeVersion);
+    if (v) return devopsGuaranteeProblem(ALL_DEVOPS_GUARANTEES, v);
+  }
   if (g.devopsBoxRefused) return devopsGuaranteeProblem(ALL_DEVOPS_GUARANTEES, g.devopsBoxRefused);
   return null;
 }

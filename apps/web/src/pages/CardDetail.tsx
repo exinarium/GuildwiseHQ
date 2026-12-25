@@ -581,7 +581,7 @@ export function CardDetailView({
         >
           <div className="flex min-w-0 flex-col gap-4">
             <Sec t="brief">
-              <DependenciesPanel card={card} />
+              <DependenciesPanel card={card} wait={data.workability?.dependencyWait} />
               <BacklogItemsPanel card={card} />
               <ReviewRiskPanel risk={card.reviewRisk} />
               <E2eChangesPanel entries={card.e2eChanges} />

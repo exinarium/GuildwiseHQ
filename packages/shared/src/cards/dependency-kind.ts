@@ -19,3 +19,13 @@ export const DEPENDENCY_KIND_LABEL: Record<DependencyKind, string> = {
 export function dependencyKindOf(kind: unknown): DependencyKind {
   return kind === 'order' ? 'order' : DEFAULT_DEPENDENCY_KIND;
 }
+
+/**
+ * Build ahead on 'needs the code': the agent stages a card built on another card's branch (stacked) may work. A stage
+ * that is not listed keeps the wait until the other card has landed (the safe default for a new stage). Finalize is
+ * never listed: a stacked card is moved onto the working branch and checked again before it may land.
+ */
+export const BUILD_AHEAD_STAGES = ['build', 'pre_review', 'review', 'merge_review', 'test', 'docs'] as const;
+
+/** The stages at which a card has passed review (its reviewed commit is its head): another card may be built on it. */
+export const PASSED_REVIEW_STAGES = ['owner_approval', 'test_deploy', 'test', 'docs', 'finalize'] as const;

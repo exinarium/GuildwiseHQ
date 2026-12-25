@@ -117,6 +117,7 @@ function legacyApply(p: CeoPolicy): CeoPolicy {
     setClass('ci.fix_card', 'decide');
     setClass('card.order', 'decide');
     setClass('delivery.pin_bump', 'decide');
+    setClass('devops.ada_repair', inv.level === 'hands_off' ? 'decide' : 'recommend');
   }
   setDelegated('completion_action', inv.level !== 'hands_on');
   setDelegated('outbound', inv.level === 'hands_off');

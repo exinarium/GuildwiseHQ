@@ -4,22 +4,30 @@ import {
   CEO_DECISION_SUBKIND,
   type CeoActionName,
   ceoLimitText,
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND,
   type DeskActor,
+  DevopsRepairFlagSchema,
   deskMode,
   effectiveSwitch,
   involvementReservedKey,
   NEEDS_SPLIT_QUESTION_SUBKIND,
+  type RepairRequest,
   streamId,
   TESTER_LOOP_OPTIONS,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { z } from 'zod';
 import { loadVisibleCard } from '../authz/scope.ts';
-import { patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
-import { cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import { cancelCardIn, patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
+import { agentActor, cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import {
+  adaDecisionRefusal,
+  dependencyCancelledAnswered,
+  requestBranchRebuild,
+} from '../commands/dependency-decisions.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
-import { createDevOpsRequestIn, devopsAgentOn } from '../commands/devops.ts';
+import { createDevOpsRequestIn, devopsAgentOn, parseRequestedRepair } from '../commands/devops.ts';
 import { cardThreadNote } from '../commands/devops-ada.ts';
 import {
   environmentGateRefusal,
@@ -108,6 +116,8 @@ export async function agentByName(tx: Queryable, orgId: string, name: string): P
 /** Items that park a card in a loop: the CEO releases them on the evidence of the card itself. */
 export const LOOP_RELEASE_SUBKINDS: readonly string[] = [
   DESK_SUBKIND.loopParked,
+  // a cancelled dependency is decided from the two cards themselves, not from a ledger entry (owner decision, GWP-613)
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND.repeatQuestion,
   DESK_SUBKIND.stopLoss,
   DESK_SUBKIND.testerLoop,
@@ -128,7 +138,11 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
   // An answer that performs its action (tester loop, needs-split question) returns no inverse: never lifted.
   undoable: (_p, pr) => {
     const sub = (pr.data?.item as { subkind?: string } | undefined)?.subkind;
-    return sub !== DESK_SUBKIND.testerLoop && sub !== NEEDS_SPLIT_QUESTION_SUBKIND;
+    return (
+      sub !== DESK_SUBKIND.testerLoop &&
+      sub !== NEEDS_SPLIT_QUESTION_SUBKIND &&
+      sub !== DEPENDENCY_CANCELLED_SUBKIND
+    );
   },
   schema: AnswerP,
   describe: (p, pr) =>
@@ -181,6 +195,10 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
         ...base,
         refuse: `option '${TESTER_LOOP_OPTIONS.cancel}' cancels the card, and the owner's policy does not let you decide card cancellations (card.cancel is ${env.ceo.policy.classes['card.cancel']?.mode ?? 'recommend'}). Recommend it to the owner instead (recommend the cancel action on the card), or choose another option.`,
       };
+    // A cancelled dependency: each option is checked against the owner's policy for what it does (card.order, card.move,
+    // card.cancel and the mass-cancel rule); outside it the owner decides on Ada's recommendation.
+    const dependencyRefusal = await adaDecisionRefusal(tx, env.ceo.policy, item, p.option, p.text ?? '');
+    if (dependencyRefusal) return { ...base, refuse: dependencyRefusal };
     // A card owned by someone else than the organization Owner with "owner only": that person decides.
     const foreignOwner =
       item.card_policy === 'owner_only' && item.card_owner && item.card_owner !== item.org_owner;
@@ -230,6 +248,7 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     // An answer that performs its action (tester loop, needs-split question): re-opening the question would not undo it.
     const performsAction =
       item.subkind === DESK_SUBKIND.testerLoop ||
+      item.subkind === DEPENDENCY_CANCELLED_SUBKIND ||
       item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND ||
       item.subkind === DESK_SUBKIND.environmentProblem;
     const by = ceoBy(env);
@@ -313,6 +332,33 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           actor: userActor(env.owner.id),
           author: { kind: 'agent', agentId: env.agentId },
         });
+      });
+    } else if (item.subkind === DEPENDENCY_CANCELLED_SUBKIND) {
+      // A cancelled dependency: the option performs its action in the answer's transaction (within the limits checked above).
+      await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        await env.ctx.store.append(events, { tx });
+        await dependencyCancelledAnswered(
+          env.ctx,
+          tx,
+          item,
+          p.option,
+          text,
+          {
+            user: env.owner,
+            actor: userActor(env.owner.id),
+            author: { kind: 'agent', agentId: env.agentId },
+            by: { kind: 'agent', agentId: env.agentId },
+          },
+          {
+            cancel: async (b, reason) => {
+              await cancelCardIn(env.ctx, tx, env.owner, b, reason, { actor: agentActor(env.agentId) });
+            },
+            rebuild: (b, decision) => requestBranchRebuild(env.ctx, tx, b, decision, agentActor(env.agentId)),
+          },
+        );
       });
     } else if (item.subkind === DESK_SUBKIND.environmentProblem) {
       // An environment problem Ada answers (the owner handed that kind to her): "Let DevOps fix it" files the request as hers.
@@ -879,6 +925,11 @@ const DevopsP = z
      * workstation's remembered yes then runs exactly that approved job, whatever the new wording says.
      */
     again: z.uuid().optional(),
+    /**
+     * Owner's Card 71: a Card 70 repair Ada asks DevOps to run on the card (`--repair <name>` or `'{"action":...,
+     * "params":{...}}'`). DevOps sees it in its prompt and runs it the normal way; her own `repair` is the fallback.
+     */
+    repair: DevopsRepairFlagSchema.optional(),
   })
   .refine((p) => p.workstation || p.project || p.env, {
     message: 'name a --project, an --env or a --workstation',
@@ -1022,6 +1073,11 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    // Owner's Card 71: a named repair is checked against the Card 70 catalogue and only touches a card's own worktree.
+    const named = p.repair ? parseRequestedRepair(p.repair) : undefined;
+    if (named && 'error' in named) return refuse(named.error);
+    if (named && (!card || p.kind === 'recipe'))
+      return refuse('a repair is named only on a request for a card: add --card <REF>');
     // GWP-596: on the platform project Ada is held to the same platform guard as the agents.
     const guard = await platformDevopsGuard(
       tx,
@@ -1074,6 +1130,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         target: found.target,
         again,
         problemKey: problem?.key,
+        ...(named ? { repair: named.request } : {}),
       },
     };
   },
@@ -1100,6 +1157,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         ...(pr.data?.problemKey ? { problemKey: String(pr.data.problemKey) } : {}),
         ...(again ? { repeatOf: again } : {}),
         ...(card ? { cardId: card.id } : {}),
+        ...(card && pr.data?.repair ? { repair: pr.data.repair as RepairRequest } : {}),
         ...(project || target
           ? {
               context: {

@@ -1,12 +1,14 @@
-import type { DependencyKind, Workability } from '@aom/shared';
-import { dependencyKindOf, getStage } from '@aom/shared';
+import type { Workability } from '@aom/shared';
+import { getStage } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
-import { dependencyHoldsStage, landedSql, orderBuildsAhead } from '../dispatcher/dependencies.ts';
+import { orderBuildsAhead } from '../dispatcher/dependencies.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
+import { passedReviewSql, stackTopSql } from '../dispatcher/stack.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
+import { dependencyWaits } from './dependency-wait.ts';
 
 /** A queued card nobody free took for this long is reported as "waiting: everyone is busy" (shorter is plain queueing). */
 const BUSY_REPORT_AFTER_MS = 10 * 60_000;
@@ -94,15 +96,17 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     return endpointLoad;
   };
 
-  // The cards an order holds back: the refs of their prerequisites that have not landed.
-  const waits = new Map<string, { ref: string; kind: DependencyKind }[]>();
-  for (const w of await rows(
+  // Build ahead (stack.ts): the dependency a card at Build without a branch may be built on, once it passed review.
+  const tops = new Map<string, { id: string; chain: string[]; passedReview: boolean; home: boolean }>();
+  for (const t of await rows(
     ctx.pool,
-    `SELECT d.card_id, dc.ref, d.kind FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-      WHERE d.card_id = ANY($1::uuid[]) AND NOT ${landedSql('dc')} ORDER BY dc.number`,
+    `SELECT c.id AS card_id, t.id, t.stack_chain, ${passedReviewSql('t')} AS passed, t.home_workstation_id IS NOT NULL AS home
+       FROM cards c JOIN cards t ON t.id = ${stackTopSql('c')}
+      WHERE c.id = ANY($1::uuid[]) AND c.stage = 'build' AND c.stack_base_card_id IS NULL
+        AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL`,
     [open.map((c) => c.id)],
   ))
-    waits.set(w.card_id, [...(waits.get(w.card_id) ?? []), { ref: w.ref, kind: dependencyKindOf(w.kind) }]);
+    tops.set(t.card_id, { id: t.id, chain: t.stack_chain ?? [], passedReview: !!t.passed, home: !!t.home });
 
   const roleNames = new Map<string, string>();
   const roleName = async (orgId: string, key: string): Promise<string> => {
@@ -122,24 +126,23 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     // An 'only the order' prerequisite holds only at Finalize: the card is built, reviewed and tested ahead of it (on a
     // workflow that can build ahead; elsewhere it acts as 'needs the code').
     const buildsAhead = !!wf && orderBuildsAhead(wf.definition);
-    const holdingDeps = (waits.get(c.id) ?? []).filter((w) =>
-      dependencyHoldsStage(
-        w.kind,
-        c as Parameters<typeof dependencyHoldsStage>[1],
-        stage.claimRole,
-        buildsAhead,
-      ),
-    );
-    if (holdingDeps.length) {
-      const holding = holdingDeps.map((w) => w.ref);
-      const orderOnly = buildsAhead && holdingDeps.every((w) => w.kind === 'order');
+    // What it waits for and since when (queries/dependency-wait.ts: the dispatcher's own rules), also a stacked card that
+    // waits for its base card's review or an update, and a card whose dependency was cancelled (Ada decides).
+    const wait = (
+      await dependencyWaits(
+        ctx.pool,
+        [{ ...c, claimRole: stage.claimRole, buildsAhead }],
+        new Map([[c.id, tops.get(c.id) ?? null]]),
+        now,
+      )
+    ).get(c.id);
+    if (wait) {
       out.set(c.id, {
         ok: false,
         level: 'blocked',
-        reason: orderOnly
-          ? `Waiting for ${nameList(holding)} to land before it merges (only the order). It merges on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`
-          : `Waiting for ${nameList(holding)} to land (an order set on this card). It moves on its own when ${holding.length === 1 ? 'that card has' : 'those cards have'} landed or the order is removed.`,
-        waitsFor: holding,
+        reason: wait.reason,
+        waitsFor: wait.on.map((l) => l.ref),
+        dependencyWait: wait,
       });
       continue;
     }

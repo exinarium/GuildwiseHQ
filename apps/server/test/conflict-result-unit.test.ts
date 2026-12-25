@@ -95,3 +95,46 @@ describe('conflictChecksNotRunOf', () => {
     expect(conflictChecksNotRunOf(null, 'test')).toEqual([]);
   });
 });
+
+describe('GWP-634: safe fixes and findings returned to the shift', () => {
+  const autoFix = { sha: '0123456789abcdef0123456789abcdef01234567', files: ['src/a.ts'], fixes: 2 };
+
+  it('applied: names the automatic fix commit and the returns to the shift', () => {
+    const r = conflictResult('Resolved: kept both', {
+      ...base,
+      status: 'applied',
+      sha: autoFix.sha,
+      checksNotRun: [],
+      autoFix,
+      returnedToShift: 1,
+    });
+    expect(r.status).toBe('done');
+    expect(r.summary).toContain(
+      'Safe lint/format fixes were applied automatically in a separate commit 0123456789: 2 fixes in src/a.ts.',
+    );
+    expect(r.summary).toContain('Format/lint findings went back to the DevOps shift 1 time(s).');
+  });
+
+  it('set aside: the summary and the desk alert say the findings went back to the shift', () => {
+    const move: ConflictMove = {
+      ...base,
+      status: 'set_aside',
+      reason: 'the checks refused the resolution: lint: failed (exit 1)',
+      refusedBy: 'check',
+      quarantineRef: REF,
+      checksNotRun: [],
+      returnedToShift: 3,
+    };
+    expect(conflictResult('Resolved: kept both', move).summary).toContain(
+      'Format/lint findings went back to the DevOps shift 3 time(s).',
+    );
+    expect(conflictSetAsideAlert(move, 'GWP-1').body).toContain(
+      'Format/lint findings went back to the DevOps shift 3 time(s).',
+    );
+  });
+
+  it('without them nothing is added', () => {
+    const r = conflictResult('Resolved: kept both', { ...base, status: 'applied', checksNotRun: [] });
+    expect(r.summary).not.toMatch(/Safe lint|went back/);
+  });
+});

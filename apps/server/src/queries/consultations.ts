@@ -21,7 +21,7 @@ export async function cardConsultations(
 ): Promise<NonNullable<ShiftBrief['consultations']>> {
   const list = await rows(
     db,
-    `SELECT c.id, c.status, c.outcome, c.end_reason,
+    `SELECT c.id, c.status, c.outcome, c.end_reason, c.order_applied,
             (SELECT t.parts FROM consultation_turns t WHERE t.consultation_id = c.id AND t.kind = 'question'
               ORDER BY t.event_seq LIMIT 1) AS question,
             (SELECT t.parts FROM consultation_turns t WHERE t.consultation_id = c.id AND t.role = 'answerer'
@@ -36,6 +36,7 @@ export async function cardConsultations(
   );
   return list.map((c) => {
     const answer = partsOf(c.answer);
+    const oa = c.order_applied as { applied?: unknown; reason?: unknown } | null;
     return {
       id: String(c.id),
       status: String(c.status),
@@ -44,6 +45,9 @@ export async function cardConsultations(
       ...(c.end_reason ? { reason: String(c.end_reason) } : {}),
       ...(answer.length ? { answer } : {}),
       ...(c.answered_by ? { answeredBy: String(c.answered_by) } : {}),
+      ...(oa && typeof oa.applied === 'boolean'
+        ? { order: { applied: oa.applied, ...(typeof oa.reason === 'string' ? { reason: oa.reason } : {}) } }
+        : {}),
     };
   });
 }

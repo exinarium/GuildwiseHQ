@@ -30,6 +30,7 @@ const PLACE: Record<DevOpsCancelSource, string> = {
   approvals: 'from the Approvals page',
   workstation: 'on the workstation with guildwise-runner deny',
   devops: 'by the DevOps engineer',
+  ceo: 'by Ada, who filed it',
 };
 
 /** The sentence the request thread and the card show. */

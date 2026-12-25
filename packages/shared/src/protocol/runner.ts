@@ -390,6 +390,19 @@ export const WorktreeSpecSchema = z.object({
   path: z.string().optional(),
   /** The repository's main branch: a missing working branch is created from it (absent: the default branch). */
   mainBranch: z.string().optional(),
+  /**
+   * Build ahead: the card is built on another card's branch (its base card), which passed review but has not landed.
+   * `create` cuts the card branch at `baseSha`; every shift checks that the card branch contains it.
+   */
+  stack: z
+    .object({
+      baseCardRef: z.string(),
+      baseBranch: z.string(),
+      baseSha: z.string().min(7).max(64),
+      /** The base card landed: the branch must contain origin's working tip instead (the conflict build). */
+      landed: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type WorktreeSpec = z.infer<typeof WorktreeSpecSchema>;
 
@@ -511,6 +524,8 @@ export const ShiftBriefSchema = z.object({
         reason: z.string().optional(),
         answer: z.array(ConsultationPart).max(50).optional(),
         answeredBy: z.string().optional(),
+        /** An agreed file order: whether it was applied, and why not (GWP-649). */
+        order: z.object({ applied: z.boolean(), reason: z.string().max(500).optional() }).optional(),
       }),
     )
     .max(20)
@@ -1410,6 +1425,30 @@ export const RepoBumpSubmodulePayloadSchema = z.object({
 });
 export type RepoBumpSubmodulePayload = z.infer<typeof RepoBumpSubmodulePayloadSchema>;
 
+/**
+ * Ada runs a repair herself (owner's Card 71): only when the server measured that DevOps is stuck, offline or the problem.
+ * The card is built by the server from its card row, never from Ada's params. At most once: never run twice on a retry.
+ */
+export const RepairRunPayloadSchema = z.object({
+  repairRef: z.uuid(),
+  orgId: z.uuid(),
+  requestId: z.uuid().optional(),
+  action: z.string().min(1).max(60),
+  params: z.record(z.string(), z.unknown()),
+  card: z.object({
+    ref: z.string().min(1).max(60),
+    projectKey: z.string().min(1).max(40),
+    branch: z.string().min(1).max(250),
+    worktreePath: z.string().min(1).max(1000),
+    remoteUrlNormalized: z.string().min(1).max(1000),
+    workingBranch: z.string().max(250).optional(),
+  }),
+  by: z.object({ kind: z.literal('ceo'), agentId: z.uuid(), name: z.string().max(200) }),
+  ground: z.enum(['stuck', 'offline', 'devops_problem']),
+  why: z.string().max(500),
+});
+export type RepairRunPayload = z.infer<typeof RepairRunPayloadSchema>;
+
 export const RepoBumpSubmoduleResultSchema = z.object({
   ok: z.boolean(),
   /** D's head after the bump (the new pin commit, or the current head when nothing had to change). */
@@ -1647,6 +1686,87 @@ export type ShiftCapacity = z.infer<typeof ShiftCapacitySchema>;
  * a detached, read-only checkout of the working branch). The server offers an unlanded-dependency design only to these.
  */
 export const READONLY_DESIGN_CAPABILITY = 'design-ro:1';
+/** A runner that builds a card on another card's branch (build ahead on 'needs the code'). */
+export const STACK_CAPABILITY = 'stack:1';
+
+/**
+ * `card.restack` (build ahead): the runner updates the branch of a card built on another card's branch. `from` is the
+ * base commit the card branch was built on; only the commits after it (the card's own) are replayed. `onto` is the base
+ * card's new head (still stacked; the runner trusts it only when it recorded that card's branch at or after it) or the
+ * working branch (the base card landed; origin's tip is used). The base card's branch is never written.
+ */
+export const CardRestackPayloadSchema = z.object({
+  cardId: z.uuid(),
+  ref: z.string(),
+  projectKey: z.string(),
+  projectId: z.uuid().optional(),
+  repoId: z.uuid(),
+  remoteUrlNormalized: z.string(),
+  branchName: z.string(),
+  workingBranch: z.string(),
+  from: z.string().min(7).max(64),
+  onto: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('card'),
+      ref: z.string(),
+      branch: z.string(),
+      sha: z.string().min(7).max(64),
+    }),
+    z.object({ kind: z.literal('working') }),
+  ]),
+  commitAs: CommitAsSchema.nullable().optional(),
+  postAs: PostAsPlanSchema.optional(),
+  signOff: z.boolean().optional(),
+});
+export type CardRestackPayload = z.infer<typeof CardRestackPayloadSchema>;
+
+/** `command.result.result` of `card.restack`. */
+export const CardRestackResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    outcome: z.enum(['up_to_date', 'rebased', 'merged']),
+    headFrom: z.string(),
+    headTo: z.string(),
+    /** The commit the card branch now sits on: the base card's head, or origin's working tip. */
+    onto: z.string(),
+    treeSame: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), conflict: z.literal(true), conflictedFiles: z.array(z.string()) }),
+  z.object({ ok: z.literal(false), busy: z.literal(true) }),
+  z.object({
+    ok: z.literal(false),
+    error: z.string(),
+    rebaseError: RebaseErrorInfoSchema.optional(),
+  }),
+]);
+export type CardRestackResult = z.infer<typeof CardRestackResultSchema>;
+
+/**
+ * `card.rebuild` (a cancelled dependency): the runner rebuilds the branch of a card built on the cancelled card's branch on
+ * origin's working branch without that card's commit `withoutSha` (only the card's own commits after it are replayed). On
+ * a conflict the branch starts again from the working branch and the old head is kept under a local backup ref; the card's
+ * own commits are listed as `kept`. The branch never keeps `withoutSha`: the runner verifies it.
+ */
+export const CardRebuildPayloadSchema = CardRestackPayloadSchema.omit({ onto: true }).extend({
+  decisionId: z.uuid(),
+  withoutSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+});
+export type CardRebuildPayload = z.infer<typeof CardRebuildPayloadSchema>;
+
+/** `command.result.result` of `card.rebuild`. */
+export const CardRebuildResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    outcome: z.enum(['rebased', 'reset']),
+    headFrom: z.string(),
+    headTo: z.string(),
+    /** The card's own commits (subjects) to redo after a reset. */
+    kept: z.array(z.string()),
+  }),
+  z.object({ ok: z.literal(false), busy: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+export type CardRebuildResult = z.infer<typeof CardRebuildResultSchema>;
 
 export const RunnerCommandNameSchema = z.enum([
   'agent.wipe',
@@ -1689,6 +1809,10 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.commit_status',
   'repo.list_merged_prs',
   'pr_review.run',
+  /** Build ahead: update a card built on another card's branch onto that card's new head, or onto the working branch. */
+  'card.restack',
+  /** A cancelled dependency: rebuild a card's branch on the working branch without the cancelled card's commit. */
+  'card.rebuild',
   /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
   'project.plan',
   'project.plan.cancel',
@@ -1703,6 +1827,8 @@ export const RunnerCommandNameSchema = z.enum([
   'release.docs_prep',
   'release.publish',
   'repo.bump_submodule',
+  /** Ada runs a named repair of a card branch or worktree (owner's Card 71). */
+  'repair.run',
   'org.folder',
   'toolchain.remove',
   'tool.install',
@@ -1858,6 +1984,8 @@ export const CommandPayloadSchemas = {
   'repo.commit_status': RepoCommitStatusPayloadSchema,
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
+  'card.restack': CardRestackPayloadSchema,
+  'card.rebuild': CardRebuildPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
   'devops.closed': z.object({
     requestId: z.uuid(),
@@ -1882,6 +2010,7 @@ export const CommandPayloadSchemas = {
   'release.docs_prep': ReleaseDocsPrepPayloadSchema,
   'release.publish': ReleasePublishPayloadSchema,
   'repo.bump_submodule': RepoBumpSubmodulePayloadSchema,
+  'repair.run': RepairRunPayloadSchema,
   'org.folder': OrgFolderCommandSchema,
   'toolchain.remove': z.object({ name: z.string().min(1).max(80) }),
   'tool.install': z.object({ requestId: z.uuid() }),
@@ -2410,6 +2539,11 @@ export const ShiftStartedSchema = msg('shift.started', {
       headSha: z.string(),
       /** lean team: the runner rebased (or merged) the card branch onto its base before the shift; the commit moved with it. */
       rebased: z.boolean().optional(),
+      /**
+       * Build ahead: the runner verified that the card branch was cut from (or contains) its base card's commit
+       * (`WorktreeSpec.stack`); absent on an unstacked card and from older runners.
+       */
+      stackedOn: z.object({ baseCardRef: z.string(), baseSha: z.string().min(7).max(64) }).optional(),
     })
     .optional(),
   /** The working branch did not exist: the runner created it from `from` (the default branch) and pushed it. */

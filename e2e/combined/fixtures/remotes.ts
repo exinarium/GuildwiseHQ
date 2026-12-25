@@ -42,6 +42,8 @@ export function makeRemote(
   name: string,
   files: Record<string, string> | null,
   sharedRepoRoot?: string,
+  /** The working branch the origin starts on (default `main`). */
+  branch = 'main',
 ): Remote {
   const root = remotesDir(name);
   const origin = join(root, `${name}.git`);
@@ -50,17 +52,17 @@ export function makeRemote(
   const other = join(root, 'other');
   mkdirSync(root, { recursive: true });
   mkdirSync(repoRoot, { recursive: true });
-  git(root, 'init', '--bare', '-b', files ? 'main' : 'master', origin);
+  git(root, 'init', '--bare', '-b', files ? branch : 'master', origin);
   if (files) {
     git(root, 'clone', origin, other);
-    git(other, 'checkout', '-b', 'main');
+    git(other, 'checkout', '-b', branch);
     for (const [p, content] of Object.entries(files)) {
       mkdirSync(dirname(join(other, p)), { recursive: true });
       writeFileSync(join(other, p), content);
     }
     git(other, 'add', '-A');
     git(other, 'commit', '-m', 'Initial commit');
-    git(other, 'push', '-u', 'origin', 'main');
+    git(other, 'push', '-u', 'origin', branch);
   } else {
     git(root, 'clone', origin, other);
   }
@@ -68,21 +70,25 @@ export function makeRemote(
   return { origin, repoRoot, clone, other };
 }
 
-/** Another person pushes a commit to `main` (pulls first, so it also works after the runner pushed). */
-export function pushToMain(r: Remote, file: string, content: string, message: string): string {
+/** Another person pushes a commit to `branch` (pulls first, so it also works after the runner pushed). */
+export function pushTo(r: Remote, branch: string, file: string, content: string, message: string): string {
   try {
-    git(r.other, 'pull', '--rebase', 'origin', 'main');
+    git(r.other, 'pull', '--rebase', 'origin', branch);
   } catch {
     // an empty origin: nothing to pull yet
   }
-  git(r.other, 'checkout', '-B', 'main');
+  git(r.other, 'checkout', '-B', branch);
   mkdirSync(dirname(join(r.other, file)), { recursive: true });
   writeFileSync(join(r.other, file), content);
   git(r.other, 'add', '-A');
   git(r.other, 'commit', '-m', message);
-  git(r.other, 'push', 'origin', 'main');
+  git(r.other, 'push', 'origin', branch);
   return git(r.other, 'rev-parse', 'HEAD').trim();
 }
+
+/** Another person pushes a commit to `main`. */
+export const pushToMain = (r: Remote, file: string, content: string, message: string): string =>
+  pushTo(r, 'main', file, content, message);
 
 export const revParse = (cwd: string, ref: string): string => git(cwd, 'rev-parse', ref).trim();
 export const commitCount = (cwd: string, ref: string): number => {

@@ -1,4 +1,5 @@
 import {
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND,
   type DeskItemDto,
   GO_WITH_ADA_LABEL,
@@ -51,6 +52,7 @@ import {
 } from '../components/ceo/DeskCeo.tsx';
 import { GoWithAdaButton, goWithAdaChoice } from '../components/ceo/GoWithAda.tsx';
 import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
+import { DependencyCancelledSummary } from '../components/DependencyCancelledSummary.tsx';
 import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
 import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
@@ -871,6 +873,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.subkind === 'video_manual_post' && <VideoManualPostBlock data={item.data} />}
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
       {item.subkind === NEEDS_SPLIT_DESK_SUBKIND && <NeedsSplitSummary data={item.data} />}
+      {item.subkind === DEPENDENCY_CANCELLED_SUBKIND && <DependencyCancelledSummary data={item.data} />}
       <CeoAnswered item={item} />
       <AdaRecommends item={item} box={!usesAnswerForm(item)} />
       {item.floor && (
