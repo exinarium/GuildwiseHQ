@@ -33,6 +33,35 @@ export function stripShellStartupEnv(env: Record<string, string>): void {
   for (const k of Object.keys(env)) if (k.startsWith('BASH_FUNC_')) delete env[k];
 }
 
+/**
+ * GWP-665: variables that make node (or the dynamic loader) load code or data that is not the guard's own. The guard's node is
+ * started without them, whatever a checked command or a settings file put into the CLI's environment.
+ */
+export const GUARD_LOADER_ENV = [
+  'NODE_OPTIONS',
+  'NODE_PATH',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_COMPILE_CACHE',
+  'NODE_ICU_DATA',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'LD_AUDIT',
+  'GCONV_PATH',
+] as const;
+
+/** GWP-665: `env` from `/usr/bin` (read-only in every box, on Linux and macOS), used to start the guard without the loader env. */
+export const GUARD_ENV_BIN = '/usr/bin/env';
+
+/**
+ * GWP-665: the words that start the DevOps guard (`aom devops-guard`) as a hook command: `/usr/bin/env -u NODE_OPTIONS … node
+ * aom.mjs devops-guard`. The interpreter and the script are the runner's own (`selfCommand('aom')`).
+ */
+export function guardCommandWords(aom: readonly string[]): string[] {
+  if (!aom.length) throw new Error('the DevOps guard needs the aom command');
+  return [GUARD_ENV_BIN, ...GUARD_LOADER_ENV.flatMap((k) => ['-u', k]), ...aom, 'devops-guard'];
+}
+
 export interface GuardShellScript {
   /** The real bash, as the shell sees it (in the box: `GUARD_REAL_SHELL_IN_BOX`). */
   realShell: string;
@@ -70,13 +99,45 @@ while [ "$#" -gt 0 ]; do
 done
 if [ "$aom_guard_mode" != c ] || [ "$#" -ne 0 ]; then aom_guard_refuse ${sq(startedOddly)}; fi
 unset BASH_ENV ENV
-printf '%s' "$aom_guard_cmd" | ${GUARDED_MARKER}= AOM_DEVOPS_GUARD=${sq(o.guardFile)} ${o.aom.map(sq).join(' ')} devops-guard --shell-check
+printf '%s' "$aom_guard_cmd" | ( unset ${GUARD_LOADER_ENV.join(' ')}; ${GUARDED_MARKER}= AOM_DEVOPS_GUARD=${sq(o.guardFile)} ${o.aom.map(sq).join(' ')} devops-guard --shell-check )
 aom_guard_rc=$?
 if [ "$aom_guard_rc" -eq 2 ]; then exit ${GUARD_SHELL_REFUSED}; fi
 if [ "$aom_guard_rc" -ne 0 ]; then aom_guard_refuse ${sq(checkFailed)}; fi
 export ${GUARDED_MARKER}=1
 exec -a "$aom_guard_argv0" "$REAL" --noprofile --norc -p -c "$aom_guard_cmd"
 `;
+}
+
+/**
+ * GWP-665: a bash that never reads a startup file, for `CLAUDE_CODE_SHELL` in the Claude Code DevOps box. Claude Code starts its
+ * shell as a login shell (`-l`, `-lc`) when it has no snapshot, and bash would then read `~/.bash_profile` / `~/.profile` from
+ * the writable box HOME (zsh on macOS reads `~/.zshenv` for every shell). Options before the command are dropped, `-lc`/`-cl`
+ * become `-c`, and nothing from the command string on is touched. Claude Code accepts only a path whose name is `bash`.
+ */
+export function startupFreeShellScript(realShell: string): string {
+  if (!realShell || /['\n\r]/.test(realShell))
+    throw new Error('a path with a quote or a newline cannot go into the startup-free shell');
+  return `#!${realShell} -p
+# The Claude Code DevOps box's shell: no startup file is read (no login shell, no rc file, privileged mode).
+REAL=${sq(realShell)}
+unset BASH_ENV ENV
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -l|--login|--noprofile|--norc|-p) shift ;;
+    -c|-lc|-cl) shift; aom_cmd="$1"; shift; exec -a bash "$REAL" --noprofile --norc -p -c "$aom_cmd" "$@" ;;
+    *) break ;;
+  esac
+done
+exec -a bash "$REAL" --noprofile --norc -p "$@"
+`;
+}
+
+/** GWP-665: writes the startup-free shell into `dir` as `bash`, mode 0555; returns its path. */
+export function writeStartupFreeShell(dir: string, realShell: string): string {
+  const file = join(dir, 'bash');
+  writeFileSync(file, startupFreeShellScript(realShell), { mode: 0o555 });
+  chmodSync(file, 0o555);
+  return file;
 }
 
 /** Writes the guard shell into `dir` (next to the guard file) as `bash`, mode 0555; returns its path. */

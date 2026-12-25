@@ -105,6 +105,11 @@ export interface HarnessSandboxInput {
    */
   maskDirs?: string[];
   /**
+   * GWP-665 (DevOps box): files and folders inside a writable folder (the config dir) bound read-only over themselves: the box
+   * (the CLI included) can read them but never write, replace or remove them during the turn.
+   */
+  roOverlays?: Array<{ src: string; dest: string }>;
+  /**
    * GWP-698: a file the runner wrote, shown read-only at another path inside the box (a session's own copy of a CLI's shared
    * config file). The source must exist; the destination must be a regular file on the host (it is the mount point): nothing
    * is ever created on the host for it, a missing one refuses the launch.
@@ -336,6 +341,9 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
     }
   }
   // GWP-654: after the writable binds (the argv sorts parents first, so the mask always lands over the bound folder)
+  // GWP-665: read-only over the writable config dir (sorted after it), so no command of the turn changes what the CLI or a later
+  // command reads from there (the config dir, never the request folder the masks below are in)
+  for (const o of i.roOverlays ?? []) mounts.push({ kind: 'ro-bind', src: o.src, dest: o.dest });
   for (const dir of i.maskDirs ?? []) mounts.push({ kind: 'tmpfs', dest: dir });
   // GWP-698: a session's own file over a shared one (longer than the folder bound around it, so bound after it). Fail closed:
   // a missing source or mount point refuses the box, never an empty file planted on the host or a shared file shown instead

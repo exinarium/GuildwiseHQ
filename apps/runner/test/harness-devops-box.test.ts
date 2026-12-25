@@ -312,7 +312,8 @@ describe.each(['gemini', 'codex'] as const)(
         expect(l2.sandbox.writable).toEqual(l1.sandbox.writable);
         expect(l2.sandbox.writable.some((p) => p.startsWith(roDir))).toBe(false);
         if (runtime === 'codex') {
-          expect(left).toEqual(['codex/AGENTS.md', 'codex/rules/aom.rules']);
+          // GWP-665: plus the runner's empty config.toml (read-only for the turn)
+          expect(left).toEqual(['codex/AGENTS.md', 'codex/config.toml', 'codex/rules/aom.rules']);
           // the only notify is the runner's empty one (no command), whatever a config file says
           expect(l2.cmd.args.filter((a) => a.startsWith('notify'))).toEqual(['notify=[]']);
           expect(l2.sandbox.maskDirs).toBeUndefined();
@@ -327,7 +328,9 @@ describe.each(['gemini', 'codex'] as const)(
           expect(user).toMatchObject(geminiSettings({ auth: 'gemini-api-key' }));
           expect(JSON.stringify(user)).not.toContain(marker);
           expect(l2.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(join(roDir, 'gemini-system.json'));
-          expect(w.atLaunch.at(-1)?.system).toEqual(geminiBoxSystemSettings());
+          // GWP-665: the system file holds the same merged settings as the user file (the pins on top)
+          expect(w.atLaunch.at(-1)?.system).toEqual(user);
+          expect(w.atLaunch.at(-1)?.system).toMatchObject(geminiBoxSystemSettings());
           // removed with the session, like the guard folder
           expect(existsSync(roDir)).toBe(false);
           // the workspace layer is hidden behind an empty tmpfs in the box
