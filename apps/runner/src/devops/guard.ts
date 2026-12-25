@@ -4116,36 +4116,422 @@ const PERF_STAT: WrapperSpec = {
 const PERF_RUNS = new Set(['trace', 'ftrace', 'kvm', 'iostat']);
 /** GWP-683: perf subcommands whose `record` starts a command (perf matches `rec`, `reco`, ... by prefix). */
 const PERF_RECORDS = new Set(['sched', 'lock', 'mem', 'c2c', 'kmem', 'kwork', 'timechart', 'trace']);
-/** GWP-683: the words `perf script` may carry while it only prints a recorded file. */
-const PERF_SCRIPT_FLAGS = new Set([
-  '-f',
-  '--force',
-  '-v',
-  '--verbose',
-  '-D',
-  '--dump-raw-trace',
-  '--header',
-  '--header-only',
-  '-h',
-  '--help',
-  '-l',
-  '--list',
-]);
-const PERF_SCRIPT_VALUES = new Set(['-i', '--input', '-F', '--fields']);
+/**
+ * GWP-706: options of a perf subcommand that only read. Not listed = refused. Long names match exactly, so perf's
+ * abbreviations (`--objd`) and unlisted `--no-x` forms are refused. Checked against perf 7.0 `perf <sub> -h` and the
+ * man pages. Left off on purpose: `--objdump`, `--addr2line` (run that program), `-M`/`--disassembler-style`,
+ * `--prefix`, `--prefix-strip` (pasted into the `sh -c` line that runs objdump), `--gtk`, `--tui`, and for
+ * `perf script` every option that runs a script, loads a library or runs a decoder.
+ */
+interface PerfReadSpec {
+  /** Short options without a value; bundles are allowed (`-nv`). */
+  flags?: string;
+  /** Short options with a value (`-i f`, `-if`). */
+  values?: string;
+  longFlags?: readonly string[];
+  /** `--opt value` or `--opt=value`. */
+  longValues?: readonly string[];
+  /** A value that is only ever attached (`--itrace` or `--itrace=…`). */
+  longOptional?: readonly string[];
+  /** The bare words allowed (symbol names, setting names); absent: none. */
+  operand?: (w: string) => boolean;
+  /** Second-level subcommands (`perf sched latency`); each also accepts the parent's options. */
+  subs?: Readonly<Record<string, PerfReadSpec>>;
+  /** The refusal for a bare word that is not an allowed operand (default: an unlisted option). */
+  badOperand?: (name: string, w: string) => GuardVerdict;
+}
 
-/** GWP-683: true when `perf script` only prints a recorded file (no script, no `record`/`report`, no workload). */
-function perfScriptReadOnly(rest: readonly string[]): boolean {
-  for (let j = 0; j < rest.length; j++) {
-    const w = rest[j] as string;
-    if (PERF_SCRIPT_FLAGS.has(w)) continue;
-    if (/^--(input|fields)=/.test(w)) continue;
-    if (PERF_SCRIPT_VALUES.has(w) && j + 1 < rest.length) {
-      j++;
+const notOption = (w: string): boolean => !w.startsWith('-');
+/** GWP-706: a perf setting name (`section.name`), never `name=value`. */
+const PERF_CONFIG_NAME = /^[A-Za-z0-9][\w-]*(\.[\w.-]+)+$/;
+
+/** GWP-706: how to do the job with the perf forms the guard allows. */
+const PERF_WAY =
+  'To profile a command, put `perf record` or `perf stat` in front of it; read a profile with `perf report`, `perf annotate` or `perf script` and only their reading options; show perf settings with `perf config -l`. To disassemble or look up source lines, run `objdump` or `addr2line` as a command of its own.';
+
+/** GWP-706: a perf subcommand, option or value outside the read-only lists. */
+function perfRefused(kind: 'subcommand' | 'option' | 'value', what: string): GuardVerdict {
+  const why = {
+    subcommand:
+      "is not on the DevOps guard's list of perf subcommands (perf runs an unknown name as an alias from a perfconfig file or as a `perf-<name>` program, either of which can start any command)",
+    option:
+      "is not on the DevOps guard's list of perf options that only read (an option such as `--objdump` or `--addr2line` starts another program)",
+    value:
+      'gives an option a value that looks like an option, which the DevOps guard cannot read with certainty; attach it (`--opt=value`) instead',
+  }[kind];
+  return refuse(
+    kind === 'subcommand' ? 'wrapper_refused' : 'wrapper_option',
+    `\`${what}\` ${why}, so it was not run. ${PERF_WAY} No approval opens this.`,
+  );
+}
+
+/** GWP-706: perf config only shows settings. */
+const perfConfigRefused = (_name: string, w: string): GuardVerdict =>
+  refuse(
+    'wrapper_refused',
+    `\`perf config ${w}\` sets a perf setting or is not a setting name; a setting can name a program perf starts later (an alias, \`annotate.objdump\`, \`scripts.*\`), so it was not run. Show settings with \`perf config -l\` or \`perf config <section.name>\`; for one run, give the value as an option of that perf command. No approval opens this.`,
+  );
+
+/** GWP-706: the perf subcommands that only read, and their options. Any other subcommand is refused (a possible alias). */
+const PERF_READ: Readonly<Record<string, PerfReadSpec>> = {
+  report: {
+    flags: 'vqnTUxDGmfIbHgh',
+    values: 'icdSsFptwkC',
+    longFlags: [
+      '--verbose',
+      '--quiet',
+      '--progress',
+      '--no-progress',
+      '--show-nr-samples',
+      '--show-cpu-utilization',
+      '--threads',
+      '--hide-unresolved',
+      '--weights',
+      '--no-weights',
+      '--latency',
+      '--exclude-other',
+      '--dump-raw-trace',
+      '--disable-order',
+      '--children',
+      '--no-children',
+      '--inverted',
+      '--stdio',
+      '--ignore-vmlinux',
+      '--modules',
+      '--force',
+      '--source',
+      '--no-source',
+      '--asm-raw',
+      '--show-total-period',
+      '--show-info',
+      '--branch-stack',
+      '--no-branch-stack',
+      '--branch-history',
+      '--group',
+      '--demangle',
+      '--no-demangle',
+      '--demangle-kernel',
+      '--mem-mode',
+      '--header',
+      '--header-only',
+      '--show-on-off-events',
+      '--no-itrace',
+      '--full-source-path',
+      '--show-ref-call-graph',
+      '--stitch-lbr',
+      '--raw-trace',
+      '--hybrid-merge',
+      '--hierarchy',
+      '--inline',
+      '--no-inline',
+      '--mmaps',
+      '--ns',
+      '--stats',
+      '--tasks',
+      '--total-cycles',
+      '--skip-empty',
+      '--help',
+    ],
+    longValues: [
+      '--input',
+      '--comms',
+      '--pid',
+      '--tid',
+      '--dsos',
+      '--symbols',
+      '--symbol-filter',
+      '--parallelism',
+      '--sort',
+      '--fields',
+      '--parent',
+      '--column-widths',
+      '--field-separator',
+      '--max-stack',
+      '--ignore-callees',
+      '--pretty',
+      '--vmlinux',
+      '--kallsyms',
+      '--symfs',
+      '--cpu',
+      '--group-sort-idx',
+      '--percent-limit',
+      '--percentage',
+      '--time',
+      '--switch-on',
+      '--switch-off',
+      '--socket-filter',
+      '--samples',
+      '--percent-type',
+      '--time-quantum',
+    ],
+    longOptional: ['--call-graph', '--stdio-color', '--itrace'],
+    operand: notOption,
+  },
+  annotate: {
+    flags: 'fvqnDmlPh',
+    values: 'idskC',
+    longFlags: [
+      '--force',
+      '--verbose',
+      '--quiet',
+      '--show-nr-samples',
+      '--dump-raw-trace',
+      '--ignore-vmlinux',
+      '--modules',
+      '--print-line',
+      '--full-paths',
+      '--stdio',
+      '--stdio2',
+      '--weights',
+      '--no-weights',
+      '--asm-raw',
+      '--show-total-period',
+      '--source',
+      '--no-source',
+      '--skip-missing',
+      '--group',
+      '--demangle',
+      '--no-demangle',
+      '--demangle-kernel',
+      '--type-stat',
+      '--skip-empty',
+      '--code-with-type',
+      '--help',
+    ],
+    longValues: [
+      '--input',
+      '--dsos',
+      '--symbol',
+      '--vmlinux',
+      '--cpu',
+      '--symfs',
+      '--percent-type',
+      '--percent-limit',
+    ],
+    longOptional: ['--stdio-color', '--data-type', '--itrace'],
+    operand: notOption,
+  },
+  script: {
+    flags: 'fvDlGIh',
+    values: 'iFkCcS',
+    longFlags: [
+      '--force',
+      '--verbose',
+      '--dump-raw-trace',
+      '--header',
+      '--header-only',
+      '--help',
+      '--hide-call-graph',
+      '--show-info',
+      '--show-kernel-path',
+      '--show-task-events',
+      '--show-mmap-events',
+      '--show-namespace-events',
+      '--show-switch-events',
+      '--show-lost-events',
+      '--show-round-events',
+      '--show-bpf-events',
+      '--show-cgroup-events',
+      '--show-text-poke-events',
+      '--demangle',
+      '--no-demangle',
+      '--demangle-kernel',
+      '--full-source-path',
+      '--ns',
+      '--reltime',
+      '--deltatime',
+      '--inline',
+      '--no-inline',
+      '--show-on-off-events',
+      '--merge-callchains',
+      '--no-merge-callchains',
+    ],
+    longValues: [
+      '--input',
+      '--fields',
+      '--vmlinux',
+      '--kallsyms',
+      '--symfs',
+      '--cpu',
+      '--comms',
+      '--pid',
+      '--tid',
+      '--time',
+      '--symbols',
+      '--dsos',
+      '--max-stack',
+      '--switch-on',
+      '--switch-off',
+    ],
+    longOptional: ['--list', '--itrace'],
+    // GWP-683's refusal: a script, `record`/`report` or a command after it
+    badOperand: () =>
+      wrapperRefused(
+        'perf script',
+        'a script, `record` or a command after it runs code the guard cannot read',
+      ),
+  },
+  config: {
+    flags: 'lh',
+    longFlags: ['--list', '--help'],
+    operand: (w) => PERF_CONFIG_NAME.test(w),
+    badOperand: perfConfigRefused,
+  },
+  list: {
+    flags: 'dvjh',
+    longFlags: [
+      '--desc',
+      '--no-desc',
+      '--long-desc',
+      '--details',
+      '--deprecated',
+      '--json',
+      '--raw-dump',
+      '--help',
+    ],
+    longValues: ['--cputype', '--unit'],
+    operand: notOption,
+  },
+  version: { flags: 'h', longFlags: ['--build-options', '--help'] },
+  sched: {
+    flags: 'fvDh',
+    values: 'i',
+    longFlags: ['--force', '--verbose', '--dump-raw-trace', '--help'],
+    longValues: ['--input'],
+    subs: {
+      latency: { flags: 'p', values: 'sC', longFlags: ['--pids'], longValues: ['--sort', '--CPU'] },
+      map: {
+        longFlags: ['--compact', '--fuzzy-name'],
+        longValues: ['--color-pids', '--color-cpus', '--cpus', '--task-name'],
+      },
+      timehist: {
+        flags: 'gsSwnMVI',
+        values: 'kCpt',
+        longFlags: [
+          '--call-graph',
+          '--summary',
+          '--with-summary',
+          '--wakeups',
+          '--next',
+          '--migrations',
+          '--cpu-visual',
+          '--idle-hist',
+          '--state',
+        ],
+        longValues: [
+          '--vmlinux',
+          '--kallsyms',
+          '--max-stack',
+          '--time',
+          '--cpu',
+          '--pid',
+          '--tid',
+          '--symfs',
+        ],
+      },
+    },
+  },
+  lock: {
+    flags: 'fvDh',
+    values: 'i',
+    longFlags: ['--force', '--verbose', '--dump-raw-trace', '--help'],
+    longValues: ['--input', '--vmlinux', '--kallsyms'],
+    subs: {
+      report: {
+        flags: 'ct',
+        values: 'kFE',
+        longFlags: ['--combine-locks', '--threads'],
+        longValues: ['--key', '--field', '--entries'],
+      },
+      // `-a` and `-b`/`--use-bpf` (and its abbreviations) start a workload: not listed
+      contention: {
+        flags: 'tl',
+        values: 'kFExMYLSpG',
+        longFlags: ['--threads', '--lock-addr'],
+        longValues: [
+          '--key',
+          '--field',
+          '--entries',
+          '--field-separator',
+          '--map-nr-entries',
+          '--max-stack',
+          '--stack-skip',
+          '--type-filter',
+          '--lock-filter',
+          '--callstack-filter',
+          '--pid',
+          '--tid',
+          '--cgroup-filter',
+        ],
+      },
+      info: { flags: 'tm', longFlags: ['--threads', '--map'] },
+    },
+  },
+};
+
+/** GWP-706: judges a read-only perf subcommand's words against its list; null when every word is allowed. */
+function perfReadVerdict(
+  name: string,
+  spec: PerfReadSpec,
+  words: readonly string[],
+  from: number,
+): GuardVerdict | null {
+  // the specs whose options count: the subcommand, and its parent after a second-level subcommand
+  let specs: PerfReadSpec[] = [spec];
+  const short = (key: 'flags' | 'values', ch: string) => specs.some((s) => (s[key] ?? '').includes(ch));
+  const long = (key: 'longFlags' | 'longValues' | 'longOptional', opt: string) =>
+    specs.some((s) => (s[key] ?? []).includes(opt));
+  let operandsOnly = false;
+  for (let j = from; j < words.length; j++) {
+    const w = words[j] as string;
+    const s = specs[0] as PerfReadSpec;
+    if (!operandsOnly && w === '--') {
+      operandsOnly = true;
       continue;
     }
-    return false;
+    if (!operandsOnly && s.subs && !w.startsWith('-')) {
+      // own keys only: `constructor`, `__proto__` and the like must not match Object.prototype
+      const sub = Object.hasOwn(s.subs, w) ? s.subs[w] : undefined;
+      if (sub === undefined) return perfRefused('subcommand', `${name} ${w}`);
+      specs = [sub, ...specs];
+      name = `${name} ${w}`;
+      continue;
+    }
+    if (!operandsOnly && w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const opt = eq < 0 ? w : w.slice(0, eq);
+      if (eq < 0 && long('longFlags', opt)) continue;
+      if (long('longOptional', opt)) continue;
+      if (long('longValues', opt)) {
+        if (eq >= 0) continue;
+        const next = words[j + 1];
+        if (next?.startsWith('-')) return perfRefused('value', `${name} ${opt} ${next}`);
+        j++;
+        continue;
+      }
+      return perfRefused('option', `${name} ${opt}`);
+    }
+    if (!operandsOnly && w.startsWith('-') && w.length > 1) {
+      for (let x = 1; x < w.length; x++) {
+        const ch = w[x] as string;
+        if (short('flags', ch)) continue;
+        if (short('values', ch)) {
+          if (x + 1 === w.length) {
+            const next = words[j + 1];
+            if (next?.startsWith('-')) return perfRefused('value', `${name} -${ch} ${next}`);
+            j++;
+          }
+          break;
+        }
+        return perfRefused('option', `${name} -${ch}`);
+      }
+      continue;
+    }
+    // an operand (also everything after `--`); a word that looks like an option is never one
+    if (w.startsWith('-') || !s.operand?.(w))
+      return s.badOperand?.(name, w) ?? perfRefused('option', `${name} ${w}`);
   }
-  return true;
+  return null;
 }
 
 /** GWP-683: `perf lock con*` runs a workload with `-b` / `--use-bpf`; refuse any word that may carry that flag. */
@@ -4153,14 +4539,21 @@ function perfLockBpf(rest: readonly string[]): boolean {
   return rest.some((w) => w.startsWith('--use-b') || (/^-[^-]/.test(w) && w.includes('b')));
 }
 
-/** GWP-683: `perf [-P] SUBCOMMAND ...`: `record` and `stat` are wrappers; the subcommands that run a command otherwise are refused. */
+/**
+ * GWP-683: `perf [-P] SUBCOMMAND ...`: `record` and `stat` are wrappers; the subcommands that run a command otherwise
+ * are refused. GWP-706: the rest must be on `PERF_READ` with only listed options.
+ */
 function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
   let i = k + 1;
   for (; i < words.length && (words[i] as string).startsWith('-'); i++) {
     const w = words[i] as string;
     if (w === '-P' || w === '--no-pager') continue;
-    if (['-h', '--help', '-v', '--version'].includes(w)) return ok();
-    return wrapperOption(w, 'perf');
+    // perf turns `-h`/`--help` with more words into `perf help <words>`, which can start man, info or a browser
+    if (['-h', '--help', '-v', '--version'].includes(w)) {
+      if (i + 1 === words.length) return ok();
+      return perfRefused('option', `perf ${w} ${words[i + 1]}`);
+    }
+    return perfRefused('option', `perf ${w.split('=')[0]}`);
   }
   const sub = words[i];
   if (sub === undefined) return ok();
@@ -4194,12 +4587,11 @@ function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
     return wrapperRefused(`perf ${sub} record`, 'use `perf record` or `perf stat` in front of the command');
   if (sub === 'lock' && rest.some((w) => w.startsWith('con')) && perfLockBpf(rest))
     return wrapperRefused('perf lock contention', 'with `-b` it starts the command after its options');
-  if (sub === 'script' && !perfScriptReadOnly(rest))
-    return wrapperRefused(
-      'perf script',
-      'a script, `record` or a command after it runs code the guard cannot read',
-    );
-  return ok();
+  // GWP-706: everything else is an allow list; an unknown name may be an alias or a `perf-<name>` program
+  // own keys only: `perf constructor` or `perf __proto__` must not match Object.prototype
+  const spec = Object.hasOwn(PERF_READ, sub) ? PERF_READ[sub] : undefined;
+  if (spec === undefined) return perfRefused('subcommand', `perf ${sub}`);
+  return perfReadVerdict(`perf ${sub}`, spec, words, i + 1) ?? ok();
 }
 
 /** GWP-683: start-stop-daemon (dpkg) options: the short letter of each long name, and whether it takes a value. */
