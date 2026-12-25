@@ -1,4 +1,7 @@
 import {
+  CARD_FACTS_OVERLAP_CARDS_MAX,
+  CARD_FACTS_OVERLAP_PATHS_MAX,
+  type CardFactsOverlap,
   cardBranchName,
   DEFAULT_DEPENDENCY_KIND,
   DEFAULT_STOP_LOSS,
@@ -8,9 +11,9 @@ import {
   workReference,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { one, type Row, rows } from '../db/sql.ts';
+import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
-import { dependencyStates } from '../dispatcher/dependencies.ts';
+import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { devopsQueuePosition, devopsQueueText } from '../dispatcher/devops.ts';
 import { HttpError } from '../errors.ts';
 import { changeCardOrderIn, changeOrderKindIn, currentOrders, lockCard } from './card-order.ts';
@@ -33,6 +36,41 @@ async function targetCard(
   const projectId = scopeProjectId ?? own?.project_id;
   if (!projectId) return undefined;
   return one(ctx.pool, 'SELECT * FROM cards WHERE project_id=$1 AND ref=$2', [projectId, wanted]);
+}
+
+/**
+ * Open cards of the project, not landed, whose last build (`card_diffs.paths`) changes some of the same files as this
+ * card's. Cards sharing this card's worktree are left out. Most shared files first, then card number; at most
+ * CARD_FACTS_OVERLAP_CARDS_MAX cards and CARD_FACTS_OVERLAP_PATHS_MAX paths each. [] when this card has no build.
+ */
+export async function cardOverlaps(db: Queryable, card: Row, wcard: Row): Promise<CardFactsOverlap[]> {
+  const list = await rows(
+    db,
+    `WITH mine AS (
+       SELECT COALESCE((SELECT paths FROM card_diffs WHERE card_id = $2),
+                       (SELECT paths FROM card_diffs WHERE card_id = $3)) AS paths
+     )
+     SELECT ref, title, shared FROM (
+       SELECT c.ref, c.title, c.number,
+              ARRAY(SELECT p FROM jsonb_array_elements_text(d.paths) p
+                     WHERE (SELECT paths FROM mine) ? p ORDER BY p) AS shared
+         FROM cards c JOIN card_diffs d ON d.card_id = c.id
+        WHERE c.project_id = $1 AND c.id <> $2 AND c.id <> $3
+          AND COALESCE(c.worktree_card_id, c.id) <> $3
+          AND c.status <> 'draft' AND NOT ${landedSql('c')}
+          AND jsonb_typeof((SELECT paths FROM mine)) = 'array'
+          AND jsonb_typeof(d.paths) = 'array'
+     ) o
+     WHERE cardinality(shared) > 0
+     ORDER BY cardinality(shared) DESC, number ASC
+     LIMIT ${CARD_FACTS_OVERLAP_CARDS_MAX}`,
+    [card.project_id, card.id, wcard.id],
+  );
+  return list.map((r) => ({
+    ref: r.ref as string,
+    title: String(r.title ?? ''),
+    paths: (r.shared as string[]).slice(0, CARD_FACTS_OVERLAP_PATHS_MAX),
+  }));
 }
 
 /**
@@ -91,6 +129,7 @@ export async function cardFactsRpc(
     : '';
   const usage = await cardUsage(ctx.pool, card.id);
   const budget = await stopLossBudget(ctx.pool, card);
+  const overlaps = await cardOverlaps(ctx.pool, card, wcard);
   const unlanded = deps.filter((d) => !d.landed).map((d) => d.ref);
   const unlandedCode = deps.filter((d) => !d.landed && d.actsAs === 'code').map((d) => d.ref);
   const unlandedOrder = deps.filter((d) => !d.landed && d.actsAs === 'order').map((d) => d.ref);
@@ -166,6 +205,7 @@ export async function cardFactsRpc(
         limit: budget,
         defaults: DEFAULT_STOP_LOSS[cardSize(card)],
       },
+      overlaps,
     },
   ];
 }

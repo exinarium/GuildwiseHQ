@@ -2307,7 +2307,7 @@ const VERBS: Record<string, Verb> = {
   card: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'create' || sub === 'update' || sub === 'specify') return cardDraft(ctx, p, sub);
-    // `aom card facts [REF]` (Lean Team v3): what the server knows (environment, dependencies merged, branch, stage, blockers).
+    // `aom card facts [REF]` (Lean Team v3): what the server knows (environment, dependencies merged, branch, stage, blockers, overlaps).
     if (sub === 'facts') {
       const r = await rpc(ctx, 'card.facts', p.positionals[1] ? { ref: p.positionals[1] } : {});
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
@@ -3961,7 +3961,7 @@ export const USAGE = `usage: aom <verb> [options]
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
   comment --note "<text>"                    post a note without ending the shift
   question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
-  card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
+  card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers, open cards that change the same files (overlaps) (look here before you ask)
   block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note

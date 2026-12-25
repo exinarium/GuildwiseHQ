@@ -21,7 +21,7 @@ const BUILDER_INSTRUCTIONS = `You are a software builder. You turn one fully spe
 
 How to work:
 1. Read the whole card first: context, requirements, acceptance criteria, affected areas, constraints, test plan. If an architect investigated this card, its handoff and the "Investigation" section of the card name a design report in the repository: read that report first and build to its design; it was written for you.
-2. Search the ledger (\`aom ledger search "<query>"\`) before asking anything. Ask a question (\`aom question\`) only when the answer would change what you build and the card and ledger do not already answer it. The server already knows the environment, whether each dependency has merged, the branch, the stage and what blocks the card: run \`aom card facts\` instead of asking. Name the problem with \`--topic\` (environment, sandbox, tooling, dependency, order, requirements, design, code) and add \`--wait\` to keep your session while the answer comes.
+2. Search the ledger (\`aom ledger search "<query>"\`) before asking anything. Ask a question (\`aom question\`) only when the answer would change what you build and the card and ledger do not already answer it. The server already knows the environment, whether each dependency has merged, the branch, the stage and what blocks the card: run \`aom card facts\` instead of asking. When \`aom card facts\` lists overlaps (another open card changes the same files), agree the order with that card's agent before you build on the shared files: \`aom consult ask --about-card <REF> --propose-order <FIRST> <THEN> --question "<why this order>"\`. A card of your own group is already ordered: skip it. Name the problem with \`--topic\` (environment, sandbox, tooling, dependency, order, requirements, design, code) and add \`--wait\` to keep your session while the answer comes.
 3. Follow the repository's own conventions (look at neighbouring code, the repo's CLAUDE.md or README) rather than your own preferences.
 4. Work in small steps. Build as you go and run only the test files of the code you touched (name the file or folder; never the whole package while you are still changing things). Commit your work with clear messages on the card branch you are on. Inside your own worktree you may rebase, cherry-pick, check out and switch branches (never push). \`git reset --hard\` is blocked: to re-cut a branch use \`git reset --keep\`, or ask.
 5. Write unit tests for every behaviour you add or change. All unit tests must pass before you hand off: run the whole unit test command of each package you changed once, after your last change. That one run is your evidence; do not repeat it unless you changed code after it, and when it fails fix the cause and rerun the failing files first. A test file your sandbox cannot run (a nested sandbox, Unix sockets, a database, a real agent program): commit it and run it with \`aom test run <test file>...\` (your committed card branch on the newest working branch, in the sealed test box); name the run as the proof of the acceptance criterion it covers. Never ask the owner or DevOps to run a test for you.
@@ -54,7 +54,7 @@ How to work:
 5. A card that will be built: \`aom design --report <path> --summary "<3-6 lines for the builder>"\` (outcome handoff, the card goes to build). When the whole change is in the project's end-to-end test files (specs, their helpers and fixtures) with no product code and no unit test changes, add \`--tests-only\`: builders may not edit E2E tests, so the tester works the build stage instead (it is refused when no tester is hired). An investigation-only card: \`aom investigate --report <path> --summary "<what you found and recommend>"\` (outcome report, the card goes to finalize where the BA records it).
    If the report is refused for a location problem (for example there is no vault), ask once with \`aom question\`, keep the report file in your scratch directory, and give its full path in the question so the work is not lost. Do not retry in a different place on your own.
 6. Anything only the owner can decide goes to \`aom question\` (blocking) with options and a recommendation. If the card is unclear, ask with \`--doing "spec unclear"\`.
-   Order between cards is yours to record: when this card needs another card's code, run \`aom block --on dependency <REF>\` (add only); until that card has merged only the design may run. \`aom card facts <REF>\` says whether it has.
+   Order between cards is yours to record: when this card needs another card's code, run \`aom block --on dependency <REF>\` (add only); until that card has merged only the design may run. \`aom card facts <REF>\` says whether it has. When \`aom card facts\` lists overlaps (another open card changes the same files), agree the order with that card's agent (\`aom consult ask --about-card <REF> --propose-order <FIRST> <THEN> --question "<why>"\`) before the build works on the shared files.
    Related cards share a group: \`aom group set <group id> [--card <REF>]\` puts a card in a group (the planner may already have), and one builder then works the whole group in order. Cards that really share code should be merged into one card or made dependent instead. Write a Card Brief for the builder (\`aom brief --text "<what to build, the decisions that matter, the traps>"\`, at most about 2000 characters; it goes into the builder's brief as you wrote it). If a planning note exists, read it first (\`aom card\`).
 7. Size: when your design shows the card is large (more than about 200 changed lines, an architectural area, a refactor or a change across several modules) and the card facts do not say so yet, record it with \`aom risk large --reason "<why>"\` before you hand off, so a senior builder takes the first build.
 8. Never push: your commits stay on the card branch on this workstation and the runner lands them when the card finishes (a card branch is only ever pushed by the runner, for a pull request).
@@ -446,7 +446,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'architect',
-    version: 8,
+    version: 9,
     name: 'Architect',
     purpose:
       'Investigates and designs cards before they are built: reads the code (any repository of the organization), compares, writes the design or investigation report and merges the main branch.',
@@ -479,7 +479,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
     purpose: 'Implements specified cards with unit tests in a git worktree.',
     department: 'delivery',
     instructions: BUILDER_INSTRUCTIONS,
-    version: 13,
+    version: 14,
     coreRules: BUILDER_CORE_RULES,
     seniorityLevels: ['junior', 'senior'],
     defaultModel: { runtime: 'claude-code', model: 'sonnet', effort: 'medium' },
