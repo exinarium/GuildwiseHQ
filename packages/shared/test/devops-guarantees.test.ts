@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLI_HARNESS_RUNTIMES,
+  CODEX_DEVOPS_PROVEN_VERSIONS,
   CODEX_DEVOPS_TOOL_FORM_REFUSED,
   CODEX_RUNTIME,
   claudeBackendRoleProblem,
@@ -15,6 +16,7 @@ import {
   devopsRuntimeProblem,
   devopsScanInBox,
   devopsUnboxedProblem,
+  devopsVersionProblem,
   devopsWorkProblem,
   isDevopsRole,
   ROLE_GUARANTEE_TEXT,
@@ -272,20 +274,76 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     }
   });
 
-  it('GWP-576: Codex in the harness sandbox, or where the sandbox is not known: every DevOps session refused with the tool-form reason', () => {
-    const why = `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${CODEX_DEVOPS_TOOL_FORM_REFUSED}`;
-    expect(RUNTIME_GUARANTEES.codex?.devopsBoxRefused).toBe(CODEX_DEVOPS_TOOL_FORM_REFUSED);
-    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).toMatch(
-      /JavaScript to its own exec tool.*audited model route cannot read/,
-    );
-    for (const env of [{}, { harness: true }]) {
-      expect(devopsRuntimeProblem('codex', env)).toBe(why);
-      for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, env)).toBe(why);
-      expect(devopsUnboxedProblem('codex', env)).toBe(why);
-      expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() }, env)).toBe(why);
+  it('GWP-650: Codex runs DevOps only on the proven versions 0.163.0 and 0.180.0, exact match', () => {
+    expect(CODEX_DEVOPS_PROVEN_VERSIONS).toEqual(['0.163.0', '0.180.0']);
+    expect(RUNTIME_GUARANTEES.codex?.devopsBoxRefused).toBeUndefined();
+    expect(RUNTIME_GUARANTEES.codex?.devopsProvenVersions).toBe(CODEX_DEVOPS_PROVEN_VERSIONS);
+    const devops = { roleKey: 'devops', permissions: perms() };
+    for (const v of ['0.163.0', '0.180.0']) {
+      const env = { harness: true, runtimeVersion: v };
+      expect(devopsRuntimeProblem('codex', env)).toBeNull();
+      for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, env)).toBeNull();
+      expect(runtimeRoleProblem('codex', devops, env)).toBeNull();
+      expect(devopsHomeRuntimeProblem('codex', { runtimeVersion: v })).toBeNull();
     }
-    // the other runtimes have no such reason
-    for (const r of ['gemini', 'opencode']) expect(RUNTIME_GUARANTEES[r]?.devopsBoxRefused).toBeUndefined();
+  });
+
+  it('GWP-650: any other Codex version is refused, naming the installed version and both proven ones', () => {
+    const head = 'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ';
+    const tail =
+      ", but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer";
+    for (const v of ['0.162.0', '0.170.0', '0.181.0', '0.163.0-alpha.1', '1.0.0']) {
+      const env = { harness: true, runtimeVersion: v };
+      const want = `${head}Codex ${v} is installed here${tail}`;
+      expect(devopsRuntimeProblem('codex', env)).toBe(want);
+      for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, env)).toBe(want);
+      expect(devopsUnboxedProblem('codex', env)).toBe(want);
+      expect(runtimeRoleProblem('codex', { roleKey: 'devops', permissions: perms() }, env)).toBe(want);
+    }
+  });
+
+  it('GWP-650: an unreadable or odd Codex version is refused as unknown, never echoed raw', () => {
+    const unknown =
+      "DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: the Codex version here is unknown (the runner could not read it), but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer";
+    for (const v of [
+      null,
+      '',
+      'unknown',
+      'blocked',
+      '1',
+      '0.163',
+      ' 0.163.0',
+      '0.163.0 ',
+      '0.1.0; rm -rf /',
+      'x'.repeat(5000),
+    ])
+      expect(devopsRuntimeProblem('codex', { harness: true, runtimeVersion: v })).toBe(unknown);
+    expect(devopsHomeRuntimeProblem('codex', { runtimeVersion: null })).toBe(unknown);
+  });
+
+  it('GWP-650: without a version (the caller does not know) the version rule is not applied; the sandbox rule still is', () => {
+    expect(devopsRuntimeProblem('codex', {})).toBeNull();
+    expect(devopsRuntimeProblem('codex', { harness: true })).toBeNull();
+    expect(devopsRuntimeProblem('codex', { harness: false, runtimeVersion: '0.163.0' })).toMatch(
+      /Codex runs in its own sandbox on this workstation/,
+    );
+  });
+
+  it('GWP-650: devopsVersionProblem matches exact versions only and the other runtimes ignore any version', () => {
+    expect(devopsVersionProblem('X', ['1.2.3'], '1.2.3')).toBeNull();
+    expect(devopsVersionProblem('X', ['1.2.3'], '1.2.30')).toMatch(
+      /^X 1\.2\.30 is installed here, but DevOps runs only on X 1\.2\.3,/,
+    );
+    expect(devopsVersionProblem('X', ['1.2.3'], '1.2')).toMatch(/^the X version here is unknown/);
+    for (const r of ['gemini', 'opencode', 'claude-code'])
+      for (const v of [null, '0.1.0', 'unknown'])
+        expect(devopsRuntimeProblem(r, { harness: true, runtimeVersion: v })).toBeNull();
+    for (const r of ['gemini', 'opencode']) expect(RUNTIME_GUARANTEES[r]?.devopsProvenVersions).toBeUndefined();
+  });
+
+  it('GWP-650: the tool-form refusal describes a refused call, not an unreadable form', () => {
+    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).not.toMatch(/cannot read|use Claude Code/);
+    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).toMatch(/refused a Codex tool call.*did not run/);
   });
 
   it('Codex in its own sandbox refuses every kind of DevOps work, naming all three, the reason and the way out', () => {
