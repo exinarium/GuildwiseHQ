@@ -95,7 +95,13 @@ describe('Desk level on an item', () => {
         item={item({
           subkind: DEPENDENCY_CANCELLED_SUBKIND,
           title: 'P5-14 was cancelled: what happens to P5-15?',
-          data: { cancelledRef: 'P5-14', cancelledTitle: 'Base work', kind: 'order', builtOnSha: null },
+          // the server sends the row's data as it is; the DTO type does not list these keys
+          data: {
+            cancelledRef: 'P5-14',
+            cancelledTitle: 'Base work',
+            kind: 'order',
+            builtOnSha: null,
+          } as unknown as DeskItemDto['data'],
           level: 'routine',
           levelReason: 'question',
           levelText: ROUTINE,

@@ -573,7 +573,9 @@ describe('dependencies hold back the investigate stage', () => {
   it('a card with an open dependency is not investigated until the dependency is done', async () => {
     const { dep, card } = await waitsOnOpenDependency();
     // a done dependency lets it go
-    await q(`UPDATE cards SET status='done', stage='done', merged_into_working_at=now() WHERE id=$1`, [dep.id]);
+    await q(`UPDATE cards SET status='done', stage='done', merged_into_working_at=now() WHERE id=$1`, [
+      dep.id,
+    ]);
     const start = await next('Aria');
     expect(start.brief.card.id).toBe(card.id);
   });
