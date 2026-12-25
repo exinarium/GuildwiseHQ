@@ -18,6 +18,7 @@ import { LocalCodeStatus } from '../components/LocalCodeStatus.tsx';
 import { ManualQaPanel } from '../components/ManualQaPanel.tsx';
 import { McpServersPanel } from '../components/McpServersPanel.tsx';
 import { MembersPanel } from '../components/MembersPanel.tsx';
+import { MergeCheckSwitchPanel } from '../components/MergeCheckSwitchPanel.tsx';
 import { MergePolicyPanel } from '../components/MergePolicyPanel.tsx';
 import { OwnerApprovalPanel } from '../components/OwnerApprovalPanel.tsx';
 import { PhasesPanel } from '../components/PhasesPanel.tsx';
@@ -559,6 +560,11 @@ export function ProjectSettings() {
             catalogs={q.data?.regressionCatalogs ?? []}
             canChange={project.myRole === 'owner' || canConvert}
           />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="merge-check" className="scroll-mt-20">
+          <MergeCheckSwitchPanel projectId={id} project={project} />
         </div>
       )}
       {project && repoUi && (

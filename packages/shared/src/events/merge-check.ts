@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UNIT_SUITES_MAX } from '../runs/integration.ts';
 import { MergeCheckSuiteResultSchema, MergeCheckTestedSchema } from '../runs/merge-check.ts';
 import { PostMergeFailingTestSchema } from '../runs/post-merge.ts';
 import { defineEvent, Id } from './define.ts';
@@ -51,6 +52,8 @@ export const mergeCheckEvents = [
       baseSha: z.string().max(64).nullable(),
       deadlineAt: z.string(),
       at: z.string(),
+      /** lower(name) -> unitSuiteKey of every suite the job runs whole (absent: a job recorded before this field). */
+      suiteKeys: z.record(z.string().max(60), z.string().max(120)).optional(),
     }),
   ),
   /** The service started the job: the deadline counts from here. */
@@ -117,6 +120,11 @@ export const mergeCheckEvents = [
       /** Base failures and flaky tests reported for these entries (not held for). */
       result: z.record(z.string(), z.unknown()).nullable(),
       at: z.string(),
+      /** The unit suites the tested result covered: they do not run again after the merge (absent: none). */
+      coveredSuites: z
+        .array(z.object({ name: z.string().max(60), key: z.string().max(120), passed: z.boolean() }))
+        .max(UNIT_SUITES_MAX)
+        .optional(),
     }),
   ),
   defineEvent(
