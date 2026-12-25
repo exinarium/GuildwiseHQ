@@ -37,7 +37,6 @@ import { CodexLatch, codexResponseGate, type GateLedger } from '../box/codex-exe
 import { KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { stripShellStartupEnv } from '../box/guard-shell.ts';
-import { boxPath, pinGitCommandScope } from '../box/tool-pins.ts';
 import {
   type HarnessBoxCli,
   type HarnessModelRoute,
@@ -48,6 +47,7 @@ import {
 import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
 import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
 import { codexAomOnlyRequestFilter, codexDeclaredFunctions } from '../box/model-filter.ts';
+import { boxPath, pinGitCommandScope } from '../box/tool-pins.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -725,8 +725,7 @@ export function codexBoxKeepState(resume?: string): KeepRule {
   const id = codexThreadId(resume);
   if (id === undefined) return KEEP_NOTHING;
   const inner = codexRolloutKeep(id);
-  return (rel, isFile) =>
-    rel[0] === 'codex' && (rel.length === 1 ? !isFile : inner(rel.slice(1), isFile));
+  return (rel, isFile) => rel[0] === 'codex' && (rel.length === 1 ? !isFile : inner(rel.slice(1), isFile));
 }
 
 /**

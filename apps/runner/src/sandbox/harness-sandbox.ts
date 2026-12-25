@@ -326,10 +326,10 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
     }
   }
   // GWP-654: after the writable binds (the argv sorts parents first, so the mask always lands over the bound folder)
-  for (const dir of i.maskDirs ?? []) mounts.push({ kind: 'tmpfs', dest: dir });
   // GWP-665: read-only over the writable config dir (sorted after it), so no command of the turn changes what the CLI or a later
-  // command reads from there
+  // command reads from there (the config dir, never the request folder the masks below are in)
   for (const o of i.roOverlays ?? []) mounts.push({ kind: 'ro-bind', src: o.src, dest: o.dest });
+  for (const dir of i.maskDirs ?? []) mounts.push({ kind: 'tmpfs', dest: dir });
   // GWP-658: a card shift's vault clone without the other projects' folders and its `.git`. Appended last, and nothing stays
   // bound or masked at or below a hidden path (a scan mask would plant its name in the tmpfs, a bind would re-open it).
   for (const v of i.scopedVaults ?? []) {

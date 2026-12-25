@@ -125,7 +125,9 @@ export function writeBoxToolPins(i: ToolPinInput): Record<string, string> {
 }
 
 /** The identity of the box env's `GIT_AUTHOR_*`, when both are set. */
-export function identityOf(env: Record<string, string | undefined>): { name: string; email: string } | undefined {
+export function identityOf(
+  env: Record<string, string | undefined>,
+): { name: string; email: string } | undefined {
   const name = env.GIT_AUTHOR_NAME ?? env.GIT_COMMITTER_NAME;
   const email = env.GIT_AUTHOR_EMAIL ?? env.GIT_COMMITTER_EMAIL;
   return name && email ? { name, email } : undefined;
@@ -158,7 +160,10 @@ export function sealBoxEnv(
   o: { roDir: string; boxHome: string; shell: string; writable: string[]; keepPath: string[] },
 ): void {
   const identity = identityOf(env);
-  Object.assign(env, writeBoxToolPins({ roDir: o.roDir, boxHome: o.boxHome, ...(identity ? { identity } : {}) }));
+  Object.assign(
+    env,
+    writeBoxToolPins({ roDir: o.roDir, boxHome: o.boxHome, ...(identity ? { identity } : {}) }),
+  );
   pinGitCommandScope(env);
   if (env.PATH !== undefined) env.PATH = boxPath(env.PATH, o.writable, o.keepPath);
   env.CLAUDE_CODE_SHELL = o.shell;
@@ -178,9 +183,6 @@ const inside = (p: string, dir: string): boolean => {
 export function boxPath(path: string, writable: readonly string[], keep: readonly string[] = []): string {
   return path
     .split(delimiter)
-    .filter(
-      (e) =>
-        isAbsolute(e) && (keep.some((k) => inside(e, k)) || !writable.some((w) => inside(e, w))),
-    )
+    .filter((e) => isAbsolute(e) && (keep.some((k) => inside(e, k)) || !writable.some((w) => inside(e, w))))
     .join(delimiter);
 }

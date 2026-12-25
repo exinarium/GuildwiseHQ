@@ -53,10 +53,9 @@ import {
   writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
-import { guardCommandWords, writeStartupFreeShell } from '../box/guard-shell.ts';
-import { sealBoxEnv } from '../box/tool-pins.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import { type GrantContext, openNamedFolder } from '../box/folder-check.ts';
+import { guardCommandWords, writeStartupFreeShell } from '../box/guard-shell.ts';
 import {
   type BedrockBoxAuth,
   type BoxPlanInput,
@@ -88,6 +87,7 @@ import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import { type BoxModelAudit, boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
+import { sealBoxEnv } from '../box/tool-pins.ts';
 import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL } from '../browser/mcp.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';

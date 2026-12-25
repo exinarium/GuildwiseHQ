@@ -50,7 +50,6 @@ import {
 import { impliedHosts, sshThroughProxy } from './egress-allow.ts';
 import type { GrantContext } from './folder-check.ts';
 import { GUARDED_MARKER, stripShellStartupEnv, writeDevopsGuardShell } from './guard-shell.ts';
-import { boxPath, identityOf, pinGitCommandScope, writeBoxToolPins } from './tool-pins.ts';
 import {
   type BoxPlanInput,
   boxSandbox,
@@ -62,6 +61,7 @@ import {
 import { boxAuditOf, ledgerAuditOptions } from './model-audit.ts';
 import { codexDeclaredFunctions } from './model-filter.ts';
 import { type LedgerCommandOf, type LedgerDialect, ModelLedger } from './model-ledger.ts';
+import { boxPath, identityOf, pinGitCommandScope, writeBoxToolPins } from './tool-pins.ts';
 
 type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>;
 

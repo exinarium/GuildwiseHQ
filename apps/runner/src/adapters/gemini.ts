@@ -197,7 +197,10 @@ function mergeSettings(
  * GWP-665: the computer's own Gemini system settings file: `GEMINI_CLI_SYSTEM_SETTINGS_PATH` of the runner's own environment,
  * else the platform's default (the box overrides that variable, so without the merge below the computer's file is not read).
  */
-export function computerGeminiSystemSettingsPath(parent: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+export function computerGeminiSystemSettingsPath(
+  parent: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string {
   const own = parent.GEMINI_CLI_SYSTEM_SETTINGS_PATH;
   if (own) return own;
   if (platform === 'darwin') return '/Library/Application Support/GeminiCli/settings.json';
@@ -256,7 +259,9 @@ export function readComputerGeminiSettings(
     const v: unknown = JSON.parse(stripJsonc(text));
     return isPlainObject(v) ? v : null;
   } catch {
-    warn?.(`the computer's Gemini settings file ${file} could not be read as JSON; the box uses the runner's settings only`);
+    warn?.(
+      `the computer's Gemini settings file ${file} could not be read as JSON; the box uses the runner's settings only`,
+    );
     return null;
   }
 }
