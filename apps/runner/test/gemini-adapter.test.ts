@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runtimeRoleProblem, sealLarge } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   assertGeminiHomeOverlays,
@@ -70,6 +70,21 @@ import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 cleanupTmp();
+
+/**
+ * A shift sandbox shows `/` and `/home` as uid 65534 (the runner's root is not mapped), so the owner rule of `lookupBin` (R3)
+ * refuses every binary there. The detection test turns that one rule off (`uid: null`) to test the detection rules; R3 keeps
+ * its own cases in bin-lookup.test.ts, and every other test uses the real lookup.
+ */
+const binOwner = vi.hoisted(() => ({ check: true }));
+vi.mock('../src/adapters/bin-lookup.ts', async (orig) => {
+  const real = await orig<typeof import('../src/adapters/bin-lookup.ts')>();
+  return {
+    ...real,
+    lookupBin: (name: string, pathVar: string, o: Parameters<typeof real.lookupBin>[2]) =>
+      real.lookupBin(name, pathVar, binOwner.check ? o : { ...o, uid: null }),
+  };
+});
 
 /** The real bubblewrap can make a box here (Linux, unprivileged user namespaces). */
 const realBwrap =
@@ -393,6 +408,11 @@ interface FakeMode {
   refreshFile?: string;
   /** A session whose prompt contains WAIT runs until this file exists, then records what it sees in `ends.jsonl`. */
   waitFile?: string;
+  /**
+   * A WAIT session prints its first line (the init line, which starts the session) right after it has recorded its call, and the
+   * other lines when it finishes. A test waits on the session's start event instead of polling for the call.
+   */
+  announce?: boolean;
 }
 
 /** GWP-698: the session's own settings file a fake call saw (bound over the user file in its box). */
@@ -450,12 +470,13 @@ process.stdin.on('end', () => {
   const finish = () => {
     if (release) fs.appendFileSync(path.join(dir, 'ends.jsonl'), JSON.stringify({ stdin, ...snapshot() }) + '\\n');
     if (mode.refreshTo) fs.writeFileSync(path.join(g, mode.refreshFile || 'oauth_creds.json'), mode.refreshTo);
-    for (const l of mode.lines || []) console.log(l);
+    for (const l of mode.announce && release ? (mode.lines || []).slice(1) : mode.lines || []) console.log(l);
     if (mode.stderr) console.error(mode.stderr);
     process.exit(mode.exit || 0);
   };
   const release = mode.waitFile && stdin.includes('WAIT') ? mode.waitFile : null;
   if (!release) return finish();
+  if (mode.announce) for (const l of (mode.lines || []).slice(0, 1)) console.log(l);
   const t = setInterval(() => { if (fs.existsSync(release)) { clearInterval(t); finish(); } }, 20);
 });
 `,
@@ -661,22 +682,29 @@ async function world(
 
 describe('the Gemini adapter (fake binary)', () => {
   it('registers only when the binary exists, and never picks one up from PATH under tests', async () => {
-    const f = fakeGemini();
-    expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'linux' })).toBe(f.bin);
-    expect(
-      detectGemini({ bin: '/no/such/gemini', enabled: true } as never, { platform: 'linux' }),
-    ).toBeUndefined();
-    expect(detectGemini({ enabled: false, bin: f.bin } as never, { platform: 'linux' })).toBeUndefined();
-    expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'win32' })).toBeUndefined();
-    // GWP-570: macOS runs the CLI in the Seatbelt box
-    expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'darwin' })).toBe(f.bin);
-    expect(
-      detectGemini(undefined, { platform: 'linux', pathVar: '/nonexistent', blocked: true }),
-    ).toBeUndefined();
-    const t = tmp();
-    const cfg = makeConfig(t, { runtimes: { 'claude-code': {}, gemini: { bin: f.bin } } } as never);
-    const adapters = buildAdapters(RunnerConfigSchema.parse(cfg), runnerPaths(join(t, 'data')));
-    expect(adapters.has('gemini')).toBe(process.platform === 'linux');
+    // the owner rule is off for this test only (see the mock above): a shift sandbox shows the folders above the binary as
+    // owned by another uid, and this test checks the detection rules, not that rule
+    binOwner.check = false;
+    try {
+      const f = fakeGemini();
+      expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'linux' })).toBe(f.bin);
+      expect(
+        detectGemini({ bin: '/no/such/gemini', enabled: true } as never, { platform: 'linux' }),
+      ).toBeUndefined();
+      expect(detectGemini({ enabled: false, bin: f.bin } as never, { platform: 'linux' })).toBeUndefined();
+      expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'win32' })).toBeUndefined();
+      // GWP-570: macOS runs the CLI in the Seatbelt box
+      expect(detectGemini({ bin: f.bin, enabled: true } as never, { platform: 'darwin' })).toBe(f.bin);
+      expect(
+        detectGemini(undefined, { platform: 'linux', pathVar: '/nonexistent', blocked: true }),
+      ).toBeUndefined();
+      const t = tmp();
+      const cfg = makeConfig(t, { runtimes: { 'claude-code': {}, gemini: { bin: f.bin } } } as never);
+      const adapters = buildAdapters(RunnerConfigSchema.parse(cfg), runnerPaths(join(t, 'data')));
+      expect(adapters.has('gemini')).toBe(process.platform === 'linux');
+    } finally {
+      binOwner.check = true;
+    }
   });
 
   it('runs a shift: stdin prompt, private home with settings, policy, instructions and skills; the owner’s login is copied', async () => {
@@ -1484,14 +1512,15 @@ describe('a key session of an agent that also has a login (the shared login copy
     refresh_token: 'shared-refresh-token',
     expiry_date: NOW + 3_000_000,
   };
-  const waitFor = async (cond: () => boolean): Promise<void> => {
-    for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 20));
-    expect(cond()).toBe(true);
-  };
   const drain = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<RuntimeEvent[]> => {
     const ev: RuntimeEvent[] = [];
     for await (const e of s.events()) ev.push(e);
     return ev;
+  };
+  /** Reads `s`'s events up to its session event; the rest stay queued for `drain`. */
+  const started = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<void> => {
+    for await (const e of s.events()) if (e.kind === 'session') return;
+    throw new Error('the session ended before it started');
   };
   const shift = (w: Awaited<ReturnType<typeof world>>, adapter: GeminiAdapter, id: string, prompt: string) =>
     adapter.start({
@@ -1575,9 +1604,10 @@ describe('a key session of an agent that also has a login (the shared login copy
     const w = await world({ key: 'org', login: j(OWNER), mode: { lines: REAL_LINES } });
     seed(w);
     const release = join(w.t, 'release');
-    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    w.fake.set({ lines: REAL_LINES, waitFile: release, announce: true });
     const a = await shift(w, w.adapter, 'oauth-a', 'WAIT do the card');
-    await waitFor(() => w.fake.calls().length === 1);
+    // A's call is recorded before its init line is printed, so its session event means the call is there: no polling budget
+    await started(a);
     const aStart = w.fake.calls()[0];
     expect(JSON.parse(aStart.oauth).access_token).toBe(AGENT.access_token);
     const copy = join(geminiHomeOf(w.sb), '.gemini', 'oauth_creds.json');
