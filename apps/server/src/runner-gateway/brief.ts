@@ -98,7 +98,6 @@ import { localReadRepos } from './workstation-repos.ts';
 
 type ShiftStartPayload = Omit<ServerToRunnerOf<'shift.start'>, 'v' | 'id' | 'type' | 'ts'>;
 
-/** The card's work reference for the brief: its intake ticket key when it came from a client ticket, else its ref. */
 /**
  * Build ahead: the stack part of the worktree spec. `mergeOnto` goes to the runner only when it is a commit of the base
  * card (the trusted base of the builder end-to-end rule in its conflict build); a merge of the working branch is
@@ -118,6 +117,7 @@ export function worktreeStackOf(stack: {
   };
 }
 
+/** The card's work reference for the brief: its intake ticket key when it came from a client ticket, else its ref. */
 export function briefWorkRef(card: Row): { workRef: string; isClientRef: boolean } {
   const wr = workReference({ ref: card.ref as string, fields: card.fields });
   return { workRef: wr.ref, isClientRef: wr.isClientRef };
