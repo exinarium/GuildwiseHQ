@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import { classifyCommand, deleteRootsFor, type GuardConfig } from '../src/devops/guard.ts';
+
+const ROOT = '/home/u/.aom-runner';
+const CWD = `${ROOT}/worktrees/TOY-ab12cd34/TOY-1`;
+/** Every switch off (installs, Docker, paths), in a card worktree. */
+const off = (): GuardConfig => ({
+  sessionRef: 'shift-1',
+  kind: 'shift',
+  deleteRoots: deleteRootsFor(ROOT, '/tmp'),
+  home: '/home/u',
+  protectedBranches: ['dev-working'],
+  approvedCommands: [],
+  access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+});
+
+const judge = (line: string) => classifyCommand(line, off(), CWD);
+
+/** Arithmetic that writes a session git variable: each form of the card. */
+const REFUSED: string[] = [
+  // let
+  'let x=1,GIT_CONFIG_COUNT=0',
+  'let GIT_CONFIG_COUNT++',
+  'let GIT_CONFIG_COUNT+=1',
+  'let x=1 GIT_CONFIG_COUNT=0',
+  'let ++GIT_CONFIG_COUNT',
+  "let 'x = GIT_CONFIG_COUNT = 0'",
+  'builtin let GIT_CONFIG_COUNT++',
+  // $(( )) and $[ ]
+  'echo $((x=1,GIT_CONFIG_COUNT=0))',
+  '$((GIT_CONFIG_COUNT--))',
+  'echo "n=$((GIT_CONFIG_COUNT++))"',
+  'echo $[GIT_CONFIG_COUNT=0]',
+  // (( ))
+  '(( GIT_CONFIG_COUNT=0 ))',
+  '(( GIT_CONFIG_COUNT++ ))',
+  '(( GIT_CONFIG_COUNT |= 1 ))',
+  // each part of for (( ;; ))
+  'for (( GIT_CONFIG_COUNT=0; i<1; i++ )); do :; done',
+  'for (( i=0; (GIT_CONFIG_COUNT=0); i++ )); do :; done',
+  'for (( i=0; i<1; GIT_CONFIG_COUNT++ )); do :; done',
+  // array subscripts
+  'a[GIT_CONFIG_COUNT=0]=1',
+  'a[GIT_CONFIG_COUNT++]=x',
+  'a[GIT_CONFIG_COUNT--]=x',
+  'echo ${a[GIT_CONFIG_COUNT=0]}',
+  'echo ${x:GIT_CONFIG_COUNT=0}',
+  "unset 'a[GIT_CONFIG_COUNT=0]'",
+  // integer declarations
+  'declare -i n=GIT_CONFIG_COUNT=0',
+  "typeset -i n='GIT_CONFIG_COUNT=0'",
+  'local -i n=GIT_CONFIG_COUNT=0',
+  'f() { local -i n=GIT_CONFIG_COUNT=0; }; f',
+  'declare -ix n=GIT_CONFIG_COUNT=0',
+  'declare -gi n=GIT_CONFIG_COUNT=0',
+  'declare -i GIT_CONFIG_COUNT',
+  'typeset -i GIT_CONFIG_COUNT',
+  'local -i GIT_CONFIG_COUNT',
+  'declare -i n; n=GIT_CONFIG_COUNT=0',
+  // a value later evaluated, an expansion as the target, an arithmetic test
+  'y=GIT_CONFIG_COUNT=0; echo $((y))',
+  'N=GIT_CONFIG_COUNT; let "$N=0"',
+  '[[ 1 -eq GIT_CONFIG_COUNT++ ]]',
+];
+
+/** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
+const WRAPPERS: Array<[string, (f: string) => string]> = [
+  ['alone', (f) => f],
+  ['after ;', (f) => `true; ${f}`],
+  ['after &&', (f) => `true && ${f}`],
+  ['after ||', (f) => `false || ${f}`],
+  ['after |', (f) => `true | ${f}`],
+  ['after a newline', (f) => `true\n${f}`],
+  ['in a subshell', (f) => `( ${f} )`],
+  ['in a group', (f) => `{ ${f}; }`],
+  ['in a command substitution', (f) => `echo $( ${f} )`],
+];
+
+describe('GWP-723: arithmetic that writes a session git variable is refused', () => {
+  for (const form of REFUSED)
+    describe(form, () => {
+      for (const [where, wrap] of WRAPPERS)
+        it(where, () => {
+          const line = wrap(form);
+          const v = judge(line);
+          expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+          expect(v.rule, `${line}: ${v.reason}`).toBe('loads_code');
+          expect(v.reason).toMatch(/GIT_CONFIG_|variable named by an expansion/);
+        });
+    });
+
+  it('names the variable and says arithmetic may not change it', () => {
+    for (const line of [
+      'let x=1,GIT_CONFIG_COUNT=0',
+      '(( GIT_CONFIG_COUNT++ ))',
+      '$((GIT_CONFIG_COUNT--))',
+    ]) {
+      const v = judge(line);
+      expect(v.reason, line).toContain('`GIT_CONFIG_COUNT`');
+      expect(v.reason, line).toMatch(/arithmetic may not change them/);
+      expect(v.reason, line).toMatch(/No approval opens this/);
+    }
+  });
+
+  it('an expansion as the target is refused: the guard cannot tell which variable it is', () => {
+    const v = judge('N=GIT_CONFIG_COUNT; (( $N = 0 ))');
+    expect(v.decision).toBe('refused');
+    expect(v.reason).toMatch(/variable named by an expansion/);
+  });
+});
+
+describe('GWP-723: the other names of the existing protected list', () => {
+  for (const name of ['GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_12', 'GIT_CONFIG_PARAMETERS', 'GIT_EXEC_PATH'])
+    for (const form of [`(( ${name}=1 ))`, `let ${name}++`, `echo $((${name}=1))`, `a[${name}=1]=x`])
+      it(form, () => {
+        const v = judge(form);
+        expect(v.decision, `${form}: ${v.reason}`).toBe('refused');
+        expect(v.rule).toBe('loads_code');
+        expect(v.reason).toContain(`\`${name}\``);
+      });
+});
+
+describe('GWP-723: heredocs and here-strings', () => {
+  it.each([
+    'cat <<EOF\n$((GIT_CONFIG_COUNT=0))\nEOF',
+    'cat <<< $((GIT_CONFIG_COUNT=0))',
+    'cat <<< "$((GIT_CONFIG_COUNT++))"',
+  ])('%s', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+    expect(v.reason).toMatch(/GIT_CONFIG_COUNT/);
+  });
+});
+
+describe('GWP-723: reading and comparing in arithmetic, and other names, stay allowed', () => {
+  it.each([
+    '(( GIT_CONFIG_COUNT == 0 ))',
+    '(( GIT_CONFIG_COUNT != 0 ))',
+    '(( GIT_CONFIG_COUNT < 2 ))',
+    '(( GIT_CONFIG_COUNT <= 2 ))',
+    // `(( x > 2 ))` is still read as a redirect by the subshell reading of `(( ))`, so `let` holds these
+    "let 'n = GIT_CONFIG_COUNT > 2'",
+    "let 'n = GIT_CONFIG_COUNT >= 2'",
+    '[[ GIT_CONFIG_COUNT -gt 2 ]]',
+    'echo $((GIT_CONFIG_COUNT + 1))',
+    'echo $[GIT_CONFIG_COUNT + 1]',
+    "let 'n = GIT_CONFIG_COUNT == 0'",
+    // only reads: refused before this change by a rule that matched any `let` argument starting with the name
+    'let GIT_CONFIG_COUNT==0',
+    'let N=GIT_CONFIG_COUNT+1',
+    'let i++',
+    'for ((i=0;i<3;i++)); do echo $i; done',
+    'a[i]=1',
+    'a[$i]=1',
+    'declare -i n=5',
+    'declare -i n=GIT_CONFIG_COUNT+1',
+    '(( MY_GIT_CONFIG_COUNTX=1 ))',
+    '(( GIT_CONFIG_COUNTX++ ))',
+    "echo '$((GIT_CONFIG_COUNT=0))'",
+    "git commit -m 'let GIT_CONFIG_COUNT=0'",
+    'echo "${X:-GIT_CONFIG_COUNT=0}"',
+    'echo "${GIT_CONFIG_KEY_0/=/x}"',
+    'echo "${a[GIT_CONFIG_COUNT]}"',
+    'echo "${x:GIT_CONFIG_COUNT:1}"',
+    'n=0; (( n += 1 )); echo "$n"',
+    'echo $(( 5 - -GIT_CONFIG_COUNT ))',
+    '[[ GIT_CONFIG_COUNT -eq 0 ]]',
+    'unset "a[i]"',
+  ])('%s', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
+  });
+});
