@@ -1,4 +1,4 @@
-import { INVOLVEMENT_HOLD_MINUTES } from '@aom/shared';
+import { INVOLVEMENT_HOLD_MINUTES, type InvolvementLevel } from '@aom/shared';
 import { involvementSwitch } from '../ceo/involvement.ts';
 import { ceoActive, ceoReachable } from '../ceo/state.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
@@ -40,3 +40,10 @@ export function cardThreadNote(
 ): AppendInput[] {
   return card ? [cardMessage(card, { kind: 'system' }, 'system', body.slice(0, 2000), data)] : [];
 }
+
+/**
+ * A conflict request the server opened for a card, which Ada follows and closes at Hands-off only. Repository
+ * (hygiene) conflicts have no card and stay out. {@link isAdaRequest} stays limited to her own requests.
+ */
+export const isFollowedConflictRequest = (req: Row, level: InvolvementLevel): boolean =>
+  req.origin === 'conflict' && !!req.card_id && level === 'hands_off';

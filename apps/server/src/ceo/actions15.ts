@@ -3,6 +3,7 @@ import {
   ADA_REPAIR_ACTIONS,
   type CeoActionName,
   DEVOPS_CLOSE_OUTCOMES,
+  involvementOf,
   isAdaRepairAction,
   REPAIR_GROUND_WORDS,
   RepairParamsFlagSchema,
@@ -12,7 +13,7 @@ import {
 } from '@aom/shared';
 import { z } from 'zod';
 import { agentActor, orgScope } from '../commands/common.ts';
-import { cardThreadNote, isAdaRequest } from '../commands/devops-ada.ts';
+import { cardThreadNote, isAdaRequest, isFollowedConflictRequest } from '../commands/devops-ada.ts';
 import { cancelDevopsRequestIn } from '../commands/devops-cancel.ts';
 import { devopsFollowFacts, lastFinishedRepair, runnerConnectedIn } from '../commands/devops-follow.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
@@ -41,6 +42,20 @@ async function adaRequest(db: Queryable, env: ActionEnv, id: string): Promise<Ro
   return r;
 }
 
+/**
+ * The request Ada may close: her own, or at Hands-off a conflict request the server opened for one of her
+ * organization's cards ({@link isFollowedConflictRequest}). The level is the owner's stored one.
+ */
+async function followedRequest(db: Queryable, env: ActionEnv, id: string): Promise<Row | string> {
+  const r = await one(db, `SELECT * FROM devops_requests WHERE id=$1 AND org_id=$2`, [id, env.orgId]);
+  if (r?.origin === 'conflict') {
+    const level = involvementOf(env.ceo.storedPolicy ?? env.ceo.policy).level;
+    if (isFollowedConflictRequest(r, level)) return r;
+    return `request ${id.slice(0, 8)} is a conflict request the server opened: you close those only at Hands-off`;
+  }
+  return adaRequest(db, env, id);
+}
+
 const cardRow = async (db: Queryable, id: unknown): Promise<Row | undefined> =>
   id ? await one(db, `SELECT * FROM cards WHERE id=$1`, [id]) : undefined;
 
@@ -54,7 +69,7 @@ const devopsClose: ActionDef<DevopsCloseP> = {
   undoable: false,
   describe: (p, pr) => `Close DevOps request ${pr.subjectLabel}: ${p.outcome}`,
   async prepare(env, p) {
-    const r = await adaRequest(env.ctx.pool, env, p.request);
+    const r = await followedRequest(env.ctx.pool, env, p.request);
     if (typeof r === 'string') return refuse(r);
     const base: Prepared = { subjectKind: 'devops_request', subjectId: r.id, subjectLabel: r.id.slice(0, 8) };
     if (r.ada_closed_at) return { ...base, refuse: `request ${r.id.slice(0, 8)} is already closed` };
@@ -201,6 +216,15 @@ const repair: ActionDef<RepairP> = {
     let ws: string;
     let ground: { ground: 'stuck' | 'offline' | 'devops_problem'; why: string } | null;
     if (p.request) {
+      const conflict = await one(
+        db,
+        `SELECT 1 FROM devops_requests WHERE id=$1 AND org_id=$2 AND origin='conflict'`,
+        [p.request, env.orgId],
+      );
+      if (conflict)
+        return refuse(
+          'a repair is not run on a conflict request: the runner moves the branch after DevOps resolves it; close it as not_needed to send the card to Rework',
+        );
       const r = await adaRequest(db, env, p.request);
       if (typeof r === 'string') return refuse(r);
       req = r;

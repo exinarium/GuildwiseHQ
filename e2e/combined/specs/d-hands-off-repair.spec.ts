@@ -10,10 +10,10 @@ import { type Host, release, startHost, stopHost, waitReached } from '../support
 // tested by scripted agents, its branch breaks on the way (a real add/add conflict with `development`, pushed to the fixture
 // origin while the builder is held), DevOps repairs it and the card is merged, with nobody acting as the owner after the intake.
 //
-// The branch failure is a card rebase conflict. The product files that DevOps request itself (origin `conflict`, requested by the
-// system): Ada neither opens nor closes it (`followDevopsRequests` and `devops-close` cover only the requests she filed), and the
-// runner moves the card branch (`conflict-ff`) after "Resolved:". So AC2 is checked on that request and on the card thread.
-//
+// The branch failure is a card rebase conflict. The server files that DevOps request itself (origin `conflict`, requested by
+// the system) and keeps that origin: the runner moves the card branch (`conflict-ff`) after "Resolved:". At Hands-off Ada
+// follows the request and closes it as hers (`ada_closed_at`, outcome on the card) through the operator pass, which runs every
+// 5 minutes of server time (the test clock is advanced to take it). She files and merges nothing herself.
 // The scripted DevOps engineer is `ScenarioAdapter` (`[scn:buildgate=NAME;repair=on|off]` in the card title). The second case
 // switches the repair off with the same scenario and checks the card does not reach merged.
 test.describe.configure({ mode: 'serial' });
@@ -99,6 +99,24 @@ const conflictRequests = (cardId: string) =>
   }>(
     `SELECT id, status, result_summary, context FROM devops_requests WHERE card_id=$1 AND origin='conflict' ORDER BY created_at`,
     [cardId],
+  );
+
+/** The server clock moves forward only; the operator pass takes one organization every 5 minutes of that clock. */
+const operatorPass = async (): Promise<void> => {
+  const r = await api.post('/api/test/clock', { data: { advanceMs: 6 * 60_000 }, headers: hdr });
+  expect(r.ok(), await r.text()).toBeTruthy();
+};
+
+const adaClose = (reqId: string) =>
+  q<{ ada_closed_at: Date | null; ada_close_outcome: string | null; origin: string }>(
+    `SELECT ada_closed_at, ada_close_outcome, origin FROM devops_requests WHERE id=$1`,
+    [reqId],
+  );
+
+const conflictWakes = (reqId: string) =>
+  q<{ reason: string; detail: Record<string, unknown> }>(
+    `SELECT reason, detail FROM ceo_wakes WHERE detail->>'request'=$1`,
+    [reqId],
   );
 
 const cardRow = async (cardId: string) =>
@@ -222,6 +240,30 @@ test('[D13] hands-off: a card filed through intake is merged after DevOps repair
     (await cardThread(card.id)).some((b) => b.startsWith("The runner applied DevOps's resolution")),
   ).toBe(true);
 
+  // Ada follows the request and closes it as hers; the origin stays 'conflict' (one operator pass per 5 minutes of server time)
+  const reqId = reqs[0]?.id as string;
+  const closed = await waitFor(
+    'Ada closed the conflict request',
+    async () => {
+      await operatorPass();
+      return adaClose(reqId);
+    },
+    (r) => !!r[0]?.ada_closed_at,
+    90_000,
+  );
+  expect(closed[0]?.origin).toBe('conflict');
+  expect(closed[0]?.ada_close_outcome).toBe('fixed');
+  expect(
+    (await cardThread(card.id)).some((b) => b.includes(`closed DevOps request ${reqId.slice(0, 8)}: fixed`)),
+    'the card thread shows the close',
+  ).toBe(true);
+  expect(
+    await q(`SELECT 1 FROM desk_items WHERE card_id=$1 AND status='open' AND subkind='conflict_attempt'`, [
+      card.id,
+    ]),
+    'no open conflict notice',
+  ).toHaveLength(0);
+
   // AC3: nothing that needed an answer from the owner was ever left open for this card
   expect(await deskNeedingAnswer(card.id)).toEqual([]);
   expect(
@@ -267,6 +309,31 @@ test('[D14] hands-off: with the repair switched off the same card is not merged'
     'no file of the card build reached development',
   ).not.toContain(`${card.ref}.test.txt`);
   expect(isAncestor(remote.origin, devSha, 'development')).toBe(true);
+
+  // Ada follows the failed attempt: the server closes it as not fixed and she is woken exactly once, however many passes run
+  const reqId = (first.find((x) => x.status === 'done' || x.status === 'failed') as { id: string }).id;
+  await waitFor(
+    'Ada closed the failed conflict request as not fixed',
+    async () => {
+      await operatorPass();
+      return adaClose(reqId);
+    },
+    (r) => !!r[0]?.ada_closed_at,
+    90_000,
+  );
+  expect((await adaClose(reqId))[0]?.ada_close_outcome).toBe('not_fixed');
+  expect((await adaClose(reqId))[0]?.origin).toBe('conflict');
+  await operatorPass();
+  await operatorPass();
+  const wakes = await conflictWakes(reqId);
+  expect(wakes, 'exactly one wake for the failed attempt').toHaveLength(1);
+  expect(wakes[0]?.reason).toBe('operator_stuck');
+  expect(JSON.stringify(wakes[0]?.detail)).toContain('conflict_failed');
+  const thread = await cardThread(card.id);
+  expect(
+    thread.some((b) => /attempt 2 of 2/i.test(b) || b.includes(`closed DevOps request ${reqId.slice(0, 8)}`)),
+    'the second attempt or Ada decision is on the card thread',
+  ).toBe(true);
 
   // the owner still did nothing after the intake
   const byUser = await q<{ type: string }>(

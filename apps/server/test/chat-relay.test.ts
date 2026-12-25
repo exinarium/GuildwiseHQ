@@ -189,8 +189,18 @@ describe('chat with an agent', () => {
       3000,
       'lost',
     );
-    // Only the user's messages were saved; no agent reply.
-    expect((await messages(chat.threadId)).map((m) => m.body)).toEqual(['one', 'three']);
+    // Only the user's messages were saved, no agent reply; a builder may change the machine and this runner does not report
+    // its tools, so neither turn is retried: each message is marked not answered.
+    const list = await messages(chat.threadId);
+    expect(list.map((m) => m.body)).toEqual([
+      'one',
+      'This message was not answered.',
+      'three',
+      'This message was not answered.',
+    ]);
+    expect(list[1].data.notAnswered.messageId).toBe(list[0].id);
+    expect(list[3].data.notAnswered.messageId).toBe(list[2].id);
+    expect(b.of('chat.error').filter((m) => m.notAnswered)).toHaveLength(2);
     b.close();
   });
 

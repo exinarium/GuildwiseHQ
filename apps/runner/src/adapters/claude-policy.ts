@@ -156,16 +156,24 @@ export interface ScopedVault {
  * The entries of `<vault>/projects/` a shift must not read: every one except the folder on the path to `keep`. Listed when
  * the settings are built, so a project folder created after the shift started is not covered (settings are rebuilt at
  * every shift start). No `projects/` folder: nothing to mask.
+ *
+ * `strict` (the runner's box, which must fail closed): only a missing `projects/` (or one that is not a folder) means
+ * nothing to mask; any other listing error is thrown, and so is a `projects` that is a symbolic link (it would list
+ * another folder's entries). Without it every listing error means nothing to mask, as the Claude Code settings expect.
  */
-export function vaultSiblingMasks(v: ScopedVault): string[] {
+export function vaultSiblingMasks(v: ScopedVault, opts: { strict?: boolean } = {}): string[] {
   const projects = join(resolve(v.dir), 'projects');
   const rel = relative(projects, resolve(v.keep)).split(sep).filter(Boolean);
   const own = rel.length > 0 && rel[0] !== '..' ? rel[0] : undefined;
   let names: string[];
   try {
+    if (opts.strict && lstatSync(projects).isSymbolicLink())
+      throw new Error(`${projects} is a symbolic link`);
     names = readdirSync(projects);
-  } catch {
-    return [];
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (!opts.strict || code === 'ENOENT' || code === 'ENOTDIR') return [];
+    throw err;
   }
   return names.filter((n) => n !== own).map((n) => join(projects, n));
 }
@@ -174,9 +182,11 @@ export function vaultSiblingMasks(v: ScopedVault): string[] {
  * Everything of a scoped vault the shift must not read: the other projects' folders and the clone's own git metadata
  * (`<dir>/.git`: its history holds every project, so `git show HEAD:projects/b/...` would undo the mask). Agents never
  * need the vault history: vault writes go through `aom` and the runner syncs the clone outside the sandbox.
+ * The single list of hidden paths: the Claude Code settings and the runner's box (`harnessMounts`, `codexFilesystem`) both
+ * read it. `strict`: see `vaultSiblingMasks`.
  */
-export function scopedVaultHidden(v: ScopedVault): string[] {
-  return [join(resolve(v.dir), '.git'), ...vaultSiblingMasks(v)];
+export function scopedVaultHidden(v: ScopedVault, opts: { strict?: boolean } = {}): string[] {
+  return [join(resolve(v.dir), '.git'), ...vaultSiblingMasks(v, opts)];
 }
 
 /**
@@ -811,7 +821,9 @@ function readOnlyDenies(
     ...dirs.flatMap((d) => [`Edit(${ruleAbs(d)}/**)`, `Edit(${ruleAbs(d)})`]),
     ...secretReadDenies([...dirs, ...(ctx.ownRepoDirs ?? [])]),
     // a scoped vault: the other projects' folders and its git metadata are not readable (Read, Grep and Glob)
-    ...scoped.flatMap(scopedVaultHidden).flatMap((p) => [`Read(${ruleAbs(p)}/**)`, `Read(${ruleAbs(p)})`]),
+    ...scoped
+      .flatMap((v) => scopedVaultHidden(v))
+      .flatMap((p) => [`Read(${ruleAbs(p)}/**)`, `Read(${ruleAbs(p)})`]),
   ];
 }
 

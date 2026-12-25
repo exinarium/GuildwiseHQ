@@ -117,31 +117,65 @@ export function ownerOnlyOf(f: OwnerOnlyFacts): OwnerOnly | null {
   return null;
 }
 
-/** Word-boundary keywords per category for a free-text question (a false hit only sends the question to the owner). */
-const OWNER_ONLY_QUESTION_WORDS: ReadonlyArray<[OwnerOnly, RegExp]> = [
-  [
-    'spending',
-    /\b(budgets?|spend(?:ing)? (?:money|more)|pay for|payments?|invoices?|plan upgrade|upgrade (?:the|our) plan)\b/i,
-  ],
-  ['secrets', /\b(secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|private keys?)\b/i],
-  [
-    'members',
-    /\b(permissions?|grant (?:\w+ )?access|access to grant|invite (?:a |an )?(?:member|user|person)|role of (?:a|the) (?:person|member|user))\b/i,
-  ],
-  [
-    'production_release',
-    /\b(release to production|deploy(?:ing)? to (?:production|live)|production (?:release|deploy(?:ment)?)|go live)\b/i,
-  ],
-  [
-    'deletion',
-    /\b(delete the (?:repository|repo|project)|drop (?:the )?(?:data|database|table)|cannot be undone)\b/i,
-  ],
-  ['own_rights', /\b(ada'?s (?:policy|involvement|rights)|involvement level)\b/i],
+/** One question rule: an act always counts; a subject noun counts only outside a product rule. */
+interface QuestionRule {
+  category: OwnerOnly;
+  /** Global flag: only ever used through `matchAll` (never `.test`, which is stateful on a /g regex). */
+  act: RegExp;
+  subject?: RegExp;
+}
+
+/** The part of the sentence before a match. */
+const SENTENCE_TAIL = /[^.?!;\n]*$/;
+/** A product actor before the act, with no "we/I/us/you/me" after it: the product's user does it, not the owner. */
+const PRODUCT_ACTOR =
+  /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?)\b(?:(?!\b(?:we|i|us|you|me)\b)[\s\S])*$/i;
+/** Words that make a subject noun a rule of the product being built (surface, actor, presentation, code). */
+const PRODUCT_CONTEXT =
+  /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?|app|shop|site|website|forms?|fields?|pages?|screens?|views?|dialogs?|buttons?|checkout|cart|ui|frontend|templates?|pdf|emails?|columns?|lists?|reports?|features?|product|system|round(?:s|ed|ing)?|totals?|show(?:s|n|ing)?|display(?:s|ed|ing)?|render(?:s|ed|ing)?|format(?:s|ted|ting)?|sort(?:s|ed|ing)?|filter(?:s|ed|ing)?|mask(?:s|ed|ing)?|hid(?:e|es|den|ing)|redact(?:s|ed|ing)?|validat(?:e|es|ed|ion)|hash(?:es|ed|ing)?|encrypt(?:s|ed|ing)?|logs?|logged|logging|logger|formatter|pars(?:e|es|ed|er|ing)|functions?|methods?|class(?:es)?|modules?|endpoints?|handlers?|middleware|schema|models?|tests?|checks?|line items?|vat|tax(?:es)?|currenc(?:y|ies)|discounts?|numbering|reminders?)\b|\b[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|cs|py|go|rb|java|sql|json|ya?ml|md)\b/i;
+
+const OWNER_ONLY_QUESTION_RULES: readonly QuestionRule[] = [
+  {
+    category: 'spending',
+    act: /\b(?:(?:pay|settle)(?: for)? (?:the |our |this |that |an? |its )?(?:[\w'-]+ ){0,2}?(?:bills?|invoices?|fees?|subscriptions?|licen[cs]es?|plans?|seats?|credits?|hosting|domains?)\b|pay for\b|(?:buy|purchase) (?:an?|the|more|new|extra|another|some|us|our|\d+)\b|order (?:an? |more |new |extra |the |\d+ )?(?:[\w-]+ ){0,2}?(?:licen[cs]es?|seats?|servers?|domains?|credits?|hardware|machines?|plans?|subscriptions?)\b|subscribe (?:us |the team )?(?:to|for) (?:an? |the |our )?(?:[\w-]+ ){0,2}?(?:plan|service|tier|subscription|licen[cs]e)\b|(?:upgrade|downgrade) (?:the |our |to (?:an? |the )?)?(?:[\w-]+ )?(?:plan|tier|subscription)\b|(?:switch|change|move) (?:us |our \w+ )?to (?:an? |the )?(?:paid|pro|premium|bigger|higher|larger|team|business|enterprise|annual|yearly) (?:plan|tier|subscription)\b|plan upgrade|spend(?:ing)? (?:money|more money|more on\b|[$€£]|\d+ ?(?:€|eur|euros?|usd|dollars?|pounds?|gbp)\b)|(?:raise|increase|lift|extend|double|change|cut|lower|approve|exceed|go over) (?:the |our |this |a |its )?(?:[\w-]+ )?budgets?\b|(?:approve|send|issue|sign off) (?:the |this |that |our |an? )?(?:[\w'-]+ ){0,2}?(?:invoices?|payments?|refunds?|bills?)\b)/gi,
+    subject: /\b(?:budgets?|payments?|invoices?)\b/i,
+  },
+  {
+    category: 'secrets',
+    act: /\b(?:use|put|add|store|paste|post|commit|share|send|email|give|hand over|rotate|revoke|regenerate|reset|change|expose|leak|copy|read|print|show me) (?:[\w'-]+ ){0,3}?(?:secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|tokens|private keys?)\b/gi,
+    subject: /\b(?:secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|private keys?)\b/i,
+  },
+  {
+    category: 'members',
+    act: /\b(?:grant (?:\w+ )?access|access to grant|(?:give|grant|revoke|withdraw|remove|change) (?:[\w'-]+ ){0,3}?(?:permissions?|rights|access|roles?)\b|who (?:should|may|can|gets?|will) (?:get |have |be given )?(?:permissions?|access|rights)\b|(?:get|be given|have) permission to|invite (?:an? )?(?:new )?(?:member|user|person|colleague)|(?:add|remove|kick|invite) (?:[\w'-]+ ){1,2}?(?:to|from) (?:the |our )?(?:org(?:ani[sz]ation)?|team|workspace)\b|role of (?:a|the) (?:person|member|user)|make (?:[\w'-]+ ){1,2}?(?:an? )?(?:admin|owner|maintainer)\b)/gi,
+    subject: /\bpermissions?\b/i,
+  },
+  {
+    category: 'production_release',
+    act: /\b(?:(?:release|ship|publish|push|roll ?out|deploy)(?:ing|s|ed)? (?:[\w'-]+ ){0,3}?(?:to|in|on|into) (?:production|prod|live)\b|go(?:es)? live|production (?:release|deploy(?:ment)?)|(?:publish|cut|ship|tag) (?:the |a |this |our )?(?:new |next )?release\b(?! notes?| dates?| page| history))/gi,
+  },
+  {
+    category: 'deletion',
+    act: /\b(?:delete|wipe|erase|destroy|purge|drop) (?:the |our |this |that |all (?:the )?|their |its )?(?:[\w'-]+ ){0,2}?(?:repository|repositories|repos?|projects?|databases?|data|tables?|backups?|organi[sz]ation|workspace)\b/gi,
+    subject: /\bcannot be undone\b/i,
+  },
+  { category: 'own_rights', act: /\b(?:ada'?s (?:policy|involvement|rights)|involvement level)\b/gi },
 ];
 
+/** The act matches somewhere where the owner's side (not a product actor) does it. */
+function actOfOwner(text: string, act: RegExp): boolean {
+  for (const m of text.matchAll(act)) {
+    const before = SENTENCE_TAIL.exec(text.slice(0, m.index))?.[0] ?? '';
+    if (!PRODUCT_ACTOR.test(before)) return true;
+  }
+  return false;
+}
+
 /**
- * The owner-only category of a free-text question (`aom question`, `aom consult ask`), or null. Topic `owner` always
- * makes it owner-only (category by keyword, else `members`). Pure.
+ * The owner-only category of a free-text question (`aom question`, `aom consult ask`), or null. An act with the
+ * owner's money, data, credentials, members or releases counts; a subject noun alone counts only when the question
+ * does not read as a rule of the product being built. When in doubt, the owner. Topic `owner` always makes it
+ * owner-only (category by rule, else `members`). Pure.
  */
 export function ownerOnlyOfQuestion(q: {
   topic?: string | null | undefined;
@@ -149,7 +183,12 @@ export function ownerOnlyOfQuestion(q: {
   options?: readonly string[] | undefined;
 }): OwnerOnly | null {
   const all = [q.text, ...(q.options ?? [])].join('\n');
-  const hit = OWNER_ONLY_QUESTION_WORDS.find(([, re]) => re.test(all))?.[0] ?? null;
+  const hit =
+    OWNER_ONLY_QUESTION_RULES.find(
+      (r) =>
+        actOfOwner(all, r.act) ||
+        (r.subject !== undefined && r.subject.test(all) && !PRODUCT_CONTEXT.test(all)),
+    )?.category ?? null;
   if (q.topic === 'owner') return hit ?? 'members';
   return hit;
 }

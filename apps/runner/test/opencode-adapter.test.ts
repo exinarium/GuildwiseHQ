@@ -28,7 +28,7 @@ import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { OpencodeRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
-import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
+import { harnessBwrapArgs, harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { DOTNET_SHM_DIR, ensureSandbox, pnpmLockDirs, usablePnpmLockDirs } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { binHome } from './bin-home.ts';
@@ -1438,5 +1438,23 @@ describe('GWP-651: every role on opencode reads its read folders', () => {
     // the denies come after the allows (the last matching rule wins)
     const keys = Object.keys(ext);
     expect(keys.indexOf(join(vault, 'projects', 'b'))).toBeGreaterThan(keys.indexOf(`${vault}/*`));
+  });
+
+  it("GWP-658: a card shift's box masks the other vault projects and the vault's .git; a shift without scopedVaults does not", async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const vault = tmp();
+    mkdirSync(join(vault, 'projects', 'a'), { recursive: true });
+    mkdirSync(join(vault, 'projects', 'b'), { recursive: true });
+    mkdirSync(join(vault, '.git'), { recursive: true });
+    const scopedVaults = [{ dir: vault, keep: join(vault, 'projects', 'a') }];
+    await runShift(w, { readDirs: [vault], scopedVaults });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.scopedVaults).toEqual(scopedVaults);
+    const mounts = harnessMounts(l.sandbox);
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, 'projects', 'b') });
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, '.git') });
+    expect(mounts.some((m) => m.dest === join(vault, 'projects', 'a'))).toBe(false);
+    await runShift(w, { readDirs: [vault] });
+    expect('scopedVaults' in (w.launches.at(-1) as HarnessLaunch).sandbox).toBe(false);
   });
 });
