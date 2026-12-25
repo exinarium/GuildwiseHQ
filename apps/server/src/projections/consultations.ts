@@ -148,9 +148,17 @@ export const consultationProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE consultations SET status='ended', outcome=$2, end_reason=$3, end_detail=$4,
-              rounds_used=COALESCE($5, rounds_used), current_shift_id=NULL, ended_at=$6, updated_at=$6
+              rounds_used=COALESCE($5, rounds_used), current_shift_id=NULL, ended_at=$6, updated_at=$6, shared=$7
         WHERE id=$1 AND status <> 'ended'`,
-      [p.consultationId, p.outcome, p.reason, p.detail ?? null, p.roundsUsed ?? null, p.at],
+      [p.consultationId, p.outcome, p.reason, p.detail ?? null, p.roundsUsed ?? null, p.at, !!p.shared],
+    );
+  },
+  ConsultationsReported: async (tx, e) => {
+    const p = (e.event as EventOf<'ConsultationsReported'>).payload;
+    await exec(
+      tx,
+      `UPDATE consultations SET reported_in=$3 WHERE org_id=$1 AND id = ANY($2::uuid[]) AND reported_in IS NULL`,
+      [p.orgId, p.consultationIds, p.deskItemId],
     );
   },
   ConsultationEscalated: async (tx, e) => {

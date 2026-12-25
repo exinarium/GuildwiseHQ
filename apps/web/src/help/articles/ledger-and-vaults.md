@@ -100,3 +100,7 @@ To resolve:
 3. Click **I resolved it, resume**. Sync restarts.
 
 This usually happens when you and an agent edit the same file at the same time. Merge the changes and everything resumes.
+
+## Entries from a consultation
+
+An outcome others need is written to the ledger with a **from a consultation** link to the conversation: when the answering agent shares it, when two agents agree on the order of their cards, or when an Owner or Admin presses **Record in the ledger**. A new consultation first shows ledger entries that ask the same question.

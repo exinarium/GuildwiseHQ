@@ -8,8 +8,9 @@ export const ledgerProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO ledger_entries (id, org_id, project_id, card_id, scope, title, body, tags, source_desk_item_id, vault_path,
-         created_by_kind, created_by_id, created_at, review_date, rule_pack_id, rule_pack_rule_id, outside)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::date,$15,$16,$17)`,
+         created_by_kind, created_by_id, created_at, review_date, rule_pack_id, rule_pack_rule_id, outside,
+         source_consultation_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::date,$15,$16,$17,$18)`,
       [
         p.entryId,
         e.scope.orgId,
@@ -28,6 +29,7 @@ export const ledgerProjectors: Record<string, Projector> = {
         p.rulePack?.packId ?? null,
         p.rulePack?.ruleId ?? null,
         p.outside ? JSON.stringify(p.outside) : null,
+        p.sourceConsultationId ?? null,
       ],
     );
   },

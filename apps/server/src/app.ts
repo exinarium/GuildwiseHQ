@@ -106,6 +106,7 @@ import { ceoRoutes } from './routes/ceo.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { cloudRoutes } from './routes/cloud.ts';
 import { commitAsRoutes } from './routes/commit-as.ts';
+import { consultationRoutes } from './routes/consultations.ts';
 import { copyAddressRoutes } from './routes/copy-addresses.ts';
 import { costRoutes } from './routes/costs.ts';
 import { crewRoutes } from './routes/crews.ts';
@@ -677,6 +678,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(twoFactorRecoveryRoutes(ctx));
   await app.register(ownershipTransferRoutes(ctx));
   await app.register(devopsAuditRoutes(ctx));
+  await app.register(consultationRoutes(ctx));
   await app.register(workstationRoutes(ctx));
   await app.register(passkeyRoutes(ctx));
   await app.register(workstationServingRoutes(ctx));

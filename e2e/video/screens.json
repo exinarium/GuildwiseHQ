@@ -356,6 +356,7 @@
   },
   "planned": {
     "tools": { "title": "Tools", "pages": ["apps/web/src/pages/SettingsTools.tsx"] },
+    "consultations": { "title": "Consultations", "pages": ["apps/web/src/pages/ConsultationDetail.tsx"] },
     "devices": {
       "title": "Phones and watches",
       "pages": ["apps/web/src/pages/StartDevices.tsx", "apps/web/src/pages/settings/Devices.tsx"]

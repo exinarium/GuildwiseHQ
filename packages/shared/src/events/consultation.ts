@@ -108,6 +108,18 @@ export const consultationEvents = [
       reason: ConsultationEndReason,
       detail: z.string().max(2000).optional(),
       roundsUsed: z.number().int().nonnegative().optional(),
+      /** The one who ended it flagged the outcome as something others need (it goes to the ledger). */
+      shared: z.boolean().optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** The owner's daily report listed these ended consultations (outcomes only); they are not listed again. */
+  defineEvent(
+    'ConsultationsReported',
+    z.object({
+      orgId: Id,
+      deskItemId: Id,
+      consultationIds: z.array(Id).max(500),
       at: IsoDate,
     }),
   ),

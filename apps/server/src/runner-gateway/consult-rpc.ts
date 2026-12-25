@@ -22,6 +22,8 @@ import {
   recordConsultationRefusal,
 } from '../commands/consultations.ts';
 import { orderCardsOf } from '../consultations/chain.ts';
+import { consultationLedgerCheck } from '../consultations/dedup.ts';
+import { agentMayReadSql, redactParts } from '../consultations/read.ts';
 import {
   type ConsultRoute,
   type HolderRoutes,
@@ -111,6 +113,20 @@ export async function consultAskRpc(
         ])
       : undefined;
   if (aboutCard && !subjectCardRow) return [false, undefined, `no card ${aboutCard} in this project`];
+  // The same question should not be asked twice: a ledger entry that is practically the same question is offered first
+  // (outcomes of earlier consultations at the top). Not for a file order; `--force` opens it anyway.
+  if (!proposeOrder && params.force !== true) {
+    const allowed = await one(ctx.pool, 'SELECT allowed_project_ids FROM agents WHERE id=$1', [
+      shift.agent_id,
+    ]);
+    const dup = await consultationLedgerCheck(ctx.pool, {
+      orgId: shift.org_id as string,
+      projectId: projectId ?? null,
+      question: text,
+      agentAllowedProjectIds: (allowed?.allowed_project_ids as string[] | null | undefined) ?? null,
+    });
+    if (dup) return [false, { matches: dup.matches }, dup.refusal];
+  }
   let answererId: string;
   let routing: RoutingReason | null = null;
   let answererName: string;
@@ -357,14 +373,13 @@ export async function consultShowRpc(
 ): Promise<RpcResult> {
   const id = typeof params.id === 'string' ? params.id : '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) return [false, undefined, 'give the consultation id'];
+  // A participant, or an agent of the organization allowed on every project the consultation touches.
   const c = await one(
     ctx.pool,
     `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at,
             c.kind, c.order_applied
        FROM consultations c
-      WHERE c.id=$1 AND c.org_id=$2
-        AND (c.asker_agent_id=$3 OR EXISTS (SELECT 1 FROM consultation_answerers a
-                                             WHERE a.consultation_id=c.id AND a.agent_id=$3))`,
+      WHERE c.id=$1 AND c.org_id=$2 AND ${agentMayReadSql('c', '$3')}`,
     [id, shift.org_id, shift.agent_id],
   );
   if (!c) return [false, undefined, 'consultation not found'];
@@ -373,7 +388,14 @@ export async function consultShowRpc(
     'SELECT round, role, kind, parts FROM consultation_turns WHERE consultation_id=$1 ORDER BY event_seq',
     [id],
   );
-  return [true, { ...c, turns }];
+  return [
+    true,
+    {
+      ...c,
+      end_detail: c.end_detail ? redactSecretShapes(c.end_detail as string) : c.end_detail,
+      turns: turns.map((t) => ({ ...t, parts: redactParts((t.parts ?? []) as ConsultationPart[]) })),
+    },
+  ];
 }
 
 /**
