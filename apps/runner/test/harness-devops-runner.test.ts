@@ -272,4 +272,39 @@ describe('GWP-650: DevOps on an unproven Codex version, in the runner', () => {
     },
     90_000,
   );
+
+  const UNKNOWN = devopsRuntimeProblem('codex', { harness: true, runtimeVersion: null }) as string;
+
+  it('no Codex program here (no Codex adapter): refused as an unknown version, before any grant step or hold', async () => {
+    // only the Gemini CLI is installed on this computer; the engineer is on Codex
+    const env = await runner('gemini', async (_input, ctl) => done(ctl));
+    const msg = devopsMsg('codex', env.agentId);
+    env.harness.server.send('shift.start', msg);
+    const rejected = await env.harness.server.waitFor(
+      'shift.rejected',
+      (m) => m.shiftId === msg.shiftId,
+      60_000,
+    );
+    expect(UNKNOWN).toContain('the Codex version here is unknown');
+    expect(UNKNOWN).toContain('Codex 0.163.0 and 0.180.0');
+    expect(rejected.detail).toBe(`runtime_role_refused: ${UNKNOWN}`);
+    expect(env.adapter.inputs).toHaveLength(0);
+    noHolds(env);
+    expect(stepKinds(env)).not.toContain('devops.box');
+    expect(stepKinds(env)).not.toContain('devops.grant');
+  }, 90_000);
+
+  it('a Codex adapter that gives no version is refused as an unknown version', async () => {
+    const env = await runner('codex', async (_input, ctl) => done(ctl), { harness: true });
+    const msg = devopsMsg('codex', env.agentId);
+    env.harness.server.send('shift.start', msg);
+    const rejected = await env.harness.server.waitFor(
+      'shift.rejected',
+      (m) => m.shiftId === msg.shiftId,
+      60_000,
+    );
+    expect(rejected.detail).toBe(`runtime_role_refused: ${UNKNOWN}`);
+    expect(env.adapter.inputs).toHaveLength(0);
+    noHolds(env);
+  }, 90_000);
 });
