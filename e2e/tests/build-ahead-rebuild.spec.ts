@@ -479,7 +479,13 @@ test('the runner answers busy: not asked again at once; the next retry pass asks
       () => rebuildCommands(B.id),
       (c) => c.length === jumps + 1 && c[jumps]?.status === 'done',
     );
-    state = (await decisionsOf(B.id))[0]!;
+    // the command is marked done before its outcome is stored: give the outcome a moment, a real busy answer stays pending
+    state = await waitFor(
+      `retry pass ${jumps} outcome stored`,
+      async () => (await decisionsOf(B.id))[0]!,
+      (d) => d.rebuild_state === 'done',
+      10_000,
+    ).catch(async () => (await decisionsOf(B.id))[0]!);
   }
   expect(await rebuildCommands(B.id), 'every new request followed a clock jump').toHaveLength(jumps + 1);
   if (jumps > 1) console.log(`busy test: the rebuild needed ${jumps} retry passes`);
