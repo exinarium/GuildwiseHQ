@@ -63,15 +63,17 @@ export const INTAKE_NEW_CARDS_PER_HOUR = 12;
 /** Rejections on one workstation inside the window that make a storm. */
 export const REJECTION_STORM = { count: 8, windowMinutes: 30 } as const;
 /**
- * Shift rejections that are a state of the workstation the owner is told about elsewhere, never a defect: a full
- * computer, an expired sign-in or a missing runtime. They never make a rejection storm. Matched on the structured code
- * (`shifts.rejection_code`, values of `ShiftRejectReasonSchema`), never on the text.
+ * Shift rejections that are a state of the workstation the owner is told about elsewhere, never a defect: an expired
+ * sign-in or a missing runtime. They never make a rejection storm. Matched on the structured code
+ * (`shifts.rejection_code`, values of `ShiftRejectReasonSchema`), never on the text. A full workstation is excluded by
+ * `shifts.rejection_limit`, not by the code.
  */
 export const STORM_EXEMPT_REJECTION_CODES: readonly z.infer<typeof ShiftRejectReasonSchema>[] = [
-  'busy',
   'auth_expired',
   'runtime_unavailable',
 ];
+/** `shifts.rejection_limit` of a busy refusal from a runner that does not say which limit it hit. */
+export const UNREPORTED_REJECTION_LIMIT = 'unreported';
 /**
  * Busy refusals on one computer that make it "at full capacity" in the floor report: at least this many, the first and
  * last at least this far apart, within the look-back. A busy refusal is never a storm, a bug card, a Desk item or a

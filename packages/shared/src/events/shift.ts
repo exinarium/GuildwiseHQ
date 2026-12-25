@@ -120,6 +120,9 @@ export const shiftEvents = [
       /** Outcome `rejected`: the runner's structured reason (`ShiftRejectReason`). A string, so a reason added later
        *  still replays. */
       rejectionCode: z.string().max(60).optional(),
+      /** Outcome `rejected`: the capacity limit that turned the shift away (`shifts`, `disk`, or `unreported` for a busy
+       *  from a runner that does not name it). Absent: not a limit. */
+      rejectionLimit: z.string().max(40).optional(),
     }),
   ),
 ] as const;

@@ -354,21 +354,21 @@ describe('bug intake', () => {
 
   describe('busy refusals (a workstation at full capacity)', () => {
     const BUSY = 'busy: 16 shifts already running (limit 16), source: platform cap; held by GWP-1 (Ken)';
-    const refusals = async (n: number, reason: string, code: string | null) => {
+    const refusals = async (n: number, reason: string, code: string | null, limit: string | null = null) => {
       const agent = await w.hire(`Bo${reason.length}${n}`, 'builder', 'junior');
       const card = await w.card({ title: `Storm ${reason}` });
       for (let i = 0; i < n; i++)
         await q(
-          `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, rejection_reason, rejection_code, runtime, model, started_at, ended_at)
-           VALUES (gen_random_uuid(), $1, $2, $3, $4, 'card', 'build', 'ended', 'rejected', $5, $6, 'mock', 'mock', now(), now())`,
-          [orgId, agent.id ?? agent.agent?.id, w.workstationId, card.id, reason, code],
+          `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, rejection_reason, rejection_code, rejection_limit, runtime, model, started_at, ended_at)
+           VALUES (gen_random_uuid(), $1, $2, $3, $4, 'card', 'build', 'ended', 'rejected', $5, $6, $7, 'mock', 'mock', now(), now())`,
+          [orgId, agent.id ?? agent.agent?.id, w.workstationId, card.id, reason, code, limit],
         );
     };
     const platformBugDesk = () => q(`SELECT 1 FROM desk_items WHERE subkind='platform_bug'`);
 
     it('a burst of busy refusals files no bug card and no Desk item', async () => {
       await designate();
-      await refusals(10, BUSY, 'busy');
+      await refusals(10, BUSY, 'busy', 'shifts');
       await platformScan(ctx);
       await platformScan(ctx);
       expect(await bugRows()).toHaveLength(0);
@@ -387,7 +387,7 @@ describe('bug intake', () => {
 
     it('in a mixed burst only the non-busy refusals count toward the threshold', async () => {
       await designate();
-      await refusals(10, BUSY, 'busy');
+      await refusals(10, BUSY, 'busy', 'shifts');
       await refusals(7, 'internal: e', 'internal');
       await platformScan(ctx);
       expect(await bugRows()).toHaveLength(0);
@@ -396,6 +396,23 @@ describe('bug intake', () => {
       const bugs = await bugRows();
       expect(bugs).toHaveLength(1);
       expect(bugs[0]?.title).toContain('internal: e');
+    });
+
+    it('a burst of busy refusals that are not a limit still files a bug card (requirement 3)', async () => {
+      await designate();
+      await refusals(8, 'busy: the worktree is locked', 'busy');
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(1);
+    });
+
+    it('a limit refusal is excluded by its limit, whatever the text says', async () => {
+      await designate();
+      await refusals(10, 'worktree_failed: whatever', 'busy', 'disk');
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(0);
+      await refusals(8, BUSY, 'busy');
+      await platformScan(ctx);
+      expect(await bugRows()).toHaveLength(1);
     });
 
     it('a burst of expired sign-ins or missing runtimes files no bug card and no Desk item', async () => {

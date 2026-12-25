@@ -60,6 +60,8 @@ export interface RunnerConn {
   disk?: DiskStatusPayload & { receivedAt: Date };
   /** The runner announced `shift-limit:2` in `hello` (it reports the limit it enforces). */
   reportsShiftLimit?: boolean;
+  /** The runner announced `reject-limit:1`: it names every limit refusal (`atLimit`). */
+  namesRejectLimits?: boolean;
   /** The runner announced `devops-state:1` in `hello`: it pushes `devops.state`, so a park resumes without a probe. */
   pushesDevopsState?: boolean;
   /**

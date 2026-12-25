@@ -89,6 +89,7 @@ import {
   type ShiftBrief,
   type ShiftCapacity,
   type ShiftLimitSource,
+  type ShiftRejectLimit,
   type ShiftReport,
   ShiftReportSchema,
   type ShiftVault,
@@ -1594,7 +1595,21 @@ export class ShiftSupervisor {
       if (this.active.has(msg.shiftId)) return; // redelivered while reading
       if (hold) {
         this.log.warn(`shift ${msg.shiftId} not started: ${hold}`);
-        this.reject(msg.shiftId, this.deps.diskHoldReason?.() ?? 'busy', hold);
+        this.reject(
+          msg.shiftId,
+          this.deps.diskHoldReason?.() ?? 'busy',
+          hold,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'disk',
+        );
         return;
       }
     }
@@ -1603,7 +1618,21 @@ export class ShiftSupervisor {
     // take a slot is one rule shared with the server and the Workstations page (`takesShiftSlot`).
     if (msg.kind === 'ceo') {
       if ([...this.active.values()].some((a) => a.msg.kind === 'ceo')) {
-        this.reject(msg.shiftId, 'busy', 'a CEO shift is already running');
+        this.reject(
+          msg.shiftId,
+          'busy',
+          'a CEO shift is already running',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'shifts',
+        );
         return;
       }
     } else if (msg.kind === 'consult') {
@@ -1611,7 +1640,21 @@ export class ShiftSupervisor {
       // slots, never above the runner's hard ceiling (GWP-614).
       const slots = consultSlotsOf(msg.consultation?.slots);
       if ([...this.active.values()].filter((a) => a.msg.kind === 'consult').length >= slots) {
-        this.reject(msg.shiftId, 'busy', `all ${slots} consultation slot(s) are in use`);
+        this.reject(
+          msg.shiftId,
+          'busy',
+          `all ${slots} consultation slot(s) are in use`,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'shifts',
+        );
         return;
       }
     } else {
@@ -1634,6 +1677,10 @@ export class ShiftSupervisor {
           undefined,
           undefined,
           capacity,
+          undefined,
+          undefined,
+          undefined,
+          'shifts',
         );
         return;
       }
@@ -2288,6 +2335,7 @@ export class ShiftSupervisor {
     rebaseError?: RebaseErrorInfo,
     guardViolations?: GuardViolation[],
     devopsBlocked?: { cause: string; orgId: string; agentId: string; missing: string; command?: string },
+    atLimit?: ShiftRejectLimit,
   ): void {
     // Every rejection leaves a line here and a reason on the wire: "the runner refused" without either cost a day of
     // searching (backlog #79).
@@ -2308,6 +2356,7 @@ export class ShiftSupervisor {
       ...(rebaseError ? { rebaseError } : {}),
       ...(guardViolations?.length ? { guardViolations: guardViolations.slice(0, 50) } : {}),
       ...(devopsBlocked ? { devopsBlocked } : {}),
+      ...(atLimit ? { atLimit } : {}),
     });
   }
 
