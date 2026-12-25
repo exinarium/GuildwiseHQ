@@ -54,6 +54,7 @@ import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { excludedCommits } from './dependency-decisions.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { assertNotLocalProject } from './local-repo.ts';
+import { advanceLanes, armLaneEvents, mergeCheckRoute, queuedEvents } from './merge-check-queue.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
@@ -286,6 +287,18 @@ export async function queueExecute(
   action: CompletionAction,
   opts: { expectedSha?: string | undefined } = {},
 ): Promise<string> {
+  const payload = await finalizePayload(tx, card, action, opts);
+  await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
+  return card.home_workstation_id;
+}
+
+/** What the runner needs to land the card (`finalize.execute`, or one card of a merge-check landing). */
+export async function finalizePayload(
+  tx: Tx,
+  card: Row,
+  action: CompletionAction,
+  opts: { expectedSha?: string | undefined } = {},
+): Promise<FinalizeExecutePayload> {
   // Every landing path comes here: a card never lands before a card it depends on, nor untested after it landed.
   const held = await orderGateRefusal(tx, card);
   if (held) throw conflict(held.code, held.message);
@@ -340,8 +353,7 @@ export async function queueExecute(
   // A cancelled card's commit the branch was built on: the runner refuses to land a branch that still carries it.
   const excluded = await excludedCommits(tx, card.id);
   if (excluded.length) payload.excludedCommits = excluded;
-  await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
-  return card.home_workstation_id;
+  return payload;
 }
 
 /**
@@ -619,9 +631,9 @@ export async function finalizeTail(
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; by: string },
   text: (waiver: 'large' | 'high_risk' | 'involvement' | null) => string,
-  opts: { expectedSha?: string | undefined } = {},
+  opts: { expectedSha?: string | undefined; now: Date },
 ): Promise<{
-  state: 'awaiting_approval' | 'running';
+  state: 'awaiting_approval' | 'running' | 'checking';
   deskItemId: string | null;
   events: AppendInput[];
   workstationId?: string;
@@ -638,7 +650,37 @@ export async function finalizeTail(
     });
     return { state: 'awaiting_approval', deskItemId: approval.deskItemId, events: approval.events };
   }
-  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, opts);
+  const involvement = waiver === 'involvement' ? [await involvementMergeDecision(tx, card, action)] : [];
+  // The merge check: the card waits in the queue of its working branch and lands only when the check is green.
+  const route = await mergeCheckRoute(tx, card, action);
+  if (route.mode === 'queue' && route.lane)
+    return {
+      state: 'checking',
+      deskItemId: null,
+      events: [
+        ...(await queuedEvents(
+          tx,
+          card,
+          action,
+          route.lane,
+          {
+            requestedBy: who.requestedBy,
+            actor: who.actor,
+            waiver,
+            text: text(waiver),
+            expectedSha: opts.expectedSha,
+          },
+          opts.now,
+        )),
+        ...involvement,
+      ],
+    };
+  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, {
+    expectedSha: opts.expectedSha,
+  });
+  const routeNote = route.mode === 'direct' ? route.note : null;
+  // the lane's first job on the working branch alone goes to the same workstation; once green, cards wait for the check
+  const arming = route.arm ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, opts.now) : [];
   return {
     state: 'running',
     deskItemId: null,
@@ -659,7 +701,9 @@ export async function finalizeTail(
         scope,
       },
       cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
-      ...(waiver === 'involvement' ? [await involvementMergeDecision(tx, card, action)] : []),
+      ...(routeNote ? [cardMessage(card, { kind: 'system' }, 'system', `${card.ref}: ${routeNote}.`)] : []),
+      ...involvement,
+      ...arming,
     ],
   };
 }
@@ -698,7 +742,7 @@ async function involvementMergeDecision(tx: Tx, card: Row, action: CompletionAct
 export interface FinalizeOutcome {
   cardId: string;
   ref: string;
-  state: 'awaiting_approval' | 'running';
+  state: 'awaiting_approval' | 'running' | 'checking';
   action: CompletionAction;
   deskItemId: string | null;
   /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. `verdict_lapsed`: the
@@ -799,7 +843,7 @@ export async function requestFinalize(
       { requestedBy: user.id, actor: userActor(user.id), by: user.displayName },
       (waiver) =>
         `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
-      { expectedSha: check.expectedSha },
+      { expectedSha: check.expectedSha, now: ctx.clock.now() },
     );
     events.push(...tail.events);
     await ctx.store.append(events, { tx });
@@ -813,6 +857,7 @@ export async function requestFinalize(
     };
   });
   if (workstationId) await ctx.services.gateway.deliverPending(workstationId);
+  if (out.state === 'checking') await advanceLanes(ctx);
   return out;
 }
 
@@ -900,7 +945,31 @@ export async function resolveLargeMergeIn(
       }
       expectedSha = check.expectedSha;
     }
+    const route = await mergeCheckRoute(tx, card, action);
+    if (route.mode === 'queue' && route.lane) {
+      await ctx.store.append(
+        await queuedEvents(
+          tx,
+          card,
+          action,
+          route.lane,
+          {
+            requestedBy: user.id,
+            actor: userActor(user.id),
+            waiver: null,
+            text: 'Merge approved on the desk.',
+            expectedSha,
+          },
+          ctx.clock.now(),
+        ),
+        { tx },
+      );
+      return null;
+    }
     const ws = await queueExecute(tx, card, action, { expectedSha });
+    const arming = route.arm
+      ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, ctx.clock.now())
+      : [];
     await ctx.store.append(
       [
         {
@@ -910,6 +979,7 @@ export async function resolveLargeMergeIn(
           scope,
         },
         cardMessage(card, { kind: 'system' }, 'system', 'Merge approved on the desk; the runner is merging.'),
+        ...arming,
       ],
       { tx },
     );
@@ -1127,7 +1197,7 @@ export async function resolveRequirementGapIn(
     action,
     { requestedBy: user.id, actor: userActor(user.id), by: who },
     (waiver) => `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
-    { expectedSha: check.expectedSha },
+    { expectedSha: check.expectedSha, now: ctx.clock.now() },
   );
   await ctx.store.append([...events, ...tail.events], { tx });
   return tail.workstationId ?? null;
