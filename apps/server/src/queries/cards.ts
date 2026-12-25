@@ -19,6 +19,7 @@ import {
   type GroupReservation,
   getStage,
   isBusinessWorkflowKey,
+  type MergeCheckBrief,
   movableStages,
   repoFileUrl,
   type ShiftDto,
@@ -64,6 +65,7 @@ import { actsAsSql, dependencyStates, landedSql } from '../dispatcher/dependenci
 import { notFound } from '../errors.ts';
 import { delegationSteps } from '../sessions/delegate-grants.ts';
 import { waitingOnYouByCard } from './desk.ts';
+import { mergeCheckBriefs } from './merge-check.ts';
 import { cardPhaseRef } from './phases.ts';
 import { publicationOfCard } from './research.ts';
 import { startedByMap, subworkflowsPanel, waitingChildren } from './subworkflows.ts';
@@ -763,6 +765,12 @@ export async function getBoard(
     userId,
     cards.filter((c) => c.status === 'waiting').map((c) => c.id as string),
   );
+  // Where each card stands in the merge check queue (its latest entry).
+  const mergeChecks = await mergeCheckBriefs(
+    ctx.pool,
+    projectId,
+    cards.map((c) => c.id as string),
+  );
   const subStarted = await startedByMap(
     ctx,
     cards.filter((c) => c.origin === 'subworkflow').map((c) => c.id as string),
@@ -831,9 +839,11 @@ export async function getBoard(
                   ? 'approval'
                   : c.finalize_state === 'running'
                     ? 'finalizing'
-                    : c.parked_request_id && !c.waiting_on_id
-                      ? 'devops'
-                      : 'bug',
+                    : c.finalize_state === 'checking'
+                      ? 'merge_check'
+                      : c.parked_request_id && !c.waiting_on_id
+                        ? 'devops'
+                        : 'bug',
       waitingOn: subWaiting.has(c.id)
         ? (subWaiting.get(c.id) as NonNullable<ReturnType<typeof subWaiting.get>>)
         : c.waiting_on_id
@@ -880,6 +890,7 @@ export async function getBoard(
       ...(spendOf.get(c.id)
         ? { spend: { totalMicros: spendOf.get(c.id).totalMicros, currency: spendOf.get(c.id).currency } }
         : {}),
+      ...(mergeChecks.has(c.id) ? { mergeCheck: mergeChecks.get(c.id) as MergeCheckBrief } : {}),
     });
   }
   // The Investigate & design column shows only for projects that switched the design step on, or while a card is in it.

@@ -4,6 +4,7 @@ import { CardStatus, CardType, RiskTier } from '../cards/types.ts';
 import { Seniority } from '../roles/schema.ts';
 import { IsoTime } from './common.ts';
 import { DeskHoldAction } from './desk.ts';
+import { MergeCheckBriefSchema } from './merge-check.ts';
 
 /**
  * Could any agent ever take this card's current stage? `blocked`: nobody hired could (hire one); `waiting`: agents
@@ -120,10 +121,10 @@ export const BoardCardSchema = z.object({
     .optional(),
   /**
    * Why a `waiting` card waits: a bug it spawned, the manager's merge approval, a running merge, DevOps, or the child
-   * card of its sub-workflow step.
+   * card of its sub-workflow step, or the merge check queue (`merge_check`).
    */
   waitingFor: z
-    .enum(['bug', 'approval', 'finalizing', 'devops', 'subworkflow', 'qa', 'approval_step'])
+    .enum(['bug', 'approval', 'finalizing', 'merge_check', 'devops', 'subworkflow', 'qa', 'approval_step'])
     .nullable()
     .optional(),
   /** An approval step: who the card waits for (absent outside approval steps). */
@@ -171,6 +172,8 @@ export const BoardCardSchema = z.object({
     .object({ id: z.uuid(), ref: z.string(), assignment: z.enum(['proposed', 'confirmed']) })
     .nullable()
     .optional(),
+  /** The card's latest merge check (absent when the card never entered the merge queue). */
+  mergeCheck: MergeCheckBriefSchema.optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
