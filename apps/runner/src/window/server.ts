@@ -64,8 +64,10 @@ import { completeRegistration, failReason, localOrigin, registrationOptions } fr
  * Security contract (all of it is tested in test/window-*.test.ts):
  * - Binds 127.0.0.1 and [::1] on one port, picked once in 47600-47699 and stored in `<policy dir>/window/port`. No ::1
  *   on this machine: 127.0.0.1 alone. Either address taken: nothing is served, `windowError` says why [B1].
- * - Every request: Host exactly `127.0.0.1:<port>` (421 otherwise, `localhost` too). Non-GET: Origin
- *   `http://127.0.0.1:<port>`, Sec-Fetch-Site same-origin when sent, Content-Type application/json (403 otherwise).
+ * - Every request: Host exactly `127.0.0.1:<port>` or `localhost:<port>` (421 otherwise). `localhost` is for the approval
+ *   passkey (WebAuthn takes no IP address as relying party id): the `/api/passkey/*` routes answer there alone (421 on
+ *   `127.0.0.1`). Non-GET: Origin `http://<the Host used>`, Sec-Fetch-Site same-origin when sent, Content-Type
+ *   application/json (403 otherwise).
  *   No CORS headers ever; CSP, X-Frame-Options, Referrer-Policy and Cache-Control on every response.
  * - Without a session only the sign-in page, its static files and the sign-in calls answer; everything else is 401.
  */

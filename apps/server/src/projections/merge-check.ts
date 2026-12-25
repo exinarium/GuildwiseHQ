@@ -12,8 +12,8 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO merge_check_entries (id, org_id, project_id, repo_id, branch, card_id, card_ref, workstation_id,
-          card_sha, action, request, status, position, queued_at, event_seq)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'queued',$12,$13,$12) ON CONFLICT (id) DO NOTHING`,
+          card_sha, action, request, status, position, queued_at, progress_at, event_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'queued',$12,$13,$13,$12) ON CONFLICT (id) DO NOTHING`,
       [
         p.entryId,
         p.orgId,
@@ -68,7 +68,8 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     if (p.entryIds.length > 0)
       await exec(
         tx,
-        `UPDATE merge_check_entries SET status='testing', batch_id=$2, started_at=COALESCE(started_at, $3), event_seq=$4
+        `UPDATE merge_check_entries SET status='testing', batch_id=$2, started_at=COALESCE(started_at, $3), progress_at=$3,
+            event_seq=$4
           WHERE id = ANY($1::uuid[]) AND status IN ('queued', 'testing')`,
         [p.entryIds, p.batchId, p.at, e.seq.toString()],
       );
@@ -81,6 +82,7 @@ export const mergeCheckProjectors: Record<string, Projector> = {
         WHERE id=$1 AND status='running'`,
       [p.batchId, p.at, p.baseSha, p.deadlineAt, e.seq.toString()],
     );
+    await exec(tx, `UPDATE merge_check_entries SET progress_at=$2 WHERE batch_id=$1`, [p.batchId, p.at]);
   },
   MergeCheckBatchFinished: async (tx, e) => {
     const p = ev<'MergeCheckBatchFinished'>(e).payload;
@@ -107,6 +109,7 @@ export const mergeCheckProjectors: Record<string, Projector> = {
         e.seq.toString(),
       ],
     );
+    await exec(tx, `UPDATE merge_check_entries SET progress_at=$2 WHERE batch_id=$1`, [p.batchId, p.at]);
     if (!lane || !p.baseTree) return;
     for (const r of p.baseResults ?? [])
       await exec(
@@ -132,9 +135,10 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     const p = ev<'MergeCheckEntryRequeued'>(e).payload;
     await exec(
       tx,
-      `UPDATE merge_check_entries SET status='queued', batch_cap=$2, attempts=$3, note=$4, landing_id=NULL, event_seq=$5
+      `UPDATE merge_check_entries SET status='queued', batch_cap=$2, attempts=$3, note=$4, landing_id=NULL, event_seq=$5,
+          progress_at=$6
         WHERE id=$1 AND status IN ('queued', 'testing', 'green', 'landing')`,
-      [p.entryId, p.batchCap, p.attempts, p.note, e.seq.toString()],
+      [p.entryId, p.batchCap, p.attempts, p.note, e.seq.toString(), e.createdAt],
     );
     // a landing that did not happen: the card waits in the queue again
     await exec(
@@ -149,13 +153,14 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE merge_check_entries SET status='landing', landing_id=$2, result=COALESCE($3::jsonb, result), event_seq=$4,
-              covered_suites=$5::jsonb
+          progress_at=$5, covered_suites=$6::jsonb
         WHERE id = ANY($1::uuid[]) AND status IN ('testing', 'green', 'landing')`,
       [
         p.entryIds,
         p.landingId,
         p.result ? JSON.stringify(p.result) : null,
         e.seq.toString(),
+        p.at,
         p.coveredSuites ? JSON.stringify(p.coveredSuites) : null,
       ],
     );
@@ -211,16 +216,17 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     const p = ev<'MergeCheckLanePaused'>(e).payload;
     await exec(
       tx,
-      `INSERT INTO merge_check_lanes (project_id, repo_id, branch, paused, reason, event_seq) VALUES ($1,$2,$3,true,$4,$5)
-       ON CONFLICT (project_id, repo_id, branch) DO UPDATE SET paused=true, reason=$4, event_seq=$5`,
-      [p.projectId, p.repoId, p.branch, p.reason, e.seq.toString()],
+      `INSERT INTO merge_check_lanes (project_id, repo_id, branch, paused, reason, pause_cause, event_seq)
+       VALUES ($1,$2,$3,true,$4,$6,$5)
+       ON CONFLICT (project_id, repo_id, branch) DO UPDATE SET paused=true, reason=$4, pause_cause=$6, event_seq=$5`,
+      [p.projectId, p.repoId, p.branch, p.reason, e.seq.toString(), p.cause ?? null],
     );
   },
   MergeCheckLaneResumed: async (tx, e) => {
     const p = ev<'MergeCheckLaneResumed'>(e).payload;
     await exec(
       tx,
-      `UPDATE merge_check_lanes SET paused=false, reason=NULL, event_seq=$4 WHERE project_id=$1 AND repo_id=$2 AND branch=$3`,
+      `UPDATE merge_check_lanes SET paused=false, reason=NULL, pause_cause=NULL, event_seq=$4 WHERE project_id=$1 AND repo_id=$2 AND branch=$3`,
       [p.projectId, p.repoId, p.branch, e.seq.toString()],
     );
     // the waiting cards get their tries again: the cause was fixed outside the queue

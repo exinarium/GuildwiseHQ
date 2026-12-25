@@ -3,6 +3,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
 import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 // DevOps on Codex stays refused until the runner can read and check every command Codex sends through its JavaScript `exec`
 // tool on a real Codex (the real-program proof on a devbox). The server refuses to move the DevOps engineer onto Codex with
@@ -92,15 +93,17 @@ async function askDevops(summary: string): Promise<string> {
 
 /** Waits until the request has left the queue; keeps Codex reported as available while it waits (the runner reports too). */
 async function leftQueue(id: string, timeoutMs = 120_000): Promise<RequestRow> {
-  const deadline = Date.now() + timeoutMs;
-  let last = await requestById(id);
-  while (Date.now() < deadline) {
-    last = await requestById(id);
-    if (last.status !== 'queued') return last;
-    await codexAvailable();
-    await new Promise((r) => setTimeout(r, 1_000));
-  }
-  return last;
+  return withWaitBudget(timeoutMs, async () => {
+    const deadline = Date.now() + timeoutMs;
+    let last = await requestById(id);
+    while (Date.now() < deadline) {
+      last = await requestById(id);
+      if (last.status !== 'queued') return last;
+      await codexAvailable();
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    return last;
+  });
 }
 
 test.beforeAll(async ({ browser }) => {

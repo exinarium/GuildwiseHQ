@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { cardMessage } from '../src/commands/common.ts';
+import { provisionPass, testDeployPass } from '../src/commands/test-environments.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import {
@@ -277,5 +279,128 @@ describe('the tester gate has no escapes in the lean team flow', () => {
     await q(`UPDATE cards SET test_deploy_state='skipped' WHERE id=$1`, [card.id]);
     const made3 = await dispatcher().runPass();
     expect(made3.filter((m) => m.cardId === card.id)).toHaveLength(1);
+  });
+});
+
+describe('Test deploy: no rebase, one restart, then the review lapses', () => {
+  const ctx = () => w.t.app.ctx;
+  beforeEach(async () => {
+    // an earlier test of this file takes 'runs:3' away from the runner
+    await q(
+      `UPDATE workstation_capabilities SET max_run_environments=3, env_full_at=NULL,
+              capabilities = CASE WHEN 'runs:3' = ANY(capabilities) THEN capabilities ELSE array_append(capabilities, 'runs:3') END`,
+    );
+  });
+  const messagesWith = async (cardId: string, like: string) =>
+    q(`SELECT * FROM thread_messages WHERE thread_id=$1 AND body LIKE $2`, [cardId, like]);
+  const restartNotes = (cardId: string) => messagesWith(cardId, '%restarted at the reviewed commit%');
+  const lapseNotes = (cardId: string) => messagesWith(cardId, '%goes back to Review at%');
+
+  /** Brings the environment of the card up at `sha`, healthy, and runs one dispatcher pass. */
+  const healthyAt = async (cardId: string, sha: string) => {
+    const env = await envOf(cardId);
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: sha }] });
+    await dispatcher().run();
+    await r.barrier();
+    return env;
+  };
+
+  it('an environment started by provisionPass after a full testDeployPass holds no rebaseCard', async () => {
+    const card = await cardInTestDeploy();
+    const before = startFrames().length;
+    const [{ max }] = await q('SELECT max_run_environments AS max FROM workstation_capabilities LIMIT 1');
+    try {
+      await q('UPDATE workstation_capabilities SET max_run_environments=0, env_full_at=NULL');
+      await testDeployPass(ctx());
+      await r.barrier();
+      expect(startFrames().length).toBe(before);
+      // a place comes free before the second pass of the same round
+      await q('UPDATE workstation_capabilities SET max_run_environments=1, env_full_at=NULL');
+      await provisionPass(ctx());
+      await r.barrier();
+      const env = await envOf(card.id);
+      expect(env).toMatchObject({ purpose: 'test', card_id: card.id });
+      const frame = (await r.waitFor(
+        'command',
+        (f) => f.command === 'run.start' && f.payload.envId === env.id,
+      )) as any;
+      expect(startFrames().length).toBe(before + 1);
+      // test_deploy has no env_strict: the server stage itself keeps the reviewed commit
+      expect(frame.payload.rebaseCard).toBeUndefined();
+    } finally {
+      await q('UPDATE workstation_capabilities SET max_run_environments=$1, env_full_at=NULL', [max]);
+    }
+  });
+
+  it('restarts once, then stops the environment and sends the card back to Review; a new approval goes through', async () => {
+    const card = await cardInTestDeploy();
+    await dispatcher().run();
+    await r.barrier();
+    // the branch moved after the review: every environment runs SHA2
+    const env1 = await healthyAt(card.id, SHA2);
+    await r.waitFor('command', (f) => f.command === 'run.stop' && f.payload.envId === env1.id);
+    expect(await restartNotes(card.id)).toHaveLength(1);
+    expect((await restartNotes(card.id))[0].data.testDeployRestartOf).toBe(SHA1);
+    await status(env1.id, 'failed', { endReason: 'failed' });
+
+    await dispatcher().run();
+    await r.barrier();
+    const env2 = await envOf(card.id);
+    expect(env2.id).not.toBe(env1.id);
+    await healthyAt(card.id, SHA2);
+
+    const row = await cardRow(card.id);
+    expect(row).toMatchObject({ stage: 'review', head_sha: SHA2, reviewed_sha: null, review_approvals: 0 });
+    expect(row.build_evidence.sha).toBe(SHA2);
+    expect((await q('SELECT * FROM run_environments WHERE id=$1', [env2.id]))[0].stop_cause).toBe(
+      'card_left_test',
+    );
+    expect(
+      await q(`SELECT 1 FROM events WHERE type='TestDeployReviewLapsed' AND payload->>'cardId'=$1`, [
+        card.id,
+      ]),
+    ).toHaveLength(1);
+    const lapse = await lapseNotes(card.id);
+    expect(lapse).toHaveLength(1);
+    expect(lapse[0].data.testDeployLapseOf).toBe(SHA1);
+    expect(await restartNotes(card.id)).toHaveLength(1);
+    expect(await q(`SELECT 1 FROM desk_items WHERE card_id=$1`, [card.id])).toHaveLength(0);
+
+    // further passes start nothing for the card
+    const frames = startFrames().length;
+    await dispatcher().run();
+    await dispatcher().run();
+    await r.barrier();
+    expect(startFrames().length).toBe(frames);
+
+    // a new approval of the present commit goes through Test deploy to Test, with no restart
+    await status(env2.id, 'stopped', { endReason: 'verdict' });
+    await p.runAt('Rex', verdict('approve'), {}, SHA2);
+    expect((await cardRow(card.id)).stage).toBe('test_deploy');
+    await dispatcher().run();
+    await r.barrier();
+    const env3 = await healthyAt(card.id, SHA2);
+    expect(env3.id).not.toBe(env2.id);
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'the card to reach Test');
+    expect(startFrames().length).toBe(frames + 1);
+    expect(await restartNotes(card.id)).toHaveLength(1);
+    expect(await lapseNotes(card.id)).toHaveLength(1);
+  }, 180_000);
+
+  it('a card already in the loop (old restart notes, no marker) lapses at once, with no further restart', async () => {
+    const card = await cardInTestDeploy();
+    const row = await cardRow(card.id);
+    const old = `Test deploy: the environment runs ${SHA2.slice(0, 10)} but ${SHA1.slice(0, 10)} was reviewed; it is restarted at the reviewed commit.`;
+    await ctx().store.append([1, 2, 3].map(() => cardMessage(row, { kind: 'system' }, 'system', old)));
+    await dispatcher().run();
+    await r.barrier();
+    const env = await healthyAt(card.id, SHA2);
+    expect((await q('SELECT * FROM run_environments WHERE id=$1', [env.id]))[0].stop_cause).toBe(
+      'card_left_test',
+    );
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'review', head_sha: SHA2 });
+    expect(await lapseNotes(card.id)).toHaveLength(1);
+    expect(await restartNotes(card.id)).toHaveLength(3);
   });
 });

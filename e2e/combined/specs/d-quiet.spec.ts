@@ -35,7 +35,7 @@ let host: Host;
 let remote: Remote;
 let page: ApprovalsPage;
 let projectId: string;
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 const scratch = join(E2E_DIR, 'combined', 'd-scratch');
 
 test.afterAll(async () => {
@@ -146,10 +146,15 @@ test('[D3] a changed job asks again, a local No ends it, and a stale yes is refu
   const stale = await page.approve(again[0]?.id as string, 'f'.repeat(64));
   expect(stale.status, JSON.stringify(stale.json)).toBe(409);
   expect((await waiting()).length, 'the item still waits after a stale yes').toBe(1);
-  // a local No ends the request: no retry, no second hold
+  // a local No ends the request the way a Cancel on the website does (51c58eb43): cancelled, by the workstation; no retry,
+  // no second hold
   const r = await page.deny(again[0]?.id as string);
   expect(r.status, JSON.stringify(r.json)).toBe(200);
-  expect((await waitRequest(req, 'refused', (x) => TERMINAL(x?.status), 60_000))?.status).toBe('failed');
+  expect((await waitRequest(req, 'refused', (x) => TERMINAL(x?.status), 60_000))?.status).toBe('cancelled');
+  expect(
+    (await q<{ cancel_source: string }>(`SELECT cancel_source FROM devops_requests WHERE id=$1`, [req]))[0]
+      ?.cancel_source,
+  ).toBe('workstation');
   const shifts = (await shiftsOfRequest(req)).length;
   await advanceClock(10 * 60_000);
   const sentinel = await sendDevopsRequest(api, host.workstationId, 'look at the load');
