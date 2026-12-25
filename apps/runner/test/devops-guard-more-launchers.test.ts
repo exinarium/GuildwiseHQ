@@ -66,6 +66,11 @@ const ROWS: Array<[string, (p: string, a: string) => string, Want]> = [
     { rule: 'wrapper_option', names: 'valgrind' },
   ],
   [
+    'valgrind --xml-socket',
+    (p, a) => `valgrind --xml=yes --xml-socket=127.0.0.1:1500 ${p} ${a}`,
+    { rule: 'wrapper_option', names: 'valgrind' },
+  ],
+  [
     'valgrind --tool path',
     (p, a) => `valgrind --tool=/tmp/t ${p} ${a}`,
     { rule: 'wrapper_option', names: 'valgrind' },
@@ -106,6 +111,50 @@ const ROWS: Array<[string, (p: string, a: string) => string, Want]> = [
     { rule: 'wrapper_refused', names: 'perf sched' },
   ],
   ['perf daemon start', () => 'perf daemon start', { rule: 'runs_later', names: 'perf daemon' }],
+  // perf matches record by prefix; stat record, the other record subcommands, lock contention -b and script run a workload
+  [
+    'perf stat record',
+    (p, a) => `perf stat record ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf stat record' },
+  ],
+  [
+    'perf stat -e record',
+    (p, a) => `perf stat -e cycles record ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf stat record' },
+  ],
+  [
+    'perf stat rec',
+    (p, a) => `perf stat rec ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf stat record' },
+  ],
+  ['perf sched rec', (p, a) => `perf sched rec ${p} ${a}`, { rule: 'wrapper_refused', names: 'perf sched' }],
+  ['perf c2c rec --', (p, a) => `perf c2c rec -- ${p} ${a}`, { rule: 'wrapper_refused', names: 'perf c2c' }],
+  ['perf lock reco', (p, a) => `perf lock reco ${p} ${a}`, { rule: 'wrapper_refused', names: 'perf lock' }],
+  [
+    'perf lock contention -b --',
+    (p, a) => `perf lock contention -b -- ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf lock contention' },
+  ],
+  [
+    'perf lock con --use-bpf',
+    (p, a) => `perf lock con -a --use-bpf ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf lock contention' },
+  ],
+  [
+    'perf lock con -ab',
+    (p, a) => `perf lock con -ab ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf lock contention' },
+  ],
+  [
+    'perf script record',
+    (p, a) => `perf script record rwtop ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf script' },
+  ],
+  [
+    'perf script <script>',
+    (p, a) => `perf script rwtop ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf script' },
+  ],
   // daemonize
   ['daemonize', (p, a) => `daemonize -c /tmp -o /tmp/o /usr/bin/${p} ${a}`, 'inner'],
   ['daemonize -E', (p, a) => `daemonize -E A=b /usr/bin/${p} ${a}`, 'inner'],
@@ -256,6 +305,12 @@ const ALLOWED = [
   'perf list',
   'perf --version',
   'perf script',
+  'perf script -i perf.data -F comm,pid',
+  'perf script --header',
+  'perf sched latency',
+  'perf lock contention -i perf.data',
+  'perf lock report',
+  'perf stat report',
   'perf daemon --help',
   'dbus-run-session --version',
   'dbus-run-session ls',

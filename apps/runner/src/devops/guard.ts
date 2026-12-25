@@ -3848,7 +3848,7 @@ const VALGRIND_TOOLS = new Set([
   'exp-bbv',
 ]);
 /** GWP-683: valgrind options that start or reach another program. */
-const VALGRIND_RUNS = new Set(['--db-command', '--db-attach', '--log-socket']);
+const VALGRIND_RUNS = new Set(['--db-command', '--db-attach', '--log-socket', '--xml-socket']);
 
 /**
  * GWP-683: valgrind's own rule (coregrind/launcher-linux.c): every leading `-` word is one option, its value attached with
@@ -4051,18 +4051,44 @@ const PERF_STAT: WrapperSpec = {
 };
 /** GWP-683: perf subcommands that start a command the guard does not parse. */
 const PERF_RUNS = new Set(['trace', 'ftrace', 'kvm', 'iostat']);
-/** GWP-683: perf subcommands whose `record` starts a command. */
-const PERF_RECORDS = new Set([
-  'sched',
-  'lock',
-  'mem',
-  'c2c',
-  'kmem',
-  'kwork',
-  'timechart',
-  'trace',
-  'script',
+/** GWP-683: perf subcommands whose `record` starts a command (perf matches `rec`, `reco`, ... by prefix). */
+const PERF_RECORDS = new Set(['sched', 'lock', 'mem', 'c2c', 'kmem', 'kwork', 'timechart', 'trace']);
+/** GWP-683: the words `perf script` may carry while it only prints a recorded file. */
+const PERF_SCRIPT_FLAGS = new Set([
+  '-f',
+  '--force',
+  '-v',
+  '--verbose',
+  '-D',
+  '--dump-raw-trace',
+  '--header',
+  '--header-only',
+  '-h',
+  '--help',
+  '-l',
+  '--list',
 ]);
+const PERF_SCRIPT_VALUES = new Set(['-i', '--input', '-F', '--fields']);
+
+/** GWP-683: true when `perf script` only prints a recorded file (no script, no `record`/`report`, no workload). */
+function perfScriptReadOnly(rest: readonly string[]): boolean {
+  for (let j = 0; j < rest.length; j++) {
+    const w = rest[j] as string;
+    if (PERF_SCRIPT_FLAGS.has(w)) continue;
+    if (/^--(input|fields)=/.test(w)) continue;
+    if (PERF_SCRIPT_VALUES.has(w) && j + 1 < rest.length) {
+      j++;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+/** GWP-683: `perf lock con*` runs a workload with `-b` / `--use-bpf`; refuse any word that may carry that flag. */
+function perfLockBpf(rest: readonly string[]): boolean {
+  return rest.some((w) => w.startsWith('--use-b') || (/^-[^-]/.test(w) && w.includes('b')));
+}
 
 /** GWP-683: `perf [-P] SUBCOMMAND ...`: `record` and `stat` are wrappers; the subcommands that run a command otherwise are refused. */
 function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
@@ -4079,6 +4105,9 @@ function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
     const name = `perf ${sub}`;
     const p = parseWrapper(name, sub === 'record' ? PERF_RECORD : PERF_STAT, words, i);
     if ('bad' in p) return wrapperOption(p.bad, name);
+    // `perf stat rec[ord]` records a workload with options the stat table does not hold
+    if (sub === 'stat' && /^rec/.test(words[p.next] ?? ''))
+      return wrapperRefused('perf stat record', 'use `perf record` or `perf stat` in front of the command');
     if (p.noCommand) return ok();
     for (const v of p.values) {
       // older perf compiled a BPF event source with clang
@@ -4097,8 +4126,16 @@ function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
     if (words.slice(i + 1).every((w) => ['-h', '--help'].includes(w)) && i + 1 < words.length) return ok();
     return runsLater('perf daemon', 'it starts sessions in the background that outlive the command');
   }
-  if (PERF_RECORDS.has(sub) && words.slice(i + 1).includes('record'))
+  const rest = words.slice(i + 1);
+  if (PERF_RECORDS.has(sub) && rest.some((w) => w.startsWith('rec')))
     return wrapperRefused(`perf ${sub} record`, 'use `perf record` or `perf stat` in front of the command');
+  if (sub === 'lock' && rest.some((w) => w.startsWith('con')) && perfLockBpf(rest))
+    return wrapperRefused('perf lock contention', 'with `-b` it starts the command after its options');
+  if (sub === 'script' && !perfScriptReadOnly(rest))
+    return wrapperRefused(
+      'perf script',
+      'a script, `record` or a command after it runs code the guard cannot read',
+    );
   return ok();
 }
 
