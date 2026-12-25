@@ -120,15 +120,9 @@ describe('the full prompt of a read-only scan names only commands the scan guard
     expect(isReadOnlyScan(msg)).toBe(false);
     const { instructions } = shiftTexts(msg, msg.brief);
     expect(instructions).toContain(builtin.instructions);
-    for (const c of [
-      'devops-approval',
-      'repo create',
-      'hygiene run',
-      'git connect',
-      'card comment',
-      'run info',
-    ])
+    for (const c of ['devops-approval', 'repo create', 'git connect', 'card comment', 'run info'])
       expect(instructions).toContain(`aom ${c}`);
+    expect(instructions).toContain('## Repository hygiene');
     // and the check above would catch them
     expect(refusedMentions(instructions).length).toBeGreaterThan(3);
     expect(shiftTexts(msg, msg.brief, CLONES).prompt).toContain('aom git fetch --repo');

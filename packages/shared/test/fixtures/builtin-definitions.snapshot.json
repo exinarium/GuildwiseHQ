@@ -56,8 +56,8 @@
   {
     "kind": "role",
     "key": "devops",
-    "version": 11,
-    "sha256": "d045d346ca987db2d4c91e9050424f6e813a7ddd376d3394145f8c8aacc66d14"
+    "version": 12,
+    "sha256": "ee96eb636b6e5a7b6c7bb929d2b23971edef2148f816806fd794683443bb1567"
   },
   {
     "kind": "role",

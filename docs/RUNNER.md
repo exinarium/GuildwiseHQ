@@ -1603,11 +1603,8 @@ aom card attachments [<REF>]                            # copy a card's attached
 aom org ...                                            (design chat: draft roles/workflows; role/workflow drafts take --json, --file or --file - too)
 ```
 
-**DevOps shifts (repository hygiene requests):**
-```sh
-aom hygiene run [--note "<text>"]                      tidy the project repositories listed in the request, then end the request
-```
-See "Repository hygiene" below.
+**Repository hygiene requests** start no DevOps session: the runner tidies the repositories itself as a fixed routine
+(see "Repository hygiene" below).
 
 **Scout/curator shifts (Feed, Digest):**
 ```sh
@@ -4291,9 +4288,10 @@ autocommit.
 ### Repository hygiene (DevOps)
 
 Once a day per workstation (the cadence is set on the Workstations page, `AOM_HYGIENE_SCHEDULE` on the server turns the
-schedule off) and on "Run hygiene now", the server sends the DevOps engineer a request listing the workstation's project
-repositories: local path, remote and working branch (the active phase's, else the repository's). The engineer runs
-`aom hygiene run`; the runner's own git code, running as your user with your git credentials, then for each repository:
+schedule off) and on "Run hygiene now", the server sends the workstation a repository hygiene request listing the
+project repositories: local path, remote and working branch (the active phase's, else the repository's). The runner does
+not start a DevOps session for it: its own git code, a fixed routine with its own approval ("Tidy the code folders every
+day" on Approvals on this computer), runs as your user with your git credentials, and for each repository:
 
 - fetches `origin`, lists the branches (agent branches under the project's prefix, `guildwise/...` or the legacy `aom/...`, left out);
 - **working branch not confirmed** (`project_repos.working_branch` is empty): does nothing else. It does not commit,
@@ -4345,8 +4343,8 @@ repositories: local path, remote and working branch (the active phase's, else th
 It never force-pushes, resets or discards anything. What it cannot resolve (a conflict, a branch that is not there, an
 authentication failure, a missing clone) is reported and becomes a signal in the
 BA's daily report; it closes when a later run finds the repository in order. The commands that changed something are
-logged in the request's record (`aom devops-done`). The DevOps agent may `git push` from its own shell (owner decision: it is the workstation-management agent);
-the push in `aom hygiene run` is still done by the runner, not by the model.
+logged in the request's record (`devops_done`). The DevOps agent may `git push` from its own shell (owner decision: it is the workstation-management agent);
+the pushes of the tidy-up are the runner's, not the model's.
 
 #### Builders may rebase in their own worktree
 

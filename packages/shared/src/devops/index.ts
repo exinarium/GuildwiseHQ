@@ -40,7 +40,7 @@ export { type DevOpsRuntimeRefusal, DevOpsRuntimeRefusalSchema } from './runtime
 export const DevopsDoneDataSchema = z.object({
   summary: z.string().min(1).max(20000),
   commands: z.array(z.string()).default([]),
-  /** Repository hygiene (`aom hygiene run`): what was done and found per repository. */
+  /** Repository hygiene, run by the runner: what was done and found per repository. */
   hygiene: HygieneReportSchema.optional(),
   /** Set by the runner only: what it did with a conflict resolution. */
   conflictMove: ConflictMoveSchema.optional(),
@@ -325,7 +325,7 @@ export const DevopsShiftSchema = z.object({
       workingBranch: z.string().max(300),
     })
     .optional(),
-  /** Repository hygiene: the repositories of this workstation to tidy (see `aom hygiene run`). */
+  /** Repository hygiene: the repositories of this workstation to tidy (repository hygiene, run by the runner). */
   hygiene: HygieneSpecSchema.optional(),
   /** A `run` request: the environment to bring up (see `aom run`). */
   run: DevopsRunSchema.optional(),

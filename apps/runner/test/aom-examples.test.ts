@@ -8,12 +8,6 @@ import { AOM_VERBS, type AomContext, checkLooseWords, parseArgs, runAom } from '
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 
-/** Shown in the docs but not a verb of this version, with the reason. */
-const NOT_VERBS: Record<string, string> = {
-  hygiene:
-    'documented (DevOps prompt, docs/RUNNER.md) but no verb exists in this version: a separate follow-up',
-};
-
 function files(dir: string, keep: (path: string) => boolean): string[] {
   const abs = join(ROOT, dir);
   if (!existsSync(abs)) return [];
@@ -168,7 +162,7 @@ describe('every aom example shown to agents is accepted', () => {
       for (const example of extractExamples(text)) {
         for (const form of normalise(example)) {
           const verb = words(form)[1];
-          if (!verb || !/^[a-z][a-z0-9-]*$/.test(verb) || NOT_VERBS[verb]) continue;
+          if (!verb || !/^[a-z][a-z0-9-]*$/.test(verb)) continue;
           if (!AOM_VERBS.includes(verb)) {
             unknownVerbs.push(`${file}: ${example}`);
             continue;
