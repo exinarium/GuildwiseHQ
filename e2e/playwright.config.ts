@@ -76,6 +76,9 @@ const config = defineConfig({
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     // Ada sends DevOps and follows it: her request is closed with the outcome on the card; offline DevOps wakes her once
     { name: 'ada-devops-follow', testMatch: 'ada-devops-follow.spec.ts', dependencies: ['auth'] },
+    // The owner's word: Ada decides on the Desk only on the owner's typed message; its own owner and a scripted computer
+    // that speaks the runner protocol for Ada (no runner process).
+    { name: 'owner-word', testMatch: 'owner-word.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
