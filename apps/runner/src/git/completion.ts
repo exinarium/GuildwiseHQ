@@ -51,6 +51,7 @@ import {
   pushFrom,
   withMergeRepo,
 } from './merge-repo.ts';
+import { isAncestor } from './merged.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
 import { withRepoLock } from './repo-lock.ts';
@@ -209,6 +210,13 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
       headSha: head,
       error: `the card branch is at ${head.slice(0, 10)} but ${p.expectedSha.slice(0, 10)} was reviewed`,
     };
+  // A cancelled card's commit the branch was built on never lands through it.
+  for (const x of p.excludedCommits ?? [])
+    if (head && (await isAncestor(wt, x.sha, head)))
+      return fail(
+        action,
+        `${p.ref}'s branch carries commit ${x.sha.slice(0, 12)} of cancelled ${x.ref}: it is rebuilt without that commit before it lands. Nothing was landed`,
+      );
   {
     await knowClone(wt);
     const rec = await latestTip(wt, `refs/heads/${p.branchName}`);

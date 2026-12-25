@@ -22,6 +22,8 @@ import {
   type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
+  type CardRebuildPayload,
+  type CardRebuildResult,
   type CardRestackPayload,
   type CardRestackResult,
   CEO_DIAGNOSTICS_CAPABILITY,
@@ -390,6 +392,7 @@ import {
   TipStore,
   tipStore,
 } from './git/pushable-tips.ts';
+import { rebuildWithout } from './git/rebuild.ts';
 import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
@@ -2251,6 +2254,35 @@ export class Runner {
     if (refusal) return { ok: false, error: refusal };
     try {
       return await restackCard({
+        worktree,
+        repoPath: repo.localPath,
+        payload: { ...p, signOff: p.signOff || signOffFor(p.postAs, p.remoteUrlNormalized) },
+        commitAs: p.commitAs ?? null,
+        postAs: boundPostAsFor(p.postAs, p.remoteUrlNormalized, this.appProbe),
+        ...(p.postAs ? { auth: scope.auth } : {}),
+      });
+    } catch (err) {
+      if (err instanceof AppIdentityError) return { ok: false, error: appIdentityWire(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * `card.rebuild` (a cancelled dependency): rebuilds a card's branch on the working branch without the cancelled card's
+   * commit. Like `card.restack`, a shift working in the worktree is never disturbed: the answer is `busy`.
+   */
+  private async rebuild(p: CardRebuildPayload): Promise<CardRebuildResult> {
+    const repo = await this.findRepo(p.remoteUrlNormalized);
+    if (!repo) return { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` };
+    const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
+    if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
+    if (!existsSync(worktree))
+      return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+    const scope = this.scopeFor(p.postAs);
+    const refusal = appOriginRefusal(scope, repo.remoteUrl);
+    if (refusal) return { ok: false, error: refusal };
+    try {
+      return await rebuildWithout({
         worktree,
         repoPath: repo.localPath,
         payload: { ...p, signOff: p.signOff || signOffFor(p.postAs, p.remoteUrlNormalized) },
@@ -7119,6 +7151,8 @@ export class Runner {
         done(true, await this.vaults.merge(CommandPayloadSchemas['vault.merge'].parse(payload)));
       } else if (command === 'card.restack') {
         done(true, await this.restack(CommandPayloadSchemas['card.restack'].parse(payload)));
+      } else if (command === 'card.rebuild') {
+        done(true, await this.rebuild(CommandPayloadSchemas['card.rebuild'].parse(payload)));
       } else if (command === 'finalize.execute') {
         const p = CommandPayloadSchemas['finalize.execute'].parse(payload);
         const repo = await this.findRepo(p.remoteUrlNormalized);

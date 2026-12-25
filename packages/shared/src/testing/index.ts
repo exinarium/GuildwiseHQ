@@ -212,6 +212,13 @@ export const FinalizeExecutePayloadSchema = z.object({
    * refuses to land it (the server never sends it; defence in depth).
    */
   stack: z.object({ baseCardRef: z.string(), baseSha: z.string().max(64) }).optional(),
+  /**
+   * Commits of a cancelled card the card branch was built on: the runner refuses to land a branch that still carries one
+   * (the branch is rebuilt without it first).
+   */
+  excludedCommits: z
+    .array(z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/), ref: z.string() }))
+    .optional(),
 });
 export type FinalizeExecutePayload = z.infer<typeof FinalizeExecutePayloadSchema>;
 

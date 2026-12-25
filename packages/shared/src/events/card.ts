@@ -22,6 +22,7 @@ import { AccountKeySchema } from '../claude/accounts.ts';
 import { StoredDesignSizingSchema } from '../projects/size-verdict.ts';
 import { TEST_REWORK_NOTE_MAX } from '../testing/index.ts';
 import { defineEvent, Id, Note, Stage } from './define.ts';
+import { DeskActorSchema } from './desk.ts';
 
 const Fields = z.record(z.string(), z.unknown());
 
@@ -468,6 +469,85 @@ export const cardEvents = [
       detail: z.string().max(2000).default(''),
       /** False: no back-off (the runner was busy, or the answer was for an older request); the pass asks again. */
       backoff: z.boolean().optional(),
+    }),
+  ),
+  /**
+   * A card this card depends on was cancelled: one decision per dependent card (drop the dependency, rebuild from the
+   * working branch, wait for a replacement, cancel). The card waits at every stage until it is taken. `builtOnSha`: the
+   * cancelled card's commit this card's branch carries (built ahead on it, directly or through `viaCardId`), never to land.
+   * `exclusionOnly`: the card has no edge to the cancelled card but carries its commit through its stack (no decision).
+   */
+  defineEvent(
+    'DependencyDecisionOpened',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      cancelledCardId: Id,
+      kind: DependencyKind,
+      builtOnSha: z.string().min(7).max(64).nullable(),
+      viaCardId: Id.nullable(),
+      exclusionOnly: z.boolean().optional(),
+    }),
+  ),
+  /** Ada or the owner chose how the dependent card goes on after the card it depended on was cancelled. */
+  defineEvent(
+    'DependencyDecisionTaken',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      cancelledCardId: Id,
+      choice: z.enum(['drop', 'rebuild', 'replace', 'cancel']),
+      replacementCardId: Id.optional(),
+      by: DeskActorSchema,
+    }),
+  ),
+  /** The decision is no longer needed (the cancelled card was reopened, the dependency removed, or the card closed). */
+  defineEvent(
+    'DependencyDecisionSuperseded',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      reason: z.enum(['reopened', 'edited', 'card_closed']),
+    }),
+  ),
+  /** The runner was asked to rebuild the card branch on the working branch without the cancelled card's commit. */
+  defineEvent(
+    'CardBranchRebuildRequested',
+    z.object({
+      cardId: Id,
+      decisionId: Id,
+      withoutSha: z.string().min(7).max(64),
+      onto: z.literal('working'),
+    }),
+  ),
+  /**
+   * The runner's answer to a rebuild: `rebased` (the card's own commits replayed onto the working branch), `reset` (they
+   * conflicted: the branch starts again from the working branch, `kept` lists the commits to redo) or `failed` (the
+   * branch is unchanged; the card stays held and the owner decides).
+   */
+  defineEvent(
+    'CardBranchRebuilt',
+    z.object({
+      cardId: Id,
+      decisionId: Id,
+      outcome: z.enum(['rebased', 'reset', 'failed']),
+      head: z.string().min(7).max(64).optional(),
+      kept: z.array(z.string().max(300)).default([]),
+      error: z.string().max(2000).optional(),
+    }),
+  ),
+  /**
+   * A taken `rebuild` or `replace` decision could not be carried out: the branch rebuild failed (`rebuild_failed`) or
+   * could not be asked for (`rebuild_not_possible`: no home workstation, repository or branch). The decision is open
+   * again, the card stays held, and its desk question is reopened for the owner (rebuild again, replace or cancel).
+   */
+  defineEvent(
+    'DependencyDecisionReopened',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      reason: z.enum(['rebuild_failed', 'rebuild_not_possible']),
+      error: z.string().max(2000).optional(),
     }),
   ),
   /**

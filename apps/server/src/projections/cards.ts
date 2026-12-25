@@ -10,7 +10,7 @@ import {
 import { mergeRisk, type StoredRisk } from '../commands/review-risk.ts';
 import { exec, one, type Row, rows as selectRows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
-import { actsAsSql, landedSql } from '../dispatcher/dependencies.ts';
+import { actsAsSql, decisionHoldSql, landedSql } from '../dispatcher/dependencies.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 import { designActivity, designGateDecided } from './design-approval.ts';
 import { getCard, leaseExpiry, mutateCard, recordTransition } from './util.ts';
@@ -272,6 +272,8 @@ export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> 
       WHERE c.status = 'held' AND c.claim_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
                          WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')})
+        -- nor while a cancelled dependency waits for a decision (or its branch is rebuilt without that card's code)
+        AND NOT ${decisionHoldSql('c')}
       ORDER BY c.number`,
   );
   for (const c of held)

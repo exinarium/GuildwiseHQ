@@ -58,6 +58,7 @@ import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
 import { applyAccountEnsureResult, queueMissingAccountEnsures } from '../commands/claude-accounts.ts';
 import { cardMessage, SYSTEM_ACTOR, userScope } from '../commands/common.ts';
+import { applyRebuildResult } from '../commands/dependency-decisions.ts';
 import { designRpc } from '../commands/design-rpc.ts';
 import {
   alignDevopsRuntime,
@@ -744,6 +745,10 @@ export class RunnerHandlers {
       // Terminal: a busy or failed update is asked again by the stack pass (build ahead).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyRestackResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'card.rebuild') {
+      // Terminal: a busy rebuild is asked again by its result handler (a cancelled dependency).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRebuildResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'outbound.post') {
       // Terminal like finalize: posted, or a failure that lands on the desk (the manager retries from the card).
       await finishOutboundCommand(this.ctx, msg.commandId);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DependencyWaitSchema } from '../cards/dependency-wait.ts';
 import { CardStatus, CardType, RiskTier } from '../cards/types.ts';
 import { Seniority } from '../roles/schema.ts';
 import { IsoTime } from './common.ts';
@@ -14,6 +15,8 @@ export const WorkabilitySchema = z.object({
   reason: z.string().optional(),
   /** Refs of the unlanded cards an order holds this card for (a `blocked` verdict; it moves on its own when they land). */
   waitsFor: z.array(z.string()).optional(),
+  /** On which dependencies the card waits, what it awaits from each and since when (a dependency hold only). */
+  dependencyWait: DependencyWaitSchema.optional(),
   /** What to hire to fix a `blocked` card: the HR board's Hire form is prefilled with it. */
   hire: z.object({ roleKey: z.string(), seniority: Seniority.optional() }).optional(),
   /** Set when the cause is a project setting (a working branch the runner rejected): the tab to open in project settings. */

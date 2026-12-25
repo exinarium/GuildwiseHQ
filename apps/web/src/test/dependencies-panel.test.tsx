@@ -128,3 +128,73 @@ describe('dependencies on the card page', () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe('on what the card waits and since when', () => {
+  const now = new Date('2026-12-24T16:07:00Z');
+  const since = '2026-12-24T14:02:00Z';
+  const wait = (awaited: 'landed' | 'review' | 'update' | 'decision', kind: 'code' | 'order' = 'code') => ({
+    since,
+    reason: 'Waiting',
+    on: [{ cardId: ID(1), ref: 'P5-14', title: 'Base work', kind, awaited, since }],
+  });
+
+  it('shows what is awaited from each dependency, its kind, and since when with the elapsed time', () => {
+    render(<DependenciesPanel card={card([dep({})])} wait={wait('review')} now={now} />);
+    const line = screen.getByTestId('dependency-line').textContent ?? '';
+    expect(line).toContain('waiting for P5-14 to pass review (needs the code)');
+    expect(line).toContain('Base work');
+    expect(screen.getByTestId('dependency-since').textContent).toBe('since 24 Dec 14:02 UTC (2 h 5 min)');
+  });
+
+  it('a cancelled dependency waits for Ada, and once decided it no longer counts as landed', () => {
+    const { unmount } = render(
+      <DependenciesPanel card={card([dep({ status: 'cancelled' })])} wait={wait('decision')} now={now} />,
+    );
+    const line = screen.getByTestId('dependency-line').textContent ?? '';
+    expect(line).toContain('Waits for Ada');
+    expect(line).toContain('a decision on cancelled P5-14 (Ada decides)');
+    unmount();
+    expect(dependencyLine(dep({ status: 'cancelled' }))).toEqual({
+      text: 'P5-14 cancelled',
+      landed: false,
+      cancelled: true,
+    });
+    render(<DependenciesPanel card={card([dep({ status: 'cancelled' })])} now={now} />);
+    expect(screen.getByTestId('dependency-line').textContent).toContain('Cancelled');
+    expect(screen.queryByTestId('dependency-since')).toBeNull();
+  });
+
+  it('after a failed rebuild the decision is the owner’s, and shows though the dependency was removed', () => {
+    const failed = {
+      since,
+      reason: 'Waiting',
+      on: [
+        {
+          cardId: ID(1),
+          ref: 'P5-14',
+          title: 'Base work',
+          kind: 'code' as const,
+          awaited: 'decision' as const,
+          since,
+          rebuildFailed: true,
+        },
+      ],
+    };
+    render(<DependenciesPanel card={card([])} wait={failed} now={now} />);
+    const line = screen.getByTestId('dependency-line').textContent ?? '';
+    expect(line).toContain('Owner decides');
+    expect(line).toContain('a decision on cancelled P5-14 (the branch rebuild failed; the owner decides)');
+    expect(line).toContain('Base work');
+    expect(screen.getByTestId('dependency-kind').textContent).toBe('needs the code');
+    expect(screen.getByTestId('dependency-since').textContent).toBe('since 24 Dec 14:02 UTC (2 h 5 min)');
+  });
+
+  it('an update of the branch and a landing before the merge read as such', () => {
+    expect(dependencyLine(dep({}), wait('update').on[0]).text).toBe(
+      'waiting for this branch to be updated on P5-14 (needs the code)',
+    );
+    expect(dependencyLine(dep({ kind: 'order' }), wait('landed', 'order').on[0]).text).toBe(
+      'waiting for P5-14 to land before it merges (only the order)',
+    );
+  });
+});
