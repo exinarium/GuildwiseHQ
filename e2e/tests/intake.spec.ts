@@ -372,16 +372,21 @@ test('AC escalation: when nobody up the chain can answer, the question reaches t
   await cardWhen(c.ref, 'unblocked and built', (x) => x.status !== 'blocked', 120_000);
 });
 
-test('AC finalize: the BA claims Finalize and finalizes a small card without the manager; large merges still wait on the desk', async () => {
+// Its own waits: 120 s (in review) + 60 s (bindReview) + 120 s (finalized) = 300 s, plus 30 s for setup and the checks.
+// The whole-test limit of 120 s in playwright.config.ts is for tests with one short wait; this test has three long ones.
+test('AC finalize: the BA claims Finalize and finalizes a small card without the manager', async () => {
+  test.setTimeout(330_000);
   // A small card, built, then moved to Finalize (the reviewer/tester pools are not part of this spec).
   const small = await makeCard('INT', 'Small and ready', { build: ['ok'] });
-  await cardWhen(small.ref, 'in review', (x) => x.stage === 'review', 120_000);
-  await bindReview(small.id);
+  await test.step('small card reaches review', () =>
+    cardWhen(small.ref, 'in review', (x) => x.stage === 'review', 120_000));
+  await test.step('bind the review', () => bindReview(small.id));
   const move = await api.post(`/api/cards/${small.id}/move`, {
     data: { toStage: 'finalize', reason: 'review and test done elsewhere' },
   });
   expect(move.ok(), await move.text()).toBeTruthy();
-  await cardWhen(small.ref, 'finalized by the BA', (x) => x.status === 'done', 120_000);
+  await test.step('small card finalized by the BA', () =>
+    cardWhen(small.ref, 'finalized by the BA', (x) => x.status === 'done', 120_000));
   const ba = (
     await q<any>(`SELECT id FROM agents WHERE name='Ben' AND org_id=(SELECT org_id FROM cards WHERE id=$1)`, [
       small.id,
@@ -402,26 +407,32 @@ test('AC finalize: the BA claims Finalize and finalizes a small card without the
   expect(
     await q('SELECT 1 FROM desk_items WHERE card_id=$1 AND kind=$2', [small.id, 'approval']),
   ).toHaveLength(0);
+});
 
+// Its own waits: 120 s (in review) + 60 s (bindReview) + 120 s (merge approval on the desk) = 300 s, plus 30 s for setup.
+test('AC finalize: a large card merging into main still waits for the manager on the desk', async () => {
+  test.setTimeout(330_000);
   // A large card merging into main waits for the manager even though the BA finalizes it.
   const large = await makeCard('INT', 'Large merge', { build: ['ok'] }, { completionAction: 'merge' });
-  await cardWhen(large.ref, 'in review', (x) => x.stage === 'review', 120_000);
+  await test.step('large card reaches review', () =>
+    cardWhen(large.ref, 'in review', (x) => x.stage === 'review', 120_000));
   const patched = await api.patch(`/api/cards/${large.id}`, {
     data: { riskTier: 'large', reason: 'e2e: a large change' },
   });
   expect(patched.ok(), await patched.text()).toBeTruthy();
-  await bindReview(large.id);
+  await test.step('bind the review', () => bindReview(large.id));
   const move2 = await api.post(`/api/cards/${large.id}/move`, {
     data: { toStage: 'finalize', reason: 'skip review in this spec' },
   });
   expect(move2.ok(), await move2.text()).toBeTruthy();
-  const approval = await waitFor(
-    'a merge approval on the desk',
-    () =>
-      q<any>(`SELECT id, status, subkind FROM desk_items WHERE card_id=$1 AND kind='approval'`, [large.id]),
-    (r) => r.length > 0,
-    120_000,
-  );
+  const approval = await test.step('merge approval appears on the desk', () =>
+    waitFor(
+      'a merge approval on the desk',
+      () =>
+        q<any>(`SELECT id, status, subkind FROM desk_items WHERE card_id=$1 AND kind='approval'`, [large.id]),
+      (r) => r.length > 0,
+      120_000,
+    ));
   expect(approval[0]).toMatchObject({ status: 'open', subkind: 'large_merge' });
   expect((await card(large.ref)).status).toBe('waiting');
   expect(existsSync(GH_LOG)).toBe(true);
