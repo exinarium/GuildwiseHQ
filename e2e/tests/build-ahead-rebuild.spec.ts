@@ -12,7 +12,6 @@ import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 test.describe.configure({ mode: 'serial' });
 
 const HOME = paths.runnerHome('build-ahead-rebuild');
-const REBUILD_TIMEOUT_MS = 30 * 60_000;
 let api: APIRequestContext;
 let workstationId: string;
 let projectId: string;
@@ -69,10 +68,6 @@ const events = (cardId: string, type: string) =>
   q<{ payload: any }>(`SELECT payload FROM events WHERE stream_id=$1 AND type=$2 ORDER BY seq`, [
     `card-${cardId}`,
     type,
-  ]);
-const cardsOfProject = () =>
-  q<{ ref: string; claim_id: string | null }>('SELECT ref, claim_id FROM cards WHERE project_id=$1', [
-    projectId,
   ]);
 
 interface Wait {
@@ -403,7 +398,7 @@ test('A is reopened and lands, then B lands normally: no rebuild, no loop, no si
   expect(subjects.filter((x) => x === `mock build round 1: ${B.ref}`)).toHaveLength(1);
 });
 
-test('the runner answers busy: not asked again at once; the next retry pass asks again and the rebuild completes', async () => {
+test('the runner answers busy: asked again as soon as the review shift has ended and the rebuild completes', async () => {
   test.setTimeout(600_000);
   // B's review hangs, so a shift works in B's worktree and the runner answers busy
   const { A, B } = await stackedPair('Busy', { review: ['hang', 'ok'] });
@@ -441,45 +436,38 @@ test('the runner answers busy: not asked again at once; the next retry pass asks
   );
   expect(await rebuildCommands(B.id), 'not asked again at once').toHaveLength(1);
 
-  // the hanging review ends; B is not claimed and shows what it waits for
+  // the hanging review ends; the next dispatcher pass asks again without a clock jump
   const rel = await api.post(`/api/cards/${B.id}/release`, { data: { reason: 'e2e: end the review shift' } });
   expect(rel.ok(), await rel.text()).toBeTruthy();
-  await waitCard(B.ref, 'not claimed', (c) => c?.claim_id === null);
-  const passesBefore = (await shiftIds(U.id, 'review')).length + (await shiftIds(U.id, 'test')).length;
   await waitFor(
-    'a further dispatcher pass',
-    async () => (await shiftIds(U.id, 'review')).length + (await shiftIds(U.id, 'test')).length,
-    (n) => n > passesBefore || n >= 2,
+    `${B.ref} review shift has ended`,
+    () => q<{ status: string }>("SELECT status FROM shifts WHERE card_id=$1 AND stage='review'", [B.id]),
+    (rows) => rows.length > 0 && rows.every((r) => r.status === 'ended'),
   );
-  expect(await rebuildCommands(B.id), 'still not asked again before the retry pass').toHaveLength(1);
-  expect((await decisionsOf(B.id))[0]?.rebuild_state).toBe('pending');
-  const w = await waitFor(
-    `${B.ref} shows what it waits for`,
-    () => waitOf(B.ref),
-    (x) => x?.on.some((l) => l.ref === A.ref && l.awaited === 'update') === true,
-  );
-  expect(w?.on[0]?.ref).toBe(A.ref);
-
-  // no card of the project is claimed: moving the clock only moves the retry
-  const cancelU = await api.post(`/api/cards/${U.ref}/cancel`, { data: { reason: 'e2e: not needed' } });
-  expect(cancelU.status(), await cancelU.text()).toBe(200);
-  await waitFor('no card of the project is claimed', cardsOfProject, (rows) =>
-    rows.every((r) => r.claim_id === null),
+  await waitFor(
+    'asked again after the shift ended',
+    () => rebuildCommands(B.id),
+    (c) => c.length >= 2,
   );
 
-  // each clock jump past the timeout is one retry pass; the first one is expected to rebuild
+  // the runner may answer busy again while it frees the worktree: the retry waits 5 minutes, at most 2 jumps
+  const BUSY_RETRY_JUMP_MS = 5 * 60_000 + 60_000;
   let jumps = 0;
-  let state = (await decisionsOf(B.id))[0]!;
+  let state = await waitFor(
+    'the rebuild outcome is stored',
+    async () => (await decisionsOf(B.id))[0]!,
+    (d) => d.rebuild_state === 'done',
+    20_000,
+  ).catch(async () => (await decisionsOf(B.id))[0]!);
   while (state.rebuild_state !== 'done') {
-    expect(jumps, 'the rebuild completes within three retry passes').toBeLessThan(3);
+    expect(jumps, 'the rebuild completes within two busy retries').toBeLessThan(2);
     jumps++;
-    await advanceClock(REBUILD_TIMEOUT_MS + 60_000);
+    await advanceClock(BUSY_RETRY_JUMP_MS);
     await waitFor(
       `retry pass ${jumps} asked again`,
       () => rebuildCommands(B.id),
-      (c) => c.length === jumps + 1 && c[jumps]?.status === 'done',
+      (c) => c.length === jumps + 2,
     );
-    // the command is marked done before its outcome is stored: give the outcome a moment, a real busy answer stays pending
     state = await waitFor(
       `retry pass ${jumps} outcome stored`,
       async () => (await decisionsOf(B.id))[0]!,
@@ -487,8 +475,8 @@ test('the runner answers busy: not asked again at once; the next retry pass asks
       10_000,
     ).catch(async () => (await decisionsOf(B.id))[0]!);
   }
-  expect(await rebuildCommands(B.id), 'every new request followed a clock jump').toHaveLength(jumps + 1);
-  if (jumps > 1) console.log(`busy test: the rebuild needed ${jumps} retry passes`);
+  expect(await rebuildCommands(B.id), 'commands = jumps + 2').toHaveLength(jumps + 2);
+  if (jumps > 0) console.log(`busy test: the rebuild needed ${jumps} busy retries`);
   expect(state.rebuild_result).toMatchObject({ outcome: 'rebased' });
   const newHead = state.rebuild_result.head as string;
   for (const sha of aCommits) expect(isAncestor(wt, sha, newHead), `A's ${sha} is gone`).toBe(false);

@@ -521,6 +521,17 @@ export const cardEvents = [
     }),
   ),
   /**
+   * The runner could not rebuild the card branch yet: a shift works in the card's worktree. The request stays pending;
+   * the retry pass asks again once that shift has ended.
+   */
+  defineEvent(
+    'CardBranchRebuildBusy',
+    z.object({
+      cardId: Id,
+      decisionId: Id,
+    }),
+  ),
+  /**
    * The runner's answer to a rebuild: `rebased` (the card's own commits replayed onto the working branch), `reset` (they
    * conflicted: the branch starts again from the working branch, `kept` lists the commits to redo) or `failed` (the
    * branch is unchanged; the card stays held and the owner decides).

@@ -432,12 +432,170 @@ describe('when the decision is no longer needed, or the runner does not answer',
     await answer((await itemFor(b2.id)).id, 'rebuild');
     expect(await rebuildRetryPass(ctx())).toBe(0);
     await q(
+      `UPDATE dependency_decisions SET rebuild_requested_at = rebuild_requested_at - interval '29 minutes'
+        WHERE card_id=$1`,
+      [b2.id],
+    );
+    expect(await rebuildRetryPass(ctx())).toBe(0);
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).toHaveLength(1);
+    await q(
       `UPDATE dependency_decisions SET rebuild_requested_at = now() - interval '31 minutes' WHERE card_id=$1`,
       [b2.id],
     );
     expect(await rebuildRetryPass(ctx())).toBe(1);
     expect(await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).toHaveLength(2);
     expect(await rebuildRetryPass(ctx())).toBe(0);
+  });
+
+  describe('a busy answer', () => {
+    const rebuildCount = async () =>
+      (await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).length;
+    const decisionsOf = (cardId: string) =>
+      q('SELECT * FROM dependency_decisions WHERE card_id=$1', [cardId]);
+    const decisionOf = async (cardId: string) => (await decisionsOf(cardId))[0]!;
+    const busy = (payload: unknown) => applyRebuildResult(ctx(), payload, true, { ok: false, busy: true });
+    const backdate = (cardId: string, column: 'rebuild_requested_at' | 'rebuild_busy_at', minutes: number) =>
+      q(
+        `UPDATE dependency_decisions SET ${column} = ${column} - make_interval(mins => $2) WHERE card_id=$1`,
+        [cardId, minutes],
+      );
+
+    /** The card is worked by a running shift (claimed), as the runner sees it when it answers busy. */
+    async function startShift(cardId: string, agentId: string): Promise<{ shiftId: string; status: string }> {
+      const status = (await cardRow(cardId)).status as string;
+      const shiftId = (
+        await q(
+          `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model,
+                               started_at)
+           SELECT gen_random_uuid(), w.user_id, $2, w.id, $3, 'card', 'review', 'running', 'mock', 'mock', $4
+             FROM workstations w WHERE w.id=$1
+           RETURNING id`,
+          [w.workstationId, agentId, cardId, ctx().clock.now()],
+        )
+      )[0]!.id as string;
+      await q(
+        `UPDATE cards SET claim_id=gen_random_uuid(), claim_shift_id=$2, claimed_by_agent_id=$3, status='claimed'
+          WHERE id=$1`,
+        [cardId, shiftId, agentId],
+      );
+      return { shiftId, status };
+    }
+
+    async function endShift(cardId: string, shift: { shiftId: string; status: string }) {
+      await q(`UPDATE shifts SET status='ended', outcome='reported', ended_at=$2 WHERE id=$1`, [
+        shift.shiftId,
+        ctx().clock.now(),
+      ]);
+      await q(
+        `UPDATE cards SET claim_id=NULL, claim_shift_id=NULL, claimed_by_agent_id=NULL, status=$2 WHERE id=$1`,
+        [cardId, shift.status],
+      );
+    }
+
+    /** B2's rebuild was asked for; its first card.rebuild command. */
+    async function asked() {
+      const world_ = await world();
+      await cancel(world_.a.id);
+      await answer((await itemFor(world_.b2.id)).id, 'rebuild');
+      const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0]!;
+      return { ...world_, cmd };
+    }
+
+    it('while the shift runs is asked again at once when the shift ends, as one open request', async () => {
+      await reset();
+      const { t, b2, cmd } = await asked();
+      const shift = await startShift(b2.id, t.reviewer.id);
+      await busy(cmd.payload);
+      expect((await decisionOf(b2.id)).rebuild_busy_at).not.toBeNull();
+      await endShift(b2.id, shift);
+      // no clock move: well before REBUILD_TIMEOUT_MS
+      expect(await rebuildRetryPass(ctx())).toBe(1);
+      expect(await rebuildCount()).toBe(2);
+      const rows = await decisionsOf(b2.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ rebuild_state: 'pending', rebuild_busy_at: null });
+      expect(await rebuildRetryPass(ctx())).toBe(0);
+      expect(await rebuildCount()).toBe(2);
+    });
+
+    it('while the shift still runs sends nothing, also on repeated passes and after 30 minutes', async () => {
+      await reset();
+      const { t, b2, cmd } = await asked();
+      await startShift(b2.id, t.reviewer.id);
+      await busy(cmd.payload);
+      for (let i = 0; i < 3; i++) expect(await rebuildRetryPass(ctx())).toBe(0);
+      await backdate(b2.id, 'rebuild_requested_at', 31);
+      await backdate(b2.id, 'rebuild_busy_at', 31);
+      for (let i = 0; i < 2; i++) expect(await rebuildRetryPass(ctx())).toBe(0);
+      expect(await rebuildCount()).toBe(1);
+      expect(
+        await q(`SELECT 1 FROM events WHERE type='CardBranchRebuildRequested' AND payload->>'cardId'=$1`, [
+          b2.id,
+        ]),
+      ).toHaveLength(1);
+    });
+
+    it('is cleared by the new request, so an unanswered re-sent request falls back to the 30-minute rule', async () => {
+      await reset();
+      const { t, b2, cmd } = await asked();
+      const shift = await startShift(b2.id, t.reviewer.id);
+      await busy(cmd.payload);
+      await endShift(b2.id, shift);
+      expect(await rebuildRetryPass(ctx())).toBe(1);
+      expect((await decisionOf(b2.id)).rebuild_busy_at).toBeNull();
+      // the old shift end no longer counts: no answer to the new request waits for REBUILD_TIMEOUT_MS
+      await backdate(b2.id, 'rebuild_requested_at', 29);
+      expect(await rebuildRetryPass(ctx())).toBe(0);
+      expect(await rebuildCount()).toBe(2);
+      // the re-sent request is answered: done, no further request
+      const second = (
+        await q(`SELECT * FROM runner_commands WHERE type='card.rebuild' AND id<>$1`, [cmd.id])
+      )[0]!;
+      await applyRebuildResult(ctx(), second.payload, true, {
+        ok: true,
+        outcome: 'rebased',
+        headFrom: 'c'.repeat(40),
+        headTo: 'd'.repeat(40),
+        kept: [],
+      });
+      expect(await decisionOf(b2.id)).toMatchObject({ rebuild_state: 'done', rebuild_busy_at: null });
+      await backdate(b2.id, 'rebuild_requested_at', 31);
+      expect(await rebuildRetryPass(ctx())).toBe(0);
+      expect(await rebuildCount()).toBe(2);
+    });
+
+    it('is cleared by a failed answer', async () => {
+      await reset();
+      const { b2, cmd } = await asked();
+      await busy(cmd.payload);
+      expect((await decisionOf(b2.id)).rebuild_busy_at).not.toBeNull();
+      await applyRebuildResult(ctx(), cmd.payload, true, { ok: false, error: 'git broke' });
+      expect(await decisionOf(b2.id)).toMatchObject({ rebuild_state: 'failed', rebuild_busy_at: null });
+    });
+
+    it('while no shift was running is asked again after a short wait, not on every pass', async () => {
+      await reset();
+      const { b2, cmd } = await asked();
+      await busy(cmd.payload);
+      expect(await rebuildRetryPass(ctx())).toBe(0);
+      await backdate(b2.id, 'rebuild_busy_at', 4);
+      expect(await rebuildRetryPass(ctx())).toBe(0);
+      await backdate(b2.id, 'rebuild_busy_at', 2);
+      expect(await rebuildRetryPass(ctx())).toBe(1);
+      expect(await rebuildCount()).toBe(2);
+    });
+
+    it('is asked again by only one of two passes that run together', async () => {
+      await reset();
+      const { t, b2, cmd } = await asked();
+      const shift = await startShift(b2.id, t.reviewer.id);
+      await busy(cmd.payload);
+      await endShift(b2.id, shift);
+      const results = await Promise.all([rebuildRetryPass(ctx()), rebuildRetryPass(ctx())]);
+      expect(results[0]! + results[1]!).toBe(1);
+      expect(await rebuildCount()).toBe(2);
+      expect(await decisionsOf(b2.id)).toHaveLength(1);
+    });
   });
 
   it("the cancelled card's commit is sent to the runner as excluded when the card is finalized", async () => {

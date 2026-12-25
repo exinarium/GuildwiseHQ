@@ -46,7 +46,8 @@ export const dependencyDecisionProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE dependency_decisions SET state='superseded', decided_at=$2,
-              rebuild_state = CASE WHEN rebuild_state = 'pending' THEN NULL ELSE rebuild_state END
+              rebuild_state = CASE WHEN rebuild_state = 'pending' THEN NULL ELSE rebuild_state END,
+              rebuild_busy_at = NULL
         WHERE id=$1 AND state='open'`,
       [p.decisionId, e.createdAt],
     );
@@ -56,18 +57,34 @@ export const dependencyDecisionProjectors: Record<string, Projector> = {
     const p = ev<'CardBranchRebuildRequested'>(e).payload;
     await exec(
       tx,
-      `UPDATE dependency_decisions SET rebuild_state='pending', rebuild_requested_at=$2 WHERE id=$1`,
+      `UPDATE dependency_decisions SET rebuild_state='pending', rebuild_requested_at=$2, rebuild_busy_at=NULL
+        WHERE id=$1`,
+      [p.decisionId, e.createdAt],
+    );
+  },
+
+  // The runner answered busy (a shift works in the card's worktree): the request stays pending and the retry pass asks
+  // again once that shift has ended. A new request, a result or a reopen clears the marker.
+  CardBranchRebuildBusy: async (tx, e) => {
+    const p = ev<'CardBranchRebuildBusy'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET rebuild_busy_at=$2 WHERE id=$1 AND rebuild_state='pending'`,
       [p.decisionId, e.createdAt],
     );
   },
 
   CardBranchRebuilt: async (tx, e) => {
     const p = ev<'CardBranchRebuilt'>(e).payload;
-    await exec(tx, `UPDATE dependency_decisions SET rebuild_state=$2, rebuild_result=$3::jsonb WHERE id=$1`, [
-      p.decisionId,
-      p.outcome === 'failed' ? 'failed' : 'done',
-      JSON.stringify({ outcome: p.outcome, head: p.head ?? null, kept: p.kept, error: p.error ?? null }),
-    ]);
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET rebuild_state=$2, rebuild_result=$3::jsonb, rebuild_busy_at=NULL WHERE id=$1`,
+      [
+        p.decisionId,
+        p.outcome === 'failed' ? 'failed' : 'done',
+        JSON.stringify({ outcome: p.outcome, head: p.head ?? null, kept: p.kept, error: p.error ?? null }),
+      ],
+    );
   },
 
   // A taken decision that could not be carried out is open again (it holds the card again); the failed rebuild stays
@@ -77,7 +94,7 @@ export const dependencyDecisionProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE dependency_decisions SET state='open', choice=NULL, replacement_card_id=NULL, decided_by=NULL,
-              decided_at=NULL, rebuild_state='failed',
+              decided_at=NULL, rebuild_state='failed', rebuild_busy_at=NULL,
               rebuild_result = COALESCE(rebuild_result, jsonb_build_object('outcome', 'failed', 'error', $2::text))
         WHERE id=$1 AND state='decided'
           AND NOT EXISTS (SELECT 1 FROM dependency_decisions o

@@ -313,7 +313,8 @@ export class Dispatcher {
     // Build ahead: cards built on another card's branch follow that card's new head, or move onto the working branch.
     await this.safely('stack', () => stackPass(this.ctx), 0);
     await this.safely('stack-cancelled', () => stackCancelledPass(this.ctx), 0);
-    // A card rebuilt without a cancelled dependency's commit whose runner did not answer in time is asked again.
+    // A rebuild without a cancelled dependency's commit that the runner answered busy (once the shift ends) or did not
+    // answer in time is asked again.
     await this.safely('dependency-rebuild', () => rebuildRetryPass(this.ctx), 0);
     // 'Only the order' cards whose dependency landed after they were verified go back to be checked again with it.
     await this.safely('order-gate', () => orderGatePass(this.ctx), 0);
