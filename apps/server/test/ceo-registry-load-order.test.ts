@@ -37,10 +37,7 @@ async function loadAll(modules: string[], limit: number): Promise<Loaded[]> {
   const out: Loaded[] = new Array(modules.length);
   let next = 0;
   const worker = async (): Promise<void> => {
-    while (next < modules.length) {
-      const i = next++;
-      out[i] = await loadFirst(modules[i]);
-    }
+    for (let i = next++; i < modules.length; i = next++) out[i] = await loadFirst(modules[i] as string);
   };
   await Promise.all(Array.from({ length: Math.min(limit, modules.length) }, worker));
   return out;
@@ -51,7 +48,7 @@ describe('CEO action registry load order', () => {
     const modules = ['app.ts', ...ACTION_FILES.map((f) => `ceo/${f}`), 'release/docs-prep-tasks.ts'];
     const loaded = await loadAll(modules, 4);
     for (const l of loaded) expect(l.code, `${l.module} first:\n${l.stderr}`).toBe(0);
-    const reference = loaded[0].actions;
+    const reference = loaded[0]?.actions;
     expect(reference).toEqual(
       expect.arrayContaining(['answer', 'triage', 'release', 'move', 'raise-model', 'send-to-tester']),
     );
@@ -83,7 +80,10 @@ describe('joinActionLists', () => {
   it('keeps the first order of the names and lets a later list win', async () => {
     const { joinActionLists } = await import('../src/ceo/registry.ts');
     const d2 = def('d2');
-    const joined = joinActionLists({ 'a.ts': { answer: def('d1') }, 'b.ts': { answer: d2, move: def('d3') } });
+    const joined = joinActionLists({
+      'a.ts': { answer: def('d1') },
+      'b.ts': { answer: d2, move: def('d3') },
+    });
     expect(Object.keys(joined)).toEqual(['answer', 'move']);
     expect(joined.answer).toBe(d2);
   });

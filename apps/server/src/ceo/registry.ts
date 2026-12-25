@@ -25,7 +25,8 @@ type ActionList = Partial<Record<CeoActionName, ActionDef>>;
 export function joinActionLists(lists: Record<string, ActionList | undefined>): ActionList {
   const out: ActionList = {};
   for (const [module, list] of Object.entries(lists)) {
-    if (!list) throw new Error(`CEO action registry: the action list of ${module} is not loaded yet (import cycle)`);
+    if (!list)
+      throw new Error(`CEO action registry: the action list of ${module} is not loaded yet (import cycle)`);
     Object.assign(out, list);
   }
   return out;
