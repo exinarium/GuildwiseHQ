@@ -75,11 +75,14 @@ describe('path-limited edit on every runtime', () => {
   it('other roles keep their answers', () => {
     expect(runtimeRoleProblem(OPENCODE_RUNTIME, { roleKey: 'devops', permissions: perms() })).toBeNull();
     for (const runtime of [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-      // GWP-509: DevOps runs in the runner's safety box on every harness runtime (Codex: not in its own sandbox); GWP-576: Codex
-      // is refused for its tool form
+      // GWP-509: DevOps runs in the runner's safety box on every harness runtime (Codex: not in its own sandbox); GWP-650: Codex
+      // only on a proven version (the version rule applies where the version is known)
       const devops = runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() });
-      if (runtime === CODEX_RUNTIME) expect(devops).toMatch(/JavaScript to its own exec tool/);
-      else expect(devops).toBeNull();
+      expect(devops).toBeNull();
+      if (runtime === CODEX_RUNTIME)
+        expect(
+          runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() }, { runtimeVersion: '0.170.0' }),
+        ).toMatch(/Codex 0\.170\.0 is installed here/);
       if (runtime === CODEX_RUNTIME)
         expect(
           runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() }, { harness: false }),

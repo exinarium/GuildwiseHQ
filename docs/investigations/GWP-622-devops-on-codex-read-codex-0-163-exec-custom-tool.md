@@ -5,6 +5,9 @@ Design base: `development` at `eb02a44d1`. Group: codex-devops (GWP-621, the log
 Designs followed: GWP-564 (audited model route, ledger), GWP-576 (one DevOps launcher, Codex route, real-program proof),
 GWP-509/518/519 (guard shell, outer box).
 
+Result: the real-program proof (`apps/runner/test/codex-devops-guard-real.test.ts`) passed on a devbox on 24 December with
+Codex 0.163.0 and 0.180.0. GWP-650 allows DevOps on exactly those two versions (`CODEX_DEVOPS_PROVEN_VERSIONS`).
+
 ## 1. The question
 
 Since GWP-576 (commit `f52be2652`) DevOps on Codex is refused in every box (`devopsBoxRefused` on the shared Codex row,
