@@ -5803,9 +5803,13 @@ const SCAN_AOM_FLAGS: Record<Exclude<DevopsScanCommandName, 'repair'>, FlagSpec>
     maxPositionals: 0,
   },
   'deploy status': { valueLongs: pick('deploy status', ['project', 'run']), maxPositionals: 0 },
-  'devops-done': { valueLongs: scanCliFlagNames('devops-done').values, maxPositionals: 6 },
-  'devops-question': { valueLongs: scanCliFlagNames('devops-question').values, maxPositionals: 6 },
+  // the CLI takes no loose word after these two (GWP-716): their text goes in a flag
+  'devops-done': { valueLongs: scanCliFlagNames('devops-done').values, maxPositionals: 0 },
+  'devops-question': { valueLongs: scanCliFlagNames('devops-question').values, maxPositionals: 0 },
 };
+
+/** Scan commands that take only flags: a loose word after them gets its own refusal reason. */
+const FLAGS_ONLY_SCAN_AOM = new Set(['devops-done', 'devops-question']);
 
 const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = DEVOPS_SCAN_COMMANDS.flatMap((c) =>
   c.command === 'repair' ? [] : [{ path: c.command.split(' '), spec: SCAN_AOM_FLAGS[c.command] }],
@@ -5846,6 +5850,10 @@ function scanAom(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict | 
   const m = AOM_SPECS.find((s) => s.path.every((x, i) => args[i] === x));
   if (!m) return refuseScan(`\`aom ${args[0] ?? ''}\``.trim());
   const p = parseFlags(args.slice(m.path.length), m.spec);
+  if (p.bad && FLAGS_ONLY_SCAN_AOM.has(m.path.join(' ')) && p.positionals.includes(p.bad))
+    return refuseScan(
+      `\`aom ${m.path.join(' ')} ${p.bad}\` (a loose word: aom ${m.path.join(' ')} takes only its flags; quote the text of a flag)`,
+    );
   if (p.bad) return refuseScan(`\`aom ${m.path.join(' ')} ${p.bad}\``);
   for (const w of p.values) {
     const bad = secretPath(w, cwd, cfg, false);
