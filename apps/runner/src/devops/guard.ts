@@ -2900,16 +2900,17 @@ function stringCommandVerdict(
 }
 
 /** `DOCKER_HOST=tcp://remote` (a prefix assignment or an `env` one) points Docker or Kubernetes elsewhere. */
-function assignRefusal(w: string, c: Ctx, seg: Segment, dyn = false): GuardVerdict | null {
+function assignRefusal(w: string, c: Ctx, seg: Segment, dyn = false, beforeGit = false): GuardVerdict | null {
   // GWP-671: code in a prompt variable, or a name in the alias/command-hash tables
   const code = codeAssign(w, dyn);
   if (code) return code;
   // GWP-692: `PAGER='ssh h' git log`: a value a program runs as a command
   const runs = commandVarRefusal(w, c, dyn);
   if (runs) return runs;
-  // GWP-692: `GIT_CONFIG_COUNT=`: the session's git settings taken away
+  // GWP-692: `GIT_CONFIG_COUNT=0`: the session's git settings replaced or taken away (any value; before git itself
+  // a value is refused by the git rules, which read the prefix words)
   const emptied = gitSessionEmptied(w);
-  if (emptied) return emptied;
+  if (emptied && !(beforeGit && !w.endsWith('='))) return emptied;
   const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)\+?=(.*)$/.exec(w);
   if (
     m &&
@@ -4932,6 +4933,11 @@ function exportedCommandVars(
  */
 const GIT_SESSION_VARS = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/;
 
+/** GWP-692: `${GIT_CONFIG_COUNT:=0}`, `${GIT_CONFIG_KEY_0=x}`: an expansion that sets one of them. */
+const GIT_SESSION_DEFAULT = /\$\{(GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+))(\[[^\]]*\])?:?=/;
+/** GWP-692: the same names at the start of a `let` expression. */
+const GIT_SESSION_LET = /^\s*(GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+))\b/;
+
 /** GWP-692: `GIT_CONFIG_COUNT=`, `unset GIT_CONFIG_COUNT`: the session's git settings taken away. */
 const gitSessionDropped = (name: string, how: string): GuardVerdict =>
   loadsCode(
@@ -4940,10 +4946,47 @@ const gitSessionDropped = (name: string, how: string): GuardVerdict =>
     'Leave the GIT_CONFIG_ variables as they are; pass a setting as `git -c key=value` so it can be judged.',
   );
 
-/** GWP-692: an empty `GIT_CONFIG_COUNT=` / `GIT_CONFIG_KEY_0=` / `GIT_CONFIG_VALUE_0=` assignment (any command). */
+/**
+ * GWP-692: any assignment of `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` (alone, as a prefix of any
+ * command, through env, export or declare). The session exports them, so a plain assignment replaces the session's git
+ * settings for every later command of the shell, not only for git.
+ */
 function gitSessionEmptied(w: string): GuardVerdict | null {
-  const m = /^([A-Za-z_][A-Za-z0-9_]*)=$/.exec(w);
-  return m && GIT_SESSION_VARS.test(m[1] as string) ? gitSessionDropped(m[1] as string, 'Emptying') : null;
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=([\s\S]*)$/.exec(w);
+  if (!m || !GIT_SESSION_VARS.test(m[1] as string)) return null;
+  return gitSessionDropped(m[1] as string, m[3] === '' ? 'Emptying' : 'Setting');
+}
+
+/**
+ * GWP-692: the other writers of a name (`read GIT_CONFIG_COUNT`, `printf -v`, `let`, `getopts`, a `for` loop, a nameref,
+ * `${GIT_CONFIG_COUNT:=0}`) aimed at the session's git variables. `words` start at the command word.
+ */
+function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): GuardVerdict | null {
+  const def = [seg.raw, ...(seg.rawWords ?? [])].map((w) => GIT_SESSION_DEFAULT.exec(w)).find(Boolean);
+  if (def) return gitSessionDropped(def[1] as string, 'An expansion that sets');
+  const cmd = baseName(words[0] ?? '');
+  const args = words.slice(1);
+  const plain = (a: string) => a.replace(/\[.*$/, '');
+  let target: string | undefined;
+  if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray' || cmd === 'getopts')
+    target = args.find((a) => GIT_SESSION_VARS.test(plain(a)));
+  else if ((cmd === 'for' || cmd === 'select') && args[0] !== undefined && GIT_SESSION_VARS.test(args[0]))
+    target = args[0];
+  else if (cmd === 'let') target = args.map((a) => GIT_SESSION_LET.exec(a)?.[1]).find(Boolean);
+  else if (cmd === 'printf') {
+    for (let i = 0; i < args.length && target === undefined; i++) {
+      const a = args[i] as string;
+      const name = a === '-v' ? args[i + 1] : a.startsWith('-v') ? a.slice(2) : undefined;
+      if (name !== undefined && GIT_SESSION_VARS.test(plain(name))) target = plain(name);
+      if (!a.startsWith('-')) break;
+    }
+  } else if (/^(declare|typeset|local|readonly)$/.test(cmd) && args.some((a) => /^-[a-zA-Z]*n/.test(a)))
+    // `declare -n r=GIT_CONFIG_COUNT`: r writes the session variable
+    target = args
+      .filter(isAssign)
+      .map((a) => a.slice(a.indexOf('=') + 1))
+      .find((v) => GIT_SESSION_VARS.test(plain(v)));
+  return target === undefined ? null : gitSessionDropped(plain(target), `\`${cmd}\` into`);
 }
 
 /**
@@ -5470,11 +5513,17 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   // GWP-683: `${BASH_ENV:=...}` sets the file later shells run first
   const envDefault = [seg.raw, ...(seg.rawWords ?? [])].map((w) => SHELL_ENV_DEFAULT.exec(w)).find(Boolean);
   if (envDefault) return shellEnvBy('An expansion that sets', envDefault[1] as string);
+  // GWP-692: `${GIT_CONFIG_COUNT:=0}` and the other writers of the session's git variables
+  const gitWriter = gitSessionWriter([], seg);
+  if (gitWriter) return gitWriter;
   let k = 0;
-  while (k < seg.words.length && isAssign(seg.words[k] as string)) {
-    const refused = assignRefusal(seg.words[k] as string, c, seg, seg.dyn?.[k] === true);
+  while (k < seg.words.length && isAssign(seg.words[k] as string)) k++;
+  // GWP-692: in front of git itself the session's git variables are refused by the git rules (after the path rules)
+  const directGit = k < seg.words.length && !seg.dyn?.[k] && baseName(seg.words[k] as string) === 'git';
+  for (let i = 0; i < k; i++) {
+    const w = seg.words[i] as string;
+    const refused = assignRefusal(w, c, seg, seg.dyn?.[i] === true, directGit);
     if (refused) return refused;
-    k++;
   }
   if (k >= seg.words.length) {
     if (seg.redirects.length === 0) return ok();
@@ -5498,7 +5547,7 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
     if (code) return code;
     const runs = exportedCommandVars(seg.words.slice(k), seg, k, c);
     if (runs) return runs;
-    const dropped = gitSessionUnset(seg.words.slice(k));
+    const dropped = gitSessionUnset(seg.words.slice(k)) ?? gitSessionWriter(seg.words.slice(k), seg);
     if (dropped) return dropped;
     return ok();
   }
@@ -5573,7 +5622,7 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   if (code) return code;
   const exported = exportedCommandVars(words, seg, k, c);
   if (exported) return exported;
-  const dropped = gitSessionUnset(words);
+  const dropped = gitSessionUnset(words) ?? gitSessionWriter(words, seg);
   if (dropped) return dropped;
 
   const policyFenced = policyFence(cmd, words, seg, c);

@@ -507,6 +507,33 @@ describe('GWP-692: the git settings the session runs with are not emptied or uns
     'env -uGIT_CONFIG_COUNT git log',
     'env --unset=GIT_CONFIG_KEY_0 git log',
     'env --unset GIT_CONFIG_VALUE_0 git log',
+    // any value: the session exports them, so a plain assignment replaces its git settings for later commands
+    'GIT_CONFIG_COUNT=0; git push origin x',
+    'GIT_CONFIG_COUNT=0 && git push origin x',
+    "GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!ssh host'; git x",
+    'GIT_CONFIG_KEY_0=alias.x; GIT_CONFIG_VALUE_0=x; git x',
+    'GIT_CONFIG_COUNT=1 make deploy',
+    'GIT_CONFIG_COUNT=0 git push origin x',
+    'GIT_CONFIG_COUNT=0 git status',
+    'GIT_CONFIG_COUNT=0 command git push origin x',
+    'GIT_CONFIG_COUNT=0 env git push origin x',
+    'GIT_CONFIG_VALUE_2=x ./deploy.sh',
+    'GIT_CONFIG_COUNT+=1',
+    'env GIT_CONFIG_COUNT=0 sh -c "git push origin x"',
+    'local GIT_CONFIG_COUNT=0',
+    'readonly GIT_CONFIG_KEY_0=x',
+    'declare GIT_CONFIG_COUNT=0',
+    'read GIT_CONFIG_COUNT <<< 0',
+    'read -r GIT_CONFIG_KEY_0 < f',
+    'mapfile GIT_CONFIG_VALUE_0 < f',
+    'printf -v GIT_CONFIG_COUNT %s 0',
+    'printf -vGIT_CONFIG_KEY_0 %s x',
+    'let GIT_CONFIG_COUNT=0',
+    'getopts ab GIT_CONFIG_COUNT',
+    'for GIT_CONFIG_COUNT in 0; do git push origin x; done',
+    'declare -n r=GIT_CONFIG_COUNT',
+    ': ${GIT_CONFIG_COUNT:=0}',
+    'X=${GIT_CONFIG_KEY_0=x}',
   ])('%s is refused', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
@@ -520,6 +547,12 @@ describe('GWP-692: the git settings the session runs with are not emptied or uns
     'env -u FOO git log',
     'echo "$GIT_CONFIG_COUNT"',
     'GIT_CONFIG_NOSYSTEM=1 git log',
+    'N=$GIT_CONFIG_COUNT',
+    'echo "${GIT_CONFIG_KEY_0:-none}"',
+    'read -r COUNT < f',
+    'printf -v OUT %s "$GIT_CONFIG_COUNT"',
+    'let N=GIT_CONFIG_COUNT+1',
+    'git log --grep GIT_CONFIG_COUNT=0',
   ])('%s is allowed', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

@@ -762,6 +762,13 @@ plan. There are no E2E spec changes.
     of push) may not be emptied (`GIT_CONFIG_COUNT=`, in front of any program, alone, through `env` or `export`),
     unset (`unset`, `export -n`, `declare +x`, `typeset +x`, a bare `local`, `env -u`/`--unset`) or replaced
     (`GIT_CONFIG_VALUE_n=` joins the variables refused in front of git and when exported).
+- Rework 3: the session exports these variables, so a plain assignment stays exported and replaces the session's git
+  settings for every later command of the line. Any assignment of `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` or
+  `GIT_CONFIG_VALUE_n` is refused, whatever the value: alone (`GIT_CONFIG_COUNT=0; git push`), in front of any program,
+  through `env`, `export`, `declare`, `local` or `readonly`, and through the other writers of a name (`read`,
+  `mapfile`, `printf -v`, `let`, `getopts`, a `for` loop, a nameref, `${GIT_CONFIG_COUNT:=0}`). In front of git itself
+  a non-empty value is refused by the git rules, after the path rules, so a clone into a grant folder keeps its
+  `path_denied` reason.
 - Changed expectation: `GIT_CONFIG_COUNT= git log` was an allowed row of this card's own new test file
   (`devops-guard-general.test.ts`); it is now a refused row, because an empty count takes away the session's git
   settings. No expectation in a test file that existed before this card changed.
