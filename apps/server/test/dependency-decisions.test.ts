@@ -235,6 +235,20 @@ describe('the options', () => {
     ).toBe('done');
   });
 
+  it('a rebuild the runner answers as busy stays pending and is not sent again at once', async () => {
+    await reset();
+    const { a, b2 } = await world();
+    await cancel(a.id);
+    await answer((await itemFor(b2.id)).id, 'rebuild');
+    const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0]!;
+    await applyRebuildResult(ctx(), cmd.payload, true, { ok: false, busy: true });
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).toHaveLength(1);
+    expect(
+      (await q('SELECT state, rebuild_state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0],
+    ).toEqual({ state: 'decided', rebuild_state: 'pending' });
+    expect((await orderGateRefusal(ctx().pool, await cardRow(b2.id)))?.code).toBe('dependency_decision_open');
+  });
+
   it('a failed rebuild keeps the card held, shows why and reopens the decision for the owner', async () => {
     await reset();
     const { t, a, b2 } = await world();
@@ -361,9 +375,12 @@ describe('when the decision is no longer needed, or the runner does not answer',
 
   it('reopening the cancelled card closes the open decisions and their questions; the cards wait for it again', async () => {
     await reset();
-    const { a, b1 } = await world();
+    const { a, b1, b2 } = await world();
     await cancel(a.id);
+    expect(await excludedCommits(ctx().pool, b2.id)).toEqual([{ sha: SHA_A, ref: a.ref }]);
     await reopenCard(ctx(), user(), a.id, 'build', 'needed after all');
+    // the reopened card may land again; its commit must not block the card built on it
+    expect(await excludedCommits(ctx().pool, b2.id)).toEqual([]);
     expect(
       (await q('SELECT DISTINCT state FROM dependency_decisions WHERE card_id=$1', [b1.id])).map(
         (r) => r.state,

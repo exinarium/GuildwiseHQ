@@ -600,7 +600,10 @@ export async function supersedeDecisionEvents(
   return out;
 }
 
-/** The commits that may never land through card `cardId` (a cancelled card's commit its branch carried). */
+/**
+ * The commits that may never land through card `cardId` (a cancelled card's commit its branch carried). Only while that
+ * card is still cancelled: once it is reopened it may land again, and then its commit legitimately reaches this card.
+ */
 export async function excludedCommits(
   db: Queryable,
   cardId: string,
@@ -608,7 +611,7 @@ export async function excludedCommits(
   return rows<{ sha: string; ref: string }>(
     db,
     `SELECT DISTINCT x.built_on_sha AS sha, a.ref FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
-      WHERE x.card_id = $1 AND x.built_on_sha IS NOT NULL`,
+      WHERE x.card_id = $1 AND x.built_on_sha IS NOT NULL AND a.status = 'cancelled'`,
     [cardId],
   );
 }
@@ -728,8 +731,8 @@ export async function applyRebuildResult(
     const scope = projectScope(card.org_id, card.project_id);
     const r = result.success ? result.data : null;
     if (r && !r.ok && 'busy' in r) {
-      // the runner works in the worktree now: ask again
-      await enqueueRunnerCommand(tx, card.home_workstation_id, 'card.rebuild', p as never);
+      // the runner works in the worktree now: the request stays pending and rebuildRetryPass asks again once the
+      // card's shift has ended, rather than sending it again on every delivery while the shift runs
       return;
     }
     if (!ok || !r || !r.ok) {
