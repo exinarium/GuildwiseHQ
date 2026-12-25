@@ -108,7 +108,7 @@ function repairParamsOf(p: Parsed): Record<string, unknown> {
 }
 
 const REPAIR_USAGE =
-  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages |clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, max 10>]  [--dry-run]';
+  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages |clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, at most 10, or a time like 90s>]  [--dry-run]';
 
 export interface AomIo {
   out(s: string): void;
@@ -181,6 +181,12 @@ const BOOLEAN_FLAGS = new Set([
   'share',
 ]);
 
+/**
+ * Verbs where `--wait` takes a time (`--wait 5`, `--wait 90s`, or `--wait` alone for the command's default); for every
+ * other verb `--wait` is a switch (`aom run step --name <n> --wait`). `aom test` has its own rule in `parseArgs`.
+ */
+const TIMED_WAIT_VERBS = new Set(['question', 'ceo', 'consult', 'repair', 'maintenance']);
+
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
 const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
   (verb === 'card' && (argv[0] === 'create' || argv[0] === 'update')) || verb === 'org';
@@ -220,11 +226,17 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
         (key !== 'text' || argv[1 + i] === undefined || argv[1 + i]?.startsWith('--'))
       )
         value = 'true';
-      // `aom question --wait [10m]` and `aom consult ask --wait [5m]`: the duration is optional.
-      else if (
-        (verb === 'question' || verb === 'ceo' || verb === 'test' || verb === 'consult') &&
-        key === 'wait'
-      ) {
+      // `aom question --wait [10m]`, `aom repair status --id <id> --wait 5`...: the time is optional. The next word is the
+      // time whenever it is not a flag, so a bad one (`abc`, `-1`) is a usage error naming --wait, never an ignored word.
+      else if (TIMED_WAIT_VERBS.has(verb ?? '') && key === 'wait') {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('--')) {
+          value = next;
+          i++;
+        } else value = 'true';
+      }
+      // `aom test run <file>... --wait [<duration>]`: file names are loose words, so only a duration is taken.
+      else if (verb === 'test' && key === 'wait') {
         const next = argv[i + 1];
         if (next !== undefined && parseWaitDuration(next) !== null) {
           value = next;
@@ -362,6 +374,40 @@ function recommendWhy(p: Parsed): string | undefined {
   if (why.length > 200)
     throw new UsageError(`--why is one line of at most 200 characters (this one has ${why.length})`);
   return why;
+}
+
+/**
+ * `--wait [<n>]` of a command that waits: milliseconds, or undefined when --wait was not given. A bare number counts in
+ * the command's unit; `90s`, `5m`, `1h` are accepted everywhere. `--wait` alone gives the command's default (a usage
+ * error when it has none). A word that is no time, or a negative one, is a usage error naming --wait.
+ */
+function waitMsOf(
+  p: Parsed,
+  o: { unit: 'seconds' | 'minutes'; dflt?: number; max?: number; zeroOk: boolean; key?: string },
+): number | undefined {
+  const raw = one(p, o.key ?? 'wait');
+  if (raw === undefined) return undefined;
+  const unitMs = o.unit === 'seconds' ? 1000 : 60_000;
+  const how = `--wait takes a number of ${o.unit}${o.max !== undefined ? ` (at most ${o.max})` : ''} or a time like 90s, 5m or 1h`;
+  if (raw === 'true') {
+    if (o.dflt === undefined) throw new UsageError(`--wait needs a number: ${how}`);
+    return o.dflt * unitMs;
+  }
+  const t = raw.trim();
+  const bare = /^\d+(?:\.\d+)?$/.test(t);
+  const minutes = bare ? null : parseWaitDuration(t);
+  const ms = bare ? Number(t) * unitMs : minutes !== null ? minutes * 60_000 : Number.NaN;
+  if (!Number.isFinite(ms) || ms < 0 || (ms === 0 && !o.zeroOk)) throw new UsageError(`--wait "${raw}": ${how}`);
+  return o.max !== undefined ? Math.min(ms, o.max * unitMs) : ms;
+}
+
+/** A loose word the command does not take is a usage error that names it and the command (never ignored). */
+function noLooseWords(p: Parsed, command: string, takes: number): void {
+  const extra = p.positionals[takes];
+  if (extra !== undefined)
+    throw new UsageError(
+      `aom ${command} does not take "${extra}": give its values with their flags (quote a text with spaces)`,
+    );
 }
 
 function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): string | undefined {
@@ -1602,6 +1648,9 @@ async function ceoDelegate(ctx: AomContext, p: Parsed): Promise<number> {
  * the DevOps summary, or after the timeout "still running" (a task watch wakes the CEO when it finishes).
  */
 async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
+  noLooseWords(p, 'ceo devops', 1);
+  // checked before the request is filed: a bad --wait files nothing
+  const waitMs = waitMsOf(p, { unit: 'seconds', dflt: 600, zeroOk: true });
   const text = textFlag(ctx, p, 'text', true) as string;
   const params = ceoParams(p, new Set([...CEO_CONTROL_FLAGS, 'wait', 'text-file']));
   params.text = text;
@@ -1616,10 +1665,9 @@ async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
   ceoPrint(ctx, p, r);
   if (r.status === 'refused') return 1;
   const requestId = r.result?.requestId;
-  if (!has(p, 'wait') || !requestId || r.status !== 'executed') return 0;
-  const waitSec = Number(one(p, 'wait')) > 0 ? Number(one(p, 'wait')) : 600;
+  if (waitMs === undefined || !requestId || r.status !== 'executed') return 0;
   const now = ctx.now ?? Date.now;
-  const deadline = now() + waitSec * 1000;
+  const deadline = now() + waitMs;
   let seen = 0;
   let last = '';
   for (;;) {
@@ -2524,13 +2572,19 @@ const VERBS: Record<string, Verb> = {
   },
   comment: async (ctx, p) => report(ctx, { kind: 'comment', note: textFlag(ctx, p, 'note', true) as string }),
   question: async (ctx, p) => {
+    noLooseWords(p, 'question', 0);
     const rec = one(p, 'recommend');
     const why = recommendWhy(p);
     const topic = one(p, 'topic');
     if (topic !== undefined && !(QUESTION_TOPICS as readonly string[]).includes(topic))
       throw new UsageError(`--topic must be one of ${QUESTION_TOPICS.join(', ')}`);
-    const wait = one(p, 'wait');
-    if (wait !== undefined && has(p, 'non-blocking'))
+    const waitMs = waitMsOf(p, {
+      unit: 'minutes',
+      dflt: QUESTION_WAIT.defaultMinutes,
+      max: QUESTION_WAIT.maxMinutes,
+      zeroOk: false,
+    });
+    if (waitMs !== undefined && has(p, 'non-blocking'))
       throw new UsageError(
         '--wait and --non-blocking cannot be used together: --wait already keeps you working',
       );
@@ -2551,12 +2605,8 @@ const VERBS: Record<string, Verb> = {
       wait: false,
       converts: false,
     };
-    if (wait === undefined) return report(ctx, base);
-    return questionWait(
-      ctx,
-      base,
-      wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0),
-    );
+    if (waitMs === undefined) return report(ctx, base);
+    return questionWait(ctx, base, waitMs / 60_000);
   },
   block: async (ctx, p) => {
     const usage = 'usage: aom block --on dependency <card-ref> [--kind code|order] [--card <REF>]';
@@ -3012,6 +3062,7 @@ const VERBS: Record<string, Verb> = {
   },
   'devops-question': async (ctx, p) => {
     const Q = SCAN_CLI_FLAGS['devops-question'].values;
+    noLooseWords(p, 'devops-question', 0);
     const text = one(p, Q.text);
     const reason = one(p, Q.reason);
     if (!text || !reason)
@@ -3170,6 +3221,7 @@ const VERBS: Record<string, Verb> = {
   },
   'devops-done': async (ctx, p) => {
     const D = SCAN_CLI_FLAGS['devops-done'].values;
+    noLooseWords(p, 'devops-done', 0);
     const summary = textFlag(ctx, p, D.summary, true) as string;
     // File form: a close line that names only files in the scratch folder is not asked about by a box shift in
     // don't-ask mode (paths, $HOME, ~ and backticks on the line are).
@@ -3260,6 +3312,14 @@ const VERBS: Record<string, Verb> = {
       if (agent && withNames.length > 0)
         throw new UsageError('name the colleagues with --with or one with --agent, not both');
       const proposeOrder = consultOrderOf(p, 'propose-order', usage);
+      // `--propose-order FIRST THEN` takes the second card as a loose word; `FIRST,THEN` does not
+      noLooseWords(p, 'consult ask', proposeOrder && !one(p, 'propose-order')?.includes(',') ? 2 : 1);
+      const waitMs = waitMsOf(p, {
+        unit: 'minutes',
+        dflt: QUESTION_WAIT.defaultMinutes,
+        max: QUESTION_WAIT.maxMinutes,
+        zeroOk: false,
+      });
       const params: Record<string, unknown> = { question: question.trim() };
       if (agent) params.agent = agent;
       else if (withNames.length === 1) params.agent = withNames[0];
@@ -3277,11 +3337,8 @@ const VERBS: Record<string, Verb> = {
       // `--force`: ask even when the ledger already has an entry that is practically the same question.
       if (has(p, 'force')) params.force = true;
       const asked = await rpc(ctx, 'consult.ask', params);
-      const wait = one(p, 'wait');
-      if (wait === undefined) return print(asked);
-      const minutes = wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0);
-      if (minutes <= 0) throw new UsageError('--wait takes a duration like 5m, 90s or 1h');
-      return consultWait(ctx, asked as { consultationId?: string }, minutes);
+      if (waitMs === undefined) return print(asked);
+      return consultWait(ctx, asked as { consultationId?: string }, waitMs / 60_000);
     }
     if (sub === 'show') {
       const id = p.positionals[1];
@@ -3424,6 +3481,8 @@ const VERBS: Record<string, Verb> = {
     const usage =
       'usage: aom run info | status | logs <service|step> [--lines N] | step --name "<n>" [--repo <r>] [--cwd <dir>] [--timeout <s>] [--env K=V]... -- <cmd...> | step --name "<n>" --wait | service --name <n> [--repo <r>] [--cwd <dir>] [--port name:default[:ENV_VAR]]... [--health <url|tcp:port|log:regex|none[:s]>] [--env-file <abs path>] [--env K=V]... [--after <svc>]... [--start-timeout <s>] [--stop-cmd "<cmd>"] -- <cmd...> | ready [--notes "<t>"] | fail --reason "<why>"   (add --env-id <id> only to name another environment)';
     if (!sub) throw new UsageError(usage);
+    // `--wait` is a switch here; the command after `--` is not a loose word
+    noLooseWords(p, `run ${sub}`, sub === 'logs' ? 2 : 1);
     const cmd = p.flags.get(RUN_CMD_FLAG);
     const base: Record<string, unknown> = one(p, 'env-id') ? { env: one(p, 'env-id') } : {};
     const kv = (list: string[]): Record<string, string> => {
@@ -3573,7 +3632,7 @@ const VERBS: Record<string, Verb> = {
       return 0;
     }
     const usage =
-      'usage: aom maintenance containers [--dry-run] | ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>]) | vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
+      'usage: aom maintenance containers [--dry-run] | ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>]) | vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes, at most 30, or a time like 90s>] | restore-points | restore --folder <full path> [--point <id>]';
     let r: unknown;
     if (sub === 'benchmark') {
       const samples = one(p, 'samples');
@@ -3585,10 +3644,11 @@ const VERBS: Record<string, Verb> = {
         ...(has(p, 'dry-run') ? { dryRun: true } : {}),
       });
     } else if (sub === 'benchmark-status' && p.positionals[1]) {
-      const wait = one(p, 'wait');
+      noLooseWords(p, 'maintenance benchmark-status', 2);
+      const waitMs = waitMsOf(p, { unit: 'minutes', max: 30, zeroOk: true });
       r = await rpc(ctx, 'maintenance.benchmark.status', {
         runId: p.positionals[1],
-        ...(wait !== undefined ? { wait: Number(wait) } : {}),
+        ...(waitMs !== undefined ? { wait: waitMs / 60_000 } : {}),
       });
     } else if (sub === 'restore-points') r = await rpc(ctx, 'maintenance.restore.list');
     else if (sub === 'restore' && one(p, 'folder'))
@@ -3608,13 +3668,15 @@ const VERBS: Record<string, Verb> = {
     const R = SCAN_CLI_FLAGS.repair;
     const action = p.positionals[0];
     if (!action) throw new UsageError(REPAIR_USAGE);
+    noLooseWords(p, `repair ${action}`, 1);
     if (action === 'status') {
       const id = one(p, R.values.id);
       if (!id) throw new UsageError(REPAIR_USAGE);
-      const waitMin = Math.min(10, Math.max(0, Number(one(p, R.values.wait) ?? 0) || 0));
+      // a bare number counts in minutes (`--wait 10`, as the DevOps role text says); `--wait 90s` is a time
+      const waitMs = waitMsOf(p, { unit: 'minutes', max: 10, zeroOk: true, key: R.values.wait }) ?? 0;
       const now = ctx.now ?? Date.now;
       const sleep = ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-      const until = now() + waitMin * 60_000;
+      const until = now() + waitMs;
       for (;;) {
         const s = (await rpc(ctx, 'devops.repair.status', { id })) as {
           running?: boolean;
@@ -3625,7 +3687,7 @@ const VERBS: Record<string, Verb> = {
           error?: string;
         };
         if (s.running && now() < until) {
-          await sleep(5000);
+          await sleep(Math.min(5000, until - now()));
           continue;
         }
         if (s.running) {
@@ -4142,7 +4204,7 @@ export const USAGE = `usage: aom <verb> [options]
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
   deploy probe --local | --ssh-hosts | --target <name> [--dir D] [--compose-file F] [--url U]   DevOps, in a scan: fixed read-only look at Docker here or a server (names and shapes only)
-  repair <action> [--dry-run]   DevOps: a named repair of the card's worktree or branch (list, branch-restore, worktree-reattach, clean-stray-files, remove-stale-lock, remove-empty-ref, undo --id)
+  repair <action> [--dry-run]   DevOps: a named repair of the card's worktree or branch (list, branch-restore, worktree-reattach, clean-stray-files, remove-stale-lock, remove-empty-ref, undo --id, status --id <id> [--wait <minutes>])
   maintenance containers [--dry-run] | maintenance ci-rerun (--card REF | --env <env> | --repo <name>) [--project KEY]   DevOps, with the maintenance permission on: clean up leftover test containers, re-run CI
   setup propose --area run|deploy --file <proposal.json>   DevOps, in a "Scan with DevOps" request: submit the proposal (read-only scan; the user reviews it)
   runner restart [--reason "<why>"]          CEO owner turns and DevOps shifts: restart the runner after your reply
