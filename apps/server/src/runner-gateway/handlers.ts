@@ -17,6 +17,7 @@ import {
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
+  REJECT_LIMIT_CAPABILITY,
   RELAY_FEATURE,
   RELAY_FORGE_HINT_FEATURE,
   REPAIR_FEATURE,
@@ -1407,6 +1408,7 @@ export class RunnerHandlers {
     conn.limitSource = shiftLimitSourceFor(ctx, setting);
     conn.limitChangedAt = now;
     conn.reportsShiftLimit = (msg.capabilities ?? []).includes(SHIFT_LIMIT_REPORT_CAPABILITY);
+    conn.namesRejectLimits = (msg.capabilities ?? []).includes(REJECT_LIMIT_CAPABILITY);
     conn.pushesDevopsState = (msg.capabilities ?? []).includes(DEVOPS_STATE_CAPABILITY);
     conn.relaysHeldDeny = (msg.capabilities ?? []).includes(HELD_DENY_CAPABILITY);
     conn.lastRepos = msg.repos;
