@@ -194,7 +194,9 @@ export function opencodeSessionDirs(ownDir: string): {
  */
 export function opencodeConfigDirs(env: Record<string, string | undefined>): string[] {
   const home = env.HOME ?? '';
-  const global = env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, 'opencode') : join(home, '.config', 'opencode');
+  const global = env.XDG_CONFIG_HOME
+    ? join(env.XDG_CONFIG_HOME, 'opencode')
+    : join(home, '.config', 'opencode');
   return [
     global,
     join(env.OPENCODE_TEST_HOME ?? home, '.opencode'),
@@ -206,7 +208,10 @@ export function opencodeConfigDirs(env: Record<string, string | undefined>): str
 export const OPENCODE_AUTH_STANDIN = '{}\n';
 
 /** GWP-719: the runner-owned paths of the agent's opencode home, read-only in every normal session's box. */
-export function opencodeRunnerOwned(ohome: string, home: string): { dotOpencode: string; auth: string; dataBin: string } {
+export function opencodeRunnerOwned(
+  ohome: string,
+  home: string,
+): { dotOpencode: string; auth: string; dataBin: string } {
   return {
     dotOpencode: join(home, '.opencode'),
     auth: join(ohome, 'data', 'opencode', 'auth.json'),
@@ -907,7 +912,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       account: input.account,
     });
     const ohome = opencodeHomeOf(input.sandbox);
-    for (const d of ['data', 'state'].map((x) => join(ohome, x))) mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of ['data', 'state'].map((x) => join(ohome, x)))
+      mkdirSync(d, { recursive: true, mode: 0o700 });
     // synchronous, before any await (see prepareOpencodeHome)
     prepareOpencodeHome(ohome, input.sandbox.home);
     const opened = openSessionDir(

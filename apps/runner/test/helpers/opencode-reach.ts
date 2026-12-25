@@ -20,7 +20,8 @@ export function reachableConfigDirsOf(l: OpencodeLaunch): string[] {
   return [...new Set([...configDirsOf(l), `${homeOf(l)}${sep}.config${sep}opencode`])];
 }
 
-const contains = (dir: string, p: string): boolean => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+const contains = (dir: string, p: string): boolean =>
+  p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
 /**
  * Whether a box can write `path`: the deepest of the box's mounts that holds it (the argv binds parents first, so the deepest,

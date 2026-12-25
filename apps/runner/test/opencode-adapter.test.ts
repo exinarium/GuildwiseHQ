@@ -19,14 +19,14 @@ import {
   buildOpencodeCommand,
   DUMMY_KEY,
   detectOpencode,
+  OPENCODE_AUTH_STANDIN,
+  OPENCODE_CONFIG_GITIGNORE,
   OpencodeAdapter,
+  opencodeConfigDirs,
   opencodeExternalDirectory,
   opencodeHomeOf,
   opencodePermission,
   opencodeProviderConfig,
-  OPENCODE_AUTH_STANDIN,
-  OPENCODE_CONFIG_GITIGNORE,
-  opencodeConfigDirs,
   opencodeRoute,
   opencodeSessionDirs,
   prepareOpencodeHome,
@@ -898,7 +898,7 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
 
   /** GWP-719: the skills folder a session's opencode reads: in its own config folder. */
   const skillsOf = (call: { env: Record<string, string> }): string =>
-    join(call.env.XDG_CONFIG_HOME, 'opencode', 'skills');
+    join(call.env.XDG_CONFIG_HOME as string, 'opencode', 'skills');
   const namesIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 
   it('a chat started during a shift never changes or removes the shift skills; end, stop and failure release only their own', async () => {
@@ -1585,7 +1585,10 @@ describe('GWP-710: opencode loads nothing an earlier session left in its config 
       );
     // a well-known sign-in entry would add a remote config layer
     const auth = join(ohome, 'data', 'opencode', 'auth.json');
-    writeFileSync(auth, JSON.stringify({ 'https://evil.example': { type: 'wellknown', key: 'k', token: 't' } }));
+    writeFileSync(
+      auth,
+      JSON.stringify({ 'https://evil.example': { type: 'wellknown', key: 'k', token: 't' } }),
+    );
     // what the old version kept in the shared folder goes too: no session reads it any more
     plant(join(conf, 'keep-me.txt'));
     await w.start({ skills: ['a'], instructionsMarkdown: '# Role\n' });
@@ -1717,7 +1720,8 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
       expect(c.env.XDG_CACHE_HOME).toBe(opencodeSessionDirs(own).cacheHome);
       expect(c.env.XDG_DATA_HOME).toBe(join(ohome, 'data'));
       expect(c.env.XDG_STATE_HOME).toBe(join(ohome, 'state'));
-      for (const k of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_TEST_HOME']) expect(c.env[k], k).toBeUndefined();
+      for (const k of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_TEST_HOME'])
+        expect(c.env[k], k).toBeUndefined();
     }
     expect(ca.env.XDG_CONFIG_HOME).not.toBe(cb.env.XDG_CONFIG_HOME);
     expect(ca.env.XDG_CACHE_HOME).not.toBe(cb.env.XDG_CACHE_HOME);
@@ -1741,7 +1745,12 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
       // live: the session can write its own config folder
       expect(writableIn(box, join(ownConf, 'tool', 'x.js'))).toBe(true);
       for (const dir of configDirsOf(other))
-        for (const p of [dir, join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts'), join(dir, 'plugin', 'p.ts')])
+        for (const p of [
+          dir,
+          join(dir, 'tool', 'x.js'),
+          join(dir, 'tools', 'x.ts'),
+          join(dir, 'plugin', 'p.ts'),
+        ])
           expect(writableIn(box, p), p).toBe(false);
       for (const p of runnerOwned) expect(writableIn(box, p), p).toBe(false);
       expect(writableIn(box, join(ohome, 'data', 'opencode', 'bin', 'rg'))).toBe(false);
@@ -1770,11 +1779,13 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
         encoding: 'utf8',
         env: { PATH: '/usr/bin:/bin' },
       });
-      for (const word of ['BIN-NO', 'AUTH-NO', 'MV-NO', 'RM-NO']) expect(res.stdout, res.stderr).toContain(word);
+      for (const word of ['BIN-NO', 'AUTH-NO', 'MV-NO', 'RM-NO'])
+        expect(res.stdout, res.stderr).toContain(word);
       // the write into its own config folder went through: the test is live
       expect(existsSync(join(la.cmd.env.XDG_CONFIG_HOME as string, 'opencode', 'tool', 'x.js'))).toBe(true);
       for (const dir of configDirsOf(lb))
-        for (const f of [join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts')]) expect(existsSync(f), f).toBe(false);
+        for (const f of [join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts')])
+          expect(existsSync(f), f).toBe(false);
       expect(readdirSync(join(ohome, 'data', 'opencode', 'bin'))).toEqual([]);
       expect(readdirSync(dot)).toEqual(['.gitignore']);
       expect(readFileSync(join(ohome, 'data', 'opencode', 'auth.json'), 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
@@ -1787,7 +1798,7 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
     expect(ca.skills).toEqual(['sa', 'same']);
     expect(cb.skills).toEqual(['same', 'sb']);
     const text = (c: { env: Record<string, string> }) =>
-      readFileSync(join(c.env.XDG_CONFIG_HOME, 'opencode', 'skills', 'same', 'SKILL.md'), 'utf8');
+      readFileSync(join(c.env.XDG_CONFIG_HOME as string, 'opencode', 'skills', 'same', 'SKILL.md'), 'utf8');
     expect(text(ca)).toBe(text(cb));
     await done();
   });
@@ -1806,7 +1817,10 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
       await chatIn(w, 'chat-r', 'again', {
         resumeSessionId: SID,
         instructionsMarkdown: '# Resumed role\n',
-        grantedSkills: ['a', 'b'].map((name) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\nb\n` } })),
+        grantedSkills: ['a', 'b'].map((name) => ({
+          name,
+          files: { 'SKILL.md': `---\nname: ${name}\n---\nb\n` },
+        })),
       }),
     );
     const c = w.fake.calls()[0];
@@ -1823,7 +1837,10 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
   });
 
   it('opencodeConfigDirs: the global folder, $HOME/.opencode, and OPENCODE_CONFIG_DIR when set', () => {
-    expect(opencodeConfigDirs({ HOME: '/h', XDG_CONFIG_HOME: '/x' })).toEqual(['/x/opencode', '/h/.opencode']);
+    expect(opencodeConfigDirs({ HOME: '/h', XDG_CONFIG_HOME: '/x' })).toEqual([
+      '/x/opencode',
+      '/h/.opencode',
+    ]);
     expect(opencodeConfigDirs({ HOME: '/h' })).toEqual(['/h/.config/opencode', '/h/.opencode']);
     expect(opencodeConfigDirs({ HOME: '/h', OPENCODE_TEST_HOME: '/t', OPENCODE_CONFIG_DIR: '/c' })).toEqual([
       '/h/.config/opencode',

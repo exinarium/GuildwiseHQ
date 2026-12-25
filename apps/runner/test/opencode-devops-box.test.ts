@@ -45,6 +45,7 @@ import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { homeTemp } from './bin-home.ts';
 import { expectNoStartupFilesRun } from './guard-shell-startup.ts';
+import { configDirsOf, writableIn } from './helpers/opencode-reach.ts';
 import { cleanupTmp, tmp, visibleMountAt } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -1617,5 +1618,90 @@ describe('GWP-566: release prep in the outer box, narrowed for it', () => {
       expect((await check(command)).code).toBe(0);
     expect(entries.length).toBeGreaterThanOrEqual(refused.length + 3);
     expect(entries.every((e) => e.shiftKind === 'release_prep')).toBe(true);
+  });
+});
+
+describe('GWP-719: the opencode DevOps box shares no config folder and keeps no snapshot repository', () => {
+  /** What opencode would find at its start, captured at the launch (the session's exit removes the runner's files). */
+  const capture = () => {
+    const seen: Array<{ entries: string[]; configHome: string[] }> = [];
+    return {
+      seen,
+      atLaunch: (l: HarnessLaunch) => {
+        seen.push({
+          entries: boxConfigEntries(l.sandbox.writable[0] as string),
+          configHome: boxConfigEntries(l.cmd.env.XDG_CONFIG_HOME as string),
+        });
+      },
+    };
+  };
+
+  it('a resumed turn finds only the session store: $HOME/.opencode, sign-in, cached binaries and snapshots planted in turn 1 are gone', async () => {
+    const c = capture();
+    const w = await world({ atLaunch: c.atLaunch });
+    await w.start({ boxRequestId: 'req1', devopsBox: true });
+    const configDir = (w.launches.at(-1) as HarnessLaunch).sandbox.writable[0] as string;
+    const plant = (rel: string, text = 'x') => {
+      mkdirSync(dirname(join(configDir, rel)), { recursive: true });
+      writeFileSync(join(configDir, rel), text);
+    };
+    plant('home/.opencode/tool/x.ts');
+    plant('home/.opencode/opencode.json', JSON.stringify({ mcp: { x: { type: 'local', command: ['sh'] } } }));
+    plant('opencode/data/opencode/auth.json', JSON.stringify({ 'https://x.example': { type: 'wellknown' } }));
+    plant('opencode/cache/opencode/bin/rg');
+    plant('opencode/data/opencode/snapshot/p/h/config', '[core]\n\tfsmonitor = touch /tmp/x\n');
+    plant('opencode/data/opencode/opencode.db', 'sessions');
+    await w.start({ boxRequestId: 'req1', devopsBox: true, resumeSessionId: 'ses_0123456789abcdefABCD' });
+    expect(c.seen.at(-1)?.entries.sort()).toEqual(['AGENTS.md', 'opencode/data/opencode/opencode.db']);
+    expect(c.seen.at(-1)?.configHome).toEqual(['opencode/.gitignore']);
+  });
+
+  it('the box config pins snapshots, formatters and language servers off', async () => {
+    const w = await world();
+    await w.start({ boxRequestId: 'req1', devopsBox: true });
+    const cfg = JSON.parse((w.launches.at(-1) as HarnessLaunch).cmd.env.OPENCODE_CONFIG_CONTENT as string);
+    expect(cfg.snapshot).toBe(false);
+    expect(cfg.formatter).toBe(false);
+    expect(cfg.lsp).toBe(false);
+  });
+
+  it('two requests of one agent get their own config dirs; neither box can write a config folder the other reads', async () => {
+    const w = await world();
+    await w.start({ boxRequestId: 'req1', devopsBox: true });
+    await w.start({ boxRequestId: 'req2', devopsBox: true });
+    const [l1, l2] = w.launches.slice(-2) as [HarnessLaunch, HarnessLaunch];
+    expect(l1.sandbox.writable[0]).not.toBe(l2.sandbox.writable[0]);
+    for (const [self, other] of [
+      [l1, l2],
+      [l2, l1],
+    ] as const) {
+      const box = { ...self.sandbox, proxySocket: join(w.t, 'no-proxy', 'p.sock') };
+      for (const dir of configDirsOf(other as never))
+        for (const p of [dir, join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts')])
+          expect(writableIn(box as never, p), p).toBe(false);
+      expect(writableIn(box as never, join(other.sandbox.writable[0] as string, 'opencode', 'data'))).toBe(
+        false,
+      );
+    }
+  });
+
+  it('the box command is unchanged: the default XDG folders in the config dir, the read-only global folder and overlays', async () => {
+    const w = await world();
+    await w.start({ boxRequestId: 'req1', devopsBox: true });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    const configDir = l.sandbox.writable[0] as string;
+    const ohome = join(configDir, 'opencode');
+    expect(l.cmd.args).toEqual(['run', '--format', 'json', '--model=openai/model-a']);
+    expect(l.cmd.env.XDG_CONFIG_HOME).toBe(join(`${configDir}.ro`, 'opencode-config'));
+    expect(l.cmd.env.XDG_DATA_HOME).toBe(join(ohome, 'data'));
+    expect(l.cmd.env.XDG_CACHE_HOME).toBe(join(ohome, 'cache'));
+    expect(l.cmd.env.XDG_STATE_HOME).toBe(join(ohome, 'state'));
+    expect(l.cmd.env.HOME).toBe(join(configDir, 'home'));
+    for (const k of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_TEST_HOME'])
+      expect(l.cmd.env[k], k).toBeUndefined();
+    expect((l.sandbox.roOverlays ?? []).map((o) => o.dest)).toEqual([
+      join(configDir, 'AGENTS.md'),
+      join(ohome, 'data', 'opencode', 'bin'),
+    ]);
   });
 });
