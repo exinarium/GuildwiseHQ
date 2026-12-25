@@ -306,9 +306,13 @@ export class GraphService {
     try {
       const projects: OrgProject[] = [];
       for (const p of payload.projects) {
-        // the slice the organization graph reads, from the index worker; a worker that dies here fails the build
+        // the slice the organization graph reads, from the index worker; a worker that dies here fails the build.
+        // Fresh: this runs right after a graph update, so it waits for the new index rather than reading the old one.
         const h = p.graph
-          ? await this.acquire({ vaultId: p.graph.vaultId, folder: p.graph.folder, arm: 'on' })
+          ? await this.acquire(
+              { vaultId: p.graph.vaultId, folder: p.graph.folder, arm: 'on' },
+              { fresh: true },
+            )
           : null;
         projects.push({
           projectId: p.projectId,
@@ -361,21 +365,30 @@ export class GraphService {
    * the manifest changed, a new index is built beside the old one and the old one keeps answering until the new one is
    * ready (stale-while-reload). Only a project never loaded before waits for its load. Null when nothing is indexed here
    * (no clone of the vault on this workstation, or no index yet), or when the load failed and no earlier index exists.
+   *
+   * `fresh`: the caller needs the graph as it is on disk now (the organization graph, built right after an update), so
+   * it waits for the load of a changed manifest instead of taking the old index; still without blocking the runner. A
+   * load superseded by a newer one is followed to that one. Only a load that fails falls back to the last good index.
    */
-  async acquire(scope: GraphScope): Promise<IndexHandle | null> {
+  async acquire(scope: GraphScope, opts: { fresh?: boolean } = {}): Promise<IndexHandle | null> {
     if (!isSafeVaultFolder(scope.folder) || !this.deps.vaults.vault(scope.vaultId)) return null;
     const dir = this.graphDir(this.deps.vaults.dir(scope.vaultId), scope.folder);
     const slot = this.slots.get(dir) ?? this.slots.set(dir, {}).get(dir);
     if (!slot) return null;
-    // a job is writing this graph: the loaded one stays in use until it is done (the manifest is written last)
-    if (slot.current && this.writing.has(dir)) return slot.current.handle;
-    const key = this.manifestKey(dir);
-    // graph files gone or unreadable: the last good index stays in use
-    if (key === null) return slot.current?.handle ?? null;
-    if (slot.current?.key === key) return slot.current.handle;
-    const loading = this.startLoad(dir, scope.folder, slot, key);
-    if (slot.current) return slot.current.handle;
-    return loading;
+    for (let round = 0; ; round++) {
+      // a job is writing this graph: the loaded one stays in use until it is done (the manifest is written last)
+      if (slot.current && this.writing.has(dir)) return slot.current.handle;
+      const key = this.manifestKey(dir);
+      // graph files gone or unreadable: the last good index stays in use
+      if (key === null) return slot.current?.handle ?? null;
+      if (slot.current?.key === key) return slot.current.handle;
+      const loading = this.startLoad(dir, scope.folder, slot, key);
+      if (slot.current && !opts.fresh) return slot.current.handle;
+      const handle = await loading;
+      if (handle) return handle;
+      // the load was superseded by a newer one: wait for that one (bounded, in case updates keep coming)
+      if (!slot.loading || round >= MAX_SUPERSEDED_WAITS) return slot.current?.handle ?? null;
+    }
   }
 
   /** Whether a project's graph can be read here (loads it when it was not, without blocking the runner). */
@@ -540,6 +553,9 @@ export class GraphService {
     return section ?? null;
   }
 }
+
+/** How many superseded loads a waiting `acquire` follows to the newer one before it settles for what is there. */
+const MAX_SUPERSEDED_WAITS = 4;
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
