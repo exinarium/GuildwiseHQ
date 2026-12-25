@@ -169,6 +169,8 @@ export const consultationProjectors: Record<string, Projector> = {
         thenCardId: p.thenCardId,
         applied: p.applied,
         ...(p.reason ? { reason: p.reason } : {}),
+        ...(p.code ? { code: p.code } : {}),
+        ...(p.cycle ? { cycle: p.cycle } : {}),
       }),
     ]);
   },

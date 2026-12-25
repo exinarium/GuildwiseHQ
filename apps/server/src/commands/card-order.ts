@@ -104,6 +104,7 @@ export async function assertOrder(db: Queryable, check: OrderCheck): Promise<voi
   throw badRequest(
     'invalid_dependency',
     `${card.ref} cannot wait for ${via}: ${via} already waits for ${card.ref} (${path.slice(1).join(' -> ')}), so neither could ever start (a dependency cycle). Nothing was changed.`,
+    { reason: 'cycle', cycle: path },
   );
 }
 
