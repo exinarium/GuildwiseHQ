@@ -45,6 +45,8 @@ const config = defineConfig({
     { name: 'pairing', testMatch: 'pairing.spec.ts', dependencies: ['auth'] },
     // GWP-258: Phones and watches, adding a phone by scanning a code (virtual passkey), wrist policy, quiet hours, Send a test.
     { name: 'phone-pairing', testMatch: 'phone-pairing.spec.ts', dependencies: ['auth'] },
+    // GWP-731: Apple Watch answers sheet in Settings > Phones and watches (add, renew with a passkey, remove).
+    { name: 'watch-answers', testMatch: 'watch-answers.spec.ts', dependencies: ['auth'] },
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
