@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { deskChatTurn } from './mock-desk-chat.ts';
 import { vaultFileContent, vaultFileStep } from './mock-vault-file.ts';
 
 type Action =
@@ -1790,7 +1791,10 @@ async function ceoMain(brief: Brief): Promise<number> {
   return 0;
 }
 
-/** The owner's chat with the mock CEO: rules are remembered, "task:" opens a task, anything else answers from the desk. */
+/**
+ * The owner's chat with the mock CEO: rules are remembered, "task:" opens a task, "what needs me?" and answers to the
+ * listed items are handled on the Desk (mock-desk-chat.ts), anything else answers from the desk.
+ */
 async function ceoChatMain(): Promise<number> {
   const message = process.env.AOM_MOCK_MESSAGE ?? '';
   const said: string[] = [];
@@ -1822,9 +1826,14 @@ async function ceoChatMain(): Promise<number> {
     const r = aom(['ceo', 'task', 'create', '--title', title.slice(0, 200), '--request', title]);
     say(r.code === 0 ? `On it: ${title}` : `I could not open that task: ${(r.err || r.out).trim()}`);
   } else {
-    const r = aom(['ceo', 'snapshot', '--section', 'desk']);
-    const open = r.out.split('\n').filter((l) => l.startsWith('item=')).length;
-    say(`There ${open === 1 ? 'is' : 'are'} ${open} open item${open === 1 ? '' : 's'} on the desk.`);
+    // The owner's Desk in the chat: "what needs me?" and answers to the listed items.
+    const desk = deskChatTurn(message, aom);
+    if (desk) for (const line of desk) say(line);
+    else {
+      const r = aom(['ceo', 'snapshot', '--section', 'desk']);
+      const open = r.out.split('\n').filter((l) => l.startsWith('item=')).length;
+      say(`There ${open === 1 ? 'is' : 'are'} ${open} open item${open === 1 ? '' : 's'} on the desk.`);
+    }
   }
   emit({ kind: 'final', text: said.join('\n') });
   return 0;
