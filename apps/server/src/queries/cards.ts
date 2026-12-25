@@ -842,8 +842,8 @@ export async function getBoard(
                     : c.finalize_state === 'checking'
                       ? 'merge_check'
                       : c.parked_request_id && !c.waiting_on_id
-                      ? 'devops'
-                      : 'bug',
+                        ? 'devops'
+                        : 'bug',
       waitingOn: subWaiting.has(c.id)
         ? (subWaiting.get(c.id) as NonNullable<ReturnType<typeof subWaiting.get>>)
         : c.waiting_on_id

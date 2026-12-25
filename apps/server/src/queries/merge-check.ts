@@ -153,8 +153,7 @@ export function briefOf(row: Row, fixCards: Map<string, CardLink>): MergeCheckBr
     runningSince: status === 'testing' ? iso(row.batch_started_at ?? row.batch_requested_at) : null,
     finishedAt: iso(row.finished_at),
     durationMs: started !== null && end !== null ? Math.max(0, end - started) : null,
-    failingCount:
-      status === 'red' ? result.failing.reduce((n, s) => n + s.failing.length, 0) : 0,
+    failingCount: status === 'red' ? result.failing.reduce((n, s) => n + s.failing.length, 0) : 0,
     fixCards: fixes.slice(0, MERGE_CHECK_FIX_CARDS_MAX),
   };
 }
@@ -218,7 +217,8 @@ export async function mergeChecksOfCard(db: Queryable, card: Row): Promise<Merge
     const result = resultOf(e.result);
     const inList = (list: SuiteFailing[], suite: string, t: PostMergeFailingTest) =>
       list.some(
-        (s) => suiteKey(s.suite) === suiteKey(suite) && s.failing.some((f) => failureKey(f) === failureKey(t)),
+        (s) =>
+          suiteKey(s.suite) === suiteKey(suite) && s.failing.some((f) => failureKey(f) === failureKey(t)),
       );
     const suites: MergeCheckSuiteDto[] = suitesOf(e.batch_suites).map((s) => ({
       name: s.name,

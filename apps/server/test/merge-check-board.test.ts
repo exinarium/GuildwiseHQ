@@ -74,7 +74,12 @@ async function queue(branch: string, minute = 0) {
   return { card, entryId };
 }
 
-async function dispatch(branch: string, entries: Array<{ card: any; entryId: string }>, minute: number, kind = 'cards') {
+async function dispatch(
+  branch: string,
+  entries: Array<{ card: any; entryId: string }>,
+  minute: number,
+  kind = 'cards',
+) {
   const batchId = randomUUID();
   await append([
     {
@@ -97,7 +102,13 @@ async function dispatch(branch: string, entries: Array<{ card: any; entryId: str
     },
     {
       type: 'MergeCheckBatchStarted',
-      payload: { batchId, projectId: w.projectId, baseSha: sha('b'), deadlineAt: at(minute + 30), at: at(minute + 1) },
+      payload: {
+        batchId,
+        projectId: w.projectId,
+        baseSha: sha('b'),
+        deadlineAt: at(minute + 30),
+        at: at(minute + 1),
+      },
     },
   ]);
   return batchId;
@@ -181,11 +192,23 @@ describe('merge check on the board (GWP-595)', () => {
     await append([
       {
         type: 'MergeCheckEntryRequeued',
-        payload: { entryId: b.entryId, projectId: w.projectId, reason: 'split', batchCap: 1, attempts: 1, note: 'split' },
+        payload: {
+          entryId: b.entryId,
+          projectId: w.projectId,
+          reason: 'split',
+          batchCap: 1,
+          attempts: 1,
+          note: 'split',
+        },
       },
       {
         type: 'MergeCheckLanePaused',
-        payload: { projectId: w.projectId, repoId: w.repoId, branch: 'lane-run', reason: 'memory limit too small' },
+        payload: {
+          projectId: w.projectId,
+          repoId: w.repoId,
+          branch: 'lane-run',
+          reason: 'memory limit too small',
+        },
       },
     ]);
     expect((await tileOf(b.card.id)).mergeCheck).toMatchObject({
@@ -197,7 +220,12 @@ describe('merge check on the board (GWP-595)', () => {
       note: 'split',
     });
 
-    await finish(batchId, 11, [suite({ outcome: 'passed', failed: 0, failing: [], outputTail: null })], 'green');
+    await finish(
+      batchId,
+      11,
+      [suite({ outcome: 'passed', failed: 0, failing: [], outputTail: null })],
+      'green',
+    );
     await append([
       {
         type: 'MergeCheckLandingRequested',
@@ -217,12 +245,20 @@ describe('merge check on the board (GWP-595)', () => {
     ]);
     expect((await tileOf(a.card.id)).mergeCheck).toMatchObject({ state: 'landing', durationMs: 6 * 60_000 });
     await append([
-      { type: 'MergeCheckEntryLanded', payload: { entryId: a.entryId, projectId: w.projectId, mergeCommit: sha('d'), at: at(12) } },
+      {
+        type: 'MergeCheckEntryLanded',
+        payload: { entryId: a.entryId, projectId: w.projectId, mergeCommit: sha('d'), at: at(12) },
+      },
     ]);
     const landed = (await tileOf(a.card.id)).mergeCheck;
     expect(landed).toMatchObject({ state: 'passed', durationMs: 7 * 60_000, finishedAt: at(12) });
     const detail = (await detailOf(a.card.id)).testing.mergeChecks[0];
-    expect(detail).toMatchObject({ state: 'passed', mergeCommit: sha('d'), commit: sha('e'), baseCommit: sha('b') });
+    expect(detail).toMatchObject({
+      state: 'passed',
+      mergeCommit: sha('d'),
+      commit: sha('e'),
+      baseCommit: sha('b'),
+    });
   });
 
   it('a red check counts the failing tests; the card page lists them and the log route serves the stored tail', async () => {
@@ -230,7 +266,10 @@ describe('merge check on the board (GWP-595)', () => {
     const b = await queue('lane-red');
     const batchId = await dispatch('lane-red', [a, b], 20, 'confirm');
     expect((await tileOf(a.card.id)).mergeCheck.retest).toBe('confirm');
-    await finish(batchId, 25, [suite(), suite({ name: 'web', outcome: 'passed', failed: 0, failing: [], outputTail: null })]);
+    await finish(batchId, 25, [
+      suite(),
+      suite({ name: 'web', outcome: 'passed', failed: 0, failing: [], outputTail: null }),
+    ]);
     await append([
       {
         type: 'MergeCheckFailed',
@@ -250,7 +289,12 @@ describe('merge check on the board (GWP-595)', () => {
     ]);
     const tile = await tileOf(a.card.id);
     expect(tile.waitingFor).toBeNull();
-    expect(tile.mergeCheck).toMatchObject({ state: 'failed', failingCount: 1, durationMs: 6 * 60_000, fixCards: [] });
+    expect(tile.mergeCheck).toMatchObject({
+      state: 'failed',
+      failingCount: 1,
+      durationMs: 6 * 60_000,
+      fixCards: [],
+    });
 
     const check = (await detailOf(a.card.id)).testing.mergeChecks[0];
     expect(check.redWith).toEqual([{ id: b.card.id, ref: b.card.ref }]);
@@ -259,13 +303,17 @@ describe('merge check on the board (GWP-595)', () => {
       name: 'server',
       outcome: 'failed',
       hasLog: true,
-      failing: [{ label: 'a.test.ts > adds', message: 'expected 2, got 3', base: null, known: null, flaky: false }],
+      failing: [
+        { label: 'a.test.ts > adds', message: 'expected 2, got 3', base: null, known: null, flaky: false },
+      ],
     });
     expect(check.suites[1].hasLog).toBe(false);
 
     const url = (cardId: string, entryId: string, s: string) =>
       `/api/cards/${cardId}/merge-checks/${entryId}/log?suite=${s}`;
-    const log = await ok<any>(w.t.req('GET', url(a.card.id, a.entryId, 'server'), { cookie: w.owner.cookie }));
+    const log = await ok<any>(
+      w.t.req('GET', url(a.card.id, a.entryId, 'server'), { cookie: w.owner.cookie }),
+    );
     expect(log).toEqual({
       checkId: a.entryId,
       suite: 'server',
@@ -273,13 +321,19 @@ describe('merge check on the board (GWP-595)', () => {
       truncated: true,
     });
     // another card's entry, a suite without output, a user who cannot see the card
-    expect((await w.t.req('GET', url(b.card.id, a.entryId, 'server'), { cookie: w.owner.cookie })).status).toBe(404);
-    expect((await w.t.req('GET', url(a.card.id, a.entryId, 'web'), { cookie: w.owner.cookie })).status).toBe(404);
+    expect(
+      (await w.t.req('GET', url(b.card.id, a.entryId, 'server'), { cookie: w.owner.cookie })).status,
+    ).toBe(404);
+    expect((await w.t.req('GET', url(a.card.id, a.entryId, 'web'), { cookie: w.owner.cookie })).status).toBe(
+      404,
+    );
     const stranger = await w.t.userSession(uniqueEmail('stranger'));
-    expect((await w.t.req('GET', url(a.card.id, a.entryId, 'server'), { cookie: stranger.cookie })).status).toBe(404);
+    expect(
+      (await w.t.req('GET', url(a.card.id, a.entryId, 'server'), { cookie: stranger.cookie })).status,
+    ).toBe(404);
   });
 
-  it('a failure that is not the card\'s fault names the open fix card; a done fix card is not named', async () => {
+  it("a failure that is not the card's fault names the open fix card; a done fix card is not named", async () => {
     const fix = await w.card({ title: 'Fix the server suite' });
     const doneFix = await w.card({ title: 'Old web fix' });
     await append([
@@ -364,7 +418,10 @@ describe('merge check on the board (GWP-595)', () => {
     await dispatch('lane-gone', [], 50, 'base');
     expect((await tileOf(a.card.id)).mergeCheck).toMatchObject({ state: 'queued', place: 1 });
     await append([
-      { type: 'MergeCheckEntryWithdrawn', payload: { entryId: a.entryId, projectId: w.projectId, reason: 'moved', at: at(51) } },
+      {
+        type: 'MergeCheckEntryWithdrawn',
+        payload: { entryId: a.entryId, projectId: w.projectId, reason: 'moved', at: at(51) },
+      },
     ]);
     expect((await tileOf(a.card.id)).mergeCheck).toBeUndefined();
   });
