@@ -25,14 +25,13 @@ export interface RunGraphJobOptions {
   timeoutMs?: number;
   /** Called with the worker's pid once it started (tests use it to kill the worker mid-job). */
   onStart?: (pid: number) => void;
+  /** The command that starts the worker (default `selfCommand('graph-worker')`; tests run the built `dist/graph-worker.mjs`). */
+  command?: string[];
 }
 
 const STDERR_TAIL = 4096;
 
-/**
- * The runner's environment for the worker, without a test runner's own pool variables: a worker started from inside a
- * vitest pool waits for that pool's handshake and never takes its job.
- */
+/** The runner's environment for the worker, without a test runner's own pool variables (the worker is no test worker). */
 function workerEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITEST_')));
 }
@@ -46,7 +45,7 @@ function workerEnv(): NodeJS.ProcessEnv {
  */
 export function runGraphJob(spec: GraphJobSpec, opts: RunGraphJobOptions = {}): Promise<IndexOutcome> {
   const timeoutMs = opts.timeoutMs ?? GRAPH_JOB_TIMEOUT_MS;
-  const [bin, ...pre] = selfCommand('graph-worker');
+  const [bin, ...pre] = opts.command ?? selfCommand('graph-worker');
   return new Promise<IndexOutcome>((resolve, reject) => {
     const child = spawn(bin as string, pre, {
       env: workerEnv(),

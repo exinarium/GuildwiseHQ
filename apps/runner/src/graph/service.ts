@@ -46,6 +46,8 @@ export interface GraphServiceDeps {
   jobTimeoutMs?: number;
   /** Called with the graph worker's pid when a job starts (tests). */
   onJobStart?: (pid: number) => void;
+  /** The command that starts the graph worker (default `selfCommand('graph-worker')`). */
+  workerCommand?: string[];
 }
 
 /**
@@ -192,6 +194,7 @@ export class GraphService {
     return runGraphJob(spec, {
       ...(this.deps.jobTimeoutMs !== undefined ? { timeoutMs: this.deps.jobTimeoutMs } : {}),
       ...(this.deps.onJobStart ? { onStart: this.deps.onJobStart } : {}),
+      ...(this.deps.workerCommand ? { command: this.deps.workerCommand } : {}),
     });
   }
 
