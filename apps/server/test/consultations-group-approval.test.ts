@@ -5,6 +5,7 @@ import { ACTIONS } from '../src/ceo/registry.ts';
 import { markConsultationDispatched, recordAnswererReport } from '../src/commands/consultations.ts';
 import { consultChainPass } from '../src/consultations/chain.ts';
 import { decideGroup, groupApprovalSweep } from '../src/consultations/group-approval.ts';
+import { getConsultation } from '../src/consultations/read.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { consultAskRpc, consultShowRpc } from '../src/runner-gateway/consult-rpc.ts';
 import { act, appoint, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
@@ -182,6 +183,9 @@ describe('an agent asks for a group (AC1, AC2)', () => {
       await q(`SELECT 1 FROM ceo_wakes WHERE reason='consult_group_approval' AND subject_id=$1`, [id]),
     ).toHaveLength(1);
     expect(await deskItems()).toBe(desk);
+    // The web view of the consultation shows it waiting for Ada.
+    const detail = await getConsultation(ctx().pool, id, { kind: 'agent', agentId: ann });
+    expect(detail).toMatchObject({ approval: { status: 'pending' }, fallbackOf: null });
   });
 
   it('a single --with is a two-party consultation as today (no approval)', async () => {
@@ -362,6 +366,16 @@ describe('the fallback (AC5, AC6, AC7, AC8)', () => {
     expect(
       await q(`SELECT 1 FROM ceo_wakes WHERE reason='consult_group_approval' AND subject_id=$1`, [id]),
     ).toHaveLength(1);
+
+    // The web view shows each step: the fallback with its consultation, and both ignored late decisions.
+    const group = await getConsultation(ctx().pool, id, { kind: 'agent', agentId: ann });
+    expect(group?.approval).toMatchObject({
+      status: 'fallback',
+      fallback: { reason: 'group_not_approved', why: 'timeout', consultationId: fb[0]!.id },
+    });
+    expect(group?.approval?.ignored?.map((i) => i.attempted)).toEqual(['approve', 'refuse']);
+    const alone = await getConsultation(ctx().pool, fb[0]!.id, { kind: 'agent', agentId: ann });
+    expect(alone).toMatchObject({ approval: null, fallbackOf: id });
   });
 
   it('without an active Ada the fallback happens at once and no approval is asked', async () => {
