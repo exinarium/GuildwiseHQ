@@ -159,7 +159,7 @@ async function setup(
     adapter: OpencodeAdapter,
     model: string,
     perms: object,
-    opts: { roleKey?: string; chat?: boolean; skills?: boolean } = {},
+    opts: { roleKey?: string; chat?: boolean; skills?: boolean; readDirs?: string[] } = {},
   ) => {
     await adapter.writeInstructions(sb, '# Instructions\nINSTRUCTIONS-MARKER\n');
     const agent = {
@@ -198,6 +198,7 @@ async function setup(
           agent,
           env,
           addDirs: [],
+          ...(opts.readDirs ? { readDirs: opts.readDirs } : {}),
           maxShiftMinutes: 3,
           ...(opts.skills
             ? {
@@ -341,6 +342,45 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
     expect(results.map((r) => r.refused === true)).toEqual([true, false, true, false]);
     expect((ev.filter((e) => e.kind === 'tool') as Array<{ name: string }>).at(-1)?.name).toBe('invalid');
     expect(existsSync(join(w.wt, 'sneaky.txt'))).toBe(false);
+    w.ipc.close();
+  }, 240_000);
+
+  it('GWP-651: an architect reads a read folder; outside paths, writes there, secret and sign-in files are refused', async () => {
+    resetHarnessProbe();
+    const ref = join(root, 'ref-651');
+    const outside = join(root, 'outside-651');
+    mkdirSync(ref, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(ref, 'README.md'), 'REF-README-MARKER\n');
+    writeFileSync(join(ref, '.env'), 'REF-ENV-SECRET-MARKER\n');
+    writeFileSync(join(ref, '.git-credentials'), 'https://u:REF-SIGNIN-MARKER@example.com\n');
+    writeFileSync(join(outside, 'notes.md'), 'OUTSIDE-MARKER\n');
+    const api = await fakeApi([
+      { call: { name: 'read', args: { filePath: join(ref, 'README.md') } } },
+      { call: { name: 'read', args: { filePath: join(outside, 'notes.md') } } },
+      { call: { name: 'read', args: { filePath: join(ref, '.env') } } },
+      { call: { name: 'read', args: { filePath: join(ref, '.git-credentials') } } },
+      { call: { name: 'write', args: { filePath: join(ref, 'new.txt'), content: 'x' } } },
+      { call: { name: 'bash', args: { command: `echo y > ${join(ref, 'new2.txt')}`, description: 'x' } } },
+      { text: 'done' },
+    ]);
+    const w = await setup('ref651', [
+      { id: 'openai-compatible', key: 'k-r', baseUrl: `${api.url}/v1`, models: ['m1'] },
+    ]);
+    const { ev } = await w.run(
+      w.make({}),
+      'openai-compatible/m1',
+      { ...BUILDER, writableGlobs: ['docs/**'] },
+      { roleKey: 'architect', readDirs: [ref] },
+    );
+    expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    const b = bodies(api.seen);
+    expect(b).toContain('REF-README-MARKER');
+    expect(b).not.toContain('OUTSIDE-MARKER');
+    expect(b).not.toContain('REF-ENV-SECRET-MARKER');
+    expect(b).not.toContain('REF-SIGNIN-MARKER');
+    expect(existsSync(join(ref, 'new.txt'))).toBe(false);
+    expect(existsSync(join(ref, 'new2.txt'))).toBe(false);
     w.ipc.close();
   }, 240_000);
 
