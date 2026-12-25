@@ -165,6 +165,107 @@ describe('GWP-665: the startup-free shell (CLAUDE_CODE_SHELL)', () => {
   });
 });
 
+describe('GWP-724: the startup-free shell drops option words after -c', () => {
+  const STARTUP = ['.bash_profile', '.profile', '.bashrc', '.bash_login', '.bash_logout'];
+
+  /** A HOME whose startup and logout files, and BASH_ENV/ENV, each leave their own marker when bash reads them. */
+  function markerHome(prefix: string) {
+    const d = tmp(prefix);
+    const home = join(d, 'home');
+    mkdirSync(home);
+    const markers = join(d, 'markers');
+    mkdirSync(markers);
+    for (const f of STARTUP) writeFileSync(join(home, f), `touch ${sq(join(markers, `marker-${f}`))}\n`);
+    writeFileSync(join(d, 'envfile'), `touch ${sq(join(markers, 'marker-envfile'))}\n`);
+    const env = {
+      PATH: process.env.PATH ?? '',
+      HOME: home,
+      BASH_ENV: join(d, 'envfile'),
+      ENV: join(d, 'envfile'),
+    };
+    return { d, env, markers, shell: writeStartupFreeShell(d, BASH) };
+  }
+
+  it("['-c','-l',cmd] runs cmd and reads no startup or logout file", () => {
+    const { d, env, markers, shell } = markerHome('gwp724-l-');
+    const out = join(d, 'out');
+    // the command ends in exit: a login shell reads ~/.bash_logout only through the exit builtin
+    const r = spawnSync(shell, ['-c', '-l', `echo ok > ${sq(out)}; exit`], { env, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(out, 'utf8').trim()).toBe('ok');
+    expect(readdirSync(markers)).toEqual([]);
+  });
+
+  it('drops several option words, -- and the argument of -o; never a login shell; words after the command stay positional', () => {
+    const { d, env, markers, shell } = markerHome('gwp724-many-');
+    const cases: [string[], string][] = [
+      [['-c', '--login'], 'ok'],
+      [['-c', '-l', '-i'], 'ok'],
+      [['-c', '--'], 'ok'],
+      [['-c', '-o', 'pipefail'], 'ok'],
+      [['-c', '+O', 'extglob', '-l'], 'ok'],
+      [['-lc', '-l'], 'ok'],
+    ];
+    for (const [opts, want] of cases) {
+      const out = join(d, `out-${opts.join('_')}`);
+      const r = spawnSync(shell, [...opts, `echo ok > ${sq(out)}; exit`], { env, encoding: 'utf8' });
+      expect(r.status, `${opts.join(' ')}: ${r.stderr}`).toBe(0);
+      expect(readFileSync(out, 'utf8').trim(), opts.join(' ')).toBe(want);
+    }
+    const login = spawnSync(shell, ['-c', '-l', 'shopt -q login_shell && echo login || echo plain; exit'], {
+      env,
+      encoding: 'utf8',
+    });
+    expect(login.stdout.trim(), login.stderr).toBe('plain');
+    const pos = spawnSync(shell, ['-c', '-l', 'echo "$0 $1"; exit', 'zero', 'one'], {
+      env,
+      encoding: 'utf8',
+    });
+    expect(pos.stdout.trim(), pos.stderr).toBe('zero one');
+    expect(readdirSync(markers)).toEqual([]);
+  });
+
+  it('refuses a missing command and any other option before -c, and runs nothing', () => {
+    const { d, env, markers, shell } = markerHome('gwp724-refuse-');
+    for (const args of [['-c', '-l'], ['-c']]) {
+      const r = spawnSync(shell, args, { env, encoding: 'utf8' });
+      expect(r.status, args.join(' ')).toBe(2);
+      expect(r.stderr).toContain('option requires an argument');
+    }
+    const out = join(d, 'out2');
+    const rc = join(d, 'rcfile');
+    writeFileSync(rc, `touch ${sq(join(markers, 'marker-rcfile'))}\n`);
+    for (const args of [
+      ['-ilc', `echo ran > ${sq(out)}; exit`],
+      ['-i'],
+      ['--rcfile', rc, '-c', `echo ran > ${sq(out)}; exit`],
+      ['+O', 'extglob', '-c', `echo ran > ${sq(out)}; exit`],
+    ]) {
+      const r = spawnSync(shell, args, { env, encoding: 'utf8', input: `echo ran > ${sq(out)}; exit\n` });
+      expect(r.status, args.join(' ')).toBe(2);
+      expect(r.stderr, args.join(' ')).toContain('option not allowed in this shell');
+    }
+    expect(existsSync(out)).toBe(false);
+    expect(readdirSync(markers)).toEqual([]);
+  });
+
+  it('the plain forms are unchanged, and the control: a real login bash does read the logout file', () => {
+    const { env, markers, shell } = markerHome('gwp724-ctl-');
+    for (const args of [
+      ['-c', 'echo ok; exit'],
+      ['-lc', 'echo ok; exit'],
+      ['-l', '-c', 'echo ok; exit'],
+      ['-c', 'echo ok; exit', '-l'],
+    ]) {
+      const r = spawnSync(shell, args, { env, encoding: 'utf8' });
+      expect(r.stdout.trim(), `${args.join(' ')}: ${r.stderr}`).toBe('ok');
+    }
+    expect(readdirSync(markers)).toEqual([]);
+    spawnSync(BASH, ['--noprofile', '--norc', '-l', '-c', 'exit'], { env });
+    expect(readdirSync(markers)).toContain('marker-.bash_logout');
+  });
+});
+
 describe('GWP-665: tool pins', () => {
   it('every pin points into <roDir>/tools (or is a fixed literal); the files have the runner content and no include', () => {
     const d = tmp('gwp665-pins-');
