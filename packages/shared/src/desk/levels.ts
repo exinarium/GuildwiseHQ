@@ -148,6 +148,7 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [IMAGE_DESK_SUBKIND.failing]: 'retry',
   [DESK_SUBKIND.loopBackoff]: 'retry',
   ci_blocked: 'retry', // CI_BLOCKED_SUBKIND (server): Run CI now
+  merge_check_paused: 'retry', // MERGE_CHECK_PAUSED_SUBKIND (server): It is fixed: test again
 
   // ---- notices (routine only while closing them does nothing else)
   ceo_report: 'notice',

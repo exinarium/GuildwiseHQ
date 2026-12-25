@@ -167,6 +167,11 @@ describe('Desk levels: routine', () => {
       reason: 'retry',
     });
     expect(deskLevelOf(rowFacts('alert', 'ci_blocked')).reason).toBe('retry');
+    // a paused merge check: the answer only tests the queue again, like the broken test environment above
+    expect(deskLevelOf(rowFacts('escalation', 'merge_check_paused'))).toEqual({
+      level: 'routine',
+      reason: 'retry',
+    });
   });
 
   it('a notice that only closes, with the owner sentence', () => {
