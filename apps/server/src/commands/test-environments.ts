@@ -311,14 +311,27 @@ export async function envWaitAcceptedIn(ctx: Ctx, envId: string): Promise<void> 
   await exec(ctx.pool, 'DELETE FROM test_env_waits WHERE env_id=$1', [envId]);
 }
 
-/** Cards whose wait is over (moved on, claimed, left the stage) or whose start failed for another reason no longer wait. */
+/**
+ * A `test_deploy` server stage of the card's workflow (`c` the card, `st` its stage, `wv` its workflow version), whatever
+ * its `environment`: the Test deploy pass selects its cards by the action (as dueServerStageCards does) and makes them wait.
+ */
+const TEST_DEPLOY_STAGE = `(st.kind = 'server' AND wv.definition @> jsonb_build_object('stages', jsonb_build_array(
+        jsonb_build_object('id', c.stage, 'server', jsonb_build_object('action', 'test_deploy')))))`;
+
+/**
+ * Cards whose wait is over (moved on, claimed, left the stage) or whose start failed for another reason no longer wait.
+ * A card still waits in a stage with the project environment or in a `test_deploy` server stage (a custom workflow may
+ * leave out its environment): the passes reach it there, so its row, `since` and the note it already got are kept.
+ */
 async function pruneEnvWaits(ctx: Ctx): Promise<void> {
   await exec(
     ctx.pool,
     `DELETE FROM test_env_waits w
       WHERE NOT EXISTS (SELECT 1 FROM cards c JOIN projects p ON p.id = c.project_id
                            JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
-                         WHERE c.id = w.card_id AND c.status='queued' AND c.claim_id IS NULL AND st.environment='project'
+                           JOIN workflow_versions wv ON wv.id = c.workflow_version_id
+                         WHERE c.id = w.card_id AND c.status='queued' AND c.claim_id IS NULL
+                           AND (st.environment='project' OR ${TEST_DEPLOY_STAGE})
                            AND ${WAITER_STILL_DUE})
          OR (w.env_id IS NOT NULL AND EXISTS (SELECT 1 FROM run_environments e WHERE e.id = w.env_id AND e.state IN ('stopped','failed')))`,
   );
