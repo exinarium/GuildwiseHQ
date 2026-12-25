@@ -72,6 +72,7 @@ import {
   homeSecretsOf,
   inside,
   STASH_REMOVING_DENIED,
+  scopedVaultHidden,
   shellDeny,
   toolchainReadPaths,
 } from './claude-policy.ts';
@@ -101,6 +102,7 @@ import type {
   RuntimeAdapter,
   RuntimeCapabilities,
   RuntimeSession,
+  ScopedVaultInput,
   ShiftStartInput,
 } from './types.ts';
 
@@ -273,6 +275,11 @@ export interface CodexProfileInput {
   shielded?: boolean;
   /** The owner's real home (default: the OS user's): its secret paths are denied even inside a folder the table opens. */
   realHome?: string;
+  /**
+   * Card shifts: vault clones (in `readDirs`) of which the other projects' folders and the `.git` are denied
+   * (`scopedVaultHidden`); if that list cannot be made, the whole clone is denied (fail closed). Absent: as before.
+   */
+  scopedVaults?: ScopedVaultInput[];
 }
 
 /** `<repo>/.git/worktrees/<name>` of a linked worktree (read from its `.git` file), if `cwd` is one. */
@@ -318,6 +325,25 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
   // Reference repositories keep their secret files unreadable (the same names as read-only-dirs.ts). Matches are fixed when
   // the sandboxed process starts (docs): a file created later is not covered.
   for (const d of i.readDirs) for (const g of SECRET_FILE_GLOBS) set(join(d, '**', g), 'deny');
+  // GWP-658: a card shift's vault clone without the other projects' folders and its `.git` (a deny covers the subtree). A
+  // missing path needs nothing and a symbolic link is left alone (its target governs); a list that cannot be made denies
+  // the whole clone.
+  for (const v of i.scopedVaults ?? []) {
+    let deny: string[];
+    try {
+      deny = scopedVaultHidden(v, { strict: true }).filter((h) => {
+        try {
+          return !lstatSync(h).isSymbolicLink();
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw err;
+        }
+      });
+    } catch {
+      deny = [v.dir];
+    }
+    for (const h of deny) set(h, 'deny');
+  }
   // Git: a linked worktree commits into <repo>/.git/worktrees/<name>, objects, refs and logs; config and hooks stay read-only.
   const admin = gitAdminDirOf(i.cwd);
   for (const common of i.gitDirs) {
@@ -1577,6 +1603,7 @@ export class CodexAdapter implements RuntimeAdapter {
       addDirs?: string[];
       readDirs?: string[];
       toolchainReadDirs?: string[];
+      scopedVaults?: ScopedVaultInput[];
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
@@ -1594,6 +1621,7 @@ export class CodexAdapter implements RuntimeAdapter {
       gitDirs: gitCommonDirs(input.cwd),
       mayCommit,
       readDirs: input.readDirs ?? [],
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       addDirs: input.addDirs ?? [],
       toolchainReadPaths: toolchainReadPaths(
         [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
@@ -1846,6 +1874,7 @@ export class CodexAdapter implements RuntimeAdapter {
       addDirs?: string[];
       readDirs?: string[];
       toolchainReadDirs?: string[];
+      scopedVaults?: ScopedVaultInput[];
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
@@ -1884,6 +1913,8 @@ export class CodexAdapter implements RuntimeAdapter {
         ...ownPaths,
       ],
       readDirs: input.readDirs ?? [],
+      // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       gitDirs: gitCommonDirs(input.cwd),
       mayCommit,
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
