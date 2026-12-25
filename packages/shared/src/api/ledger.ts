@@ -44,6 +44,8 @@ export const LedgerEntryDtoSchema = z.object({
   enforcedBy: EnforcedBy.optional(),
   /** Full-text rank when a query was given. */
   rank: z.number().optional(),
+  /** The consultation whose shared outcome this entry records. */
+  consultationId: z.uuid().nullable().optional(),
   /** Standing orders: whether the CEO may enforce this order with full power (docs/design/ceo-front-door.md section 3.4). */
   fullPower: z
     .object({

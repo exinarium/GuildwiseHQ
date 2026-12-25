@@ -67,7 +67,8 @@ const rebaseOnlyWindow = (lo: string, hi: string) => {
   const inWindow = (col: string) => `${col} > COALESCE(${lo}, 0) AND ${col} < COALESCE(${hi}, ${MAX_SEQ})`;
   const entry = `t.card_id = $1 AND t.to_stage = 'build' AND t.from_stage IS DISTINCT FROM 'build' AND ${inWindow('t.event_seq')}`;
   // A re-check after an 'only the order' dependency landed is free too: nothing was wrong with the card.
-  const marked = `((t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true') OR t.reason = 'DependencyRecheckDue')`;
+  // So is the re-check of a card built ahead whose base card changed or landed (CardRestacked with a changed tree).
+  const marked = `((t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true') OR t.reason IN ('DependencyRecheckDue', 'CardRestacked'))`;
   return `(
     EXISTS (SELECT 1 FROM card_transitions t JOIN events ev ON ev.seq = t.event_seq WHERE ${entry} AND ${marked})
     AND NOT EXISTS (SELECT 1 FROM card_transitions t LEFT JOIN events ev ON ev.seq = t.event_seq
@@ -296,6 +297,57 @@ export async function ceoArbitrationRefusal(
 }
 
 /**
+ * The first rule of every Ada-first route: a CEO that cannot run a shift now, or a paused project (nothing of it is
+ * dispatched, so nobody would look at the item), sends the item to the owner's desk at once. Never the architect or the
+ * BA in the CEO's place.
+ */
+async function ceoUnavailable(
+  ctx: Ctx,
+  tx: Tx,
+  card: Row,
+): Promise<{ ceo: boolean; unavailable?: { route: Route; note: string } }> {
+  const ceo = !!(await ceoActive(tx, card.org_id));
+  const reachable = ceo ? (await ceoReachable(tx, card.org_id, ctx.clock.now())).ok : false;
+  const paused = ceo
+    ? !!(await one(tx, 'SELECT 1 FROM projects WHERE id=$1 AND paused_at IS NOT NULL', [card.project_id]))
+    : false;
+  if (ceo && (!reachable || paused))
+    return {
+      ceo,
+      unavailable: {
+        route: { routedTo: 'manager', level: 'desk' },
+        note: `The CEO ${paused ? 'cannot look at this now (the project is paused)' : 'is not reachable'}: the owner decides.`,
+      },
+    };
+  return { ceo };
+}
+
+/**
+ * A decision Ada takes first (no arbitration count): held for her until a deadline, then the owner's desk; the owner's
+ * desk at once when no CEO is active, it cannot run a shift now, or the project is paused.
+ */
+export async function adaFirstRoute(
+  ctx: Ctx,
+  tx: Tx,
+  card: Row,
+): Promise<{ route: Route; ceoHold?: { deadline: string }; note: string }> {
+  const first = await ceoUnavailable(ctx, tx, card);
+  if (first.unavailable) return first.unavailable;
+  if (!first.ceo)
+    return {
+      route: { routedTo: 'manager', level: 'desk' },
+      note: "Asked: the manager's desk (no CEO is active).",
+    };
+  return {
+    route: { routedTo: 'manager', level: 'desk' },
+    ceoHold: {
+      deadline: new Date(ctx.clock.now().getTime() + CEO_STOP_LOSS_HOLD_MINUTES * 60_000).toISOString(),
+    },
+    note: 'Asked: the CEO. The owner sees the item only if the CEO cannot decide it within its limits.',
+  };
+}
+
+/**
  * Who arbitrates a stop-loss. With an active CEO it is the CEO alone (not the architect, not the owner): the item is held,
  * hidden from the desk, for it and released to the owner after `CEO_STOP_LOSS_HOLD_MINUTES` if the CEO did not decide.
  * After `CEO_STOP_LOSS_ARBITRATIONS` arbitrations of the same card the owner decides. Without a CEO: the card's architect,
@@ -308,18 +360,9 @@ export async function stopLossRoute(
   /** `tester_loop`: the same arbitration (CEO three times, then the owner), counted on its own, and no architect without a CEO. */
   subkind: string = DESK_SUBKIND.stopLoss,
 ): Promise<{ route: Route; ceoHold?: { deadline: string }; note: string }> {
-  const ceo = await ceoActive(tx, card.org_id);
-  const reachable = ceo ? (await ceoReachable(tx, card.org_id, ctx.clock.now())).ok : false;
-  const paused = ceo
-    ? !!(await one(tx, 'SELECT 1 FROM projects WHERE id=$1 AND paused_at IS NOT NULL', [card.project_id]))
-    : false;
-  // A CEO that cannot run a shift now, or a paused project (nothing of it is dispatched, so nobody would look at the
-  // item): the owner's desk at once. Never the architect or the BA in the CEO's place.
-  if (ceo && (!reachable || paused))
-    return {
-      route: { routedTo: 'manager', level: 'desk' },
-      note: `The CEO ${paused ? 'cannot look at this now (the project is paused)' : 'is not reachable'}: the owner decides.`,
-    };
+  const first = await ceoUnavailable(ctx, tx, card);
+  if (first.unavailable) return first.unavailable;
+  const ceo = first.ceo;
   if (!ceo && subkind !== DESK_SUBKIND.stopLoss)
     return {
       route: { routedTo: 'manager', level: 'desk' },

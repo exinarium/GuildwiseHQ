@@ -52,8 +52,10 @@ import {
   resolvePlaybookRunIn,
 } from '../sessions/playbooks.ts';
 import { cardEscalationAnswered } from './card-escalation.ts';
+import { cancelCardIn } from './cards.ts';
 import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
 import { plannedVaultPath } from './decisions.ts';
+import { dependencyCancelledAnswered, requestBranchRebuild } from './dependency-decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
 import { resolveDefinitionIn } from './designer.ts';
 import {
@@ -310,6 +312,26 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       author: { kind: 'user', userId: user.id },
     });
+    // A cancelled dependency: drop it, rebuild the card without its code, wait for a replacement, or cancel the card.
+    await dependencyCancelledAnswered(
+      ctx,
+      tx,
+      item,
+      req.optionId,
+      req.answer,
+      {
+        user,
+        actor: userActor(user.id),
+        author: { kind: 'user', userId: user.id },
+        by: { kind: 'user', userId: user.id },
+      },
+      {
+        cancel: async (b, reason) => {
+          await cancelCardIn(ctx, tx, user, b, reason);
+        },
+        rebuild: (b, decision) => requestBranchRebuild(ctx, tx, b, decision, userActor(user.id)),
+      },
+    );
     // A card escalation (parked loop, repeated question, conflict, stop-loss): to the BA or cancel the card.
     await cardEscalationAnswered(ctx, tx, item, req.optionId, req.answer, {
       user,

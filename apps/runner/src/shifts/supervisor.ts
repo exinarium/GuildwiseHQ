@@ -119,6 +119,7 @@ import {
   worktreeHolders,
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
+import { FILE_ROOTS_UNAVAILABLE } from '../aom/file-read.ts';
 import {
   attachFileFromAgent,
   cardAttachmentsDir,
@@ -152,7 +153,13 @@ import { assistantPackApplies, regenerateAssistantPack } from '../checks/assista
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { capture, forgetCheckResultsIn, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
+import {
+  capture,
+  forgetCheckResultsIn,
+  isFastCheck,
+  type RunChecksResult,
+  runHandoffChecks,
+} from '../checks/run.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
@@ -183,6 +190,7 @@ import {
   fenceViolation,
   snapshotCardWorktrees,
 } from '../devops/card-fence.ts';
+import { applySafeFixes, biomeFixPlans, CONFLICT_AUTOFIX_TIMEOUT_MS } from '../devops/conflict-autofix.ts';
 import {
   applyConflictResolution,
   type ConflictRefSnapshot,
@@ -191,9 +199,12 @@ import {
   conflictRefSnapshot,
 } from '../devops/conflict-ff.ts';
 import {
+  CONFLICT_FAST_RETURNS_MAX,
   CONFLICT_PREP_BUDGET_MS,
   CONFLICT_SUBMODULE_TIMEOUT_MS,
   classifyPreMove,
+  fastReturnText,
+  type PreMoveAutoFix,
   type PreMoveResult,
   submodulesStepOf,
 } from '../devops/conflict-premove.ts';
@@ -297,8 +308,8 @@ import {
 } from '../git/architect-git.ts';
 import { BranchLedger } from '../git/branch-ledger.ts';
 import { type RunnerMove, runnerChain, runnerMoveNote } from '../git/branch-moves.ts';
-import { computeCardDiff } from '../git/card-diff.ts';
-import { resolutionGuards } from '../git/conflict-checks.ts';
+import { cardChangedPaths, computeCardDiff } from '../git/card-diff.ts';
+import { resolutionGuards, resolutionOwnPaths } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { computeDiffStats, riskTier } from '../git/diffstat.ts';
 import {
@@ -325,6 +336,7 @@ import {
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
 import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } from '../git/merge-repo.ts';
+import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
@@ -337,7 +349,7 @@ import {
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
-import { type ReviewRefs, reviewRefs } from '../git/review-refs.ts';
+import { type ReviewRefs, reviewRefs, stackReviewRefs } from '../git/review-refs.ts';
 import {
   estimateScratchCloneBytes,
   makeScratchClone,
@@ -642,10 +654,22 @@ export function capacityOf(
 }
 
 /**
+ * `consult.ask` and `consult.reply` leave the runner with registered secrets masked in the question or reply text (the
+ * server only knows secret shapes; a consult answer gets the same pass in `submit`).
+ */
+export function redactConsultParams(req: IpcRpcRequest): IpcRpcRequest {
+  const params = { ...(req.params ?? {}) } as Record<string, unknown>;
+  for (const key of ['question', 'text'] as const)
+    if (typeof params[key] === 'string') params[key] = redactSecrets(params[key] as string);
+  return { ...req, params };
+}
+
+/**
  * The text of a `busy` rejection: "4 shifts already running (limit 4), source: workstation setting; held
  * by GWP-94 (Ada), devops (Anvil)". It starts with the text older runners sent ("4 shifts already running (limit 4)"), so readers that
  * match that prefix keep working.
  */
+
 export function busyDetail(capacity: ShiftCapacity): string {
   const label = SHIFT_LIMIT_SOURCE_LABEL[capacity.source as ShiftLimitSource] ?? capacity.source;
   const limit = capacity.limit >= UNLIMITED_SHIFTS ? 'none' : String(capacity.limit);
@@ -894,6 +918,8 @@ export interface SupervisorDeps {
   ensureWorktreeBuild?: typeof ensureWorktreeBuild;
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
+  /** Test hook: the time limit of the safe lint/format fix step on a conflict resolution (default 2 minutes). */
+  conflictAutofixTimeoutMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
   conflictSubmitWaitMs?: number;
   /** Test hook: how long the shift end waits for aborted conflict checks to be reaped (default `CONFLICT_ABORT_GRACE_MS`). */
@@ -955,6 +981,15 @@ interface ReportVerdict {
 /** GWP-625: the read box of a harness runtime (opencode, Gemini CLI): the shell runs only aom, so git is not there. */
 const HARNESS_READ_BOX_NOTE =
   'Read the project folders listed above with your file tools. Your shell runs only aom: git is not available, so a design on a card branch is read through aom or the vault.';
+/** GWP-652: the read box on Codex, which reads files only through its shell: `aom file` reads inside the box. */
+export const CODEX_READ_BOX_NOTE =
+  'Read the project folders listed above with `aom file list <folder>` and `aom file read <file> [--from <line>]` (at most 250 lines per call; continue with --from). Your shell runs only aom: no cat, ls, rg or git. Secret files, sign-in folders and anything outside these folders are refused. A design on a card branch is read through aom or the vault.';
+
+/** The read-box note of a runtime: none for Claude Code (its git hint holds), `aom file` for Codex, file tools otherwise. Pure. */
+export function readBoxNote(runtime: string | undefined): string | null {
+  if (!runtime || runtime === 'claude-code') return null;
+  return runtime === 'codex' ? CODEX_READ_BOX_NOTE : HARNESS_READ_BOX_NOTE;
+}
 
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
 
@@ -1074,7 +1109,19 @@ interface ActiveShift {
   /** A DevOps shift: the card worktrees when it started (devops/card-fence.ts, uat-runner-fixes-3 finding 2). */
   cardFence?: { before: CardWorktreeSnapshot; startedAtMs: number; ended?: boolean };
   /** T7: a server conflict request: the branch the runner may move after "Resolved:", and the conflict refs at start. */
-  conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
+  conflictFf?: {
+    target: ConflictTarget;
+    before: ConflictRefSnapshot;
+    done?: boolean;
+    /** GWP-634: format/lint findings returned to this shift and not repaired yet. */
+    returned?: { sha: string; text: string; reason: string; quarantineRef: string; report: ShiftReport };
+    /** How many times findings went back to this shift (at most `CONFLICT_FAST_RETURNS_MAX`). */
+    returns?: number;
+    /** Set at the shift end: refuse with the pending findings, without checking again. */
+    finalize?: string;
+  };
+  /** GWP-634: the text a terminal report of this shift is rejected with (format/lint findings returned to the shift). */
+  conflictReturn?: string;
   /** GWP-164: what the runner did with the conflict resolution (attached to the devops_done report; never the agent's). */
   conflictMove?: ConflictMove;
   /** GWP-168: the shift was stopped before the runner moved the branch; nothing was moved or reported. */
@@ -2662,7 +2709,9 @@ export class ShiftSupervisor {
       if (msg.agent.permissions.mayCommit)
         s.releaseCardBarrier = this.cardBarrier.hold(barrierKey, msg.shiftId);
       // Merge the latest main first: into the working branch before the card branch is cut from it (never for a resumed shift).
-      const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
+      // Build ahead: a stacked card never takes main or the working branch (it is moved only by its own update).
+      const syncWanted =
+        msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed && !msg.worktree.stack;
       let sync: SyncMainOutcome | undefined;
       if (syncWanted && msg.prepare.syncMain) {
         const renewOf = this.deps.shiftCredentials?.(msg.postAs).renew;
@@ -2711,7 +2760,7 @@ export class ShiftSupervisor {
               }
             : {}),
         });
-        if (msg.prepare.rebase && !s.resumed) {
+        if (msg.prepare.rebase && !s.resumed && !msg.worktree.stack) {
           const from = (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim();
           s.rebased = ['rebased', 'merged'].includes(
             await rebaseOntoBase(
@@ -3074,8 +3123,8 @@ export class ShiftSupervisor {
     else if (vaultReadFolder.length > 0)
       texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
     // GWP-625: the harness runtimes' read box has a shell that runs only aom, so the server's `git show` hint does not hold
-    if (ceoProfile.kind === 'read_box' && msg.agent.runtime && msg.agent.runtime !== 'claude-code')
-      texts.instructions += `\n${HARNESS_READ_BOX_NOTE}\n`;
+    const boxNote = ceoProfile.kind === 'read_box' ? readBoxNote(msg.agent.runtime) : null;
+    if (boxNote) texts.instructions += `\n${boxNote}\n`;
     if (msg.kind === 'card' && msg.worktree && isReadOnlyWorktreeRole(msg.agent.permissions))
       texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
     // The card's attachments, copied read-only next to the shift (outside the worktree) and listed in the instructions.
@@ -3553,6 +3602,7 @@ export class ShiftSupervisor {
                 created: s.worktree.created,
                 headSha: s.startSha ?? s.worktree.headSha,
                 ...(s.rebased ? { rebased: true } : {}),
+                ...(s.worktree.stackedOn ? { stackedOn: s.worktree.stackedOn } : {}),
               },
             }
           : {}),
@@ -3682,6 +3732,25 @@ export class ShiftSupervisor {
           `fallback aom-report for shift ${msg.shiftId}: ${'accepted' in r && r.accepted ? 'accepted' : 'rejected'}`,
         );
       }
+    }
+    // GWP-634: format/lint findings went back to this shift and it ended without repairing them: its own `Resolved:`
+    // report goes out now, set aside with the findings as the reason. A server stop or cancel reports nothing (as before).
+    const cf = s.conflictFf;
+    if (
+      cf?.returned &&
+      !cf.done &&
+      s.reportState === 'none' &&
+      !s.cleared &&
+      !conflictWaitGaveUp &&
+      !s.stopAbort.signal.aborted
+    ) {
+      cf.finalize =
+        s.stopReason === 'timeout' || s.stopReason === 'idle' ? 'the shift timed out' : 'the shift ended';
+      const r = await this.submit(s, cf.returned.report);
+      this.flushProgress(s);
+      this.log.info(
+        `shift ${msg.shiftId.slice(0, 8)}: findings returned to the shift were not repaired; the resolution was reported set aside (${'accepted' in r && r.accepted ? 'accepted' : 'rejected'})`,
+      );
     }
     // A report may still be waiting for the server's verdict.
     while (s.pendingReports.size > 0) await sleep(50);
@@ -4706,6 +4775,13 @@ export class ShiftSupervisor {
         // A consult shift is read-only (GWP-614): only the consultation allowlist is served, before anything else; a
         // refused verb is recorded on the consultation by the server.
         if (s.msg.kind === 'consult' && !isConsultRpc(req.method)) return this.refuseInConsult(s, req.method);
+        // A consultation question or reply leaves with registered secrets masked, like the consult answers.
+        if (req.method === 'consult.ask' || req.method === 'consult.reply') req = redactConsultParams(req);
+        // GWP-652: `aom file` reads inside the box; the runner only says which folders, and only to the session that may
+        if (req.method === 'file.roots')
+          return s.session?.inBoxReadRoots?.length
+            ? ({ ok: true, result: { roots: s.session.inBoxReadRoots } } as IpcRpcResponse)
+            : ({ ok: false, error: FILE_ROOTS_UNAVAILABLE } as IpcRpcResponse);
         // a read-only scan never changes the machine under the maintenance permission: its change verbs (benchmark start,
         // tool folder restore) are refused here, before the permission is looked up, so no grant can open them. The read
         // verbs (benchmark status, restore points) take the path below as today.
@@ -5400,14 +5476,20 @@ export class ShiftSupervisor {
   ): Promise<string | undefined> {
     const wt = s.worktree;
     if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
-    if (preShift.base) {
+    // Build ahead: the base of a stacked card is its base card's commit (verified in the branch): the guard and the
+    // agent's base count only the commits after it as this card's own. Origin is still read below: its default branch
+    // and its tips stay the guard's protected branches and trusted tips (the base card's commit is not on origin, so it
+    // is never a trusted origin sha).
+    const stack = s.msg.worktree?.stack;
+    const stackBase = stack && !stack.landed && wt.stackedOn ? wt.stackedOn.baseSha : undefined;
+    if (preShift.base && !stackBase) {
       s.baseFromOrigin = true;
       if (preShift.originHead !== undefined) s.originHead = preShift.originHead;
       return preShift.base;
     }
-    if (!(await hasRemote(wt.path))) return undefined;
+    if (!(await hasRemote(wt.path))) return stackBase;
     const clone = await cloneRootOf(wt.path);
-    if (!clone) return undefined;
+    if (!clone) return stackBase;
     const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
     const a = auth ? await originAuth(wt.path, auth) : undefined;
     const branches = [
@@ -5447,10 +5529,11 @@ export class ShiftSupervisor {
           : redactOriginReason(err instanceof Error ? err.message : String(err));
       s.originReadError = { repo, branch: wt.baseBranch, reason };
       s.originHeadWhy = err instanceof Error ? err.message : String(err);
-      return undefined;
+      return stackBase;
     }
     s.originHead = read.refs.head?.branch ?? null;
     s.originStartTips = Object.fromEntries(read.refs.tips);
+    if (stackBase) return stackBase;
     if (read.tip && read.present) {
       s.baseFromOrigin = true;
       return read.tip;
@@ -7356,7 +7439,7 @@ export class ShiftSupervisor {
         typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
       let changedPaths = Array.isArray(attach.changedPaths)
         ? (attach.changedPaths as string[])
-        : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+        : await cardChangedPaths(wt.path, wt.baseBranch, msg.worktree?.stack);
       if (
         cb.suites.length === 0 &&
         units.length === 0 &&
@@ -7450,7 +7533,7 @@ export class ShiftSupervisor {
               );
               state.packNote = ` assistant pack regenerated (${gen.files.length} files).`;
               headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
-              changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+              changedPaths = await cardChangedPaths(wt.path, wt.baseBranch, msg.worktree?.stack);
               state.att = {
                 ...attach,
                 headSha,
@@ -7870,9 +7953,12 @@ export class ShiftSupervisor {
     const c = s.conflictFf;
     if (!c || c.done || report.kind !== 'outcome' || report.outcomeId !== 'devops_done') return;
     const summary = String((report.data as { summary?: unknown } | undefined)?.summary ?? report.note ?? '');
-    if (!/^\s*resolved:/i.test(summary)) return;
+    const resolved = /^\s*resolved:/i.test(summary);
+    if (!resolved && !c.returned) return;
     c.done = true;
     const shiftTag = s.msg.shiftId.slice(0, 8);
+    // GWP-634: the safe fixes the runner applied, and how often findings went back to this shift (on every result)
+    let autoFix: PreMoveAutoFix | undefined;
     const move = (
       m: Omit<ConflictMove, 'target' | 'branch' | 'repoPath' | 'checksNotRun'> & {
         checksNotRun?: CheckNotRun[];
@@ -7885,8 +7971,25 @@ export class ShiftSupervisor {
         ...m,
         ...(m.reason ? { reason: m.reason.slice(0, 2000) } : {}),
         checksNotRun: (m.checksNotRun ?? []).slice(0, 20),
+        ...(autoFix ? { autoFix } : {}),
+        ...(c.returns ? { returnedToShift: c.returns } : {}),
       };
     };
+    const setAside = (why: string, by: 'guard' | 'check' | 'other', ref: string) => {
+      move({ status: 'set_aside', reason: why, refusedBy: by, quarantineRef: ref });
+      const text = `${c.target.branch} was set aside: ${why}; the resolution is kept on ${ref} in ${c.target.repoPath}`;
+      this.addProgress(s, 'status', text);
+      this.log.warn(`shift ${shiftTag}: ${text}`);
+    };
+    // GWP-634: findings went back to this shift and it cannot repair them (it says so, or the shift ended)
+    if (c.returned && (!resolved || c.finalize)) {
+      const why = c.finalize ?? 'the shift said it cannot fix them';
+      return setAside(
+        `${c.returned.reason}; returned to the DevOps shift ${c.returns ?? 1} time(s), not repaired (${why})`,
+        'check',
+        c.returned.quarantineRef,
+      );
+    }
     let checkedSha: string | undefined;
     let notRun: CheckNotRun[] = [];
     let quarantineRef: string | undefined;
@@ -7897,12 +8000,6 @@ export class ShiftSupervisor {
         move({ status: 'not_applied', reason: why, refusedBy: 'other' });
         this.addProgress(s, 'status', `${c.target.branch} was not moved: ${why}`);
         this.log.warn(`shift ${shiftTag}: ${c.target.branch} was not moved: ${why}`);
-      };
-      const setAside = (why: string, by: 'guard' | 'check' | 'other', ref: string) => {
-        move({ status: 'set_aside', reason: why, refusedBy: by, quarantineRef: ref });
-        const text = `${c.target.branch} was set aside: ${why}; the resolution is kept on ${ref} in ${c.target.repoPath}`;
-        this.addProgress(s, 'status', text);
-        this.log.warn(`shift ${shiftTag}: ${text}`);
       };
       // Rework 1 (REVIEW B3): read the result only through upload-pack into the main clone's quarantine, never running
       // git with the box-controlled scratch as the repository
@@ -7917,20 +8014,63 @@ export class ShiftSupervisor {
         this.log.info(`shift ${shiftTag}: the shift was stopped; ${c.target.branch} was not moved`);
         return true;
       };
-      const pre = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
+      // GWP-634: the same resolution reported again (a retried `aom devops-done`): the same findings, no new check run
+      if (c.returned && c.returned.sha === q.sha) {
+        s.conflictReturn = c.returned.text;
+        c.done = false;
+        return;
+      }
+      const pre = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha, {
+        autoFix: c.target.kind === 'card',
+        quarantineName: q.name,
+        target: c.target,
+        returnNo: (c.returns ?? 0) + 1,
+      });
       if (pre.aborted) {
         s.conflictAborted = true;
         return;
       }
-      if (pre.refused !== null) return setAside(pre.refused, pre.by, q.ref);
+      autoFix = pre.autoFix;
+      if (pre.refused !== null) {
+        if (pre.fast) {
+          if ((c.returns ?? 0) < CONFLICT_FAST_RETURNS_MAX && !s.stopAbort.signal.aborted && !s.stopReason) {
+            c.returns = (c.returns ?? 0) + 1;
+            c.returned = {
+              sha: q.sha,
+              text: pre.fast.text,
+              reason: pre.refused,
+              quarantineRef: q.ref,
+              report,
+            };
+            c.done = false;
+            s.conflictReturn = pre.fast.text;
+            this.addProgress(
+              s,
+              'status',
+              `format/lint findings returned to this shift (return ${c.returns} of ${CONFLICT_FAST_RETURNS_MAX}); no other check was started`,
+            );
+            this.flushProgress(s);
+            return;
+          }
+          return setAside(
+            (c.returns ?? 0) >= CONFLICT_FAST_RETURNS_MAX
+              ? `${pre.refused}; the limit of ${CONFLICT_FAST_RETURNS_MAX} returns to the shift was reached`
+              : `${pre.refused}; the shift is ending, so the findings could not go back to it`,
+            'check',
+            q.ref,
+          );
+        }
+        return setAside(pre.refused, pre.by, q.ref);
+      }
       notRun = pre.notRun;
       if (stoppedBeforeMove()) return;
+      const tip = pre.tip ?? q.sha;
       try {
-        await promoteHandover(c.target.repoPath, q.name, q.sha);
+        await promoteHandover(c.target.repoPath, q.name, tip);
       } catch (err) {
         return setAside(String(err), 'other', q.ref);
       }
-      checkedSha = q.sha;
+      checkedSha = tip;
       quarantineRef = q.ref;
     }
     if (!s.scratchClone && s.stopAbort.signal.aborted) {
@@ -7983,12 +8123,24 @@ export class ShiftSupervisor {
    *    (offline) and its dependencies installed offline from the shared package store.
    * A check that ran and failed refuses the move. A check that could not run (missing tool, no check sandbox, the offline
    * install could not finish) does not: it is returned in `notRun`, and review and test run it again.
+   * GWP-634: for a card target, Biome's safe fixes are first applied to the files only the merge produced (a separate
+   * commit, guarded again). Format and lint then run before every other check; when they fail, no other check starts and
+   * the result carries `fast` (the text the DevOps shift is given back).
    */
   private async conflictPreMoveChecks(
     s: ActiveShift,
     mainRepo: string,
     branch: string,
     candidate: string,
+    opts: {
+      /** Apply Biome's safe fixes (card targets only). */
+      autoFix: boolean;
+      /** The DevOps conflict branch (`conflict/...`): names the fix commit's keep ref and the repair instructions. */
+      quarantineName: string;
+      target: ConflictTarget;
+      /** Which return to the shift a format/lint failure would be (for its text). */
+      returnNo: number;
+    },
   ): Promise<PreMoveResult> {
     const head = (await git(mainRepo, ['rev-parse', `refs/heads/${branch}`])).stdout.trim();
     if (!head) return { refused: `the main clone has no ${branch}`, by: 'other' };
@@ -8086,30 +8238,167 @@ export class ShiftSupervisor {
           ? `dependencies for the checks not fully installed: ${prepProblem}`
           : `dependencies for the checks: ${prep.steps.map((x) => x.name).join(', ') || 'nothing to install'} in ${secs}s`,
       );
-      const r = await runHandoffChecks({
-        suites,
-        worktree: wt,
-        changedPaths: g.changedPaths,
-        headSha: candidate,
-        logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'conflict-checks'),
-        launch: async (argv: string[], key: string) => {
-          const l = await runs.checkLaunch({
-            key: `${shiftKey}-c-${key}`,
+      const launch = async (argv: string[], key: string) => {
+        const l = await runs.checkLaunch({
+          key: `${shiftKey}-c-${key}`,
+          worktree: wt,
+          argv,
+          network: 'none',
+          minimalHostEnv: true,
+        });
+        tmps.push(l.tmp);
+        return l;
+      };
+      // GWP-634: Biome's safe fixes on the files only the merge produced, as a separate runner commit (card targets only:
+      // a working-branch tip must stay one merge with two parents)
+      let changedPaths = g.changedPaths;
+      let tip: string | undefined;
+      let autoFix: PreMoveAutoFix | undefined;
+      if (opts.autoFix && !prepProblem && s.identity) {
+        const scope = await resolutionOwnPaths(mainRepo, head, candidate);
+        const plans = biomeFixPlans(wt, suites, scope);
+        if (plans.length === 0)
+          this.addProgress(
+            s,
+            'status',
+            scope.length
+              ? 'no safe fixes applied: no Biome check covers the files the resolution changed'
+              : 'no safe fixes applied: the resolution changed no file of its own',
+          );
+        else {
+          this.addProgress(
+            s,
+            'status',
+            `applying the safe lint and format fixes to the files the resolution changed (${scope.length} files)`,
+          );
+          const fx = await applySafeFixes({
             worktree: wt,
-            argv,
-            network: 'none',
-            minimalHostEnv: true,
+            candidate,
+            scope,
+            plans,
+            launch,
+            identity: s.identity,
+            signOff:
+              opts.target.kind === 'card' &&
+              !!s.msg.devops?.card?.remoteUrlNormalized &&
+              signOffFor(s.msg.postAs, s.msg.devops.card.remoteUrlNormalized),
+            signal,
+            ...(this.deps.conflictAutofixTimeoutMs ? { timeoutMs: this.deps.conflictAutofixTimeoutMs } : {}),
           });
-          tmps.push(l.tmp);
-          return l;
-        },
+          if (signal.aborted) return aborted();
+          if (fx.kind === 'failed')
+            return { refused: `the safe lint/format fix step failed: ${fx.reason}`, by: 'check' };
+          if (fx.kind === 'skipped' || fx.kind === 'unchanged')
+            this.addProgress(
+              s,
+              'status',
+              fx.kind === 'skipped' ? `no safe fixes applied: ${fx.why}` : 'no safe fixes needed',
+            );
+          else {
+            const ref = `refs/guildwise/quarantine/${s.msg.shiftId}/autofix/${opts.quarantineName}`;
+            const keep = await git(mainRepo, ['update-ref', ref, fx.sha], { env: { ...SAFE_GIT_ENV } });
+            if (keep.exitCode !== 0)
+              return { refused: 'the safe lint/format fix commit could not be kept', by: 'other' };
+            const g2 = await resolutionGuards(mainRepo, head, fx.sha);
+            if (!g2.ok) return { refused: g2.reason, by: 'guard' };
+            changedPaths = g2.changedPaths;
+            candidate = fx.sha;
+            tip = fx.sha;
+            autoFix = { sha: fx.sha, files: fx.files.slice(0, 50), fixes: fx.fixes };
+            this.addProgress(
+              s,
+              'status',
+              `safe fixes applied automatically: ${fx.fixes} fixes in ${fx.files.join(', ')} (commit ${fx.sha.slice(0, 10)})`,
+            );
+            if (fx.outsideRestored.length) {
+              this.addProgress(
+                s,
+                'status',
+                `restored files the fixer changed outside the resolution: ${fx.outsideRestored.join(', ')}`,
+              );
+              this.log.warn(
+                `shift ${shiftKey}: the safe fixes changed files outside the resolution (restored): ${fx.outsideRestored.join(', ')}`,
+              );
+            }
+          }
+        }
+      }
+      if (signal.aborted) return aborted();
+      const logDir = join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'conflict-checks');
+      // GWP-634: format and lint first; no other check starts while they fail
+      const fastSuites = suites.filter((x) => isFastCheck(x));
+      const slowSuites = suites.filter((x) => !isFastCheck(x));
+      const started = Date.now();
+      const fast = await runHandoffChecks({
+        suites: fastSuites,
+        worktree: wt,
+        changedPaths,
+        headSha: candidate,
+        logDir,
+        launch,
         signal,
       });
-      if (r.aborted || signal.aborted) return aborted();
-      const c = classifyPreMove(r, prepProblem);
-      if (c.failed.length) return { refused: c.refusal, by: 'check' };
-      this.addProgress(s, 'status', `checks before the move: ${r.summary}`);
-      return { refused: null, notRun: c.notRun };
+      if (fast.aborted || signal.aborted) return aborted();
+      const fastC = classifyPreMove(fast, prepProblem);
+      this.addProgress(s, 'status', `format and lint (before the other checks): ${fast.summary}`);
+      this.flushProgress(s);
+      if (fastC.failed.length) {
+        const names = new Set(fastC.failed.map((f) => f.name));
+        return {
+          refused: fastC.refusal,
+          by: 'check',
+          ...(autoFix ? { autoFix } : {}),
+          fast: {
+            text: fastReturnText({
+              branch,
+              sha: candidate,
+              target: opts.target.kind,
+              conflictBranch: opts.quarantineName,
+              failed: fast.blocking.filter((b) => names.has(b.name)),
+              ...(autoFix ? { autoFix } : {}),
+              returnNo: opts.returnNo,
+            }),
+          },
+        };
+      }
+      let slowSummary = '';
+      let slowNotRun: typeof fastC.notRun = [];
+      if (slowSuites.length) {
+        this.addProgress(
+          s,
+          'status',
+          `format and lint passed; the other checks start: ${slowSuites.map((x) => x.name).join(', ')}`,
+        );
+        this.flushProgress(s);
+        const slow = await runHandoffChecks({
+          suites: slowSuites,
+          worktree: wt,
+          changedPaths,
+          headSha: candidate,
+          logDir,
+          launch,
+          signal,
+          assistantPack: false,
+          budgetMs: Math.max(0, CHECKS_BUDGET_MS - (Date.now() - started)),
+        });
+        if (slow.aborted || signal.aborted) return aborted();
+        const slowC = classifyPreMove(slow, prepProblem);
+        if (slowC.failed.length)
+          return { refused: slowC.refusal, by: 'check', ...(autoFix ? { autoFix } : {}) };
+        slowSummary = slow.summary;
+        slowNotRun = slowC.notRun;
+      }
+      this.addProgress(
+        s,
+        'status',
+        `checks before the move: ${[fast.summary, slowSummary].filter(Boolean).join('; ')}`,
+      );
+      return {
+        refused: null,
+        notRun: [...fastC.notRun, ...slowNotRun].slice(0, 20),
+        ...(tip ? { tip } : {}),
+        ...(autoFix ? { autoFix } : {}),
+      };
     } finally {
       for (const t of tmps) rmSync(t, { recursive: true, force: true });
       const rm = await git(mainRepo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
@@ -8489,8 +8778,24 @@ export class ShiftSupervisor {
       const fenced = await this.checkCardFence(s);
       if (fenced) return rejected(fenced);
     }
+    // GWP-634: while format/lint findings are with this shift, only a new `devops-done` closes the request
+    if (
+      terminal &&
+      s.conflictFf?.returned &&
+      !s.conflictFf.done &&
+      !(report.kind === 'outcome' && report.outcomeId === 'devops_done')
+    )
+      return rejected(
+        'The runner returned format/lint findings on your resolution. Report `aom devops-done --summary "Resolved: ..."` after fixing them, or `aom devops-done --summary "Not resolved: <why>"`.',
+      );
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
     if (terminal) await this.applyConflictFfSafe(s, report);
+    // GWP-634: format/lint failed: the findings go back to this shift, which repairs them and reports again
+    if (terminal && s.conflictReturn && !s.stopAbort.signal.aborted) {
+      const text = s.conflictReturn;
+      s.conflictReturn = undefined;
+      return rejected(text);
+    }
     // The shift was stopped while the runner checked or moved the resolution: its shift end does not wait, so nothing of
     // this report may leave the runner (it would arrive after shift.ended).
     if (terminal && s.conflictFf && s.stopAbort.signal.aborted)
@@ -8751,7 +9056,16 @@ export class ShiftSupervisor {
             const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
             const creds = this.deps.shiftCredentials?.(msg.postAs);
             auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
-            refs = await reviewRefs(s.worktree.path, s.worktree.baseBranch, auth);
+            // Build ahead: a stacked card is measured against its base card's commit (only its own changes show).
+            const stack = msg.worktree?.stack;
+            refs =
+              stack && !stack.landed
+                ? await stackReviewRefs(s.worktree.path, stack, s.worktree.baseBranch, auth)
+                : await reviewRefs(s.worktree.path, s.worktree.baseBranch, auth);
+            if (stack && !stack.landed && !(await isAncestor(s.worktree.path, stack.baseSha, 'HEAD')))
+              return rejected(
+                `this branch no longer contains ${stack.baseCardRef}'s commit ${stack.baseSha.slice(0, 12)} it is built on: merge that commit into this branch first, then hand off again`,
+              );
           } catch (err) {
             return notMeasured(err);
           }
@@ -9039,11 +9353,11 @@ const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * The longest the checks before a conflict move can take (offline submodule fill, offline install, the checks, one after
- * the other): the end of a conflict shift waits at most this long for the report that carries the move.
+ * The longest the checks before a conflict move can take (offline submodule fill, offline install, the safe fixes, the
+ * checks, one after the other): the end of a conflict shift waits at most this long for the report that carries the move.
  */
 export const CONFLICT_SUBMIT_WAIT_MS =
-  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CONFLICT_AUTOFIX_TIMEOUT_MS + CHECKS_BUDGET_MS;
 
 /** After a stop, the shift end waits this long for the aborted pre-move checks to be killed and reaped. */
 export const CONFLICT_ABORT_GRACE_MS = 10_000;

@@ -64,8 +64,21 @@ describe('GWP-625: the harness read box helpers', () => {
     ).toMatchObject({ '*': 'deny', aom: 'allow' });
   });
 
-  it('Codex reports why it has no read box', () => {
-    const why = CodexAdapter.prototype.ceoReadBoxMissing.call({});
-    expect(why).toMatch(/only through its shell/);
+  it('GWP-652: Codex has the read box on Linux in the harness box, and says why not elsewhere', () => {
+    const missing = (platform: NodeJS.Platform, ok: boolean, sandbox: 'native' | 'harness' = 'harness') =>
+      new CodexAdapter(
+        { enabled: true, bin: '/x/codex', authMode: 'login', toolchainPaths: [], sandbox },
+        undefined,
+        {
+          platform,
+          harnessProbe: () => ({ ok, reason: 'no bwrap' }),
+        },
+      ).ceoReadBoxMissing();
+    expect(missing('linux', true)).toBeNull();
+    expect(missing('linux', false)).toMatch(/Codex: the runner's harness box cannot start here \(no bwrap\)/);
+    expect(missing('darwin', true)).toMatch(
+      /Codex: the read box needs the runner's bubblewrap box \(Linux\)/,
+    );
+    expect(missing('linux', true, 'native')).toMatch(/its own sandbox/);
   });
 });

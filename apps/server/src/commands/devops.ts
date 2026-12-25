@@ -38,6 +38,7 @@ import {
   type RepairRequest,
   RepairRequestSchema,
   type RunnerToServerOf,
+  type RuntimeEnvironment,
   type RuntimeExtras,
   type RuntimeInfo,
   randomAvatarSeed,
@@ -290,7 +291,11 @@ export async function alignDevopsRuntime(
   );
   const available = runtimes.filter((r) => r.available);
   if (available.length === 0) return;
-  const accepted = (id: string): boolean => devopsHomeRuntimeProblem(id) === null;
+  // GWP-650: with the version the runner reported (Codex runs DevOps only on its proven versions; unreadable is refused)
+  const envOf = (id: string): RuntimeEnvironment => ({
+    runtimeVersion: runtimes.find((r) => r.id === id)?.version ?? null,
+  });
+  const accepted = (id: string): boolean => devopsHomeRuntimeProblem(id, envOf(id)) === null;
   const fits = available.filter((r) => accepted(r.id));
   for (const a of list) {
     // A paused runtime (sign-in expired, usage limit) counts as here: it comes back, and the engineer waits for it.
@@ -329,7 +334,7 @@ export async function alignDevopsRuntime(
             actor: SYSTEM_ACTOR,
             scope: orgScope(a.org_id),
           },
-          ...(await runtimeReopenEvents(tx, a.id, eff.runtime, eff.model)),
+          ...(await runtimeReopenEvents(tx, a.id, eff.runtime, eff.model, envOf(eff.runtime))),
         ],
         { tx },
       );
@@ -349,6 +354,8 @@ export async function runtimeReopenEvents(
   agentId: string,
   runtime: string,
   model: string,
+  /** What the workstation reported about `runtime` (its version), when the caller has it; the runner still decides. */
+  env: RuntimeEnvironment = {},
 ): Promise<AppendInput[]> {
   const list = await rows(
     tx,
@@ -368,7 +375,7 @@ export async function runtimeReopenEvents(
   const out: AppendInput[] = [];
   for (const req of list) {
     if (retryBlockedReason(req)) continue;
-    if (devopsWorkProblem(runtime, model, refusedWorkKind(req))) continue;
+    if (devopsWorkProblem(runtime, model, refusedWorkKind(req), env)) continue;
     const card = req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : null;
     if (card && (card.status === 'done' || card.status === 'cancelled')) continue;
     const from = String((req.context as { runtimeRefusal: { runtime: string } }).runtimeRefusal.runtime);

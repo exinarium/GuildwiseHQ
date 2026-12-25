@@ -1,12 +1,16 @@
 import { DEFAULT_CEO_LIMITS, hasUntrustedBlock, renderCardConsultations } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { consultationResultDetail, enqueueWake } from '../src/ceo/wakes.ts';
+import { changeCardOrderIn, lockCard } from '../src/commands/card-order.ts';
 import {
   consultRecommendKey,
+  endConsultation,
+  openConsultation,
   recordAnswererReport,
   sweepConsultationDeadlines,
 } from '../src/commands/consultations.ts';
 import { withAppendTx } from '../src/db/tx.ts';
+import { escalateStalled } from '../src/dispatcher/questions.ts';
 import { cardConsultations } from '../src/queries/consultations.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -473,5 +477,145 @@ describe('a consultation Ada may only recommend', () => {
     expect(consultRecommendKey([b, a, b], ' who goes  FIRST? ', { projectId: 'p1' })).toBe(key);
     expect(consultRecommendKey([a, b], 'Who goes first?', { projectId: 'p1', cardId: 'c1' })).not.toBe(key);
     expect(consultRecommendKey([a], 'Who goes first?', { projectId: 'p1' })).not.toBe(key);
+  });
+});
+
+describe('an agreed order that cannot be applied', () => {
+  const tx = <T>(fn: (t: any) => Promise<T>) => withAppendTx(ctx().pool, fn);
+  const ownerDesk = async () =>
+    (await q(`SELECT count(*)::int AS n FROM desk_items WHERE routed_to='manager'`))[0]!.n as number;
+  const depsOf = async (cardId: string) =>
+    (await q('SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [cardId])).map(
+      (d) => d.depends_on_card_id as string,
+    );
+  let builderA: string;
+  let builderB: string;
+
+  beforeAll(async () => {
+    builderA = (await w.hire('Ann', 'builder', 'junior')).id;
+    builderB = (await w.hire('Ivan', 'builder', 'junior')).id;
+  });
+
+  /** Two fresh cards, and an agreed order "first, then after" ended as a decision. */
+  async function agree(opts: { cycle?: boolean; edit?: (first: any, then: any) => Promise<void> } = {}) {
+    const x = await w.card({ title: 'Card X' });
+    const y = await w.card({ title: 'Card Y' });
+    if (opts.cycle)
+      await tx(async (t) => {
+        const locked = await lockCard(t, y.id);
+        await changeCardOrderIn(ctx(), t, {
+          card: locked,
+          next: [x.id],
+          author: { kind: 'agent', agentId: builderA, name: 'Ann' },
+          note: 'Y waits for X',
+        });
+      });
+    await opts.edit?.(x, y);
+    // Y first, then X: with Y already waiting for X this closes a cycle.
+    const refs = await q('SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])', [[x.id, y.id]]);
+    const refOf = (id: string) => refs.find((c) => c.id === id)!.ref as string;
+    const desk = await ownerDesk();
+    const opened: any = await tx((t) =>
+      openConsultation(ctx(), t, {
+        orgId,
+        askerKind: 'agent',
+        askerAgentId: builderA,
+        answererAgentIds: [builderB],
+        question: [{ kind: 'text', text: 'Who goes first?' }],
+        projectId: w.projectId,
+        cardId: y.id,
+        askerCardId: x.id,
+        file: 'src/cache.ts',
+        kind: 'order',
+        askerTakesTurns: true,
+        proposal: {
+          kind: 'decision',
+          text: 'Y first',
+          order: { first: refOf(y.id), after: refOf(x.id) },
+          by: builderA,
+          turn: 0,
+        },
+      }),
+    );
+    const id = opened.consultationId as string;
+    const depsBefore = { x: await depsOf(x.id), y: await depsOf(y.id) };
+    await tx((t) => endConsultation(ctx(), t, id, 'decision', 'answered'));
+    const applied = (await q(`SELECT order_applied FROM consultations WHERE id=$1`, [id]))[0]!
+      .order_applied as any;
+    const adaItems = await q(`SELECT * FROM desk_items WHERE data->>'consultationId' = $1`, [id]);
+    return { x, y, id, refOf, desk, depsBefore, applied, adaItems };
+  }
+
+  const expectAdaOnly = async (r: Awaited<ReturnType<typeof agree>>) => {
+    expect(r.adaItems).toHaveLength(1);
+    const item = r.adaItems[0]!;
+    expect(item).toMatchObject({ routed_to: 'agent', routed_agent_id: adaId, blocking: false });
+    expect(item.data.routeReason).toBe('order_not_applied');
+    expect(String(item.title) + JSON.stringify(item.data)).toContain(r.refOf(r.x.id));
+    expect(
+      (await q('SELECT escalated_desk_item_id FROM consultations WHERE id=$1', [r.id]))[0]!
+        .escalated_desk_item_id,
+    ).toBe(item.id);
+    expect(await ownerDesk()).toBe(r.desk);
+    expect(await depsOf(r.x.id)).toEqual(r.depsBefore.x);
+    expect(await depsOf(r.y.id)).toEqual(r.depsBefore.y);
+  };
+
+  it('a cycle changes no card; Ada gets a non-blocking question naming the cycle; the owner gets nothing', async () => {
+    const r = await agree({ cycle: true });
+    expect(r.applied).toMatchObject({ applied: false, code: 'cycle' });
+    expect(r.applied.cycle).toEqual(expect.arrayContaining([r.refOf(r.x.id), r.refOf(r.y.id)]));
+    expect(r.applied.reason).toContain('cycle');
+    await expectAdaOnly(r);
+    expect(JSON.stringify(r.adaItems[0])).toContain('dependency cycle');
+    expect((await q('SELECT status FROM cards WHERE id=$1', [r.x.id]))[0]!.status).not.toBe('blocked');
+  });
+
+  it('a cancelled first card changes no order; Ada is told which card is closed', async () => {
+    const r = await agree({
+      edit: async (_x, y) => {
+        await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [y.id]);
+      },
+    });
+    expect(r.applied).toMatchObject({ applied: false, code: 'closed' });
+    expect(r.applied.reason).toContain(r.refOf(r.y.id));
+    expect(r.applied.reason).toContain('cancelled');
+    await expectAdaOnly(r);
+  });
+
+  it('a landed second card changes no order; Ada is told it has landed', async () => {
+    const r = await agree({
+      edit: async (x) => {
+        await q('UPDATE cards SET merged_into_working_at=now() WHERE id=$1', [x.id]);
+      },
+    });
+    expect(r.applied).toMatchObject({ applied: false, code: 'landed' });
+    await expectAdaOnly(r);
+  });
+
+  it('a valid order still applies and Ada is not asked', async () => {
+    const r = await agree();
+    expect(r.applied).toMatchObject({ applied: true });
+    expect(await depsOf(r.x.id)).toContain(r.y.id);
+    expect(r.adaItems).toHaveLength(0);
+    expect(await ownerDesk()).toBe(r.desk);
+  });
+
+  it('the stall pass closes her item instead of passing it to the owner', async () => {
+    const r = await agree({ cycle: true });
+    const item = r.adaItems[0]!;
+    await escalateStalled(ctx(), item.id as string, 'no answer');
+    const after = (await q('SELECT status, routed_to FROM desk_items WHERE id=$1', [item.id]))[0]!;
+    expect(after.status).not.toBe('open');
+    expect(after.routed_to).toBe('agent');
+    expect(await ownerDesk()).toBe(r.desk);
+  });
+
+  it('shows the order was not applied, in the card brief', async () => {
+    const r = await agree({ cycle: true });
+    const list = await cardConsultations(ctx().pool, r.x.id);
+    const mine = list.find((c) => c.id === r.id)!;
+    expect(mine.order).toMatchObject({ applied: false });
+    expect(renderCardConsultations([mine])).toContain('Order not applied');
   });
 });

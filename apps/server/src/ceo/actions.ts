@@ -4,6 +4,7 @@ import {
   CEO_DECISION_SUBKIND,
   type CeoActionName,
   ceoLimitText,
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND,
   type DeskActor,
   DevopsRepairFlagSchema,
@@ -18,8 +19,13 @@ import {
 } from '@aom/shared';
 import { z } from 'zod';
 import { loadVisibleCard } from '../authz/scope.ts';
-import { patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
-import { cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import { cancelCardIn, patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
+import { agentActor, cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import {
+  adaDecisionRefusal,
+  dependencyCancelledAnswered,
+  requestBranchRebuild,
+} from '../commands/dependency-decisions.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
 import { createDevOpsRequestIn, devopsAgentOn, parseRequestedRepair } from '../commands/devops.ts';
 import { cardThreadNote } from '../commands/devops-ada.ts';
@@ -115,6 +121,8 @@ export async function agentByName(tx: Queryable, orgId: string, name: string): P
 /** Items that park a card in a loop: the CEO releases them on the evidence of the card itself. */
 export const LOOP_RELEASE_SUBKINDS: readonly string[] = [
   DESK_SUBKIND.loopParked,
+  // a cancelled dependency is decided from the two cards themselves, not from a ledger entry (owner decision, GWP-613)
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND.repeatQuestion,
   DESK_SUBKIND.stopLoss,
   DESK_SUBKIND.testerLoop,
@@ -138,7 +146,8 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     return (
       sub !== DESK_SUBKIND.testerLoop &&
       sub !== NEEDS_SPLIT_QUESTION_SUBKIND &&
-      sub !== MERGE_CHECK_PAUSED_SUBKIND
+      sub !== MERGE_CHECK_PAUSED_SUBKIND &&
+      sub !== DEPENDENCY_CANCELLED_SUBKIND
     );
   },
   schema: AnswerP,
@@ -192,6 +201,10 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
         ...base,
         refuse: `option '${TESTER_LOOP_OPTIONS.cancel}' cancels the card, and the owner's policy does not let you decide card cancellations (card.cancel is ${env.ceo.policy.classes['card.cancel']?.mode ?? 'recommend'}). Recommend it to the owner instead (recommend the cancel action on the card), or choose another option.`,
       };
+    // A cancelled dependency: each option is checked against the owner's policy for what it does (card.order, card.move,
+    // card.cancel and the mass-cancel rule); outside it the owner decides on Ada's recommendation.
+    const dependencyRefusal = await adaDecisionRefusal(tx, env.ceo.policy, item, p.option, p.text ?? '');
+    if (dependencyRefusal) return { ...base, refuse: dependencyRefusal };
     // A card owned by someone else than the organization Owner with "owner only": that person decides.
     const foreignOwner =
       item.card_policy === 'owner_only' && item.card_owner && item.card_owner !== item.org_owner;
@@ -241,6 +254,7 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     // An answer that performs its action (tester loop, needs-split question): re-opening the question would not undo it.
     const performsAction =
       item.subkind === DESK_SUBKIND.testerLoop ||
+      item.subkind === DEPENDENCY_CANCELLED_SUBKIND ||
       item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND ||
       item.subkind === DESK_SUBKIND.environmentProblem ||
       item.subkind === MERGE_CHECK_PAUSED_SUBKIND;
@@ -325,6 +339,33 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           actor: userActor(env.owner.id),
           author: { kind: 'agent', agentId: env.agentId },
         });
+      });
+    } else if (item.subkind === DEPENDENCY_CANCELLED_SUBKIND) {
+      // A cancelled dependency: the option performs its action in the answer's transaction (within the limits checked above).
+      await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        await env.ctx.store.append(events, { tx });
+        await dependencyCancelledAnswered(
+          env.ctx,
+          tx,
+          item,
+          p.option,
+          text,
+          {
+            user: env.owner,
+            actor: userActor(env.owner.id),
+            author: { kind: 'agent', agentId: env.agentId },
+            by: { kind: 'agent', agentId: env.agentId },
+          },
+          {
+            cancel: async (b, reason) => {
+              await cancelCardIn(env.ctx, tx, env.owner, b, reason, { actor: agentActor(env.agentId) });
+            },
+            rebuild: (b, decision) => requestBranchRebuild(env.ctx, tx, b, decision, agentActor(env.agentId)),
+          },
+        );
       });
     } else if (item.subkind === DESK_SUBKIND.environmentProblem) {
       // An environment problem Ada answers (the owner handed that kind to her): "Let DevOps fix it" files the request as hers.

@@ -81,6 +81,8 @@ export const ConsultReportSchema = z.object({
   text: z.string().min(1).max(20000),
   /** GWP-615: a proposed file order (card refs): `first` goes before `after`. */
   order: z.object({ first: z.string().min(1).max(50), after: z.string().min(1).max(50) }).optional(),
+  /** `--share`: the outcome is something others need; it is written to the ledger with a link to the consultation. */
+  share: z.boolean().optional(),
 });
 export type ConsultReport = z.infer<typeof ConsultReportSchema>;
 
@@ -231,6 +233,8 @@ export const LedgerMatchSchema = z.object({
   rank: z.number().optional(),
   /** Written through a public API key: outside content, shown inside an untrusted block. */
   untrusted: z.boolean().optional(),
+  /** The entry records the shared outcome of this consultation. */
+  consultationId: z.string().optional(),
 });
 export type LedgerMatch = z.infer<typeof LedgerMatchSchema>;
 
@@ -257,7 +261,7 @@ export function formatLedgerMatches(entries: readonly LedgerMatch[]): string {
     .map((e) =>
       e.untrusted
         ? `- [${e.scope}] (id ${e.id}), written through an API key:\n${renderUntrusted('Ledger entry written through an API key', `${e.title}\n${e.body}`)}`
-        : `- [${e.scope}] ${e.title} (id ${e.id})\n  ${e.body.trim().replace(/\n/g, '\n  ')}`,
+        : `- [${e.scope}] ${e.title} (id ${e.id}${e.consultationId ? `, from consultation ${e.consultationId}` : ''})\n  ${e.body.trim().replace(/\n/g, '\n  ')}`,
     )
     .join('\n');
 }
@@ -485,6 +489,8 @@ export const RpcMethodSchema = z.enum([
   /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
   'devops.repair',
   'devops.repair.status',
+  /** GWP-652: the folders `aom file` may read in this session, answered by the runner itself (never forwarded). */
+  'file.roots',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

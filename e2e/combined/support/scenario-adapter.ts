@@ -20,6 +20,10 @@ import { reach, waitRelease } from './gates.ts';
  *   [scn:stubs]                architect: write the 0-byte sandbox stubs, one real docs report, report with `aom design`.
  *   [scn:deps]                 builder: `aom devops install npm add left-pad` first, then the mock builder.
  *   [scn:a8]                   builder (first shift only): commit the stubs, remove them again, hand off (A8).
+ *   [scn:buildgate=NAME;repair=on|off]  card title. builder (first build shift only): drop reached/NAME, wait for release/NAME, then
+ *                              build as the mock builder (the spec pushes a conflicting commit to the working branch in between).
+ *                              DevOps, for the card conflict request that follows: `repair=on` resolves it in the runner's scratch
+ *                              clone (merge origin/<base>, keep both sides) and reports "Resolved:"; `repair=off` reports "Not resolved:".
  *   [scn:outwrite=P1|P2]       DevOps in the box: `aom devops-outside --write P1 --write P2`; outside the box (after the
  *                              local yes) it just reports done. A refused ask reports done without the write (p3 card 8).
  */
@@ -87,6 +91,13 @@ const part = (token: string, key: string): string | undefined => {
     .find((p) => p === key || p.startsWith(`${key}=`));
   return hit === undefined ? undefined : hit.includes('=') ? hit.slice(key.length + 1) : '';
 };
+
+/** A conflicted file with both sides kept (what the product's mock architect does while resolving a merge). */
+const keepBothSides = (text: string): string =>
+  text
+    .split('\n')
+    .filter((l) => !/^(<{7} |={7}$|>{7} )/.test(l))
+    .join('\n');
 
 export class ScenarioAdapter extends MockAdapter {
   private readonly runnerRoot: string;
@@ -180,6 +191,19 @@ export class ScenarioAdapter extends MockAdapter {
       await waitRelease(this.gateDir, gate, ac.signal);
       return super.start(input);
     }
+    const buildGate = part(token, 'buildgate');
+    if (buildGate && !brief.devops && role === 'builder' && brief.shift?.stage === 'build') {
+      // only the first build shift of the card is held; a Rework build after the repair is the plain mock builder
+      const gated = join(this.gateDir, `${buildGate}.build-gated`);
+      if (!existsSync(gated)) {
+        writeFileSync(gated, '');
+        reach(this.gateDir, buildGate, input.cwd);
+        const ac = new AbortController();
+        setTimeout(() => ac.abort(), 300_000).unref();
+        await waitRelease(this.gateDir, buildGate, ac.signal);
+      }
+      return super.start(input);
+    }
     if (
       part(token, 'deps') !== undefined &&
       !brief.devops &&
@@ -229,6 +253,18 @@ export class ScenarioAdapter extends MockAdapter {
 
   private async play(token: string, brief: Brief, input: ShiftStartInput, ctl: Ctl): Promise<ScriptResult> {
     const note = (text: string) => ctl.emit({ kind: 'progress', text });
+    const repair = part(token, 'repair');
+    if (
+      brief.devops &&
+      repair !== undefined &&
+      /^Resolve a merge conflict for card /.test(brief.devops.summary)
+    )
+      return this.resolveConflict(
+        brief as Brief & { devops: { summary: string } },
+        input,
+        repair === 'on',
+        note,
+      );
     const hold = part(token, 'hold');
     if (brief.devops && hold) {
       const path = part(token, 'path') as string;
@@ -319,6 +355,74 @@ export class ScenarioAdapter extends MockAdapter {
     if (part(token, 'stubs') !== undefined) return this.architectWithStubs(brief, input, note);
     if (part(token, 'a8') !== undefined) return this.builderAfterStubCommit(brief, input, note);
     return { exitCode: 1, finalText: `scn: unknown token ${token}` };
+  }
+
+  /**
+   * The DevOps engineer of a card merge conflict (the server's `cardConflictBrief`): with the repair on it does what the brief
+   * says, in the scratch clone the runner made for the shift (a `conflict/<ref>-a<n>` branch there, never the card's own
+   * worktree; merge origin/<base>, both sides kept, one commit) and reports "Resolved:", after which the runner moves the card
+   * branch (conflict-ff). With it off it reports "Not resolved:" and touches nothing.
+   */
+  private async resolveConflict(
+    brief: Brief & { devops: { summary: string } },
+    input: ShiftStartInput,
+    on: boolean,
+    note: (t: string) => void,
+  ): Promise<ScriptResult> {
+    if (!on) {
+      await aomIn(input, [
+        'devops-done',
+        '--summary',
+        'Not resolved: the repair is switched off in this run',
+      ]);
+      return { finalText: 'scn: repair off' };
+    }
+    const text = brief.devops.summary;
+    const cardBranch = /The card branch (\S+) no longer rebases cleanly onto (\S+) \(/.exec(text);
+    const tmpBranch = /git worktree add -b (conflict\/\S+)/.exec(text)?.[1];
+    // the runner made the scratch clone itself (scratch-clone.ts): `<request folder>/clone`, the conflicted card branch checked
+    // out, the base as `origin/<base>`. The card's own worktree and the main clone are never touched.
+    const scratch = join(input.cwd, 'clone');
+    if (!cardBranch || !tmpBranch || !existsSync(join(scratch, '.git'))) {
+      await aomIn(input, ['devops-done', '--summary', 'Not resolved: no conflict brief or no scratch clone']);
+      return { exitCode: 1, finalText: 'scn: no scratch clone' };
+    }
+    const base = cardBranch[2] as string;
+    const git = (cwd: string, ...args: string[]) =>
+      new Promise<{ code: number; out: string }>((resolve) => {
+        const c = spawn('git', ['-c', 'user.name=Forge', '-c', 'user.email=forge@e2e.test', ...args], {
+          cwd,
+          env: input.env,
+        });
+        let out = '';
+        c.stdout.on('data', (d: Buffer) => {
+          out += d.toString();
+        });
+        c.stderr.on('data', (d: Buffer) => {
+          out += d.toString();
+        });
+        c.once('error', () => resolve({ code: 1, out }));
+        c.once('close', (code) => resolve({ code: code ?? 1, out }));
+      });
+    const added = await git(scratch, 'checkout', '-q', '-b', tmpBranch);
+    const merged = await git(scratch, 'merge', '--no-edit', `origin/${base}`);
+    const files = (await git(scratch, 'diff', '--name-only', '--diff-filter=U')).out
+      .split('\n')
+      .filter(Boolean);
+    note(`scn: branch ${added.code}, merge ${merged.code}, ${files.length} conflicted file(s)`);
+    for (const f of files)
+      writeFileSync(join(scratch, f), keepBothSides(readFileSync(join(scratch, f), 'utf8')));
+    if (files.length > 0) await git(scratch, 'add', '--', ...files);
+    const committed = await git(scratch, 'commit', '--no-edit', '--no-verify');
+    const ok = added.code === 0 && committed.code === 0;
+    const done = await aomIn(input, [
+      'devops-done',
+      '--summary',
+      ok
+        ? `Resolved: merged origin/${base} into ${tmpBranch}, kept both sides of ${files.join(', ')}`
+        : `Not resolved: the scripted resolution failed (${committed.out.trim().slice(0, 160)})`,
+    ]);
+    return { exitCode: done.code === 0 && ok ? 0 : 1, finalText: `scn: conflict resolved=${ok}` };
   }
 
   private async architectWithStubs(

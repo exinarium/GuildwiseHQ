@@ -16,6 +16,7 @@ const OWNER = {
   password: 'devopsrt-password-12345',
 };
 const HOME = paths.runnerHome('devops-runtimes');
+const CODEX_VERSION = '0.163.0';
 const GUARANTEES = 'approval ceiling, worktree protection, grant folders';
 
 let api: APIRequestContext;
@@ -51,7 +52,7 @@ test.beforeAll(async ({ browser }) => {
     JSON.stringify(
       ['mock', 'claude-code', 'opencode', 'gemini', 'codex'].map((id) => ({
         id,
-        version: '1',
+        version: id === 'codex' ? CODEX_VERSION : '1',
         available: true,
         capabilities: ['shell', 'edit', 'web'],
         sandbox: 'enforced',
@@ -93,17 +94,36 @@ test('DevOps moves onto Gemini CLI without a role refusal', async () => {
   await expect.poll(devopsRow).toMatchObject({ runtime: 'gemini', model: 'gemini-2.5-pro' });
 });
 
-// Codex sends its commands as JavaScript to its own `exec` tool: DevOps on Codex is refused everywhere until the runner's
-// model route is proven to record and check that form on a real Codex (the runner side: devops-codex-refused.spec.ts)
-test('DevOps onto Codex is refused naming the exec tool form and the guarantees; the engineer stays where it was', async () => {
+// DevOps on Codex runs only on the proven versions (0.163.0 and 0.180.0, exact): the server reads the version the workstation reported
+const reportCodex = (version: string) =>
+  q(
+    `UPDATE workstations
+        SET runtimes = (SELECT jsonb_agg(CASE WHEN e->>'id'='codex' THEN jsonb_set(e, '{version}', to_jsonb($2::text)) ELSE e END)
+                          FROM jsonb_array_elements(runtimes) e)
+      WHERE id=$1`,
+    [workstationId, version],
+  );
+
+test('DevOps moves onto Codex when the workstation reports a proven version', async () => {
+  const res = await patch({ runtime: 'codex', model: 'gpt-5-codex' });
+  expect(res.status(), await res.text()).toBeLessThan(300);
+  await expect.poll(devopsRow).toMatchObject({ runtime: 'codex', model: 'gpt-5-codex' });
+  const back = await patch({ runtime: 'gemini', model: 'gemini-2.5-pro' });
+  expect(back.status(), await back.text()).toBeLessThan(300);
+});
+
+test('DevOps onto Codex 0.170.0 is refused naming the version, the proven versions and the guarantees; the engineer stays', async () => {
+  await reportCodex('0.170.0');
   const res = await patch({ runtime: 'codex', model: 'gpt-5-codex' });
   const body = await res.text();
   expect(res.status(), body).toBe(400);
   const err = JSON.parse(body).error as { code: string; message: string };
   expect(err.code).toBe('runtime_not_for_role');
-  expect(err.message).toContain('Codex sends its commands as JavaScript to its own exec tool');
+  expect(err.message).toContain('Codex 0.170.0 is installed here');
+  expect(err.message).toContain('Codex 0.163.0 and 0.180.0');
   expect(err.message).toContain(GUARANTEES);
   await expect.poll(devopsRow).toMatchObject({ runtime: 'gemini', model: 'gemini-2.5-pro' });
+  await reportCodex(CODEX_VERSION);
 });
 
 test('DevOps moves onto Claude Code with a Bedrock model: no refusal, the runner signs for the box', async () => {
@@ -167,9 +187,7 @@ test('the hire dialog: DevOps is still not offered, and a builder on opencode, G
 test("the help article and the what's-new entry describe DevOps on every runtime and the remaining refusals", async () => {
   await page.goto('/help/devops-and-hygiene');
   await expect(page.getByText('Runtimes and the three guarantees.', { exact: false }).first()).toBeVisible();
-  await expect(
-    page.getByText('the Gemini CLI and Codex in the runner', { exact: false }).first(),
-  ).toBeVisible();
+  await expect(page.getByText('Codex 0.163.0 and 0.180.0', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('Claude Code through **Amazon Bedrock**', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Google Vertex AI', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('Codex in its own sandbox', { exact: false }).first()).toBeVisible();

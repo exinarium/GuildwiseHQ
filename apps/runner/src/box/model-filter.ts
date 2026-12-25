@@ -882,6 +882,8 @@ function checkCodexTool(t: JsonValue, c: PCtx, nested = false): void {
     // the Codex form: tools grouped in a namespace; every tool in it is checked like a top-level one
     exact(o, 'namespace', ['type', 'name', 'tools'], ['description']);
     if (!isStr(o.name)) refuse('namespace.name');
+    // GWP-650: only the `functions` namespace is the runner's tool set (the sanitize step drops every other one)
+    if (o.name !== 'functions') refuse(`namespace "${name}" is not allowed from a DevOps box`);
     if (o.description !== undefined && !isStr(o.description)) refuse('namespace.description');
     if (!Array.isArray(o.tools)) refuse('namespace.tools must be an array');
     for (const inner of o.tools as JsonValue[]) checkCodexTool(inner, c, true);
@@ -914,7 +916,8 @@ const CODEX_DROPPED_MESSAGE_KEY = 'internal_chat_message_metadata_passthrough';
 /**
  * GWP-622: a function tool whose name is not on the allow list is removed from the request (never offered to the model), so
  * the model cannot pick it; if it calls one anyway the response gate refuses the call. Any other tool type that is not the
- * allowed custom `exec` is left in place, so the checks refuse the request with its name.
+ * allowed custom `exec` is left in place, so the checks refuse the request with its name. GWP-650: a top-level namespace other
+ * than `functions` is dropped whole, whatever it holds.
  */
 function stripTools(tools: JsonValue[], nested: boolean): JsonValue[] {
   const out: JsonValue[] = [];
@@ -923,12 +926,10 @@ function stripTools(tools: JsonValue[], nested: boolean): JsonValue[] {
       out.push(t);
       continue;
     }
+    if (t.type === 'namespace' && !nested && t.name !== 'functions') continue;
     if (t.type === 'namespace' && !nested && Array.isArray(t.tools)) {
-      // only the `functions` namespace is the runner's tool set: function tools of another namespace are never kept
-      // (other tool types stay, so the checks refuse the request with their name)
-      const kept = stripTools(t.tools as JsonValue[], true).filter(
-        (x) => t.name === 'functions' || !isObj(x) || (x.type !== 'function' && x.type !== 'custom'),
-      );
+      // the `functions` namespace: function tools off the allow list removed, other types stay so the checks refuse them
+      const kept = stripTools(t.tools as JsonValue[], true);
       if (kept.length) out.push({ ...(t as Obj), tools: kept } as JsonValue);
     } else if (t.type === 'function' && !(isStr(t.name) && CODEX_DECLARED_TOOLS.includes(t.name))) continue;
     else out.push(t);
@@ -962,6 +963,30 @@ function codexSanitize(body: Obj): Obj {
       return item as JsonValue;
     });
   return out;
+}
+
+/**
+ * GWP-650: the function tools a Codex request offered upstream (the body as sent, after the filter): `functions/<name>` for a
+ * function tool in the `functions` namespace (top-level `tools` or an `additional_tools` item), `/<name>` for a function tool
+ * outside any namespace. The response gate lets a `function_call` through only when it matches one of them.
+ */
+export function codexDeclaredFunctions(sent: JsonValue): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const add = (tools: JsonValue): void => {
+    if (!Array.isArray(tools)) return;
+    for (const t of tools) {
+      if (!isObj(t)) continue;
+      if (t.type === 'function' && isStr(t.name)) keys.add(`/${t.name}`);
+      else if (t.type === 'namespace' && t.name === 'functions' && Array.isArray(t.tools))
+        for (const x of t.tools)
+          if (isObj(x) && x.type === 'function' && isStr(x.name)) keys.add(`functions/${x.name}`);
+    }
+  };
+  if (!isObj(sent)) return keys;
+  add(sent.tools as JsonValue);
+  if (Array.isArray(sent.input))
+    for (const it of sent.input) if (isObj(it) && it.type === 'additional_tools') add(it.tools as JsonValue);
+  return keys;
 }
 
 /** No field of `o` points the vendor at something outside the request. */

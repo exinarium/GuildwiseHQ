@@ -51,6 +51,7 @@ import {
   pushFrom,
   withMergeRepo,
 } from './merge-repo.ts';
+import { isAncestor } from './merged.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
 import { withRepoLock } from './repo-lock.ts';
@@ -191,6 +192,14 @@ export async function prepareCard(input: CompletionInput, mode: 'finalize' | 'qu
         `the completion action ${JSON.stringify(action)} is retired: a card branch is only pushed for a pull request. Choose merge or pr`,
       ),
     );
+  // Built ahead on another card's branch and not yet moved onto the working branch: it would land that card's commits.
+  if (p.stack)
+    return done(
+      fail(
+        action,
+        `${p.ref} is built on ${p.stack.baseCardRef}'s branch (${p.stack.baseSha.slice(0, 12)}): it lands only after ${p.stack.baseCardRef} has landed and ${p.ref} was moved onto the working branch and checked again`,
+      ),
+    );
   // Owner-controlled refs: refuse anything git could parse as an option or an odd refspec.
   for (const ref of [
     p.branchName,
@@ -235,6 +244,15 @@ export async function prepareCard(input: CompletionInput, mode: 'finalize' | 'qu
       headSha: head,
       error: `the card branch is at ${head.slice(0, 10)} but ${p.expectedSha.slice(0, 10)} was reviewed`,
     });
+  // A cancelled card's commit the branch was built on never lands through it.
+  for (const x of p.excludedCommits ?? [])
+    if (head && (await isAncestor(wt, x.sha, head)))
+      return done(
+        fail(
+          action,
+          `${p.ref}'s branch carries commit ${x.sha.slice(0, 12)} of cancelled ${x.ref}: it is rebuilt without that commit before it lands. Nothing was landed`,
+        ),
+      );
   {
     await knowClone(wt);
     const rec = await latestTip(wt, `refs/heads/${p.branchName}`);

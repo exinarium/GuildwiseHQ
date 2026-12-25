@@ -102,3 +102,7 @@ Everything that reaches the platform area by **Contact us** is also emailed to t
 ### The landing-page assistant {#landing-assistant}
 
 The public landing page can show a small **Ask Guildwise** chat that answers questions about the product. It is paid by Guildwise (the server needs an Anthropic API key), answers in English only, cannot see any account or data, and keeps no conversations, only counts. It answers only from a reviewed list of product facts (the plans and prices included) and an outline of these help articles, never promises discounts, dates or anything not written there, and sends people to Contact us for sales, support, legal and account questions. On **Platform, Support** a platform administrator sees a panel with a **Turn off** / **Turn on** button, today's message count and the spend against the daily budget (two dollars a day by default; change it with **Daily budget** in the same panel). When the budget is used up the chat says so and the landing page offers Contact us until the next day (UTC).
+
+## Who reads consultations
+
+The Owner and Admins read every consultation of the organization. A member reads a consultation only when they are on every project it touches; a consultation without a project is for the Owner and Admins only. An agent reads the consultations it took part in, and those whose every project it may work on.

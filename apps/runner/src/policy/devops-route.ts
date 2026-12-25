@@ -247,8 +247,8 @@ export function devopsRouteProblem(
   msg: Pick<ShiftStartMsg, 'kind'> & { agent: { runtime: string; model: string } },
   /** GWP-519: why the guard shell cannot run here, from the agent's adapter (only read for work outside the inner box). */
   guardShellMissing: string | null = null,
-  /** GWP-509: where the agent's runtime runs here (Codex: `harness`), from its adapter. */
-  env: Pick<RuntimeEnvironment, 'harness'> = {},
+  /** GWP-509: where the agent's runtime runs here (Codex: `harness` and, GWP-650, its version), from its adapter. */
+  env: Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> = {},
 ): string | null {
   const work = devopsWorkOfRoute(route, msg);
   return work
@@ -266,8 +266,8 @@ export function devopsRouteProblem(
 export function devopsOuterProblem(
   msg: { agent: { runtime: string; model: string } },
   guardShellMissing: string | null,
-  /** GWP-509: where the agent's runtime runs here (Codex: `harness`), from its adapter. */
-  env: Pick<RuntimeEnvironment, 'harness'> = {},
+  /** GWP-509: where the agent's runtime runs here (Codex: `harness` and, GWP-650, its version), from its adapter. */
+  env: Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> = {},
 ): string | null {
   return devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer', {
     ...env,

@@ -240,6 +240,15 @@ export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise
   return ba ? asRoute(ba, 'ba') : desk;
 }
 
+/** Route reasons of questions only Ada handles: they are never passed on to the owner. */
+export const ADA_ONLY_ROUTE_REASONS = ['order_not_applied'] as const;
+
+/** A question only Ada handles (an agreed order that could not be applied): it never goes on to the owner. */
+export function isAdaOnlyItem(item: Row): boolean {
+  const r = ((item.data ?? {}) as { routeReason?: unknown }).routeReason;
+  return typeof r === 'string' && (ADA_ONLY_ROUTE_REASONS as readonly string[]).includes(r);
+}
+
 /** A desk item only the owner may decide: marked owner-only when raised, an approval, or owner-only by its level. */
 export function isOwnerOnlyItem(item: Row): boolean {
   const data = (item.data ?? {}) as { ownerOnly?: unknown };
@@ -407,7 +416,37 @@ export async function escalateEvents(
   note: string,
   /** Skip the chain: the item goes straight to the manager's desk (a paused project never dispatches a question). */
   opts: { toDesk?: boolean } = {},
-): Promise<{ events: AppendInput[]; route: Route; mergedInto?: { id: string; title: string } }> {
+): Promise<{
+  events: AppendInput[];
+  route: Route;
+  mergedInto?: { id: string; title: string };
+  /** The item was closed instead of passed on (a question only Ada handles). */
+  closed?: boolean;
+}> {
+  if (isAdaOnlyItem(item)) {
+    // Ada is the last step for this item: closing it keeps it off the owner's Desk. The consultation holds the record.
+    const route: Route = { routedTo: 'manager', level: 'desk' };
+    return {
+      route,
+      closed: true,
+      events: [
+        {
+          streamId: streamId.desk(item.id),
+          event: {
+            type: 'DeskItemResolved',
+            payload: {
+              deskItemId: item.id,
+              resolution: 'dismissed',
+              note: `Not passed on: ${note}. An agreed order that could not be applied is Ada's to handle; the owner is not asked.`,
+              by: by ? { kind: 'agent', agentId: by.id } : { kind: 'system' },
+            },
+          },
+          actor: by ? agentActor(by.id) : SYSTEM_ACTOR,
+          scope: itemScope(item),
+        },
+      ],
+    };
+  }
   const card = item.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]) : undefined;
   const at: ChainLevel =
     by?.role_key === 'ba'
@@ -694,13 +733,21 @@ export async function applyQuestionReport(
     };
   }
 
-  const { events, route, mergedInto } = await escalateEvents(ctx, tx, item, agent, report.note as string);
+  const { events, route, mergedInto, closed } = await escalateEvents(
+    ctx,
+    tx,
+    item,
+    agent,
+    report.note as string,
+  );
   await ctx.store.append(events, { tx });
   return {
     accepted: true,
-    message: mergedInto
-      ? `Recorded. The same question is already open, so yours was attached to it: every card waiting on it returns to the queue when it is answered. Finish now.`
-      : `Recorded. The question went on to ${where(route)}. Finish now.`,
+    message: closed
+      ? 'Recorded. This question is only for you (an agreed order that could not be applied); it is closed and not passed to the owner. Finish now.'
+      : mergedInto
+        ? `Recorded. The same question is already open, so yours was attached to it: every card waiting on it returns to the queue when it is answered. Finish now.`
+        : `Recorded. The question went on to ${where(route)}. Finish now.`,
   };
 }
 

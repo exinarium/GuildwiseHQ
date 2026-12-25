@@ -232,3 +232,110 @@ describe('Ada sets, changes and removes the order between cards', () => {
     }
   });
 });
+
+describe("the kind of an order in Ada's actions, and its undo", () => {
+  const kinds = async (cardId: string) =>
+    Object.fromEntries(
+      (
+        await q('SELECT depends_on_card_id AS id, kind FROM card_dependencies WHERE card_id=$1', [cardId])
+      ).map((d) => [d.id as string, d.kind as string]),
+    );
+
+  it('depend-add writes the kind it is given, and needs the code without one', async () => {
+    const a = await w.card({ title: 'Kind add A' });
+    const b = await w.card({ title: 'Kind add B' });
+    const c = await w.card({ title: 'Kind add C' });
+    const add = await order('depend-add', { card: a.ref, on: b.ref, kind: 'order' });
+    expect(add.status, JSON.stringify(add)).toBe('executed');
+    expect(add.message).toContain(`lands after ${b.ref}`);
+    expect((await order('depend-add', { card: a.ref, on: c.ref })).status).toBe('executed');
+    expect(await kinds(a.id)).toEqual({ [b.id]: 'order', [c.id]: 'code' });
+    // an order that is already there is refused with the way to change its kind
+    const again = await order('depend-add', { card: a.ref, on: c.ref, kind: 'order' });
+    expect(again.status).toBe('refused');
+    expect(JSON.stringify(again)).toContain(`depend-change --on ${c.ref} --kind order`);
+  });
+
+  it('depend-change --from/--to gives the new order its kind; --on --kind changes the kind of an existing order', async () => {
+    const a = await w.card({ title: 'Kind change A' });
+    const b = await w.card({ title: 'Kind change B' });
+    const c = await w.card({ title: 'Kind change C' });
+    await order('depend-add', { card: a.ref, on: b.ref });
+    expect(
+      (await order('depend-change', { card: a.ref, from: b.ref, to: c.ref, kind: 'order' })).status,
+    ).toBe('executed');
+    expect(await kinds(a.id)).toEqual({ [c.id]: 'order' });
+    const flip = await order('depend-change', { card: a.ref, on: c.ref, kind: 'code' });
+    expect(flip.status, JSON.stringify(flip)).toBe('executed');
+    expect(await kinds(a.id)).toEqual({ [c.id]: 'code' });
+    expect((await thread(a.id)).at(-1)!.body).toContain("is now 'needs the code'");
+    // refused: the same kind, and an order the card does not have
+    expect((await order('depend-change', { card: a.ref, on: c.ref, kind: 'code' })).status).toBe('refused');
+    expect((await order('depend-change', { card: a.ref, on: b.ref, kind: 'order' })).status).toBe('refused');
+    expect(await kinds(a.id)).toEqual({ [c.id]: 'code' });
+  });
+
+  it("the undo of a removed 'only the order' order brings it back with its kind", async () => {
+    const a = await w.card({ title: 'Undo kind A' });
+    const b = await w.card({ title: 'Undo kind B' });
+    await order('depend-add', { card: a.ref, on: b.ref, kind: 'order' });
+    const remove = await order('depend-remove', { card: a.ref, on: b.ref });
+    expect(await kinds(a.id)).toEqual({});
+    await ok(owner('POST', `/api/ceo/actions/${remove.actionId}/undo`));
+    expect(await kinds(a.id)).toEqual({ [b.id]: 'order' });
+  });
+
+  it('the undo of a kind change puts the old kind back, and is refused when the kind changed since', async () => {
+    const a = await w.card({ title: 'Undo flip A' });
+    const b = await w.card({ title: 'Undo flip B' });
+    await order('depend-add', { card: a.ref, on: b.ref });
+    const flip = await order('depend-change', { card: a.ref, on: b.ref, kind: 'order' });
+    await ok(owner('POST', `/api/ceo/actions/${flip.actionId}/undo`));
+    expect(await kinds(a.id)).toEqual({ [b.id]: 'code' });
+
+    const flip2 = await order('depend-change', { card: a.ref, on: b.ref, kind: 'order' });
+    // the owner changes the kind back by hand: the set is the same, the kind is not
+    await q(`UPDATE card_dependencies SET kind='code' WHERE card_id=$1`, [a.id]);
+    const stale = await owner('POST', `/api/ceo/actions/${flip2.actionId}/undo`);
+    expect(stale.status).toBe(409);
+  });
+
+  it('an undo recorded without kinds still restores the set', async () => {
+    const a = await w.card({ title: 'Old undo A' });
+    const b = await w.card({ title: 'Old undo B' });
+    const add = await order('depend-add', { card: a.ref, on: b.ref, kind: 'order' });
+    // an undo record written before the kinds existed
+    await q(
+      `UPDATE ceo_actions SET inverse = jsonb_set(jsonb_set(inverse, '{params}', (inverse->'params') - 'kinds'),
+         '{preconditions}', (inverse->'preconditions') - 'kinds') WHERE id=$1`,
+      [add.actionId],
+    );
+    await ok(owner('POST', `/api/ceo/actions/${add.actionId}/undo`));
+    expect(await kinds(a.id)).toEqual({});
+  });
+
+  it('draft-cards takes { on, kind } items; a bare position or ref needs the code', async () => {
+    const existing = await w.card({ title: 'Kind batch existing' });
+    // the earlier batches of this file count against Ada's per-subject daily limit: age them out
+    await q(
+      `UPDATE ceo_actions SET created_at = created_at - interval '2 days' WHERE action = 'draft-cards'`,
+    );
+    const res = await order('draft-cards', {
+      project: 'TOY',
+      cards: [
+        { title: 'Kind batch one', text: 'First card of the batch' },
+        {
+          title: 'Kind batch two',
+          text: 'Second card of the batch',
+          dependsOn: [{ on: 1, kind: 'order' }, existing.ref],
+        },
+      ],
+    });
+    expect(res.status, JSON.stringify(res)).toBe('executed');
+    const ids = (await q('SELECT id FROM cards WHERE ref = ANY($1) ORDER BY number', [res.result.refs])).map(
+      (c) => c.id as string,
+    );
+    expect(await kinds(ids[1]!)).toEqual({ [ids[0]!]: 'order', [existing.id]: 'code' });
+    expect(JSON.stringify(res.result.orders)).toContain('lands after');
+  });
+});

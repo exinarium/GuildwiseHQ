@@ -1,4 +1,10 @@
-import { type ActionClass, type CeoActionName, ORDER_SUBJECT_HOURS, ORDER_TURNS_PER_DAY } from '@aom/shared';
+import {
+  type ActionClass,
+  type CeoActionName,
+  DependencyKind,
+  ORDER_SUBJECT_HOURS,
+  ORDER_TURNS_PER_DAY,
+} from '@aom/shared';
 import { z } from 'zod';
 import { orgOwnerId } from '../auth/org-context.ts';
 import { workstationFullPower } from '../chat/ceo-turns.ts';
@@ -59,6 +65,13 @@ function stricterClass(env: ActionEnv, a: ActionClass, b: ActionClass): ActionCl
   return MODE_RANK[mode(b)] < MODE_RANK[mode(a)] ? b : a;
 }
 
+const DependsOnTarget = z.union([z.coerce.number().int().min(1).max(10), z.string().trim().min(2).max(40)]);
+type DependsOnItem = number | string | { on: number | string; kind: DependencyKind };
+/** The card an item of `dependsOn` names (a position or a ref). */
+const onOf = (d: DependsOnItem): number | string => (typeof d === 'object' ? d.on : d);
+/** The kind of an item of `dependsOn` (a bare position or ref: 'code'). */
+const kindOf = (d: DependsOnItem): DependencyKind => (typeof d === 'object' ? d.kind : 'code');
+
 const DraftCardsP = z.object({
   project: z.string().min(2).max(10),
   cards: z
@@ -69,9 +82,17 @@ const DraftCardsP = z.object({
         cardType: z.enum(['feature', 'bug', 'support', 'refactor', 'docs']).default('feature'),
         ticket: z.string().trim().max(200).optional(),
         priority: z.coerce.number().int().min(1).max(9).optional(),
-        /** What this card waits for: a 1-based position of another card in this list, or the ref of an existing card. */
+        /**
+         * What this card waits for: a 1-based position of another card in this list, or the ref of an existing card, or
+         * `{ on, kind }` with the kind of the order ('code': needs the code, the default; 'order': only the order).
+         */
         dependsOn: z
-          .array(z.union([z.coerce.number().int().min(1).max(10), z.string().trim().min(2).max(40)]))
+          .array(
+            z.union([
+              DependsOnTarget,
+              z.object({ on: DependsOnTarget, kind: DependencyKind.default('code') }),
+            ]),
+          )
           .max(10)
           .default([]),
       }),
@@ -102,14 +123,18 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
     if (!pr) return { ...base, refuse: `project ${p.project.toUpperCase()} not found` };
     const found = { ...base, subjectId: pr.id as string, data: { pid: pr.id } };
     if (!p.cards.some((c) => c.dependsOn.length)) return found;
-    const bad = await batchOrderRefusal(env, pr.id as string, p.cards);
+    const bad = await batchOrderRefusal(
+      env,
+      pr.id as string,
+      p.cards.map((c) => ({ dependsOn: c.dependsOn.map(onOf) })),
+    );
     if (bad) return { ...found, refuse: bad };
     // A batch with an order is never allowed where either action alone would not be: the stricter class gates it.
     return { ...found, classOverride: stricterClass(env, 'card.create_via_ba', 'card.order') };
   },
   async execute(env, p, pr) {
     const { createCardIn } = await import('../commands/cards.ts');
-    const orders: Array<{ position: number; on: Array<number | string> }> = [];
+    const orders: Array<{ position: number; on: DependsOnItem[] }> = [];
     const made = await withAppendTx(env.ctx.pool, async (tx) => {
       const out: Array<{ cardId: string }> = [];
       for (const c of p.cards) {
@@ -127,8 +152,12 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
       for (const [i, c] of p.cards.entries()) {
         if (!c.dependsOn.length) continue;
         const next: string[] = [];
-        for (const d of c.dependsOn) {
-          if (typeof d === 'number') next.push((out[d - 1] as { cardId: string }).cardId);
+        // A card named twice keeps 'code' (needs the code wins, as in the BA's split).
+        const kinds: Record<string, DependencyKind> = {};
+        for (const item of c.dependsOn) {
+          const d = onOf(item);
+          let id: string;
+          if (typeof d === 'number') id = (out[d - 1] as { cardId: string }).cardId;
           else {
             const dep = await one(tx, 'SELECT id FROM cards WHERE project_id=$1 AND ref=$2', [
               pr.data?.pid,
@@ -136,14 +165,18 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
             ]);
             if (!dep)
               throw badRequest('invalid_dependency', `${d.toUpperCase()} is not a card of this project`);
-            next.push(dep.id as string);
+            id = dep.id as string;
           }
+          kinds[id] = kinds[id] === 'code' || kindOf(item) === 'code' ? 'code' : 'order';
+          if (!next.includes(id)) next.push(id);
         }
+        const orderKinds = Object.fromEntries(Object.entries(kinds).filter(([, k]) => k === 'order'));
         orders.push({ position: i + 1, on: c.dependsOn });
         await changeCardOrderIn(env.ctx, tx, {
           card: await lockCard(tx, (out[i] as { cardId: string }).cardId),
           next,
           author: { kind: 'agent', agentId: env.agentId, name: env.agentName },
+          ...(Object.keys(orderKinds).length ? { kinds: orderKinds } : {}),
         });
       }
       return out;
@@ -160,10 +193,15 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
     );
     const named = (n: number | string) =>
       typeof n === 'number' ? refOf.get((made[n - 1] as { cardId: string }).cardId) : n.toUpperCase();
-    const orderText = orders.map(
-      (o) =>
-        `${refOf.get((made[o.position - 1] as { cardId: string }).cardId)} waits for ${o.on.map(named).join(' and ')}`,
-    );
+    const orderText = orders.map((o) => {
+      const who = refOf.get((made[o.position - 1] as { cardId: string }).cardId);
+      const code = o.on.filter((d) => kindOf(d) === 'code').map(onOf);
+      const order = o.on.filter((d) => kindOf(d) === 'order').map(onOf);
+      return [
+        ...(code.length ? [`${who} waits for ${code.map(named).join(' and ')}`] : []),
+        ...(order.length ? [`${who} lands after ${order.map(named).join(' and ')}`] : []),
+      ].join('; ');
+    });
     return {
       message: `${made.length} draft card${made.length === 1 ? '' : 's'} created (${refs.map((r) => r.ref).join(', ')}): they are drafts; specify them when they are ready.${orderText.length ? ` Order: ${orderText.join('; ')}.` : ''}`,
       result: {
