@@ -114,6 +114,22 @@ export const codeV6Events = [
     }),
   ),
   /**
+   * Test deploy: the test environment still ran another commit than the reviewed one after a restart, so the card
+   * branch moved after the review. The card goes back to Review at the commit the branch is at (no rework round:
+   * nothing was wrong with the change).
+   */
+  defineEvent(
+    'TestDeployReviewLapsed',
+    z.object({
+      cardId: Id,
+      envId: Id,
+      reviewedSha: z.string().min(7).max(64),
+      actualSha: z.string().min(7).max(64),
+      fromStage: Stage,
+      toStage: Stage,
+    }),
+  ),
+  /**
    * Finalize of an intake card found commits whose message names the card's internal ref (`ref`) instead of its client
    * ticket (`workRef`): nothing was pushed or merged; back to Build (rework) so the builder rewords them.
    */
