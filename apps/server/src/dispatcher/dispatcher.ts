@@ -4,7 +4,7 @@ import { bootstrapPass } from '../bootstrap/pass.ts';
 import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
-import { rebuildRetryPass } from '../commands/dependency-decisions.ts';
+import { rebuildRetryPass, stackCancelledPass } from '../commands/dependency-decisions.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
 import { stackPass } from '../commands/stack.ts';
 import { suiteJobPass } from '../commands/suite-jobs.ts';
@@ -310,6 +310,7 @@ export class Dispatcher {
     await this.safely('phase', () => phasePass(this.ctx), undefined);
     // Build ahead: cards built on another card's branch follow that card's new head, or move onto the working branch.
     await this.safely('stack', () => stackPass(this.ctx), 0);
+    await this.safely('stack-cancelled', () => stackCancelledPass(this.ctx), 0);
     // A card rebuilt without a cancelled dependency's commit whose runner did not answer in time is asked again.
     await this.safely('dependency-rebuild', () => rebuildRetryPass(this.ctx), 0);
     // 'Only the order' cards whose dependency landed after they were verified go back to be checked again with it.
