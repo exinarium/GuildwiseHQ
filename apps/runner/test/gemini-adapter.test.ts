@@ -1847,7 +1847,12 @@ describe('GWP-698: the session settings reach the CLI through its user file (no 
     expect(ea.security.auth.selectedType).toBe('gemini-api-key');
     expect(eb.security.auth.selectedType).toBe('oauth-personal');
     expect(ea.context.fileName[0]).not.toBe(eb.context.fileName[0]);
-    const [ca, cb] = w.fake.calls().slice(-2);
+    // the two sessions run at the same time: find each call by its own prompt, not by the order they arrived in
+    const calls = w.fake.calls();
+    const ca = calls.find((c) => c.stdin.includes('WAIT a'));
+    const cb = calls.find((c) => c.stdin.includes('WAIT b'));
+    expect(ca).toBeDefined();
+    expect(cb).toBeDefined();
     expect(ca.geminiMd).toContain('MARK-A');
     expect(ca.geminiMd).not.toContain('MARK-B');
     expect(cb.geminiMd).toContain('MARK-B');
