@@ -51,6 +51,7 @@ import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { excludedCommits } from './dependency-decisions.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { assertNotLocalProject } from './local-repo.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
@@ -336,6 +337,9 @@ export async function queueExecute(
         ? { expectedSha: card.head_sha as string }
         : {}),
   };
+  // A cancelled card's commit the branch was built on: the runner refuses to land a branch that still carries it.
+  const excluded = await excludedCommits(tx, card.id);
+  if (excluded.length) payload.excludedCommits = excluded;
   await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
   return card.home_workstation_id;
 }

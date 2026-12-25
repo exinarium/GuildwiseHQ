@@ -298,3 +298,34 @@ describe("a card built on another card's branch (build ahead) is never landed", 
       expect(pr.calls).toHaveLength(0);
     });
 });
+
+describe("a branch that carries a cancelled card's commit is never landed", () => {
+  for (const action of ['merge', 'pr'] as const)
+    it(`${action}: refused before anything is merged or sent`, async () => {
+      const repo = makeRepo();
+      const b = await card(repo, 'aom/toy-6-b', 'TOY-6', 'b.txt');
+      const carried = sh(b.path, 'git', ['rev-parse', 'HEAD~0']);
+      const before = originHeads(repo);
+      const pr = new FakePr();
+      const res = await run(
+        repo,
+        payload(repo, b, action, { excludedCommits: [{ sha: carried, ref: 'TOY-5' }] }),
+        pr,
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/carries commit .* of cancelled TOY-5/);
+      expect(originHeads(repo)).toBe(before);
+      expect(pr.calls).toHaveLength(0);
+    });
+
+  it('a commit the branch does not carry does not stop the merge', async () => {
+    const repo = makeRepo();
+    const b = await card(repo, 'aom/toy-7-b', 'TOY-7', 'b.txt');
+    const res = await run(
+      repo,
+      payload(repo, b, 'merge', { excludedCommits: [{ sha: 'a'.repeat(40), ref: 'TOY-5' }] }),
+      new FakePr(),
+    );
+    expect(res.ok).toBe(true);
+  });
+});
