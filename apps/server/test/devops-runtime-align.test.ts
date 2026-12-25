@@ -156,6 +156,38 @@ async function paused(runtimes: RuntimeInfo[]) {
   return { row: await agentNow(), changes: (await changes()).slice(before) };
 }
 
+describe('GWP-650: alignDevopsRuntime and the Codex version', () => {
+  it.each(['0.163.0', '0.180.0'])('an engineer on Codex %s stays', async (version) => {
+    await setAgent('codex', 'gpt-6-sol', 'medium');
+    const before = (await changes()).length;
+    await alignDevopsRuntime(ctx(), w.workstationId, [rt('codex', true, { version }), rt('gemini', true)]);
+    expect((await agentNow()).runtime).toBe('codex');
+    expect((await changes()).slice(before)).toEqual([]);
+  });
+
+  it.each(['0.170.0', '0.181.0', 'unknown'])(
+    'an engineer on Codex %s moves to a runtime DevOps may use',
+    async (version) => {
+      await setAgent('codex', 'gpt-6-sol', 'medium');
+      await alignDevopsRuntime(ctx(), w.workstationId, [rt('codex', true, { version }), rt('gemini', true)]);
+      expect((await agentNow()).runtime).toBe('gemini');
+    },
+  );
+
+  it('a proven Codex can be the target of a move; an unproven one is not chosen over another accepted runtime', async () => {
+    await setAgent('claude-code', 'opus', 'high');
+    await alignDevopsRuntime(ctx(), w.workstationId, [rt('claude-code', false), rt('codex', true, { version: '0.180.0' })]);
+    expect((await agentNow()).runtime).toBe('codex');
+    await setAgent('claude-code', 'opus', 'high');
+    await alignDevopsRuntime(ctx(), w.workstationId, [
+      rt('claude-code', false),
+      rt('codex', true, { version: '0.170.0' }),
+      rt('gemini', true),
+    ]);
+    expect((await agentNow()).runtime).toBe('gemini');
+  });
+});
+
 describe('alignDevopsRuntime keeps a paused runtime and sets a fitting model on a move', () => {
   it('an expired sign-in keeps the runtime and the model, and writes no AgentChanged', async () => {
     const kept = await paused([rt('claude-code', false, { auth: 'expired' }), rt('gemini', true)]);
