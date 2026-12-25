@@ -125,6 +125,7 @@ describe('GWP-95: the server setting decides, the runner reports what it enforce
   it('announces that it reports its limit (shift-limit:2)', async () => {
     h = await startHarness();
     expect(h.server.of('hello')[0]?.capabilities).toContain('shift-limit:2');
+    expect(h.server.of('hello')[0]?.capabilities).toContain('reject-limit:1');
   });
 
   it('(a) config 4 + Unlimited: the platform cap applies and a 5th and 6th card shift start without a restart', async () => {
@@ -231,6 +232,7 @@ describe('GWP-95: the server setting decides, the runner reports what it enforce
     h.server.send('shift.start', c);
     const rej = await h.server.waitFor('shift.rejected', (m) => m.shiftId === c.shiftId);
     expect(rej.reason).toBe('busy');
+    expect(rej.atLimit).toBe('shifts');
     expect(rej.capacity).toMatchObject({ limit: 1, source: 'workstation_setting', running: 2 });
     expect(rej.capacity?.holders.map((x) => [x.cardRef, x.agentName]).sort()).toEqual([
       ['TOY-1', 'Ada'],

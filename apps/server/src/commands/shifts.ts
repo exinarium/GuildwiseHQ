@@ -51,6 +51,7 @@ import {
   streamId,
   type TestEvidence,
   UNLIMITED_SHIFTS,
+  UNREPORTED_REJECTION_LIMIT,
   unfinishedAcceptedNote,
   unfinishedOnly,
   unfinishedRefusalText,
@@ -2000,7 +2001,11 @@ export async function applyShiftRejected(
     );
   }
   let rejection: { reason: string; detail: string; kind?: 'branch'; repoId?: string } | undefined;
-  if (msg.reason === 'worktree_failed' && msg.branchProblem && card.repo_id) {
+  // A capacity limit doing its work is no fault: no back-off, no streak toward the card's Desk item.
+  const atLimit = rejectionLimitOf(msg, ctx.services.runners.get(ws.id)?.namesRejectLimits === true);
+  if (atLimit) {
+    // Parked and retried as before: only the storm counting differs.
+  } else if (msg.reason === 'worktree_failed' && msg.branchProblem && card.repo_id) {
     const branch = await branchProblemEvents(ctx, tx, card, msg.branchProblem, ws.id);
     extra.push(...branch.events);
     rejection = branch.rejection;
@@ -2060,8 +2065,23 @@ export async function applyShiftRejected(
     if (ev.event.type === 'ShiftEnded' && ev.event.payload.shiftId === s.id) {
       ev.event.payload.rejectionReason = `${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}`.slice(0, 600);
       ev.event.payload.rejectionCode = msg.reason;
+      if (atLimit) ev.event.payload.rejectionLimit = atLimit;
     }
   await ctx.store.append(released, { tx });
+}
+
+/**
+ * Which capacity limit turned the shift away, from the structured fields only (never the text); null when the refusal
+ * is not a limit. A busy from a runner that does not name its limits keeps today's exemption: with its capacity it is
+ * the shift limit, without it 'unreported'.
+ */
+export function rejectionLimitOf(
+  msg: { reason: string; atLimit?: string | undefined; capacity?: unknown },
+  runnerNamesLimits: boolean,
+): string | null {
+  if (msg.atLimit) return msg.atLimit;
+  if (msg.reason !== 'busy' || runnerNamesLimits) return null;
+  return msg.capacity ? 'shifts' : UNREPORTED_REJECTION_LIMIT;
 }
 
 /**
