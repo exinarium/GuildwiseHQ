@@ -345,6 +345,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     gateWf && workflowHasDesignGate(gateWf.definition) ? designGateDto(card, manage) : undefined;
   const lastDiff = [...handoffs].reverse().find((h) => h.data?.diffStats);
   const workability = (await cardWorkability(ctx, [card])).get(card.id);
+  const baWait = (await baWaits(ctx, [card.id])).get(card.id);
   const backlogItems = await rows(
     ctx.pool,
     `SELECT b.id, b.title, b.status FROM backlog_item_cards l JOIN backlog_items b ON b.id = l.item_id
@@ -481,6 +482,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     needsSplit: await currentNeedsSplitRecord(ctx.pool, card),
     needsSplitTaken: (await needsSplitTaken(ctx.pool, card)).taken,
     canSendToBa: await canSendCardToBa(ctx, ctx.pool, card),
+    ...(baWait ? { baWait } : {}),
     ...((await orgRoleOf(ctx.pool, userId, card.org_id))
       ? {
           spend: (

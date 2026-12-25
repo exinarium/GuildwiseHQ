@@ -304,6 +304,9 @@ describe('why a BA task waits', () => {
       reason: 'shift_limit',
       since: new Date(t.wait_since).toISOString(),
     });
+    // So does the card page.
+    const card = await ok<any>(w.t.req('GET', `/api/cards/${cardId}`, { cookie: w.owner.cookie }));
+    expect(card.baWait).toEqual({ reason: 'shift_limit', since: new Date(t.wait_since).toISOString() });
     // Unchanged on the next pass: no new event.
     const events = async () =>
       (await q(`SELECT count(*)::int AS n FROM events WHERE type='BaTaskWaiting'`))[0]!.n as number;
@@ -314,5 +317,7 @@ describe('why a BA task waits', () => {
     await step(1);
     const after = (await q(`SELECT status, wait_reason, wait_since FROM ba_tasks WHERE id=$1`, [taskId]))[0]!;
     expect(after).toMatchObject({ status: 'running', wait_reason: null, wait_since: null });
+    const cleared = await ok<any>(w.t.req('GET', `/api/cards/${cardId}`, { cookie: w.owner.cookie }));
+    expect(cleared.baWait).toBeUndefined();
   });
 });

@@ -938,6 +938,8 @@ A phase groups cards of one project; when every confirmed member card's work is 
 | `PhaseCancelled` | `{phaseId, reason}` | the project was archived: status `cancelled`, pending follow-ups cancelled |
 | `ProjectFollowupDefaultsSet`, `DeployTargetAdded/Updated/Removed` | on the project stream | `projects.default_followups`, `deploy_targets` |
 | `BaTaskQueued`, `BaTaskDispatched`, `BaTaskRequeued{attempt}`, `BaTaskCompleted{status}` | `{taskId, phaseId, kind…}` | `ba_tasks`; `BaTaskDispatched` also creates the `ba_task` shift row |
+| `BaTaskWaiting` | `{taskId, reason: 'shift_limit' \| null}` | `ba_tasks.wait_reason`, `wait_since` (kept while the reason stays; null clears both). Appended by `baTaskPass` only on change, when every BA that could work the task was held back only by a full workstation; `BaTaskDispatched`, `BaTaskRequeued` and `BaTaskCompleted` clear it. Shown as "BA task waits for a free shift since HH:MM" on the board card, the card page and the phase's BA task list |
+| `BaTaskDispatched`, `QuestionShiftDispatched`, `DevOpsShiftDispatched` | `reserved?: boolean` | `shifts.reserved`: the shift took the workstation's reserved shift for overdue waiting work (§9.2) |
 
 `CardCreated` gained `homeWorkstationId?` (a regression card of a follow-up runs where the local stack was deployed) and `phaseFollowupId?`; card fields gained `targetUrl` and `deployTarget`.
 
@@ -1252,6 +1254,7 @@ Stale presence: a connected workstation whose `last_seen_at` is older than 45 s 
 
 ```
 phasePass()                                          -- §9.8, first: what it creates is dispatched in this pass
+reservedPass()                                       -- overdue waiting work before the cards (below)
 freeAgents = SELECT a.*, ws.runtimes, count(active claims) AS active
              FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
              WHERE a.status='active' AND NOT a.is_devops
@@ -1266,6 +1269,8 @@ overflowPass()                                       -- §9.4
 devopsPass(); questionPass(); baTaskPass()           -- non-card queues, one shift at a time per agent (§9.8)
 testerBottleneckCheck()                              -- M4 (§9.5)
 ```
+
+**Reserved shift for overdue waiting work** (`dispatcher/waiting-work.ts`). A queued BA task, an open agent-routed question without an open shift, or a queued DevOps request that has waited longer than `WAITING_WORK_PRIORITY_MS` (2 minutes) is overdue. `reservedPass` runs before the card claims and starts the overdue items oldest first across the three kinds, each through its own pass limited to that one item (`{only, reserved}`), so every eligibility rule of that pass still applies. A workstation gives at most one shift at a time to this rule (`shifts.reserved`, set from `reserved` on the dispatched event), so a long queue of drafts or questions cannot starve the cards; a workstation with a limit of 1 alternates (the next reserved start waits until a card shift took the slot after the last reserved one). It is skipped on a full workstation (`slotsFull` for DevOps), an unlimited one, or one with an open reserved shift, and every start counts in the pass's load, so it takes a slot from the owner's shift limit and never adds one. Without overdue work the card order is unchanged, and `devopsPass`, `questionPass` and `baTaskPass` after the cards still use the room left, as before.
 
 An agent claims at most one card per pass. Agents with capacity > 1 (and agents that become free) are picked up by the next pass: the dispatcher re-runs a pass immediately whenever the previous pass made at least one claim, up to 20 consecutive passes, then falls back to event triggers and the 10 s tick.
 

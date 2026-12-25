@@ -221,12 +221,24 @@ describe('phase events', () => {
       type: 'BaTaskDispatched',
       payload: { taskId: U.c, shiftId: U.a, agentId: U.b, workstationId: U.d },
     },
+    {
+      type: 'BaTaskDispatched',
+      payload: { taskId: U.c, shiftId: U.a, agentId: U.b, workstationId: U.d, reserved: true },
+    },
+    { type: 'BaTaskWaiting', payload: { taskId: U.c, reason: 'shift_limit' } },
+    { type: 'BaTaskWaiting', payload: { taskId: U.c, reason: null } },
     { type: 'BaTaskRequeued', payload: { taskId: U.c, reason: 'no_report' } },
     { type: 'BaTaskCompleted', payload: { taskId: U.c, status: 'fallback' } },
   ];
   it.each(samples)('$type parses and survives a JSON round trip', (e) => {
     const parsed = DomainEventSchema.parse(e);
     expect(DomainEventSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+  it('rejects a BaTaskWaiting with an unknown reason', () => {
+    expect(
+      DomainEventSchema.safeParse({ type: 'BaTaskWaiting', payload: { taskId: U.c, reason: 'busy' } })
+        .success,
+    ).toBe(false);
   });
   it('rejects a BaTaskCompleted with a non-final status', () => {
     expect(
