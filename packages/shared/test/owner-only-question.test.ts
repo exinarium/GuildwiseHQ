@@ -62,6 +62,10 @@ describe('ownerOnlyOfQuestion: product rules and real acts', () => {
     'Should we change the plan for the migration?',
     'Should I spend 5 minutes on the flaky test or skip it?',
     'Should I release the lock before the retry?',
+    'Can customers reset their password on the login page?',
+    'Should the invoice page show the due date?',
+    'Should customers be able to pay the invoice from the invoice page?',
+    'Should users be allowed to change their password on the profile screen?',
   ])('product rule goes to a colleague: %s', (text) => {
     expect(ownerOnlyOfQuestion({ text })).toBeNull();
   });
@@ -91,6 +95,12 @@ describe('ownerOnlyOfQuestion: product rules and real acts', () => {
     ['Should I add Mia to the organisation?', 'members'],
     ['Should we remove Ivan from the team?', 'members'],
     ['Should I give Ivan admin rights on the repository?', 'members'],
+    ['Is there budget for more test servers?', 'spending'],
+    ['What is the password for the staging site?', 'secrets'],
+    ['If customers are ready, can the shop go live tomorrow?', 'production_release'],
+    ['Who has the credentials for the build system?', 'secrets'],
+    ['Is there budget for the health check service?', 'spending'],
+    ['When customers are ready, can we delete the old repository?', 'deletion'],
   ] as const)('real act goes to the owner: %s → %s', (text, category) => {
     expect(ownerOnlyOfQuestion({ text })).toBe(category);
   });
