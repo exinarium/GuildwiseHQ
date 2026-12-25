@@ -142,6 +142,62 @@ const sameEntry = (a: FileEntry, b: FileEntry): boolean =>
     a.kind === 'dir' ||
     (a.kind === 'link' ? a.target === b.target : a.sha256 === b.sha256 && a.mode === b.mode));
 
+/**
+ * GWP-725: what a restore of this runner process wrote back, per file path (`HEAD:<commonDir>` for the main checkout's
+ * HEAD). Two read-only shifts of one clone may overlap: the later one's snapshot can hold a value the earlier one's agent
+ * wrote illegally. Once the earlier shift's restore put it back, that restored value is the later shift's baseline, so
+ * the later restore never writes the bad value back. In memory only (a restarted runner compares with the snapshot).
+ */
+const restoredByRunner = new Map<string, { at: number; entry?: FileEntry; head?: string }>();
+const RESTORED_MAX = 2000;
+
+/** Records a value a restore wrote (a file entry, or the main checkout's HEAD text). */
+export function noteRunnerRestore(key: string, v: { entry?: FileEntry; head?: string }, now = Date.now()): void {
+  restoredByRunner.delete(key);
+  restoredByRunner.set(key, { at: now, ...v });
+  while (restoredByRunner.size > RESTORED_MAX) {
+    const oldest = restoredByRunner.keys().next().value;
+    if (oldest === undefined) break;
+    restoredByRunner.delete(oldest);
+  }
+}
+
+/** For tests: forgets every recorded restore. */
+export function clearRunnerRestores(): void {
+  restoredByRunner.clear();
+}
+
+const restoredSince = (key: string, sinceMs: number) => {
+  const r = restoredByRunner.get(key);
+  return r && r.at >= sinceMs - 2000 ? r : undefined;
+};
+
+const headKey = (pin: PinnedRepo): string => `HEAD:${pin.commonDir}`;
+
+/** What a file is compared with and put back to: the runner's own restore since the snapshot, else the snapshot. */
+const baselineFile = (snap: RepoSnapshot, p: string): FileEntry =>
+  restoredSince(p, snap.takenAtMs)?.entry ?? snap.state.files[p] ?? { kind: 'missing' };
+
+const restoredFile = (snap: RepoSnapshot, p: string): boolean => !!restoredSince(p, snap.takenAtMs)?.entry;
+
+/** The same for the main checkout's HEAD. */
+const baselineHead = (snap: RepoSnapshot): string =>
+  restoredSince(headKey(snap.pin), snap.takenAtMs)?.head ?? snap.state.refs.head;
+
+/**
+ * GWP-725: a path in the admin folder of another linked worktree (`<common>/worktrees/<name>/...`) whose whole admin
+ * folder is gone: that worktree was removed (another shift's end, or a leftover clean-up); nothing there to put back.
+ */
+function inRemovedSiblingAdmin(pin: PinnedRepo, p: string): boolean {
+  const root = join(pin.commonDir, 'worktrees');
+  if (!p.startsWith(`${root}/`)) return false;
+  const name = p.slice(root.length + 1).split('/')[0];
+  if (!name) return false;
+  const dir = join(root, name);
+  if (dir === pin.adminDir || real(dir) === pin.adminDir) return false;
+  return readEntry(dir).kind === 'missing';
+}
+
 const real = (p: string): string => {
   try {
     return realpathSync(p);
@@ -619,10 +675,11 @@ export async function compareRepo(
       by: 'shift',
     });
   }
-  if (now.refs.head !== start.refs.head)
+  const headWas = baselineHead(snap);
+  if (now.refs.head !== headWas)
     out.push({
       rule: 'readonly_ref_changed',
-      detail: `HEAD of the main checkout is now '${now.refs.head}' (was '${start.refs.head}')`,
+      detail: `HEAD of the main checkout is now '${now.refs.head}' (was '${headWas}')`,
       kind: 'head',
       name: 'HEAD',
       by: 'shift',
@@ -631,13 +688,14 @@ export async function compareRepo(
   const hookDirs = snap.hookDirs;
   const paths = new Set([...Object.keys(start.files), ...Object.keys(now.files)]);
   for (const p of [...paths].sort()) {
-    const a = start.files[p] ?? { kind: 'missing' as const };
+    const a = baselineFile(snap, p);
     const b = now.files[p] ?? { kind: 'missing' as const };
     if (sameEntry(a, b)) continue;
+    if (inRemovedSiblingAdmin(snap.pin, p)) continue;
     const cat = categoryOf(snap.pin, p, hookDirs);
     if (cat === 'config' && a.kind === 'file' && b.kind === 'file') {
       // keys the runner journals itself (a `branch -D` drops `branch.<x>` sections) are not the shift's
-      const ka = start.config[p];
+      const ka = restoredFile(snap, p) ? undefined : start.config[p];
       const kb = now.config[p];
       if (ka && kb) {
         const sa = new Set(ka);
@@ -687,8 +745,17 @@ const atomicWrite = (path: string, content: Buffer, mode: number): void => {
   renameSync(tmp, path);
 };
 
-/** Puts one file back to its snapshot entry. Never follows a link. */
+/** Puts one file back and records what is now on disk as the runner's own write (GWP-725). */
 function restoreFile(path: string, entry: FileEntry): void {
+  try {
+    writeEntry(path, entry);
+  } finally {
+    noteRunnerRestore(path, { entry: readEntry(path) });
+  }
+}
+
+/** Puts one file back to its snapshot entry. Never follows a link. */
+function writeEntry(path: string, entry: FileEntry): void {
   const now = readEntry(path);
   if (entry.kind === 'missing') {
     if (now.kind !== 'missing') rmSync(path, { recursive: true, force: true });
@@ -769,12 +836,12 @@ export async function pendingAfter(
       const bad = now.refs.packed[c.name];
       if (bad) out.push({ kind: 'packed', name: c.name, expected: start.refs.refs[c.name], bad });
     } else if (c.kind === 'head')
-      out.push({ kind: 'head', name: 'HEAD', expected: start.refs.head, bad: now.refs.head });
+      out.push({ kind: 'head', name: 'HEAD', expected: baselineHead(snap), bad: now.refs.head });
     else if (!out.some((x) => x.kind === 'file' && x.name === c.name))
       out.push({
         kind: 'file',
         name: c.name,
-        expected: start.files[c.name] ?? MISSING,
+        expected: baselineFile(snap, c.name),
         bad: now.files[c.name] ?? MISSING,
       });
   }
@@ -900,6 +967,7 @@ export async function retryPending(pin: PinnedRepo, items: readonly PendingItem[
         : { exitCode: 1, stderr: `HEAD was detached at ${it.expected}` };
       if (r.exitCode !== 0)
         throw new RestoreError(`HEAD of the main checkout could not be put back: ${r.stderr.trim()}`);
+      noteRunnerRestore(headKey(pin), { head: headNow(pin) });
     } else if (it.kind === 'file' && !isPointer(it)) putFile(it);
   }
   // verify every recorded item, and the pointer as a whole
@@ -997,18 +1065,19 @@ async function restoreOnce(
     }
   }
   if (changes.some((c) => c.kind === 'head' && c.by === 'shift')) {
-    const head = snap.state.refs.head;
+    const head = baselineHead(snap);
     const m = /^ref:\s*(\S+)$/.exec(head);
     const r = m?.[1]
       ? await pinned(pin, ['symbolic-ref', 'HEAD', m[1]])
       : { exitCode: 1, stderr: `HEAD was detached at ${head}` };
     if (r.exitCode !== 0)
       throw new RestoreError(`HEAD of the main checkout could not be put back: ${r.stderr.trim()}`);
+    noteRunnerRestore(headKey(pin), { head: headNow(pin) });
   }
   // 2. files
   for (const c of changes.filter((x) => x.kind === 'file' && x.by === 'shift')) {
     try {
-      restoreFile(c.name, snap.state.files[c.name] ?? { kind: 'missing' });
+      restoreFile(c.name, baselineFile(snap, c.name));
     } catch (err) {
       throw new RestoreError(
         `${c.name} could not be put back: ${err instanceof Error ? err.message : String(err)}`,

@@ -1,9 +1,9 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ForgeKind, WorktreeSpec } from '@aom/shared';
 import { isSafeGitRef } from '@aom/shared';
-import { statusLinesWithoutStubs, withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
+import { statusLinesWithoutStubs, withWorktreeHeld, worktreeHolders } from '../adapters/sandbox-placeholders.ts';
 import { confineAny } from '../fs-safe.ts';
 import type { BranchLedger } from './branch-ledger.ts';
 import {
@@ -602,4 +602,66 @@ export async function removeReadOnlyCheckout(repoPath: string, path: string): Pr
       await git(repoPath, ['worktree', 'prune']).catch(() => undefined);
     }),
   );
+}
+
+const realOr = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+/**
+ * Old and new read-only checkout names (GWP-725): `<proj>/<REF>-design[-<shift tag>]` and, at the top level,
+ * `consult-<id8>[-<shift tag>]`. Only inside `worktreesRoot`.
+ */
+export function isReadOnlyCheckoutPath(worktreesRoot: string, path: string): boolean {
+  const rel = relative(realOr(worktreesRoot), realOr(path));
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
+  const parts = rel.split(sep);
+  if (parts.length === 1) return /^consult-[0-9a-z]{8}(-[0-9a-z]{8,64})?$/.test(parts[0] ?? '');
+  return parts.length === 2 && /-design(-[0-9a-z]{8,64})?$/.test(parts[1] ?? '');
+}
+
+/**
+ * GWP-725: removes read-only checkouts of this clone that no running or resuming shift uses (a crashed shift's leftover,
+ * old `<REF>-design` names included). Only detached worktrees with a read-only checkout name inside the worktrees root are
+ * candidates. `busy` is read again right before each removal; when it is null (unknown), nothing is removed. A path the
+ * runner holds right now (being made or removed) is skipped. Never throws; returns the removed paths.
+ */
+export async function removeLeftoverReadOnlyCheckouts(input: {
+  repoPath: string;
+  worktreesRoot: string;
+  busy: () => readonly string[] | null;
+}): Promise<string[]> {
+  const removed: string[] = [];
+  let candidates: string[] = [];
+  try {
+    candidates = await withRepoLock(input.repoPath, async () => {
+      const r = await git(input.repoPath, ['worktree', 'list', '--porcelain']);
+      if (r.exitCode !== 0) return [];
+      return r.stdout
+        .split(/\n\n+/)
+        .filter((b) => /^detached$/m.test(b))
+        .map((b) => /^worktree (.+)$/m.exec(b)?.[1] ?? '')
+        .filter((p) => p && isReadOnlyCheckoutPath(input.worktreesRoot, p));
+    });
+  } catch {
+    return removed;
+  }
+  for (const path of candidates) {
+    const busy = input.busy();
+    if (!busy) return removed;
+    const p = realOr(path);
+    const held = busy.some((b) => {
+      const rb = realOr(b);
+      return p === rb || p.startsWith(rb.endsWith(sep) ? rb : `${rb}${sep}`);
+    });
+    if (held || worktreeHolders(path).length > 0 || worktreeHolders(p).length > 0) continue;
+    // outside the listing lock: removeReadOnlyCheckout takes the lock itself (it is not re-entrant)
+    await removeReadOnlyCheckout(input.repoPath, path);
+    removed.push(path);
+  }
+  return removed;
 }
