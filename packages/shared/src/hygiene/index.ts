@@ -433,7 +433,7 @@ export function renderHygieneRequest(spec: HygieneSpec, workstationName: string)
   const lines = [
     `Repository hygiene on ${workstationName} (${spec.trigger === 'schedule' ? 'scheduled' : spec.trigger === 'branch_confirmed' ? 'the working branch was just confirmed' : 'started by the manager'}).`,
     '',
-    'For each repository below: fetch and pull, store uncommitted edits in a stash entry (never pushed, no branch; secret-looking files are skipped; nothing lands on the working branch), push unpushed commits the runner made or you made while no agent session ran (anything else shows as NOT PUSHED), and remove merged branches of finished cards. While a card shift runs in a clone, its local branch moves, stashes and pruning wait for the next run; fetching, conflict checks and pushes still run. Run `aom hygiene run`: it does exactly that, refuses to commit or push to a repository whose working branch is not confirmed, logs what it did and ends this request.',
+    'For each repository below: fetch and pull, store uncommitted edits in a stash entry (never pushed, no branch; secret-looking files are skipped; nothing lands on the working branch), push unpushed commits the runner made or you made while no agent session ran (anything else shows as NOT PUSHED), and remove merged branches of finished cards. While a card shift runs in a clone, its local branch moves, stashes and pruning wait for the next run; fetching, conflict checks and pushes still run. The runner does this on its own as a fixed routine: it refuses to commit or push to a repository whose working branch is not confirmed, logs what it did and ends this request.',
     '',
     ...spec.repos.map(
       (r) =>

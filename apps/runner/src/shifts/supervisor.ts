@@ -6196,11 +6196,6 @@ export class ShiftSupervisor {
     }
   }
 
-  /**
-   * `hygiene.run` (the DevOps engineer's `aom hygiene run`): repository hygiene runs here, in the runner, so a
-   * repository that posts as an app fetches, pulls and pushes with the app's token (which never reaches the agent) and
-   * the commits a pull rewrites get the app as committer. The spec comes from this runner's copy of the brief.
-   */
   /** `aom devops install ...`: a card shift's package install, run for it by the DevOps side of the runner. */
   private async devopsInstall(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     if (s.msg.agent.isDevops)

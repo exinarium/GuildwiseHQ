@@ -32,15 +32,29 @@ const sentences = (md: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+// Removed on purpose in v12: repository hygiene runs as the runner's own routine, no session runs a command for it.
+const RETIRED_IN_V12 = [
+  "Once a day (and when the manager asks) you get a repository hygiene request that lists this workstation's project repositories: local path, remote and working branch.",
+  'Run `aom hygiene run`; it ends the request.',
+  'It fetches and pulls, commits uncommitted changes to the working branch and pushes, pushes unpushed commits and deletes merged branches of finished cards, and it logs everything.',
+];
+
 describe('the DevOps role text keeps every instruction', () => {
-  it('is version 11', () => {
-    expect(role?.version).toBe(11);
+  it('is version 12', () => {
+    expect(role?.version).toBe(12);
   });
   it('every sentence of the previous text is still there (only list markers changed)', () => {
     const now = text.replace(/^\d+[a-z]?\.\s+/gm, '');
-    const missing = sentences(V10).filter((s) => !now.includes(s));
+    const missing = sentences(V10).filter((s) => !now.includes(s) && !RETIRED_IN_V12.includes(s));
     expect(missing).toEqual([]);
     expect(sentences(V10).length).toBeGreaterThan(30);
+  });
+  it('the sentences retired in v12 were in the previous text and are gone now', () => {
+    for (const s of RETIRED_IN_V12) {
+      expect(sentences(V10)).toContain(s);
+      expect(text).not.toContain(s);
+    }
+    expect(text).toContain("The runner tidies this workstation's project repositories on its own");
   });
   it('the passages on approvals, new repositories and hygiene are still in the text of a request that is not a scan', () => {
     const md = dropSections(text, roleSectionsToDrop('devops', 'devops'));
@@ -48,7 +62,7 @@ describe('the DevOps role text keeps every instruction', () => {
     for (const c of [
       'aom devops-approval',
       'aom repo create',
-      'aom hygiene run',
+      '## Repository hygiene',
       'aom git connect',
       'aom card comment',
     ])
