@@ -1370,10 +1370,13 @@ describe('codex in the runner harness sandbox: the adapter', () => {
         expect(gated.allowQuery).toEqual(['']);
         expect(compact.requestFilter).toBeUndefined();
         expect(compact.responseGate).toBeUndefined();
-        for (const x of routes) {
-          expect(x.upstream).toBe('https://api.openai.com');
-          expect(x.headers).toEqual({ authorization: 'Bearer sk-config-key-9999' });
-        }
+        // the proxy strips the whole prefix: the path after `/openai` is part of each longer route's upstream
+        expect(routes.map((x) => x.upstream)).toEqual([
+          'https://api.openai.com',
+          'https://api.openai.com/v1/responses',
+          'https://api.openai.com/v1/responses/compact',
+        ]);
+        for (const x of routes) expect(x.headers).toEqual({ authorization: 'Bearer sk-config-key-9999' });
         // the gate is in aom-only mode: a refused call is rewritten, the answer goes on
         const g = gated.responseGate?.(200, {}, { tools: [] }) as ReturnType<typeof codexResponseGate>;
         const script = 'await tools.exec_command({cmd: "id", shell: "/usr/bin/python3"});';
@@ -1401,7 +1404,11 @@ describe('codex in the runner harness sandbox: the adapter', () => {
         '/codex-login/responses',
         '/codex-login/responses/compact',
       ]);
-      for (const x of routes) expect(x.upstream).toBe('https://chatgpt.com/backend-api/codex');
+      expect(routes.map((x) => x.upstream)).toEqual([
+        'https://chatgpt.com/backend-api/codex',
+        'https://chatgpt.com/backend-api/codex/responses',
+        'https://chatgpt.com/backend-api/codex/responses/compact',
+      ]);
       const [, gated] = routes as [EgressRoute, EgressRoute];
       expect(typeof gated.responseGate).toBe('function');
       expect(await gated.dynamicHeaders?.()).toEqual({ authorization: 'Bearer user-token' });

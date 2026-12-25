@@ -592,11 +592,14 @@ export function codexAomOnlyRoutes(
     gated: () => {},
     refused: (callId, _what, why) => refused(callId, why),
   };
+  // the proxy strips a route's whole prefix, so the path after `base` goes into the upstream of the longer routes
+  const upstream = `${base.upstream.replace(/\/+$/, '')}${responses}`;
   return [
     base,
     {
       ...base,
       prefix: `${base.prefix}${responses}`,
+      upstream,
       requestFilter: codexAomOnlyRequestFilter(),
       allowQuery: [''],
       responseGate: (_status, _headers, sent) =>
@@ -607,7 +610,7 @@ export function codexAomOnlyRoutes(
           declared: codexDeclaredFunctions(sent),
         }),
     },
-    { ...base, prefix: `${base.prefix}${responses}/compact` },
+    { ...base, prefix: `${base.prefix}${responses}/compact`, upstream: `${upstream}/compact` },
   ];
 }
 
