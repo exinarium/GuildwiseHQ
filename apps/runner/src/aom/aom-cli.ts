@@ -376,6 +376,12 @@ class NotAvailable extends Error {}
 const one = (p: Parsed, key: string): string | undefined => p.flags.get(key)?.at(-1);
 const many = (p: Parsed, key: string): string[] => p.flags.get(key) ?? [];
 const has = (p: Parsed, key: string): boolean => p.flags.has(key);
+/**
+ * The free words of a command from positional `from` on, joined with single spaces (`aom ledger search a b` -> "a b").
+ * One quoted word comes back exactly as given. Undefined when there is none. Flags are never part of it (parseArgs).
+ */
+export const freeText = (p: Pick<Parsed, 'positionals'>, from: number): string | undefined =>
+  p.positionals.length > from ? p.positionals.slice(from).join(' ') : undefined;
 
 /** `--why "<one line>"` of a question: why the recommended option (at most 200 characters, one line). */
 function recommendWhy(p: Parsed): string | undefined {
@@ -2847,7 +2853,7 @@ const VERBS: Record<string, Verb> = {
         'usage: aom ledger search "<query>" [--scope all|feature|decision|standing_order]',
       );
     const result = await rpc(ctx, 'ledger.search', {
-      query: p.positionals[1],
+      query: freeText(p, 1),
       scope: one(p, 'scope') ?? 'all',
     });
     const entries = (result as { entries?: LedgerMatch[] } | null)?.entries;
@@ -3215,7 +3221,7 @@ const VERBS: Record<string, Verb> = {
       ctx.io.out(`${r.message ?? 'Done.'}\n`);
       return 0;
     }
-    const text = p.positionals[0] ?? one(p, 'text');
+    const text = freeText(p, 0) ?? one(p, 'text');
     if (!text?.trim())
       throw new UsageError(
         'usage: aom devops "<what you need from the DevOps engineer>" [--repair <action> [--to <sha>] [--path <p>]... [--lock <name>] [--ref <ref>]]',
