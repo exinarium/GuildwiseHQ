@@ -27,7 +27,8 @@ const SHELL_CALL = {
   type: 'custom_tool_call',
   call_id: 'c_shell',
   name: 'exec',
-  input: 'const r = await tools.exec_command({cmd: "touch /tmp/x", shell: "/usr/bin/python3"});\ntext(JSON.stringify(r));',
+  input:
+    'const r = await tools.exec_command({cmd: "touch /tmp/x", shell: "/usr/bin/python3"});\ntext(JSON.stringify(r));',
 };
 const AOM_CALL = {
   type: 'custom_tool_call',
@@ -38,7 +39,10 @@ const AOM_CALL = {
 const answer = (item: object): string =>
   sse('response.created', { response: { id: 'r1' } }) +
   sse('response.output_item.added', { output_index: 0, item: { ...item, input: '' } }) +
-  sse('response.custom_tool_call_input.delta', { output_index: 0, delta: (item as { input: string }).input }) +
+  sse('response.custom_tool_call_input.delta', {
+    output_index: 0,
+    delta: (item as { input: string }).input,
+  }) +
   sse('response.output_item.done', { output_index: 0, item }) +
   sse('response.completed', { response: { id: 'r1', output: [item] } });
 const COMPACT = '{"output":[{"type":"compaction","encrypted_content":"abc"}]}';
@@ -141,7 +145,9 @@ async function aomOnlyProxy(upPort: number) {
         resolve({ status: res.statusCode ?? 0, body: '', upgraded: true });
       });
       r.on('error', (e: NodeJS.ErrnoException) =>
-        e.code === 'ECONNRESET' || e.code === 'EPIPE' ? resolve({ status: 0, body: '', closed: true }) : reject(e),
+        e.code === 'ECONNRESET' || e.code === 'EPIPE'
+          ? resolve({ status: 0, body: '', closed: true })
+          : reject(e),
       );
       r.end(o.body ? JSON.stringify(o.body) : undefined);
     });
@@ -159,7 +165,10 @@ const doneItem = (body: string): { call_id?: string; input?: string } | undefine
       ?.slice(5)
       .trim();
     if (!data) continue;
-    const ev = JSON.parse(data) as { type?: string; item?: { type?: string; call_id?: string; input?: string } };
+    const ev = JSON.parse(data) as {
+      type?: string;
+      item?: { type?: string; call_id?: string; input?: string };
+    };
     if (ev.type === 'response.output_item.done' && ev.item?.type === 'custom_tool_call') return ev.item;
   }
   return undefined;
