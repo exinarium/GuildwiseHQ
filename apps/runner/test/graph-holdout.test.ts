@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { type GraphScope, graphArmOf, graphHoldout } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { indexRepository } from '../src/graph/indexer.ts';
 import { inProcessIndexLoader } from '../src/graph/index-host.ts';
+import { indexRepository } from '../src/graph/indexer.ts';
 import { GraphService } from '../src/graph/service.ts';
 import { makeGraphRepo } from './graph-fixtures.ts';
 import { cleanupTmp, tmp } from './helpers.ts';

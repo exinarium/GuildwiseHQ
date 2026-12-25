@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Worker } from 'node:worker_threads';
 import {
   type GraphIndexPayload,
   type GraphIndexResult,
@@ -13,7 +14,6 @@ import {
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import type { VaultManager } from '../vaults/manager.ts';
-import type { Worker } from 'node:worker_threads';
 import { briefQueryText, cardHints } from './brief.ts';
 import { GraphIndexError, type IndexOutcome } from './core.ts';
 import {
@@ -463,7 +463,9 @@ export class GraphService {
       slot.loggedFailure = undefined;
       loaded.onDeath((reason) => {
         if (slot.current?.handle === loaded) slot.current = undefined;
-        this.log.warn(`graph of ${folder}: the index went away (${reason}); it is loaded again on the next query`);
+        this.log.warn(
+          `graph of ${folder}: the index went away (${reason}); it is loaded again on the next query`,
+        );
       });
       if (old) {
         const retiring: Promise<void> = old.handle

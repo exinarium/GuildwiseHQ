@@ -1,10 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { GraphScope } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { inProcessIndexLoader, workerIndexLoader } from '../src/graph/index-host.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
-import { inProcessIndexLoader } from '../src/graph/index-host.ts';
+import { loadGraph } from '../src/graph/load.ts';
+import { assembleOrgGraph, orgSource } from '../src/graph/org.ts';
 import { GraphService, type GraphServiceDeps } from '../src/graph/service.ts';
+import { selfWorker } from '../src/shims.ts';
 import { makeGraphRepo } from './graph-fixtures.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -17,14 +21,34 @@ cleanupTmp();
  */
 const GOLDEN = join(import.meta.dirname, 'fixtures', 'graph-answers-golden.json');
 
-const PROBES: Array<{ name: string; method: string; params: Record<string, unknown>; scope: 'on' | 'off' | 'none' | 'empty' }> = [
+const PROBES: Array<{
+  name: string;
+  method: string;
+  params: Record<string, unknown>;
+  scope: 'on' | 'off' | 'none' | 'empty';
+}> = [
   { name: 'query', method: 'graph.query', params: { text: 'ledger total' }, scope: 'on' },
-  { name: 'query budget', method: 'graph.query', params: { text: 'money format invoice', budget: 300 }, scope: 'on' },
-  { name: 'query huge budget', method: 'graph.query', params: { text: 'user service', budget: 99999 }, scope: 'on' },
+  {
+    name: 'query budget',
+    method: 'graph.query',
+    params: { text: 'money format invoice', budget: 300 },
+    scope: 'on',
+  },
+  {
+    name: 'query huge budget',
+    method: 'graph.query',
+    params: { text: 'user service', budget: 99999 },
+    scope: 'on',
+  },
   { name: 'query unknown', method: 'graph.query', params: { text: 'zzznothing' }, scope: 'on' },
   { name: 'query usage', method: 'graph.query', params: { text: '  ' }, scope: 'on' },
   { name: 'explain', method: 'graph.explain', params: { node: 'Ledger.add' }, scope: 'on' },
-  { name: 'explain file', method: 'graph.explain', params: { node: 'packages/core/src/money.ts' }, scope: 'on' },
+  {
+    name: 'explain file',
+    method: 'graph.explain',
+    params: { node: 'packages/core/src/money.ts' },
+    scope: 'on',
+  },
   { name: 'explain ambiguous', method: 'graph.explain', params: { node: 'helper' }, scope: 'on' },
   { name: 'explain usage', method: 'graph.explain', params: {}, scope: 'on' },
   { name: 'impact', method: 'graph.impact', params: { node: 'format' }, scope: 'on' },
@@ -40,10 +64,16 @@ const PROBES: Array<{ name: string; method: string; params: Record<string, unkno
 ];
 
 const CARDS = [
-  { name: 'brief ledger', card: { title: 'Ledger total', fields: { affectedAreas: 'packages/core ledger' } } },
+  {
+    name: 'brief ledger',
+    card: { title: 'Ledger total', fields: { affectedAreas: 'packages/core ledger' } },
+  },
   {
     name: 'brief billing',
-    card: { title: 'Invoice billing total', fields: { affectedAreas: 'go/billing, cs/Shop/Billing/Invoice.cs' } },
+    card: {
+      title: 'Invoice billing total',
+      fields: { affectedAreas: 'go/billing, cs/Shop/Billing/Invoice.cs' },
+    },
   },
 ];
 
@@ -95,9 +125,47 @@ describe('aom graph answers are the same as before', () => {
   it('every verb, usage error and brief section on the fixture graph equals the recorded answers', async () => {
     const svc = await fixtureService({ indexLoader: inProcessIndexLoader });
     const answers = await answersOf(svc);
-    if (process.env.AOM_GRAPH_GOLDEN_RECORD === '1' || !existsSync(GOLDEN)) {
+    if (process.env.AOM_GRAPH_GOLDEN_RECORD === '1')
       writeFileSync(GOLDEN, `${JSON.stringify(answers, null, 2)}\n`);
-    }
+    expect(existsSync(GOLDEN)).toBe(true);
     expect(answers).toEqual(JSON.parse(readFileSync(GOLDEN, 'utf8')));
+  });
+
+  it('the same answers come from the index in its real worker thread', async () => {
+    const dist = join(import.meta.dirname, '..', 'dist', 'graph-index-worker.mjs');
+    const script = existsSync(dist)
+      ? { url: pathToFileURL(dist), execArgv: [] }
+      : selfWorker('graph-index-worker');
+    const svc = await fixtureService({ indexLoader: workerIndexLoader({ script }) });
+    expect(await answersOf(svc)).toEqual(JSON.parse(readFileSync(GOLDEN, 'utf8')));
+  }, 60_000);
+
+  it("the organization graph's slice of a project graph gives the same organization graph as the whole graph", async () => {
+    const fx = makeGraphRepo();
+    const dir = join(tmp('aom-graph-golden-org-'), 'graph');
+    await indexRepository({
+      repoPath: fx.repo,
+      repoKey: fx.repoKey,
+      repoName: 'fixture',
+      graphDir: dir,
+      cacheDir: join(dir, '..', 'cache'),
+      indexerVersion: 't',
+    });
+    const g = loadGraph(dir, join(dir, '..', 'cache'));
+    if (!g) throw new Error('no graph');
+    const other = { projectId: 'p2', key: 'B', name: 'B', retired: false, graph: null };
+    const whole = assembleOrgGraph(
+      [{ projectId: 'p1', key: 'A', name: 'A', retired: false, graph: g }, other],
+      [],
+    );
+    const slice = orgSource(g);
+    expect(slice.nodes.size).toBeLessThan(g.nodes.size);
+    const sliced = assembleOrgGraph(
+      [{ projectId: 'p1', key: 'A', name: 'A', retired: false, graph: slice }, other],
+      [],
+    );
+    expect(sliced.modules).toEqual(whole.modules);
+    expect(sliced.derived).toEqual(whole.derived);
+    expect(sliced.modules.length).toBeGreaterThan(0);
   });
 });

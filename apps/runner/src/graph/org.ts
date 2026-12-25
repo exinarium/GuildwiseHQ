@@ -36,7 +36,8 @@ export function orgSource(g: OrgSourceGraph): OrgSourceGraph {
   const nodes: OrgSourceGraph['nodes'] = new Map();
   for (const [id, n] of g.nodes) if (n.kind === 'module' || n.kind === 'package') nodes.set(id, n);
   const edges = g.edges.filter(
-    (e) => e.kind === 'depends_on' && nodes.get(e.from)?.kind === 'module' && nodes.get(e.to)?.kind === 'package',
+    (e) =>
+      e.kind === 'depends_on' && nodes.get(e.from)?.kind === 'module' && nodes.get(e.to)?.kind === 'package',
   );
   const communityOf: OrgSourceGraph['communityOf'] = new Map();
   for (const [id, c] of g.communityOf) if (nodes.get(id)?.kind === 'module') communityOf.set(id, c);

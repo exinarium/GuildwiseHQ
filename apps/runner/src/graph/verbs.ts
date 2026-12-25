@@ -9,7 +9,11 @@ export const MAX_BUDGET_TOKENS = 6000;
  * `aom graph query|path|explain|impact` answered from one loaded index: the usage errors, the verb, and the answer fenced
  * as untrusted data. Pure; it runs where the index lives (the index worker, or the caller's thread in tests).
  */
-export function answerVerb(index: GraphIndex, method: string, params: Record<string, unknown>): IpcRpcResponse {
+export function answerVerb(
+  index: GraphIndex,
+  method: string,
+  params: Record<string, unknown>,
+): IpcRpcResponse {
   const str = (k: string) => (typeof params[k] === 'string' ? (params[k] as string) : '');
   const num = (k: string, d: number) =>
     typeof params[k] === 'number' && Number.isFinite(params[k]) ? (params[k] as number) : d;

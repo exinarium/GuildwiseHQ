@@ -5,11 +5,11 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type AomContext, runAom } from '../src/aom/aom-cli.ts';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
 import { loadGraph } from '../src/graph/load.ts';
 import { GraphIndex } from '../src/graph/query.ts';
 import { fenceUntrusted } from '../src/graph/sanitize.ts';
-import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { GraphService, type GraphServiceDeps } from '../src/graph/service.ts';
 import { IpcServer } from '../src/ipc/server.ts';
 import { runnerNode, selfCommand } from '../src/shims.ts';
@@ -303,7 +303,9 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
     expect(await viaWorker('graph.query', { text: 'ledger total', budget: 1500 })).toBe(
       fenced(g.query('ledger total', { budget: 1500 }).text),
     );
-    expect(await viaWorker('graph.path', { a: 'Ledger', b: 'format' })).toBe(fenced(g.path('Ledger', 'format')));
+    expect(await viaWorker('graph.path', { a: 'Ledger', b: 'format' })).toBe(
+      fenced(g.path('Ledger', 'format')),
+    );
     rmSync(local, { recursive: true, force: true });
   }, 120_000);
 });

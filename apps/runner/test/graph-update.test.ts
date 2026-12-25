@@ -2,10 +2,10 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { indexTree } from '../src/graph/core.ts';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
 import { loadGraph } from '../src/graph/load.ts';
 import { GraphIndex } from '../src/graph/query.ts';
-import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { GraphService } from '../src/graph/service.ts';
 import { readManifest } from '../src/graph/store.ts';
 import { updateRepository } from '../src/graph/update.ts';
