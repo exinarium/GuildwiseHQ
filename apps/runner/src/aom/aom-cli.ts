@@ -397,7 +397,8 @@ function waitMsOf(
   const bare = /^\d+(?:\.\d+)?$/.test(t);
   const minutes = bare ? null : parseWaitDuration(t);
   const ms = bare ? Number(t) * unitMs : minutes !== null ? minutes * 60_000 : Number.NaN;
-  if (!Number.isFinite(ms) || ms < 0 || (ms === 0 && !o.zeroOk)) throw new UsageError(`--wait "${raw}": ${how}`);
+  if (!Number.isFinite(ms) || ms < 0 || (ms === 0 && !o.zeroOk))
+    throw new UsageError(`--wait "${raw}": ${how}`);
   return o.max !== undefined ? Math.min(ms, o.max * unitMs) : ms;
 }
 
