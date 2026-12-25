@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY, unitSuiteKey } from '@aom/shared';
+import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY, streamId, unitSuiteKey } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ACTIONS } from '../src/ceo/actions.ts';
 import {
@@ -946,6 +946,198 @@ describe('merge check queue: a card that left the merge check', () => {
     expect(landedRefs(svc)).toEqual([a.ref]);
     expect((await cardRow(a.id)).status).toBe('done');
     expect((await cardRow(b.id)).stage).toBe('build');
+  });
+});
+
+/** A card that has landed; a card of the batch gets it as a dependency later (it was not one when it queued). */
+async function landedDependency(title: string) {
+  const d = await w.card({ title });
+  await q(`UPDATE cards SET status='done', stage='done' WHERE id=$1`, [d.id]);
+  return d;
+}
+
+/** `card` depends on `dep`, which is opened again (it no longer counts as landed). */
+async function reopenDependency(card: { id: string }, dep: { id: string }) {
+  await q('INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES ($1,$2)', [card.id, dep.id]);
+  await q(`UPDATE cards SET status='blocked', stage='build', merged_into_working_at=NULL WHERE id=$1`, [
+    dep.id,
+  ]);
+}
+
+const pendingRun = async () =>
+  (
+    await q(
+      `SELECT id, payload FROM runner_commands WHERE type='mergecheck.run' AND status IN ('pending','sent')
+        ORDER BY created_at, id LIMIT 1`,
+    )
+  )[0];
+
+const eventsOf = async (type: string, cardId: string) =>
+  q('SELECT 1 FROM events WHERE type=$1 AND stream_id=$2', [type, streamId.card(cardId)]);
+
+/** The answer the service gave to a job, sent again (a redelivered result). */
+const redeliver = (cmd: any) =>
+  applyMergeCheckResult(
+    ctx(),
+    w.workstationId,
+    cmd.id,
+    cmd.payload,
+    true,
+    result(
+      cmd.payload.job.jobId,
+      cmd.payload.job.merges.map((m: any) => ({ ref: m.ref, commit: m.commit })),
+    ),
+  );
+
+/** B could not land from the [A, B, C] result: A and C were tested again without it and landed; B stays out. */
+async function expectSentBack(
+  svc: FakeService,
+  cards: Array<{ id: string; ref: string }>,
+  first: any,
+  reason: RegExp,
+) {
+  const [a, b, c] = cards as [any, any, any];
+  expect(svc.jobs.map((j) => j.refs)).toEqual([
+    [a.ref, b.ref, c.ref],
+    [a.ref, c.ref],
+  ]);
+  expect(landedRefs(svc)).toEqual([a.ref, c.ref]);
+  for (const x of [a, c]) {
+    expect((await cardRow(x.id)).status).toBe('done');
+    expect(await eventsOf('FinalizeRequested', x.id)).toHaveLength(1);
+  }
+  const lands = await q(`SELECT payload FROM runner_commands WHERE type='mergecheck.land'`);
+  expect(lands.flatMap((l) => l.payload.cards.map((x: any) => x.finalize.ref))).not.toContain(b.ref);
+  const entries = await q('SELECT card_id, status, note FROM merge_check_entries');
+  expect(entries.filter((e) => e.status === 'landed').map((e) => e.card_id)).toEqual(
+    expect.arrayContaining([a.id, c.id]),
+  );
+  const entryB = entries.find((e) => e.card_id === b.id);
+  expect(entryB.status).toBe('withdrawn');
+  expect(entryB.note).toMatch(reason);
+  // B stays in Finalize with the reason: not a rework round, nothing of it merged
+  const rowB = await cardRow(b.id);
+  expect(rowB).toMatchObject({ stage: 'finalize', finalize_state: 'failed' });
+  expect(rowB.finalize_error).toMatch(reason);
+  expect(await eventsOf('MergeCheckFailed', b.id)).toHaveLength(0);
+  // the [A, B, C] batch is finished and never tested again, neither now nor at its deadline
+  const [old] = await q('SELECT status, verdict FROM merge_check_batches WHERE id=$1', [
+    first.payload.job.jobId,
+  ]);
+  expect(old).toMatchObject({ status: 'done', verdict: 'green' });
+  expect(
+    await q(`SELECT 1 FROM merge_check_entries WHERE note LIKE '%could not be requested%'`),
+  ).toHaveLength(0);
+  await sweepMergeCheck(ctx());
+  await serve(svc);
+  expect(svc.jobs).toHaveLength(2);
+  // the same answer again lands nothing twice
+  await redeliver(first);
+  expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.land'`)).toHaveLength(1);
+  for (const x of [a, b, c])
+    expect((await eventsOf('FinalizeRequested', x.id)).length).toBeLessThanOrEqual(1);
+}
+
+describe('merge check queue: a card of a green batch that cannot land', () => {
+  it('a dependency of the second card opened again during the check: the first and third land, it goes back', {
+    timeout: 180_000,
+  }, async () => {
+    const dep = await landedDependency('Dependency D');
+    const cards = await queueTogether(['Gate A', 'Gate B', 'Gate C']);
+    const [, b] = cards as [any, any, any];
+    const first = await pendingRun();
+    expect(first.payload.job.merges.map((m: any) => m.ref)).toEqual(cards.map((c) => c.ref));
+    await reopenDependency(b, dep);
+
+    const svc = fakeService(() => []);
+    await serve(svc);
+    await expectSentBack(svc, cards, first, new RegExp(`waits for ${dep.ref}`));
+    const notes = await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [b.id]);
+    expect(notes.map((m) => m.body).join('\n')).toMatch(
+      new RegExp(`Not merged: ${b.ref} waits for ${dep.ref} to land before it merges`),
+    );
+  });
+
+  it('preparing the landing of one card fails: the others land after a test without it, it goes back with the reason', {
+    timeout: 180_000,
+  }, async () => {
+    const cards = await queueTogether(['Error A', 'Error B', 'Error C']);
+    const [, b] = cards as [any, any, any];
+    const first = await pendingRun();
+    await q('UPDATE cards SET branch_name=NULL WHERE id=$1', [b.id]);
+
+    const svc = fakeService(() => []);
+    await serve(svc);
+    await expectSentBack(svc, cards, first, /no worktree/);
+    const notes = await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [b.id]);
+    expect(notes.map((m) => m.body).join('\n')).toMatch(
+      new RegExp(`Not merged: the merge check could not prepare ${b.ref} for landing`),
+    );
+  });
+
+  it('an SQL error while writing one card’s landing is isolated: the others land, that card goes back', {
+    timeout: 180_000,
+  }, async () => {
+    const cards = await queueTogether(['Sql A', 'Sql B', 'Sql C']);
+    const [, b] = cards as [any, any, any];
+    const first = await pendingRun();
+    await q(`CREATE OR REPLACE FUNCTION merge_check_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.type = 'FinalizeRequested' AND NEW.stream_id = '${streamId.card(b.id)}' THEN
+          RAISE EXCEPTION 'refused by the test';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await q(`CREATE TRIGGER merge_check_test_refuse BEFORE INSERT ON events
+      FOR EACH ROW EXECUTE FUNCTION merge_check_test_refuse()`);
+    try {
+      const svc = fakeService(() => []);
+      await serve(svc);
+      await expectSentBack(svc, cards, first, /refused by the test/);
+    } finally {
+      await q('DROP TRIGGER IF EXISTS merge_check_test_refuse ON events');
+      await q('DROP FUNCTION IF EXISTS merge_check_test_refuse()');
+    }
+  });
+
+  it('the same green answer applied twice lands the card once', { timeout: 120_000 }, async () => {
+    const [a] = await queueTogether(['Twice A']);
+    const run = await pendingRun();
+    await redeliver(run);
+    await redeliver(run);
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.land'`)).toHaveLength(1);
+    expect(
+      await q(`SELECT 1 FROM events WHERE type='MergeCheckLandingRequested' AND payload->>'batchId'=$1`, [
+        run.payload.job.jobId,
+      ]),
+    ).toHaveLength(1);
+    expect(await eventsOf('FinalizeRequested', (a as any).id)).toHaveLength(1);
+  });
+
+  it('a queued card whose dependency opened again leaves the queue before it is tested; the others are tested', {
+    timeout: 120_000,
+  }, async () => {
+    const dep = await landedDependency('Dependency Q');
+    await armLane();
+    await q('UPDATE merge_check_lanes SET paused=true');
+    await hireTeam(w);
+    const a = (await finalize('Queued A', sha('head:queued:a'), false)).card;
+    const b = (await finalize('Queued B', sha('head:queued:b'), false)).card;
+    await reopenDependency(b, dep);
+    await q('UPDATE merge_check_lanes SET paused=false');
+    await advanceLanes(ctx());
+
+    const [entryB] = await q('SELECT status, note FROM merge_check_entries WHERE card_id=$1', [b.id]);
+    expect(entryB.status).toBe('withdrawn');
+    expect(entryB.note).toMatch(new RegExp(`waits for ${dep.ref}`));
+    expect(await cardRow(b.id)).toMatchObject({ stage: 'finalize', finalize_state: 'failed' });
+    const notes = await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [b.id]);
+    expect(notes.map((m) => m.body).join('\n')).toMatch(/it was not tested/);
+
+    const svc = fakeService(() => []);
+    await serve(svc);
+    expect(svc.jobs.map((j) => j.refs)).toEqual([[a.ref]]);
+    expect(landedRefs(svc)).toEqual([a.ref]);
   });
 });
 

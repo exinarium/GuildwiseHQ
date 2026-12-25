@@ -27,7 +27,7 @@ const PROJECT_COLUMNS: Record<string, string> = {
  * Removes every row that belongs to a project, in foreign-key order (the `ProjectDeleted` projector). Owned by the
  * project: its cards and everything hanging off them (sub-workflow links included), its threads, desk items, ledger
  * entries, consultations with their answerers, turns and refusals (the one case where a consultation is deleted),
- * schedules, feed and research rows, graphs, repositories, vault registration and members. Other rows that merely
+ * schedules, feed and research rows, its merge-check queue, graphs, repositories, vault registration and members. Other rows that merely
  * point at its cards, Desk items or consultations are detached (a parent/worktree reference, a DevOps request, a
  * workstation hold, an intake mapping, a ledger entry's source Desk item, a consultation of another project).
  * Idempotent: a rebuild replays it after the events that created the rows.
@@ -82,6 +82,14 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(tx, 'DELETE FROM run_environments WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_plans WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM post_merge_suite_bugs WHERE project_id=$1', P);
+  // The merge-check queue of the project (migration 3071; no foreign keys).
+  for (const t of [
+    'merge_check_entries',
+    'merge_check_batches',
+    'merge_check_base_results',
+    'merge_check_lanes',
+  ])
+    await exec(tx, `DELETE FROM ${t} WHERE project_id=$1`, P);
   await exec(tx, 'DELETE FROM setup_proposals WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_plan_consents WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM delivery_setup_drafts WHERE project_id=$1', P);
