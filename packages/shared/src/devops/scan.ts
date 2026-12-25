@@ -1,9 +1,12 @@
+import { SCAN_CLI_FLAGS } from './cli-flags.ts';
 import { DEVOPS_OUTCOME_APPROVAL, DEVOPS_OUTCOME_DONE, type DevopsShift } from './index.ts';
+
+const Q = SCAN_CLI_FLAGS['devops-question'].values;
 
 /**
  * The `aom` commands a read-only scan may run. One definition, read by the runner's scan guard (a command not here is
  * refused), the runner's scan IPC allowlist (`rpc`) and the scan instructions (`usage`: only these are offered). The
- * flags each one accepts stay with the guard's parser.
+ * flags the CLI reads for each one are declared in `cli-flags.ts`; the guard allows those or a subset.
  */
 export const DEVOPS_SCAN_COMMANDS = [
   {
@@ -30,8 +33,14 @@ export const DEVOPS_SCAN_COMMANDS = [
     usage: 'aom devops-done',
     what: 'end the request (see How to report)',
   },
-  // Allowed by the guard but not offered: its guard flags (--question/--message) do not match the CLI (--text/--reason).
-  { command: 'devops-question', outcome: DEVOPS_OUTCOME_APPROVAL },
+  // Its flags come from SCAN_CLI_FLAGS. `asks` is not a scan outcome: How to report lists only `devops_done`, and a
+  // question reports through `devops_approval` with a "Question:" action.
+  {
+    command: 'devops-question',
+    asks: DEVOPS_OUTCOME_APPROVAL,
+    usage: `aom devops-question --${Q.text} "<the question>" --${Q.reason} "<what you checked and the options>"`,
+    what: 'only when the scan cannot go on without an answer (for example which of two folders is the app); it ends this shift and the scan resumes with the answer. Questions about the proposal itself go in its `questions`',
+  },
   // Allowed by the guard only as `list` or with --dry-run; not offered.
   { command: 'repair' },
 ] as const;
@@ -39,6 +48,10 @@ export const DEVOPS_SCAN_COMMANDS = [
 export type DevopsScanCommand = (typeof DEVOPS_SCAN_COMMANDS)[number];
 export type DevopsScanCommandName = DevopsScanCommand['command'];
 type OfferedScanCommand = Extract<DevopsScanCommand, { usage: string }>;
+/** Every scan command declares the flags the CLI reads for it (a new scan command without them fails typecheck). */
+export const SCAN_COMMAND_FLAGS: Readonly<
+  Record<DevopsScanCommandName, (typeof SCAN_CLI_FLAGS)[DevopsScanCommandName]>
+> = SCAN_CLI_FLAGS;
 
 /** The scan commands the instructions offer. */
 export const devopsScanOffered = (): OfferedScanCommand[] =>

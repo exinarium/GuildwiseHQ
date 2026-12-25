@@ -153,11 +153,15 @@ export function shiftTexts(
   brokerClones?: readonly BrokerClone[],
 ): { instructions: string; prompt: string } {
   const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones);
-  // Sections of the role text this kind of shift never uses (the BA's intake chat in a background shift) stay out.
+  // Sections of the role text this kind of shift never uses (the BA's intake chat in a background shift, the DevOps
+  // passages on commands a read-only scan cannot run) stay out.
   return {
     instructions: dropSections(
       instructions,
-      roleSectionsToDrop(brief.role.key, msg.kind, { batchIntake: !!baTaskOf(msg)?.batch }),
+      roleSectionsToDrop(brief.role.key, msg.kind, {
+        batchIntake: !!baTaskOf(msg)?.batch,
+        readOnlyScan: isReadOnlyScan(msg),
+      }),
     ),
     prompt,
   };
