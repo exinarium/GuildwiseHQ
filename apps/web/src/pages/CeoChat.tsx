@@ -59,7 +59,8 @@ export function CeoChat() {
   if (status.isPending && owner) return <PageSkeleton label="Loading chat" panels={1} />;
   // A failed refresh keeps the chat on screen with the error above it; only with no good status (or a 401) does the
   // error replace the page.
-  if (owner && status.isError && !lastGood(status)) return <ErrorBox error={status.error} onRetry={() => status.refetch()} />;
+  if (owner && status.isError && !lastGood(status))
+    return <ErrorBox error={status.error} onRetry={() => status.refetch()} />;
   if (!owner || !hired) {
     return (
       <EmptyState

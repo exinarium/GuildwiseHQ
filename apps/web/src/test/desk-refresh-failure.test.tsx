@@ -103,37 +103,40 @@ describe('Desk: a failed refresh keeps the open item and what the owner typed', 
   it.each([
     [500, new Fail(500, 'boom', 'internal')],
     [403, new Fail(403, 'no access', 'forbidden')],
-  ])('a %i refresh leaves the list, the item and the typed answer, with the error above; the next good refresh clears it and the answer is sent', async (_status, fail) => {
-    const user = userEvent.setup();
-    const state: Server = { open: [question(1), question(2)] };
-    const { calls, refresh } = show(`/desk/${U(2)}`, state);
-    const item = await screen.findByTestId(`desk-item-${U(2)}`);
-    await user.type(within(item).getByLabelText(/^Note/), 'Use the blue one');
+  ])(
+    'a %i refresh leaves the list, the item and the typed answer, with the error above; the next good refresh clears it and the answer is sent',
+    async (_status, fail) => {
+      const user = userEvent.setup();
+      const state: Server = { open: [question(1), question(2)] };
+      const { calls, refresh } = show(`/desk/${U(2)}`, state);
+      const item = await screen.findByTestId(`desk-item-${U(2)}`);
+      await user.type(within(item).getByLabelText(/^Note/), 'Use the blue one');
 
-    state.open = fail;
-    await refresh();
-    expect(await screen.findByRole('alert')).toHaveTextContent(fail.message);
-    expect(screen.getByTestId('desk-list')).toBeInTheDocument();
-    expect(screen.getByTestId(`desk-card-${U(1)}`)).toBeInTheDocument();
-    // the same element: not remounted
-    expect(screen.getByTestId(`desk-item-${U(2)}`)).toBe(item);
-    expect(within(item).getByLabelText(/^Note/)).toHaveValue('Use the blue one');
-    // the error is above the list
-    expect(
-      screen.getByRole('alert').compareDocumentPosition(screen.getByTestId('desk-list')) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      state.open = fail;
+      await refresh();
+      expect(await screen.findByRole('alert')).toHaveTextContent(fail.message);
+      expect(screen.getByTestId('desk-list')).toBeInTheDocument();
+      expect(screen.getByTestId(`desk-card-${U(1)}`)).toBeInTheDocument();
+      // the same element: not remounted
+      expect(screen.getByTestId(`desk-item-${U(2)}`)).toBe(item);
+      expect(within(item).getByLabelText(/^Note/)).toHaveValue('Use the blue one');
+      // the error is above the list
+      expect(
+        screen.getByRole('alert').compareDocumentPosition(screen.getByTestId('desk-list')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
 
-    state.open = [question(1), question(2)];
-    await refresh();
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(screen.getByTestId(`desk-item-${U(2)}`)).toBe(item);
-    expect(within(item).getByLabelText(/^Note/)).toHaveValue('Use the blue one');
+      state.open = [question(1), question(2)];
+      await refresh();
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(screen.getByTestId(`desk-item-${U(2)}`)).toBe(item);
+      expect(within(item).getByLabelText(/^Note/)).toHaveValue('Use the blue one');
 
-    await user.click(within(item).getByRole('button', { name: 'Answer' }));
-    await waitFor(() => expect(posted(calls, `/api/desk/${U(2)}/answer`)).toBeDefined());
-    expect(posted(calls, `/api/desk/${U(2)}/answer`)?.body).toMatchObject({ answer: 'Use the blue one' });
-  });
+      await user.click(within(item).getByRole('button', { name: 'Answer' }));
+      await waitFor(() => expect(posted(calls, `/api/desk/${U(2)}/answer`)).toBeDefined());
+      expect(posted(calls, `/api/desk/${U(2)}/answer`)?.body).toMatchObject({ answer: 'Use the blue one' });
+    },
+  );
 
   it('on a phone the open item and its typed answer stay, with the error above them', async () => {
     setMobile(true);
@@ -288,7 +291,8 @@ describe("Desk: a failed refresh keeps the open 'Edit follow-ups' dialog", () =>
 
     await user.click(within(dialog).getByTestId('save-followups'));
     await waitFor(() => expect(posted(calls, `/api/phases/${U(60)}/followups`)).toBeDefined());
-    const sent = (posted(calls, `/api/phases/${U(60)}/followups`)?.body as { followups: unknown[] }).followups;
+    const put = posted(calls, `/api/phases/${U(60)}/followups`)?.body as { followups: unknown[] } | undefined;
+    const sent = put?.followups ?? [];
     expect(sent).toHaveLength(2);
     expect(sent[0]).toMatchObject({ id: U(20), kind: 'deploy' });
     expect(sent[1]).toMatchObject({ kind: 'custom', instruction: 'Write the release notes' });
