@@ -418,7 +418,11 @@ async function world(
       delete process.env.AOM_CLAUDE_SMOKE;
     }
   };
-  const start = async (roleKey: string, model = 'sonnet', o: { logFile?: string } = {}) => {
+  const start = async (
+    roleKey: string,
+    model = 'sonnet',
+    o: { logFile?: string; readDirs?: string[]; scopedVaults?: Array<{ dir: string; keep: string }> } = {},
+  ) => {
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
       const r = role(roleKey);
@@ -432,6 +436,8 @@ async function world(
         env: {},
         maxShiftMinutes: 5,
         ...(o.logFile ? { logFile: o.logFile } : {}),
+        ...(o.readDirs ? { readDirs: o.readDirs } : {}),
+        ...(o.scopedVaults ? { scopedVaults: o.scopedVaults } : {}),
         agent: {
           agentId: A,
           name: 'Bob',
@@ -456,6 +462,22 @@ async function world(
 }
 
 describe('Claude Code: path-limited edit in the runner sandbox', () => {
+  it("GWP-658: a card shift's box masks the other vault projects and the vault's .git; without scopedVaults nothing", async () => {
+    const w = await world();
+    const vault = join(w.t, 'org-vault');
+    for (const d of ['projects/a', 'projects/b', '.git']) mkdirSync(join(vault, d), { recursive: true });
+    const scopedVaults = [{ dir: vault, keep: join(vault, 'projects', 'a') }];
+    await w.start('architect', 'sonnet', { readDirs: [vault], scopedVaults });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.scopedVaults).toEqual(scopedVaults);
+    const mounts = harnessMounts(l.sandbox);
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, 'projects', 'b') });
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, '.git') });
+    expect(mounts.some((m) => m.dest === join(vault, 'projects', 'a'))).toBe(false);
+    await w.start('architect', 'sonnet', { readDirs: [vault] });
+    expect('scopedVaults' in (w.launches.at(-1) as HarnessLaunch).sandbox).toBe(false);
+  });
+
   it('direct: an architect runs in the box with a write scope, no Claude credential inside, no own sandbox', async () => {
     const w = await world();
     await w.start('architect');

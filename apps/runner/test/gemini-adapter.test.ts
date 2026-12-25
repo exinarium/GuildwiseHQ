@@ -36,7 +36,7 @@ import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { GeminiRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
-import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
+import { harnessBwrapArgs, harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
@@ -571,6 +571,8 @@ async function world(
       devopsGuard?: object;
       orgId?: string;
       instructionsMarkdown?: string;
+      readDirs?: string[];
+      scopedVaults?: Array<{ dir: string; keep: string }>;
     } = {},
   ) => {
     const s = await adapter.start({
@@ -591,6 +593,8 @@ async function world(
       agent: agent(over.agent),
       ...(over.kind ? { kind: over.kind } : {}),
       ...(over.devopsGuard ? { devopsGuard: over.devopsGuard } : {}),
+      ...(over.readDirs ? { readDirs: over.readDirs } : {}),
+      ...(over.scopedVaults ? { scopedVaults: over.scopedVaults } : {}),
     } as never);
     const ev: RuntimeEvent[] = [];
     for await (const e of s.events()) ev.push(e);
@@ -666,6 +670,25 @@ describe('the Gemini adapter (fake binary)', () => {
     expect(l.unsetForShell).toContain('GEMINI_API_KEY');
     expect(l.cliHosts).toContain('cloudcode-pa.googleapis.com');
     expect(l.routes).toBeUndefined();
+  });
+
+  it("GWP-658: a card shift's box masks the other vault projects and the vault's .git; without scopedVaults nothing", async () => {
+    const w = await world({
+      login: j({ access_token: 'ya29.a', refresh_token: 'r', expiry_date: 1_900_000_000_000 }),
+      mode: { lines: REAL_LINES },
+    });
+    const vault = join(w.t, 'org-vault');
+    for (const d of ['projects/a', 'projects/b', '.git']) mkdirSync(join(vault, d), { recursive: true });
+    const scopedVaults = [{ dir: vault, keep: join(vault, 'projects', 'a') }];
+    await w.start({ readDirs: [vault], scopedVaults });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.scopedVaults).toEqual(scopedVaults);
+    const mounts = harnessMounts(l.sandbox);
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, 'projects', 'b') });
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, '.git') });
+    expect(mounts.some((m) => m.dest === join(vault, 'projects', 'a'))).toBe(false);
+    await w.start({ readDirs: [vault] });
+    expect('scopedVaults' in (w.launches.at(-1) as HarnessLaunch).sandbox).toBe(false);
   });
 
   it('hands a refreshed login back to the owner, and keeps a newer owner login', async () => {
