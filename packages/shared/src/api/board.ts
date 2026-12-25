@@ -45,6 +45,10 @@ export const BlockedReasonSchema = z.object({
 });
 export type BlockedReason = z.infer<typeof BlockedReasonSchema>;
 
+/** Why a card's queued BA task waits (`shift_limit`: the workstation of every BA that could work it is full) and since when. */
+export const BaWaitSchema = z.object({ reason: z.literal('shift_limit'), since: IsoTime });
+export type BaWait = z.infer<typeof BaWaitSchema>;
+
 /** A queued build card the group's reservation holds for its builder: who, and what that builder works on. */
 export const GroupReservationSchema = z.object({
   agentId: z.uuid(),
@@ -159,6 +163,8 @@ export const BoardCardSchema = z.object({
   blockedReason: BlockedReasonSchema.nullable().optional(),
   /** Present on a queued build card a group reservation holds for its builder (absent when nothing holds it). */
   groupReservation: GroupReservationSchema.optional(),
+  /** Present on a card whose queued BA task waits for a free shift (every BA's workstation is at its limit), and since when. */
+  baWait: BaWaitSchema.optional(),
   /** Open Desk items waiting on the viewer that hold this card, in Desk order. The server always sends it (empty when none). */
   waitingOnYou: z.array(WaitingOnYouSchema).optional(),
   /** Open hygiene findings on this card's repository (absent when none). */

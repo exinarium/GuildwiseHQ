@@ -292,6 +292,16 @@ describe('why a BA task waits', () => {
     const t = (await q(`SELECT wait_reason, wait_since FROM ba_tasks WHERE id=$1`, [taskId]))[0]!;
     expect(t.wait_reason).toBe('shift_limit');
     expect(t.wait_since).not.toBeNull();
+    // The board shows it on the draft card.
+    const cardId = (await q(`SELECT card_id FROM ba_tasks WHERE id=$1`, [taskId]))[0]!.card_id;
+    const board = await ok<any>(
+      w.t.req('GET', `/api/board?projectId=${w.projectId}`, { cookie: w.owner.cookie }),
+    );
+    const cards = (board.columns ?? []).flatMap((c: any) => c.cards ?? []);
+    expect(cards.find((c: any) => c.id === cardId)?.baWait).toEqual({
+      reason: 'shift_limit',
+      since: new Date(t.wait_since).toISOString(),
+    });
     // Unchanged on the next pass: no new event.
     const events = async () =>
       (await q(`SELECT count(*)::int AS n FROM events WHERE type='BaTaskWaiting'`))[0]!.n as number;

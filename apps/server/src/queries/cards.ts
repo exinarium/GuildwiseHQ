@@ -7,6 +7,7 @@ import {
   CARD_ARCHIVE_AFTER_HOURS,
   type CardBudget,
   type CardDetailResponse,
+  type BaWait,
   type CardDto,
   type CardHygiene,
   type CardSearchResponse,
@@ -506,6 +507,7 @@ export async function boardNotices(
 ): Promise<{
   blocked: Map<string, BlockedReason>;
   reserved: Map<string, GroupReservation>;
+  baWait: Map<string, BaWait>;
   hygiene: Map<string, CardHygiene[]>;
   budget: CardBudget | null;
 }> {
@@ -568,7 +570,25 @@ export async function boardNotices(
     if (b.state === 'warning' || b.state === 'paused' || b.state === 'overridden')
       budget = { state: b.state, percent, resetsAt: b.resetsAt, canEdit: b.canEdit };
   }
-  return { blocked, reserved, hygiene, budget };
+  const baWait = await baWaits(ctx, cards.map((c) => c.id as string));
+  return { blocked, reserved, baWait, hygiene, budget };
+}
+
+/** Cards whose queued BA task waits for a free shift, and since when (`ba_tasks.wait_reason`, set by the dispatcher). */
+export async function baWaits(ctx: Ctx, cardIds: string[]): Promise<Map<string, BaWait>> {
+  const out = new Map<string, BaWait>();
+  if (cardIds.length === 0) return out;
+  const list = await rows(
+    ctx.pool,
+    `SELECT DISTINCT ON (card_id) card_id, wait_since FROM ba_tasks
+      WHERE card_id = ANY($1::uuid[]) AND kind = 'spec_card' AND status = 'queued' AND wait_reason = 'shift_limit'
+        AND wait_since IS NOT NULL
+      ORDER BY card_id, wait_since`,
+    [cardIds],
+  );
+  for (const r of list)
+    out.set(r.card_id as string, { reason: 'shift_limit', since: new Date(r.wait_since).toISOString() });
+  return out;
 }
 
 /**
@@ -877,6 +897,7 @@ export async function getBoard(
       ...(notices.reserved.has(c.id)
         ? { groupReservation: notices.reserved.get(c.id) as GroupReservation }
         : {}),
+      ...(notices.baWait.has(c.id) ? { baWait: notices.baWait.get(c.id) as BaWait } : {}),
       waitingOnYou: waitingOnYou.get(c.id) ?? [],
       ...(notices.hygiene.has(c.id) ? { hygiene: notices.hygiene.get(c.id) as CardHygiene[] } : {}),
       // A paused budget holds back what is still queued; a warning or override matters to anything not finished.

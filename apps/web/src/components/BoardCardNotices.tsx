@@ -81,6 +81,19 @@ export function GroupReservationNotice({ reservation }: { reservation: BoardCard
   );
 }
 
+/** The card's BA task waits for a free shift: every BA that could work it is on a workstation at its shift limit. */
+export function BaWaitNotice({ wait }: { wait: BoardCard['baWait'] }) {
+  if (!wait) return null;
+  return (
+    <CardNotice
+      testId="ba-wait"
+      level="warning"
+      summary={`BA task waits for a free shift since ${formatClockTime(wait.since)}`}
+      detail="The workstation of the BA is at its shift limit. Once the task has waited two minutes, it gets the next free shift before a new card."
+    />
+  );
+}
+
 /** The Desk item ids behind a card's Waiting on you notice. */
 export const waitingIdsOf = (card: Pick<BoardCard, 'waitingOnYou'>): string[] =>
   (card.waitingOnYou ?? []).map((w) => w.deskItemId);
