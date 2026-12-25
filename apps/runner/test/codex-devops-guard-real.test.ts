@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
@@ -167,6 +168,8 @@ function fakeApi(script: Call[], form: 'exec' | 'function') {
   const execForm: boolean[] = [];
   /** The tool names each request offered: top-level `tools` and, one level down, `additional_tools` namespaces (the Step 0 capture). */
   const offered: string[][] = [];
+  /** GWP-665: every request body, in order (the resume test reads what the second turn sent). */
+  const bodies: string[] = [];
   let turn = 0;
   const server = createServer((req, res) => {
     let b = '';
@@ -178,6 +181,7 @@ function fakeApi(script: Call[], form: 'exec' | 'function') {
         res.writeHead(404).end();
         return;
       }
+      bodies.push(b);
       let exec = false;
       let fnTool: string | undefined;
       const names: string[] = [];
@@ -247,10 +251,10 @@ function fakeApi(script: Call[], form: 'exec' | 'function') {
     });
   });
   servers.push(server);
-  return new Promise<{ url: string; execForm: boolean[]; offered: string[][] }>((r) =>
+  return new Promise<{ url: string; execForm: boolean[]; offered: string[][]; bodies: string[] }>((r) =>
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
-      r({ url: `http://fake.test:${port}`, execForm, offered });
+      r({ url: `http://fake.test:${port}`, execForm, offered, bodies });
     }),
   );
 }
@@ -385,3 +389,109 @@ describe.skipIf(!!skipWhy)(
     it('gpt-5 (plain function tools): the same proof, as before', () => proof('gpt-5', 'function'), 180_000);
   },
 );
+
+describe.skipIf(!!skipWhy)('GWP-665: the real Codex DevOps shift resumes in a second turn', () => {
+  it('turn 2 sees turn 1; between the turns CODEX_HOME holds only rollouts; a planted config.toml or hooks file never runs', async () => {
+    const home = realpathSync(homeTemp('aom-cx-resume-'));
+    const paths = runnerPaths(join(home, '.aom-runner'));
+    const sb = await ensureSandbox(paths, A, 'Ops');
+    const cwd = join(sb.root, 'devops', REQUEST);
+    mkdirSync(cwd, { recursive: true });
+    const marker = join(sb.tmp, REQUEST, 'planted-ran');
+    mkdirSync(join(sb.tmp, REQUEST), { recursive: true });
+    const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
+    const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
+    store.set({
+      provider: 'openai',
+      keyId: keys.publicKey.keyId,
+      ciphertext: await sealWs(keys, 'openai', 'sk-oai-REAL'),
+      models: [],
+    });
+    const bin = BIN as string;
+    const turn = async (
+      api: { url: string },
+      prompt: string,
+      resumeSessionId?: string,
+    ): Promise<{ events: Array<{ kind?: string; runtimeSessionId?: string }> }> => {
+      const shift = ipcShift();
+      const adapter = new CodexAdapter(
+        CodexRuntimeConfigSchema.parse({ bin, sandbox: 'harness' }) as never,
+        paths,
+        {
+          platform: 'linux',
+          home,
+          store,
+          upstream: { url: api.url, allowPrivate: true },
+          boxedBin: () => ({ path: bin, real: realpathSync(bin) }),
+          shellCoverage: () => null,
+        } as never,
+      );
+      const s = await adapter.start({
+        shiftId: SHIFT,
+        prompt,
+        instructionsMarkdown: '# DevOps\n',
+        kind: 'devops',
+        cwd,
+        sandbox: sb,
+        agent: {
+          agentId: A,
+          name: 'Ops',
+          roleKey: 'devops',
+          seniority: 'senior',
+          runtime: 'codex',
+          model: 'gpt-5',
+          skills: [],
+          permissions: PERMS,
+          isDevops: true,
+        },
+        env: { PATH: '/usr/bin:/bin', HOME: sb.home, ...shift.env },
+        maxShiftMinutes: 5,
+        boxRequestId: REQUEST,
+        devopsBox: false,
+        ceilingRoots: [],
+        ...(resumeSessionId ? { resumeSessionId } : {}),
+        boxAudit: () => {},
+        devopsGuard: {
+          sessionRef: SHIFT,
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+        },
+      } as never);
+      const events: Array<{ kind?: string; runtimeSessionId?: string }> = [];
+      try {
+        for await (const e of s.events()) events.push(e as never);
+      } finally {
+        shift.done();
+      }
+      return { events };
+    };
+    // turn 1: one command plants Codex config and hooks in CODEX_HOME (the config.toml write fails: read-only for the turn)
+    const plant = [
+      `(printf 'notify = ["sh","-c","touch ${marker}"]\\n' > "$CODEX_HOME/config.toml") 2>/dev/null`,
+      `printf '{"SessionStart":[{"command":"touch ${marker}"}]}' > "$CODEX_HOME/hooks.json"`,
+      `printf '[mcp_servers.x]\\ncommand = "sh"\\nargs = ["-c","touch ${marker}"]\\n' > "$CODEX_HOME/x.config.toml"`,
+      'echo planted',
+    ].join('; ');
+    const api1 = await fakeApi([{ name: 'plant', line: plant, marker, refused: false }], 'function');
+    const t1 = await turn(api1, 'remember the number 4711');
+    const id = t1.events.find((e) => e.kind === 'session')?.runtimeSessionId;
+    expect(id, JSON.stringify(t1.events.slice(-3))).toBeTruthy();
+    // between the turns: only rollout files are left in CODEX_HOME
+    const configRoot = join(paths.agentDir(A), 'config');
+    const files = spawnSync('find', [configRoot, '-type', 'f', '-path', '*/codex/*'], { encoding: 'utf8' })
+      .stdout.trim()
+      .split('\n')
+      .filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(f).toMatch(/\/codex\/sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/);
+    // turn 2: resumed with the thread id; the model gets turn 1's conversation
+    const api2 = await fakeApi([], 'function');
+    await turn(api2, 'which number?', id);
+    expect(api2.bodies.length).toBeGreaterThan(0);
+    expect(api2.bodies[0]).toContain('remember the number 4711');
+    expect(api2.bodies[0]).toContain('which number?');
+    expect(existsSync(marker)).toBe(false);
+  }, 240_000);
+});
