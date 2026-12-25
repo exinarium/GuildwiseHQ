@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { indexTree } from '../src/graph/core.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
 import { loadGraph } from '../src/graph/load.ts';
 import { GraphIndex } from '../src/graph/query.ts';
@@ -76,6 +77,38 @@ describe('incremental update on merge (design section 6)', () => {
       commit: head,
       mergesSinceCommunities: 1,
     });
+  });
+
+  it('an update parses only the changed files and writes the same bytes as a full index of that commit', async () => {
+    const fx = makeGraphRepo();
+    const a = tmp('aom-graph-bytes-a-');
+    await indexRepository({ ...base(fx, a), communityEvery: 1 });
+    const head = mergeChanges(fx.repo);
+    const u = await updateRepository({ ...base(fx, a), toCommit: head, communityEvery: 1 });
+    expect(u).toMatchObject({ fullReindex: false, filesChanged: 4, parsed: 3 }); // the deleted file is not read
+    expect(u.phases).toEqual(
+      expect.objectContaining({
+        build: expect.any(Number),
+        cacheLoad: expect.any(Number),
+        write: expect.any(Number),
+      }),
+    );
+    const b = tmp('aom-graph-bytes-b-');
+    const full = await indexRepository({ ...base(fx, b), commit: head, communityEvery: 1 });
+    expect(full.parsed).toBeGreaterThan(u.parsed);
+    // the cache folder is per run here, so only the graph folder is compared; the manifest's time stamps are the same clock
+    expect(tree(join(a, 'graph'))).toEqual(tree(join(b, 'graph')));
+  });
+
+  it('a missing or unreadable manifest is a full index', async () => {
+    const fx = makeGraphRepo();
+    const out = tmp('aom-graph-badman-');
+    await indexRepository(base(fx, out));
+    const head = mergeChanges(fx.repo);
+    writeFiles(join(out, 'graph'), { 'manifest.json': '{ not json' });
+    const u = await updateRepository({ ...base(fx, out), toCommit: head });
+    expect(u).toMatchObject({ fullReindex: true, commit: head });
+    expect(readManifest(join(out, 'graph'))?.repos[0]?.commit).toBe(head);
   });
 
   it('records the card in the work layer: the modules the merge touched, never a body', async () => {
@@ -200,6 +233,8 @@ describe('GraphService: graph.update and the rebuild after a vault conflict', ()
       vaults: vaults as never,
       findRepo: async () => ({ localPath: repoPath }),
       version: '0.1.32',
+      // the job in this process: the worker process itself is tested in graph-offthread.test.ts
+      runJob: ({ nowIso, ...spec }) => indexTree({ ...spec, now: () => new Date(nowIso) }),
     });
     let repoPath = '';
     return { svc, vaultDir, setRepo: (p: string) => (repoPath = p), synced };
