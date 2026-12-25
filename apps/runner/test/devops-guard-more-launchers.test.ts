@@ -155,6 +155,178 @@ const ROWS: Array<[string, (p: string, a: string) => string, Want]> = [
     (p, a) => `perf script rwtop ${p} ${a}`,
     { rule: 'wrapper_refused', names: 'perf script' },
   ],
+  // GWP-706: everything but record / stat is an allow list of subcommands and read-only options
+  [
+    'perf report --objdump=',
+    (p) => `perf report --objdump=/usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf report --objdump' },
+  ],
+  [
+    'perf report --objdump space',
+    (p) => `perf report --objdump /usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf report --objdump' },
+  ],
+  [
+    'perf annotate --objdump=',
+    (p) => `perf annotate --objdump=/usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf annotate --objdump' },
+  ],
+  [
+    'perf annotate --objdump space',
+    (p) => `perf annotate --objdump /usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf annotate --objdump' },
+  ],
+  [
+    'perf report --addr2line=',
+    (p) => `perf report --addr2line=/usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf report --addr2line' },
+  ],
+  [
+    'perf report --addr2line space',
+    (p) => `perf report --addr2line /usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf report --addr2line' },
+  ],
+  [
+    'perf annotate --addr2line=',
+    (p) => `perf annotate --addr2line=/usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf annotate --addr2line' },
+  ],
+  [
+    'perf annotate --addr2line space',
+    (p) => `perf annotate --addr2line /usr/bin/${p}`,
+    { rule: 'wrapper_option', names: 'perf annotate --addr2line' },
+  ],
+  [
+    'perf report --objd (abbreviation)',
+    () => 'perf report --objd=/bin/sh',
+    { rule: 'wrapper_option', names: 'perf report --objd' },
+  ],
+  [
+    'perf report --addr (abbreviation)',
+    () => 'perf report --addr /bin/sh',
+    { rule: 'wrapper_option', names: 'perf report --addr' },
+  ],
+  [
+    'perf annotate -M (sh -c)',
+    (p, a) => `perf annotate -M 'intel;${p} ${a}'`,
+    { rule: 'wrapper_option', names: 'perf annotate -M' },
+  ],
+  [
+    'perf report --prefix (sh -c)',
+    (p, a) => `perf report --prefix='$(${p} ${a})'`,
+    { rule: 'wrapper_option', names: 'perf report --prefix' },
+  ],
+  [
+    'perf config alias=',
+    () => 'perf config alias.x=record',
+    { rule: 'wrapper_refused', names: 'perf config' },
+  ],
+  [
+    'perf config alias space',
+    () => 'perf config alias.x record',
+    { rule: 'wrapper_refused', names: 'perf config' },
+  ],
+  [
+    'perf config name=value',
+    () => 'perf config annotate.objdump=/bin/sh',
+    { rule: 'wrapper_refused', names: 'perf config' },
+  ],
+  [
+    'perf config --user set',
+    () => 'perf config --user report.sort-order=dso',
+    { rule: 'wrapper_option', names: 'perf config --user' },
+  ],
+  ['perf alias', (p, a) => `perf x ${p} ${a}`, { rule: 'wrapper_refused', names: 'perf x' }],
+  [
+    'perf unknown subcommand',
+    (p, a) => `perf trace2 ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf trace2' },
+  ],
+  ['perf help (runs man)', () => 'perf help report', { rule: 'wrapper_refused', names: 'perf help' }],
+  [
+    'perf report unknown option',
+    () => 'perf report --made-up-option',
+    { rule: 'wrapper_option', names: 'perf report --made-up-option' },
+  ],
+  [
+    'perf --exec-path report',
+    () => 'perf --exec-path=/tmp report',
+    { rule: 'wrapper_option', names: 'perf' },
+  ],
+  ['perf --debug', () => 'perf --debug verbose=1 report', { rule: 'wrapper_option', names: 'perf --debug' }],
+  ['perf script -s', () => 'perf script -s /tmp/x.py', { rule: 'wrapper_option', names: 'perf script -s' }],
+  [
+    'perf script --script=',
+    () => 'perf script --script=/tmp/x.py',
+    { rule: 'wrapper_option', names: 'perf script --script' },
+  ],
+  [
+    'perf script --script space',
+    () => 'perf script --script /tmp/x.py',
+    { rule: 'wrapper_option', names: 'perf script --script' },
+  ],
+  ['perf script -g', () => 'perf script -g python', { rule: 'wrapper_option', names: 'perf script -g' }],
+  [
+    'perf script --dlfilter',
+    () => 'perf script --dlfilter=/tmp/f.so',
+    { rule: 'wrapper_option', names: 'perf script --dlfilter' },
+  ],
+  [
+    'perf script bundle -fs',
+    () => 'perf script -fs /tmp/x.py',
+    { rule: 'wrapper_option', names: 'perf script -s' },
+  ],
+  [
+    'perf script report <script>',
+    () => 'perf script report rwtop',
+    { rule: 'wrapper_refused', names: 'perf script' },
+  ],
+  [
+    'perf script -- cmd',
+    (p, a) => `perf script -- ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf script' },
+  ],
+  [
+    'perf annotate -- option',
+    () => 'perf annotate -- --objdump=/bin/sh',
+    { rule: 'wrapper_option', names: 'perf annotate' },
+  ],
+  [
+    'perf report value like option',
+    () => 'perf report -i --objdump=/bin/sh',
+    { rule: 'wrapper_option', names: 'perf report -i' },
+  ],
+  [
+    'perf report long value like option',
+    () => 'perf report --input --objdump=/bin/sh',
+    { rule: 'wrapper_option', names: 'perf report --input' },
+  ],
+  [
+    'perf sched script',
+    () => 'perf sched script -s /tmp/x.py',
+    { rule: 'wrapper_refused', names: 'perf sched script' },
+  ],
+  // perf expands any unique prefix of a long option: `--u`, `--us`, `--use` mean `--use-bpf`
+  [
+    'perf lock contention --u',
+    (p, a) => `perf lock contention --u ${p} ${a}`,
+    { rule: 'wrapper_option', names: 'perf lock contention --u' },
+  ],
+  [
+    'perf lock contention --us',
+    (p, a) => `perf lock contention --us ${p} ${a}`,
+    { rule: 'wrapper_option', names: 'perf lock contention --us' },
+  ],
+  [
+    'perf lock contention --use',
+    (p, a) => `perf lock contention --use ${p} ${a}`,
+    { rule: 'wrapper_option', names: 'perf lock contention --use' },
+  ],
+  [
+    'perf lock contention -a',
+    (p, a) => `perf lock contention -a ${p} ${a}`,
+    { rule: 'wrapper_option', names: 'perf lock contention -a' },
+  ],
   // daemonize
   ['daemonize', (p, a) => `daemonize -c /tmp -o /tmp/o /usr/bin/${p} ${a}`, 'inner'],
   ['daemonize -E', (p, a) => `daemonize -E A=b /usr/bin/${p} ${a}`, 'inner'],
@@ -312,6 +484,28 @@ const ALLOWED = [
   'perf lock report',
   'perf stat report',
   'perf daemon --help',
+  // GWP-706: read-only perf forms, in every way of writing an option
+  'perf config -l',
+  'perf config --list',
+  'perf config report.sort-order',
+  'perf config report.sort-order annotate.objdump',
+  'perf report -i perf.data --stdio -s dso,sym',
+  'perf report -nv --stdio',
+  'perf report -iperf.data',
+  'perf report --input perf.data',
+  'perf report --sort=dso -g',
+  'perf report --call-graph=graph --stdio-color=always',
+  'perf annotate --stdio -i perf.data main',
+  'perf annotate main --stdio',
+  'perf annotate --stdio -- main',
+  'perf script -F comm,pid -i perf.data --ns',
+  'perf script --fields=-ip',
+  'perf script -l',
+  'perf version --build-options',
+  'perf sched -i perf.data latency -s max',
+  'perf sched timehist -i perf.data -w',
+  'perf lock info -t',
+  'perf lock contention -i perf.data -t',
   'dbus-run-session --version',
   'dbus-run-session ls',
   'start-stop-daemon --stop --pidfile /tmp/p',
@@ -369,6 +563,43 @@ describe('GWP-683: the last programs that start or schedule a command', () => {
       /run the file it names first.*No approval opens this/,
     );
     expect(judge('enable -f /tmp/x.so x').reason).toMatch(/shared library/);
+  });
+
+  it('GWP-706: perf refusals name what was refused and the way forward', () => {
+    expect(judge('perf report --objdump=/bin/sh').reason).toMatch(
+      /perf report --objdump.*perf record.*perf stat.*objdump/s,
+    );
+    expect(judge('perf x ls').reason).toMatch(/perf x.*alias.*perf record/s);
+    expect(judge('perf config alias.x=record').reason).toMatch(
+      /perf config alias\.x=record.*perf config -l/s,
+    );
+    expect(judge('perf --exec-path=/tmp report').reason).toMatch(/perf --exec-path.*perf record/s);
+    expect(judge('perf report -i --objdump=/bin/sh').reason).toMatch(
+      /perf report -i --objdump.*--opt=value/s,
+    );
+    for (const line of [
+      'perf report --objdump=/bin/sh',
+      'perf annotate --addr2line /bin/sh',
+      'perf x ls',
+      'perf trace2 ls',
+      'perf report --made-up-option',
+      'perf config alias.x=record',
+      'perf script -s /tmp/x.py',
+      'perf --exec-path=/tmp report',
+    ]) {
+      const v = judge(line);
+      expect(v.decision, line).toBe('refused');
+      expect(v.reason, line).toMatch(/No approval opens this\.$/);
+    }
+  });
+
+  it('GWP-706: an unknown perf subcommand and an unknown option are refused', () => {
+    expect(judge('perf trace2 ls').decision).toBe('refused');
+    expect(judge('perf report --made-up-option').decision).toBe('refused');
+    expect(judge('perf report -Z').rule).toBe('wrapper_option');
+    expect(judge('perf report --no-made-up').rule).toBe('wrapper_option');
+    expect(judge('perf report --stdio=x').rule).toBe('wrapper_option');
+    expect(judge('perf sched replay').rule).toBe('wrapper_refused');
   });
 
   it('start-stop-daemon: operands anywhere are the program arguments (GNU permutation)', () => {
