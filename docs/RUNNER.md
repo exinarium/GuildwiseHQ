@@ -4594,7 +4594,50 @@ The DevOps engineer's three guarantees are the **approval ceiling** (work above 
 - **What still differs from Claude Code on the Gemini CLI and Codex (each refused with its reason).** (1) Codex in its own sandbox (macOS, `sandbox: native`): all three guarantees, before routing. (2) Codex on a version other than 0.163.0 and 0.180.0, or one the runner cannot read, every DevOps session (inner box, outer box, scans, release prep, chats): all three guarantees, `Codex <version> is installed here` (or `the Codex version here is unknown (the runner could not read it)`) `, but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer`, from the shared rule (server and runner alike; the proof is `apps/runner/test/codex-devops-guard-real.test.ts`, run with `AOM_CODEX_REAL_BIN` on a devbox, and a new version needs it first). (3) Codex with a login shell other than bash: the approval ceiling, the login-shell text. (4) The Gemini CLI and Codex DevOps on macOS: `runs only on Linux here`, the request parks. (5) Only an API key, never the Google or ChatGPT login: `boxMissing` names the missing key. (6) A model route that cannot be built: `the runner could not set up the audited model route for <provider> (<why>)`. (7) No web search in the box (Claude Code's outer box has web search on its model route): not a refusal, the box offers none. (8) A computer where the guard shell cannot run: the approval ceiling and the reason, as on opencode.
 - **Codex in its own sandbox (macOS, or `runtimes.codex.sandbox: "native"`).** Refused for every kind of DevOps work, naming all three guarantees: the runner cannot put its safety box and command guard around Codex's own sandbox. The refusal names the way out (`runtimes.codex.sandbox: "harness"` on Linux and WSL2, or another runtime). The runner asks the adapter where Codex runs (`devopsEnvironment`) and refuses before it routes the shift (`devopsRuntimeProblem`), so no setup step is asked and nothing is held.
 - **Still refused, naming all three guarantees.** Codex in its own sandbox (above).
+- **Tool config files in the DevOps box.** See the next section.
 - **Tests.** `packages/shared/test/devops-guarantees.test.ts` (every runtime and backend, each refusal names its guarantees), `apps/runner/test/devops-guard-matrix.test.ts` (every route per runtime and backend), `opencode-devops-box.test.ts` (the opencode box plan: no worktrees, an Always folder bound by fd and recorded, a folder outside the ceiling never bound, the prompt on stdin), `opencode-devops-runner.test.ts` (the runner wiring: with the guard shell an approved outside job starts in the outer box without Docker or the tool-folder write and an outside ask is held without the tool lines; without it both are refused with no hold and the in-box ask keeps the session running; the three box messages), `devops-box-messages.test.ts` (the box message texts and the narrowed private endpoints), `devops-gateway-box.test.ts` (the gateway route), `harness-devops-box.test.ts` (the Gemini and Codex boxes, run per runtime; Codex in its own sandbox and its login shell), `harness-devops-runner.test.ts` (the runner wiring on Gemini and Codex, per runtime: with the guard shell an approved job starts in the outer box and an outside ask is held; without it both are refused with no hold; Codex in its own sandbox is refused before routing, with no hold, no box step and no grant step), `devops-guard-shell.test.ts` (the guard-shell table run once per runtime form, Gemini's wrapper included).
+
+### Tool config files in the DevOps box
+
+Inside one DevOps turn, a command the guard allowed must not plant a file that makes a later command of the same turn (or the CLI itself) run code the guard never checked. The box HOME and the CLI's config dir are writable, so every file there that a program reads back as configuration is either bound read-only for the turn or outranked by an environment pin to a runner-written file. The runner writes these files outside the box, in `<configDir>.ro` (read-only in the box, removed at the session's end); the box's writable list is unchanged.
+
+**Read-only overlays** (`HarnessSandboxInput.roOverlays`: a `--ro-bind` of the path over itself, mounted after the writable config dir; `box/config-dir.ts` `roOverlay`, `claudeBoxRoOverlays`). On macOS the same paths get a Seatbelt `deny file-write*` after the write allow (`MacProfileInput.denyWrite`).
+
+| Where | Entry | Decision |
+|---|---|---|
+| Claude Code config dir | `settings.json`, `mcp.json`, `CLAUDE.md` | Read-only (the runner's files). |
+| Claude Code config dir | `shell-snapshots/` (sourced before every Bash call), `skills/`, `agents/`, `commands/`, `output-styles/`, `plugins/`, `hooks/`, `session-env/` | An empty read-only folder over each. `CLAUDE_CODE_SHELL` is a runner-written bash wrapper that drops `-l` and runs `--noprofile --norc -p`, so a Bash call without a snapshot never reads `~/.bash_profile`, `~/.bashrc` or (macOS) `~/.zshenv`. |
+| Claude Code config dir | `.claude.json` | Stays writable (the CLI rewrites it). MCP from it is ignored (`--strict-mcp-config`); permission rules never get past the guard hook. Plant-tested. |
+| Claude Code config dir | `projects/`, `todos/`, `statsig/`, `debug/`, `file-history/`, `plans/`, `paste-cache/` | Stay writable: session data, never run. |
+| Codex `CODEX_HOME` | `AGENTS.md`, `config.toml` (an empty runner file), `rules/`, `shell_snapshots/` | Read-only. At the session's end and at the next start only `sessions/**/rollout-*.jsonl` is kept (`codexRolloutKeep`), so resume works and no planted `config.toml`, `hooks.json`, `*.config.toml`, skills or MCP entry survives. |
+| Gemini | `home/.gemini/settings.json` (the computer's `/etc/gemini-cli/settings.json` merged under the runner's pins, `mergeUnderPins`), `GEMINI.md`, `aom-policy.toml` | Read-only. `<cwd>/.gemini` stays behind an empty tmpfs (GWP-654). |
+| opencode | `AGENTS.md`, `data/opencode/bin` | Read-only; its XDG config folder is the runner's (GWP-654). |
+
+**Environment pins** (`box/tool-pins.ts` `writeBoxToolPins`, set on every harness box; Codex passes them to its commands through `shell_environment_policy.set`):
+
+| Tool | What a planted file could run | Pin or reason it is safe |
+|---|---|---|
+| git | `~/.gitconfig`, `~/.config/git/config`: `core.fsmonitor`, `core.pager`, `core.sshCommand`, aliases, `core.hooksPath`, `include.path` | `GIT_CONFIG_GLOBAL=<ro>/tools/gitconfig` (the runner identity, no include, never the owner's file), `GIT_PAGER=cat`, `core.fsmonitor=false` at command scope (`GIT_CONFIG_COUNT`). |
+| npm, pnpm | `~/.npmrc`, `$XDG_CONFIG_HOME/pnpm/rc`: `script-shell`, `node-options`, `shell`, `git` | `npm_config_userconfig=<ro>/tools/npmrc`, `npm_config_script_shell`/`shell=/bin/sh`, `npm_config_node_options=`, `npm_config_git=git`, the same `pnpm_config_*`, and `XDG_CONFIG_HOME`. |
+| XDG tools (gh, go, pnpm, pip, curl) | `~/.config/*` | `XDG_CONFIG_HOME=<ro>/tools/xdg` (empty), `GH_CONFIG_DIR`. |
+| Python, pip | user site `*.pth`, `pip.conf` | `PYTHONNOUSERSITE=1`, `PIP_CONFIG_FILE=/dev/null`. |
+| curl, wget | `.curlrc`, `.wgetrc` | `CURL_HOME`, `WGETRC` to empty runner files. |
+| docker | `config.json` credential helpers, `cli-plugins/` | `DOCKER_CONFIG=<ro>/tools/docker` (`{}`), `BUILDX_CONFIG` in the box HOME (data). |
+| kubectl, aws, terraform | exec credential plugins, `credential_process`, `dev_overrides` | `KUBECONFIG`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `TF_CLI_CONFIG_FILE` to empty runner files. |
+| bash, zsh | `.bashrc`, `.bash_profile`, `.profile`, `BASH_ENV`, `ENV`, `.zshenv` | Closed by the guard shell, `CLAUDE_CODE_SHELL` and `stripShellStartupEnv`. |
+| PATH | an entry in a writable box folder would let one command plant `git` for the next | `boxPath` drops every entry inside the config dir, tmp or the request folder (the outer box's `devops-tools` stays). |
+| ssh | `~/.ssh/config` `ProxyCommand`, `LocalCommand` | Safe without a pin: OpenSSH finds `~/.ssh` through the passwd entry, not `$HOME`; in the box that is read-only or absent, and `GIT_SSH_COMMAND` is the runner's. |
+| readline | `~/.inputrc` | Safe: commands run in non-interactive shells. |
+| yarn | `.yarnrc`, `.yarnrc.yml` (`yarnPath`, plugins) | Safe while yarn is not among the box toolchains (unit test); adding it needs a `YARN_RC_FILENAME` pin first. |
+| cargo, gem, gradle, maven, composer | their HOME config files | Safe while they are not among the box toolchains; adding one needs a pin first. |
+| .NET | `NuGet.Config` | Safe: sources only, no code from HOME. |
+| Node | `~/.node_modules`, `~/.node_libraries` | Low risk: only a bare `require` of a package that is not installed reaches them. |
+
+**The guard's own node.** The Claude Code hook is `/usr/bin/env -u NODE_OPTIONS -u NODE_PATH … node aom.mjs devops-guard` (`guardCommandWords`), and the guard shell runs its check in a subshell that unsets the same `GUARD_LOADER_ENV` list (the checked command keeps its environment).
+
+**macOS.** The Seatbelt `deny file-write*` is path-based: it holds on the paths above but cannot pin an inode the way a bind does (a name recreated after a rename matches the deny again). It is unit-tested only (`devops-box-same-turn.test.ts`); the real Mac check is the owner's.
+
+**Tests.** `devops-box-same-turn.test.ts` (the pins, overlays, keep rules, the Gemini merge, real git/npm/pnpm and node on the host) and `devops-box-same-turn-real.test.ts` (the real bubblewrap: the guard with planted `NODE_OPTIONS`/`NODE_PATH`, git with a planted `~/.gitconfig`, Gemini's hidden workspace settings and read-only user settings, Codex's `CODEX_HOME` across two turns, and the real Claude Code with a planted shell snapshot and `settings.json`; each skips without bubblewrap or the binary). `codex-devops-guard-real.test.ts` resumes a real Codex DevOps shift in a second turn (`AOM_CODEX_REAL_BIN`).
 
 ### DevOps shifts are unsandboxed (before quiet approvals)
 

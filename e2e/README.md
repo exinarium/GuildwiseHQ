@@ -177,8 +177,23 @@ Concurrent runs share one Mailpit (`AOM_MAILPIT_API` / `AOM_E2E_SMTP_URL`; in a 
 - **Why a tag.** A Mailpit per run cannot work in a tester shift (one shared Mailpit, no containers), and a test-only
   mail header would change the production sender. A plus tag needs neither.
 
+## A test's limit follows its waits
+
+A test that waits for several things can have waits whose own limits add up to more than the test limit (120 s), and a busy
+computer then stops it in the middle of a step that is still fine. `withWaitBudget(limitMs, wait)` in
+`support/wait-budget.ts` fixes that in one place: while a wait runs, the limit of the running test is raised to cover the
+wait's own limit (plus 5 s), and when the last overlapping wait ends the test keeps only the time it really waited. Code,
+page actions and assertions between waits count against the normal limit.
+
+- `waitFor` (`support/db.ts`) uses it, and so does every local poll helper with its own deadline. A new poll helper must
+  wrap its loop in `withWaitBudget(<its own limit>, ...)`; a helper with no limit of its own must not.
+- Each wait keeps its own limit and message: a wait that never ends still fails inside itself.
+- `TEST_TIMEOUT_CAP_MS` (15 minutes) is the upper limit of a whole test; a test that set a higher limit is never lowered.
+- Outside a running test (global setup, worker fixtures, scripts, unit tests) the wait just runs.
+- Inline `expect(...).toX({ timeout })`, `expect.poll` and `page.waitFor*` in a spec are not covered.
+
 ## Unit tests of the harness
 
 `pnpm -C e2e test:unit` (node:test): seeding, test-services declaration, TLS proxy, preflight, summary, journey containers,
-the mail helpers (two runs on a fake Mailpit; `AOM_E2E_MAIL_LIVE=1` adds a check against the real Mailpit) and the Docker
+the wait budget (`wait-budget.test.ts`), the mail helpers (two runs on a fake Mailpit; `AOM_E2E_MAIL_LIVE=1` adds a check against the real Mailpit) and the Docker
 switch in `playwright.config.ts`.

@@ -437,16 +437,23 @@ export class RunnerHandlers {
         if (s) this.ctx.services.dispatcher.cooldown.set(s.agent_id, this.ctx.clock.now().getTime() + 30_000);
         // At its shift limit: no other agent of this workstation is offered a shift until a slot frees (no burst).
         if (msg.reason === 'busy' && msg.capacity) recordBusyRefusal(conn, this.ctx.clock.now().getTime());
-        await this.withInbox(conn, msg.id, (tx) => applyShiftRejected(this.ctx, tx, ws, msg));
+        const { result } = await this.withInbox(conn, msg.id, (tx) =>
+          applyShiftRejected(this.ctx, tx, ws, msg),
+        );
         this.ack(conn, msg);
         // A20: a local-step notice for the cause that is now parked would be a second Desk item: drop it
         if (msg.reason === 'devops_blocked' || msg.devopsBlocked)
           void this.syncLocalSteps(conn).catch((err) =>
             this.ctx.log.warn({ err }, 'local step notices not synced'),
           );
-        // an empty repository queues env.ensure (uat-runner-fixes-3)
-        if (msg.branchProblem?.emptyRepository)
-          void Promise.resolve(this.deliverPending(conn.workstationId)).catch(() => undefined);
+        // Commands the rejection queued go out now that it has committed: the stop of a broken test environment (and its
+        // new start), env.ensure for an empty repository (uat-runner-fixes-3). One call per workstation.
+        const deliverTo = new Set(result?.deliverTo ?? []);
+        if (msg.branchProblem?.emptyRepository) deliverTo.add(conn.workstationId);
+        for (const id of deliverTo)
+          await Promise.resolve(this.deliverPending(id)).catch((err) =>
+            this.ctx.log.warn({ err, workstationId: id }, 'could not deliver queued runner commands'),
+          );
         return;
       }
       case 'shift.started':

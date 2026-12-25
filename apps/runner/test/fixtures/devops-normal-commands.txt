@@ -1,0 +1,94 @@
+# Everyday DevOps commands, taken from DevOps shifts and the DevOps guard tests. None may be refused
+# (installs, Docker and paths on). One command per line; lines starting with # are comments.
+# git
+git status
+git log --oneline -20
+git commit -m "Fix ssh host check in the deploy script"
+git commit -m "Use bash -c for the sudo-free restart"
+git log --grep="ssh"
+git log --author=bot --grep "bash -c"
+git diff --stat
+git add docker/compose.yml terraform
+git checkout -b fix/ssh-timeout
+git grep -n "sudo "
+GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key" git fetch origin
+# gh
+gh pr create --title "Fix ssh host check" --body "ssh host was wrong"
+gh run list --limit 5
+# docker
+docker compose ps
+docker compose up -d db
+docker compose logs --tail 100 web
+docker ps --format '{{.Names}}'
+docker build -t app:dev .
+# systemd and logs
+systemctl status postgresql
+systemctl --user status app.service
+systemctl --user list-timers
+journalctl -u ssh --since "1 hour ago" --no-pager
+journalctl --user -u app -n 50
+# health checks
+curl -fsS http://localhost:3000/health
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/ssh/status
+curl -H "Authorization: Bearer $TOKEN" http://localhost:3000/api
+# installs
+pnpm install --frozen-lockfile
+npm ci
+apt-get install -y ssh rsync jq
+pip install ansible-lint
+npm i -g vercel
+# builds and tests
+pnpm --filter runner test
+pnpm -r build
+npm run build
+npx tsc --noEmit
+node --version
+python3 -m venv .venv
+dotnet build
+dotnet test --blame-hang-timeout 2m
+make test
+timeout 60 pnpm test
+# aom
+aom card facts
+aom devops "restart ssh tunnel on staging"
+# data uses of ssh, sudo and bash -c
+grep -rn "ssh " scripts/
+rg "sudo|bash -c" apps/runner/src
+echo "ssh host is configured"
+echo 'run: bash -c make'
+printf '%s\n' "sudo is not available"
+sed -i 's/ssh host/ssh-host/' notes.md
+awk '{print $1}' access.log
+f() { local msg="ssh host is down"; echo "$msg"; }
+# system facts
+ls -la /var/log
+cat package.json
+which node pnpm docker ssh
+df -h
+ps aux | grep sshd
+pgrep -f "ssh -N"
+ss -ltnp
+lsof -i :3000
+tail -n 100 /tmp/app.log
+find . -name ssh -type d
+# sessions
+tmux ls
+screen -ls
+screen -r s
+tmux attach -t s
+script -qc 'make test' /dev/null
+# files
+mkdir -p ./tmp/data
+cp .env.example .env
+chmod +x scripts/start.sh
+./scripts/start.sh
+tar -czf backup.tgz dist
+jq '.scripts' package.json
+cat ~/.gdbinit
+ls ~/.config/systemd/user
+# shell
+export NODE_ENV=production
+NODE_ENV=production pnpm build
+cd apps/runner && pnpm test
+bash -c 'echo ssh host'
+LD_PRELOAD= ls

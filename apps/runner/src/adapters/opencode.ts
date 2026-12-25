@@ -16,7 +16,7 @@ import {
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { boxConfigDir, KEEP_NOTHING, type KeepRule, resetBoxDir } from '../box/config-dir.ts';
+import { boxConfigDir, KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
 import {
   type BoxDockerGate,
   boxGrantLines,
@@ -1129,7 +1129,12 @@ export class OpencodeAdapter implements RuntimeAdapter {
         mkdirSync(join(configHome, 'opencode'), { recursive: true, mode: 0o700 });
         writeFileAtomic(join(configHome, 'opencode', '.gitignore'), OPENCODE_CONFIG_GITIGNORE);
         const agentsFile = join(o.configDir, 'AGENTS.md');
-        writeFileAtomic(agentsFile, o.instructions);
+        // GWP-665: the instructions and the folder of the tools opencode runs itself (`bin/rg` for its grep tool), read-only for
+        // the turn, so a command cannot plant a program opencode starts next
+        const roOverlays = [
+          roOverlay(agentsFile, o.instructions),
+          roOverlay(join(ohome, 'data', 'opencode', 'bin')),
+        ];
         const cmd = buildOpencodeCommand(
           {
             prompt: o.chat ? (input as ChatStartInput).message : (input as ShiftStartInput).prompt,
@@ -1156,7 +1161,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
           this.cfg,
           this.parentEnv(),
         );
-        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [agentsFile] };
+        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [agentsFile], roOverlays };
       },
       session: (input, chat, ledger) => {
         const used = this.providerOf(input.agent.model, input.orgId, input.account);

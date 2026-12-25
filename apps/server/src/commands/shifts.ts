@@ -1156,7 +1156,8 @@ export async function applyShiftReport(
   // A stage that ran against the project's environment is over: stop it (kept for a while after a failure).
   if ((await stageEnvironmentOf(tx, card)) === 'project') {
     const nudge = await endTestEnvironmentIn(ctx, tx, card, outcome.kind === 'failure');
-    if (nudge) deliver(ctx, [nudge]);
+    // after the commit, or the runner may fetch its queue before the run.stop is visible
+    if (nudge) afterCommit(tx, () => deliver(ctx, [nudge]));
   }
   return { accepted: true, ...(acceptMessage ? { message: acceptMessage } : {}) };
 }
@@ -1852,12 +1853,18 @@ async function appIdentityFailedNotice(tx: Tx, card: Row, detail: string): Promi
   });
 }
 
+/** Workstations the rejection queued runner commands for: the handler delivers to them after the commit. */
+export interface ShiftRejectedResult {
+  deliverTo: string[];
+}
+
 export async function applyShiftRejected(
   ctx: Ctx,
   tx: Tx,
   ws: WsRef,
   msg: RunnerToServerOf<'shift.rejected'>,
-) {
+): Promise<ShiftRejectedResult | undefined> {
+  const deliverTo = new Set<string>();
   const s = await one(tx, 'SELECT * FROM shifts WHERE id=$1 AND workstation_id=$2', [msg.shiftId, ws.id]);
   // The person at the computer denied a held DevOps request (`guildwise-runner devops deny`): the same state as a web
   // cancel, also when the server had already ended that shift (re-queued between shifts).
@@ -1995,11 +2002,11 @@ export async function applyShiftRejected(
       )),
     );
   } else if (msg.reason === 'environment_not_ready' && msg.environment) {
-    extra.push(
-      ...(['run_plan_missing', 'run_failed', 'target_unreachable'].includes(msg.environment.problem)
-        ? await runProblemEvents(ctx, tx, card, msg.environment)
-        : await environmentNotReadyEvents(ctx, tx, ws, card, msg.environment)),
-    );
+    if (['run_plan_missing', 'run_failed', 'target_unreachable'].includes(msg.environment.problem)) {
+      const run = await runProblemEvents(ctx, tx, card, msg.environment);
+      extra.push(...run.events);
+      for (const id of run.workstationIds) deliverTo.add(id);
+    } else extra.push(...(await environmentNotReadyEvents(ctx, tx, ws, card, msg.environment)));
   }
   let rejection: { reason: string; detail: string; kind?: 'branch'; repoId?: string } | undefined;
   // A capacity limit doing its work is no fault: no back-off, no streak toward the card's Desk item.
@@ -2069,6 +2076,7 @@ export async function applyShiftRejected(
       if (atLimit) ev.event.payload.rejectionLimit = atLimit;
     }
   await ctx.store.append(released, { tx });
+  return deliverTo.size ? { deliverTo: [...deliverTo] } : undefined;
 }
 
 /**

@@ -57,6 +57,7 @@ import {
   identityLast,
   isConsultRpc,
   isDelegateServerRpc,
+  isDevopsQuestion,
   isHandoffCheckRole,
   isPathLimitedEdit,
   isPublishRequest,
@@ -8678,7 +8679,7 @@ export class ShiftSupervisor {
     if (report.kind !== 'outcome' || (report as { outcomeId?: string }).outcomeId !== 'devops_approval')
       return null;
     const data = (report as { data?: { action?: unknown; commands?: unknown; blockedBy?: unknown } }).data;
-    if (/^\s*question:/i.test(String(data?.action ?? ''))) return null;
+    if (isDevopsQuestion(String(data?.action ?? ''))) return null;
     const commands = Array.isArray(data?.commands) ? data.commands.map(String).filter((c) => c.trim()) : [];
     if (!commands.length) return null;
     const cfg = s.boxed ? s.session?.guardConfig : undefined;
@@ -8807,14 +8808,17 @@ export class ShiftSupervisor {
       }
       if (report.kind === 'consult') report = { ...report, text: redactSecrets(report.text) };
     }
+    // GWP-716: a read-only scan only asks questions. The scan guard refuses `aom devops-approval`; this second layer
+    // refuses any other approval that still reaches a report, logs it and never sends it
+    if (isReadOnlyScan(msg) && isApprovalAsk(report)) {
+      const action = redactSecrets(approvalActionOf(report)).slice(0, 300);
+      this.log.warn(
+        `shift ${msg.shiftId} (${msg.devops?.card?.ref ?? 'no card'}, devops request ${msg.devops?.requestId ?? '?'}): approval refused in a read-only scan: ${action}`,
+      );
+      return rejected(SCAN_APPROVAL_REFUSAL);
+    }
     // quiet-approvals R1: inside the box there is no approval report; leaving the box is one local yes
-    if (
-      s.devopsMode === 'box' &&
-      report.kind === 'outcome' &&
-      (report as { outcomeId?: string }).outcomeId === 'devops_approval' &&
-      // `aom devops-question` reports through the same outcome ("Question: ..."): a question passes
-      !/^\s*question:/i.test(String((report as { data?: { action?: unknown } }).data?.action ?? ''))
-    )
+    if (s.devopsMode === 'box' && isApprovalAsk(report))
       return rejected(
         `You work inside the safety box: an approval is not asked from here. ${outsideWay(this.outerProblemOf(s.msg))}`,
       );
@@ -9411,6 +9415,20 @@ const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => 
   ...(matches ? { matches } : {}),
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The action of a `devops_approval` report ('' for any other report). */
+const approvalActionOf = (report: ShiftReport): string =>
+  String((report as { data?: { action?: unknown } }).data?.action ?? '');
+
+/** A `devops_approval` report that asks for an approval, not a question (`aom devops-question` reports "Question: ..."). */
+const isApprovalAsk = (report: ShiftReport): boolean =>
+  report.kind === 'outcome' &&
+  (report as { outcomeId?: string }).outcomeId === 'devops_approval' &&
+  !isDevopsQuestion(approvalActionOf(report));
+
+/** What a read-only scan is told when it reports an approval (GWP-716). */
+export const SCAN_APPROVAL_REFUSAL =
+  'This is a read-only scan: it asks no approvals. Ask with `aom devops-question --text "<question>" --reason "<what you checked>"`, or finish with `aom devops-done` and name what the scan could not do.';
 
 /**
  * The longest the checks before a conflict move can take (offline submodule fill, offline install, the safe fixes, the

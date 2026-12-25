@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 
 /**
  * quiet-approvals phase B, S9: a fresh Claude config dir per box level and request, `<agent dir>/config/<level>/<id>`,
@@ -86,6 +86,68 @@ export function resetBoxDir(dir: string, keep: KeepRule): void {
 /** (Re)writes the settings file of a reset config dir (devops-box-access: the final settings, once the box plan is built). */
 export function writeBoxSettings(dir: string, settings: unknown): void {
   writeFileSync(join(dir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+}
+
+/**
+ * GWP-665: the Claude Code config dir folders that hold code the CLI runs or loads during a turn (the shell snapshot sourced
+ * before every Bash call, skills and agents with hooks, plugins, commands, output styles, session env files). Each is an empty
+ * folder bound read-only over itself in the DevOps box.
+ */
+export const CLAUDE_BOX_RO_DIRS = [
+  'shell-snapshots',
+  'skills',
+  'agents',
+  'commands',
+  'output-styles',
+  'plugins',
+  'hooks',
+  'session-env',
+] as const;
+
+/** GWP-665: the Claude Code config dir files the runner writes and the box reads only. */
+export const CLAUDE_BOX_RO_FILES = ['settings.json', 'mcp.json', 'CLAUDE.md'] as const;
+
+/** A read-only overlay: `src` bound over `dest` (the same path: it binds over itself). */
+export interface RoOverlay {
+  src: string;
+  dest: string;
+}
+
+/**
+ * GWP-665: makes `dest` (inside a box config dir) a real file with `content`, or (no content) a real empty folder, and returns
+ * its read-only overlay. Whatever was at that name (a link, a file where a folder belongs, a planted folder) is removed first: a
+ * bind on a link would land where it points.
+ */
+export function roOverlay(dest: string, content?: string): RoOverlay {
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+  if (content === undefined) mkdirSync(dest, { mode: 0o700 });
+  else writeFileSync(dest, content, { mode: 0o600 });
+  return { src: dest, dest };
+}
+
+/**
+ * GWP-665: the read-only overlays of a reset Claude Code config dir: the runner's files that exist (written already, kept as they
+ * are) and the code folders, emptied.
+ */
+export function claudeBoxRoOverlays(dir: string): RoOverlay[] {
+  const out: RoOverlay[] = [];
+  for (const f of CLAUDE_BOX_RO_FILES) {
+    const p = join(dir, f);
+    let st: ReturnType<typeof lstatSync> | undefined;
+    try {
+      st = lstatSync(p);
+    } catch {
+      continue;
+    }
+    if (!st.isFile()) {
+      rmSync(p, { recursive: true, force: true });
+      continue;
+    }
+    out.push({ src: p, dest: p });
+  }
+  for (const d of CLAUDE_BOX_RO_DIRS) out.push(roOverlay(join(dir, d)));
+  return out;
 }
 
 /** What is left in a reset dir (for tests and the doctor). */

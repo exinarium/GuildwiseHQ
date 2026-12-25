@@ -39,6 +39,11 @@ export interface MacProfileInput {
    * the Linux box masks in the project clones, `harnessMounts` ro-null and tmpfs). Denied after every allow (the last rule wins).
    */
   readMasks?: { files: readonly string[]; dirs: readonly string[] };
+  /**
+   * GWP-665 (DevOps box): files and folders inside a write path that no process in the box may write (the config dir's runner
+   * files and code folders, as `roOverlays` on Linux). Denied after the write allow (the last rule wins).
+   */
+  denyWrite?: { files: readonly string[]; dirs: readonly string[] };
 }
 
 /** GWP-584: the git sign-ins in the owner's home, never readable from a release prep's box (Seatbelt: the last rule wins). */
@@ -135,6 +140,12 @@ export function macDevopsProfile(i: MacProfileInput): string {
     // GWP-584: the worktree's git pointer is read-only (also a `.git` folder made after an unlink), after the write allow
     ...(i.releasePrep?.gitPointers.length
       ? [`(deny file-write* ${subpaths(i.releasePrep.gitPointers)})`]
+      : []),
+    // GWP-665: the config dir's runner files and code folders are read-only for the turn (by path: a recreated name matches again)
+    ...(i.denyWrite && i.denyWrite.files.length + i.denyWrite.dirs.length
+      ? [
+          `(deny file-write* ${[literals(i.denyWrite.files), subpaths(i.denyWrite.dirs)].filter(Boolean).join(' ')})`,
+        ]
       : []),
     `(deny file-read* (subpath ${lit(`${i.home}/.claude`)}) (literal ${lit(`${i.home}/.claude.json`)}) (subpath ${lit(`${i.home}/Library/Keychains`)}))`,
     ...devopsHiddenReads(i),

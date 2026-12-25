@@ -93,13 +93,24 @@ export const mergeCheckEvents = [
       at: z.string(),
     }),
   ),
-  /** An entry went back to the queue with its place (split, base moved, not run, limit, discarded, tree mismatch). */
+  /**
+   * An entry went back to the queue with its place (split, base moved, not run, limit, discarded, tree mismatch, or the
+   * workstation running its job went away).
+   */
   defineEvent(
     'MergeCheckEntryRequeued',
     z.object({
       entryId: Id,
       projectId: Id,
-      reason: z.enum(['split', 'base_moved', 'not_run', 'limit', 'batch_discarded', 'tree_mismatch']),
+      reason: z.enum([
+        'split',
+        'base_moved',
+        'not_run',
+        'limit',
+        'batch_discarded',
+        'tree_mismatch',
+        'workstation_lost',
+      ]),
       batchCap: z.number().int().min(1).nullable(),
       attempts: z.number().int().min(0),
       note: z.string().max(500).nullable(),
@@ -164,7 +175,14 @@ export const mergeCheckEvents = [
   ),
   defineEvent(
     'MergeCheckLanePaused',
-    z.object({ projectId: Id, repoId: Id, branch: Branch, reason: z.string().max(500) }),
+    z.object({
+      projectId: Id,
+      repoId: Id,
+      branch: Branch,
+      reason: z.string().max(500),
+      /** Why: jobs that did not run, the service's limit, or no workstation can run the waiting cards. */
+      cause: z.enum(['not_run', 'limit', 'no_workstation']).optional(),
+    }),
   ),
   defineEvent('MergeCheckLaneResumed', z.object({ projectId: Id, repoId: Id, branch: Branch })),
   /** The working branch alone was green once: from now on the lane holds cards until their check is green. */

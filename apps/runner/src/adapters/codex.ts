@@ -34,7 +34,7 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { CodexLatch, codexResponseGate, type GateLedger } from '../box/codex-exec-gate.ts';
-import { KEEP_NOTHING } from '../box/config-dir.ts';
+import { KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { stripShellStartupEnv } from '../box/guard-shell.ts';
 import {
@@ -47,6 +47,7 @@ import {
 import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
 import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
 import { codexAomOnlyRequestFilter, codexDeclaredFunctions } from '../box/model-filter.ts';
+import { boxPath, pinGitCommandScope } from '../box/tool-pins.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -694,6 +695,37 @@ export function codexLedgerCommand(args: Record<string, unknown>): string | unde
       .map((x) => (/^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`))
       .join(' ');
   return undefined;
+}
+
+/** GWP-665: a Codex thread id (a UUID), or undefined for anything else (a resume id is never used as a path part unchecked). */
+export function codexThreadId(id: string | undefined): string | undefined {
+  return id !== undefined && /^[0-9A-Fa-f][0-9A-Fa-f-]{7,63}$/.test(id) ? id : undefined;
+}
+
+/**
+ * GWP-665: the rollout files of CODEX_HOME (`sessions/YYYY/MM/DD/rollout-<ts>-<thread id>.jsonl`, `rel` relative to CODEX_HOME):
+ * with `id`, only that thread's; without, every rollout. Never anything else: no `config.toml`, hooks, profiles, plugins, skills,
+ * rules, `AGENTS.md` or shell snapshots (the runner rewrites what it needs at every start).
+ */
+export function codexRolloutKeep(id?: string): KeepRule {
+  return (rel, isFile) => {
+    if (rel[0] !== 'sessions' || rel.length > 5) return false;
+    if (!isFile) return rel.length <= 4 && rel.slice(1).every((p) => /^\d{2,4}$/.test(p));
+    const name = rel[4];
+    if (rel.length !== 5 || name === undefined || !/^rollout-.*\.jsonl$/.test(name)) return false;
+    return id === undefined || name.endsWith(`-${id}.jsonl`);
+  };
+}
+
+/**
+ * GWP-665: what of the Codex box's config dir survives a start (`rel` relative to the config dir): the resumed thread's rollout
+ * under `codex/`, and nothing without a valid thread id.
+ */
+export function codexBoxKeepState(resume?: string): KeepRule {
+  const id = codexThreadId(resume);
+  if (id === undefined) return KEEP_NOTHING;
+  const inner = codexRolloutKeep(id);
+  return (rel, isFile) => rel[0] === 'codex' && (rel.length === 1 ? !isFile : inner(rel.slice(1), isFile));
 }
 
 /**
@@ -1469,21 +1501,38 @@ export class CodexAdapter implements RuntimeAdapter {
       boxMissing: (agent) => this.boxMissing(agent),
       guardShellEnv: () => this.devopsEnv(),
       modelRoute: (input) => this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId }),
-      // GWP-654: nothing survives a start (CODEX_HOME is rebuilt below and removed at exit anyway)
-      keepState: () => KEEP_NOTHING,
+      // GWP-654, GWP-665: only the resumed thread's rollout survives a start (CODEX_HOME is rebuilt below)
+      keepState: (resume) => codexBoxKeepState(resume),
       command: (o) => {
         const codexHome = join(o.configDir, 'codex');
-        rmSync(codexHome, { recursive: true, force: true });
-        mkdirSync(join(codexHome, 'rules'), { recursive: true, mode: 0o700 });
-        writeFileSync(join(codexHome, 'AGENTS.md'), `${o.instructions}${CODEX_EXEC_FORM_NOTE}`, {
-          mode: 0o600,
-        });
+        mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+        resetBoxDir(codexHome, codexRolloutKeep(codexThreadId(o.input.resumeSessionId)));
+        // GWP-665: the runner's files and the code folders read-only for the turn (an empty config.toml, so a planted one
+        // cannot even be created; an empty shell_snapshots, so no snapshot is sourced before a command)
+        const roOverlays = [
+          roOverlay(join(codexHome, 'AGENTS.md'), `${o.instructions}${CODEX_EXEC_FORM_NOTE}`),
+          roOverlay(join(codexHome, 'config.toml'), ''),
+          roOverlay(join(codexHome, 'shell_snapshots')),
+        ];
         // the role's denied prefixes, defence in depth (the box and the guard are the boundary)
+        mkdirSync(join(codexHome, 'rules'), { recursive: true, mode: 0o700 });
         writeFileSync(
           join(codexHome, 'rules', 'aom.rules'),
           codexRules(o.input.agent.permissions, o.input.agent.roleKey, true),
           { mode: 0o600 },
         );
+        roOverlays.push({ src: join(codexHome, 'rules'), dest: join(codexHome, 'rules') });
+        // GWP-665: Codex's commands get exactly this env (`shell_environment_policy.set`): the tool pins go here
+        const shellEnv: Record<string, string> = {
+          ...this.shellEnv(o.input),
+          ...proxyEnv(BRIDGE_PORT),
+          HOME: o.boxHome,
+          TMPDIR: o.tmp,
+          ...o.toolEnv,
+        };
+        pinGitCommandScope(shellEnv);
+        if (shellEnv.PATH !== undefined)
+          shellEnv.PATH = boxPath(shellEnv.PATH, [o.configDir, o.tmp, o.input.cwd]);
         const cmd = buildCodexHarnessCommand(
           {
             prompt: o.chat ? (o.input as ChatStartInput).message : (o.input as ShiftStartInput).prompt,
@@ -1491,7 +1540,7 @@ export class CodexAdapter implements RuntimeAdapter {
             model: o.input.agent.model,
             ...(o.input.agent.effort ? { effort: o.input.agent.effort } : {}),
             ...(o.input.resumeSessionId ? { resumeSessionId: o.input.resumeSessionId } : {}),
-            shellEnv: { ...this.shellEnv(o.input), ...proxyEnv(BRIDGE_PORT), HOME: o.boxHome, TMPDIR: o.tmp },
+            shellEnv,
             web: false,
             codexHome,
             auth: 'key',
@@ -1503,7 +1552,15 @@ export class CodexAdapter implements RuntimeAdapter {
           this.parentEnv(),
         );
         this.withExtra(cmd);
-        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [codexHome] };
+        // GWP-665: at exit only the rollouts stay (resume needs them; the new thread's id is not known here)
+        return {
+          args: cmd.args,
+          env: cmd.env,
+          stdin: cmd.stdin,
+          files: [],
+          roOverlays,
+          resetAtExit: [{ dir: codexHome, keep: codexRolloutKeep() }],
+        };
       },
       session: (input, chat, ledger) => {
         const parser = new CodexStreamParser({
