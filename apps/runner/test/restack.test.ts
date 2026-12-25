@@ -125,8 +125,11 @@ describe('card.restack', () => {
   it("moves B onto the working branch after A landed; a tree-same move keeps B's content", async () => {
     const { repo, aPath, bPath, reviewed, bOwn } = await stacked();
     // A lands as a squash: a new commit on main with A's change, A's own commit is not on main
+    // (its own message: with A's message, tree and parent made in the same second it would be A's very commit)
     sh(repo.clone, 'git', ['checkout', '-q', 'main']);
-    commit(repo.clone, 'a.txt');
+    writeFileSync(join(repo.clone, 'a.txt'), 'a.txt');
+    sh(repo.clone, 'git', ['add', '-A']);
+    sh(repo.clone, 'git', ['commit', '-qm', 'TOY-1 landed (squash)']);
     sh(repo.clone, 'git', ['push', '-q', 'origin', 'main']);
     const landed = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
     const r = await restackCard({
