@@ -87,7 +87,11 @@ describe('incremental update on merge (design section 6)', () => {
     const u = await updateRepository({ ...base(fx, a), toCommit: head, communityEvery: 1 });
     expect(u).toMatchObject({ fullReindex: false, filesChanged: 4, parsed: 3 }); // the deleted file is not read
     expect(u.phases).toEqual(
-      expect.objectContaining({ build: expect.any(Number), cacheLoad: expect.any(Number), write: expect.any(Number) }),
+      expect.objectContaining({
+        build: expect.any(Number),
+        cacheLoad: expect.any(Number),
+        write: expect.any(Number),
+      }),
     );
     const b = tmp('aom-graph-bytes-b-');
     const full = await indexRepository({ ...base(fx, b), commit: head, communityEvery: 1 });

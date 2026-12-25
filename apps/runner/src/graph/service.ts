@@ -26,10 +26,16 @@ import {
   writeOrgGraph,
 } from './org.ts';
 import { GraphIndex } from './query.ts';
-import { fenceUntrusted } from './sanitize.ts';
 import { type GraphJob, GraphJobQueue } from './queue.ts';
+import { fenceUntrusted } from './sanitize.ts';
 import { manifestPath } from './store.ts';
-import { type PreparedJob, prepareIndex, prepareUpdate, type UpdateOutcome, updateOutcome } from './update.ts';
+import {
+  type PreparedJob,
+  prepareIndex,
+  prepareUpdate,
+  type UpdateOutcome,
+  updateOutcome,
+} from './update.ts';
 
 export interface GraphServiceDeps {
   paths: RunnerPaths;
@@ -136,7 +142,14 @@ export class GraphService {
               toCommit: payload.toCommit as string,
               merges: job.merges.filter((m) => m.commit !== payload.toCommit || m.ref !== payload.merge?.ref),
               ...(payload.merge
-                ? { work: { ref: payload.merge.ref, title: payload.merge.title, at: payload.merge.at, paths: [] } }
+                ? {
+                    work: {
+                      ref: payload.merge.ref,
+                      title: payload.merge.title,
+                      at: payload.merge.at,
+                      paths: [],
+                    },
+                  }
                 : {}),
             })
           : await prepareIndex({ ...base, graphDir, merges: job.merges });

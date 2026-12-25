@@ -88,7 +88,9 @@ export async function prepareUpdate(opts: UpdateOptions): Promise<PreparedJob> {
   const known = (await git(opts.repoPath, ['cat-file', '-e', `${opts.toCommit}^{commit}`])).exitCode === 0;
   const merges: MergeRef[] = [
     ...(opts.merges ?? []),
-    ...(opts.work ? [{ ref: opts.work.ref, title: opts.work.title, at: opts.work.at, commit: opts.toCommit }] : []),
+    ...(opts.work
+      ? [{ ref: opts.work.ref, title: opts.work.title, at: opts.work.at, commit: opts.toCommit }]
+      : []),
   ];
   // already there (the same merge reported twice): nothing to do, and it is not a merge for the communities' count
   const noted = (() => {
@@ -144,7 +146,13 @@ export async function prepareUpdate(opts: UpdateOptions): Promise<PreparedJob> {
       const own = await changedPaths(opts.repoPath, `${m.commit}^`, m.commit);
       workPaths = own ? [...own.changed, ...own.deleted] : paths;
     } else if (!mine && known) workPaths = paths;
-    works.push({ ref: m.ref, title: m.title, at: m.at, paths: workPaths, ...(mine ? {} : mKnown ? { commit: m.commit } : {}) });
+    works.push({
+      ref: m.ref,
+      title: m.title,
+      at: m.at,
+      paths: workPaths,
+      ...(mine ? {} : mKnown ? { commit: m.commit } : {}),
+    });
   }
   const commit = known ? opts.toCommit : await resolveCommit(opts.repoPath, opts.ref);
   if (!commit) throw new GraphIndexError('no_commit');
@@ -152,7 +160,11 @@ export async function prepareUpdate(opts: UpdateOptions): Promise<PreparedJob> {
   const { ref: _ref, work: _work, merges: _merges, toCommit: _to, ...rest } = opts;
   return {
     job: { ...rest, commit, tree, update: !fullReindex, ...(works.length ? { works } : {}) },
-    update: { ...(entry ? { fromCommit: entry.commit } : {}), changed: fullReindex ? null : paths.length, fullReindex },
+    update: {
+      ...(entry ? { fromCommit: entry.commit } : {}),
+      changed: fullReindex ? null : paths.length,
+      fullReindex,
+    },
   };
 }
 

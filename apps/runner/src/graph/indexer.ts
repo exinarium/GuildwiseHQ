@@ -1,5 +1,5 @@
-import { listTree, resolveCommit } from './gitio.ts';
 import { GraphIndexError, type IndexOptions, type IndexOutcome, indexTree } from './core.ts';
+import { listTree, resolveCommit } from './gitio.ts';
 
 export {
   DEFAULT_MAX_EXPORT_NODES,

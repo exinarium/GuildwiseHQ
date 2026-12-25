@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { GRAPH_SCHEMA_VERSION, sha256Hex } from '@aom/shared';
+import { BlobReader, looksBinary, parseTree } from './blobs.ts';
 import { type BuildFile, buildGraph } from './build.ts';
 import { FactsCache } from './cache.ts';
 import { GENERATED_MARKER, isManifest, langOf, selectFiles } from './discover.ts';
-import { BlobReader, looksBinary, parseTree } from './blobs.ts';
 import { parseManifest } from './manifests.ts';
 import { manifestDir, moduleDirOf, type Manifest as PkgManifest } from './modules.ts';
 import { PARSER_PACKAGE, parseFile, parserFingerprint } from './parse.ts';
@@ -123,7 +123,16 @@ export async function indexTree(opts: IndexTreeOptions): Promise<IndexOutcome> {
   const entries = typeof opts.tree === 'string' ? parseTree(opts.tree) : opts.tree;
   const { files: selected, skipped } = selectFiles(entries);
   const fingerprint = parserFingerprint();
-  const phases: IndexPhases = { tree: lap(), cacheLoad: 0, files: 0, parse: 0, cacheSave: 0, build: 0, render: 0, write: 0 };
+  const phases: IndexPhases = {
+    tree: lap(),
+    cacheLoad: 0,
+    files: 0,
+    parse: 0,
+    cacheSave: 0,
+    build: 0,
+    render: 0,
+    write: 0,
+  };
   const cache = new FactsCache(opts.cacheDir, opts.repoKey, fingerprint);
   phases.cacheLoad = lap();
   const reader = new BlobReader(opts.repoPath);

@@ -32,7 +32,14 @@ export class GraphJobQueue {
   submit(key: string, payload: GraphIndexPayload, isUpdate: boolean): Promise<GraphIndexResult> {
     const merge: MergeRef[] =
       isUpdate && payload.toCommit && payload.merge
-        ? [{ ref: payload.merge.ref, title: payload.merge.title, at: payload.merge.at, commit: payload.toCommit }]
+        ? [
+            {
+              ref: payload.merge.ref,
+              title: payload.merge.title,
+              at: payload.merge.at,
+              commit: payload.toCommit,
+            },
+          ]
         : [];
     return new Promise<GraphIndexResult>((resolve) => {
       const slot = this.slots.get(key) ?? {};

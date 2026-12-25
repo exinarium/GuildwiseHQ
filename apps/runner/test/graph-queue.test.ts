@@ -21,7 +21,16 @@ function fakeRunner() {
       release.push(resolve);
     });
   const ok = (commit: string): GraphIndexResult =>
-    ({ ok: true, commit, files: 1, nodes: 1, edges: 0, modules: 1, indexerVersion: 't', durationMs: 1 }) as never;
+    ({
+      ok: true,
+      commit,
+      files: 1,
+      nodes: 1,
+      edges: 0,
+      modules: 1,
+      indexerVersion: 't',
+      durationMs: 1,
+    }) as never;
   return { calls, release, run, ok };
 }
 
