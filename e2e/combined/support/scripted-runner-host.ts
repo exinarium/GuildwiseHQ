@@ -97,7 +97,14 @@ async function main(): Promise<void> {
       // (the Chromium every runner fetches at start) cannot make the environment plan empty. The background repairs that
       // would fill it are off for that host. The product never reads this variable.
       ...(process.env.AOM_COMBINED_TOOLCHAINS_ROOT
-        ? { toolchainsRoot: process.env.AOM_COMBINED_TOOLCHAINS_ROOT, pdfRepair: false, pnpmRepair: false }
+        ? {
+            toolchainsRoot: process.env.AOM_COMBINED_TOOLCHAINS_ROOT,
+            pdfRepair: false,
+            pnpmRepair: false,
+            // The tool installer refuses unless HOME is the runner account's own home; this host runs under a temp HOME, so
+            // without this the Chromium download could not be planned and nothing would ask for a yes.
+            userInstallDeps: { accountHome: () => process.env.HOME as string },
+          }
         : {}),
     },
   });
