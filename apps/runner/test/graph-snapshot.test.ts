@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { GraphService } from '../src/graph/service.ts';
 import { runnerNode, selfCommand } from '../src/shims.ts';
 import { SNAPSHOT_COMMIT, SNAPSHOT_PARENT, SNAPSHOT_PROBES } from './graph-snapshot-probes.ts';
@@ -68,6 +69,7 @@ describe.skipIf(!enabled)(
           now: () => new Date('2026-12-25T08:00:00Z'),
           log: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
           workerCommand,
+          indexLoader: inProcessIndexLoader,
         });
       const payload = (toCommit: string) => ({
         projectId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
@@ -81,15 +83,18 @@ describe.skipIf(!enabled)(
         vault: { vaultId: 'v1', storage: 'local' as const, kind: 'project' as const, folder: 'projects/toy' },
       });
       const scope = { vaultId: 'v1', folder: 'projects/toy', arm: 'on' as const };
-      const ask = (svc: GraphService) =>
-        SNAPSHOT_PROBES.map((p) => {
-          const r = svc.rpc(p.method, p.params, scope) as {
+      const ask = async (svc: GraphService) => {
+        const answers = [];
+        for (const p of SNAPSHOT_PROBES) {
+          const r = (await svc.rpc(p.method, p.params, scope)) as {
             ok: boolean;
             result?: { text: string };
             error?: string;
           };
-          return { ...p, text: r.ok ? (r.result?.text as string) : `error: ${r.error}` };
-        });
+          answers.push({ ...p, text: r.ok ? (r.result?.text as string) : `error: ${r.error}` });
+        }
+        return answers;
+      };
 
       // the graph at the commit before, then the update a merge of 3 files asks for
       const svc = service('a');
@@ -103,12 +108,12 @@ describe.skipIf(!enabled)(
       console.info(
         `GuildwiseHQ update ${SNAPSHOT_PARENT.slice(0, 9)}..${SNAPSHOT_COMMIT.slice(0, 9)}: longest event-loop stall ${(h.max / 1e6).toFixed(1)} ms; ${logs.findLast((l) => l.startsWith('graph updated'))}`,
       );
-      expect(ask(svc)).toEqual(snap.answers);
+      expect(await ask(svc)).toEqual(snap.answers);
 
       // a full index of the same commit (warm facts cache) answers the same
       const full = service('b');
       expect(await full.update(payload(SNAPSHOT_COMMIT))).toMatchObject({ ok: true, fullReindex: true });
-      expect(ask(full)).toEqual(snap.answers);
+      expect(await ask(full)).toEqual(snap.answers);
     }, 900_000);
   },
 );

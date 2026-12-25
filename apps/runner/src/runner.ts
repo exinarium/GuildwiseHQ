@@ -2911,6 +2911,8 @@ export class Runner {
       ]);
     await this.browser.closeAll().catch(() => undefined);
     await this.pdf.close();
+    // the project graphs' query indexes (one worker thread each)
+    await this.graph.stop().catch(() => undefined);
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep

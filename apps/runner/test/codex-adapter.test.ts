@@ -44,7 +44,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { protectedGitPaths } from '../src/git/harden.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { type EgressRoute, RouteCredentialError } from '../src/sandbox/egress-proxy.ts';
-import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
+import { harnessBwrapArgs, harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
@@ -331,6 +331,26 @@ const configs = (argv: string[]): string[] => argv.flatMap((a, i) => (argv[i - 1
 // ------------------------------------------------------------------------------------------------- tests
 
 describe('codex adapter: a shift on a fake codex binary', () => {
+  it("GWP-658: Codex's own profile of a card shift denies the other vault projects and the vault's .git", async () => {
+    const r = rig();
+    const vault = tmp();
+    for (const d of ['projects/a', 'projects/b', '.git']) mkdirSync(join(vault, d), { recursive: true });
+    await drain(
+      await r.adapter.start(
+        shiftInput(r, {
+          readDirs: [vault],
+          scopedVaults: [{ dir: vault, keep: join(vault, 'projects', 'a') }],
+        }),
+      ),
+    );
+    const perms =
+      configs((r.fake.calls()[0] as Recorded).argv).find((x) => x.startsWith('permissions.aom=')) ?? '';
+    expect(perms).toContain(`${JSON.stringify(join(vault, 'projects', 'b'))} = "deny"`);
+    expect(perms).toContain(`${JSON.stringify(join(vault, '.git'))} = "deny"`);
+    expect(perms).toContain(`${JSON.stringify(vault)} = "read"`);
+    expect(perms).not.toContain(JSON.stringify(join(vault, 'projects', 'a')));
+  });
+
   it('runs `codex exec --json` with the verified flags, a private CODEX_HOME and a minimal environment', async () => {
     const r = rig();
     await r.adapter.writeInstructions(r.sandbox, '# Instructions\nbe good\n');
@@ -1282,6 +1302,21 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     expect(call.rules).not.toContain('decision="allow"');
     expect(call.rules).toContain('forbidden');
     expect(call.argv).toContain('sandbox_mode="danger-full-access"');
+  });
+
+  it("GWP-658: a card shift's box masks the other vault projects and the vault's .git; without scopedVaults nothing", async () => {
+    const r = harnessRig();
+    const vault = tmp();
+    for (const d of ['projects/a', 'projects/b', '.git']) mkdirSync(join(vault, d), { recursive: true });
+    const scopedVaults = [{ dir: vault, keep: join(vault, 'projects', 'a') }];
+    await drain(await r.adapter.start(shiftInput(r, { readDirs: [vault], scopedVaults })));
+    const l = r.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.scopedVaults).toEqual(scopedVaults);
+    const mounts = harnessMounts(l.sandbox);
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, 'projects', 'b') });
+    expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, '.git') });
+    await drain(await r.adapter.start(shiftInput(r, { readDirs: [vault] })));
+    expect('scopedVaults' in (r.launches.at(-1) as HarnessLaunch).sandbox).toBe(false);
   });
 
   it('api key mode: the key lives in the proxy route, never in the process environment, argv, or the box', async () => {

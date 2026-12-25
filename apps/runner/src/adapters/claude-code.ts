@@ -2736,6 +2736,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...access.hiddenFiles,
       ],
       readDirs: input.readDirs ?? [],
+      // a card shift: Claude's own sandbox is off here, so the box masks the other projects' vault folders and its `.git`
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       gitDirs: gitDirsOf(input.cwd),
       // a read-only mention never commits
       mayCommit:

@@ -709,7 +709,7 @@ export class ChatManager {
             return { ok: false, error: `${req.method} is not available in a chat conversation` };
           const g = this.deps.graph?.();
           return g
-            ? g.rpc(req.method, req.params, chat.msg.context.graph)
+            ? await g.rpc(req.method, req.params, chat.msg.context.graph)
             : { ok: false, error: 'the code graph is not available on this workstation' };
         }
         return CHAT_RPC.has(req.method) ||
@@ -1579,7 +1579,8 @@ export class ChatManager {
     const signIn = devops ? '' : (this.deps.mcpSignInNote?.(msg.context.mcpServers) ?? '');
     // The project's code graph (read-only verbs): only when this workstation can read it and the chat is not the holdout.
     const gs = msg.context.graph;
-    const graphNote = gs && gs.arm === 'on' && this.deps.graph?.()?.load(gs) ? `\n${CHAT_GRAPH_NOTE}\n` : '';
+    const graphNote =
+      gs && gs.arm === 'on' && (await this.deps.graph?.()?.hasGraph(gs)) ? `\n${CHAT_GRAPH_NOTE}\n` : '';
     const capIndex =
       this.deps.capabilities?.instructionsIndex(
         msg.agent.skills,
