@@ -265,6 +265,22 @@ describe('Send again keeps the pasted marks', () => {
     await finish(again);
   });
 
+  it('a re-send of a re-send of a decided typed message does not decide again', async () => {
+    const { id } = await blockingQuestion(w);
+    await present(id);
+    const body = pastedBody();
+    const a = await sendOwner(body);
+    expect(await tryWords(a, id, 'yes Postgres')).toMatchObject({ status: 'decided' });
+    await cutOff(a);
+    const b2 = await sendAgain(a.messageId, body);
+    await cutOff(b2);
+    const c = await sendAgain(b2.messageId, body);
+    expect(await tryWords(c, id, 'yes Postgres')).toMatchObject({ status: 'duplicate' });
+    expect(await tryWords(c, id, 'yes Postgres')).toMatchObject({ status: 'duplicate' });
+    expect(await decisions(id, 'decided')).toHaveLength(1);
+    await finish(c);
+  });
+
   it('the retry of a cut-off turn answers the same stored message, so its marks are the same', async () => {
     const { id } = await blockingQuestion(w);
     await present(id);
