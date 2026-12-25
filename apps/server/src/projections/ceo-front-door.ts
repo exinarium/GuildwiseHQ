@@ -32,8 +32,7 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
       ],
     );
     // the failed turn knows its retry (one retry per owner message)
-    if (p.retryOf)
-      await exec(tx, 'UPDATE ceo_turns SET retried_by=$2 WHERE id=$1', [p.retryOf, p.turnId]);
+    if (p.retryOf) await exec(tx, 'UPDATE ceo_turns SET retried_by=$2 WHERE id=$1', [p.retryOf, p.turnId]);
   },
   CeoTurnStarted: async (tx, e) => {
     const p = ev<'CeoTurnStarted'>(e).payload;

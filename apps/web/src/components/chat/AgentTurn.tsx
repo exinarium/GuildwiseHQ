@@ -2,6 +2,7 @@ import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ChatSegment, groupSegments, liveStatus, segmentsText } from '../../lib/chatSegments.ts';
 import { AgentAvatar } from '../Face.tsx';
+import { Button } from '../ui/Button.tsx';
 import { CopyButton, Markdown } from './Markdown.tsx';
 import { ToolGroup } from './ToolRow.tsx';
 
@@ -120,6 +121,7 @@ export function UserBubble({
   at,
   queued,
   failed,
+  notAnswered,
   testId = 'chat-message',
 }: {
   body: string;
@@ -127,6 +129,8 @@ export function UserBubble({
   queued?: boolean;
   /** Ada gave up on this message (a key's chat): shown always, not only on hover. */
   failed?: boolean;
+  /** The reply to this message was cut off and not retried (or the retry failed too): shown always, with "Send again". */
+  notAnswered?: { resent: boolean; onResend?: (() => void) | undefined; disabled?: boolean | undefined };
   testId?: string;
 }) {
   return (
@@ -142,6 +146,27 @@ export function UserBubble({
       {failed && (
         <span data-testid="chat-message-failed" className="text-[11px] text-danger">
           Not answered: Ada gave up
+        </span>
+      )}
+      {notAnswered && (
+        <span className="flex items-center gap-2 text-[11px] text-danger">
+          <span data-testid="chat-not-answered">This message was not answered</span>
+          {notAnswered.resent ? (
+            <span data-testid="chat-sent-again" className="text-subtle">
+              Sent again
+            </span>
+          ) : (
+            notAnswered.onResend && (
+              <Button
+                size="sm"
+                data-testid="chat-send-again"
+                disabled={notAnswered.disabled}
+                onClick={notAnswered.onResend}
+              >
+                Send again
+              </Button>
+            )
+          )}
         </span>
       )}
       <span className="flex items-center gap-1.5 text-[11px] text-subtle md:opacity-0 md:transition-opacity md:group-hover:opacity-100">

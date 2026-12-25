@@ -99,6 +99,8 @@ export function ChatPanel({
   const [stream, setStream] = useState<Stream | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ id: string; body: string } | null>(null);
+  /** The reply was cut off and the same message is being answered again. */
+  const [retrying, setRetrying] = useState(false);
   /** The CEO chat: a model chosen for the next message only. */
   const [messageModel, setMessageModel] = useState<ModelChoice | null>(null);
   /** The CEO's workstation is offline and the last message was queued. */
@@ -110,7 +112,9 @@ export function ChatPanel({
     setStream(null);
     setError(null);
     setPending(null);
+    setRetrying(false);
     return getSocket()?.listenChat(threadId, (ev) => {
+      if (ev.type !== 'delta' && ev.type !== 'activity' && ev.type !== 'retrying') setRetrying(false);
       if (ev.type === 'delta') {
         setStream((s) => {
           if (s?.finished) return s;
@@ -132,6 +136,11 @@ export function ChatPanel({
         setStream(null);
         setQueuedNotice({ ...(ev.workstationName ? { workstationName: ev.workstationName } : {}) });
         void qc.invalidateQueries({ queryKey: ['thread', threadId] });
+      } else if (ev.type === 'retrying') {
+        // Asked again on the server: wait for the new reply (the message is stored, it stays in the thread).
+        setError(null);
+        setRetrying(true);
+        setStream({ segments: [], startedAt: Date.now() });
       } else if (ev.type === 'done') {
         setQueuedNotice(null);
         const msg = ev.message;
@@ -151,6 +160,12 @@ export function ChatPanel({
             .invalidateQueries({ queryKey: ['thread', threadId] })
             .finally(() => setStream((s) => (s?.finished ? null : s)));
         }
+        void qc.invalidateQueries({ queryKey: ['chats'] });
+      } else if (ev.notAnswered) {
+        // The message is stored and marked "not answered" with "Send again": no callout, the text is not put back.
+        setStream(null);
+        setPending(null);
+        void qc.invalidateQueries({ queryKey: ['thread', threadId] });
         void qc.invalidateQueries({ queryKey: ['chats'] });
       } else {
         // The message was not delivered (offline, busy...): take it back out of the thread and keep the text.
@@ -191,15 +206,15 @@ export function ChatPanel({
   const doneStored = !!stream?.doneId && list.some((m) => m.id === stream.doneId);
   const shownStream = stream && !doneStored ? stream : null;
 
-  const send = (text?: string) => {
+  const send = (text?: string, opts: { resendOf?: string } = {}) => {
     const body = (text ?? draft).trim();
     if (!body || busy) return;
     const id = newId();
     const sock = getSocket();
     setError(null);
     const sent = messageModel
-      ? sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' })
-      : sock?.sendChat(threadId, body, id);
+      ? sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' }, opts.resendOf)
+      : sock?.sendChat(threadId, body, id, undefined, opts.resendOf);
     if (!sent) {
       setError('The live connection is down. Reload the page and try again.');
       return;
@@ -263,6 +278,8 @@ export function ChatPanel({
         agentId={chat?.agentId}
         showModel={isCeo}
         {...(failedIds ? { failedIds } : {})}
+        onResend={(m) => send(m.body, { resendOf: m.id })}
+        busy={busy}
         pending={pending}
         stream={shownStream}
         empty={empty}
@@ -271,6 +288,11 @@ export function ChatPanel({
         olderError={older.error}
         onLoadOlder={older.loadOlder}
       />
+      {retrying && busy && (
+        <p className="text-xs text-subtle" data-testid="chat-retrying">
+          The reply was cut off. Asking again…
+        </p>
+      )}
       {isCeo && ceoState && (
         <div className="flex flex-col gap-2" data-testid="ceo-cards">
           {ceoState.permissions.map((p) => (

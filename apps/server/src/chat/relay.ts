@@ -1170,9 +1170,7 @@ export class ChatRelay {
     for (const [chatId, p] of [...this.pendingDirect]) {
       if (p.workstationId !== workstationId || held.includes(chatId)) continue;
       this.pendingDirect.delete(chatId);
-      await this.startDirectRetry(p).catch((err) =>
-        this.ctx.log.error({ err }, 'direct chat retry failed'),
-      );
+      await this.startDirectRetry(p).catch((err) => this.ctx.log.error({ err }, 'direct chat retry failed'));
     }
     const threads = await rows(
       this.ctx.pool,
@@ -1421,7 +1419,8 @@ export class ChatRelay {
           retryOf: c.chatId,
         },
       };
-    if (decision === 'not_answered' && c.messageId) return { ...base, notAnswered: { messageId: c.messageId } };
+    if (decision === 'not_answered' && c.messageId)
+      return { ...base, notAnswered: { messageId: c.messageId } };
     return base;
   }
 
@@ -1448,7 +1447,9 @@ export class ChatRelay {
   }
 
   /** The one retry of a direct chat turn: the same stored message, when the thread is free and the agent may still answer. */
-  private async startDirectRetry(p: Omit<PendingDirectRetry, 'deadline'> | NonNullable<ChatTerminal['directRetry']>) {
+  private async startDirectRetry(
+    p: Omit<PendingDirectRetry, 'deadline'> | NonNullable<ChatTerminal['directRetry']>,
+  ) {
     const giveUp = async (reason: string, row?: Row) => {
       const orgId = 'orgId' in p ? p.orgId : row?.org_id;
       if (!orgId) return this.fail(p.userId, p.threadId, reason);
@@ -1508,9 +1509,11 @@ export class ChatRelay {
     }
     const t = c
       ? { id: c.chatId, org_id: c.orgId, acted_at: null }
-      : await one(this.ctx.pool, `SELECT id, org_id, acted_at FROM ceo_turns WHERE id=$1 AND status='running'`, [
-          shiftId,
-        ]);
+      : await one(
+          this.ctx.pool,
+          `SELECT id, org_id, acted_at FROM ceo_turns WHERE id=$1 AND status='running'`,
+          [shiftId],
+        );
     if (!t || t.acted_at) {
       if (c) c.acted = true;
       return;

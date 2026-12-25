@@ -1,5 +1,5 @@
 import type { ModelChoice, ThreadMessageDto } from '@aom/shared';
-import { modelChoiceLabel } from '@aom/shared';
+import { modelChoiceLabel, notAnsweredMarkerOf, resendOfData } from '@aom/shared';
 import { ArrowDown, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { type ChatSegment, parseSegments } from '../../lib/chatSegments.ts';
@@ -24,6 +24,31 @@ function delegationLine(m: ThreadMessageDto): DelegationData | null {
   return d && !d.final ? d : null;
 }
 
+/**
+ * The owner messages marked not answered (by a system marker message), the ones sent again ("Send again" posts a new message
+ * with `data.resendOf`), and the ids of the user messages in the list (a marker whose message is shown is not drawn itself).
+ */
+export function notAnsweredOf(messages: ThreadMessageDto[]): {
+  notAnswered: ReadonlySet<string>;
+  resent: ReadonlySet<string>;
+  userIds: ReadonlySet<string>;
+} {
+  const notAnswered = new Set<string>();
+  const resent = new Set<string>();
+  const userIds = new Set<string>();
+  for (const m of messages) {
+    if (m.authorKind === 'user') {
+      userIds.add(m.id);
+      const of = resendOfData(m.data);
+      if (of) resent.add(of);
+    } else if (m.authorKind === 'system') {
+      const marker = notAnsweredMarkerOf(m.data);
+      if (marker) notAnswered.add(marker.messageId);
+    }
+  }
+  return { notAnswered, resent, userIds };
+}
+
 /** The turn being streamed right now. */
 export interface StreamTurn {
   segments: ChatSegment[];
@@ -36,6 +61,8 @@ export function MessageList({
   agentId,
   showModel,
   failedIds,
+  onResend,
+  busy,
   pending,
   stream,
   empty,
@@ -51,6 +78,10 @@ export function MessageList({
   showModel: boolean;
   /** A key's chat: the user messages Ada gave up on. */
   failedIds?: ReadonlySet<string> | undefined;
+  /** "Send again" on a message that was not answered (absent: the notice shows without the button). */
+  onResend?: ((m: ThreadMessageDto) => void) | undefined;
+  /** A reply is being written: "Send again" waits. */
+  busy?: boolean | undefined;
   pending: { id: string; body: string } | null;
   stream: StreamTurn | null;
   empty: ReactNode;
@@ -60,6 +91,7 @@ export function MessageList({
   onLoadOlder: () => Promise<boolean> | void;
 }) {
   const log = useRef<HTMLDivElement>(null);
+  const { notAnswered, resent, userIds } = notAnsweredOf(messages);
   const last = messages[messages.length - 1];
   const streamText = stream
     ? stream.segments.length +
@@ -143,8 +175,21 @@ export function MessageList({
                   at={m.createdAt}
                   queued={m.data.queued === true}
                   failed={failedIds?.has(m.id) === true}
+                  {...(notAnswered.has(m.id)
+                    ? {
+                        notAnswered: {
+                          resent: resent.has(m.id),
+                          onResend: onResend ? () => onResend(m) : undefined,
+                          disabled: busy,
+                        },
+                      }
+                    : {})}
                 />
-              ) : m.authorKind === 'system' ? (
+              ) : m.authorKind === 'system' &&
+                notAnsweredMarkerOf(m.data) &&
+                userIds.has(
+                  (notAnsweredMarkerOf(m.data) as { messageId: string }).messageId,
+                ) ? null : m.authorKind === 'system' ? (
                 <li
                   key={m.id}
                   data-testid="chat-message"

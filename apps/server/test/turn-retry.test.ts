@@ -47,7 +47,14 @@ describe('rpcChangesState', () => {
     expect(rpcChangesState(m, {})).toBe(false);
   });
   it('treats writes and unknown methods as changes', () => {
-    for (const m of ['card.comment', 'card.create', 'thread.post', 'devops.request', 'runner.restart', 'nope'])
+    for (const m of [
+      'card.comment',
+      'card.create',
+      'thread.post',
+      'devops.request',
+      'runner.restart',
+      'nope',
+    ])
       expect(rpcChangesState(m, {})).toBe(true);
   });
   it('reads the aom ceo op and its sub-command', () => {
@@ -72,7 +79,16 @@ describe('toolChangesState', () => {
   it('reads only the read tools as safe', () => {
     for (const t of ['Read', 'Grep', 'Glob', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'NotebookRead'])
       expect(toolChangesState(t)).toBe(false);
-    for (const t of ['Bash', 'Edit', 'Write', 'MultiEdit', 'mcp__github__create', 'exec_command', 'apply_patch', 'x'])
+    for (const t of [
+      'Bash',
+      'Edit',
+      'Write',
+      'MultiEdit',
+      'mcp__github__create',
+      'exec_command',
+      'apply_patch',
+      'x',
+    ])
       expect(toolChangesState(t)).toBe(true);
   });
 });

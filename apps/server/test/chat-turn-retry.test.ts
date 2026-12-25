@@ -99,8 +99,15 @@ describe('a CEO turn cut off without an answer', () => {
   it('is not retried after an action: marked not answered, the action is not run twice', async () => {
     await connect(RESTRICTED);
     send('Make a task to check the costs');
-    const first = (await r?.waitFor('chat.start', (f: any) => f.message === 'Make a task to check the costs')) as any;
-    const res = await ceo(r as FakeRunner, first.chatId, { op: 'task', sub: 'create', title: 'check the costs' });
+    const first = (await r?.waitFor(
+      'chat.start',
+      (f: any) => f.message === 'Make a task to check the costs',
+    )) as any;
+    const res = await ceo(r as FakeRunner, first.chatId, {
+      op: 'task',
+      sub: 'create',
+      title: 'check the costs',
+    });
     expect(res.ok).toBe(true);
     expect((await turn(first.chatId)).acted_at).toBeTruthy();
     crash(first);
@@ -304,7 +311,10 @@ describe("the owner's direct chat cut off without an answer", () => {
     await b.until(() => b.of('chat.retrying').filter((m: any) => m.threadId === t2).length === 2);
     w.t.clock.advance(121_000);
     await w.t.app.ctx.services.chat.expireRetries();
-    expect(after(await messages(t2), 'Gone for good?').map((m) => m.body)).toEqual(['Gone for good?', NOTICE]);
+    expect(after(await messages(t2), 'Gone for good?').map((m) => m.body)).toEqual([
+      'Gone for good?',
+      NOTICE,
+    ]);
     await connect(RESTRICTED);
     await r?.barrier();
     expect(starts('Gone for good?')).toHaveLength(0);
