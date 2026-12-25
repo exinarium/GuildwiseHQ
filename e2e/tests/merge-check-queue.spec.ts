@@ -388,9 +388,10 @@ type Cards = {
   baseOne: string;
   baseTwo: string;
   carrier: string;
+  stranded: string;
 };
-const refs: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '', carrier: '' };
-const ids: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '', carrier: '' };
+const refs: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '', carrier: '', stranded: '' };
+const ids: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '', carrier: '', stranded: '' };
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
@@ -463,14 +464,15 @@ test('setup: the merge-check service socket, a paired mock runner that announces
   }
 });
 
-test('six merge cards reach Finalize; the project gets one confirmed unit suite', async () => {
-  test.setTimeout(720_000);
+test('seven merge cards reach Finalize; the project gets one confirmed unit suite', async () => {
+  test.setTimeout(900_000);
   const a = await createCard('Arming card');
   const b = await createCard('Waiting card');
   const c = await createCard('Red card');
   const d = await createCard('Base failure card one');
   const e = await createCard('Base failure card two');
   const f = await createCard('Card carrying a cancelled commit');
+  const g = await createCard('Card whose workstation stops offering the check');
   refs.arming = a.ref;
   refs.waiting = b.ref;
   refs.red = c.ref;
@@ -483,8 +485,10 @@ test('six merge cards reach Finalize; the project gets one confirmed unit suite'
   ids.baseOne = d.id;
   ids.baseTwo = e.id;
   ids.carrier = f.id;
+  refs.stranded = g.ref;
+  ids.stranded = g.id;
   // all built before the suite is confirmed: a confirmed suite adds handoff checks the toy repo cannot run
-  for (const ref of [a.ref, b.ref, c.ref, d.ref, e.ref, f.ref]) await atFinalize(ref);
+  for (const ref of [a.ref, b.ref, c.ref, d.ref, e.ref, f.ref, g.ref]) await atFinalize(ref);
   // one confirmed unit suite of the toy repo: what the merge check runs (set once the cards are built)
   const url = `/api/projects/${projectId}/integration-tests`;
   const settings = (await (await api.get(url)).json()).settings as Record<string, unknown>;
@@ -814,4 +818,140 @@ test('a card whose branch carries a cancelled card commit is tested, then refuse
   // the lane is not held by the refused card
   expect(await lane()).toMatchObject({ paused: false });
   expect(originMain()).toBe(before);
+});
+
+test('a lane whose workstation stops offering the check: the running job ends at once, the lane pauses with one Desk item naming the card and merge-check:1, nothing lands; when the workstation offers it again the lane goes on by itself', async () => {
+  test.setTimeout(360_000);
+  const x = { ref: refs.stranded, id: ids.stranded };
+  expect((await card(x.ref))?.stage).toBe('finalize');
+  expect(await lane()).toMatchObject({ paused: false });
+  const workstationId = (await (await api.get('/api/workstations')).json()).workstations[0].id as string;
+  const caps = async () =>
+    (
+      await q<{ capabilities: string[] }>(
+        'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
+        [workstationId],
+      )
+    )[0]?.capabilities ?? [];
+  const landCommands = async () =>
+    (
+      await q<{ n: number }>(
+        `SELECT count(*)::int AS n FROM runner_commands WHERE workstation_id=$1 AND type='mergecheck.land'`,
+        [workstationId],
+      )
+    )[0]?.n ?? 0;
+  const openPauseItems = async () =>
+    q<{ id: string; title: string; body: string; status: string }>(
+      `SELECT id, title, body, status FROM desk_items WHERE project_id=$1 AND subkind='merge_check_paused' AND status='open'`,
+      [projectId],
+    );
+  const itemsBefore = (await pauseItems()).length;
+  const landsBefore = await landCommands();
+  const before = originMain();
+
+  // the card's job is running on the workstation (the service holds it)
+  service.byRef.set(x.ref, 'hold');
+  await pressFinalize(x.ref);
+  await waitCard(x.ref, 'checking', (c) => c?.finalize_state === 'checking', 30_000);
+  const held = await waitJob('the held job of the card', (j) => j.merges.some((m) => m.ref === x.ref));
+  await waitFor(
+    'the entry testing',
+    () => entries(x.id),
+    (r) => r[0]?.status === 'testing',
+    30_000,
+  );
+
+  // the workstation stops offering the merge check
+  await q(
+    `UPDATE workstation_capabilities SET capabilities = array_remove(capabilities, 'merge-check:1') WHERE workstation_id=$1`,
+    [workstationId],
+  );
+  expect(await caps()).not.toContain('merge-check:1');
+
+  // the running job is ended now (not after its deadline), the entry is queued again, the lane is paused with one item
+  await waitFor(
+    'the lane paused for a workstation',
+    () =>
+      q<{ paused: boolean; pause_cause: string | null }>(
+        'SELECT paused, pause_cause FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2',
+        [projectId, repoId],
+      ),
+    (r) => r[0]?.paused === true && r[0]?.pause_cause === 'no_workstation',
+    60_000,
+  );
+  const ended = await q<{ status: string; verdict: string | null; reason_kind: string | null }>(
+    `SELECT status, verdict, reason_kind FROM merge_check_batches WHERE project_id=$1 AND $2 = ANY(card_ids)`,
+    [projectId, x.id],
+  );
+  expect(ended).toEqual([{ status: 'not_run', verdict: 'not_run', reason_kind: 'unavailable' }]);
+  expect((await entries(x.id))[0]?.status).toBe('queued');
+  const cancels = await q<{ payload: { jobId?: string } }>(
+    `SELECT payload FROM runner_commands WHERE workstation_id=$1 AND type='mergecheck.cancel'`,
+    [workstationId],
+  );
+  expect(cancels.map((c) => c.payload.jobId)).toContain(held.jobId);
+  const open = await openPauseItems();
+  expect(open).toHaveLength(1);
+  expect(open[0]?.title).toBe('The merge check of main waits for a workstation');
+  expect(open[0]?.body).toContain(x.ref);
+  expect(open[0]?.body).toContain('Merge Check Box');
+  expect(open[0]?.body).toContain('merge-check:1');
+  expect(open[0]?.body).toContain('Nothing lands untested');
+
+  // a late green answer of the ended job changes nothing; repeated sweeps add no item and land nothing
+  service.release(held.jobId, 'pass');
+  await page.waitForTimeout(15_000);
+  expect(await openPauseItems()).toHaveLength(1);
+  expect((await pauseItems()).length).toBe(itemsBefore + 1);
+  expect(await lane()).toMatchObject({ paused: true });
+  expect((await entries(x.id))[0]?.status).toBe('queued');
+  expect(jobsWith(x.ref)).toHaveLength(1);
+  expect(await landCommands()).toBe(landsBefore);
+  expect(originMain()).toBe(before);
+  expect(onOrigin(x.ref)).toBe(false);
+  expect((await card(x.ref))?.finalize_state).toBe('checking');
+
+  // the owner sees it on the Desk page
+  await page.goto('/desk');
+  await page.getByTestId('desk-list').getByRole('button', { name: open[0]?.title, exact: true }).click();
+  const article = page.getByRole('article', { name: open[0]?.title });
+  await expect(article).toBeVisible();
+  await expect(article).toContainText(x.ref);
+  await expect(article).toContainText('merge-check:1');
+  await page.screenshot({ path: shotPath('merge-check-no-workstation-desk.png'), fullPage: true });
+
+  // the workstation offers the merge check again: without any answer the lane goes on, the item closes, the card lands
+  service.byRef.set(x.ref, 'pass');
+  await q(
+    `UPDATE workstation_capabilities SET capabilities = array_append(capabilities, 'merge-check:1') WHERE workstation_id=$1`,
+    [workstationId],
+  );
+  await waitFor('the lane resumed by itself', lane, (l) => l?.paused === false, 60_000);
+  // closed by the system, not by an answer of the owner
+  const closed = await waitFor(
+    'the pause item closed',
+    () =>
+      q<{ status: string; answer_option: string | null; answered_by: unknown }>(
+        'SELECT status, answer_option, answered_by FROM desk_items WHERE id=$1',
+        [open[0]?.id],
+      ),
+    (r) => !!r[0] && r[0].status !== 'open',
+    30_000,
+  );
+  expect(closed[0]?.answer_option).not.toBe('fixed');
+  await waitCard(x.ref, 'done', (c) => c?.status === 'done', 180_000);
+  await waitFor(
+    'the entry landed',
+    () => entries(x.id),
+    (r) => r[0]?.status === 'landed',
+    30_000,
+  );
+  expect(onOrigin(x.ref)).toBe(true);
+  // it landed with the green job's tested tree, after a second job (the first one was ended)
+  const jobs = jobsWith(x.ref);
+  expect(jobs).toHaveLength(2);
+  const tested = service.jobs.get((jobs[1] as Job).jobId)?.view.result as { tested: { tree: string } };
+  expect(git(paths.origin, 'rev-parse', 'main^{tree}').trim()).toBe(tested.tested.tree);
+  expect(await openPauseItems()).toHaveLength(0);
+  expect((await pauseItems()).length).toBe(itemsBefore + 1);
 });
