@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { streamId } from '@aom/shared';
+import { decodeCursor, encodeCursor, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { consultationReportLines, unreportedConsultations } from '../src/ceo/consultation-report.ts';
 import { SYSTEM_ACTOR } from '../src/commands/common.ts';
@@ -227,6 +227,70 @@ describe('visibility and search', () => {
     expect(second.rows[0].id).not.toBe(first.rows[0]!.id);
     const wrong = await list(admin.cookie, `?limit=1&kind=group&cursor=${encodeURIComponent(first.next!)}`);
     expect(wrong.status).toBe(400);
+  });
+
+  it('walks every page and gets each consultation exactly once, newest first and by id at the same time', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i++)
+      ids.push(await answered(`Which pagewalkmarker step comes ${i}?`, `Step ${i}.`));
+    // Three of them opened at the same moment: the id decides their order.
+    await q(`UPDATE consultations SET opened_at = now() - interval '1 hour' WHERE id = ANY($1::uuid[])`, [
+      ids.slice(1, 4),
+    ]);
+    const expected = (
+      await q('SELECT id FROM consultations WHERE id = ANY($1::uuid[]) ORDER BY opened_at DESC, id DESC', [
+        ids,
+      ])
+    ).map((r) => r.id as string);
+    const reader = { kind: 'user' as const, userId: admin.id };
+    const walked: string[] = [];
+    const sizes: number[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < 10; pages++) {
+      const page = await searchConsultations(ctx().pool, orgId, reader, {
+        q: 'pagewalkmarker',
+        limit: 2,
+        cursor,
+      });
+      walked.push(...page.rows.map((r) => r.id));
+      sizes.push(page.rows.length);
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    expect(sizes).toEqual([2, 2, 2, 1]);
+    expect(new Set(walked).size).toBe(7);
+    expect([...walked].sort()).toEqual([...ids].sort());
+    expect(walked).toEqual(expected);
+  });
+
+  it('refuses a cursor made for other filters, an unreadable one and a tampered one', async () => {
+    const reader = { kind: 'user' as const, userId: admin.id };
+    const first = await searchConsultations(ctx().pool, orgId, reader, { q: 'pagewalkmarker', limit: 2 });
+    const next = first.next!;
+    expect(next).toBeTruthy();
+    const tamperedPos = decodeCursor(next)!;
+    tamperedPos[1] = 'not-a-uuid';
+    const tampered = encodeCursor(tamperedPos);
+    for (const [query, cursor] of [
+      [{ q: 'otherword', limit: 2 }, next],
+      [{ q: 'pagewalkmarker', kind: 'group' as const, limit: 2 }, next],
+      [{ q: 'pagewalkmarker', limit: 2 }, 'bogus'],
+      [{ q: 'pagewalkmarker', limit: 2 }, tampered],
+    ] as const)
+      await expect(
+        searchConsultations(ctx().pool, orgId, reader, { ...query, cursor }),
+      ).rejects.toMatchObject({
+        status: 400,
+        code: 'invalid_cursor',
+      });
+    for (const cursor of ['bogus', tampered]) {
+      const r = await list(admin.cookie, `?q=pagewalkmarker&limit=2&cursor=${encodeURIComponent(cursor)}`);
+      expect(r.status).toBe(400);
+    }
+    // A bad cursor is reported before a bad date.
+    await expect(
+      searchConsultations(ctx().pool, orgId, reader, { limit: 2, from: 'not a date', cursor: 'bogus' }),
+    ).rejects.toMatchObject({ code: 'invalid_cursor' });
   });
 
   it('has no edit or delete route', async () => {

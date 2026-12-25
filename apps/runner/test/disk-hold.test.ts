@@ -44,6 +44,7 @@ describe('low-disk stop limit before a shift', () => {
     const rej = await h!.server.waitFor('shift.rejected', (m) => m.shiftId === shiftId, 15_000);
     expect(rej.reason).toBe('busy');
     expect(rej.detail).toBe(HOLD);
+    expect(rej.atLimit).toBe('disk');
     expect(adapter.inputs).toHaveLength(0);
   });
 

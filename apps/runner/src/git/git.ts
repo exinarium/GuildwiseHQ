@@ -563,6 +563,12 @@ export async function revParse(cwd: string, ref: string): Promise<string | null>
   return r.exitCode === 0 ? r.stdout.trim() : null;
 }
 
+/** The tree of `rev` (a commit or a tree); null when this clone does not have it. Not `revParse`: that peels to a commit. */
+export async function revParseTree(cwd: string, rev: string): Promise<string | null> {
+  const r = await git(cwd, ['rev-parse', '--verify', '--quiet', `${rev}^{tree}`]);
+  return r.exitCode === 0 ? r.stdout.trim() : null;
+}
+
 export async function currentBranch(cwd: string): Promise<string | null> {
   const r = await git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
   return r.exitCode === 0 ? r.stdout.trim() : null;

@@ -106,6 +106,9 @@ const config = defineConfig({
     { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
     { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
+    // The merge check before finalize: its own user, a mock runner with a scripted merge-check service on its socket,
+    // project MCQ on the toy repo. Queue, pause and resume from the Desk page, landing of the tested tree, a red card.
+    { name: 'merge-check-queue', testMatch: 'merge-check-queue.spec.ts', dependencies: ['auth'] },
     { name: 'correct-compensation', testMatch: 'correct-compensation.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },
@@ -115,6 +118,7 @@ const config = defineConfig({
     { name: 'consultations', testMatch: 'consultations.spec.ts', dependencies: ['auth'] },
     // Agents ask each other: routing to who knows most, colleague → Ada → owner, a file order, a group, owner-only asks.
     { name: 'consultation-chain', testMatch: 'consultation-chain.spec.ts', dependencies: ['auth'] },
+    { name: 'consultations-paging', testMatch: 'consultations-paging.spec.ts', dependencies: ['auth'] },
     // Consultations in the audit log: search, read, visibility, redaction, the ledger link, the owner's report.
     { name: 'consultations-audit', testMatch: 'consultations-audit.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },

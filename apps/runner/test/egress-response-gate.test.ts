@@ -182,6 +182,7 @@ describe('startEgressProxy with a responseGate route', () => {
       return await startEgressProxy({
         socketPath,
         allowedHosts: ['up.test'],
+        resolve: async () => '127.0.0.1', // up.test is the local upstream: no DNS in the test
         routes: [
           {
             prefix: '/openai',
@@ -287,6 +288,7 @@ async function codexRoute(
   const started = await startEgressProxy({
     socketPath,
     allowedHosts: ['up.test'],
+    resolve: async () => '127.0.0.1', // up.test is the local upstream: no DNS in the test
     routes: [
       {
         prefix: '/openai',

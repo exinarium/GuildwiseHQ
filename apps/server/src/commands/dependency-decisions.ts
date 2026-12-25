@@ -37,7 +37,10 @@ interface Dependent {
   builtOnSha: string | null;
   viaCardId: string | null;
   viaRef: string | null;
-  /** No edge to the cancelled card: only the commit to exclude is recorded (it follows its own base card). */
+  /**
+   * No edge to the cancelled card and not built directly on it: only the commit to exclude is recorded (it follows its
+   * own base card's decision).
+   */
   exclusionOnly: boolean;
 }
 
@@ -61,7 +64,11 @@ async function carriedCommit(
   return { sha: onA?.stack_base_sha ?? null, viaCardId: b.stack_base_card_id, viaRef: via?.ref ?? null };
 }
 
-/** The open cards affected by cancelling `a`: those that depend on it, and those whose branch carries its commit. */
+/**
+ * The open cards affected by cancelling `a`: those that depend on it, and those whose branch carries its commit. A card
+ * built directly on `a`'s branch needs a decision even without an edge (the edge was removed after it was stacked, or
+ * `a` was split); a card that carries `a`'s commit only through its own base card follows that card's decision.
+ */
 export async function dependentsOf(
   db: Queryable,
   a: Row,
@@ -87,7 +94,7 @@ export async function dependentsOf(
       builtOnSha: carried.sha,
       viaCardId: carried.viaCardId,
       viaRef: carried.viaRef,
-      exclusionOnly: !b.has_edge,
+      exclusionOnly: !b.has_edge && b.stack_base_card_id !== a.id,
     });
   }
   return out;
@@ -142,89 +149,145 @@ export async function dependentsDecisionEvents(
   if (a.merged_into_working_at || a.status === 'done' || a.status === 'cancelled') return [];
   if (opts.cause === 'project_archived' || opts.cause === 'project_converted') return [];
   const out: AppendInput[] = [];
-  for (const d of await dependentsOf(tx, a, opts.alsoCancelling)) {
-    const b = d.card;
-    const decisionId = randomUUID();
-    out.push({
-      streamId: streamId.card(b.id),
-      event: {
-        type: 'DependencyDecisionOpened',
-        payload: {
-          decisionId,
-          cardId: b.id,
-          cancelledCardId: a.id,
-          kind: d.kind,
-          builtOnSha: d.builtOnSha,
-          viaCardId: d.viaCardId,
-          ...(d.exclusionOnly ? { exclusionOnly: true } : {}),
-        },
+  for (const d of await dependentsOf(tx, a, opts.alsoCancelling))
+    out.push(...(await decisionEventsFor(ctx, tx, a, d)));
+  return out;
+}
+
+/**
+ * The events of one dependent card `d` of the cancelled card `a`: its `DependencyDecisionOpened`, and unless it is
+ * exclusion-only, the pinned `dependency_cancelled` question for Ada and the thread note (else only a note).
+ */
+async function decisionEventsFor(ctx: Ctx, tx: Tx, a: Row, d: Dependent): Promise<AppendInput[]> {
+  const out: AppendInput[] = [];
+  const b = d.card;
+  const decisionId = randomUUID();
+  out.push({
+    streamId: streamId.card(b.id),
+    event: {
+      type: 'DependencyDecisionOpened',
+      payload: {
+        decisionId,
+        cardId: b.id,
+        cancelledCardId: a.id,
+        kind: d.kind,
+        builtOnSha: d.builtOnSha,
+        viaCardId: d.viaCardId,
+        ...(d.exclusionOnly ? { exclusionOnly: true } : {}),
       },
-      actor: SYSTEM_ACTOR,
-      scope: projectScope(b.org_id, b.project_id),
-    });
-    if (d.exclusionOnly) {
-      out.push(
-        cardMessage(
-          b,
-          { kind: 'system' },
-          'system',
-          `${a.ref} (${a.title}) was cancelled. ${b.ref} is built on ${d.viaRef ?? 'a card'} that carries ${a.ref}'s commit ${d.builtOnSha?.slice(0, 12)}: that commit never lands through ${b.ref}.`,
-        ),
-      );
-      continue;
-    }
-    const { route, ceoHold, note } = await adaFirstRoute(ctx, tx, b);
-    const carries = d.builtOnSha
-      ? ` ${b.ref}'s branch carries ${a.ref}'s commit ${d.builtOnSha.slice(0, 12)}${d.viaRef ? ` (through ${d.viaRef})` : ''}; it never lands.`
-      : '';
+    },
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(b.org_id, b.project_id),
+  });
+  if (d.exclusionOnly) {
     out.push(
-      {
-        streamId: streamId.desk(decisionId),
-        event: {
-          type: 'QuestionRaised',
-          payload: {
-            deskItemId: decisionId,
-            cardId: b.id,
-            projectId: b.project_id,
-            askedBy: { kind: 'system' },
-            doing: `${a.ref} (${a.title}) was cancelled`,
-            question: `${b.ref} (${b.title}) depends on ${a.ref} (${DEPENDENCY_KIND_LABEL[d.kind]}), which was cancelled.${carries} How does ${b.ref} go on?`,
-            options: decisionOptions({ ref: String(a.ref) }, !!d.builtOnSha),
-            blocking: false,
-            routedTo: route.routedTo,
-            ...(route.routedAgentId ? { routedAgentId: route.routedAgentId } : {}),
-            chainLevel: route.level,
-            ...(ceoHold ? { triage: ceoHold } : {}),
-            topic: 'order',
-            subkind: DEPENDENCY_CANCELLED_SUBKIND,
-            dedupLedgerIds: [],
-            affectedCardIds: [b.id, a.id],
-            pinned: true,
-            data: {
-              cancelledCardId: a.id,
-              cancelledRef: a.ref,
-              cancelledTitle: a.title,
-              kind: d.kind,
-              builtOnSha: d.builtOnSha,
-              viaRef: d.viaRef,
-            },
-          },
-        },
-        actor: SYSTEM_ACTOR,
-        scope: projectScope(b.org_id, b.project_id),
-      },
       cardMessage(
         b,
         { kind: 'system' },
         'system',
-        `${a.ref} (${a.title}), which ${b.ref} depends on, was cancelled.${carries} ${b.ref} waits for a decision: drop the dependency, rebuild from the working branch, wait for a replacement or cancel. ${
-          b.claim_id ? 'The running shift finishes; the next stage waits. ' : ''
-        }${note}`,
-        { deskItemId: decisionId },
+        `${a.ref} (${a.title}) was cancelled. ${b.ref} is built on ${d.viaRef ?? 'a card'} that carries ${a.ref}'s commit ${d.builtOnSha?.slice(0, 12)}: that commit never lands through ${b.ref}.`,
       ),
     );
+    return out;
   }
+  const { route, ceoHold, note } = await adaFirstRoute(ctx, tx, b);
+  const carries = d.builtOnSha
+    ? ` ${b.ref}'s branch carries ${a.ref}'s commit ${d.builtOnSha.slice(0, 12)}${d.viaRef ? ` (through ${d.viaRef})` : ''}; it never lands.`
+    : '';
+  out.push(
+    {
+      streamId: streamId.desk(decisionId),
+      event: {
+        type: 'QuestionRaised',
+        payload: {
+          deskItemId: decisionId,
+          cardId: b.id,
+          projectId: b.project_id,
+          askedBy: { kind: 'system' },
+          doing: `${a.ref} (${a.title}) was cancelled`,
+          question: `${b.ref} (${b.title}) depends on ${a.ref} (${DEPENDENCY_KIND_LABEL[d.kind]}), which was cancelled.${carries} How does ${b.ref} go on?`,
+          options: decisionOptions({ ref: String(a.ref) }, !!d.builtOnSha),
+          blocking: false,
+          routedTo: route.routedTo,
+          ...(route.routedAgentId ? { routedAgentId: route.routedAgentId } : {}),
+          chainLevel: route.level,
+          ...(ceoHold ? { triage: ceoHold } : {}),
+          topic: 'order',
+          subkind: DEPENDENCY_CANCELLED_SUBKIND,
+          dedupLedgerIds: [],
+          affectedCardIds: [b.id, a.id],
+          pinned: true,
+          data: {
+            cancelledCardId: a.id,
+            cancelledRef: a.ref,
+            cancelledTitle: a.title,
+            kind: d.kind,
+            builtOnSha: d.builtOnSha,
+            viaRef: d.viaRef,
+          },
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(b.org_id, b.project_id),
+    },
+    cardMessage(
+      b,
+      { kind: 'system' },
+      'system',
+      `${a.ref} (${a.title}), which ${b.ref} depends on, was cancelled.${carries} ${b.ref} waits for a decision: drop the dependency, rebuild from the working branch, wait for a replacement or cancel. ${
+        b.claim_id ? 'The running shift finishes; the next stage waits. ' : ''
+      }${note}`,
+      { deskItemId: decisionId },
+    ),
+  );
   return out;
+}
+
+/** The stacked cards whose base card was cancelled and that have no open or taken decision on it. */
+const stackCancelledSql = (c: string): string => `
+  ${c}.status NOT IN ('done','cancelled') AND sb.status = 'cancelled' AND sb.merged_into_working_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM dependency_decisions x WHERE x.card_id = ${c}.id AND x.cancelled_card_id = sb.id
+                    AND x.state IN ('open','decided'))`;
+
+/**
+ * A stacked card whose base card is cancelled and that has no open or taken decision on it (the base was cancelled
+ * before decisions existed, or by a path that opened none): opens the decision now, exactly as a cancel does, so the
+ * card shows why it waits and Ada is woken once. Idempotent: the decision row is the record; each card is re-read under
+ * a row lock. A paused project waits until it is resumed (its wakes are held). Never moves, merges or restacks anything:
+ * the card stays held. Run by the dispatcher after the stack pass. Returns how many decisions it opened.
+ */
+export async function stackCancelledPass(ctx: Ctx): Promise<number> {
+  const due = await rows<{ id: string }>(
+    ctx.pool,
+    `SELECT c.id FROM cards c
+       JOIN cards sb ON sb.id = c.stack_base_card_id
+       JOIN projects p ON p.id = c.project_id AND p.status = 'active' AND p.paused_at IS NULL
+      WHERE ${stackCancelledSql('c')}
+      ORDER BY c.number LIMIT 20`,
+  );
+  let opened = 0;
+  for (const { id } of due) {
+    const done = await withAppendTx(ctx.pool, async (tx) => {
+      const b = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE SKIP LOCKED', [id]);
+      if (!b?.stack_base_card_id) return false;
+      const still = await one(
+        tx,
+        `SELECT sb.* FROM cards c JOIN cards sb ON sb.id = c.stack_base_card_id
+           JOIN projects p ON p.id = c.project_id AND p.status = 'active' AND p.paused_at IS NULL
+          WHERE c.id = $1 AND ${stackCancelledSql('c')}`,
+        [id],
+      );
+      if (!still) return false;
+      const d = (await dependentsOf(tx, still)).find((x) => x.card.id === id);
+      if (!d) return false;
+      const events = await decisionEventsFor(ctx, tx, still, d);
+      if (!events.length) return false;
+      await ctx.store.append(events, { tx });
+      return true;
+    });
+    if (done) opened++;
+  }
+  return opened;
 }
 
 /** Who answered a `dependency_cancelled` question. */

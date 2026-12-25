@@ -28,6 +28,8 @@ export const DependencyWaitLineSchema = z.object({
   deskItemId: z.uuid().optional(),
   /** `decision` only: the rebuild of the card's branch without the cancelled card's commit failed; the owner decides. */
   rebuildFailed: z.boolean().optional(),
+  /** `decision` only: the cancelled card is the base card this card's branch is built on. */
+  builtOn: z.boolean().optional(),
 });
 export type DependencyWaitLine = z.infer<typeof DependencyWaitLineSchema>;
 
@@ -68,11 +70,15 @@ export function elapsedText(from: Date | string, now: Date): string {
 
 /** The text of one wait line: "GWP-611 to pass review (needs the code)". */
 export function dependencyWaitLineText(
-  l: Pick<DependencyWaitLine, 'ref' | 'kind' | 'awaited' | 'actsAs' | 'rebuildFailed'>,
+  l: Pick<DependencyWaitLine, 'ref' | 'kind' | 'awaited' | 'actsAs' | 'rebuildFailed' | 'builtOn'>,
 ): string {
   const kind = DEPENDENCY_KIND_LABEL[l.kind];
   switch (l.awaited) {
     case 'decision':
+      if (l.builtOn)
+        return l.rebuildFailed
+          ? `a decision on ${l.ref}: the base card was cancelled (this branch is built on it; the branch rebuild failed; the owner decides)`
+          : `a decision on ${l.ref}: the base card was cancelled (this branch is built on it; Ada decides)`;
       return l.rebuildFailed
         ? `a decision on cancelled ${l.ref} (the branch rebuild failed; the owner decides)`
         : `a decision on cancelled ${l.ref} (Ada decides)`;

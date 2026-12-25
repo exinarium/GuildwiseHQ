@@ -103,6 +103,8 @@ export async function baFinalizeEvents(
     action?: FinalizeAction | undefined;
     note: string;
     checklist?: RequirementChecklist | undefined;
+    /** The server clock: the merge-check entry and the lane's arming job are stamped and timed with it. */
+    now: Date;
   },
 ): Promise<BaFinalize> {
   const { card, agent } = input;
@@ -214,7 +216,7 @@ export async function baFinalizeEvents(
       { requestedBy: agent.id, actor, by },
       (waiver) =>
         `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
-      { expectedSha: check.expectedSha },
+      { expectedSha: check.expectedSha, now: input.now },
     );
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -225,6 +227,13 @@ export async function baFinalizeEvents(
       ok: true,
       events,
       message: 'Recorded. A large merge needs the manager: the approval is on the desk. Finish now.',
+      action,
+    };
+  if (tail.state === 'checking')
+    return {
+      ok: true,
+      events,
+      message: `Recorded. ${card.ref} is in the merge check queue; it lands when the check is green. Finish now.`,
       action,
     };
   return {

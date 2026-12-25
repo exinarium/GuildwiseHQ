@@ -46,6 +46,23 @@ describe('dependency wait text', () => {
       dependencyWaitLineText({ ref: 'GWP-3', kind: 'code', awaited: 'decision', rebuildFailed: true }),
     ).toBe('a decision on cancelled GWP-3 (the branch rebuild failed; the owner decides)');
   });
+  it('names the cancelled card as the base card the branch is built on', () => {
+    expect(dependencyWaitLineText({ ref: 'GWP-3', kind: 'code', awaited: 'decision', builtOn: true })).toBe(
+      'a decision on GWP-3: the base card was cancelled (this branch is built on it; Ada decides)',
+    );
+    expect(
+      dependencyWaitLineText({
+        ref: 'GWP-3',
+        kind: 'code',
+        awaited: 'decision',
+        builtOn: true,
+        rebuildFailed: true,
+      }),
+    ).toBe(
+      'a decision on GWP-3: the base card was cancelled (this branch is built on it; the branch rebuild failed; the owner decides)',
+    );
+  });
+
   it('elapsed time', () => {
     expect(elapsedText('2026-12-24T16:06:30Z', now)).toBe('under a minute');
     expect(elapsedText('2026-12-24T15:55:00Z', now)).toBe('12 min');

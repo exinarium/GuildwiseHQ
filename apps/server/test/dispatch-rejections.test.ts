@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { rejectionLimitOf } from '../src/commands/shifts.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { cardRow, pipeline } from './helpers/pipeline.ts';
@@ -135,10 +136,14 @@ describe('a shift refused as busy', () => {
       delete conn().busyUntil; // the hold of the previous refusal, so the next offer is made
       await reject('Bea', 'busy', { detail: '1 shifts already running (limit 1)', capacity: CAPACITY });
     }
-    const rows = await q(`SELECT rejection_reason, rejection_code FROM shifts WHERE card_id=$1`, [card.id]);
+    const rows = await q(
+      `SELECT rejection_reason, rejection_code, rejection_limit FROM shifts WHERE card_id=$1`,
+      [card.id],
+    );
     expect(rows).toHaveLength(4);
     for (const s of rows) {
       expect(s.rejection_code).toBe('busy');
+      expect(s.rejection_limit).toBe('shifts'); // an older runner: busy with its capacity is the shift limit
       expect(s.rejection_reason).toContain('already running');
     }
     const c = await cardRow(card.id);
@@ -157,6 +162,18 @@ describe('a shift refused as busy', () => {
     expect(conn().busyUntil).toBeUndefined();
     await dispatch();
     expect(r.of('shift.start').length).toBe(starts + 1);
+  });
+});
+
+describe('rejectionLimitOf', () => {
+  it('atLimit wins; the older-runner rules; null when it is not a limit', () => {
+    expect(rejectionLimitOf({ reason: 'worktree_failed', atLimit: 'disk' }, true)).toBe('disk');
+    expect(rejectionLimitOf({ reason: 'busy', atLimit: 'shifts' }, false)).toBe('shifts');
+    expect(rejectionLimitOf({ reason: 'busy', capacity: { limit: 1 } }, false)).toBe('shifts');
+    expect(rejectionLimitOf({ reason: 'busy' }, false)).toBe('unreported');
+    expect(rejectionLimitOf({ reason: 'busy', capacity: { limit: 1 } }, true)).toBeNull();
+    expect(rejectionLimitOf({ reason: 'busy' }, true)).toBeNull();
+    expect(rejectionLimitOf({ reason: 'worktree_failed' }, false)).toBeNull();
   });
 });
 

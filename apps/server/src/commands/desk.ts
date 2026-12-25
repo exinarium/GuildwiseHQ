@@ -73,6 +73,7 @@ import { continueIntake, mappingAnsweredEvents } from './intake.ts';
 import { batchAnsweredEvents, batchDismissedEvents } from './intake-batch.ts';
 import { editLedgerEntry } from './ledger.ts';
 import { findNearDuplicate } from './ledger-checks.ts';
+import { advanceLanes, laneResumedEvents, MERGE_CHECK_PAUSED_SUBKIND } from './merge-check-queue.ts';
 import { needsSplitAnswered } from './needs-split.ts';
 import { resolveOutboundIn } from './outbox.ts';
 import { relayAuthoredBundles } from './pack-authoring.ts';
@@ -137,6 +138,7 @@ export async function answerDeskItem(
     batchQueued?: boolean;
     item?: Row;
     backlogTriage?: Awaited<ReturnType<typeof backlogTriageAnswered>>;
+    laneResumed?: boolean;
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
@@ -297,6 +299,12 @@ export async function answerDeskItem(
       events.push(...b.events);
       if (b.hygieneForRepo) after.hygieneRepo = b.hygieneForRepo;
     }
+    // A paused merge check ("It is fixed: test again"): the lane goes on; the waiting cards are tested after the commit.
+    if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) {
+      const resumed = await laneResumedEvents(tx, item);
+      events.push(...resumed);
+      after.laneResumed = resumed.length > 0;
+    }
     await ctx.store.append(events, { tx });
     // The tester loop: each option of that question performs its action (bug card, back to the tester, cancel).
     await testerLoopAnswered(ctx, tx, item, req.optionId, req.answer, {
@@ -362,6 +370,8 @@ export async function answerDeskItem(
   if (after.mapped) continueIntake(ctx, after.mapped.intake, after.mapped.projectKey);
   if (after.batchQueued) ctx.services.dispatcher.trigger();
   if (after.hygieneRepo) await runHygieneForConfirmedRepo(ctx, after.hygieneRepo);
+  if (after.laneResumed)
+    await advanceLanes(ctx).catch((err) => ctx.log.warn({ err }, 'merge-check lanes not advanced'));
   // The CEO learns from the owner's own answers (training observation, pattern candidates) and keeps a rule on request.
   const ans = after.item;
   if (ans && (await orgRoleOf(ctx.pool, user.id, ans.org_id)) === 'owner') {
@@ -673,6 +683,13 @@ async function closeLockedItemIn(
     // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
     // request must still be failed; the same request goes to the owner's workstation again.
     after.workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
+  } else if (
+    item.kind === 'escalation' &&
+    item.subkind === MERGE_CHECK_PAUSED_SUBKIND &&
+    (resolution === 'approved' || resolution === 'acknowledged')
+  ) {
+    // "It is fixed: test again": the lane goes on; the waiting cards are tested (advanceLanes below)
+    await ctx.store.append(await laneResumedEvents(tx, item), { tx });
   } else if (item.kind === 'escalation' && item.subkind === 'vault_conflict' && resolution !== 'dismissed') {
     if (resolution !== 'acknowledged')
       throw badRequest('wrong_resolution', 'a vault conflict is acknowledged once you have resolved it');
@@ -826,6 +843,8 @@ async function afterClose(
       resolution === 'approved' ? 'approved' : 'rejected',
     ).catch(() => undefined);
   if (workstationToDeliver) await ctx.services.gateway.deliverPending(workstationToDeliver);
+  // a merge approved on the desk may have entered the merge-check queue
+  void advanceLanes(ctx).catch((err) => ctx.log.warn({ err }, 'merge-check lanes not advanced'));
   // The kept release ref cleanup after a Dismiss: delivered without waiting, Dismiss never depends on the runner.
   for (const ws of cleanupWorkstations)
     void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);

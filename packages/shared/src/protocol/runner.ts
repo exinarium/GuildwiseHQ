@@ -170,6 +170,12 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import {
+  MergeCheckCancelPayloadSchema,
+  MergeCheckLandPayloadSchema,
+  MergeCheckProgressPayloadSchema,
+  MergeCheckRunPayloadSchema,
+} from '../runs/merge-check-commands.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
@@ -401,6 +407,15 @@ export const WorktreeSpecSchema = z.object({
       baseSha: z.string().min(7).max(64),
       /** The base card landed: the branch must contain origin's working tip instead (the conflict build). */
       landed: z.boolean().optional(),
+      /**
+       * The conflict build of a stacked card: the base card's recorded head the builder merges (its content is trusted
+       * for the builder end-to-end rule). Absent: not a conflict build, its target is the working branch, or an older
+       * server.
+       */
+      mergeOnto: z
+        .string()
+        .regex(/^[0-9a-f]{40,64}$/)
+        .optional(),
     })
     .optional(),
 });
@@ -1619,6 +1634,11 @@ export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
 export const CONSULT_CHAIN_CAPABILITY = 'consult-chain:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
+/** Announced by a runner that names the capacity limit with every refusal caused by one (`shift.rejected.atLimit`). */
+export const REJECT_LIMIT_CAPABILITY = 'reject-limit:1';
+/** The capacity limits a runner names in `shift.rejected.atLimit`: the shift limit (also the CEO and consultation slots) and the disk-space hold. */
+export const SHIFT_REJECT_LIMITS = ['shifts', 'disk'] as const;
+export type ShiftRejectLimit = (typeof SHIFT_REJECT_LIMITS)[number];
 /** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */
 export const HELD_DENY_CAPABILITY = 'approvals.deny';
 /**
@@ -1883,6 +1903,9 @@ export const RunnerCommandNameSchema = z.enum([
   'postmerge.run',
   'testrun.request',
   'testrun.cancel',
+  'mergecheck.run',
+  'mergecheck.cancel',
+  'mergecheck.land',
   'suite.run',
   'suite.cancel',
   'deploy.hostkey',
@@ -2086,6 +2109,10 @@ export const CommandPayloadSchemas = {
   /** Named test files of a card, asked for by an agent in a shift, through the merge-check service (`agent-test-run:1`). */
   'testrun.request': AgentTestRunPayloadSchema,
   'testrun.cancel': z.object({ runId: z.uuid() }),
+  /** The merge-check queue (`merge-check:1`, `merge-check-land:1`): run a job in the service, cancel it, land the tested chain. */
+  'mergecheck.run': MergeCheckRunPayloadSchema,
+  'mergecheck.cancel': MergeCheckCancelPayloadSchema,
+  'mergecheck.land': MergeCheckLandPayloadSchema,
   /** The whole end-to-end suite of a regression, in batches, in a test copy (`suite-job:1`). */
   'suite.run': SuiteJobPayloadSchema,
   'suite.cancel': z.object({ jobId: z.uuid() }),
@@ -2467,6 +2494,11 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
   shiftId: z.uuid(),
   reason: ShiftRejectReasonSchema,
   detail: z.string().optional(),
+  /**
+   * Additive (`reject-limit:1`): the refusal is a capacity limit doing its work (the workstation is full), not a fault.
+   * A string on the wire so a limit named later still parses on an older server; the known values are SHIFT_REJECT_LIMITS.
+   */
+  atLimit: z.string().min(1).max(40).optional(),
   /** With `reason: 'devops_blocked'` (or `internal` from a runner that does not know the server parks): what is missing. */
   devopsBlocked: DevopsBlockedSchema.optional(),
   /**
@@ -2919,6 +2951,8 @@ export const TestRunProgressSchema = msg('testrun.progress', {
   state: z.enum(['queued', 'running']),
   position: z.number().int().min(0).nullable(),
 });
+/** The merge-check service started a queued job (best effort, not acked). */
+export const MergeCheckProgressSchema = msg('mergecheck.progress', MergeCheckProgressPayloadSchema.shape);
 /** A regression suite job started, planned its batches, or began or finished one (best effort, not acked). */
 export const SuiteJobProgressSchema = msg('suite.progress', SuiteJobProgressPayloadSchema.shape);
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
@@ -3621,6 +3655,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   CiProgressSchema,
   PostMergeProgressSchema,
   TestRunProgressSchema,
+  MergeCheckProgressSchema,
   SuiteJobProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,

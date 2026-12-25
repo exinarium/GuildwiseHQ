@@ -389,6 +389,13 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'ci.progress': { ...env('ci.progress'), runId: U.d, phase: 'started' },
   'postmerge.progress': { ...env('postmerge.progress'), runId: U.d, phase: 'started' },
   'testrun.progress': { ...env('testrun.progress'), runId: U.d, state: 'queued', position: 0 },
+  'mergecheck.progress': {
+    ...env('mergecheck.progress'),
+    jobId: U.d,
+    phase: 'started',
+    baseSha: 'b'.repeat(40),
+    jobLimitMin: 120,
+  },
   'suite.progress': { ...env('suite.progress'), jobId: U.d, phase: 'started' },
   'token.rotate': { ...env('token.rotate') },
   'storage.report': {

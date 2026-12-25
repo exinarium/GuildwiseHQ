@@ -323,15 +323,24 @@ test('AC2: the BA proposes a phase with two cards in an intake; the manager conf
   await expect(page.getByTestId('phase-chip')).toHaveCount(2, { timeout: 15_000 });
 });
 
-test('AC3: both cards finish; the BA reports the phase on the desk with the merge commits; the manager adds a custom item and approves', async () => {
-  // PHS-1 and PHS-2 are built, reviewed, tested and merged by the mock agents
+let merges: { ref: string; commit: string }[] = [];
+
+test('AC3: both cards finish and the BA reports the phase with the merge commits', async () => {
+  // PHS-1 and PHS-2 are built, reviewed, tested and merged by the mock agents; on a loaded machine that takes minutes.
+  // This test has its own budget, a little above the wait, so a slow merge fails here with its own message and never
+  // eats the budget of the dialog steps in the next test.
+  test.setTimeout(250_000);
+  const started = Date.now();
   await phaseWhen('PHS-P1', 'waiting for approval', (x) => x?.status === 'awaiting_approval', 240_000);
-  const merges = await q<{ ref: string; commit: string }>(
+  test.info().annotations.push({ type: 'phase-wait-ms', description: String(Date.now() - started) });
+  merges = await q<{ ref: string; commit: string }>(
     `SELECT c.ref, c.finalize_result->>'mergeCommit' AS commit FROM cards c JOIN phases p ON p.id = c.phase_id WHERE p.ref='PHS-P1' ORDER BY c.number`,
   );
   expect(merges).toHaveLength(2);
   for (const m of merges) expect(m.commit).toMatch(/^[0-9a-f]{40}$/);
+});
 
+test('AC3: the manager adds a custom item on the desk and approves', async () => {
   await page.goto('/desk');
   const item = page.getByRole('article', {
     name: /PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/,
@@ -348,8 +357,13 @@ test('AC3: both cards finish; the BA reports the phase on the desk with the merg
   // edit while deciding: add a custom item the BA does itself
   await item.getByTestId('phase-edit-followups').click();
   const dialog = page.getByTestId('edit-followups-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('followup-2')).toBeVisible();
+  await expect(dialog.getByTestId('followup-3')).toHaveCount(0);
   await dialog.getByTestId('add-custom').click();
-  await dialog.getByLabel('Instruction').fill('[ba] Write the release notes');
+  await expect(dialog.getByTestId('followup-3')).toBeVisible();
+  await dialog.getByTestId('followup-3').getByLabel('Instruction').fill('[ba] Write the release notes');
+  await expect(dialog.getByTestId('save-followups')).toBeEnabled();
   await dialog.getByTestId('save-followups').click();
   await expect(dialog).toHaveCount(0);
   await expect(item.getByTestId('followup-3')).toContainText('[ba] Write the release notes');

@@ -90,6 +90,10 @@ import {
   MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
+  MERGE_CHECK_CAPABILITY,
+  MERGE_CHECK_LAND_CAPABILITY,
+  type MergeCheckLandPayload,
+  type MergeCheckLandResult,
   normalizeRemoteUrl,
   OFFICE_ONLY_CAPABILITY,
   OFFICE_ONLY_ERROR,
@@ -126,6 +130,7 @@ import {
   QUESTION_CONTINUE_CAPABILITY,
   READONLY_DESIGN_CAPABILITY,
   RECIPE_FILES_CAPABILITY,
+  REJECT_LIMIT_CAPABILITY,
   RELAY_FEATURE,
   RELAY_FORGE_HINT_FEATURE,
   RELEASE_DOCS_PREP_ASSISTANT_PACK_CAPABILITY,
@@ -367,11 +372,19 @@ import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
 import { BranchMoves, recordBranchMove, setBranchMoves } from './git/branch-moves.ts';
 import { readCiSources } from './git/ci-sources.ts';
-import { type CompletionInput, executeCompletion } from './git/completion.ts';
+import { type CompletionInput, executeCompletion, landChain } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder, setEmptyRefLog } from './git/git.ts';
+import {
+  branchMoveLine,
+  git,
+  originAuth,
+  originTip,
+  setBranchMoveLog,
+  setBranchMoveRecorder,
+  setEmptyRefLog,
+} from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -447,6 +460,7 @@ import {
   reportOf,
 } from './mcp/plugins.ts';
 import { MergeCheckClient } from './merge-check/client.ts';
+import { cloneTreeOf, MergeCheckCommands } from './merge-check/command.ts';
 import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
@@ -870,6 +884,8 @@ export class Runner {
   readonly postMerge: PostMergeRuns;
   /** An agent's named test files through the merge-check service (`testrun.request`). */
   readonly agentTestRuns: AgentTestRuns;
+  /** The merge-check queue's jobs (`mergecheck.run`, `mergecheck.cancel`) in this workstation's merge-check service. */
+  readonly mergeChecks: MergeCheckCommands;
   /** A regression's whole end-to-end suite in batches (`suite.run`): one at a time, outside the agent sandbox. */
   readonly suiteJobs: SuiteJobs;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
@@ -1848,6 +1864,7 @@ export class Runner {
       redact: redactSecrets,
       send: (type, payload) => void this.client.send(type as never, payload as never),
     });
+    this.mergeChecks = this.createMergeCheckCommands();
     this.suiteJobs = this.createSuiteJobs();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
@@ -3689,6 +3706,7 @@ export class Runner {
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
+        REJECT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
         DISK_GUARD_CAPABILITY,
         HOUSEKEEPING_CAPABILITY,
@@ -3744,6 +3762,11 @@ export class Runner {
         POST_MERGE_UNITS_CAPABILITY,
         // Runs an agent's named test files of its card in the merge-check service (`testrun.request`)
         AGENT_TEST_RUN_CAPABILITY,
+        // Runs merge-check jobs in this computer's merge-check service (`mergecheck.run`) and lands a tested chain in one
+        // push (`mergecheck.land`); only where the service is installed (its socket exists)
+        ...(platform() === 'linux' && existsSync(mergeCheckSocket(this.paths.root))
+          ? [MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY]
+          : []),
         // Runs a regression's whole end-to-end suite in batches (`suite.run`) in a test copy, Linux and macOS (run-step sandbox)
         ...(platform() === 'linux' || platform() === 'darwin'
           ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY]
@@ -5863,6 +5886,79 @@ export class Runner {
     });
   }
 
+  /** `mergecheck.run`: the job goes to the merge-check service over its socket; the base is origin's tip in the clone. */
+  private createMergeCheckCommands(): MergeCheckCommands {
+    return new MergeCheckCommands({
+      service: new MergeCheckClient(mergeCheckSocket(this.paths.root)),
+      originTip: async (remote, branch) => {
+        const repo = await this.findRepo(remote);
+        if (!repo) return { why: `no local clone for ${remote}` };
+        const a = await originAuth(repo.localPath, this.scopeFor(null).auth).catch(() => null);
+        if (a) await git(repo.localPath, [...a.args, 'fetch', '--', 'origin', branch], { env: a.env });
+        const sha = await originTip(repo.localPath, branch, a ?? undefined);
+        return sha ? { sha } : { why: `origin has no branch ${branch}` };
+      },
+      treeOf: cloneTreeOf((n) => this.findRepo(n)),
+      progress: (p) => void this.client.send('mergecheck.progress' as never, p as never),
+    });
+  }
+
+  /**
+   * `mergecheck.land`: lands exactly the tested chain (GWP-592 section 4.7). Each card is checked as a finalize would,
+   * with the same credentials and worktree hold, but not rebased; one push of the final merge commit.
+   */
+  private async landMergeChecked(p: MergeCheckLandPayload): Promise<MergeCheckLandResult> {
+    const first = p.cards[0]!.finalize;
+    const answer = (error: string): MergeCheckLandResult => ({
+      landingId: p.landingId,
+      cards: [{ cardId: first.cardId, ok: false, action: 'merge', error }],
+    });
+    const repo = await this.findRepo(first.remoteUrlNormalized);
+    if (!repo) return answer(`no local clone for ${first.remoteUrlNormalized}`);
+    const cards = [];
+    for (const c of p.cards) {
+      const f = c.finalize;
+      const scope = this.scopeFor(f.postAs);
+      const sshRefusal = appOriginRefusal(scope, repo.remoteUrl);
+      if (sshRefusal) return answer(sshRefusal);
+      const input: CompletionInput = {
+        payload: f,
+        repoPath: repo.localPath,
+        appProbe: this.appProbe,
+        worktreePath: this.paths.worktreePath(f.projectKey, f.ref, f.projectId),
+        worktreesDir: this.paths.worktrees,
+        integrationDir: this.paths.integration,
+        ledger: BranchLedger.forRoot(this.paths.root, (m) => this.log.warn(m)),
+        pr: this.opts.prCreator ?? forgePrCreator(scope.forgeEnv),
+        auth: scope.auth,
+        renew: scope.renew,
+        rules:
+          this.opts.branchRules ??
+          ((cwd, branch, forge) => branchRulesFor(scope.forgeEnv, cwd, branch, forge)),
+      };
+      cards.push({ input, sha: c.sha });
+    }
+    const r = await landChain({
+      baseSha: p.baseSha,
+      tree: p.tree,
+      cards,
+      hold: (card, fn) => withWorktreeHeld(card.input.worktreePath, 'finalize', fn),
+    });
+    if (r.cards.some((c) => c.ok))
+      void this.sync.sync({
+        repoId: first.repoId,
+        remoteUrlNormalized: first.remoteUrlNormalized,
+        workingBranch: first.baseBranch,
+      });
+    return {
+      landingId: p.landingId,
+      ...(r.baseMoved ? { baseMoved: true } : {}),
+      ...(r.baseNow ? { baseNow: r.baseNow } : {}),
+      ...(r.treeMismatch ? { treeMismatch: true } : {}),
+      cards: r.cards.map((c, i) => ({ ...c, cardId: p.cards[(r.firstIndex ?? 0) + i]!.finalize.cardId })),
+    };
+  }
+
   /** `suite.run`: launches go through `RunManager.suiteLaunch`, never the agent's sandbox. */
   private createSuiteJobs(): SuiteJobs {
     const cfg = this.opts.config;
@@ -7076,6 +7172,15 @@ export class Runner {
       } else if (command === 'testrun.cancel') {
         const { runId } = CommandPayloadSchemas['testrun.cancel'].parse(payload);
         done(true, { cancelled: await this.agentTestRuns.cancel(runId) });
+      } else if (command === 'mergecheck.run') {
+        // A merge-check job in the service; whatever happens is an answer (not_run with a reason), never an exception.
+        done(true, await this.mergeChecks.run(CommandPayloadSchemas['mergecheck.run'].parse(payload)));
+      } else if (command === 'mergecheck.cancel') {
+        const { jobId } = CommandPayloadSchemas['mergecheck.cancel'].parse(payload);
+        done(true, await this.mergeChecks.cancel(jobId));
+      } else if (command === 'mergecheck.land') {
+        // The tested chain in one push; a moved base or another tree is an answer, nothing landed.
+        done(true, await this.landMergeChecked(CommandPayloadSchemas['mergecheck.land'].parse(payload)));
       } else if (command === 'suite.run') {
         // A regression's whole end-to-end suite in batches; whatever happens is an answer, never an exception.
         done(true, await this.suiteJobs.run(CommandPayloadSchemas['suite.run'].parse(payload)));

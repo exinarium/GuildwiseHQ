@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CONSULT_CHAIN_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -41,11 +42,12 @@ async function hangUp() {
   );
 }
 
-async function fresh(team: Array<[string, string, 'junior' | 'senior']>) {
+/** A new team on a fresh runner connection; `capabilities` are what the runner announces (none: question shifts). */
+async function fresh(team: Array<[string, string, 'junior' | 'senior']>, capabilities?: string[]) {
   await hangUp();
   await resetHr();
   await q('TRUNCATE intakes, intake_cards CASCADE');
-  r = await w.connectRunner();
+  r = await w.connectRunner(capabilities ? { capabilities } : {});
   p = pipeline(w, r);
   for (const [name, role, seniority] of team) await w.hire(name, role, seniority);
 }
@@ -127,12 +129,26 @@ describe('stats and metrics with the escalation chain', () => {
     await w.card({ title: 'Filler' });
     await p.run('Sam', handoff());
     const c2 = await w.card({ title: 'Second' });
-    await ask('Bea', 'Should invoices round totals?');
-    const items = await q(`SELECT id, card_id FROM desk_items ORDER BY created_at, id`);
+    // Not an owner-only question (no spending, secret or account words): the chain starts with the senior.
+    await ask('Bea', 'Should report totals be rounded to cents?');
+    const items = await q(
+      `SELECT id, card_id, routed_to, routed_agent_id FROM desk_items ORDER BY created_at, id`,
+    );
     expect(items).toHaveLength(2);
-    const [i1, i2] = items as Array<{ id: string; card_id: string }>;
+    const [i1, i2] = items as Array<{
+      id: string;
+      card_id: string;
+      routed_to: string;
+      routed_agent_id: string | null;
+    }>;
     expect(i1!.card_id).toBe(c1.id);
     expect(i2!.card_id).toBe(c2.id);
+    // Both go to Sam first: a routing change fails here, not as a wait for a question shift that never comes.
+    const sam = await agentId('Sam');
+    expect(items.map((d) => [d.routed_to, d.routed_agent_id])).toEqual([
+      ['agent', sam],
+      ['agent', sam],
+    ]);
 
     // Two hours later the senior answers the first; the second goes on to the desk, where the manager takes three more.
     await advance(2 * HOUR);
@@ -194,6 +210,63 @@ describe('stats and metrics with the escalation chain', () => {
     );
     expect(bea.stats.blockedRate.value).toBe(1);
   });
+  it('a question a colleague answered in a consultation counts like one answered in a question shift', async () => {
+    // The runner announces the consultation chain: the colleague step is a consultation, not a question shift.
+    await fresh(
+      [
+        ['Bea', 'builder', 'junior'],
+        ['Sam', 'builder', 'senior'],
+      ],
+      [CONSULT_CHAIN_CAPABILITY],
+    );
+    await w.card({ title: 'Only card' });
+    await ask('Bea', 'Which port does the dev server use?');
+    const item = (await q('SELECT id FROM desk_items'))[0]!;
+    const sam = await agentId('Sam');
+    const c = (await q(`SELECT id, kind, status FROM consultations WHERE desk_item_id=$1`, [item.id]))[0]!;
+    expect(c).toMatchObject({ kind: 'question', status: 'open' });
+
+    // Sam takes the consultation within the chain's limits (10 minutes to start, 20 to answer).
+    const mine = (f: any) =>
+      f.type === 'shift.start' &&
+      f.agent?.name === 'Sam' &&
+      f.kind === 'consult' &&
+      f.consultation?.id === c.id;
+    const start = (await until(
+      async () => {
+        await w.t.app.ctx.services.dispatcher.run();
+        return r.received.find(mine);
+      },
+      15_000,
+      'consult shift for Sam',
+    )) as any;
+    await p.startShift(r, start);
+    await advance(15 * 60_000);
+    expect(
+      ((await p.report(r, start.shiftId, { kind: 'consult', op: 'answer', text: 'Port 4600.' })) as any)
+        .accepted,
+    ).toBe(true);
+    r.ended(start.shiftId, 'reported');
+    // No question shift was ever sent for the item.
+    expect(r.received.filter((f: any) => f.type === 'shift.start' && f.kind === 'question')).toEqual([]);
+
+    const d = (await q('SELECT status, answered_by_agent_id FROM desk_items WHERE id=$1', [item.id]))[0]!;
+    expect(d).toEqual({ status: 'answered', answered_by_agent_id: sam });
+    const types = (await q('SELECT type FROM events WHERE stream_id=$1', [`desk-${item.id}`])).map(
+      (e) => e.type,
+    );
+    expect(types).toContain('QuestionAnswered');
+    expect(types).not.toContain('QuestionEscalated');
+    // The same statistics as an answer in a question shift: blocked, but no time on the manager.
+    const m = await ok<any>(
+      w.t.req('GET', `/api/metrics?projectId=${w.projectId}`, { cookie: w.owner.cookie }),
+    );
+    expect(m.timeBlockedOnManager).toEqual({ totalMs: 0, cards: 0, avgMsPerCard: null });
+    const bea = await ok<any>(
+      w.t.req('GET', `/api/agents/${await agentId('Bea')}/stats`, { cookie: w.owner.cookie }),
+    );
+    expect(bea.stats.blockedRate.value).toBe(1);
+  });
 });
 
 describe('thin specs are attributed to the BA through the intake', () => {
@@ -242,7 +315,7 @@ describe('thin specs are attributed to the BA through the intake', () => {
     }
     expect(await q(`SELECT 1 FROM cards WHERE origin='intake'`)).toHaveLength(3);
     // Three different topics, so no standing order applies; the questions wait with the BA.
-    await ask('Bea', 'Should invoices round totals?');
+    await ask('Bea', 'Should report totals be rounded to cents?');
     await ask('Bea', 'Which timezone do reports use?');
     await ask('Bea', 'Where do avatars live?');
 
