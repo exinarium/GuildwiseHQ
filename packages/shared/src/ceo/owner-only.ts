@@ -123,27 +123,45 @@ interface QuestionRule {
   /** Global flag: only ever used through `matchAll` (never `.test`, which is stateful on a /g regex). */
   act: RegExp;
   subject?: RegExp;
+  /** The words that make the subject a rule of the product; defaults to `PRODUCT_CONTEXT`. */
+  context?: RegExp;
 }
 
-/** The part of the sentence before a match. */
-const SENTENCE_TAIL = /[^.?!;\n]*$/;
-/** A product actor before the act, with no "we/I/us/you/me" after it: the product's user does it, not the owner. */
+/** The part of the clause before a match (a comma or a colon ends a clause too). */
+const CLAUSE_TAIL = /[^.?!;:,\n]*$/;
+/**
+ * A product person right before the act, as its subject ("customers can reset", "let buyers pay", "users should be
+ * able to delete"): the product's user does it, not the owner. A person elsewhere in the sentence does not count.
+ */
 const PRODUCT_ACTOR =
-  /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?)\b(?:(?!\b(?:we|i|us|you|me)\b)[\s\S])*$/i;
-/** Words that make a subject noun a rule of the product being built (surface, actor, presentation, code). */
+  /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?)(?:\s+(?:can|could|should|shall|may|might|must|will|would|also|still|always|never|not|only|then|first|now|to|be able to|are able to|is able to|able to|be allowed to|are allowed to|is allowed to|allowed to|need to|needs to|have to|has to|want to|wants to))*\s+$/i;
+/**
+ * Words that make a subject noun a rule of the product being built (surface, actor, presentation, code). Shared by
+ * the rules whose subject is not money or a secret.
+ */
 const PRODUCT_CONTEXT =
   /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?|app|shop|site|website|forms?|fields?|pages?|screens?|views?|dialogs?|buttons?|checkout|cart|ui|frontend|templates?|pdf|emails?|columns?|lists?|reports?|features?|product|system|round(?:s|ed|ing)?|totals?|show(?:s|n|ing)?|display(?:s|ed|ing)?|render(?:s|ed|ing)?|format(?:s|ted|ting)?|sort(?:s|ed|ing)?|filter(?:s|ed|ing)?|mask(?:s|ed|ing)?|hid(?:e|es|den|ing)|redact(?:s|ed|ing)?|validat(?:e|es|ed|ion)|hash(?:es|ed|ing)?|encrypt(?:s|ed|ing)?|logs?|logged|logging|logger|formatter|pars(?:e|es|ed|er|ing)|functions?|methods?|class(?:es)?|modules?|endpoints?|handlers?|middleware|schema|models?|tests?|checks?|line items?|vat|tax(?:es)?|currenc(?:y|ies)|discounts?|numbering|reminders?)\b|\b[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|cs|py|go|rb|java|sql|json|ya?ml|md)\b/i;
+
+/**
+ * The product context for the money and secret subjects: only words of a product surface, its presentation or its code.
+ * Common words of an owner's own question (test, site, system, check, app, shop, email, a single user or client, tax…)
+ * are left out on purpose: when in doubt, the owner.
+ */
+const MONEY_SECRET_CONTEXT =
+  /\b(?:users|customers|buyers|shoppers|visitors|end[- ]users|forms?|fields?|pages?|screens?|dialogs?|buttons?|checkout|cart|ui|frontend|templates?|pdf|columns?|round(?:s|ed|ing)? (?:the )?(?:totals?|amounts?|prices?|sums?)|rounding|show(?:s|n|ing)?|display(?:s|ed|ing)?|render(?:s|ed|ing)?|format(?:s|ted|ting)?|sort(?:s|ed|ing)?|filter(?:s|ed|ing)?|mask(?:s|ed|ing)?|hid(?:e|es|den|ing)|redact(?:s|ed|ing)?|validat(?:e|es|ed|ion)|hash(?:es|ed|ing)?|encrypt(?:s|ed|ing)?|logged|logging|logger|formatter|pars(?:e|es|ed|er|ing)|functions?|methods?|modules?|endpoints?|handlers?|middleware|schema|numbering)\b|\b[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|cs|py|go|rb|java|sql|json|ya?ml|md)\b/i;
 
 const OWNER_ONLY_QUESTION_RULES: readonly QuestionRule[] = [
   {
     category: 'spending',
     act: /\b(?:(?:pay|settle)(?: for)? (?:the |our |this |that |an? |its )?(?:[\w'-]+ ){0,2}?(?:bills?|invoices?|fees?|subscriptions?|licen[cs]es?|plans?|seats?|credits?|hosting|domains?)\b|pay for\b|(?:buy|purchase) (?:an?|the|more|new|extra|another|some|us|our|\d+)\b|order (?:an? |more |new |extra |the |\d+ )?(?:[\w-]+ ){0,2}?(?:licen[cs]es?|seats?|servers?|domains?|credits?|hardware|machines?|plans?|subscriptions?)\b|subscribe (?:us |the team )?(?:to|for) (?:an? |the |our )?(?:[\w-]+ ){0,2}?(?:plan|service|tier|subscription|licen[cs]e)\b|(?:upgrade|downgrade) (?:the |our |to (?:an? |the )?)?(?:[\w-]+ )?(?:plan|tier|subscription)\b|(?:switch|change|move) (?:us |our \w+ )?to (?:an? |the )?(?:paid|pro|premium|bigger|higher|larger|team|business|enterprise|annual|yearly) (?:plan|tier|subscription)\b|plan upgrade|spend(?:ing)? (?:money|more money|more on\b|[$€£]|\d+ ?(?:€|eur|euros?|usd|dollars?|pounds?|gbp)\b)|(?:raise|increase|lift|extend|double|change|cut|lower|approve|exceed|go over) (?:the |our |this |a |its )?(?:[\w-]+ )?budgets?\b|(?:approve|send|issue|sign off) (?:the |this |that |our |an? )?(?:[\w'-]+ ){0,2}?(?:invoices?|payments?|refunds?|bills?)\b)/gi,
     subject: /\b(?:budgets?|payments?|invoices?)\b/i,
+    context: MONEY_SECRET_CONTEXT,
   },
   {
     category: 'secrets',
     act: /\b(?:use|put|add|store|paste|post|commit|share|send|email|give|hand over|rotate|revoke|regenerate|reset|change|expose|leak|copy|read|print|show me) (?:[\w'-]+ ){0,3}?(?:secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|tokens|private keys?)\b/gi,
     subject: /\b(?:secrets?|credentials?|passwords?|api[- ]keys?|access tokens?|private keys?)\b/i,
+    context: MONEY_SECRET_CONTEXT,
   },
   {
     category: 'members',
@@ -165,7 +183,7 @@ const OWNER_ONLY_QUESTION_RULES: readonly QuestionRule[] = [
 /** The act matches somewhere where the owner's side (not a product actor) does it. */
 function actOfOwner(text: string, act: RegExp): boolean {
   for (const m of text.matchAll(act)) {
-    const before = SENTENCE_TAIL.exec(text.slice(0, m.index))?.[0] ?? '';
+    const before = CLAUSE_TAIL.exec(text.slice(0, m.index))?.[0] ?? '';
     if (!PRODUCT_ACTOR.test(before)) return true;
   }
   return false;
@@ -187,7 +205,7 @@ export function ownerOnlyOfQuestion(q: {
     OWNER_ONLY_QUESTION_RULES.find(
       (r) =>
         actOfOwner(all, r.act) ||
-        (r.subject !== undefined && r.subject.test(all) && !PRODUCT_CONTEXT.test(all)),
+        (r.subject !== undefined && r.subject.test(all) && !(r.context ?? PRODUCT_CONTEXT).test(all)),
     )?.category ?? null;
   if (q.topic === 'owner') return hit ?? 'members';
   return hit;
