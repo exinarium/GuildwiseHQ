@@ -23,6 +23,7 @@ import {
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import { projectRole } from '../authz/scope.ts';
+import { deskTurnData } from '../ceo/desk-chat.ts';
 import { closePendingForTurn } from '../ceo/permissions.ts';
 import { loadCeo } from '../ceo/state.ts';
 import { ownsDevopsMachine, sharesAllowedProject } from '../commands/chats.ts';
@@ -805,7 +806,11 @@ export class ChatRelay {
             authorAgentId: c.agentId,
             kind: 'chat',
             body: turnBody(msg),
-            data: { ...replyData(msg, info, waitedMs), ...segmentData(msg) },
+            data: {
+              ...replyData(msg, info, waitedMs),
+              ...segmentData(msg),
+              ...(turn.mode === 'owner' ? await deskTurnData(tx, turn.id) : {}),
+            },
           },
         },
         actor: agentActor(c.agentId),

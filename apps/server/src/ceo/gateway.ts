@@ -44,6 +44,7 @@ import { addMemory, searchMemories } from './memory.ts';
 import { notifyOwner } from './notify.ts';
 import { orderTurnTerminal } from './order-turns.ts';
 import { currentAuthority } from './orders.ts';
+import { actOnListedItem, deskChat } from './desk-chat.ts';
 import { carryOutOwnerWord, presentDeskItems } from './owner-word.ts';
 import { askPermission, pollPermission } from './permissions.ts';
 import { ceoReviewReply } from './review.ts';
@@ -206,10 +207,12 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
     ];
   }
   const rpc = parsed.data;
-  const call = await ceoCallContext(ctx, shift, { writes: WRITE_OPS.has(rpc.op) });
+  // `desk_chat waiting` only records the list (like desk_present); deciding, asking and leaving are writes.
+  const writes = WRITE_OPS.has(rpc.op) || (rpc.op === 'desk_chat' && rpc.sub !== 'waiting');
+  const call = await ceoCallContext(ctx, shift, { writes });
   if (typeof call === 'string') return [false, undefined, call];
   const { agent, orgId, origin, turn, kind, owner, env } = call;
-  if (origin.keyChatOnly && WRITE_OPS.has(rpc.op))
+  if (origin.keyChatOnly && writes)
     return [
       false,
       undefined,
@@ -422,6 +425,8 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
           },
         ];
       case 'act': {
+        const listed = await actOnListedItem(ctx, call, rpc.params);
+        if (listed) return [false, undefined, listed];
         const r = await runAction(env, rpc, origin);
         return [true, r];
       }
@@ -434,6 +439,11 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
         return [true, await carryOutOwnerWord(ctx, call, rpc)];
       case 'desk_present': {
         const r = await presentDeskItems(ctx, call, rpc.items);
+        return typeof r === 'string' ? [false, undefined, r] : [true, r];
+      }
+      case 'desk_chat': {
+        // The owner's Desk in their chat (GWP-609): decisions still go through carryOutOwnerWord.
+        const r = await deskChat(ctx, call, rpc);
         return typeof r === 'string' ? [false, undefined, r] : [true, r];
       }
       case 'file_doc_begin':
