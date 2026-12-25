@@ -47,7 +47,7 @@ import {
   pruneApiWebhookDeliveries,
 } from '../public-api/events/webhook-delivery-jobs.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
-import { releaseHeldPushes } from '../push/notifier.ts';
+import { releaseAdviceWaits, releaseHeldPushes } from '../push/notifier.ts';
 import { fireDuePrReviewSchedules } from '../review/branch-heads.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
@@ -275,6 +275,10 @@ export class Scheduler {
       // Routine decisions held in quiet hours go out when the person's quiet hours end.
       await releaseHeldPushes(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'held push release failed'),
+      );
+      // Decision pushes that waited for the CEO's advice go out when the wait runs out, with or without it.
+      await releaseAdviceWaits(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'advice wait release failed'),
       );
       // Owner-pending items: the owner is reminded once after 2 working days without acting (the item's state is kept).
       await ownerPendingSweep(this.ctx).catch((err) =>

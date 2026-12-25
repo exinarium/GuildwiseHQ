@@ -63,14 +63,3 @@ export const FOLLOW_UP_SKIP_SUBKINDS = [
   'ceo_decision',
   'size_exception',
 ] as const;
-
-export function followUpNudgeText(i: { title: string; ageDays: number; cardRef?: string | null }): {
-  title: string;
-  body: string;
-} {
-  const age = i.ageDays <= 1 ? 'a day' : `${i.ageDays} days`;
-  return {
-    title: i.cardRef ? `Still open on ${i.cardRef}` : 'Still waiting for you',
-    body: `${i.title} has been open for ${age}.`,
-  };
-}

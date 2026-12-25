@@ -1498,7 +1498,7 @@ aom ledger search "<query>" [--scope all|feature|decision|standing_order]
                                                        search answers, decisions and standing orders
 aom comment --note "<text>"                            post a note without ending
 aom question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing "<x>"] [--topic <topic>] [--wait [10m]] [--non-blocking] [--force]
-aom card facts [<REF>]                                 what the server knows: environment, dependencies merged, branch, stage, blockers
+aom card facts [<REF>]                                 what the server knows: environment, dependencies merged, branch, stage, blockers, overlaps
 aom block --on dependency <REF> [--card <REF>]         architect, planner, BA: this card waits for another card
 aom devops "<request>"                                 ask the DevOps engineer
 ```
@@ -1510,7 +1510,7 @@ Agents must run `aom ledger search` before raising a question: every answer (fro
 - `--wait [10m]` raises the question without ending the shift and polls the server every 15 seconds (the Bash call blocks, at most 10 minutes and never longer than the shift has left). The answer is printed and the agent carries on in the same session. If nobody answers in time, or only the manager's desk could, the question becomes a blocking one: the card is parked on it and the claim is released, and the card keeps **affinity** to the agent (4 hours): only that agent may claim it, it is offered before new work, and the shift start carries `resumeSessionId` and `resumeMessage` (the answer) so the runner resumes the session. Review findings that send a card back to its builder set the same affinity. Affinity ends at its expiry or when the card changes stage.
 - `aom answer --item <id> --text "<a>" --keep-blocked-until "<condition>"` answers a question but keeps the asker's card parked (no re-queue). The card page shows the condition; moving the card to the queue ends the park. The owner can do the same on the desk (`keepBlockedUntil`).
 - Repeat guard: the second similar question on the same card and stage with no handoff in between does not reach anybody. The card is parked with a back-off and exactly one desk item says so. Five question shifts about one card within two hours put it in loop back-off, whatever the wording. A question shift the runner refused (no agent ran) does not count, and neither does a routing hop (peer, BA, CEO, desk): one question counts once. Only questions an agent asked count; the stop-loss arbitration the system asks the architect does not (the stop-loss is its own guard).
-- `aom card facts` answers what the agent would otherwise ask: the environment status, whether each dependency has merged, the branch, the stage and the blockers. `aom card facts <REF>` does the same for another card of the project.
+- `aom card facts` answers what the agent would otherwise ask: the environment status, whether each dependency has merged, the branch, the stage, the blockers and the overlaps: open cards of the project, not landed yet, whose last build changes some of the same files (at most 5 cards and 10 paths each). They come from each card's last build handoff, so a card without a build has none. `aom card facts <REF>` does the same for another card of the project.
 - `aom block --on dependency <REF>` records that this card waits for another card (add only, any open card, no cycles, same project). Until the dependency has merged only the design stage may run; build, review and test wait. It also works in a question shift: it then records the wait on the card the question is about (the answer to "park me until X merges").
 - Stop-loss: a card is parked and goes to its architect for arbitration (the owner gets one item if the architect cannot resolve it) when it reaches its budget of build passes, review rounds or shifts: small 2 / 2 / 10, medium 3 / 2 / 15, large 4 / 3 / 25. Size follows the risk tier (large is large; a card that needs a design is medium; the rest is small). The budget is a project setting (`PUT /api/projects/:id/stop-loss`); each arbitration the architect answers with "go on" adds one pass, one round and five shifts, and an agent extends one card at most three times (the next stop-loss goes to the owner's desk, and the item shows how often the budget was extended).
 
@@ -2026,7 +2026,7 @@ opencode run --format json -m <provider>/<model> [-s <ses_...>]       # prompt o
 ```
 
 - Everything the runner decides is in the environment, so a repository's or the owner's own opencode files cannot loosen it: `OPENCODE_CONFIG_CONTENT` (permission table, `enabled_providers` limited to the held keys so the vendor's hosted models are unreachable, provider base URLs pointing at the egress proxy), `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE` and `OPENCODE_DISABLE_EXTERNAL_SKILLS` (the repository's `.claude` and `.agents` are not read), `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_LSP_DOWNLOAD`, `OPENCODE_DISABLE_DEFAULT_PLUGINS`, `OPENCODE_PURE`, and `XDG_*` into the agent's private home.
-- Permissions are **last match wins**: `bash: {"*": "deny", "aom *": "allow", ...}` for a role restricted to `aom`; a role without `edit` has the edit and write tools denied (opencode then hides the write tool); `external_directory` is denied.
+- Permissions are **last match wins**: `bash: {"*": "deny", "aom *": "allow", ...}` for a role restricted to `aom`; a role without `edit` has the edit and write tools denied (opencode then hides the write tool); `external_directory`: every path outside the working folder is denied, except reads of the session's read folders (reference repositories, vault clones), for every role. The box mounts them read-only with secret files and sign-ins masked, so this opens reads only. A card shift's other vault projects and the vault's `.git` stay denied. Without read folders `external_directory` is simply `deny`.
 - Events: `step_start`, `text`, `tool_use`, `step_finish {tokens: {input, output, cache}}` (input excludes cache), `error`. Usage is booked under the provider of the key (`keySource`, `keyProvider`).
 - API keys are never in the sandbox: each provider has an egress route that adds the key header upstream.
 - **macOS (Seatbelt box).** The whole CLI runs under `sandbox-exec` in the same runner-generated box as Gemini (see above): writes only to the workspace (or the write scope of a path-limited role), the agent's tmp and the agent's private opencode home; opencode's own folders (`~/.config/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/opencode`) and the other runtimes' logins are unreadable. Provider keys, organization keys and keyless endpoints work as on Linux: the proxy adds the key upstream. On macOS every route also carries a per-session bearer, and the config's `apiKey` of each provider is that bearer, so another local process cannot use the routes. DevOps on opencode stays Linux only. The runner log has `opencode: started in the runner's Seatbelt box (sandbox-exec)`.
@@ -2451,6 +2451,28 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
   Progress lines: `installing the dependencies for the checks before the move (offline)`, `dependencies for the checks:
   ...` or `... not fully installed: ...`, `<branch> was set aside: <why>; the resolution is kept on <ref> in <repo>`, and
   `checks that did not run before the move (review and test run them again): ...`.
+- **Format and lint first, safe fixes, findings back to the shift (GWP-634).** Between the install and the checks of the
+  bullet above: for a card target (never a working branch, whose tip must stay one merge with two parents), when the
+  install finished and the shift has a commit identity, the runner applies Biome's **safe** fixes (`biome check --write
+  --no-errors-on-unmatched --files-ignore-unknown=true --colors=off <files>`, never `--unsafe`; planned for each check
+  folder with a `biome.json(c)` whose check runs Biome directly or through a package script such as `pnpm lint` whose
+  body runs Biome; the script itself is never run) only to the files the merge produced: regular files that differ from the branch head and from every merged-in parent
+  (`resolutionOwnPaths`, at most 500). A change is committed in the check worktree as a separate commit (`Apply safe lint
+  and format fixes to the conflict resolution`, signed off when the setting is on), kept on
+  `refs/guildwise/quarantine/<shift>/autofix/<conflict branch>`, guarded again, and that commit is what is checked and
+  moved. A file the fixer changed outside that set is restored, never committed. A fix step that fails (missing linter,
+  exit other than 0 or 1, timeout) refuses the move. Then the format and lint checks run (`isFastCheck`) before every
+  other check; while they fail no other check starts, and the findings (check, file:line, message) go back to the **same
+  DevOps shift** as the answer to its `aom devops-done`. It repairs on its `conflict/*` branch and reports again (format
+  and lint first again; the same commit reported again gets the same answer without a new run), or reports `Not
+  resolved:`. At most 3 returns per shift; the next failing report, a `Not resolved:` after a return, or a shift that
+  ends without repairing sets the resolution aside with the lint finding as the reason (a server stop or cancel reports
+  nothing, as before). The other checks then run as before, with what is left of the same budget; a failing one sets
+  aside and is never returned. `conflictMove` carries `autoFix` (`sha`, `files`, `fixes`) and `returnedToShift`.
+  Progress lines: `applying the safe lint and format fixes to the files the resolution changed (N files)`, `safe fixes
+  applied automatically: N fixes in <files> (commit <sha>)`, `format and lint (before the other checks): ...`,
+  `format/lint findings returned to this shift (return n of 3); no other check was started`, and `format and lint
+  passed; the other checks start: ...`.
   The step can take minutes, so the conflict note tells DevOps to give `aom devops-done` a Bash timeout of 15 minutes
   and to run the same command again if it was cut off. Terminal reports of a conflict shift run one after another: a
   repeated `devops-done` waits for the first and then gets "already recorded", so no report leaves without `conflictMove`.

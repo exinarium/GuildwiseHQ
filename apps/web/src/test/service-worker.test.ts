@@ -93,6 +93,35 @@ describe('push', () => {
     expect(sw.setAppBadge).toHaveBeenCalledWith(4);
   });
 
+  it('shows a watch-readable decision (40-character title, two sentences of 160) in full, and a tap opens the item', async () => {
+    const id = '7f0c2a52-3d7e-4a39-9a65-0b1f3c6f1e11';
+    const title = 'Approve GWP-123 · the design gate waits!';
+    const body =
+      'GWP-123 design waits for your approval: Watch-readable notifications. Ada advises approve: it meets all criteria and every unit test passed on it.';
+    expect(title.length).toBe(40);
+    expect(body.length).toBeLessThanOrEqual(160);
+    expect(body.length).toBeGreaterThan(140);
+    const sw = load();
+    await sw.fire('push', {
+      data: {
+        json: () => ({
+          title,
+          body,
+          url: `/desk#desk-item-${id}`,
+          tag: `desk_blocking:${id}`,
+          badge: 1,
+          deskItemId: id,
+        }),
+      },
+    });
+    expect(sw.shown[0]?.title).toBe(title);
+    expect(sw.shown[0]?.options.body).toBe(body);
+    const data = sw.shown[0]?.options.data;
+    const tap = load();
+    await tap.fire('notificationclick', { action: '', notification: { close: vi.fn(), data } });
+    expect(tap.openWindow).toHaveBeenCalledWith(`/desk#desk-item-${id}`);
+  });
+
   it('clears the badge at zero and works where the badge API is missing', async () => {
     const sw = load();
     await sw.fire('push', {
