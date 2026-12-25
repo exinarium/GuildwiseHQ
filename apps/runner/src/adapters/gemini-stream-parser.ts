@@ -25,6 +25,44 @@ export function isGeminiAuthFailureText(text: string): boolean {
   );
 }
 
+/** The CLI's exit code for a sign-in it could not use (`ExitCodes.FATAL_AUTHENTICATION_ERROR`). */
+export const GEMINI_AUTH_EXIT_CODE = 41;
+
+/**
+ * GWP-698: what the user reads when the CLI ends with exit code 41: the sign-in named as the cause, not the warnings the CLI
+ * prints first. `configError`: the CLI never tried the sign-in (no usable auth type in its settings), so the login itself is not
+ * at fault and must not be marked expired. undefined: not a sign-in exit.
+ */
+export function geminiSignInExit(
+  code: number | null,
+  stderr: string,
+  expected: 'gemini-api-key' | 'oauth-personal',
+): { text: string; stderr: string; configError: boolean } | undefined {
+  if (code !== GEMINI_AUTH_EXIT_CODE) return undefined;
+  const lines = stderr.split('\n').map((l) => l.trim());
+  const skipped = lines.some((l) =>
+    /^Security Warning:.*Skipping system (?:defaults|settings) file/i.test(l),
+  );
+  const rest = lines.filter((l) => l && !/^(?:Security )?Warning:/i.test(l));
+  const message = rest.find((l) => /auth|sign|login|credential|key/i.test(l)) ?? rest[0] ?? '';
+  let reason: string;
+  let configError = false;
+  if (/invalid auth method selected/i.test(message)) {
+    reason = "the CLI chose an auth type it cannot use (probably 'gateway', from GOOGLE_GEMINI_BASE_URL)";
+    configError = true;
+  } else if (/please set an auth method/i.test(message)) {
+    reason = 'the CLI found no auth type';
+    configError = true;
+  } else reason = message || 'no reason given';
+  if (skipped) reason += '; the CLI skipped its settings file';
+  const who = expected === 'gemini-api-key' ? 'Google Gemini key' : 'Google account';
+  return {
+    text: `Gemini sign-in failed (exit code ${GEMINI_AUTH_EXIT_CODE}): the Gemini CLI did not accept the ${who} sign-in: ${reason}`,
+    stderr: rest.join('\n'),
+    configError,
+  };
+}
+
 /** "Your quota will reset after 3h5m20s", "exhausted your capacity", RESOURCE_EXHAUSTED: the plan's limit, not a crash. */
 export function geminiUsageLimit(
   text: string,

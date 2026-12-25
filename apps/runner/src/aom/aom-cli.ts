@@ -52,6 +52,7 @@ import {
   renderOrgText,
   renderQuestionPrompt,
   renderShiftPrompt,
+  SCAN_CLI_FLAGS,
   type ShiftBrief,
   type ShiftReport,
   TEST_FAIL_OUTPUT_MAX,
@@ -94,13 +95,14 @@ import { FILE_READ_MAX_LINES, FILE_ROOTS_UNAVAILABLE, FILE_USAGE, listDir, readW
 
 /** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
 function repairParamsOf(p: Parsed): Record<string, unknown> {
+  const R = SCAN_CLI_FLAGS.repair;
   const params: Record<string, unknown> = {};
-  for (const k of ['to', 'lock', 'ref', 'id', 'shift', 'check']) {
+  for (const k of [R.values.to, R.values.lock, R.values.ref, R.values.id, R.values.shift, R.values.check]) {
     const v = p.flags.get(k)?.[0];
     if (v !== undefined) params[k] = v;
   }
-  if (p.flags.has('online')) params.online = true;
-  const paths = p.flags.get('path');
+  if (p.flags.has(R.switches.online)) params.online = true;
+  const paths = p.flags.get(R.values.path);
   if (paths?.length) params.paths = paths;
   return params;
 }
@@ -2238,15 +2240,16 @@ const VERBS: Record<string, Verb> = {
   deploy: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'probe') {
+      const P = SCAN_CLI_FLAGS['deploy probe'];
       // DevOps in a scan: fixed read-only probes, answered on this workstation (no ssh or docker command of its own)
       const r = (await rpc(ctx, 'deploy.probe', {
-        ...(has(p, 'local') ? { local: true } : {}),
-        ...(has(p, 'ssh-hosts') ? { sshHosts: true } : {}),
-        ...(one(p, 'host') ? { host: one(p, 'host') } : {}),
-        ...(one(p, 'target') ? { target: one(p, 'target') } : {}),
-        ...(many(p, 'compose-file').length ? { composeFile: many(p, 'compose-file') } : {}),
-        ...(many(p, 'dir').length ? { dir: many(p, 'dir') } : {}),
-        ...(many(p, 'url').length ? { url: many(p, 'url') } : {}),
+        ...(has(p, P.switches.local) ? { local: true } : {}),
+        ...(has(p, P.switches.sshHosts) ? { sshHosts: true } : {}),
+        ...(one(p, P.values.host) ? { host: one(p, P.values.host) } : {}),
+        ...(one(p, P.values.target) ? { target: one(p, P.values.target) } : {}),
+        ...(many(p, P.values.composeFile).length ? { composeFile: many(p, P.values.composeFile) } : {}),
+        ...(many(p, P.values.dir).length ? { dir: many(p, P.values.dir) } : {}),
+        ...(many(p, P.values.url).length ? { url: many(p, P.values.url) } : {}),
       })) as { ok?: boolean; error?: string };
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
       return r.ok === false ? 1 : 0;
@@ -2255,15 +2258,16 @@ const VERBS: Record<string, Verb> = {
       throw new UsageError(
         'usage: aom deploy run <env> [--project KEY] [--commit SHA] [--target NAME] | aom deploy trial --env <env> [--project KEY] | aom deploy status [--project KEY] [--run ID] | aom deploy probe --local | --ssh-hosts | --target <name> [--compose-file F] [--dir D] [--url U]',
       );
-    const env = p.positionals[1] ?? one(p, 'env');
+    const S = SCAN_CLI_FLAGS['deploy status'].values;
+    const env = p.positionals[1] ?? one(p, S.env);
     if (sub !== 'status' && !env) throw new UsageError(`aom deploy ${sub}: name the environment`);
     const params: Record<string, unknown> = {
       ...(env ? { env } : {}),
-      ...(one(p, 'project') ? { project: one(p, 'project') } : {}),
-      ...(one(p, 'commit') ? { commit: one(p, 'commit') } : {}),
-      ...(one(p, 'target') ? { target: one(p, 'target') } : {}),
-      ...(one(p, 'reason') ? { reason: one(p, 'reason') } : {}),
-      ...(one(p, 'run') ? { run: one(p, 'run') } : {}),
+      ...(one(p, S.project) ? { project: one(p, S.project) } : {}),
+      ...(one(p, S.commit) ? { commit: one(p, S.commit) } : {}),
+      ...(one(p, S.target) ? { target: one(p, S.target) } : {}),
+      ...(one(p, S.reason) ? { reason: one(p, S.reason) } : {}),
+      ...(one(p, S.run) ? { run: one(p, S.run) } : {}),
     };
     const r = (await rpc(ctx, `deploy.${sub}`, params)) as {
       message?: string;
@@ -2302,17 +2306,18 @@ const VERBS: Record<string, Verb> = {
    * The server checks the proposal against its schema and answers with what is wrong, so it can be fixed and sent again.
    */
   setup: async (ctx, p) => {
-    if (p.positionals[0] !== 'propose' || !one(p, 'file'))
-      throw new UsageError('usage: aom setup propose --area run|deploy --file <proposal.json>');
+    const F = SCAN_CLI_FLAGS['setup propose'].values;
+    if (p.positionals[0] !== 'propose' || !one(p, F.file))
+      throw new UsageError(`usage: aom setup propose --${F.area} run|deploy --${F.file} <proposal.json>`);
     let proposal: unknown;
     try {
-      proposal = JSON.parse(ctx.readFile(one(p, 'file') as string));
+      proposal = JSON.parse(ctx.readFile(one(p, F.file) as string));
     } catch (err) {
       throw new UsageError(
         `the proposal file is not valid JSON: ${err instanceof Error ? err.message : err}`,
       );
     }
-    const area = one(p, 'area');
+    const area = one(p, F.area);
     if (area !== undefined && proposal && typeof proposal === 'object')
       (proposal as Record<string, unknown>).area = area;
     const r = (await rpc(ctx, 'setup.propose', { proposal })) as { message?: string };
@@ -3006,11 +3011,12 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   'devops-question': async (ctx, p) => {
-    const text = one(p, 'text');
-    const reason = one(p, 'reason');
+    const Q = SCAN_CLI_FLAGS['devops-question'].values;
+    const text = one(p, Q.text);
+    const reason = one(p, Q.reason);
     if (!text || !reason)
       throw new UsageError(
-        'usage: aom devops-question --text "<question>" --reason "<what you checked, the options>"',
+        `usage: aom devops-question --${Q.text} "<question>" --${Q.reason} "<what you checked, the options>"`,
       );
     // The server tells a question from an approval by the "Question:" prefix of the action.
     return report(
@@ -3163,12 +3169,13 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   'devops-done': async (ctx, p) => {
-    const summary = textFlag(ctx, p, 'summary', true) as string;
+    const D = SCAN_CLI_FLAGS['devops-done'].values;
+    const summary = textFlag(ctx, p, D.summary, true) as string;
     // File form: a close line that names only files in the scratch folder is not asked about by a box shift in
     // don't-ask mode (paths, $HOME, ~ and backticks on the line are).
-    const file = one(p, 'commands-file');
+    const file = one(p, D.commandsFile);
     const commands = [
-      ...many(p, 'command'),
+      ...many(p, D.command),
       ...(file !== undefined ? readCommands(ctx.readFile(file)) : []),
     ].slice(0, 200);
     return report(ctx, outcome('devops_done', summary, { summary, commands }));
@@ -3598,12 +3605,13 @@ const VERBS: Record<string, Verb> = {
    * branch). The runner checks it, backs up first, does it, audits it and reports; no free command is ever taken.
    */
   repair: async (ctx, p) => {
+    const R = SCAN_CLI_FLAGS.repair;
     const action = p.positionals[0];
     if (!action) throw new UsageError(REPAIR_USAGE);
     if (action === 'status') {
-      const id = one(p, 'id');
+      const id = one(p, R.values.id);
       if (!id) throw new UsageError(REPAIR_USAGE);
-      const waitMin = Math.min(10, Math.max(0, Number(one(p, 'wait') ?? 0) || 0));
+      const waitMin = Math.min(10, Math.max(0, Number(one(p, R.values.wait) ?? 0) || 0));
       const now = ctx.now ?? Date.now;
       const sleep = ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
       const until = now() + waitMin * 60_000;
@@ -3637,7 +3645,7 @@ const VERBS: Record<string, Verb> = {
     const r = (await rpc(ctx, 'devops.repair', {
       action,
       params: repairParamsOf(p),
-      ...(has(p, 'dry-run') ? { dryRun: true } : {}),
+      ...(has(p, R.switches.dryRun) ? { dryRun: true } : {}),
     })) as { id?: string; decision?: string; report?: string; started?: boolean };
     ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
     if (r.started) return 0;

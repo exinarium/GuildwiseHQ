@@ -27,7 +27,11 @@ import {
   isSafeGitRef,
   normalizeRemoteUrl,
   REPAIR_ACTION_NAMES,
+  type ScanCliCommand,
+  type ScanCliSwitch,
+  type ScanCliValue,
   SWITCH_PLACES,
+  scanCliFlagNames,
 } from '@aom/shared';
 import { type AccessRead, type GuardGitHubLimit, readGuardLimit } from '../forge/github-access.ts';
 import { boundAccess, checkGitHubRepo, type RepoOp, type RepoTarget } from '../forge/repo-limit.ts';
@@ -5779,24 +5783,28 @@ function scanFind(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict |
   return null;
 }
 
+/** The flags `names` of scan command `c`, checked by type against what the CLI reads for it (`SCAN_CLI_FLAGS`). */
+const pick = <C extends ScanCliCommand, N extends Extract<ScanCliSwitch<C> | ScanCliValue<C>, string>>(
+  _c: C,
+  names: readonly N[],
+): string[] => [...names];
+
 /**
- * The flags of each `aom` command a scan may run. Which commands those are is the shared scan list (the scan
- * instructions offer the same list); `repair` has its own parser below.
+ * The flags of each `aom` command a scan may run: those the CLI reads (`SCAN_CLI_FLAGS`, which the CLI handlers read
+ * too), or a subset of them. Which commands those are is the shared scan list (the scan instructions offer the same
+ * list); `repair` has its own parser below.
  */
 const SCAN_AOM_FLAGS: Record<Exclude<DevopsScanCommandName, 'repair'>, FlagSpec> = {
-  'setup propose': { valueLongs: ['area', 'file'], maxPositionals: 0 },
+  'setup propose': { valueLongs: scanCliFlagNames('setup propose').values, maxPositionals: 0 },
   'deploy probe': {
-    longs: ['local', 'ssh-hosts'],
+    longs: scanCliFlagNames('deploy probe').switches,
     // `--target <name>` probes that deploy target's OWN host; an arbitrary `--host` (any alias in ~/.ssh/config) is not offered
-    valueLongs: ['target', 'compose-file', 'dir', 'url'],
+    valueLongs: pick('deploy probe', ['target', 'compose-file', 'dir', 'url']),
     maxPositionals: 0,
   },
-  'deploy status': { valueLongs: ['project', 'run'], maxPositionals: 0 },
-  'devops-done': {
-    valueLongs: ['summary', 'message', 'note', 'summary-file', 'commands-file', 'command'],
-    maxPositionals: 6,
-  },
-  'devops-question': { valueLongs: ['question', 'message'], maxPositionals: 6 },
+  'deploy status': { valueLongs: pick('deploy status', ['project', 'run']), maxPositionals: 0 },
+  'devops-done': { valueLongs: scanCliFlagNames('devops-done').values, maxPositionals: 6 },
+  'devops-question': { valueLongs: scanCliFlagNames('devops-question').values, maxPositionals: 6 },
 };
 
 const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = DEVOPS_SCAN_COMMANDS.flatMap((c) =>
@@ -5805,10 +5813,18 @@ const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = DEVOPS_SCAN_COMMAND
 
 /** `aom repair <action>` flags; a scan may run `aom repair list` and any action only with `--dry-run` (it plans, never acts). */
 const SCAN_REPAIR_SPEC: FlagSpec = {
-  longs: ['dry-run'],
-  valueLongs: ['to', 'path', 'lock', 'ref', 'id', 'shift', 'check'],
+  longs: pick('repair', ['dry-run']),
+  valueLongs: pick('repair', ['to', 'path', 'lock', 'ref', 'id', 'shift', 'check']),
   maxPositionals: 0,
 };
+
+/** The flags a scan may pass to each `aom` command, `repair` included (read-only; for the consistency test with the CLI). */
+export const SCAN_AOM_SPECS: ReadonlyArray<{
+  readonly path: readonly string[];
+  readonly spec: Readonly<
+    Pick<FlagSpec, 'longs' | 'valueLongs' | 'shorts' | 'valueShorts' | 'optionalValueLongs'>
+  >;
+}> = [...AOM_SPECS, { path: ['repair'], spec: SCAN_REPAIR_SPEC }];
 
 function scanRepair(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict | null {
   const action = args[0] ?? '';

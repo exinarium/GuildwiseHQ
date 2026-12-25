@@ -110,8 +110,14 @@ const withoutRole = (md: string) =>
   md.replace(/# Role instructions\n[\s\S]*?\n# Core rules\n/, '# Core rules\n');
 
 describe('DevOps scan list', () => {
-  it('offers setup propose, deploy probe, deploy status and devops-done; a scan reports devops_done only', () => {
-    expect(offeredNames).toEqual(['setup propose', 'deploy probe', 'deploy status', 'devops-done']);
+  it('offers setup propose, deploy probe, deploy status, devops-done and devops-question; a scan reports devops_done only', () => {
+    expect(offeredNames).toEqual([
+      'setup propose',
+      'deploy probe',
+      'deploy status',
+      'devops-done',
+      'devops-question',
+    ]);
     expect(DEVOPS_SCAN_OUTCOMES).toEqual(['devops_done']);
     expect([...DEVOPS_SCAN_RPC].sort()).toEqual([
       'deploy.probe',
@@ -152,9 +158,7 @@ describe('DevOps instructions of a read-only scan', () => {
     });
     it(`${name}: with the built-in DevOps role, the text outside the role names nothing refused`, () => {
       const md = renderDevopsInstructions(withBuiltinRole(), devops);
-      expect(md).toContain(
-        'its other commands (approvals, questions, installs, tool registration, repositories, git)',
-      );
+      expect(md).toContain('its other commands (approvals, installs, tool registration, repositories, git)');
       const own = withoutRole(md);
       expect(own).not.toContain('# Role instructions');
       expect(onlyOffered(own)).toEqual([]);
