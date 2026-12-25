@@ -94,7 +94,9 @@ describe('the extractor', () => {
     expect(unknownAomCommands('`aom card gwp-1`')).toEqual([]);
   });
   it('passes real commands, prose and other programs', () => {
-    expect(unknownAomCommands('`aom devops-done --summary "x"`, `aom ledger search "x"`, `aom help`')).toEqual([]);
+    expect(
+      unknownAomCommands('`aom devops-done --summary "x"`, `aom ledger search "x"`, `aom help`'),
+    ).toEqual([]);
     expect(unknownAomCommands('this agent may run only the aom command in the shell')).toEqual([]);
     expect(unknownAomCommands('aom-env --timeout 5 -- x; aom-runner doctor')).toEqual([]);
   });
