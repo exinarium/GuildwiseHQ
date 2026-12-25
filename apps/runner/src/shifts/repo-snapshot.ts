@@ -152,7 +152,11 @@ const restoredByRunner = new Map<string, { at: number; entry?: FileEntry; head?:
 const RESTORED_MAX = 2000;
 
 /** Records a value a restore wrote (a file entry, or the main checkout's HEAD text). */
-export function noteRunnerRestore(key: string, v: { entry?: FileEntry; head?: string }, now = Date.now()): void {
+export function noteRunnerRestore(
+  key: string,
+  v: { entry?: FileEntry; head?: string },
+  now = Date.now(),
+): void {
   restoredByRunner.delete(key);
   restoredByRunner.set(key, { at: now, ...v });
   while (restoredByRunner.size > RESTORED_MAX) {

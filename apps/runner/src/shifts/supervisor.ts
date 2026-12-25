@@ -6032,7 +6032,9 @@ export class ShiftSupervisor {
           pending.some((p) =>
             prev.pending?.some(
               (q) =>
-                q.kind === p.kind && q.name === p.name && JSON.stringify(q.expected) !== JSON.stringify(p.expected),
+                q.kind === p.kind &&
+                q.name === p.name &&
+                JSON.stringify(q.expected) !== JSON.stringify(p.expected),
             ),
           )
           ? undefined

@@ -3,7 +3,11 @@ import { mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ForgeKind, WorktreeSpec } from '@aom/shared';
 import { isSafeGitRef } from '@aom/shared';
-import { statusLinesWithoutStubs, withWorktreeHeld, worktreeHolders } from '../adapters/sandbox-placeholders.ts';
+import {
+  statusLinesWithoutStubs,
+  withWorktreeHeld,
+  worktreeHolders,
+} from '../adapters/sandbox-placeholders.ts';
 import { confineAny } from '../fs-safe.ts';
 import type { BranchLedger } from './branch-ledger.ts';
 import {

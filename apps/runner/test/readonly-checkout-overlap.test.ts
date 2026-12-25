@@ -33,7 +33,12 @@ const handoff = {
     kind: 'outcome',
     outcomeId: 'handoff',
     note: 'done',
-    data: { reportPath: 'report.md', summary: 'Build it.', location: 'repo', noAssumptions: 'self-contained' },
+    data: {
+      reportPath: 'report.md',
+      summary: 'Build it.',
+      location: 'repo',
+      noAssumptions: 'self-contained',
+    },
   },
 };
 
@@ -53,6 +58,7 @@ describe('two read-only shifts of one card that overlap', () => {
       const checkout = checkoutOf(i.readDirs);
       seen[`checkout${n}`] = checkout;
       writeFileSync(join(i.sandbox.tmp, 'report.md'), '# design\n');
+      seen[`busy${n}`] = h?.runner.supervisor.worktreePaths();
       if (n === 1) {
         seen.r1 = await ctl.post('/v1/report', handoff);
         await firstMayEnd;
@@ -62,7 +68,10 @@ describe('two read-only shifts of one card that overlap', () => {
       releaseFirst();
       await waitUntil(() => seen.firstSettled === true, 60_000, 'first shift settled');
       seen.existsAfter = !!checkout && existsSync(checkout);
-      seen.readme = checkout && existsSync(join(checkout, 'README.md')) ? readFileSync(join(checkout, 'README.md'), 'utf8') : null;
+      seen.readme =
+        checkout && existsSync(join(checkout, 'README.md'))
+          ? readFileSync(join(checkout, 'README.md'), 'utf8')
+          : null;
       try {
         seen.status = checkout ? sh(checkout, 'git', ['status', '--porcelain']) : null;
       } catch (err) {
@@ -98,6 +107,9 @@ describe('two read-only shifts of one card that overlap', () => {
     expect(seen.checkout1).toBeTruthy();
     expect(seen.checkout2).toBeTruthy();
     expect(seen.checkout1).not.toBe(seen.checkout2);
+    // each running shift's checkout is on the busy list the sweep and the leftover clean-up leave alone
+    expect(seen.busy1).toContain(seen.checkout1);
+    expect(seen.busy2).toEqual(expect.arrayContaining([seen.checkout1, seen.checkout2]));
     // after the first shift has ended, the second shift's checkout still exists and can be read
     expect(seen.existsAfter).toBe(true);
     expect(seen.readme).toBe('# toy\n');
