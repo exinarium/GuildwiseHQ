@@ -83,6 +83,23 @@ const REFUSED: string[] = [
   'y=`:`GIT_CONFIG_COUNT=0; echo $((y))',
   '(( GIT$(:)_CONFIG_COUNT++ ))',
   'echo $(( GIT_CONFIG`:`_COUNT=0 ))',
+  // a value: the default word of `${ }` is read, and a name right after `$1` starts there
+  'declare -i n; n=${X:-GIT_CONFIG_COUNT=0}',
+  'y=${X:-GIT_CONFIG_COUNT=0}; echo $((y))',
+  'declare -i n; n=$1GIT_CONFIG_COUNT=0',
+  'y=$1GIT_CONFIG_COUNT=0; echo $((y))',
+  '(( $1GIT_CONFIG_COUNT++ ))',
+  // a substitution whose end the guard cannot find (a quoted paren), next to the target or the operator
+  "(( GIT_CONFIG_COUNT$(: ')')=0 ))",
+  "(( $(echo GIT_CONFIG_COUNT; : ')')=0 ))",
+  "declare -i n; n=GIT_CONFIG_COUNT$(: ')')=0",
+  "declare -i n; n=GIT_CONFIG_COUNT[0$(: ']')]=1",
+  // an expansion between the name and the operator, which may expand to nothing or to the operator itself
+  '(( GIT_CONFIG_COUNT $(:) = 0 ))',
+  'declare -i n; n="GIT_CONFIG_COUNT $(:) = 0"',
+  '(( ++ $x GIT_CONFIG_COUNT ))',
+  '(( GIT_CONFIG_COUNT $OP 0 ))',
+  'echo $(( GIT_CONFIG_COUNT${EQ}0 ))',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -205,6 +222,12 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'FLAGS="$FLAGS --opt=$VAL"; echo "$FLAGS"',
     'X=`echo $A --b`',
     'declare -i n=$(wc -l < notes.txt)',
+    // a value: an expansion glued to a name is never a target, and the text of `${ }` holds no write
+    'CMAKE_ARGS="-D${PKG}_ROOT=/opt --fresh"',
+    'NAME="${PREFIX}_x --verbose"',
+    'V="${X:-default}"; echo "$V"',
+    'MSG="Using ${n} GIT_CONFIG_COUNT entries"',
+    'OUT="$1-$2"; echo "$OUT"',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

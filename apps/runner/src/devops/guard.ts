@@ -5467,64 +5467,94 @@ const ARITH_WRITE = /^(?:\+\+|--|<<=|>>=|\*\*=|[-+*/%&^|]?=(?!=))/;
 /** GWP-723: the variables arithmetic may not write: the git load variables of the plain-assignment rule. */
 const arithProtected = (name: string): boolean => GIT_LOAD_VARS.test(name);
 
+/** GWP-723: every arithmetic operator that holds `=`, `++` or `--`; the comparisons among them are not writes. */
+const ARITH_OPS = /<<=|>>=|\*\*=|==|!=|<=|>=|\+\+|--|[-+*/%&^|]=|=/g;
+const ARITH_COMPARE = /^(?:==|!=|<=|>=)$/;
+
 /**
  * GWP-723: the first protected variable (`arithProtected`) an arithmetic expression assigns, increments or decrements;
  * '$' when the target is an expansion (`$N=0`, `${N}++`, `GIT$(:)_CONFIG_COUNT++`: the guard cannot tell which variable
- * it is); null when it writes none of them. Reads and comparisons never match, and names match whole. Fails closed: the
- * text of every command substitution and backtick run is walked as well (whatever its quotes and comments, its output
- * may be the expression), and an unbalanced `[` after a target counts as a write. With `expansions` false (a value that
- * is only maybe arithmetic, such as `ARGS="$ARGS --x"`), `$NAME` and `${ }` are skipped and never count as a target:
- * only a named protected target does.
+ * it is); null when it writes none of them. Reads and comparisons never match, and names match whole.
+ *
+ * Fails closed. The guard cannot tell from the text where a command substitution ends (its quotes are gone, its comments
+ * and `case` patterns are not counted), so nothing here depends on that end: the text of every expansion is walked as
+ * well; a protected name next to an expansion (which may expand to nothing, or to an operator) counts as written; every
+ * write operator whose target is not a plain name counts as a write to an expansion; and an unbalanced `[` after a
+ * target counts as a write.
+ *
+ * With `expansions` false (a value that is only maybe arithmetic, such as `ARGS="$ARGS --x"`), no expansion is ever a
+ * target, and a protected name next to an expansion counts only when the value holds a write operator: only a write to a
+ * protected name the text shows is refused.
  */
 function arithWrite(expr: string, expansions = true): string | null {
   // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted
   const t = expr.replace(/\\\n/g, '').replace(/["'\\]/g, '');
-  /** The write operator after a target that ends before `from`, through an optional subscript. */
-  const writeAfter = (from: number): boolean => {
-    let p = from;
-    while (t[p] === ' ' || t[p] === '\t' || t[p] === '\n') p++;
-    if (t[p] === '[') {
-      p = matchClose(t, p, '[', ']');
-      if (p >= t.length) return true;
-      p++;
-      while (t[p] === ' ' || t[p] === '\t' || t[p] === '\n') p++;
-    }
-    return ARITH_WRITE.test(t.slice(p));
+  const space = (p: number): boolean => t[p] === ' ' || t[p] === '\t' || t[p] === '\n';
+  /** `$1`, `$$`, `$@`, ...: a parameter of one character ends at `p` (a name may start right after it). */
+  const shortParam = (p: number): boolean => t[p - 1] === '$' && /[\d$@*#?!-]/.test(t[p] ?? '');
+  /** The text that ends at `p` is (or is glued to) an expansion: `$N`, `${N}`, `$(cmd)`, a backtick run, `$1`, `$''`. */
+  const expansionEnd = (p: number): boolean => {
+    const c = t[p] ?? '';
+    if (/[)}`$]/.test(c) || shortParam(p)) return true;
+    if (!/\w/.test(c)) return false;
+    let r = p;
+    while (r > 0 && /\w/.test(t[r - 1] as string)) r--;
+    return /[)}`$]/.test(t[r - 1] ?? '');
   };
-  /** `++` or `--` right in front of the target that starts at `at`. */
-  const writeBefore = (at: number): boolean => {
-    let p = at;
-    while (p > 0 && /\s/.test(t[p - 1] as string)) p--;
-    const two = t.slice(Math.max(0, p - 2), p);
-    return two === '++' || two === '--';
+  /** A name starts at `i`: not inside another name or a `$NAME`, but right after `$1` or `$$` it does. */
+  const nameStart = (i: number): boolean =>
+    /[A-Za-z_]/.test(t[i] ?? '') && (!/[\w$]/.test(t[i - 1] ?? '') || shortParam(i - 1));
+  const writeOps = [...t.matchAll(ARITH_OPS)].filter((m) => !ARITH_COMPARE.test(m[0]));
+  /** The protected name at `[i, e)` is written, or may be (it stands next to an expansion). */
+  const nameWritten = (i: number, e: number): boolean => {
+    let a = e;
+    while (space(a)) a++;
+    if (t[a] === '[') {
+      const close = matchClose(t, a, '[', ']');
+      if (close >= t.length) return true;
+      // an expansion in the subscript: where it ends is not known, so any later write operator may be this one
+      if (/[$`]/.test(t.slice(a, close))) return writeOps.some((m) => (m.index ?? 0) > a);
+      a = close + 1;
+      while (space(a)) a++;
+    }
+    if (ARITH_WRITE.test(t.slice(a))) return true;
+    let b = i;
+    while (b > 0 && space(b - 1)) b--;
+    const two = t.slice(Math.max(0, b - 2), b);
+    if (two === '++' || two === '--') return true;
+    const glued = t[a] === '$' || t[a] === '`' || (b > 0 && expansionEnd(b - 1));
+    return glued && (expansions || writeOps.length > 0);
   };
   for (let i = 0; i < t.length; i++) {
-    const ch = t[i] as string;
-    if (ch === '$' || ch === '`') {
-      // an expansion as the target: `$N`, `${N}`, `$(cmd)`, a backtick run, `$(( ))`. Its inside is walked on.
-      let end: number;
-      const nx = t[i + 1] ?? '';
-      if (ch === '`') end = t.indexOf('`', i + 1);
-      // a value skips `${ }` only up to its first `}`: never past the end bash finds
-      else if (nx === '{') end = expansions ? matchClose(t, i + 1, '{', '}') : t.indexOf('}', i + 2);
-      else if (nx === '(') end = matchClose(t, i + 1, '(', ')');
-      else end = i + (/^(?:[A-Za-z_]\w*|\d|[@*#?$!-])/.exec(t.slice(i + 1))?.[0].length ?? 0);
-      const found = end >= i && end < t.length;
-      if (!found) end = t.length - 1;
-      if (expansions) {
-        // name characters glued to the expansion belong to the target: `GIT$(:)_CONFIG_COUNT++`, `${P}_COUNT=0`
-        let head = i;
-        while (head > 0 && /\w/.test(t[head - 1] as string)) head--;
-        let tail = end;
-        while (/\w/.test(t[tail + 1] ?? '')) tail++;
-        if (writeBefore(head) || writeAfter(tail + 1)) return '$';
-      } else if (found && ch === '$' && nx !== '(') i = end;
-      continue;
-    }
-    if (!/[A-Za-z_]/.test(ch) || /[\w$]/.test(t[i - 1] ?? '')) continue;
+    if (!nameStart(i)) continue;
     const name = /^[A-Za-z_]\w*/.exec(t.slice(i))?.[0] as string;
-    if (arithProtected(name) && (writeBefore(i) || writeAfter(i + name.length))) return name;
+    if (arithProtected(name) && nameWritten(i, i + name.length)) return name;
     i += name.length - 1;
+  }
+  if (!expansions) return null;
+  // every write operator: its target is a plain name (judged above), or the guard cannot tell which variable it is
+  for (const m of writeOps) {
+    let p = m.index ?? 0;
+    while (p > 0 && space(p - 1)) p--;
+    if (t[p - 1] === ']') {
+      let d = 0;
+      let q = p - 1;
+      for (; q >= 0; q--) {
+        if (t[q] === ']') d++;
+        else if (t[q] === '[' && --d === 0) break;
+      }
+      if (q < 0) return '$';
+      p = q;
+      while (p > 0 && space(p - 1)) p--;
+    }
+    if (p > 0 && expansionEnd(p - 1)) return '$';
+    if (m[0] !== '++' && m[0] !== '--') continue;
+    // `++`/`--` may also be a prefix: its target is what follows
+    let n = (m.index ?? 0) + 2;
+    while (space(n)) n++;
+    if (t[n] === '$' || t[n] === '`') return '$';
+    const after = /^[A-Za-z_]\w*/.exec(t.slice(n))?.[0];
+    if (after !== undefined && /[$`]/.test(t[n + after.length] ?? '')) return '$';
   }
   return null;
 }
