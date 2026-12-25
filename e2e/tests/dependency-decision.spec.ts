@@ -6,8 +6,8 @@ import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 
 // A card other cards depend on is cancelled: each dependent card waits for a decision (one desk question per dependent
 // card), shows on what and since when it waits, and each option has its effect. This stack runs the classic code
-// workflow, where no card is built ahead on another card's branch; the rebuild of a stacked branch is covered by the
-// server and runner suites.
+// workflow, where no card is built ahead on another card's branch; the rebuild of a stacked branch is covered end to
+// end by e2e/tests/build-ahead-rebuild.spec.ts.
 test.describe.configure({ mode: 'serial' });
 
 const HOME = paths.runnerHome('dependency-decision');

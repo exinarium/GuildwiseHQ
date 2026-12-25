@@ -762,7 +762,8 @@ export class RunnerHandlers {
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyRestackResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'card.rebuild') {
-      // Terminal: a busy rebuild is asked again by its result handler (a cancelled dependency).
+      // Terminal: a busy answer leaves the rebuild pending and is not sent again here; rebuildRetryPass asks again once
+      // REBUILD_TIMEOUT_MS has passed since the request and the card is no longer claimed (a cancelled dependency).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyRebuildResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'outbound.post') {
