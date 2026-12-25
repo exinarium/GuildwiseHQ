@@ -186,6 +186,57 @@ describe('one message answers several items (AC1, AC3, AC7)', () => {
   });
 });
 
+describe('a turn that fails after Ada acted on the Desk (AC3, AC7)', () => {
+  it('still posts the read-back lines, so the owner sees what was done', async () => {
+    const gap = await blockingQuestion(w, { title: 'Which mail relay?' });
+    const list = await whatNeedsMe();
+    const n = numberOf(list, gap.id);
+    const t = await openTurn(`${n} yes ${++seq}`);
+    const a = await rpc(t, { sub: 'decide', items: [`#${n}`], choice: 'yes', words: `${n} yes` });
+    expect(a.result).toMatchObject({ status: 'decided' });
+    r.send('chat.error', { chatId: t.chatId, threadId: t.threadId, error: 'model unavailable' });
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM ceo_turns WHERE id=$1 AND status='failed'`, [t.chatId])).length === 1,
+      5000,
+      'turn failed',
+    );
+    current = undefined;
+    expect(await status(gap.id)).not.toBe('open');
+    const reply = (
+      await q(
+        `SELECT body, data FROM thread_messages WHERE thread_id=$1 AND author_kind='agent' ORDER BY created_at DESC LIMIT 1`,
+        [threadId],
+      )
+    )[0]!;
+    expect(reply.data.desk.lines.map((l: any) => l.outcome)).toEqual(['decided']);
+    expect(reply.body).toBe(a.result.line);
+  });
+
+  it('posts nothing extra when the failed turn did nothing on the Desk', async () => {
+    const before = (
+      await q(`SELECT count(*)::int AS n FROM thread_messages WHERE thread_id=$1 AND author_kind='agent'`, [
+        threadId,
+      ])
+    )[0]!.n;
+    const t = await openTurn(`hello ${++seq}`);
+    r.send('chat.error', { chatId: t.chatId, threadId: t.threadId, error: 'model unavailable' });
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM ceo_turns WHERE id=$1 AND status='failed'`, [t.chatId])).length === 1,
+      5000,
+      'turn failed',
+    );
+    current = undefined;
+    const after = (
+      await q(`SELECT count(*)::int AS n FROM thread_messages WHERE thread_id=$1 AND author_kind='agent'`, [
+        threadId,
+      ])
+    )[0]!.n;
+    expect(after).toBe(before);
+  });
+});
+
 describe('an unclear answer: ask once (AC4)', () => {
   it('the whole sentence for one item is unclear, nothing changes; clarify asks once; a decide before the reply is refused', async () => {
     const a = await blockingQuestion(w, { title: 'Gap A' });

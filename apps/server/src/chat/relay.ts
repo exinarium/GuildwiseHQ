@@ -23,7 +23,7 @@ import {
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import { projectRole } from '../authz/scope.ts';
-import { deskTurnData } from '../ceo/desk-chat.ts';
+import { deskTurnBody, deskTurnData } from '../ceo/desk-chat.ts';
 import { closePendingForTurn } from '../ceo/permissions.ts';
 import { loadCeo } from '../ceo/state.ts';
 import { ownsDevopsMachine, sharesAllowedProject } from '../commands/chats.ts';
@@ -875,7 +875,31 @@ export class ChatRelay {
   ): Promise<ChatTerminal | undefined> {
     const turn = await loadTurn(tx, c.chatId);
     if (!turn) return undefined;
+    // What Ada already did on the Desk in this turn stays visible: the read-back is posted even though the turn failed.
+    const desk = turn.mode === 'owner' ? (await deskTurnData(tx, turn.id)).desk : undefined;
+    const deskMessageId = desk ? randomUUID() : undefined;
     const events: AppendInput[] = [
+      ...(desk && deskMessageId
+        ? [
+            {
+              streamId: streamId.thread(c.threadId),
+              event: {
+                type: 'ThreadMessagePosted' as const,
+                payload: {
+                  threadId: c.threadId,
+                  messageId: deskMessageId,
+                  authorKind: 'agent' as const,
+                  authorAgentId: c.agentId,
+                  kind: 'chat' as const,
+                  body: deskTurnBody(desk),
+                  data: { desk },
+                },
+              },
+              actor: agentActor(c.agentId),
+              scope: orgScope(c.orgId),
+            },
+          ]
+        : []),
       this.shiftEnded(c, msg.error === 'cancelled' ? 'stopped' : 'crashed'),
       this.turnFinished(turn, 'failed', msg.error),
       ...(await closePendingForTurn(tx, turn)),

@@ -460,6 +460,13 @@ export async function deskTurnData(db: Queryable, turnId: string): Promise<{ des
   return { desk: { lines, ask: [...asks.values()] } };
 }
 
+/** The text of a reply that carries only the read-back (a turn that failed after Ada acted on the Desk). */
+export const deskTurnBody = (desk: DeskTurnData): string =>
+  [
+    ...desk.lines.map((l) => l.line),
+    ...desk.ask.flatMap((a) => [a.question, ...a.options.map((o) => `- ${o}`)]),
+  ].join('\n');
+
 /**
  * In the owner's chat turn, Ada never decides an item she listed for the owner with her own rights: an `act` whose
  * parameters name an item of this thread's latest list is the owner's decision (`desk decide`).
