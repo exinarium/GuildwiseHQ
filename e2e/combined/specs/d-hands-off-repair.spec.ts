@@ -58,7 +58,28 @@ interface Fault {
 async function fileAndBreak(gate: string, repair: 'on' | 'off'): Promise<Fault> {
   // free text, no ticket key: the only project of the organization is the BA's mapping, and no external ticket is written back
   const title = `Hands-off repair [scn:buildgate=${gate};repair=${repair}]`;
-  const res = await api.post('/api/intakes', { data: { note: title } });
+  // After the clock jump of D13 the server closes the runner's socket (4408); the intake is refused with 409 ba_offline until
+  // the runner is back. Wait for the connection, then post and retry only that one answer (the `connected` column can still
+  // say true for a moment before the close is recorded).
+  await waitFor(
+    'the workstation is connected again',
+    () =>
+      q<{ connected: boolean }>(`SELECT connected FROM workstations WHERE id=$1`, [host.workstationId]).catch(
+        () => [] as Array<{ connected: boolean }>,
+      ),
+    (r) => r[0]?.connected === true,
+    60_000,
+  );
+  const { res } = await waitFor(
+    "the BA's workstation did not come back online after the clock jump",
+    async () => {
+      const r = await api.post('/api/intakes', { data: { note: title } });
+      const offline = r.status() === 409 && (await r.text()).includes('ba_offline');
+      return { res: r, offline };
+    },
+    (x) => !x.offline,
+    60_000,
+  );
   expect(res.status(), await res.text()).toBeLessThan(300);
   // from here on the owner does nothing: every event after this one is written by an agent, the runner or the server
   const introSeq = Number(

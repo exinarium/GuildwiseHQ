@@ -4,7 +4,7 @@ import { type APIRequestContext, expect, test } from '@playwright/test';
 import { q, waitFor } from '../../support/db.ts';
 import { E2E_DIR } from '../../support/env.ts';
 import { stepUp } from '../../support/step-up.ts';
-import { git, makeRemote, type Remote } from '../fixtures/remotes.ts';
+import { git, makeRemote, pushToMain, type Remote } from '../fixtures/remotes.ts';
 import { ApprovalsPage } from '../support/approvals-page.ts';
 import {
   addRepo,
@@ -349,6 +349,23 @@ const prepared = async (): Promise<number> =>
   )[0]?.n ?? 0;
 
 test('[D7] the tool-download tick (row 8): without it an environment prepare with installs waits for one yes, with it nothing asks', async () => {
+  // The project needs something a yes can approve: a Playwright suite, whose Chromium is a checksum-verified download with no
+  // dependency step (a dependency install would be held again under the tick, by design). `never` for the organization's tool
+  // policy isolates the row-8 gate from the tool manager's own questions (a Desk item and a local `tool.approve` hold for an
+  // off-list tool); it stays set, since D2 runs after this test and no later prepare may raise such a hold.
+  expect(
+    process.arch,
+    'the Chromium build is pinned for linux-x64; another platform plans nothing to download',
+  ).toBe('x64');
+  expect((await api.put('/api/tools/policy', { data: { policy: 'never' } })).status()).toBeLessThan(300);
+  pushToMain(remote, 'playwright.config.ts', 'export default {};\n', 'Add a Playwright suite');
+  pushToMain(
+    remote,
+    'pnpm-lock.yaml',
+    "lockfileVersion: '9.0'\n\npackages:\n\n  '@playwright/test@1.65.0':\n    resolution: {integrity: sha512-d7}\n",
+    'Pin Playwright',
+  );
+  git(remote.clone, 'pull', '-q', '--ff-only', 'origin', 'main');
   // count this project's prepares from here: its repo's own earlier prepares (the clone queued one) are in the number already
   const base = await prepared();
   // the earlier test left a folder on the website's paths switch: a request for extra paths always asks, so clear it first
@@ -379,7 +396,9 @@ test('[D7] the tool-download tick (row 8): without it an environment prepare wit
     90_000,
   );
   const mine = held.find((x) => x.kind === 'env.ensure');
-  expect(mine?.summary).toMatch(/with installs/);
+  // (the old `/with installs/` summary check is out of date: the held summary is the grouped one since 9c1259181)
+  expect(mine?.detail, 'the held prepare has installs on').toMatch(/installs\s+yes/i);
+  expect(mine?.detail, 'the held prepare covers the Chromium download').toMatch(/Chromium/);
   expect((await page.approve(mine?.id as string)).status).toBe(200);
   // tick row 8; then a DIFFERENT prepare (Docker on, so not the job that was approved: the exact-job memory cannot silence it)
   expect((await page.changeWithPasskey({ action: 'devops.toolInstall', on: true })).status).toBe(200);

@@ -64,7 +64,7 @@ const alerts = async () =>
   );
 /** The made-up integrity the stub npm writes for left-pad@1.3.0 (fixtures/toolchain.ts): a real npm never writes it. */
 const STUB_INTEGRITY = `sha512-${Buffer.from('left-pad1.3.0').toString('base64')}`;
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 const devopsRequestRow = devopsRequest;
 
 test('[A1] setup: a runner that may install, the project DVO, a builder', async () => {

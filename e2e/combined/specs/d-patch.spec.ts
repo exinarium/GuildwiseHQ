@@ -32,7 +32,7 @@ let host: Host;
 let remote: Remote;
 let page: ApprovalsPage;
 let orgId: string;
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 const writeRoot = join(E2E_DIR, 'combined', 'p3-write-root');
 
 test.afterAll(async () => {
