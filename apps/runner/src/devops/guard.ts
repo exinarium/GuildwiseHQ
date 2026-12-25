@@ -4490,7 +4490,8 @@ function perfReadVerdict(
       continue;
     }
     if (!operandsOnly && s.subs && !w.startsWith('-')) {
-      const sub = s.subs[w];
+      // own keys only: `constructor`, `__proto__` and the like must not match Object.prototype
+      const sub = Object.hasOwn(s.subs, w) ? s.subs[w] : undefined;
       if (sub === undefined) return perfRefused('subcommand', `${name} ${w}`);
       specs = [sub, ...specs];
       name = `${name} ${w}`;
@@ -4547,7 +4548,11 @@ function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
   for (; i < words.length && (words[i] as string).startsWith('-'); i++) {
     const w = words[i] as string;
     if (w === '-P' || w === '--no-pager') continue;
-    if (['-h', '--help', '-v', '--version'].includes(w)) return ok();
+    // perf turns `-h`/`--help` with more words into `perf help <words>`, which can start man, info or a browser
+    if (['-h', '--help', '-v', '--version'].includes(w)) {
+      if (i + 1 === words.length) return ok();
+      return perfRefused('option', `perf ${w} ${words[i + 1]}`);
+    }
     return perfRefused('option', `perf ${w.split('=')[0]}`);
   }
   const sub = words[i];
@@ -4583,7 +4588,8 @@ function perfStep(words: readonly string[], k: number, c: Ctx): StepResult {
   if (sub === 'lock' && rest.some((w) => w.startsWith('con')) && perfLockBpf(rest))
     return wrapperRefused('perf lock contention', 'with `-b` it starts the command after its options');
   // GWP-706: everything else is an allow list; an unknown name may be an alias or a `perf-<name>` program
-  const spec = PERF_READ[sub];
+  // own keys only: `perf constructor` or `perf __proto__` must not match Object.prototype
+  const spec = Object.hasOwn(PERF_READ, sub) ? PERF_READ[sub] : undefined;
   if (spec === undefined) return perfRefused('subcommand', `perf ${sub}`);
   return perfReadVerdict(`perf ${sub}`, spec, words, i + 1) ?? ok();
 }

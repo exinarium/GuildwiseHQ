@@ -243,6 +243,39 @@ const ROWS: Array<[string, (p: string, a: string) => string, Want]> = [
     { rule: 'wrapper_refused', names: 'perf trace2' },
   ],
   ['perf help (runs man)', () => 'perf help report', { rule: 'wrapper_refused', names: 'perf help' }],
+  // a name of Object.prototype is not on the list either
+  ['perf constructor', () => 'perf constructor', { rule: 'wrapper_refused', names: 'perf constructor' }],
+  ['perf __proto__', () => 'perf __proto__', { rule: 'wrapper_refused', names: 'perf __proto__' }],
+  ['perf toString', () => 'perf toString', { rule: 'wrapper_refused', names: 'perf toString' }],
+  [
+    'perf hasOwnProperty',
+    (p, a) => `perf hasOwnProperty ${p} ${a}`,
+    { rule: 'wrapper_refused', names: 'perf hasOwnProperty' },
+  ],
+  [
+    'perf sched constructor',
+    () => 'perf sched constructor -i perf.data',
+    { rule: 'wrapper_refused', names: 'perf sched constructor' },
+  ],
+  [
+    'perf lock __proto__',
+    () => 'perf lock __proto__',
+    { rule: 'wrapper_refused', names: 'perf lock __proto__' },
+  ],
+  // `-h` / `--help` with more words becomes `perf help <words>`
+  ['perf -h <words>', () => 'perf -h report', { rule: 'wrapper_option', names: 'perf -h report' }],
+  [
+    'perf --help <words>',
+    () => 'perf --help report',
+    { rule: 'wrapper_option', names: 'perf --help report' },
+  ],
+  ['perf --help -w', () => 'perf --help -w report', { rule: 'wrapper_option', names: 'perf --help -w' }],
+  ['perf -v <words>', () => 'perf -v report', { rule: 'wrapper_option', names: 'perf -v report' }],
+  [
+    'perf --version <words>',
+    () => 'perf --version --build-options',
+    { rule: 'wrapper_option', names: 'perf --version --build-options' },
+  ],
   [
     'perf report unknown option',
     () => 'perf report --made-up-option',
@@ -506,6 +539,10 @@ const ALLOWED = [
   'perf sched timehist -i perf.data -w',
   'perf lock info -t',
   'perf lock contention -i perf.data -t',
+  'perf -h',
+  'perf --help',
+  'perf -v',
+  'perf -P --version',
   'dbus-run-session --version',
   'dbus-run-session ls',
   'start-stop-daemon --stop --pidfile /tmp/p',
