@@ -321,3 +321,70 @@ describe('why a BA task waits', () => {
     expect(cleared.baWait).toBeUndefined();
   });
 });
+
+describe('overdue work no pass would start does not hide work that can run', () => {
+  /** Moves BA tasks to a second project and pauses it: they stay queued and overdue, but no pass starts them. */
+  async function heldElsewhere(taskIds: string[]) {
+    const other = await ok<any>(
+      w.t.req('POST', '/api/projects', { cookie: w.owner.cookie, body: { key: 'HLD', name: 'Held' } }),
+      201,
+    );
+    const otherId = (other.project ?? other).id as string;
+    await ok(w.t.req('POST', `/api/projects/${otherId}/pause`, { cookie: w.owner.cookie, body: {} }));
+    await q(`UPDATE ba_tasks SET project_id=$2 WHERE id = ANY($1::uuid[])`, [taskIds, otherId]);
+  }
+
+  it('35 older overdue tasks of a paused project: the servable draft still gets the reserved shift', async () => {
+    await w.hire('Ben', 'ba', 'senior');
+    await builders(3);
+    const held: string[] = [];
+    for (let i = 0; i < 35; i++) held.push(await baTask(`Held ${i + 1}`, 10 * MIN));
+    await heldElsewhere(held);
+    const busy = await fill(2, 2);
+    await queuedCards(3);
+    const servable = await baTask('Servable', 3 * MIN);
+    await endShift(busy[0]!);
+    const before = await running();
+    expect(newOf(before, await step(2))).toEqual([
+      expect.objectContaining({ kind: 'ba_task', reserved: true }),
+    ]);
+    expect((await q(`SELECT status FROM ba_tasks WHERE id=$1`, [servable]))[0]?.status).toBe('running');
+    const heldStates = await q(`SELECT DISTINCT status FROM ba_tasks WHERE id = ANY($1::uuid[])`, [held]);
+    expect(heldStates.map((s) => s.status)).toEqual(['queued']);
+  });
+
+  it('the overdue list leaves out held work and batches at their in-flight limit, puts batch work last and pages on', async () => {
+    const { overdueWaitingWork } = await import('../src/dispatcher/waiting-work.ts');
+    const ctx = w.t.app.ctx;
+    // A BA to send drafts to, on a full workstation, so nothing starts while the list is built.
+    await w.hire('Ben', 'ba', 'senior');
+    await fill(2, 2);
+    const held = await baTask('Held', 9 * MIN);
+    await heldElsewhere([held]);
+    // A batch with two items running (its in-flight limit) and one queued: the queued one is not overdue work now.
+    const full = randomUUID();
+    const fullItems = [
+      await baTask('Full 1', 8 * MIN),
+      await baTask('Full 2', 8 * MIN),
+      await baTask('Full 3', 8 * MIN),
+    ];
+    await q(`UPDATE ba_tasks SET batch_id=$2 WHERE id = ANY($1::uuid[])`, [fullItems, full]);
+    await q(`UPDATE ba_tasks SET status='running' WHERE id = ANY($1::uuid[])`, [fullItems.slice(0, 2)]);
+    // A batch intake task that waited longest still comes after the other work.
+    const batchTask = await baTask('Batch', 7 * MIN);
+    await q(`UPDATE ba_tasks SET kind='batch_intake', batch_id=$2 WHERE id=$1`, [batchTask, randomUUID()]);
+    const a = await baTask('A', 6 * MIN);
+    const b = await baTask('B', 5 * MIN);
+    const c = await baTask('C', 4 * MIN);
+    const now = w.t.clock.now();
+    const limited = [w.workstationId];
+    const all = await overdueWaitingWork(ctx, now, limited, null, 100);
+    expect(all.map((i) => i.id)).toEqual([a, b, c, batchTask]);
+    // Page by page (two at a time) gives the same order.
+    const first = await overdueWaitingWork(ctx, now, limited, null, 2);
+    const second = await overdueWaitingWork(ctx, now, limited, first[1] ?? null, 2);
+    const third = await overdueWaitingWork(ctx, now, limited, second[1] ?? null, 2);
+    expect([...first, ...second, ...third].map((i) => i.id)).toEqual([a, b, c, batchTask]);
+    expect(third).toHaveLength(0);
+  });
+});
