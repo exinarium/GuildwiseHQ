@@ -17,6 +17,16 @@ export const WorkabilitySchema = z.object({
   waitsFor: z.array(z.string()).optional(),
   /** On which dependencies the card waits, what it awaits from each and since when (a dependency hold only). */
   dependencyWait: DependencyWaitSchema.optional(),
+  /** The card waits for a free test environment on its workstation (the limit is reached). */
+  envWait: z
+    .object({
+      since: IsoTime,
+      workstation: z.string(),
+      live: z.number().int(),
+      limit: z.number().int(),
+      holders: z.array(z.string()),
+    })
+    .optional(),
   /** What to hire to fix a `blocked` card: the HR board's Hire form is prefilled with it. */
   hire: z.object({ roleKey: z.string(), seniority: Seniority.optional() }).optional(),
   /** Set when the cause is a project setting (a working branch the runner rejected): the tab to open in project settings. */

@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, rmdirSync, rmSync, writeSyn
 import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import {
+  ENV_LIMIT_CODE,
   envPortVariables,
   envUrls,
   fixedPorts,
@@ -24,6 +25,7 @@ import {
   type RunService,
   RunServiceSchema,
   type RunSetupStep,
+  type RunStartAnswer,
   type RunStartPayload,
   type RunStatus,
   type RunStopPayload,
@@ -429,8 +431,25 @@ export class RunManager {
 
   // ----------------------------------------------------------------------------------------- commands
 
+  /**
+   * The refusal when the workstation already runs its limit of environments: a code, the count and the limit and the
+   * environments it counts, next to the text. The server decides on the code only.
+   */
+  private limitRefusal(): RunStartAnswer {
+    const live = [...this.envs.values()].filter(isLiveEnv);
+    const limit = this.deps.maxEnvironments();
+    return {
+      ok: false,
+      error: `this workstation already runs ${live.length} environment${live.length === 1 ? '' : 's'} (limit ${limit}); stop one first`,
+      code: ENV_LIMIT_CODE,
+      live: live.length,
+      limit,
+      liveEnvIds: live.map((e) => e.envId).slice(0, 50),
+    };
+  }
+
   /** `run.start`: creates the environment and its run worktrees. Idempotent (a redelivered command changes nothing). */
-  async startEnv(p: RunStartPayload): Promise<{ ok: boolean; error?: string }> {
+  async startEnv(p: RunStartPayload): Promise<RunStartAnswer> {
     if (this.envs.has(p.envId)) return { ok: true };
     // An environment that is being stopped here (a sweep before this start) frees its slot first.
     if (this.stopping.size > 0)
@@ -439,12 +458,8 @@ export class RunManager {
         sleep(this.timing.stopGraceMs + 5000),
       ]);
     if (this.envs.has(p.envId)) return { ok: true };
-    const live = [...this.envs.values()].filter(isLiveEnv).length;
-    if (live >= this.deps.maxEnvironments())
-      return {
-        ok: false,
-        error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
-      };
+    if ([...this.envs.values()].filter(isLiveEnv).length >= this.deps.maxEnvironments())
+      return this.limitRefusal();
     const docker = runDockerAccess(p.allowDocker, this.deps.localDockerOff?.() ?? ['ceiling']);
     const env: EnvState = {
       envId: p.envId,
@@ -1099,7 +1114,7 @@ export class RunManager {
    * stopped manual environment whose worktrees are still kept. The answer says whether it was accepted; the rest runs
    * in the background and reports through `run.status` (and, when the plan fails, `run.replay.failed`).
    */
-  async restart(p: RunRestartPayload): Promise<{ ok: boolean; error?: string }> {
+  async restart(p: RunRestartPayload): Promise<RunStartAnswer> {
     const env = this.envs.get(p.envId);
     if (!env)
       return {
@@ -1119,12 +1134,8 @@ export class RunManager {
         return { ok: false, error: 'the run worktrees were removed: start the branch again' };
       if (env.sources.some((s) => !existsSync(s.path)))
         return { ok: false, error: 'the run worktrees are gone: start the branch again' };
-      const live = [...this.envs.values()].filter(isLiveEnv).length;
-      if (live >= this.deps.maxEnvironments())
-        return {
-          ok: false,
-          error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
-        };
+      if ([...this.envs.values()].filter(isLiveEnv).length >= this.deps.maxEnvironments())
+        return this.limitRefusal();
     } else if (env.state === 'stopping' || env.state === 'preparing' || env.state === 'requested') {
       return { ok: false, error: `the environment is ${env.state}` };
     }
