@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { IN_AGENT_SESSION } from './env.ts';
@@ -55,6 +55,27 @@ test('the outside-session run holds every local-approval project and only projec
     assert.ok(OUTSIDE_SESSION_PROJECTS.includes(p), p);
   const config = readFileSync(fileURLToPath(new URL('../playwright.config.ts', import.meta.url)), 'utf8');
   for (const p of OUTSIDE_SESSION_PROJECTS) assert.match(config, new RegExp(`name: '${p}'`), p);
+});
+
+test('every spec that skips with the local-approval reason has its project in the outside-shift run, and every grantDevops spec skips', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const config = readFileSync(`${root}playwright.config.ts`, 'utf8');
+  const projectOf = new Map<string, string>();
+  for (const m of config.matchAll(/name: '([^']+)',\s*testMatch: '([^']+\.spec\.ts)'/g))
+    projectOf.set(m[2] as string, m[1] as string);
+  for (const file of readdirSync(`${root}tests`).filter((f) => f.endsWith('.spec.ts'))) {
+    const source = readFileSync(`${root}tests/${file}`, 'utf8');
+    const skips = source.includes('LOCAL_APPROVAL_REASON');
+    if (source.includes('grantDevops('))
+      assert.ok(skips, `${file} writes a DevOps grant but never skips in a session`);
+    if (!skips) continue;
+    const project = projectOf.get(file);
+    assert.ok(project, `${file} has no project in playwright.config.ts`);
+    assert.ok(
+      OUTSIDE_SESSION_PROJECTS.includes(project),
+      `${file}: project ${project} is not in outside-shift`,
+    );
+  }
 });
 
 // Inside an agent session (builder and tester shifts) the real command must refuse and start no Playwright run.
