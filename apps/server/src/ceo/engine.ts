@@ -16,6 +16,7 @@ import {
   ownerOnlyOf,
   type PolicyVerdict,
   RECOMMENDABLE_CHOICES,
+  type RecommendationOwnerOnlyFacts,
   streamId,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
@@ -434,6 +435,12 @@ async function recommendEvents(
             params: rpc.params,
             subjectId: prepared.subjectId,
             ...(prepared.recommendKey ? { recommendKey: prepared.recommendKey } : {}),
+            // The owner-only floor of the prepared call, from the server's own rows: the owner's word reads it.
+            ownerOnlyFacts: {
+              category: ownerOnlyOfPrepared(env, def.cls, prepared),
+              reservedKey: prepared.reservedKey ?? null,
+              devopsProduction: prepared.devopsProduction === true,
+            } satisfies RecommendationOwnerOnlyFacts,
             // An owner turn: the chat shows this as an inline Approve / No card (answered by the Owner's session).
             ...(origin.turnId && originKind(origin) === 'owner' ? { inlineTurnId: origin.turnId } : {}),
           },

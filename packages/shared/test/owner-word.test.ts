@@ -148,9 +148,78 @@ describe('ownerWordGate (AC: passkey-only categories are refused on the owner wo
       category: 'access_rights',
     });
   });
+  const clean = { category: null, reservedKey: null, devopsProduction: false };
   it("allows Ada's repair and other listed recommendations", () => {
-    expect(gate('ceo_recommendation', 'approval', { class: 'devops.ada_repair' })).toEqual({ ok: true });
-    expect(gate('ceo_recommendation', 'approval', { class: 'card.release' })).toEqual({ ok: true });
+    expect(
+      gate('ceo_recommendation', 'approval', { class: 'devops.ada_repair', ownerOnlyFacts: clean }),
+    ).toEqual({ ok: true });
+    expect(gate('ceo_recommendation', 'approval', { class: 'card.release', ownerOnlyFacts: clean })).toEqual({
+      ok: true,
+    });
+    expect(
+      gate('ceo_recommendation', 'approval', { class: 'devops.request', ownerOnlyFacts: clean }),
+    ).toEqual({
+      ok: true,
+    });
+  });
+  it('refuses a destructive DevOps recommendation by its stored reserved key', () => {
+    const destructive = { category: null, reservedKey: 'devops_destructive', devopsProduction: false };
+    expect(
+      gate('ceo_recommendation', 'approval', { class: 'devops.request', ownerOnlyFacts: destructive }),
+    ).toMatchObject({ ok: false, category: 'deletion', code: 'needs_passkey' });
+    expect(
+      gate('ceo_recommendation', 'approval', {
+        class: 'devops.request',
+        ownerOnlyFacts: { ...destructive, devopsProduction: true },
+      }),
+    ).toMatchObject({ ok: false, category: 'production_devops' });
+    // refused for a no as well
+    expect(
+      gate(
+        'ceo_recommendation',
+        'approval',
+        { class: 'devops.request', ownerOnlyFacts: destructive },
+        'rejected',
+      ),
+    ).toMatchObject({ ok: false, category: 'deletion' });
+  });
+  it('takes a reserved key the server passes as well', () => {
+    expect(
+      ownerWordGate({
+        kind: 'approval',
+        subkind: 'ceo_recommendation',
+        data: { class: 'devops.request', ownerOnlyFacts: clean },
+        dismissOnlyCloses: false,
+        resolution: 'approved',
+        reservedKey: 'devops_destructive',
+      }),
+    ).toMatchObject({ ok: false, category: 'deletion' });
+  });
+  it("refuses a recommendation whose stored floor is owner-only (a target item's category)", () => {
+    expect(
+      gate('ceo_recommendation', 'approval', {
+        class: 'desk.answer_question',
+        ownerOnlyFacts: { ...clean, category: 'spending' },
+      }),
+    ).toMatchObject({ ok: false, category: 'spending' });
+  });
+  it('refuses a recommendation without stored facts (older items) or with unreadable ones', () => {
+    expect(gate('ceo_recommendation', 'approval', { class: 'devops.request' })).toMatchObject({
+      ok: false,
+      category: 'unknown',
+    });
+    expect(
+      gate('ceo_recommendation', 'approval', {
+        class: 'card.release',
+        ownerOnlyFacts: { ...clean, category: 'not_a_category' },
+      }),
+    ).toMatchObject({ ok: false, category: 'unknown' });
+    expect(
+      gate('ceo_recommendation', 'approval', {
+        class: 'card.release',
+        ownerOnlyFacts: { ...clean, reservedKey: 3 },
+      }),
+    ).toMatchObject({ ok: false, category: 'unknown' });
   });
   it('allows a design approval, finish anyway and the merges that need no passkey', () => {
     expect(gate('approval_step', 'approval', { design: {} })).toEqual({ ok: true });

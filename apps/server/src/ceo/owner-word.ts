@@ -416,15 +416,16 @@ function resolutionOf(item: Row, choice: OwnerWordChoice): string {
  */
 async function boundMergeSha(db: Queryable, item: Row, shownSha: string | null): Promise<string | null> {
   if (!item.card_id || !shownSha) return null;
-  const card = await one(db, 'SELECT project_id, base_branch, head_sha FROM cards WHERE id=$1', [
+  const card = await one(db, 'SELECT project_id, repo_id, base_branch, head_sha FROM cards WHERE id=$1', [
     item.card_id,
   ]);
-  if (!card?.base_branch || card.head_sha !== shownSha) return null;
+  if (!card?.base_branch || !card.repo_id || card.head_sha !== shownSha) return null;
+  // The card's own repository: in a project with several, another repository's working branch does not count.
   const repo = await one(
     db,
-    `SELECT 1 FROM project_repos WHERE project_id=$1 AND working_branch=$2
+    `SELECT 1 FROM project_repos WHERE id=$1 AND project_id=$2 AND working_branch=$3
         AND (main_branch IS NULL OR main_branch <> working_branch)`,
-    [card.project_id, card.base_branch],
+    [card.repo_id, card.project_id, card.base_branch],
   );
   return repo ? shownSha : null;
 }

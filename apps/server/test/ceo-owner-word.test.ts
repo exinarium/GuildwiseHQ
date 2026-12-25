@@ -423,4 +423,82 @@ describe("always the owner's own passkey", () => {
       await finish(t);
     });
   }
+
+  /** Ada's DevOps recommendation as the engine raises it, with the floor of its prepared call. */
+  const devopsRecommendation = (facts: Record<string, unknown> | undefined, text: string) =>
+    approvalItem('ceo_recommendation', `Ada recommends: ask DevOps to ${text}`, {
+      actionId: randomUUID(),
+      class: 'devops.request',
+      action: 'devops',
+      params: { workstation: 'devbox', text },
+      ...(facts ? { ownerOnlyFacts: facts } : {}),
+    });
+  const sayYes = async (id: string) => {
+    await present(id);
+    const t = await openTurn('yes, do it');
+    const before = (await q(`SELECT count(*)::int AS n FROM ceo_actions`))[0]!.n;
+    const res = (
+      await rpc(t, {
+        op: 'owner_word',
+        message: t.messageId,
+        item: id,
+        choice: 'approve',
+        words: 'yes, do it',
+      })
+    ).result;
+    await finish(t);
+    // nothing ran: no accepted action, the item still waits
+    expect((await q(`SELECT count(*)::int AS n FROM ceo_actions`))[0]!.n).toBe(before);
+    expect(await status(id)).toBe('open');
+    return res;
+  };
+  const destructive: Array<[string, boolean, string]> = [
+    ['deletion', false, 'wipe the docker volumes on devbox'],
+    ['production_devops', true, 'drop the production database and redeploy'],
+  ];
+  for (const [category, devopsProduction, text] of destructive)
+    it(`a destructive DevOps recommendation (${category}) is refused with "needs your passkey"`, async () => {
+      const { id } = await devopsRecommendation(
+        { category: null, reservedKey: 'devops_destructive', devopsProduction },
+        text,
+      );
+      const res = await sayYes(id);
+      expect(res).toMatchObject({ status: 'refused', code: 'needs_passkey', category, link: `/desk/${id}` });
+      expect(res.message).toContain('needs your passkey');
+      expect((await records(id)).at(-1)).toMatchObject({ outcome: 'refused', category });
+    });
+
+  it('a recommendation whose stored floor is owner-only is refused with that category', async () => {
+    const { id } = await devopsRecommendation(
+      { category: 'secrets', reservedKey: null, devopsProduction: false },
+      'read the runner environment',
+    );
+    expect(await sayYes(id)).toMatchObject({ code: 'needs_passkey', category: 'secrets' });
+  });
+
+  it('a recommendation the engine raises stores the floor of its prepared call', async () => {
+    const card = await w.card({ title: 'Old experiment for the floor' });
+    const t = await openTurn('drop the old experiment');
+    const res = await rpc(t, {
+      op: 'act',
+      action: 'cancel-card',
+      params: { card: card.ref },
+      reason: 'the owner asked to drop it',
+      confidence: 0.95,
+      evidence: [],
+    });
+    expect(res.result.status).toBe('recommended');
+    const item = (
+      await q(`SELECT data FROM desk_items WHERE subkind='ceo_recommendation' AND data->>'actionId'=$1`, [
+        res.result.actionId,
+      ])
+    )[0]!;
+    expect(item.data.ownerOnlyFacts).toEqual({ category: null, reservedKey: null, devopsProduction: false });
+    await finish(t);
+  });
+
+  it('a recommendation raised before its floor was stored needs the passkey', async () => {
+    const { id } = await devopsRecommendation(undefined, 'restart the runner');
+    expect(await sayYes(id)).toMatchObject({ code: 'needs_passkey', category: 'unknown' });
+  });
 });

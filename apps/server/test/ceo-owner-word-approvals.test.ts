@@ -262,6 +262,24 @@ describe("a merge into the working branch on the owner's word (D1)", () => {
     await expectMergePasskey(await sayYes(id, 'yes, merge it'), id, card.id);
   });
 
+  it("refused when only another repository of the project has this working branch, not the card's own", async () => {
+    const { id, card } = await largeMerge();
+    // the card's own repository works on main; a second repository of the same project works on development
+    await q(`UPDATE project_repos SET working_branch='main', main_branch='main' WHERE id=$1`, [w.repoId]);
+    const other = randomUUID();
+    await q(
+      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, main_branch)
+       VALUES ($1, $2, 'other', 'https://example.com/acme/other.git', $3, 'development', 'main')`,
+      [other, w.projectId, `example.com/acme/other-${other}`],
+    );
+    try {
+      await present(id);
+      await expectMergePasskey(await sayYes(id, 'yes, merge it'), id, card.id);
+    } finally {
+      await q('UPDATE project_repos SET removed_at=now() WHERE id=$1', [other]);
+    }
+  });
+
   it('refused with "needs your passkey" when D1 is off (OWNER_WORD_MAY_APPROVE_BOUND_MERGES false)', async () => {
     const { id, card } = await largeMerge();
     const shown = await present(id);

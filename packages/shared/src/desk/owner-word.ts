@@ -86,17 +86,24 @@ export function ownerWordGate(f: OwnerWordGateFacts): OwnerWordGate {
   const data = (f.data && typeof f.data === 'object' ? f.data : {}) as Record<string, unknown>;
   const isRecommendation = f.subkind === 'ceo_recommendation';
   const cls = isRecommendation ? String(data.class ?? '') : '';
+  const stored = isRecommendation ? storedOwnerOnlyFacts(data) : null;
   // Rule 1: the one shared list of what is always the owner's.
   const floor = ownerOnlyOf({
     cls,
-    reservedKey: isRecommendation ? (f.reservedKey ?? null) : null,
+    reservedKey: isRecommendation ? (f.reservedKey ?? stored?.reservedKey ?? null) : null,
+    devopsProduction: stored?.devopsProduction === true,
     item: { kind: f.kind, subkind: f.subkind, data: f.data },
   });
   if (floor) return refuse(floor);
   // Rule 2: what the floor leaves open.
   const subkind = f.subkind ?? '';
-  if (isRecommendation)
-    return OWNER_WORD_RECOMMENDATION_CLASSES.has(cls) ? { ok: true } : refuse('access_rights');
+  if (isRecommendation) {
+    // The floor of the prepared call, stored when the recommendation was raised (reserved key, production work, the
+    // target Desk item). Without it (an older recommendation) the owner's word cannot tell: the passkey decides.
+    if (!OWNER_WORD_RECOMMENDATION_CLASSES.has(cls)) return refuse('access_rights');
+    if (!stored) return refuse('unknown');
+    return stored.category ? refuse(stored.category) : { ok: true };
+  }
   if (subkind === CEO_DECISION)
     return f.resolution === 'acknowledged' || f.resolution === 'dismissed' ? { ok: true } : refuse('unknown');
   if (OWNER_WORD_MEMBER_SUBKINDS.has(subkind)) return refuse('members');
@@ -133,6 +140,32 @@ export function ownerWordGate(f: OwnerWordGateFacts): OwnerWordGate {
     default:
       return refuse('unknown');
   }
+}
+
+/**
+ * What the server stores on a `ceo_recommendation` when it is raised: the owner-only category of the prepared call (null
+ * when it is not owner-only), its reserved key and whether the DevOps work names production.
+ */
+export interface RecommendationOwnerOnlyFacts {
+  category: OwnerOnly | null;
+  reservedKey: OwnerReservedKey | null;
+  devopsProduction: boolean;
+}
+
+/** The stored facts of a recommendation, or null when they are missing or unreadable. */
+export function storedOwnerOnlyFacts(data: Record<string, unknown>): RecommendationOwnerOnlyFacts | null {
+  const s = data.ownerOnlyFacts;
+  if (!s || typeof s !== 'object') return null;
+  const o = s as Record<string, unknown>;
+  const category = o.category;
+  if (category !== null && !(typeof category === 'string' && Object.hasOwn(OWNER_ONLY_LABEL, category)))
+    return null;
+  if (o.reservedKey !== null && typeof o.reservedKey !== 'string') return null;
+  return {
+    category: category as OwnerOnly | null,
+    reservedKey: o.reservedKey as OwnerReservedKey | null,
+    devopsProduction: o.devopsProduction === true,
+  };
 }
 
 /** The refusal line Ada reads back: what is needed and where to open it. */
