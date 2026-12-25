@@ -120,14 +120,26 @@ export async function recordPresentation(
   ctx: Ctx,
   call: CeoCall,
   turn: Row,
-  items: Array<{ id: string; version: string | null }>,
+  items: Array<{ id: string; version: string | null; advised?: string | null }>,
 ): Promise<void> {
   const now = ctx.clock.now();
   for (const [i, it] of items.entries())
     await ctx.pool.query(
-      `INSERT INTO ada_desk_presentations (id, org_id, thread_id, turn_id, desk_item_id, position, list_size, version, presented_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [randomUUID(), call.orgId, turn.thread_id, turn.id, it.id, i + 1, items.length, it.version, now],
+      `INSERT INTO ada_desk_presentations (id, org_id, thread_id, turn_id, desk_item_id, position, list_size, version,
+                                           advised_choice, presented_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        randomUUID(),
+        call.orgId,
+        turn.thread_id,
+        turn.id,
+        it.id,
+        i + 1,
+        items.length,
+        it.version,
+        it.advised ?? null,
+        now,
+      ],
     );
 }
 
@@ -260,9 +272,11 @@ export async function carryOutOwnerWord(
   const option = optionId ? options.find((o) => o.id === optionId) : undefined;
   if (optionId && !option)
     return refuse({ code: 'choice_not_in_words', message: 'not an option of this item' });
-  // The advice the list showed: the server's own recommended answer option (a plain yes accepts only that one).
-  const advised = deskDecisionOf(item);
-  const advisedChoice = advised?.choices.find((c) => c.id === advised.recommended?.choiceId);
+  // The advice the list showed (recorded with the list, never a later recommendation): a plain yes accepts only that
+  // answer option.
+  const advisedChoice = shown.advised_choice
+    ? deskDecisionOf(item)?.choices.find((c) => c.id === shown.advised_choice)
+    : undefined;
   const recommendedOptionId =
     advisedChoice?.effect.via === 'answer' ? (advisedChoice.effect.optionId ?? null) : null;
   const said = choiceInWords(verbatim, req.choice, {

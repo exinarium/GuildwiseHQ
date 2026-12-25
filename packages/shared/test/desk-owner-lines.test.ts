@@ -131,6 +131,14 @@ describe('yes and no per item, from the choice effect', () => {
   it('a question: yes is the recommended option, no is dismiss', () => {
     expect(yesNoOf(QUESTION)).toEqual({ yes: 'o1', no: 'dismiss' });
   });
+  it('a question: yes is the advice the owner was shown, not a later one', () => {
+    // the list showed o1; the recommendation has since moved: yes still means o1 only
+    expect(yesNoOf(QUESTION, 'o1').yes).toBe('o1');
+    // the list showed no advice: a plain yes names no option, Ada asks
+    expect(yesNoOf(QUESTION, null).yes).toBeNull();
+    expect(deskChatChoiceOf(QUESTION, 'yes', null)).toEqual({ choice: null, unclear: true });
+    expect(deskChatChoiceOf(QUESTION, 'no', null).choice?.id).toBe('dismiss');
+  });
   it('two approving choices: Ada asks', () => {
     const d = decision([
       choice('once', 'Allow once', {

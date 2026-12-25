@@ -210,7 +210,9 @@ describe('a turn that fails after Ada acted on the Desk (AC3, AC7)', () => {
       )
     )[0]!;
     expect(reply.data.desk.lines.map((l: any) => l.outcome)).toEqual(['decided']);
-    expect(reply.body).toBe(a.result.line);
+    // the lines are shown once, by the Desk block (data.desk), not repeated in the text
+    expect(reply.data.desk.lines[0].line).toBe(a.result.line);
+    expect(reply.body).not.toContain(a.result.line);
   });
 
   it('posts nothing extra when the failed turn did nothing on the Desk', async () => {
@@ -234,6 +236,67 @@ describe('a turn that fails after Ada acted on the Desk (AC3, AC7)', () => {
       ])
     )[0]!.n;
     expect(after).toBe(before);
+  });
+});
+
+describe('a plain yes means the advice the owner was shown (requirement 2)', () => {
+  it('a recommendation made after the list does not turn the owner’s yes into another option', async () => {
+    const gap = await blockingQuestion(w, { title: 'Which search index?' });
+    const list = await whatNeedsMe();
+    const n = numberOf(list, gap.id);
+    expect(list.items.find((i: any) => i.itemId === gap.id).advice).toMatchObject({ choiceId: 'o1' });
+    const t = await openTurn(`${n} yes ${++seq}`);
+    // Ada (confused or misled) now advises o2 on the listed item
+    const rec = await ceo(r, t.chatId, {
+      op: 'recommend',
+      item: gap.id,
+      option: 'o2',
+      reason: 'changed my mind',
+      confidence: 0.9,
+      evidence: [],
+    });
+    expect(rec.ok).toBe(true);
+    const now = (await q(`SELECT ceo_recommendation FROM desk_items WHERE id=$1`, [gap.id]))[0]!;
+    expect(JSON.stringify(now.ceo_recommendation)).toContain('o2');
+    // the owner's-word verb cannot file o2 on "n yes"
+    const forged = await ceo(r, t.chatId, {
+      op: 'owner_word',
+      message: t.messageId,
+      item: gap.id,
+      choice: 'option:o2',
+      words: `${n} yes`,
+    });
+    expect(forged.result).toMatchObject({ status: 'refused', code: 'choice_not_in_words' });
+    // desk decide still maps yes to the advice the list showed (o1), never o2
+    const res = await rpc(t, { sub: 'decide', items: [`#${n}`], choice: 'yes', words: `${n} yes` });
+    expect(res.result).toMatchObject({ status: 'decided' });
+    expect(res.result.line).toBe(`Answered the ${gap.card.ref} question: Postgres.`);
+    await finish(t);
+    const [d] = await decisions(gap.id);
+    expect(JSON.stringify(d)).not.toContain('o2');
+  });
+
+  it('a list that showed no advice: a plain yes to an answer option is unclear and decides nothing', async () => {
+    const gap = await blockingQuestion(w, { title: 'Which object store?' });
+    // GWP-606's own list (desk present) shows the options, not Ada's advice
+    const t0 = await openTurn(`show me ${++seq}`);
+    const shown = await ceo(r, t0.chatId, { op: 'desk_present', items: [gap.id] });
+    expect(shown.ok).toBe(true);
+    await finish(t0);
+    const t = await openTurn(`1 yes ${++seq}`);
+    const res = await rpc(t, { sub: 'decide', items: ['#1'], choice: 'yes', words: '1 yes' });
+    expect(res.result).toMatchObject({ status: 'unclear' });
+    const direct = await ceo(r, t.chatId, {
+      op: 'owner_word',
+      message: t.messageId,
+      item: gap.id,
+      choice: 'option:o1',
+      words: '1 yes',
+    });
+    expect(direct.result).toMatchObject({ status: 'refused', code: 'choice_not_in_words' });
+    await finish(t);
+    expect(await status(gap.id)).toBe('open');
+    expect(await decisions(gap.id)).toHaveLength(0);
   });
 });
 

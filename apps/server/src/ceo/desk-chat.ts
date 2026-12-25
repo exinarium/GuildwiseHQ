@@ -125,7 +125,11 @@ async function waiting(ctx: Ctx, call: CeoCall, turn: Row, more: boolean): Promi
     ctx,
     call,
     turn,
-    shown.map(({ r }) => ({ id: r.id, version: r.card_head_sha ?? null })),
+    shown.map(({ r, f }) => ({
+      id: r.id,
+      version: r.card_head_sha ?? null,
+      advised: f.decision?.recommended?.choiceId ?? null,
+    })),
   );
   const now = ctx.clock.now();
   const lines: string[] = [];
@@ -210,6 +214,22 @@ export async function resolveItemRef(ctx: Ctx, call: CeoCall, turn: Row, ref: st
   if (!found.length) return { refusal: `unknown_item: nothing of ${s} is waiting for the owner` };
   if (found.length > 1) return { candidates: found };
   return { row: found[0] as Row };
+}
+
+/**
+ * The advice the owner was shown for an item: the one recorded with the latest list of this thread that held it before
+ * the owner's message (null when that list showed none). A recommendation made after the list never counts.
+ */
+async function adviceShown(ctx: Ctx, turn: Row, itemId: string, before?: Date): Promise<string | null> {
+  const at = before ?? (await messageTime(ctx.pool, turn));
+  const p = await one(
+    ctx.pool,
+    `SELECT advised_choice FROM ada_desk_presentations
+      WHERE thread_id=$1 AND desk_item_id=$2 AND presented_at < $3 AND presented_at > $4
+      ORDER BY presented_at DESC LIMIT 1`,
+    [turn.thread_id, itemId, at, new Date(new Date(at).getTime() - PRESENTATION_MAX_AGE_MS)],
+  );
+  return (p?.advised_choice as string | null | undefined) ?? null;
 }
 
 async function writeLine(
@@ -311,7 +331,7 @@ async function decide(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest):
       reason: gate.ok ? '' : ownerWordPasskeyText(row.title, gate.category, row.id),
     });
   }
-  const picked = deskChatChoiceOf(f.decision, req.choice);
+  const picked = deskChatChoiceOf(f.decision, req.choice, await adviceShown(ctx, turn, row.id));
   if (picked.unclear)
     return reply('unclear', DESK_CHAT_WORDS.unclear(deskChatRef(f)), {
       reason: `"${req.choice}" does not say one choice of this item`,
@@ -357,12 +377,16 @@ async function clarify(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest)
   for (const row of picked)
     if (await openAsk(ctx, turn, row.id))
       return `already_asked: you asked the owner once about ${deskChatRef(factsOf(row))}: leave it waiting (desk leave --why unclear) and say so`;
-  await recordPresentation(
-    ctx,
-    call,
-    turn,
-    picked.map((r) => ({ id: r.id, version: r.card_head_sha ?? null })),
-  );
+  // The clarified list keeps the advice the owner saw before (the earlier list), never a newer recommendation.
+  const now = ctx.clock.now();
+  const shownBefore: Array<{ id: string; version: string | null; advised: string | null }> = [];
+  for (const r of picked)
+    shownBefore.push({
+      id: r.id,
+      version: r.card_head_sha ?? null,
+      advised: await adviceShown(ctx, turn, r.id, new Date(now.getTime() + 1)),
+    });
+  await recordPresentation(ctx, call, turn, shownBefore);
   const lines: string[] = [];
   for (const row of picked) {
     const f = factsOf(row);
@@ -460,12 +484,11 @@ export async function deskTurnData(db: Queryable, turnId: string): Promise<{ des
   return { desk: { lines, ask: [...asks.values()] } };
 }
 
-/** The text of a reply that carries only the read-back (a turn that failed after Ada acted on the Desk). */
-export const deskTurnBody = (desk: DeskTurnData): string =>
-  [
-    ...desk.lines.map((l) => l.line),
-    ...desk.ask.flatMap((a) => [a.question, ...a.options.map((o) => `- ${o}`)]),
-  ].join('\n');
+/**
+ * The text of a reply that carries only the read-back (a turn that failed after Ada acted on the Desk). The lines
+ * themselves are in `data.desk` and shown by the chat's Desk block, so the text does not repeat them.
+ */
+export const DESK_TURN_FAILED_BODY = 'My reply did not finish. This is what I did on the Desk:';
 
 /**
  * In the owner's chat turn, Ada never decides an item she listed for the owner with her own rights: an `act` whose

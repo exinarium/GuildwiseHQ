@@ -195,7 +195,14 @@ const isNo = (c: DeskChoice) =>
  * What a bare "yes" and "no" mean for this item: yes is its one approving choice (or the recommended answer option of a
  * question), no its one rejecting or dismissing choice. Null when there is none or more than one: Ada asks.
  */
-export function yesNoOf(decision: DeskItemDecision | null | undefined): {
+export function yesNoOf(
+  decision: DeskItemDecision | null | undefined,
+  /**
+   * The advice the owner was shown (the choice id recorded with the list); a yes to an answer option means only that
+   * one. Left out: the item's current advice (used while the list itself is being made).
+   */
+  advised?: string | null,
+): {
   yes: string | null;
   no: string | null;
 } {
@@ -204,7 +211,8 @@ export function yesNoOf(decision: DeskItemDecision | null | undefined): {
   const yesChoices = carried.filter(isYes);
   let yes = yesChoices.length === 1 ? (yesChoices[0]?.id ?? null) : null;
   if (!yes && yesChoices.length === 0) {
-    const rec = carried.find((c) => c.id === decision.recommended?.choiceId);
+    const shown = advised === undefined ? decision.recommended?.choiceId : advised;
+    const rec = shown ? carried.find((c) => c.id === shown) : undefined;
     if (rec?.effect.via === 'answer' && rec.effect.optionId) yes = rec.id;
   }
   // a no that is an approving choice's opposite: prefer reject or send back over dismiss when both exist
@@ -217,11 +225,13 @@ export function yesNoOf(decision: DeskItemDecision | null | undefined): {
 export function deskChatChoiceOf(
   decision: DeskItemDecision | null | undefined,
   said: string,
+  /** The advice recorded with the list the owner answered (see yesNoOf). */
+  advised?: string | null,
 ): { choice: DeskChoice | null; unclear: boolean } {
   if (!decision) return { choice: null, unclear: false };
   const s = said.trim().toLowerCase();
   if (s === 'yes' || s === 'no') {
-    const id = yesNoOf(decision)[s];
+    const id = yesNoOf(decision, advised)[s];
     const choice = id ? (decision.choices.find((c) => c.id === id) ?? null) : null;
     return { choice, unclear: !choice };
   }
