@@ -329,6 +329,44 @@ describe('environments nobody needs are stopped first', () => {
   });
 });
 
+describe('a wait that no pass reaches, and a tester that finds the environment broken', () => {
+  it('a waiter the passes no longer pick up is pruned and holds no place in the queue', async () => {
+    await setMax(1);
+    const a = await cardInTestDeploy();
+    await pass();
+    const b = await cardInTestDeploy();
+    await pass();
+    expect(await waitRow(b.id)).toBeTruthy();
+    // the project is paused: no pass reaches the waiter, so it must not keep a place for other cards
+    await q(`UPDATE projects SET paused_at=$2 WHERE id=$1`, [w.projectId, w.t.clock.now()]);
+    await pass();
+    expect(await waitRow(b.id)).toBeUndefined();
+    await q(`UPDATE projects SET paused_at=NULL WHERE id=$1`, [w.projectId]);
+    await pass();
+    expect(await waitRow(b.id)).toBeTruthy();
+    expect(await envOf(a.id)).toBeTruthy();
+  });
+
+  it('a tester that rejects run_failed at limit 1 parks the card on a DevOps request, no Desk item', async () => {
+    await setMax(1);
+    const card = await cardInTestDeploy();
+    await pass();
+    const env = await envOf(card.id);
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: SHA1 }] });
+    await pass();
+    await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'in Test');
+    const start = await p.next('Tess');
+    await p.startShift(r, start, SHA1);
+    r.rejected(start.shiftId, 'environment_not_ready', {
+      detail: 'gone',
+      environment: { problem: 'run_failed', detail: 'gone' },
+    });
+    await until(async () => Number((await cardRow(card.id)).env_parks) === 1, 5000, 'parked');
+    expect(await desk(card.id)).toHaveLength(0);
+    expect(await envOf(card.id)).toMatchObject({ devops_request_id: expect.any(String) });
+  });
+});
+
 describe('a long wait is reported to Ada once', () => {
   it('one signal per wait, none more on later passes or after a restart, a new one for a new wait', async () => {
     await setMax(1);

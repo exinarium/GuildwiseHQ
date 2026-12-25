@@ -260,11 +260,14 @@ async function envFullFor(
   workstationId: string,
   caps: Awaited<ReturnType<typeof capsOf>>,
   now: Date,
+  ownStopsFree = false,
 ): Promise<{ full: boolean; live: number }> {
+  // `ownStopsFree`: the card's own environment that was just sent a stop does not hold a slot against the card's new one.
   const liveRow = await one(
     tx,
-    `SELECT count(*)::int AS n FROM run_environments e WHERE e.workstation_id=$1 AND ${LIVE}`,
-    [workstationId],
+    `SELECT count(*)::int AS n FROM run_environments e WHERE e.workstation_id=$1 AND ${LIVE}
+        AND NOT ($2::boolean AND e.card_id=$3 AND e.stop_requested_at IS NOT NULL)`,
+    [workstationId, ownStopsFree, card.id],
   );
   const live = Number(liveRow?.n);
   const fullAt = caps.envFullAt ? new Date(caps.envFullAt) : null;
@@ -281,7 +284,9 @@ async function envFullFor(
   const ahead = await one(
     tx,
     `SELECT count(*)::int AS n FROM test_env_waits w JOIN cards c ON c.id = w.card_id
+        JOIN projects p ON p.id = c.project_id
       WHERE w.workstation_id=$1 AND w.card_id <> $2 AND w.env_id IS NULL AND c.status='queued' AND c.claim_id IS NULL
+        AND ${WAITER_STILL_DUE}
         AND (w.since, w.card_id) < (COALESCE((SELECT since FROM test_env_waits WHERE card_id=$2), $3), $2)`,
     [workstationId, card.id, now],
   );
@@ -291,6 +296,14 @@ async function envFullFor(
     live: runnerFull ? Math.max(live, caps.max) : live,
   };
 }
+
+/**
+ * A waiting card the passes still pick up (`c` the card, `p` its project): the same conditions as NEEDS_ENV_SQL and the
+ * server stage queue. A waiter that no pass reaches (paused project, tests off) holds no place in the queue.
+ */
+const WAITER_STILL_DUE = `(p.status = 'active' AND p.paused_at IS NULL AND p.integration_tests->>'mode' = 'local'
+        AND c.test_deploy_state IS DISTINCT FROM 'skipped'
+        AND COALESCE((c.fields->>'integrationTests')::boolean, true) = true)`;
 
 /** The runner accepted a start: the card no longer waits. */
 export async function envWaitAcceptedIn(ctx: Ctx, envId: string): Promise<void> {
@@ -302,8 +315,10 @@ async function pruneEnvWaits(ctx: Ctx): Promise<void> {
   await exec(
     ctx.pool,
     `DELETE FROM test_env_waits w
-      WHERE NOT EXISTS (SELECT 1 FROM cards c JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
-                         WHERE c.id = w.card_id AND c.status='queued' AND c.claim_id IS NULL AND st.environment='project')
+      WHERE NOT EXISTS (SELECT 1 FROM cards c JOIN projects p ON p.id = c.project_id
+                           JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+                         WHERE c.id = w.card_id AND c.status='queued' AND c.claim_id IS NULL AND st.environment='project'
+                           AND ${WAITER_STILL_DUE})
          OR (w.env_id IS NOT NULL AND EXISTS (SELECT 1 FROM run_environments e WHERE e.id = w.env_id AND e.state IN ('stopped','failed')))`,
   );
 }
@@ -390,7 +405,7 @@ export async function startTestRunIn(
   ctx: Ctx,
   tx: Tx,
   p: Provision,
-  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean } = {},
+  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean; ownStopsFree?: boolean } = {},
 ): Promise<{ envId: string; requestId: string | null; wsId: string } | Skip> {
   const r = await startTestRunInner(ctx, tx, p, opts);
   if ('skip' in r) {
@@ -404,7 +419,7 @@ async function startTestRunInner(
   ctx: Ctx,
   tx: Tx,
   p: Provision,
-  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean },
+  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean; ownStopsFree?: boolean },
 ): Promise<{ envId: string; requestId: string | null; wsId: string } | Skip> {
   const { card, project, settings } = p;
   const role = p.role ?? 'tester';
@@ -435,7 +450,7 @@ async function startTestRunInner(
   if (swept.length) afterCommit(tx, () => deliver(ctx, [ws.id]));
   // Environments no card needs any more (every project) go first, so they do not hold a place.
   await freeStaleSlotsIn(ctx, tx, ws.id);
-  const slots = await envFullFor(tx, card, ws.id, caps, now);
+  const slots = await envFullFor(tx, card, ws.id, caps, now, opts.ownStopsFree === true);
   if (slots.full) {
     await noteEnvWaitIn(ctx, tx, card, ws as { id: string; name: string }, slots.live, caps.max);
     return {
@@ -1058,6 +1073,7 @@ export async function runProblemEvents(
     },
     {
       forceDevops: true,
+      ownStopsFree: true,
       failure: detail || PROBLEM_TEXT[problem],
       ...(stageRole?.env_strict ? { noRebase: true } : {}),
     },
