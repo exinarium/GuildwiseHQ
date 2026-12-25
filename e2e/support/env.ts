@@ -393,3 +393,10 @@ export const DECIDER = {
   name: 'E2E Decider',
   password: 'decider-password-12345',
 };
+
+/** Build-ahead rebuild spec: own user, own runner (mock), project BAR on the toy repo, a builder, a reviewer and a tester. */
+export const REBUILDER = {
+  email: 'rebuilder@e2e.test',
+  name: 'E2E Rebuilder',
+  password: 'rebuilder-password-12345',
+};

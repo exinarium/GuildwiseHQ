@@ -133,6 +133,7 @@ const config = defineConfig({
     { name: 'test-env-limit-wait', testMatch: 'test-env-limit-wait.spec.ts', dependencies: ['auth'] },
     { name: 'dependency-kind', testMatch: 'dependency-kind.spec.ts', dependencies: ['auth'] },
     { name: 'dependency-decision', testMatch: 'dependency-decision.spec.ts', dependencies: ['auth'] },
+    { name: 'build-ahead-rebuild', testMatch: 'build-ahead-rebuild.spec.ts', dependencies: ['auth'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['auth'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
     { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },
