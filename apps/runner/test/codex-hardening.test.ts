@@ -97,7 +97,8 @@ describe('GWP-658: Codex own profile of a card shift and the organization vault'
     const t = mkdtempSync(join(tmpdir(), 'cxv-'));
     dirs.push(t);
     const dir = join(t, 'vault');
-    for (const d of ['projects/a', 'projects/b', 'projects/c', 'org', '.git']) mkdirSync(join(dir, d), { recursive: true });
+    for (const d of ['projects/a', 'projects/b', 'projects/c', 'org', '.git'])
+      mkdirSync(join(dir, d), { recursive: true });
     symlinkSync('b', join(dir, 'projects', 'b-alias'));
     return { t, dir, v: { dir, keep: join(dir, 'projects', 'a') } };
   };
@@ -113,7 +114,9 @@ describe('GWP-658: Codex own profile of a card shift and the organization vault'
   it('a missing .git is not named; a list that cannot be made denies the whole clone', () => {
     const { t, dir, v } = vault();
     rmSync(join(dir, '.git'), { recursive: true });
-    expect(codexFilesystem({ ...profile, readDirs: [dir], scopedVaults: [v] })[join(dir, '.git')]).toBeUndefined();
+    expect(
+      codexFilesystem({ ...profile, readDirs: [dir], scopedVaults: [v] })[join(dir, '.git')],
+    ).toBeUndefined();
     // a clone whose `projects` is a link: the strict listing refuses it
     const other = join(t, 'linked');
     mkdirSync(other);

@@ -311,9 +311,13 @@ describe('GWP-658: a card shift in the Seatbelt box reads its own part of the or
     const { mounts, fileDests } = resolvedMounts(
       harnessMounts({ ...w.plan, readDirs: [dir], scopedVaults: [v] }),
     );
-    const ls = lines(macScopedProfile({ mounts, fileDests, hiddenReads: [], home: '/Users/o', proxyPort: 1 }));
+    const ls = lines(
+      macScopedProfile({ mounts, fileDests, hiddenReads: [], home: '/Users/o', proxyPort: 1 }),
+    );
     const open = ls.findIndex((l) => l.startsWith('(allow file-read* ') && l.includes(sub(dir)));
-    const deny = ls.findIndex((l) => l.startsWith('(deny file-read* ') && l.includes(sub(join(dir, 'projects', 'b'))));
+    const deny = ls.findIndex(
+      (l) => l.startsWith('(deny file-read* ') && l.includes(sub(join(dir, 'projects', 'b'))),
+    );
     expect(open).toBeGreaterThan(0);
     expect(deny).toBeGreaterThan(open);
     expect(ls[deny]).toContain(sub(join(dir, '.git')));
@@ -339,25 +343,41 @@ describe('GWP-658: a card shift in the Seatbelt box reads its own part of the or
     });
     try {
       const profile = readFileSync(l.command.args[1] as string, 'utf8');
-      const deny = lines(profile).find((x) => x.startsWith('(deny file-read* ') && x.includes(sub(join(dir, 'projects', 'b')))) ?? '';
+      const deny =
+        lines(profile).find(
+          (x) => x.startsWith('(deny file-read* ') && x.includes(sub(join(dir, 'projects', 'b'))),
+        ) ?? '';
       expect(deny).toContain(sub(join(dir, '.git')));
       for (const p of ['projects/a', 'org'])
-        expect(lines(profile).some((x) => x.startsWith('(deny file-read* ') && x.includes(sub(join(dir, p))))).toBe(false);
+        expect(
+          lines(profile).some((x) => x.startsWith('(deny file-read* ') && x.includes(sub(join(dir, p)))),
+        ).toBe(false);
     } finally {
       await l.cleanup();
     }
   });
 
-  it.skipIf(process.platform !== 'darwin')('real sandbox-exec: projects/b and .git unreadable, projects/a and org readable', () => {
-    const w = world();
-    const { dir, v } = scopedVault(w.t);
-    const { mounts, fileDests } = resolvedMounts(harnessMounts({ ...w.plan, readDirs: [dir], scopedVaults: [v] }));
-    const profile = macScopedProfile({ mounts, fileDests, hiddenReads: [], home: '/Users/o', proxyPort: 1 });
-    const read = (p: string) =>
-      spawnSync(SANDBOX_EXEC, ['-p', profile, '/bin/cat', p], { encoding: 'utf8' }).stdout ?? '';
-    expect(read(join(dir, 'projects', 'b', 'notes.md'))).not.toContain('SECRET-B');
-    expect(read(join(dir, '.git', 'HEAD'))).not.toContain('GIT-HEAD');
-    expect(read(join(dir, 'projects', 'a', 'PROJECT.md'))).toContain('OWN-A');
-    expect(read(join(dir, 'org', 'x.md'))).toContain('SHARED-ORG');
-  });
+  it.skipIf(process.platform !== 'darwin')(
+    'real sandbox-exec: projects/b and .git unreadable, projects/a and org readable',
+    () => {
+      const w = world();
+      const { dir, v } = scopedVault(w.t);
+      const { mounts, fileDests } = resolvedMounts(
+        harnessMounts({ ...w.plan, readDirs: [dir], scopedVaults: [v] }),
+      );
+      const profile = macScopedProfile({
+        mounts,
+        fileDests,
+        hiddenReads: [],
+        home: '/Users/o',
+        proxyPort: 1,
+      });
+      const read = (p: string) =>
+        spawnSync(SANDBOX_EXEC, ['-p', profile, '/bin/cat', p], { encoding: 'utf8' }).stdout ?? '';
+      expect(read(join(dir, 'projects', 'b', 'notes.md'))).not.toContain('SECRET-B');
+      expect(read(join(dir, '.git', 'HEAD'))).not.toContain('GIT-HEAD');
+      expect(read(join(dir, 'projects', 'a', 'PROJECT.md'))).toContain('OWN-A');
+      expect(read(join(dir, 'org', 'x.md'))).toContain('SHARED-ORG');
+    },
+  );
 });

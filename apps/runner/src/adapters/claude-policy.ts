@@ -821,7 +821,9 @@ function readOnlyDenies(
     ...dirs.flatMap((d) => [`Edit(${ruleAbs(d)}/**)`, `Edit(${ruleAbs(d)})`]),
     ...secretReadDenies([...dirs, ...(ctx.ownRepoDirs ?? [])]),
     // a scoped vault: the other projects' folders and its git metadata are not readable (Read, Grep and Glob)
-    ...scoped.flatMap((v) => scopedVaultHidden(v)).flatMap((p) => [`Read(${ruleAbs(p)}/**)`, `Read(${ruleAbs(p)})`]),
+    ...scoped
+      .flatMap((v) => scopedVaultHidden(v))
+      .flatMap((p) => [`Read(${ruleAbs(p)}/**)`, `Read(${ruleAbs(p)})`]),
   ];
 }
 

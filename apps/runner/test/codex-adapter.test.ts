@@ -333,10 +333,14 @@ describe('codex adapter: a shift on a fake codex binary', () => {
     for (const d of ['projects/a', 'projects/b', '.git']) mkdirSync(join(vault, d), { recursive: true });
     await drain(
       await r.adapter.start(
-        shiftInput(r, { readDirs: [vault], scopedVaults: [{ dir: vault, keep: join(vault, 'projects', 'a') }] }),
+        shiftInput(r, {
+          readDirs: [vault],
+          scopedVaults: [{ dir: vault, keep: join(vault, 'projects', 'a') }],
+        }),
       ),
     );
-    const perms = configs((r.fake.calls()[0] as Recorded).argv).find((x) => x.startsWith('permissions.aom=')) ?? '';
+    const perms =
+      configs((r.fake.calls()[0] as Recorded).argv).find((x) => x.startsWith('permissions.aom=')) ?? '';
     expect(perms).toContain(`${JSON.stringify(join(vault, 'projects', 'b'))} = "deny"`);
     expect(perms).toContain(`${JSON.stringify(join(vault, '.git'))} = "deny"`);
     expect(perms).toContain(`${JSON.stringify(vault)} = "read"`);
