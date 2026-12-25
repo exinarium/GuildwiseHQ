@@ -189,8 +189,10 @@ export interface RebaseOpts {
    * replayed. `ontoSha`: onto that commit (the base card's new head, checked by the caller and read from the shared
    * clone; no fetch, `baseBranch` names the base card's branch); absent: onto origin's tip of `baseBranch` (the working
    * branch). Commits only on the local base branch are not looked for (the card's commits are exactly `from..HEAD`).
+   * `noMerge` (`card.rebuild`): the branch must end without `from`, so a branch with merges is rebased with its merges,
+   * never merged (a merge keeps `from`).
    */
-  restack?: { from: string; ontoSha?: string };
+  restack?: { from: string; ontoSha?: string; noMerge?: boolean };
 }
 
 /** Test seam: runs between the private rebase and its bring-back (a writer's move of the card branch, in a test). */
@@ -489,15 +491,16 @@ async function rebaseInPrivate(
   };
   // Build ahead: only the card's own commits (after the base it was built on) are replayed; the base card's old commits
   // are left behind, also when that card was rewritten by its own update or its landing. A branch with merge commits of
-  // its own (an earlier conflict resolution) is merged onto the base card's commit, or rebased with its merges onto the
-  // working branch.
+  // its own (an earlier conflict resolution) is merged onto the base card's commit or onto origin's tip of the working
+  // branch, so the resolution is kept and the same conflict does not come back; a rebuild (`noMerge`) rebases it with
+  // its merges instead.
   if (opts.restack) {
     const from = opts.restack.from;
     const own = await run(['rev-list', '--merges', '--count', `${from}..${headBefore}`]);
     if (own.exitCode !== 0)
       throw rebaseError(label, shown(['rev-list', '--merges', '--count', `${from}..HEAD`]), own);
     const withMerges = own.stdout.trim() !== '0';
-    if (withMerges && opts.restack.ontoSha) {
+    if (withMerges && (opts.restack.ontoSha || !opts.restack.noMerge)) {
       await refuseDirty(['merge', '--no-edit', '--', target]);
       return moved(['merge', '--no-edit', '--', target], 'merged', { ...renv, ...authorEnv(renv) });
     }

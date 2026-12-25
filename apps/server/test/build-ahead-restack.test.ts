@@ -253,6 +253,34 @@ describe('build ahead: the stack pass and the restack result', () => {
     });
   });
 
+  it('a branch with a resolved conflict merged onto the working branch goes on without a new conflict build', async () => {
+    await reset();
+    const { a, b } = await pair('finalize');
+    await q(
+      `UPDATE cards SET stage='done', status='done', merged_into_working_at=now(), landed_at=now() WHERE id=$1`,
+      [a.id],
+    );
+    const roundBefore = (await cardRow(b.id)).rework_round;
+    expect(await stackPass(ctx())).toBe(1);
+    const [cmd] = await commands();
+    await answer(cmd!.payload, {
+      ok: true,
+      outcome: 'merged',
+      headFrom: HEAD_B,
+      headTo: HEAD_B2,
+      onto: WORKING,
+      treeSame: false,
+    });
+    const row = await cardRow(b.id);
+    expect(row).toMatchObject({ stage: 'build', stack_base_card_id: null, head_sha: HEAD_B2 });
+    expect(row.stack_conflict_onto).toBeNull();
+    expect(row.rework_round).toBe(roundBefore);
+    const conflicts = await q(`SELECT 1 FROM events WHERE stream_id LIKE $1 AND type='RebaseConflict'`, [
+      `%${b.id}%`,
+    ]);
+    expect(conflicts.length).toBe(0);
+  });
+
   it('a cancelled base card holds B: no update onto the working branch', async () => {
     await reset();
     const { a, b } = await pair();
