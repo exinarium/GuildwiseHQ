@@ -193,7 +193,8 @@ export function ChatPanel({
     const sock = getSocket();
     setError(null);
     const ranges = text === undefined ? marks.rangesFor(body) : [];
-    const sentMarks = text === undefined ? marks.snapshot() : undefined;
+    // A given text (Send again, a suggestion) has no marks of its own here: if it is put back in the box, it counts as pasted in full.
+    const sentMarks: PasteMarks = text === undefined ? marks.snapshot() : { pastes: [], allPasted: true };
     const model = messageModel ? { choice: messageModel, scope: 'message' as const } : undefined;
     const sent =
       ranges.length || opts.resendOf
@@ -206,7 +207,7 @@ export function ChatPanel({
       return;
     }
     setMessageModel(null);
-    setPending({ id, body, ...(sentMarks ? { marks: sentMarks } : {}) });
+    setPending({ id, body, marks: sentMarks });
     setStream({ segments: [], startedAt: Date.now() });
     if (text === undefined) setDraft('');
   };
