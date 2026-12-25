@@ -19,6 +19,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
+import { groupApprovalSweep } from './group-approval.ts';
 import { shareConsultationOutcomeIn } from './share.ts';
 
 /**
@@ -41,6 +42,9 @@ export async function afterConsultationEnded(
 ): Promise<void> {
   const c = await one(tx, 'SELECT * FROM consultations WHERE id=$1', [id]);
   if (!c) return;
+  // GWP-644: a group Ada refused, or one that fell back to its first colleague, is not "nobody could answer": nothing
+  // goes on to Ada or the owner (the fallback consultation takes the chain like any other).
+  if (end.reason === 'group_refused' || end.reason === 'group_not_approved') return;
   if (c.kind === 'question' && c.desk_item_id) await carryQuestion(ctx, tx, c, end);
   else if (c.kind === 'order' && end.outcome === 'decision') {
     await applyAgreedOrder(ctx, tx, c);
@@ -134,6 +138,8 @@ async function askAdaAfterNoAnswer(
  * to `consultationPass`. Returns the ids of the consultations it ended.
  */
 export async function consultChainPass(ctx: Ctx): Promise<string[]> {
+  // GWP-644: a group an agent asked for that Ada did not decide in time (or that has no Ada) falls back.
+  await groupApprovalSweep(ctx);
   const cutoff = new Date(ctx.clock.now().getTime() - CONSULT_CHAIN.colleagueStartMinutes * 60_000);
   const due = await rows(
     ctx.pool,

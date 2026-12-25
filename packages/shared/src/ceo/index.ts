@@ -11,6 +11,7 @@ export * from './involvement-words.ts';
 export * from './ipc.ts';
 export * from './operator.ts';
 export * from './owner-only.ts';
+export * from './owner-word.ts';
 export * from './policy.ts';
 export * from './review.ts';
 export * from './settings.ts';

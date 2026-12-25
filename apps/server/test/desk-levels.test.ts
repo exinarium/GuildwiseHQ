@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import * as shared from '@aom/shared';
 import {
   AnswerDeskItemRequestSchema,
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_LEVEL_LABEL,
   DESK_LEVEL_TEXT,
   DESK_SUBKIND,
@@ -137,6 +138,13 @@ describe('Desk levels: routine', () => {
   it('a question', () => {
     expect(deskLevelOf(rowFacts('question', null))).toEqual({ level: 'routine', reason: 'question' });
     expect(deskLevelOf(rowFacts('question', DESK_SUBKIND.loopParked)).level).toBe('routine');
+  });
+
+  it('a cancelled dependency waiting for a decision', () => {
+    expect(deskLevelOf(rowFacts('question', DEPENDENCY_CANCELLED_SUBKIND))).toEqual({
+      level: 'routine',
+      reason: 'question',
+    });
   });
 
   it('a plan approval (phase proposal, design gate)', () => {
@@ -300,6 +308,20 @@ describe('Desk levels on the item DTO', () => {
       level: 'passkey',
       levelReason: 'unreadable',
       levelText: DESK_LEVEL_TEXT.unreadable,
+    });
+  });
+
+  it('toDeskDto gives a cancelled dependency waiting for a decision the routine level', () => {
+    const dto = toDeskDto(
+      row({ kind: 'question', subkind: DEPENDENCY_CANCELLED_SUBKIND }) as never,
+      'u',
+      new Map(),
+      new Map(),
+    );
+    expect(dto).toMatchObject({
+      level: 'routine',
+      levelReason: 'question',
+      levelText: DESK_LEVEL_TEXT.question,
     });
   });
 

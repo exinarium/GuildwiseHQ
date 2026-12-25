@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  CONSULT_CHAIN,
   type ConsultationEndReason,
   type ConsultationKind,
   type ConsultationLimits,
@@ -60,7 +61,7 @@ export const safeParts = (parts: readonly ConsultationPart[]): ConsultationPart[
 
 type Row = Record<string, any>;
 
-const lockRow = async (tx: Tx, id: string): Promise<Row> => {
+export const lockRow = async (tx: Tx, id: string): Promise<Row> => {
   const c = await one(tx, 'SELECT * FROM consultations WHERE id=$1 FOR UPDATE', [id]);
   if (!c) throw notFound('consultation not found', 'consultation_not_found');
   return c;
@@ -74,7 +75,7 @@ const stateOf = (c: Row): ConsultationState => ({
   misses: Number(c.misses),
 });
 
-const ev = (
+export const ev = (
   c: { org_id: string; project_id?: string | null; id: string },
   type: string,
   payload: object,
@@ -115,6 +116,10 @@ export interface OpenConsultationInput {
   askerTakesTurns?: boolean;
   /** GWP-615: the proposal the opening counts as (a file order). */
   proposal?: GroupProposal;
+  /** GWP-644: a group an agent asked for waits for Ada's approval (no turn is dispatched while it is pending). */
+  approval?: 'pending';
+  /** GWP-644: the group this two-party consultation replaces (it was not approved). */
+  fallbackOf?: string;
 }
 
 /** The same consultation asked again (Ada's recommendation of it is matched on this): the same agents (in any order), the same question and the same subject. */
@@ -337,6 +342,17 @@ export async function openConsultation(
             ? { routing: answerers.map((_, i) => input.routing?.[i] ?? null) }
             : {}),
           ...(input.proposal ? { proposal: input.proposal as unknown as Record<string, unknown> } : {}),
+          ...(input.approval === 'pending'
+            ? {
+                approval: {
+                  status: 'pending' as const,
+                  deadlineAt: new Date(
+                    now.getTime() + CONSULT_CHAIN.groupApprovalMinutes * 60_000,
+                  ).toISOString(),
+                },
+              }
+            : {}),
+          ...(input.fallbackOf ? { fallbackOf: input.fallbackOf } : {}),
           at: now.toISOString(),
         },
         input.askerKind === 'agent' ? agentActor(input.askerAgentId) : SYSTEM_ACTOR,
@@ -535,6 +551,8 @@ async function recordGroupTurn(
     share?: boolean;
   },
 ): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
+  if (c.approval_status === 'pending')
+    throw conflict('consultation_state', "this group waits for Ada's approval; no turn runs before it");
   if (input.op === 'clarify')
     throw conflict('consultation_state', 'in a group, propose (answer or decide), agree or vote no-answer');
   if (input.order && (input.op === 'answer' || input.op === 'decision')) {
@@ -775,7 +793,9 @@ export async function sweepConsultationDeadlines(
   const now = ctx.clock.now();
   const due = await rows(
     tx,
-    `SELECT id FROM consultations WHERE status <> 'ended' AND deadline_at <= $1 ORDER BY deadline_at, id`,
+    `SELECT id FROM consultations
+      WHERE status <> 'ended' AND deadline_at <= $1 AND approval_status IS DISTINCT FROM 'pending'
+      ORDER BY deadline_at, id`,
     [now],
   );
   const ended: string[] = [];

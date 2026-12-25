@@ -6,6 +6,7 @@ import {
   codeWorkflowV1,
   columnFor,
   feedWorkflowV1,
+  isFinalizeWait,
   researchWorkflowV1,
 } from '../src/index.ts';
 
@@ -32,6 +33,16 @@ describe('columnFor', () => {
         stageOf('finalize'),
       ),
     ).toBe('Finalize');
+  });
+  it('waiting in the merge-check queue stays in Finalize', () => {
+    expect(
+      columnFor(
+        { status: 'waiting', stage: 'finalize', reworkRound: 0, finalizeState: 'checking' },
+        stageOf('finalize'),
+      ),
+    ).toBe('Finalize');
+    expect(isFinalizeWait({ status: 'waiting', finalizeState: 'checking' })).toBe(true);
+    expect(isFinalizeWait({ status: 'queued', finalizeState: 'checking' })).toBe(false);
   });
   it('waiting with a stale or failed finalize state is still the bug column', () => {
     expect(

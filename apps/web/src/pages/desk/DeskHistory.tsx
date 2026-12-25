@@ -1,5 +1,6 @@
-import { type DeskHistoryEntry, deskDeviceLabel } from '@aom/shared';
+import { type DeskHistoryEntry, deskDeviceLabel, viaAdaLine, viaAdaMessageLink } from '@aom/shared';
 import { Check, X } from 'lucide-react';
+import { Link } from 'react-router';
 import { useDeskHistory } from '../../api/queries/desk.ts';
 import { Button, EmptyState, ErrorBox, PageHeader, Panel, Skeleton } from '../../components/ui.tsx';
 import { formatDateTime } from '../../lib/time.ts';
@@ -41,6 +42,14 @@ function HistoryEntry({ entry: e }: { entry: DeskHistoryEntry }) {
                 <span data-testid="desk-history-device">· {deskDeviceLabel(e.device)}</span>
               )}
             </p>
+            {e.viaAda && (
+              <p className="mt-1 text-sm text-muted" data-testid="desk-history-via-ada">
+                {viaAdaLine(e.decidedBy.name ?? DESK_WORDS.ownerFallback, e.viaAda.words)}{' '}
+                <Link className="underline" to={viaAdaMessageLink(e.viaAda)}>
+                  {DESK_WORDS.viaAdaMessage}
+                </Link>
+              </p>
+            )}
             {e.restorable && <RestoreButton item={e} />}
           </div>
         </div>

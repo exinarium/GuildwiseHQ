@@ -76,6 +76,9 @@ const config = defineConfig({
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     // Ada sends DevOps and follows it: her request is closed with the outcome on the card; offline DevOps wakes her once
     { name: 'ada-devops-follow', testMatch: 'ada-devops-follow.spec.ts', dependencies: ['auth'] },
+    // The owner's word: Ada decides on the Desk only on the owner's typed message; its own owner and a scripted computer
+    // that speaks the runner protocol for Ada (no runner process).
+    { name: 'owner-word', testMatch: 'owner-word.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
@@ -106,6 +109,9 @@ const config = defineConfig({
     { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
     { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
+    // The merge check before finalize: its own user, a mock runner with a scripted merge-check service on its socket,
+    // project MCQ on the toy repo. Queue, pause and resume from the Desk page, landing of the tested tree, a red card.
+    { name: 'merge-check-queue', testMatch: 'merge-check-queue.spec.ts', dependencies: ['auth'] },
     { name: 'correct-compensation', testMatch: 'correct-compensation.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },

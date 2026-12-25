@@ -1,12 +1,18 @@
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { groupTestFiles, resolveWorkers } from './test/file-groups.ts';
 
 // A handoff check gives each unit run an id (AOM_TEST_RUN_ID): that run gets a database of its own, aom_test_<id>, which
 // test/global-setup.ts creates and drops, so concurrent runs never share test data. An explicit AOM_TEST_DB_URL still wins.
-// Without a run id the suite uses aom_test_core, a database only this repository's migrations touch. The shared aom_test
-// also holds the hosting extension's tables (support_*, billing_*, email_verifications), which reference users and
-// organizations: a projection rebuild there would have to empty them, so the rebuild guard refuses.
+// Without a run id (and without AOM_TEST_DB_URL) the run makes a random one, so two runs at the same time never share a
+// database: worker databases are named after the process id, and two sandboxes hand out the same small ids. That run
+// database is marked and dropped at the end like any other run database. (The shared aom_test also holds the hosting
+// extension's tables (support_*, billing_*, email_verifications), which reference users and organizations: a projection
+// rebuild there would have to empty them, so the rebuild guard refuses.)
+if (!process.env.AOM_TEST_DB_URL && !process.env.AOM_TEST_RUN_ID) {
+  process.env.AOM_TEST_RUN_ID = `l${randomBytes(6).toString('hex')}`;
+}
 const RUN_ID = /^[a-z0-9]{1,40}$/.test(process.env.AOM_TEST_RUN_ID ?? '')
   ? process.env.AOM_TEST_RUN_ID
   : undefined;

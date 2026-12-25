@@ -333,6 +333,16 @@ export function orderTurnProblem(mode: string, model: Pick<ModelChoice, 'runtime
   return mode === 'order' ? ceoFullPowerProblem(model.runtime, model.model) : null;
 }
 
+/**
+ * An owner turn tells Ada the id of the message it answers: the reference `aom ceo owner-word --message` needs (the server
+ * still checks it against the turn's own row).
+ */
+export function withOwnerMessageLine(dyn: string | undefined, turn: Row): string | undefined {
+  if (turn.mode !== 'owner' || !turn.message_id) return dyn;
+  const line = `The owner's message this turn answers: ${turn.message_id} (for aom ceo owner-word --message).`;
+  return dyn ? `${dyn}\n\n${line}` : line;
+}
+
 /** Everything `chat.start` needs for a CEO turn, or the reason it cannot start now. */
 export async function buildChatStart(
   ctx: Ctx,
@@ -394,10 +404,13 @@ export async function buildChatStart(
     `SELECT finished_at FROM ceo_turns WHERE thread_id=$1 AND status='done' AND id <> $2 ORDER BY finished_at DESC LIMIT 1`,
     [turn.thread_id, turn.id],
   );
-  const dyn = await buildOwnerContext(ctx, ceo, {
-    since: plan2.sessionId && lastDone?.finished_at ? new Date(lastDone.finished_at) : undefined,
-    handover,
-  });
+  const dyn = withOwnerMessageLine(
+    await buildOwnerContext(ctx, ceo, {
+      since: plan2.sessionId && lastDone?.finished_at ? new Date(lastDone.finished_at) : undefined,
+      handover,
+    }),
+    turn,
+  );
   // A turn that asks to resume also carries the full first-turn context: the runner starts a new session with it (and the
   // history) when the session is not on its workstation, instead of starting one with only the delta.
   const fresh = plan2.sessionId

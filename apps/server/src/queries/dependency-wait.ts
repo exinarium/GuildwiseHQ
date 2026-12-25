@@ -116,7 +116,7 @@ export async function dependencyWaits(
   for (const r of await rows(
     db,
     `SELECT x.id, x.card_id, x.state, x.dep_kind, x.opened_at, x.rebuild_requested_at, x.rebuild_state, a.id AS a_id,
-            a.ref, a.title
+            a.ref, a.title, (x.built_on_sha IS NOT NULL AND x.via_card_id IS NULL) AS built_on
        FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
       WHERE x.card_id = ANY($1::uuid[]) AND (x.state = 'open' OR x.rebuild_state = 'pending')
       ORDER BY a.number`,
@@ -135,6 +135,7 @@ export async function dependencyWaits(
         ).toISOString(),
         ...(r.state === 'open' ? { deskItemId: r.id } : {}),
         ...(r.state === 'open' && r.rebuild_state === 'failed' ? { rebuildFailed: true } : {}),
+        ...(r.state === 'open' && r.built_on ? { builtOn: true } : {}),
       },
     ]);
   for (const c of cards) {

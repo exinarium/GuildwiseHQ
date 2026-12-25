@@ -6,9 +6,10 @@ import { createApp } from '../../apps/server/src/app.ts';
 import { openConsultation } from '../../apps/server/src/commands/consultations.ts';
 import { loadConfig } from '../../apps/server/src/config.ts';
 import { withAppendTx } from '../../apps/server/src/db/tx.ts';
+import { serverClock } from './server-clock.ts';
 
 const input = JSON.parse(process.argv[2] ?? '{}');
-const app = await createApp(loadConfig(), { background: false });
+const app = await createApp(loadConfig(), { background: false, clock: await serverClock() });
 try {
   const r = await withAppendTx(app.ctx.pool, (tx) => openConsultation(app.ctx, tx, input));
   console.log(JSON.stringify(r));

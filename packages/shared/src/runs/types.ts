@@ -106,6 +106,8 @@ export const RUN_STOP_CAUSES = [
   'swept',
   'ttl',
   'failed',
+  /** The runner refused the start because the workstation was full: the card waits for a free environment. */
+  'env_limit',
 ] as const;
 export const RunStopCauseSchema = z.enum(RUN_STOP_CAUSES);
 export type RunStopCause = z.infer<typeof RunStopCauseSchema>;
@@ -121,6 +123,7 @@ const END_REASON_FOR: Record<RunStopCause, RunEndReason> = {
   swept: 'ttl',
   ttl: 'ttl',
   failed: 'failed',
+  env_limit: 'stopped',
 };
 
 /** Why the server ended an environment whose stop the runner never confirmed (after one re-send). */
@@ -196,6 +199,8 @@ export function stopCauseText(
       return 'it reached its time limit';
     case 'failed':
       return 'it failed';
+    case 'env_limit':
+      return 'the workstation already ran its limit of environments; the card waits for a free one';
     case 'runner_restarted':
       return 'the runner restarted';
     case 'stopped':
@@ -213,6 +218,20 @@ export const DEFAULT_MAX_RUN_ENVIRONMENTS = 3;
 export const RESERVED_RUN_PORTS: readonly number[] = [3128, 1080];
 
 // ------------------------------------------------------------------------------------------ runner protocol
+
+/** The code a runner sends when it refuses to start an environment because the workstation runs its limit already. */
+export const ENV_LIMIT_CODE = 'env_limit' as const;
+
+/** The runner's answer to `run.start`. `code` is additive (an older runner sends text only) and a plain string, so a newer runner's code never fails an older server's parsing. */
+export const RunStartAnswerSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().optional(),
+  code: z.string().max(40).optional(),
+  live: z.number().int().min(0).optional(),
+  limit: z.number().int().min(0).optional(),
+  liveEnvIds: z.array(z.uuid()).max(50).optional(),
+});
+export type RunStartAnswer = z.infer<typeof RunStartAnswerSchema>;
 
 /** `run.start`: prepare the environment's run worktrees. The services are started by DevOps through `aom run`. */
 export const RunStartPayloadSchema = z.object({

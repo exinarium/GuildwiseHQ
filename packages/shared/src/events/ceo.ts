@@ -528,6 +528,8 @@ export const ceoEvents = [
       queued: z.boolean().default(false),
       orderEntryId: Id.optional(),
       orderVersionHash: z.string().length(64).optional(),
+      /** Additive: the owner typed it in a signed-in browser session (only the chat relay sets it). */
+      source: z.literal('web_session').optional(),
     }),
   ),
   defineEvent(

@@ -99,6 +99,8 @@ export async function consultationPass(
        LEFT JOIN workstations ws ON ws.id = a.workstation_id
        JOIN organizations o ON o.id = c.org_id AND o.status IN ('trial','active')
       WHERE c.status = 'open' AND c.deadline_at > $1
+        -- a group an agent asked for waits for Ada's approval: no turn, no colleague woken
+        AND c.approval_status IS DISTINCT FROM 'pending'
         AND (ws.id IS NULL OR ${wsServesOrgSql('ws', 'c.org_id')})
         -- a paused project (or one over its budget) waits; the deadline still runs
         AND NOT EXISTS (SELECT 1 FROM projects cp WHERE cp.id = c.project_id
@@ -145,7 +147,12 @@ export async function consultationPass(
     const slots = slotsOf.get(r.org_id) as number;
     const shiftId = randomUUID();
     const ok = await withAppendTx(ctx.pool, async (tx) => {
-      const c = await one(tx, `SELECT * FROM consultations WHERE id=$1 AND status='open' FOR UPDATE`, [r.id]);
+      const c = await one(
+        tx,
+        `SELECT * FROM consultations
+          WHERE id=$1 AND status='open' AND approval_status IS DISTINCT FROM 'pending' FOR UPDATE`,
+        [r.id],
+      );
       if (!c) return false;
       // One consult shift per agent at a time; the reserved capacity of the workstation (consult shifts only).
       const mine = await one(

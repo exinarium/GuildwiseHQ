@@ -202,3 +202,73 @@ describe('card.restack', () => {
     expect(contains(bPath, next)).toBe(true);
   });
 });
+
+describe('card.restack onto the working branch of a branch with merges', () => {
+  /** B and A both change shared.txt; B's conflict build merged A's new head and resolved it (a merge commit). */
+  async function resolved() {
+    const s = await stacked();
+    commit(s.bPath, 'shared.txt', 'from B\n');
+    const next = commit(s.aPath, 'shared.txt', 'from A\n');
+    await recordTip(s.repo.clone, `refs/heads/${A_BRANCH}`, next, 'shift-end');
+    try {
+      sh(s.bPath, 'git', ['merge', '-q', '--no-edit', next]);
+    } catch {
+      // the conflict the builder resolves
+    }
+    writeFileSync(join(s.bPath, 'shared.txt'), 'resolved\n');
+    sh(s.bPath, 'git', ['add', '-A']);
+    sh(s.bPath, 'git', ['commit', '-qm', 'merge A and resolve']);
+    const bHead = sh(s.bPath, 'git', ['rev-parse', 'HEAD']);
+    await recordTip(s.repo.clone, `refs/heads/${B_BRANCH}`, bHead, 'shift-end');
+    return { ...s, next, bHead };
+  }
+  /** A lands on main with a merge commit, then main moves on. */
+  const land = (clone: string, next: string, extra: { file: string; text: string }) => {
+    sh(clone, 'git', ['checkout', '-q', 'main']);
+    sh(clone, 'git', ['merge', '-q', '--no-ff', '-m', 'TOY-1 landed', next]);
+    commit(clone, extra.file, extra.text);
+    sh(clone, 'git', ['push', '-q', 'origin', 'main']);
+    return sh(clone, 'git', ['rev-parse', 'HEAD']);
+  };
+
+  it('merges the moved working tip: the resolution is kept and no conflict comes back', async () => {
+    const { repo, bPath, next, bHead } = await resolved();
+    const tip = land(repo.clone, next, { file: 'm.txt', text: 'main\n' });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(next, { kind: 'working' }),
+    });
+    expect(r).toMatchObject({ ok: true, outcome: 'merged', headFrom: bHead, treeSame: false });
+    expect(contains(bPath, tip)).toBe(true);
+    expect(contains(bPath, bHead)).toBe(true);
+    expect(sh(bPath, 'git', ['show', 'HEAD:shared.txt'])).toBe('resolved');
+    expect(sh(bPath, 'git', ['show', 'HEAD:m.txt'])).toBe('main');
+    expect(sh(bPath, 'git', ['status', '--porcelain'])).toBe('');
+  });
+
+  it('a genuinely new conflict with the working tip is reported once, the branch left where it was', async () => {
+    const { repo, bPath, next, bHead } = await resolved();
+    land(repo.clone, next, { file: 'b.txt', text: 'main changed b\n' });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(next, { kind: 'working' }),
+    });
+    expect(r).toEqual({ ok: false, conflict: true, conflictedFiles: ['b.txt'] });
+    expect(sh(bPath, 'git', ['rev-parse', 'HEAD'])).toBe(bHead);
+    expect(sh(bPath, 'git', ['status', '--porcelain'])).toBe('');
+  });
+
+  it('a rebuild (noMerge) still rebases the branch with its merges instead of merging', async () => {
+    const { repo, bPath, next } = await resolved();
+    land(repo.clone, next, { file: 'm.txt', text: 'main\n' });
+    const r = await restackCard({
+      worktree: bPath,
+      repoPath: repo.clone,
+      payload: payload(next, { kind: 'working' }),
+      noMerge: true,
+    });
+    expect(r.ok ? r.outcome : 'conflict').not.toBe('merged');
+  });
+});

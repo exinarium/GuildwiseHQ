@@ -98,6 +98,25 @@ import { localReadRepos } from './workstation-repos.ts';
 
 type ShiftStartPayload = Omit<ServerToRunnerOf<'shift.start'>, 'v' | 'id' | 'type' | 'ts'>;
 
+/**
+ * Build ahead: the stack part of the worktree spec. `mergeOnto` goes to the runner only when it is a commit of the base
+ * card (the trusted base of the builder end-to-end rule in its conflict build); a merge of the working branch is
+ * already trusted through origin's tips, so `'working'` is never sent.
+ */
+export function worktreeStackOf(stack: {
+  baseCardRef: string;
+  baseBranch: string;
+  baseSha: string;
+  mergeOnto?: string;
+}): NonNullable<WorktreeSpec['stack']> {
+  return {
+    baseCardRef: stack.baseCardRef,
+    baseBranch: stack.baseBranch,
+    baseSha: stack.baseSha,
+    ...(stack.mergeOnto && /^[0-9a-f]{40,64}$/.test(stack.mergeOnto) ? { mergeOnto: stack.mergeOnto } : {}),
+  };
+}
+
 /** The card's work reference for the brief: its intake ticket key when it came from a client ticket, else its ref. */
 export function briefWorkRef(card: Row): { workRef: string; isClientRef: boolean } {
   const wr = workReference({ ref: card.ref as string, fields: card.fields });
@@ -1136,15 +1155,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
         branchName: claim.worktree.branchName,
         path: claim.worktree.created ? undefined : claim.worktree.worktreePath,
         ...(claim.worktree.mainBranch ? { mainBranch: claim.worktree.mainBranch } : {}),
-        ...(claim.worktree.stack
-          ? {
-              stack: {
-                baseCardRef: claim.worktree.stack.baseCardRef,
-                baseBranch: claim.worktree.stack.baseBranch,
-                baseSha: claim.worktree.stack.baseSha,
-              },
-            }
-          : {}),
+        ...(claim.worktree.stack ? { stack: worktreeStackOf(claim.worktree.stack) } : {}),
       }
     : null;
   // The one vault this card may read: its project vault (or the organization vault), only if this workstation's user can access it.
