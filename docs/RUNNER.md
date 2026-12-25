@@ -3288,6 +3288,14 @@ worktree with uncommitted changes. For a stale worktree that has some, nothing i
 finding (a BA signal in the daily report) with the paths of the changed files. A non-empty folder that is not a git
 worktree is removed only as an idle orphan (see "Scratch retention"), otherwise left alone. The result is logged to `logs/runner.log` when anything was removed or reported.
 
+Read-only checkouts (a design before the dependencies landed, planning, consult) are named per shift:
+`worktrees/<KEY>-<project id prefix>/<REF>-design-<shift id>` and `worktrees/consult-<consultation id prefix>-<shift id>`.
+Two shifts never share one (a planning shift still ending overlaps the design shift of the same card), and each shift
+removes only its own at its end. Leftovers of a crashed shift, the older names `<REF>-design` and `consult-<id prefix>`
+included, are removed at the start of the next read-only shift on the same repository: every detached checkout with
+such a name that no running or resuming shift uses. Design checkouts are also removed by the sweep above at runner
+start.
+
 Everything the server sends that ends up in git or on the filesystem is treated as untrusted:
 branch names and base branches must be valid git refs without a leading `-` (checked again on the runner, `--` is passed
 before every ref and path), vault and repository URLs must be `https://`, `ssh://` or `git@host:path` without
