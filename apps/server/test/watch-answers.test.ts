@@ -331,6 +331,18 @@ describe('replays and stale items (tests 5, 6)', () => {
     expect(await held()).toHaveLength(0);
   });
 
+  it('an item that changed during the hold is not answered at delivery', async () => {
+    const id = await question(DB_OPTIONS);
+    const n = await next();
+    const r = await answer({ promptId: n.prompt.promptId, choiceId: 'option:pg' });
+    expect(r.body.kind).toBe('done');
+    await q(`UPDATE desk_items SET body='Which database, now for the archive?' WHERE id=$1`, [id]);
+    t.clock.advance(ANSWER_UNDO_WINDOW_MS);
+    await deliverDuePendingAnswers(ctx());
+    expect(await itemStatus(id)).toBe('open');
+    expect((await held())[0]).toMatchObject({ state: 'failed', reason: 'stale' });
+  });
+
   it('a choice that was not offered is refused', async () => {
     await question(DB_OPTIONS);
     const n = await next();

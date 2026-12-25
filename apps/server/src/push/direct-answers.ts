@@ -20,7 +20,7 @@ import { withDecisionDevice } from '../desk/decision-device.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { type DeviceKeyRow, keyLive } from '../watch/keys.ts';
-import { loadWatchItem, watchChoicesOf, watchLevelOf } from '../watch/prompts.ts';
+import { itemVersion, loadWatchItem, watchChoicesOf, watchLevelOf } from '../watch/prompts.ts';
 import { answerSettingFor } from './answer-setting.ts';
 import {
   directRefusal,
@@ -504,6 +504,13 @@ async function deliverWatchAnswer(ctx: Ctx, p: PendingRow): Promise<void> {
   if (item.status !== 'open') return settleFailed(ctx, p, 'already_answered', item.answered_by !== p.user_id);
   if (watchLevelOf(item) !== 'routine') return settleFailed(ctx, p, 'passkey_level', true);
   if (!watchChoicesOf(item).some((c) => c.id === p.action)) return settleFailed(ctx, p, 'not_on_watch', true);
+  // The item must still read as it did on the watch: a question whose words or options changed in the hold is not answered.
+  const prompt = p.prompt_id
+    ? await one<{ item_version: string }>(ctx.pool, 'SELECT item_version FROM watch_prompts WHERE id=$1', [
+        p.prompt_id,
+      ])
+    : undefined;
+  if (!prompt || prompt.item_version !== itemVersion(item)) return settleFailed(ctx, p, 'stale', true);
   const user = (await sessionOfUser(ctx, p.user_id)).user;
   const now = ctx.clock.now();
   const words = p.words ?? `[tapped] ${p.answer_label}`;

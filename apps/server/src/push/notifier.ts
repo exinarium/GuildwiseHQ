@@ -283,7 +283,6 @@ interface ApprovalRequest {
   stageId?: string | undefined;
 }
 
-/** The push of a card approval to its approver, with the CEO's advice once recorded on its desk item. */
 /**
  * The words input of a card approval push (the design gate included): the same input the watch shows for that approval.
  * `d` is the approval's Desk item (its advice, its adviser and its stage), when there is one.

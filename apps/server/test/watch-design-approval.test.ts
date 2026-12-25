@@ -8,7 +8,12 @@ import { watchChoicesOf, watchLevelOf } from '../src/watch/prompts.ts';
  */
 const step = (data: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
   id: '00000000-0000-4000-8000-000000000001',
-  kind: 'approval',
+  // the approval step is raised as a question with the Approve / Send back options
+  kind: 'question',
+  options: [
+    { id: 'approve', label: 'Approve' },
+    { id: 'send_back', label: 'Send back' },
+  ],
   subkind: 'approval_step',
   status: 'open',
   title: 'Approve the design',

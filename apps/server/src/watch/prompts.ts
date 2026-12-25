@@ -37,8 +37,8 @@ SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy, c.r
 export const loadWatchItem = (db: Queryable, itemId: string, lock = false) =>
   one(db, `${WATCH_ITEM_SELECT} WHERE d.id=$1${lock ? ' FOR UPDATE OF d' : ''}`, [itemId]);
 
+/** A card's design gate: the approval step is raised as a question (Approve / Send back) carrying `data.design`. */
 const isDesignApproval = (row: Row): boolean =>
-  row.kind === 'approval' &&
   row.subkind === 'approval_step' &&
   !!row.data &&
   typeof row.data === 'object' &&
@@ -102,7 +102,7 @@ export function watchChoicesOf(row: Row): WatchChoice[] {
 
 /** The words of the item's own notification (the watch shows exactly what the push said). */
 export function promptWords(row: Row): { title: string; body: string } {
-  if (row.kind === 'approval' && row.subkind === 'approval_step' && row.card_ref)
+  if (row.subkind === 'approval_step' && row.card_ref)
     return fitNotice({
       ...deskPushText(
         approvalPushInput({ ref: row.card_ref, title: row.card_title ?? row.title }, null, row),
@@ -114,7 +114,7 @@ export function promptWords(row: Row): { title: string; body: string } {
 
 /** The push this item raises: card approvals under owner_approvals, everything else under desk_blocking. */
 export function pushRefOf(row: Row): { category: string; subject: string } {
-  if (row.kind === 'approval' && row.subkind === 'approval_step' && row.card_id)
+  if (row.subkind === 'approval_step' && row.card_id)
     return { category: 'owner_approvals', subject: `approval:${row.card_id}` };
   return { category: 'desk_blocking', subject: row.id };
 }
