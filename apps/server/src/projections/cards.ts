@@ -823,6 +823,84 @@ export const cardProjectors: Record<string, Projector> = {
   RebaseConflict: async (tx, e) => {
     const p = ev<'RebaseConflict'>(e).payload;
     await moveTo(tx, e, p.cardId, 'build', `rework_round = rework_round + 1`);
+    // A conflicted update of a card built ahead: its conflict build resolves onto this target; no update is out any more.
+    if (p.stack)
+      await exec(tx, 'UPDATE cards SET stack_conflict_onto=$2, stack_restack_pending_at=NULL WHERE id=$1', [
+        p.cardId,
+        p.stack.onto,
+      ]);
+  },
+
+  // Build ahead: the card branch was cut from (or verified on) its base card's reviewed commit.
+  CardStacked: async (tx, e) => {
+    const p = ev<'CardStacked'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE cards SET stack_base_card_id=$2, stack_base_sha=$3, stack_chain=$4::uuid[],
+              stacked_at=COALESCE(CASE WHEN stack_base_card_id = $2 THEN stacked_at END, $5), updated_at=$5
+        WHERE id=$1`,
+      [p.cardId, p.baseCardId, p.baseSha, p.chain, e.createdAt],
+    );
+  },
+
+  CardRestackRequested: async (tx, e) => {
+    const p = ev<'CardRestackRequested'>(e).payload;
+    await exec(tx, 'UPDATE cards SET stack_restack_pending_at=$2 WHERE id=$1', [p.cardId, e.createdAt]);
+  },
+
+  // Onto the base card's new head: still stacked on it. Onto the working branch: no longer stacked (the history stays in
+  // the event); a tree-same move counts as a verification at the time it was asked for. A changed tree goes back to
+  // Build for its checks, review and tests (a free build pass, like a real conflict).
+  CardRestacked: async (tx, e) => {
+    const p = ev<'CardRestacked'>(e).payload;
+    if ('sha' in p.onto) {
+      await exec(
+        tx,
+        `UPDATE cards c SET stack_base_sha=$2,
+                stack_chain = ARRAY[c.stack_base_card_id] || COALESCE((SELECT sb.stack_chain FROM cards sb WHERE sb.id = c.stack_base_card_id), '{}'),
+                stack_restack_pending_at=NULL, stack_conflict_onto=NULL
+          WHERE c.id=$1`,
+        [p.cardId, p.onto.sha],
+      );
+    } else {
+      await exec(
+        tx,
+        `UPDATE cards SET stack_base_card_id=NULL, stack_base_sha=NULL, stack_chain='{}', stacked_at=NULL,
+                stack_restack_pending_at=NULL, stack_conflict_onto=NULL,
+                stack_verified_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE stack_verified_at END
+          WHERE id=$1`,
+        [p.cardId, p.treeSame, p.requestedAt],
+      );
+    }
+    if (p.recheck)
+      await mutateCard(tx, e, p.cardId, () =>
+        exec(
+          tx,
+          `UPDATE cards SET stage='build', status='queued', queued_at=$2, updated_at=$2, head_sha=$3,
+                  excluded_agent_ids='{}', review_approvals=0, build_evidence=NULL,
+                  finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
+                  claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                  claimed_at=NULL, lease_expires_at=NULL
+            WHERE id=$1`,
+          [p.cardId, e.createdAt, p.headTo],
+        ),
+      );
+  },
+
+  // Not a conflict (an untrusted base, a git failure): no update is out; the pass asks again after a back-off.
+  CardRestackFailed: async (tx, e) => {
+    const p = ev<'CardRestackFailed'>(e).payload;
+    if (p.backoff === false) {
+      await exec(tx, 'UPDATE cards SET stack_restack_pending_at=NULL WHERE id=$1', [p.cardId]);
+      return;
+    }
+    await exec(
+      tx,
+      `UPDATE cards SET stack_restack_pending_at=NULL,
+              retry_after = GREATEST(COALESCE(retry_after, $2::timestamptz), $2::timestamptz + interval '10 minutes')
+        WHERE id=$1`,
+      [p.cardId, e.createdAt],
+    );
   },
 
   StageCompleted: async (tx, e) => {

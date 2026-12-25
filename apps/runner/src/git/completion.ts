@@ -159,6 +159,12 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
       action,
       `the completion action ${JSON.stringify(action)} is retired: a card branch is only pushed for a pull request. Choose merge or pr`,
     );
+  // Built ahead on another card's branch and not yet moved onto the working branch: it would land that card's commits.
+  if (p.stack)
+    return fail(
+      action,
+      `${p.ref} is built on ${p.stack.baseCardRef}'s branch (${p.stack.baseSha.slice(0, 12)}): it lands only after ${p.stack.baseCardRef} has landed and ${p.ref} was moved onto the working branch and checked again`,
+    );
   // Owner-controlled refs: refuse anything git could parse as an option or an odd refspec.
   for (const ref of [
     p.branchName,

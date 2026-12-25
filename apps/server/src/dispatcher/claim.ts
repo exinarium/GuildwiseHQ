@@ -27,6 +27,7 @@ import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { type AgentView, agentView, groupHoldSql, isCandidate } from './candidates.ts';
 import { dependencyStates, orderRecheckDueSql } from './dependencies.ts';
+import { passedReviewSql, stackTopSql } from './stack.ts';
 
 /**
  * How long a group's builder keeps the rest of it after its last build claim (hard clause, renewed on every claim; it only
@@ -46,6 +47,17 @@ export interface WorktreeClaim {
   readOnly?: boolean;
   /** The repository's main branch, when the owner named one (a missing working branch is created from it). */
   mainBranch?: string;
+  /**
+   * Build ahead: the card is (or is now cut as) a branch of its base card at `baseSha`. `mergeOnto`: this is the build
+   * that resolves a conflicted update: the base card's commit to merge, or 'working' (its landing: origin's working tip).
+   */
+  stack?: {
+    baseCardId: string;
+    baseCardRef: string;
+    baseBranch: string;
+    baseSha: string;
+    mergeOnto?: string;
+  };
 }
 
 export interface ClaimResult {
@@ -251,6 +263,15 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       )
         worktree.readOnly = true;
       if (stage.id === 'planning' && path === null && !card.worktree_card_id) worktree.readOnly = true;
+      // Build ahead (stack.ts): a stacked card carries its base; a first build whose dependency passed review is cut from
+      // that card's reviewed head, on that card's workstation (the candidate query proved it; read again here).
+      if (!worktree.readOnly && !card.worktree_card_id) {
+        const stack = await claimStack(tx, card, stage.id, worktree.created, a.workstation_id);
+        if (stack) {
+          worktree.stack = stack.spec;
+          worktree.homeWorkstationId = stack.home;
+        }
+      }
       // Merge the latest main first: only when the card's worktree is created now (never on reuse), never for a card that
       // works in another card's worktree (bug children), and not when the main branch is the working branch.
       const mergeMain = card.merge_main_first ?? project.merge_main_first ?? true;
@@ -258,6 +279,7 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         stage.syncMainBefore &&
         mergeMain &&
         worktree.created &&
+        !worktree.stack &&
         !worktree.readOnly &&
         !card.worktree_card_id &&
         repo.main_branch !== worktree.baseBranch
@@ -380,18 +402,69 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       worktree,
       // A classic card with a review verdict is not rebased before the stages after the review: the reviewed commit is
       // the one that is tested and landed (the landing itself rebases), as in the lean team flow.
+      // A card built on another card's branch is never rebased onto the working branch: that would copy the base card's
+      // commits onto it (its own update moves it: stack.ts). This wins over the order re-check and the stage's rule.
       rebase:
-        recheckRebase ||
-        ((stage?.rebaseBefore ?? false) &&
-          !(
-            wf &&
-            isClassicVerdictWorkflow(wf.definition) &&
-            card.reviewed_sha &&
-            POST_REVIEW_STAGES.has(card.stage)
-          )),
+        !worktree?.stack &&
+        (recheckRebase ||
+          ((stage?.rebaseBefore ?? false) &&
+            !(
+              wf &&
+              isClassicVerdictWorkflow(wf.definition) &&
+              card.reviewed_sha &&
+              POST_REVIEW_STAGES.has(card.stage)
+            ))),
       ...(syncMain ? { syncMain } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),
     };
   });
+}
+
+/**
+ * The stack of a claim (build ahead on 'needs the code'): a stacked card's recorded base (or, for its conflict build,
+ * the target of the conflicted move); or, for a first build with no card branch, the stack top that passed review and
+ * lives on this workstation. Null: not stacked.
+ */
+export async function claimStack(
+  tx: Queryable,
+  card: Record<string, any>,
+  stageId: string,
+  created: boolean,
+  workstationId: string,
+): Promise<{ spec: NonNullable<WorktreeClaim['stack']>; home: string } | null> {
+  if (card.stack_base_card_id) {
+    const base = await one<Record<string, any>>(
+      tx,
+      'SELECT id, ref, branch_name, home_workstation_id FROM cards WHERE id=$1',
+      [card.stack_base_card_id],
+    );
+    if (!base) return null;
+    const onto = stageId === 'build' ? (card.stack_conflict_onto as string | null) : null;
+    return {
+      spec: {
+        baseCardId: base.id,
+        baseCardRef: base.ref,
+        baseBranch: base.branch_name,
+        // The conflict build starts on the base the branch contains; the brief names the target to merge. Its update
+        // after the handoff then finds the target in the branch (up to date) and records it as the new base.
+        baseSha: card.stack_base_sha as string,
+        ...(onto ? { mergeOnto: onto } : {}),
+      },
+      home: card.home_workstation_id ?? base.home_workstation_id ?? workstationId,
+    };
+  }
+  if (stageId !== 'build' || !created) return null;
+  const top = await one<Record<string, any>>(
+    tx,
+    `SELECT t.id, t.ref, t.branch_name, t.head_sha, t.home_workstation_id FROM cards c JOIN cards t ON t.id = ${stackTopSql('c')}
+      WHERE c.id = $1 AND ${passedReviewSql('t')} AND t.repo_id = c.repo_id AND t.branch_name IS NOT NULL
+        AND t.home_workstation_id = $2`,
+    [card.id, workstationId],
+  );
+  if (!top) return null;
+  return {
+    spec: { baseCardId: top.id, baseCardRef: top.ref, baseBranch: top.branch_name, baseSha: top.head_sha },
+    home: top.home_workstation_id,
+  };
 }

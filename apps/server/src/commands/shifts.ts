@@ -1422,6 +1422,8 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
         actor: runnerActor(ws.id),
         scope: card ? projectScope(card.org_id, card.project_id) : orgScope(s.org_id),
       },
+      // Build ahead: the runner cut the card branch from its base card's reviewed commit (or verified it contains it).
+      ...(card && msg.worktree?.stackedOn ? await stackedEvents(tx, ws, card, msg.worktree.stackedOn) : []),
       ...(card && msg.worktree
         ? await leanHeadEvents(
             tx,
@@ -1437,6 +1439,40 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
     ],
     { tx },
   );
+}
+
+/**
+ * Build ahead: `CardStacked` the first time a card's branch is confirmed on its base card's commit (the base card is
+ * named by its ref in the card's organization). A card that is already stacked on that card is not stacked again.
+ */
+export async function stackedEvents(
+  tx: Tx,
+  ws: WsRef,
+  card: Row,
+  stackedOn: { baseCardRef: string; baseSha: string },
+): Promise<AppendInput[]> {
+  const base = await one<{ id: string; stack_chain: string[] | null }>(
+    tx,
+    'SELECT id, stack_chain FROM cards WHERE org_id=$1 AND ref=$2 AND id <> $3',
+    [card.org_id, stackedOn.baseCardRef, card.id],
+  );
+  if (!base || card.stack_base_card_id) return [];
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'CardStacked',
+        payload: {
+          cardId: card.id,
+          baseCardId: base.id,
+          baseSha: stackedOn.baseSha,
+          chain: [base.id, ...(base.stack_chain ?? [])],
+        },
+      },
+      actor: runnerActor(ws.id),
+      scope: projectScope(card.org_id, card.project_id),
+    },
+  ];
 }
 
 /**

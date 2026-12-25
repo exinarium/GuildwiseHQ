@@ -246,8 +246,16 @@ export function finalizeNaming(
 export async function orderGateRefusal(
   db: Queryable,
   card: Row,
-): Promise<{ code: 'waits_for_dependency' | 'dependency_recheck_due'; message: string } | null> {
+): Promise<{
+  code: 'stacked_unlanded' | 'waits_for_dependency' | 'dependency_recheck_due';
+  message: string;
+} | null> {
   const g = await orderGate(db, card as { id: string });
+  if (g.stackedOn)
+    return {
+      code: 'stacked_unlanded',
+      message: `${card.ref} is built on ${g.stackedOn.ref}'s branch: it is moved onto the working branch and checked again after ${g.stackedOn.ref} has landed, and only then merged`,
+    };
   if (g.waitingFor.length)
     return {
       code: 'waits_for_dependency',
