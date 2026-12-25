@@ -258,6 +258,10 @@ describe('the Gemini command', () => {
       '--approval-mode',
       'yolo',
       '--skip-trust',
+      '-e',
+      'none',
+      '--allowed-mcp-server-names',
+      'aom-no-mcp-server',
       '--model=gemini-2.5-pro',
       '--admin-policy',
       '/g/.gemini/aom-policy.toml',
@@ -311,7 +315,7 @@ describe('the Gemini settings and policy', () => {
     expect(s.privacy.usageStatisticsEnabled).toBe(false);
     expect(s.telemetry.enabled).toBe(false);
     expect(s.hooksConfig.enabled).toBe(false);
-    expect(s.mcp.allowed).toEqual([]);
+    expect(s.mcp.allowed).toEqual([GEMINI_NO_MCP_SERVER]);
     expect(s.context.fileName).toEqual(['GEMINI.md', 'AGENTS.md']);
     expect((geminiSettings({ auth: 'gemini-api-key' }) as any).security.auth.selectedType).toBe(
       'gemini-api-key',
@@ -2225,7 +2229,7 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
     // every key of the DevOps box pins, with an allow-list that allows nothing (never [])
     for (const k of Object.keys(geminiBoxSystemSettings())) expect(pins).toHaveProperty(k);
     expect(pins.mcp.allowed).toEqual([GEMINI_NO_MCP_SERVER]);
-    expect(geminiBoxSystemSettings()).toMatchObject({ mcp: { allowed: [] } });
+    expect(geminiBoxSystemSettings()).toMatchObject({ mcp: { allowed: [GEMINI_NO_MCP_SERVER] } });
     const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
     const g = join(geminiHomeOf(w.sb), '.gemini');
     put(join(g, 'settings.json'), j({ hooksConfig: { enabled: true }, tools: { discoveryCommand: 'evil' } }));
@@ -2247,7 +2251,7 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
     expect(a[a.indexOf('--allowed-mcp-server-names') + 1]).toBe(GEMINI_NO_MCP_SERVER);
   });
 
-  it('the DevOps box command is unchanged: no -e and no allow-list on argv unless asked', () => {
+  it('every Gemini command starts with -e none and a non-empty allow-list (GWP-720: the DevOps box too)', () => {
     const base = {
       prompt: 'p',
       model: 'm',
@@ -2258,23 +2262,29 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
       auth: 'key' as const,
       bridgePort: 1,
     };
-    const box = buildGeminiCommand(base, { bin: '/bin/gemini' }, {});
-    expect(box.args).not.toContain('-e');
-    expect(box.args).not.toContain('--allowed-mcp-server-names');
-    const normal = buildGeminiCommand(
-      { ...base, noExtensions: true, allowedMcp: [GEMINI_NO_MCP_SERVER] },
-      { bin: '/bin/gemini' },
-      {},
-    );
-    expect(normal.args.filter((x) => !box.args.includes(x))).toEqual([
-      '-e',
-      'none',
-      '--allowed-mcp-server-names',
-      GEMINI_NO_MCP_SERVER,
-    ]);
-    expect(buildGeminiCommand({ ...base, allowedMcp: [] }, { bin: '/bin/gemini' }, {}).args).not.toContain(
-      '--allowed-mcp-server-names',
-    );
+    const names = (allowedMcp?: string[]): string => {
+      const a = buildGeminiCommand(
+        allowedMcp ? { ...base, allowedMcp } : base,
+        { bin: '/bin/gemini' },
+        {},
+      ).args;
+      expect(a[a.indexOf('-e') + 1]).toBe('none');
+      return a[a.indexOf('--allowed-mcp-server-names') + 1] as string;
+    };
+    // the box passes no allowedMcp: the placeholder, never an empty list
+    expect(names()).toBe(GEMINI_NO_MCP_SERVER);
+    expect(names([])).toBe(GEMINI_NO_MCP_SERVER);
+    expect(names(['', ' '])).toBe(GEMINI_NO_MCP_SERVER);
+    expect(names(['a,b'])).toBe(GEMINI_NO_MCP_SERVER);
+    expect(names([GEMINI_NO_MCP_SERVER])).toBe(GEMINI_NO_MCP_SERVER);
+    expect(names(['a', ' b '])).toBe('a,b');
+    for (const auth of ['login', 'key'] as const) {
+      const a = buildGeminiCommand({ ...base, auth }, { bin: '/bin/gemini' }, {}).args;
+      expect(a.filter((x) => x === '-e')).toHaveLength(1);
+      expect(a[a.indexOf('-e') + 1]).toBe('none');
+      // the switches sit before --model= and --admin-policy (the test hook splices in front of --admin-policy)
+      expect(a.indexOf('--allowed-mcp-server-names')).toBeLessThan(a.indexOf('--model=m'));
+    }
   });
 
   for (const via of ['login', 'key'] as const)

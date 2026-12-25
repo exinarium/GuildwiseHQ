@@ -10,8 +10,12 @@ import {
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  GEMINI_NO_MCP_SERVER,
   geminiBoxKeepState,
+  geminiBoxSettings,
   geminiBoxSystemSettings,
+  geminiNormalSettings,
+  geminiSessionPins,
   geminiSettings,
   workspaceGeminiDir,
 } from '../src/adapters/gemini.ts';
@@ -183,19 +187,46 @@ describe('GWP-654: the runner-written layers', () => {
     });
   });
 
-  it('Gemini system settings switch off hooks, discovery and call commands, MCP, extensions, the Gemma server and .env', () => {
+  it('Gemini system settings switch off hooks, discovery and call commands, settings MCP servers, the Gemma server and .env', () => {
     const s = geminiBoxSystemSettings() as Record<string, Record<string, unknown>>;
     expect(s.hooksConfig).toEqual({ enabled: false });
     expect(s.hooks).toEqual({});
     expect(s.tools).toMatchObject({ discoveryCommand: '', callCommand: '' });
-    expect(s.mcp).toEqual({ serverCommand: '', allowed: [] });
+    // GWP-720: never an empty allow-list (the CLI reads [] as "no limit")
+    expect(s.mcp).toEqual({ serverCommand: '', allowed: [GEMINI_NO_MCP_SERVER] });
     expect(s.mcpServers).toEqual({});
-    expect(s.admin).toEqual({ mcp: { enabled: false }, extensions: { enabled: false } });
+    // GWP-720: no admin pins (the CLI ignores admin.* from files; argv -e none and the allow-list do the job)
+    expect(s.admin).toBeUndefined();
     expect(s.experimental).toMatchObject({ gemmaModelRouter: { enabled: false, autoStartServer: false } });
     expect(s.advanced).toEqual({ ignoreLocalEnv: true });
+    // kept: it drops a computer policyPaths in the merge (mergeUnderPins)
     expect(s.policyPaths).toEqual([]);
     // the user settings the box writes are unchanged
     expect(geminiSettings({ auth: 'gemini-api-key' })).toMatchObject({ hooksConfig: { enabled: false } });
+  });
+
+  it('GWP-720: no runner Gemini settings carry an admin key or an empty allow-list, at any depth', () => {
+    const offending = (v: unknown, path: string): string[] => {
+      if (Array.isArray(v)) return v.flatMap((x, i) => offending(x, `${path}[${i}]`));
+      if (!v || typeof v !== 'object') return [];
+      return Object.entries(v).flatMap(([k, x]) => [
+        ...(k === 'admin' ? [`${path}.${k}`] : []),
+        ...(k === 'allowed' && Array.isArray(x) && x.length === 0 ? [`${path}.${k}`] : []),
+        ...offending(x, `${path}.${k}`),
+      ]);
+    };
+    const all: Record<string, unknown> = {
+      box: geminiBoxSystemSettings(),
+      pins: geminiSessionPins(),
+    };
+    for (const auth of ['oauth-personal', 'gemini-api-key'] as const)
+      for (const noInteractiveShell of [false, true]) {
+        const i = { auth, noInteractiveShell };
+        all[`user ${auth} ${noInteractiveShell}`] = geminiSettings(i);
+        all[`boxUser ${auth} ${noInteractiveShell}`] = geminiBoxSettings(i);
+        all[`normal ${auth} ${noInteractiveShell}`] = geminiNormalSettings(i);
+      }
+    expect(offending(all, '')).toEqual([]);
   });
 
   it('the workspace .gemini is made a real folder: a planted link or file is removed, its target untouched', () => {

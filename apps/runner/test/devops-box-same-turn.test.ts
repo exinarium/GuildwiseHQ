@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { codexBoxKeepState, codexRolloutKeep, codexThreadId } from '../src/adapters/codex.ts';
 import {
   computerGeminiSystemSettingsPath,
+  GEMINI_NO_MCP_SERVER,
   geminiBoxSettings,
   mergeUnderPins,
   readComputerGeminiSettings,
@@ -592,9 +593,16 @@ describe("GWP-665: Gemini merges the computer's system settings under the runner
     expect((m.telemetry as Record<string, unknown>).enabled).toBe(
       (pins.telemetry as Record<string, unknown>).enabled,
     );
-    expect((m.admin as Record<string, unknown>).secureModeEnabled).toBe(true);
-    expect((m.admin as { mcp: unknown }).mcp).toEqual({ enabled: false });
+    expect((m.security as { auth: Record<string, unknown> }).auth.enforcedType).toBe('gemini-api-key');
+    // GWP-720: the runner pins no admin key (the CLI ignores admin.* from files), so the computer's passes through as it is
+    expect(m.admin).toEqual(computer.admin);
     expect(m.ui).toMatchObject({ theme: 'Dracula' });
+  });
+
+  it("GWP-720: a computer policyPaths and an empty allow-list are replaced by the runner's", () => {
+    const m = mergeUnderPins({ policyPaths: ['/x'], mcp: { allowed: [], serverCommand: 'sh' } }, pins);
+    expect(m.policyPaths).toEqual([]);
+    expect(m.mcp).toEqual({ serverCommand: '', allowed: [GEMINI_NO_MCP_SERVER] });
   });
 
   it('a missing, invalid or non-object file gives the pins alone; comments and trailing commas are read', () => {

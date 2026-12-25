@@ -168,22 +168,35 @@ export interface GeminiSettingsInput {
   noInteractiveShell?: boolean;
 }
 
+/** GWP-710/GWP-720: no MCP server is granted to any session (normal or DevOps box); the CLI reads an empty allow-list as
+ * "allow all", so the allow-list (on argv and in the settings) holds this name, which no configured server has. */
+export const GEMINI_NO_MCP_SERVER = 'aom-no-mcp-server';
+
 /**
  * GWP-654: the DevOps box's system settings (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, a read-only file the runner writes at every
- * start). The system layer outranks the user and workspace `settings.json`, so none of them can switch on what makes the CLI
- * run a command of its own: hooks, tool discovery and call commands, MCP servers, extensions, the Gemma router's server, or
- * the variables of a `.env` file in the request folder.
+ * start; the same pins go into the box's user `settings.json`). They switch off what the CLI honours from a settings file:
+ * hooks, tool discovery and call commands, the MCP servers of the settings, the Gemma router's server and the variables of a
+ * `.env` file in the request folder.
+ *
+ * GWP-720: what these pins do NOT do, and what enforces it instead (Gemini CLI 0.65.0 and 0.74.1):
+ * - Extensions and MCP servers are kept off by argv (`buildGeminiCommand`): `-e none` and `--allowed-mcp-server-names` with
+ *   {@link GEMINI_NO_MCP_SERVER}, plus the `mcp_*` deny of the admin-tier `--admin-policy` (`geminiBoxPolicy`).
+ * - No extension, policy, command or `.env` a turn leaves survives the next start: the box reset (`geminiBoxKeepState`).
+ * - There is no `admin` key, and it must not come back: the CLI ignores `admin.*` from every settings file (only remote admin
+ *   controls count).
+ * - `mcp.allowed` is never `[]`: the CLI reads an empty list as "no limit".
  */
 export function geminiBoxSystemSettings(): Record<string, unknown> {
   return {
     hooksConfig: { enabled: false },
     hooks: {},
     tools: { discoveryCommand: '', callCommand: '', sandbox: false },
-    mcp: { serverCommand: '', allowed: [] },
+    mcp: { serverCommand: '', allowed: [GEMINI_NO_MCP_SERVER] },
     mcpServers: {},
-    admin: { mcp: { enabled: false }, extensions: { enabled: false } },
     experimental: { gemmaModelRouter: { enabled: false, autoStartServer: false }, extensionReloading: false },
     advanced: { ignoreLocalEnv: true },
+    // no effect on the CLI by itself (an empty list falls back to <home>/.gemini/policies, which the box reset empties at every
+    // start); kept so that the merge with the computer's settings (mergeUnderPins) drops a policyPaths set there
     policyPaths: [],
   };
 }
@@ -280,7 +293,8 @@ export function readComputerGeminiSettings(
 /**
  * GWP-665: the computer's settings under the runner's pins: every key the runner sets wins (a primitive, an array or an EMPTY
  * object replaces, so `hooks: {}` and `mcpServers: {}` drop the computer's hooks and servers; a non-empty object recurses, so
- * `admin.secureModeEnabled` stays next to the pinned `admin.mcp`), and the computer's other keys are kept.
+ * `security.auth.enforcedType` stays next to the pinned `security.auth.selectedType`), and the computer's other keys are kept.
+ * The computer's `admin` keys pass through as they are (the runner pins none; the CLI ignores `admin.*` from files).
  */
 export function mergeUnderPins(
   computer: Record<string, unknown> | null,
@@ -552,9 +566,6 @@ export function geminiWorkspaceMasks(
   return out;
 }
 
-/** GWP-710: no MCP server is granted to a normal session; the CLI reads an empty allow-list as "allow all", so this name. */
-export const GEMINI_NO_MCP_SERVER = 'aom-no-mcp-server';
-
 /**
  * GWP-710: the pins of a normal session's settings: GWP-654's box pins, with an allow-list that allows nothing (never `[]`).
  * No hooks, no tool discovery or call command, no MCP server, no local `.env`.
@@ -590,8 +601,8 @@ export function geminiSettings(i: GeminiSettingsInput): Record<string, unknown> 
     context: { fileName: ['GEMINI.md', 'AGENTS.md'] },
     // a cloned repository's hooks would run commands outside the shell shim
     hooksConfig: { enabled: false },
-    // no MCP server of the repository
-    mcp: { allowed: [] },
+    // no MCP server of the repository (never [], which the CLI reads as "every server")
+    mcp: { allowed: [GEMINI_NO_MCP_SERVER] },
     tools: { sandbox: false, ...(i.noInteractiveShell ? { shell: { enableInteractiveShell: false } } : {}) },
     skills: { enabled: true },
     ui: { hideBanner: true, hideTips: true },
@@ -829,9 +840,10 @@ export interface GeminiCommandInput {
   route?: { prefix: string; bearer: string };
   /** GWP-654 (the DevOps box): the runner's read-only system settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`). */
   systemSettings?: string;
-  /** GWP-710 (normal sessions): `-e none`, no extension loads whatever the settings say. */
-  noExtensions?: true;
-  /** GWP-710 (normal sessions): the MCP allow-list on argv, which outranks every settings layer. Never empty. */
+  /**
+   * GWP-710/GWP-720: the MCP servers the runner grants this session, on argv (it outranks every settings layer). Absent or
+   * empty means none: the placeholder {@link GEMINI_NO_MCP_SERVER} goes on argv, never an empty list.
+   */
   allowedMcp?: string[];
 }
 
@@ -844,6 +856,7 @@ export function buildGeminiCommand(
   cfg: Pick<GeminiConfig, 'bin'>,
   parent: NodeJS.ProcessEnv = process.env,
 ): { bin: string; args: string[]; env: Record<string, string>; stdin: string } {
+  const mcpNames = (i.allowedMcp ?? []).map((n) => n.trim()).filter((n) => n && !n.includes(','));
   const args = [
     // the prompt arrives on stdin; the (empty) -p value only switches on headless mode
     '-p',
@@ -854,9 +867,13 @@ export function buildGeminiCommand(
     'yolo',
     // headless mode refuses a folder that is not trusted; the sandbox, not the trust check, is the boundary
     '--skip-trust',
-    // GWP-710: no extension, and an MCP allow-list (an empty one would allow every server)
-    ...(i.noExtensions ? ['-e', 'none'] : []),
-    ...(i.allowedMcp?.length ? ['--allowed-mcp-server-names', i.allowedMcp.join(',')] : []),
+    // GWP-710/GWP-720, every session (normal or DevOps box): no extension loads, whatever a settings file or a planted
+    // extension says (admin.extensions.enabled in a file is ignored by the CLI); never an empty allow-list (the CLI reads an
+    // empty one as "every server")
+    '-e',
+    'none',
+    '--allowed-mcp-server-names',
+    (mcpNames.length ? mcpNames : [GEMINI_NO_MCP_SERVER]).join(','),
     `--model=${i.model}`,
     '--admin-policy',
     i.policyFile,
@@ -1612,6 +1629,8 @@ export class GeminiAdapter implements RuntimeAdapter {
             // GWP-576: the audited route and its per-session bearer (never the key)
             route: { prefix: o.plan.route.prefix, bearer: o.plan.bearer },
             systemSettings,
+            // GWP-720: no allowedMcp: the box grants no MCP server (mcpServers: {} and the mcp_* deny of geminiBoxPolicy), so
+            // argv carries -e none and the placeholder allow-list
           },
           this.cfg,
           this.parentEnv(),
@@ -1991,7 +2010,6 @@ export class GeminiAdapter implements RuntimeAdapter {
           bridgePort: port,
           ...(bearer ? { keyStandIn: bearer } : {}),
           // GWP-710: the adapter grants no MCP server (its policy denies mcp_*)
-          noExtensions: true,
           allowedMcp: [GEMINI_NO_MCP_SERVER],
         },
         this.cfg,
