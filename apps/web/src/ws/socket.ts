@@ -282,6 +282,7 @@ export class LiveSocket {
     body: string,
     clientMsgId: string,
     model?: { choice: ModelChoice; scope: 'message' | 'thread' },
+    pasted?: Array<{ start: number; end: number }>,
   ): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN && !this.mocked) return false;
     this.send({
@@ -290,6 +291,7 @@ export class LiveSocket {
       body,
       clientMsgId,
       ...(model ? { model: model.choice, modelScope: model.scope } : {}),
+      ...(pasted?.length ? { pasted } : {}),
     });
     return true;
   }
