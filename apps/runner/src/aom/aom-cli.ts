@@ -1468,6 +1468,8 @@ const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostic
        aom ceo act move-workstation --agent <name|id> --to <workstation>  |  act move-agents-off --from <workstation> --to <workstation>   (+ --reason "..." --confidence ...)
        aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)
        aom ceo recommend --item <desk id> [--option <o1>|--text "..."] --reason "..." --confidence 0.0-1.0  |  --action <name> [--<param> <value>]... --reason "..." --confidence ...
+       aom ceo desk present --item <desk id> [--item <desk id>]...   (an owner turn: list Desk items for the owner, numbered, before they answer)
+       aom ceo owner-word --message <the owner's message id> --item <desk id> --choice approve|reject|dismiss|acknowledge|answer|option:<id> --words "<the owner's exact words>" [--text "<answer to file>"] [--note "..."]   (an owner turn: carry out what the owner said; passkey items are refused with a link)
        aom ceo notify --kind needs_you|urgent|task_done --text "..." [--title "..."] [--task <id>] [--item <id>] [--request <devops request id>]
        aom ceo delegate (--title "..." [--request "<owner's words>"] | --task <id>) --route devops|consult|card|repair|self|owner --why "<one line>" [route flags] --reason "..." --confidence <0-1> [--dry-run]
        aom ceo task create --title "..." [--request "..."] [--due <iso>] | task update --id <id> [--status s] [--note "..."] [--watch card:<id>]... | task list
@@ -1870,6 +1872,32 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       });
       ceoPrint(ctx, p, r);
       return (r as { status?: string }).status === 'refused' ? 1 : 0;
+    }
+    case 'owner-word': {
+      // The owner's word: carry out a Desk decision on the owner's own message (the server checks every part).
+      const item = one(p, 'item');
+      const choice = one(p, 'choice');
+      const words = one(p, 'words');
+      if (!item || !choice || !words) throw new UsageError(CEO_USAGE);
+      const r = (await rpc(ctx, 'ceo', {
+        op: 'owner_word',
+        item,
+        choice,
+        words,
+        ...(one(p, 'message') ? { message: one(p, 'message') } : {}),
+        ...(one(p, 'text') ? { text: one(p, 'text') } : {}),
+        ...(one(p, 'note') ? { note: one(p, 'note') } : {}),
+      })) as { status?: string; link?: string };
+      ceoPrint(ctx, p, r);
+      if (r.status === 'refused' && r.link && !has(p, 'json')) ctx.io.out(`${r.link}\n`);
+      return r.status === 'refused' ? 1 : 0;
+    }
+    case 'desk': {
+      // `desk present --item <id>...`: list Desk items for the owner in this conversation, numbered.
+      const items = many(p, 'item');
+      if (args[0] !== 'present' || !items.length) throw new UsageError(CEO_USAGE);
+      ceoPrint(ctx, p, await rpc(ctx, 'ceo', { op: 'desk_present', items }));
+      return 0;
     }
     case 'notify': {
       const kind = one(p, 'kind');
