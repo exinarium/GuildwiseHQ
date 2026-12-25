@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, IN_AGENT_SESSION, PHASER, paths } from '../support/env.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, PHASER, paths } from '../support/env.ts';
 import {
   addRepoRoot,
+  approveHeld,
   grantDevops,
   ownerSetupBeforeStart,
   pairRunner,
@@ -122,6 +123,30 @@ const openDeskItem = async (name: RegExp) => {
   await row.click();
 };
 
+// The mock runtime has no safety box: the runner holds every DevOps task (the phase's deploy requests) for the owner's local
+// yes. Outside an agent session this stands in for the owner and says yes to each hold of this workstation as it appears.
+let approverStopped = false;
+function startHoldApprover(): void {
+  void (async () => {
+    while (!approverStopped) {
+      try {
+        const open = await q<{ hold_id: string }>(
+          `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+           WHERE r.workstation_id=$1 AND h.closed_at IS NULL`,
+          [workstationId],
+        );
+        for (const h of open) approveHeld(HOME, h.hold_id);
+      } catch {
+        // a hold closed in between, or the database is busy: look again
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+  })();
+}
+test.afterAll(() => {
+  approverStopped = true;
+});
+
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   await inviteAndAccept(admin, PHASER);
@@ -150,6 +175,7 @@ test('setup: a paired mock runner, project PHS on the toy repo, a BA, a builder,
   }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({ AOM_MOCK_STEP_MS: '200', AOM_MOCK_CHAT_TOKEN_MS: '20' }, HOME);
+  if (!IN_AGENT_SESSION) startHoldApprover();
   const ws = await waitFor(
     'runner connected',
     async () => (await (await api.get('/api/workstations')).json()).workstations as any[],
@@ -332,7 +358,11 @@ test('AC3: both cards finish; the BA reports the phase on the desk with the merg
   expect((await phase('PHS-P1'))!.status).toBe('running_followups');
 });
 
+// AC4 and AC5: the deploy follow-ups need a DevOps shift, which needs the owner's grant. The setup writes it only outside an
+// agent session, so inside one these two tests skip; `pnpm -C e2e outside-shift` runs them. AC6 and AC7 ask DevOps for
+// nothing and run in both.
 test('AC4: the deploy goes to DevOps, the regression card is claimed on this workstation and passes, the BA does the custom item; 3 succeeded', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await phaseWhen(
     'PHS-P1',
     'reporting the results',
@@ -392,6 +422,7 @@ test('AC4: the deploy goes to DevOps, the regression card is claimed on this wor
 });
 
 test('AC5: a deploy that fails stops the rest: the regression is skipped and the results notice is pinned', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const p = await newPhase('Phase 2: failing deploy', [
     { kind: 'deploy', targetId: localTargetId, note: '[no_report]' },
     { kind: 'regression', platform: 'web', targetId: localTargetId },
@@ -488,6 +519,14 @@ test('AC7: a merged card branch counts for its phase; the runner then deletes th
     60_000,
   );
   expect(merged.merged_into_working_at).not.toBeNull();
-  expect(git(paths.toyClone, 'branch', '--list', branch).trim()).toBe('');
-  expect(git(paths.origin, 'branch', '--list', branch).trim()).toBe('');
+  // the runner deletes the branch after the merge is verified, and a worktree can still hold the local one for a moment
+  await waitFor(
+    'the local and the remote branch are gone',
+    async () => ({
+      local: git(paths.toyClone, 'branch', '--list', branch).trim(),
+      remote: git(paths.origin, 'branch', '--list', branch).trim(),
+    }),
+    (b) => b.local === '' && b.remote === '',
+    60_000,
+  );
 });
