@@ -41,6 +41,7 @@ export * from './desk/recommendation.ts';
 export * from './desktop/app-api.ts';
 export * from './desktop/release.ts';
 export * from './desktop/semver.ts';
+export * from './devops/cli-flags.ts';
 export * from './devops/environment-problem.ts';
 export * from './devops/index.ts';
 export * from './devops/repair.ts';
