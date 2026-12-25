@@ -363,7 +363,11 @@ export const GEMINI_HOME_KEEP = {
     ],
     /** A live session's instructions (a read-only bind in its box); a dead session's go with the sweep. */
     filePatterns: [/^GEMINI\.aom-[^/]+\.md$/],
-    /** `tmp`: the chats and other session data, kept whole except `tmp/bin`. `skills`: left to the skill lease. */
+    /**
+     * `tmp`: the chats and other session data, kept whole except `tmp/bin` (binaries the CLI downloads and runs, such as
+     * ripgrep; a session of the same agent that is still running loses them and the CLI falls back to its own search or
+     * downloads them again). `skills`: left to the skill lease.
+     */
     dirs: ['tmp', 'skills'],
     /** Kept as folders, their content removed at every start; read-only in every box (the CLI loads code from them). */
     emptyDirs: ['extensions', 'commands', 'policies', 'agents'],

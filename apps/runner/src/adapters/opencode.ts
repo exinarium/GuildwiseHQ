@@ -152,8 +152,11 @@ export const opencodeHomeOf = (sandbox: Pick<SandboxInfo, 'configDir'>): string 
 
 /**
  * GWP-710: what opencode loads from its global config folder at start and runs or obeys: tool files (imported into the
- * opencode process whatever `OPENCODE_PURE` says), plugins, commands, agents, modes and the global config files (merged under
- * the runner's inline config, so a key the runner does not set survives). None of them is the runner's.
+ * opencode process whatever `OPENCODE_PURE` says), plugins, commands, agents, modes, the global config files (merged under
+ * the runner's inline config, so a key the runner does not set survives; `config` is the legacy TOML file, merged the same
+ * way) and the package files of the folder (opencode installs the dependencies of a `package.json` there at start, and its
+ * tools and plugins import from `node_modules`; opencode writes its own again when it needs them). None of them is the
+ * runner's.
  */
 export const OPENCODE_CONFIG_LOADED = [
   'tool',
@@ -166,18 +169,26 @@ export const OPENCODE_CONFIG_LOADED = [
   'opencode.json',
   'opencode.jsonc',
   'config.json',
+  'config',
+  'package.json',
+  'bun.lock',
+  'package-lock.json',
+  'node_modules',
 ] as const;
 
 /**
  * GWP-710: removes, before a normal session starts, what an earlier session could leave for opencode to load and run: the
  * {@link OPENCODE_CONFIG_LOADED} names in `<ohome>/config/opencode`, the `$HOME/.opencode` config folder (always searched) and
- * the binaries in `<ohome>/cache/opencode/bin` (put on PATH). Synchronous; the instructions and skills stay to their owners.
+ * the binaries in `<ohome>/cache/opencode/bin` (put on PATH) and `<ohome>/data/opencode/bin` (where opencode looks up the
+ * tools it runs itself, such as ripgrep; the DevOps box overlays the same folder). Synchronous; the instructions and skills
+ * stay to their owners.
  */
 export function resetOpencodeHome(ohome: string, home: string): void {
   const confDir = join(ohome, 'config', 'opencode');
   for (const n of OPENCODE_CONFIG_LOADED) rmSync(join(confDir, n), { recursive: true, force: true });
   rmSync(join(home, '.opencode'), { recursive: true, force: true });
   resetBoxDir(join(ohome, 'cache', 'opencode', 'bin'), KEEP_NOTHING);
+  resetBoxDir(join(ohome, 'data', 'opencode', 'bin'), KEEP_NOTHING);
 }
 
 export const opencodeInstallDirs = (bin: string): string[] =>
