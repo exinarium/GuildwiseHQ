@@ -389,6 +389,7 @@ import {
   RebaseConflictError,
   RebaseError,
   rebaseOntoBase,
+  removeLeftoverReadOnlyCheckouts,
   removeReadOnlyCheckout,
   WorktreeError,
   type WorktreeResult,
@@ -570,6 +571,28 @@ class RepoUnverifiable extends Error {
 
 /** The branch a shift's repository snapshot leaves out: the card branch, none ('') on a read-only checkout (all watched). */
 const snapshotBranchOf = (s: { worktree?: { branchName: string } }): string => s.worktree?.branchName ?? '';
+
+/** GWP-725: the whole shift id as a path part (lower case letters and digits only); null when it is not usable. */
+const shiftPathTag = (shiftId: string): string | null => {
+  const t = shiftId.toLowerCase().replace(/[^0-9a-z]/g, '');
+  return t.length >= 8 && t.length <= 64 ? t : null;
+};
+
+/**
+ * GWP-725: the read-only checkout of one shift. Never shared: a planning shift still ending and the design shift of the
+ * same card overlap, and so do the consult shifts of one consultation. A resumed shift keeps its id, so it gets the same
+ * path. A consult shift's checkout is keyed by its consultation, never by a card. Null when the shift id is not usable.
+ */
+export const readOnlyCheckoutPath = (
+  paths: Pick<RunnerPaths, 'worktrees' | 'worktreePath'>,
+  msg: Pick<ShiftStartMsg, 'shiftId' | 'consultation' | 'brief'>,
+): string | null => {
+  const tag = shiftPathTag(msg.shiftId);
+  if (!tag) return null;
+  return msg.consultation
+    ? join(paths.worktrees, `consult-${msg.consultation.id.slice(0, 8)}-${tag}`)
+    : `${paths.worktreePath(msg.brief.project.key, msg.brief.card.ref, msg.brief.project.id)}-design-${tag}`;
+};
 
 /** Whether a path lies in a pinned checkout or its admin folder (both removed with a read-only checkout). */
 const insideCheckout = (name: string, pin: { worktree: string; adminDir: string }): boolean =>
@@ -1539,6 +1562,11 @@ export class ShiftSupervisor {
       const spec = s.msg.worktree;
       if (spec) {
         if (spec.path) out.push(spec.path);
+        // GWP-725: the planned read-only checkout is busy from the first moment (before it exists)
+        if (spec.mode === 'readonly') {
+          const ro = readOnlyCheckoutPath(this.deps.paths, s.msg);
+          if (ro) out.push(ro);
+        }
         out.push(
           this.deps.paths.worktreePath(s.msg.brief.project.key, s.msg.brief.card.ref, s.msg.brief.project.id),
         );
@@ -2083,6 +2111,10 @@ export class ShiftSupervisor {
       try {
         const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
         if (rec.msg.worktree?.path) out.paths.push(rec.msg.worktree.path);
+        if (rec.msg.worktree?.mode === 'readonly') {
+          const ro = readOnlyCheckoutPath(this.deps.paths, rec.msg);
+          if (ro) out.paths.push(ro);
+        }
         if (rec.msg.worktree)
           out.paths.push(
             this.deps.paths.worktreePath(
@@ -2706,10 +2738,22 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'worktree_failed', blocked);
         return;
       }
-      // A consult shift's checkout is keyed by its consultation, never by a card (it must not meet a design checkout).
-      const path = msg.consultation
-        ? join(paths.worktrees, `consult-${msg.consultation.id.slice(0, 8)}`)
-        : `${paths.worktreePath(msg.brief.project.key, msg.brief.card.ref, msg.brief.project.id)}-design`;
+      // GWP-725: one checkout per shift (a planning shift still ending must never take the design shift's checkout)
+      const path = readOnlyCheckoutPath(paths, msg);
+      if (!path) {
+        this.reject(msg.shiftId, 'worktree_failed', 'the shift id cannot name a checkout folder');
+        return;
+      }
+      // leftovers of crashed read-only shifts of this clone (old `<REF>-design` names included), never a busy one
+      const removed = await removeLeftoverReadOnlyCheckouts({
+        repoPath: repo.localPath,
+        worktreesRoot: paths.worktrees,
+        busy: () => {
+          const r = this.resumingWorktreePaths();
+          return r.complete ? [...this.worktreePaths(), ...r.paths] : null;
+        },
+      }).catch(() => [] as string[]);
+      if (removed.length) this.log.info(`removed leftover read-only checkouts: ${removed.join(', ')}`);
       try {
         const co = await ensureReadOnlyCheckout({
           repoPath: repo.localPath,
@@ -5977,17 +6021,28 @@ export class ShiftSupervisor {
       cardRef: s.msg.brief.card.ref,
       reason: why,
     });
-    // a second failure of the same shift (the re-check after the rollback) adds its items; one unknown set: by hand only
+    // a second failure of the same shift (the re-check after the rollback) adds its items; one unknown set: by hand only.
+    // GWP-725: a failure of another (overlapping) shift on the same clone merges too, never replaces the first list; an
+    // item both name with a different expected value cannot be retried safely (by hand only)
     const prev = this.quarantinedSnapshots.get(snap.pin.commonDir);
-    const items =
-      prev && prev.shiftId === s.msg.shiftId
-        ? prev.pending && pending
-          ? [
+    const items = !prev
+      ? pending
+      : prev.pending && pending
+        ? prev.shiftId !== s.msg.shiftId &&
+          pending.some((p) =>
+            prev.pending?.some(
+              (q) =>
+                q.kind === p.kind &&
+                q.name === p.name &&
+                JSON.stringify(q.expected) !== JSON.stringify(p.expected),
+            ),
+          )
+          ? undefined
+          : [
               ...prev.pending,
               ...pending.filter((p) => !prev.pending?.some((q) => q.kind === p.kind && q.name === p.name)),
             ]
-          : undefined
-        : pending;
+        : undefined;
     this.quarantinedSnapshots.set(snap.pin.commonDir, {
       pin: snap.pin,
       shiftId: s.msg.shiftId,
