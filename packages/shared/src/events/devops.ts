@@ -104,6 +104,7 @@ export const DevOpsCancelSource = z.enum([
   'workstation',
   'devops',
   'ceo',
+  'system',
 ]);
 export type DevOpsCancelSource = z.infer<typeof DevOpsCancelSource>;
 

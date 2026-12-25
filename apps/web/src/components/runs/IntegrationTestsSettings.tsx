@@ -195,6 +195,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       images,
       keepOnFailureMin: keep,
       flakyRetry: retry,
+      envWaitAlertMin: q.data.settings.envWaitAlertMin,
       handoffBudgetCapMin: clampCap(Number(capText)),
       checkDetection: q.data.settings.checkDetection,
       unitDetection: q.data.settings.unitDetection,

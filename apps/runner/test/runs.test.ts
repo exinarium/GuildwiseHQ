@@ -155,6 +155,26 @@ describe('run worktrees', () => {
     const r = await t.mgr.startEnv(b.p);
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/already runs 1 environment/);
+    // the structured refusal: a code, the count, the limit and the environments it counts
+    expect(r).toMatchObject({ code: 'env_limit', live: 1, limit: 1, liveEnvIds: [a.envId] });
+  });
+
+  it('other start failures keep their error and carry no code', async () => {
+    const t = setup();
+    mgrs.push(t.mgr);
+    const { p } = t.start('nope');
+    const r = await t.mgr.startEnv(p);
+    expect(r.ok).toBe(false);
+    expect(r.code).toBeUndefined();
+  });
+
+  it('starts normally below the limit', async () => {
+    const t = setup({ maxEnvironments: () => 2 });
+    mgrs.push(t.mgr);
+    const a = t.start();
+    const b = t.start();
+    expect(await t.mgr.startEnv(a.p)).toEqual({ ok: true });
+    expect(await t.mgr.startEnv(b.p)).toEqual({ ok: true });
   });
 });
 
