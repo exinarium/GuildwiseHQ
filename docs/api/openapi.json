@@ -4550,6 +4550,81 @@
               "boolean",
               "null"
             ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "on": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "cardId": {
+                          "type": "string"
+                        },
+                        "ref": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "code",
+                            "order"
+                          ]
+                        },
+                        "awaited": {
+                          "type": "string",
+                          "enum": [
+                            "landed",
+                            "review",
+                            "update",
+                            "decision"
+                          ]
+                        },
+                        "since": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "deskItemId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cardId",
+                        "ref",
+                        "title",
+                        "kind",
+                        "awaited",
+                        "since"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "since",
+                  "reason",
+                  "on"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while the card waits on its dependencies: on what and since when; null otherwise."
           }
         },
         "required": [
@@ -4585,7 +4660,8 @@
           "designNeeded",
           "investigationOnly",
           "mergeMainFirst",
-          "integrationTests"
+          "integrationTests",
+          "waiting"
         ],
         "additionalProperties": false
       },

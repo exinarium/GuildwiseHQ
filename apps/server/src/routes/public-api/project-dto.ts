@@ -2,6 +2,7 @@ import type {
   BacklogItemDto,
   BoardCard,
   CeoActionDto,
+  DependencyWait,
   DeskItemDto,
   NeverReason,
   ThreadMessageDto,
@@ -13,6 +14,7 @@ import {
   type PublicBacklogItem,
   type PublicCard,
   type PublicCardSummary,
+  type PublicCardWaiting,
   type PublicCardThreadMessage,
   type PublicDecision,
   type PublicDeployRun,
@@ -85,6 +87,25 @@ export async function toPublicCard(ctx: Ctx, operatorUserId: string, cardId: str
     investigationOnly: c.investigationOnly === true,
     mergeMainFirst: c.mergeMainFirst ?? null,
     integrationTests: typeof f.integrationTests === 'boolean' ? f.integrationTests : null,
+    waiting: toPublicWaiting(detail.workability?.dependencyWait),
+  };
+}
+
+/** On what a card waits and since when, as the public API carries it (null: it does not wait on a dependency). */
+export function toPublicWaiting(w: DependencyWait | undefined): PublicCardWaiting | null {
+  if (!w) return null;
+  return {
+    since: w.since,
+    reason: w.reason,
+    on: w.on.map((l) => ({
+      cardId: l.cardId,
+      ref: l.ref,
+      title: l.title,
+      kind: l.kind,
+      awaited: l.awaited,
+      since: l.since,
+      ...(l.deskItemId ? { deskItemId: l.deskItemId } : {}),
+    })),
   };
 }
 

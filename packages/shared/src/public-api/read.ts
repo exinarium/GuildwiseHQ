@@ -63,6 +63,26 @@ export interface PublicCard extends PublicCardSummary {
   /** null: follows the project setting. */
   mergeMainFirst: boolean | null;
   integrationTests: boolean | null;
+  /**
+   * Set while the card waits on its dependencies: on which (ref, title, kind, what is awaited: landed, review, update or
+   * a decision on a cancelled card), since when, and the sentence the board shows. null: it does not wait on one.
+   */
+  waiting: PublicCardWaiting | null;
+}
+
+/** On what a card waits and since when (`PublicCard.waiting`). */
+export interface PublicCardWaiting {
+  since: string;
+  reason: string;
+  on: Array<{
+    cardId: string;
+    ref: string;
+    title: string;
+    kind: 'code' | 'order';
+    awaited: 'landed' | 'review' | 'update' | 'decision';
+    since: string;
+    deskItemId?: string | undefined;
+  }>;
 }
 
 export interface PublicCardThreadMessage {

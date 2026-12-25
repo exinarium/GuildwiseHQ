@@ -104,6 +104,23 @@ export const PublicCardSchema = PublicCardSummarySchema.extend({
   investigationOnly: z.boolean(),
   mergeMainFirst: nullable(z.boolean()),
   integrationTests: nullable(z.boolean()),
+  waiting: nullable(
+    z.object({
+      since: iso,
+      reason: z.string(),
+      on: z.array(
+        z.object({
+          cardId: z.string(),
+          ref: z.string(),
+          title: z.string(),
+          kind: z.enum(['code', 'order']),
+          awaited: z.enum(['landed', 'review', 'update', 'decision']),
+          since: iso,
+          deskItemId: z.string().optional(),
+        }),
+      ),
+    }),
+  ).meta({ description: 'Set while the card waits on its dependencies: on what and since when; null otherwise.' }),
 });
 same<Same<z.output<typeof PublicCardSchema>, PublicCard>>();
 
