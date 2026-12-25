@@ -1244,6 +1244,18 @@ To run a test copy of your app next to the one already running (moved ports), se
 - **Quiet hours.** Hold routine decisions between your start and end times (your own time zone). Anything blocking a release still comes through. When quiet hours end, the held decisions that still wait on you are sent (at most five); the rest show as waiting on the Desk.
 - **Send a test.** To all devices or one; the test carries the buttons your wrist policy allows and changes nothing.
 
+##### Apple Watch answers
+
+Answer routine decisions on your Apple Watch with the Guildwise Shortcut: **Yes**, **No**, **Not now**, or a spoken answer. The steps to build the Shortcut are in [docs/watch/README.md](watch/README.md).
+
+- **Add.** On your iPhone, **Settings > Phones and watches > Add Apple Watch answers**. Name the watch (it starts as "{first name}'s Apple Watch"), choose **Confirm it's you** and use your passkey. The watch key is shown once: **Copy watch key** and paste it into the Shortcut's **Watch key** question. The key and the copied text clear after 60 seconds (Universal Clipboard may share it with your other Apple devices). Run the Shortcut once on the watch; the sheet then says "{label} is connected · routine decisions only". On a computer without a passkey the panel says **Do this on your iPhone**. One watch per person and organization: adding a new one replaces the old key.
+- **What the watch may decide.** Routine Desk items only, with the same choices as the notification's buttons (Approve or Send back on a design approval). Never anything that needs a passkey today: code merges, releases, secrets, spending, deletion, rights and finishing anyway. Those show their text with **Not now** only, and the server refuses a Yes or No for them whatever the watch sends. With **Nothing: just tell me**, every answer but Not now is refused.
+- **How an answer goes.** Each answer is held 30 seconds, with **Undo** on the watch and on the phone ("Answered from your watch"), then applied through the same path and checks as an answer on the Desk. The card thread says "Decided by {name} from your watch", and **What you decided** shows the words and the watch.
+- **Life and renewal.** A watch key ends after 30 days, or after 14 days without use, whichever comes first; you get a reminder a week before. The row shows "last used" and "ends". **Renew** needs your passkey on the phone and gives 30 more days; the key itself stays the same.
+- **Remove.** **Remove** (a confirm, no passkey) stops the key at once; an answer still inside its 30 seconds is not sent.
+- **Limits and the alarm.** At most 20 answers an hour and 60 a day per watch. Going over is refused and turns the key off, and your phone gets a notification; so do five refused answers in a row. Add the watch again to go on.
+- **A lost watch.** Remove it on your phone at once. Removing the passkey it was added with, anything that ends your phone passkeys (such as a password reset), and leaving the organization also turn it off. Keep a passcode and wrist detection on: the watch must be personal.
+
 The runner's own approvals-page pairing (`guildwise-runner approvals pair`) is separate and works as before.
 
 ### 4.6 Budgets and costs
