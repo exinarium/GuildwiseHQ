@@ -15,6 +15,7 @@ import { AgentAvatar } from '../components/Face.tsx';
 import { PinnedScreen } from '../components/PinnedScreen.tsx';
 import { BottomSheet } from '../components/ui/BottomSheet.tsx';
 import { Button, Callout, EmptyState, ErrorBox, PageSkeleton, useToast } from '../components/ui.tsx';
+import { lastGood } from '../lib/lastGood.ts';
 import { type CeoChatLocationState, ceoChatPath } from '../lib/openCeoChat.ts';
 import { useActiveOrgRole } from '../lib/orgRole.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
@@ -56,7 +57,9 @@ export function CeoChat() {
   }, [owner, hired, threadId, nav, openStanding, prefill]);
 
   if (status.isPending && owner) return <PageSkeleton label="Loading chat" panels={1} />;
-  if (owner && status.isError) return <ErrorBox error={status.error} onRetry={() => status.refetch()} />;
+  // A failed refresh keeps the chat on screen with the error above it; only with no good status (or a 401) does the
+  // error replace the page.
+  if (owner && status.isError && !lastGood(status)) return <ErrorBox error={status.error} onRetry={() => status.refetch()} />;
   if (!owner || !hired) {
     return (
       <EmptyState
@@ -147,6 +150,8 @@ export function CeoChat() {
             </Callout>
           )}
           <ErrorBox error={isTurnInFlight(startNew.error) ? null : startNew.error} />
+          {/* Always rendered (it is empty without an error), so the chat below is not remounted. */}
+          <ErrorBox error={status.error} onRetry={() => status.refetch()} />
           {!isStanding && standingId && (
             <p className="mb-2 shrink-0 text-xs text-subtle" data-testid="ceo-chat-earlier-note">
               An earlier chat.{' '}

@@ -104,6 +104,7 @@ import {
 import { WorkabilityWarning } from '../components/WorkabilityWarning.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { fieldLabel } from '../lib/cardForm.ts';
+import { lastGood } from '../lib/lastGood.ts';
 import { moveStageOptions } from '../lib/moveStages.ts';
 import { landingText } from '../lib/outcomes.ts';
 import { priorityLabel } from '../lib/priority.ts';
@@ -166,14 +167,16 @@ interface AmbiguousCandidate {
 export function CardDetail() {
   const { ref = '' } = useParams();
   const q = useCard(ref);
-  const workflows = useWorkflows(q.data?.card.projectId);
+  // A failed refresh keeps the last good card on screen (with the error above), so a typed comment survives it.
+  const data = lastGood(q);
+  const workflows = useWorkflows(data?.card.projectId);
   if (q.isPending)
     return (
       <div className="mx-auto max-w-6xl">
         <PageSkeleton label="Loading card" />
       </div>
     );
-  if (q.isError) {
+  if (!data) {
     const err = q.error as {
       code?: string;
       status?: number;
@@ -211,18 +214,23 @@ export function CardDetail() {
   }
   const candidates = (workflows.data ?? [])
     .map((w) => w.definition)
-    .filter((d) => d.key === q.data.card.workflowKey)
+    .filter((d) => d.key === data.card.workflowKey)
     .sort((x, y) => y.version - x.version);
-  const wf = candidates.find((d) => d.version === q.data.card.workflowVersion) ?? candidates[0];
-  return <CardDetailView data={q.data} workflow={wf} />;
+  const wf = candidates.find((d) => d.version === data.card.workflowVersion) ?? candidates[0];
+  return <CardDetailView data={data} workflow={wf} refreshError={q.error} onRetry={() => q.refetch()} />;
 }
 
 export function CardDetailView({
   data,
   workflow,
+  refreshError,
+  onRetry,
 }: {
   data: CardDetailResponse;
   workflow: WorkflowDefinition | undefined;
+  /** A failed refresh while the last good card is shown. */
+  refreshError?: unknown;
+  onRetry?: () => void;
 }) {
   const { card, handoffs, transitions, activity, thread, currentShift, permissions, blockers } = data;
   const specify = useSpecifyCard(card.id);
@@ -310,6 +318,8 @@ export function CardDetailView({
           </div>
         </div>
       )}
+      {/* Always rendered (it is empty without an error), so the card below keeps its place and the typed comment. */}
+      <ErrorBox error={refreshError} onRetry={onRetry} />
       <PageHeader
         {...(mobile
           ? {}
