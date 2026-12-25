@@ -36,3 +36,15 @@ describe('the graph worker process', () => {
     expect(files.has('graph/update.ts')).toBe(false);
   });
 });
+
+describe('the graph index worker thread', () => {
+  it('never imports the runner git helper or the runner process modules: it only loads, indexes and answers', () => {
+    const files = reach(join(src, 'graph', 'index-worker.ts'));
+    expect(files.has('graph/load.ts')).toBe(true); // the walk follows the imports
+    expect(files.has('graph/verbs.ts')).toBe(true);
+    expect([...files].filter((f) => f.startsWith('git/'))).toEqual([]);
+    expect(files.has('graph/service.ts')).toBe(false);
+    expect(files.has('graph/index-host.ts')).toBe(false);
+    expect(files.has('shims.ts')).toBe(false);
+  });
+});

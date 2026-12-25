@@ -6,6 +6,7 @@ import { suiteResultsOf } from '../commands/integration-tests.ts';
 import { HIGH_RISK_MERGE_REASON, isHighRisk } from '../commands/review-risk.ts';
 import type { Ctx } from '../context.ts';
 import { iso, type Row, rows } from '../db/sql.ts';
+import { mergeChecksOfCard } from './merge-check.ts';
 
 const related = (r: Row): RelatedCard => ({
   id: r.id,
@@ -90,6 +91,7 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
         : null,
     suiteResults: await suiteResultsOf(ctx.pool, card.id),
     agentRuns: await agentTestRunsOf(ctx.pool, card.id, undefined, ctx.clock.now()),
+    mergeChecks: await mergeChecksOfCard(ctx.pool, card),
     testEnvironment: env
       ? {
           envId: env.id,

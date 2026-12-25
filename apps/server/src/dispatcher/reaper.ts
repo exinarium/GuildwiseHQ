@@ -46,6 +46,10 @@ export class Reaper {
       await this.releaseExpiredLeases();
       await this.stopOverrunShifts();
       await sweepRepoMoves(this.ctx).catch((err) => this.ctx.log.error({ err }, 'repo move sweep failed'));
+      // a direct chat whose workstation did not come back in time for its one retry is not answered
+      await this.ctx.services.chat
+        .expireRetries()
+        .catch((err) => this.ctx.log.error({ err }, 'chat retry sweep failed'));
       await expirePackRequests(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'could not expire stale pack requests'),
       );

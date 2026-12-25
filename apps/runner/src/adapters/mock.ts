@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PLAN_MESSAGE_TAG, type Usage } from '@aom/shared';
@@ -7,6 +7,7 @@ import type { MockRuntimeConfigSchema } from '../config.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { mockPlanReply } from '../plan/mock-plans.ts';
 import { selfCommand } from '../shims.ts';
+import { MOCK_SCAN_PROMPT_ENV, MOCK_SCAN_PROMPT_FILE } from './mock-scan.ts';
 import { spawnSession } from './process-session.ts';
 import type {
   ChatStartInput,
@@ -199,6 +200,7 @@ export class MockAdapter implements RuntimeAdapter {
       cwd: input.cwd,
       env: {
         ...input.env,
+        ...mockScanEnv(input),
         AOM_MOCK_STATE_DIR: this.paths.mockState,
         // Test hook: slow the mock's three progress steps so UIs can observe each stage.
         ...(process.env.AOM_MOCK_STEP_MS ? { AOM_MOCK_STEP_MS: process.env.AOM_MOCK_STEP_MS } : {}),
@@ -227,6 +229,20 @@ export class MockAdapter implements RuntimeAdapter {
       },
     });
   }
+}
+
+/**
+ * A read-only scan may not call `aom card`, so the mock gets its task the way a real tool does: from the prompt. For a
+ * scan the prompt is written next to the instructions and named in the environment; nothing for any other shift.
+ */
+export function mockScanEnv(
+  input: Pick<ShiftStartInput, 'kind' | 'devopsGuard' | 'prompt' | 'sandbox'>,
+): Record<string, string> {
+  if (input.kind !== 'devops' || input.devopsGuard?.readOnlyScan !== true) return {};
+  mkdirSync(input.sandbox.configDir, { recursive: true });
+  const file = join(input.sandbox.configDir, MOCK_SCAN_PROMPT_FILE);
+  writeFileSync(file, input.prompt);
+  return { [MOCK_SCAN_PROMPT_ENV]: file };
 }
 
 /**

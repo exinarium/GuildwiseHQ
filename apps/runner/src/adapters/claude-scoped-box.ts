@@ -5,6 +5,7 @@ import { boxedClaudeEnv, MODEL_PATHS, type ModelProxyPlan, vertexUpstream } from
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { findTranscriptAnywhere, transcriptFile } from '../sessions/registry.ts';
+import type { ScopedVault } from './claude-policy.ts';
 import type { HarnessLaunch } from './harness-session.ts';
 
 /**
@@ -160,6 +161,8 @@ export function scopedClaudeSandbox(i: {
   /** Further read-only paths (the session's own settings folder, a backend key file). */
   readonly?: string[];
   readDirs: string[];
+  /** A card shift: the organization vault clone(s) whose other projects' folders and `.git` the box masks. */
+  scopedVaults?: ScopedVault[];
   gitDirs: string[];
   mayCommit: boolean;
   ipcSocket?: string;
@@ -190,6 +193,7 @@ export function scopedClaudeSandbox(i: {
       ]),
     ],
     readDirs: i.readDirs,
+    ...(i.scopedVaults?.length ? { scopedVaults: i.scopedVaults } : {}),
     gitDirs: i.gitDirs,
     mayCommit: i.mayCommit,
     ...(i.ipcSocket ? { ipcSocket: i.ipcSocket } : {}),

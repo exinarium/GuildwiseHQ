@@ -1,10 +1,11 @@
 import type { ChatDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CeoChat } from '../pages/CeoChat.tsx';
+import { initSocket } from '../ws/socket.ts';
 import { ceoStatus, Fail, stubApi, U } from './ceo-fixtures.tsx';
 
 // Let the query cache deliver what it has queued (it flushes in a timer) before the test environment is torn down:
@@ -142,5 +143,61 @@ describe('CEO chat page', () => {
     );
     mount(`/ceo-chat/${U(1)}`);
     expect(await screen.findByText('Your CEO is not set up yet. Try again in a moment.')).toBeInTheDocument();
+  });
+
+  it('a failed status refresh keeps the chat and the typed message with the error above; after a good refresh it is sent', async () => {
+    const socket = initSocket(new QueryClient());
+    socket.enableMockTransport();
+    socket.start();
+    const sent: Array<{ threadId: string; body: string }> = [];
+    vi.spyOn(socket, 'sendChat').mockImplementation((threadId, body) => {
+      sent.push({ threadId, body });
+      return true;
+    });
+    const state: { status: unknown } = { status: ceoStatus() };
+    stubApi('owner', routes([['GET /api/ceo/status', () => state.status]]) as never);
+    const user = userEvent.setup();
+    mount(`/ceo-chat/${U(1)}`);
+    const box = await screen.findByLabelText('Message');
+    await user.type(box, 'Hello Cora');
+    const client = clients[clients.length - 1] as QueryClient;
+    const refresh = () => act(() => client.refetchQueries({ queryKey: ['ceo', 'status'] }));
+
+    state.status = new Fail(500, 'boom', 'internal');
+    await refresh();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('boom');
+    expect(screen.getByRole('heading', { name: /Chat with Cora/ })).toBeInTheDocument();
+    // the same element: the chat is not remounted and the typed text is kept
+    expect(screen.getByLabelText('Message')).toBe(box);
+    expect(box).toHaveValue('Hello Cora');
+    expect(alert.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    state.status = ceoStatus();
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByLabelText('Message')).toBe(box);
+    expect(box).toHaveValue('Hello Cora');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sent).toEqual([{ threadId: U(1), body: 'Hello Cora' }]));
+  });
+
+  it('a status that never loaded still shows only the error', async () => {
+    stubApi('owner', routes([['GET /api/ceo/status', () => new Fail(500, 'boom', 'internal')]]) as never);
+    mount(`/ceo-chat/${U(1)}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    expect(screen.queryByLabelText('Message')).toBeNull();
+  });
+
+  it('a 401 status refresh replaces the chat with the error, as before', async () => {
+    const state: { status: unknown } = { status: ceoStatus() };
+    stubApi('owner', routes([['GET /api/ceo/status', () => state.status]]) as never);
+    mount(`/ceo-chat/${U(1)}`);
+    await screen.findByLabelText('Message');
+    const client = clients[clients.length - 1] as QueryClient;
+    state.status = new Fail(401, 'Not signed in', 'unauthenticated');
+    await act(() => client.refetchQueries({ queryKey: ['ceo', 'status'] }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not signed in');
+    expect(screen.queryByLabelText('Message')).toBeNull();
   });
 });

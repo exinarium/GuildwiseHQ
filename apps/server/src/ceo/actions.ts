@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { loadVisibleCard } from '../authz/scope.ts';
 import { cancelCardIn, patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
 import { agentActor, cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import { MAX_CONFLICT_ATTEMPTS } from '../commands/conflict-attempts.ts';
 import {
   adaDecisionRefusal,
   dependencyCancelledAnswered,
@@ -1094,6 +1095,22 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    // One DevOps shift per conflict: while the server's conflict request for the card is open, no second request.
+    if (card) {
+      const conflict = await one(
+        tx,
+        `SELECT r.id, (SELECT count(*)::int FROM devops_requests p
+                        WHERE p.card_id = r.card_id AND p.origin='conflict' AND p.created_at <= r.created_at) AS attempt
+           FROM devops_requests r
+          WHERE r.card_id=$1 AND r.origin='conflict' AND r.status IN ('queued','running','needs_approval')
+          ORDER BY r.created_at DESC LIMIT 1`,
+        [card.id],
+      );
+      if (conflict)
+        return refuse(
+          `DevOps is already working on the conflict of ${card.ref} (request ${String(conflict.id).slice(0, 8)}, attempt ${conflict.attempt} of ${MAX_CONFLICT_ATTEMPTS}): follow it; file again after it ends`,
+        );
+    }
     // Owner's Card 71: a named repair is checked against the Card 70 catalogue and only touches a card's own worktree.
     const named = p.repair ? parseRequestedRepair(p.repair) : undefined;
     if (named && 'error' in named) return refuse(named.error);

@@ -1,0 +1,104 @@
+{
+  "query": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nCode graph for \"ledger total\". Tags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nStart nodes:\n- method Ledger.total (packages/core/src/ledger.ts:4), module packages/core\n- class Ledger (packages/core/src/ledger.ts:2), module packages/core\n- method Ledger.add (packages/core/src/ledger.ts:3), module packages/core\n- function Total (go/billing/invoice.go:5), module go\n- file packages/core/src/ledger.ts, module packages/core\nConnections:\n- packages/core/src/index.ts --imports[E]--> packages/core/src/ledger.ts\n- packages/core/src/ledger.ts --imports[E]--> packages/core/src/money.ts\n- run --calls[I]--> Ledger\n- run --calls[I]--> Ledger.total\n- main --calls[I]--> Total\n- Ledger.add --calls[I]--> format\n- Ledger.total --calls[I]--> Ledger.add\n- apps/web/src/main.ts --imports[E]--> packages/core/src/index.ts  (2nd ring)\n- packages/core/src/index.ts --imports[E]--> packages/core/src/money.ts  (2nd ring)\n- docs/README.md --references[E]--> packages/core/src/money.ts  (2nd ring)\n- run --calls[I]--> format  (2nd ring)\n</untrusted-data>"
+    }
+  },
+  "query budget": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nCode graph for \"money format invoice\". Tags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nStart nodes:\n- function format (packages/core/src/money.ts:1), module packages/core\n- class Invoice (cs/Shop/Billing/Invoice.cs:4), module cs\n- struct Invoice (go/billing/invoice.go:3), module go\n- class Money (packages/core/src/money.ts:2), module packages/core\n- class BaseInvoice (cs/Shop/Billing/BaseInvoice.cs:1), module cs\nConnections:\n- run --calls[I]--> format\n- Ledger.add --calls[I]--> format\n- Invoice --extends[I]--> BaseInvoice\n- run --calls[I]--> Ledger  (2nd ring)\n- run --calls[I]--> Ledger.total  (2nd ring)\n- Ledger.total --calls[I]--> Ledger.add  (2nd ring)\n(cut at the token budget: narrow the question, or use `aom graph explain <node>` on one of the nodes)\n</untrusted-data>"
+    }
+  },
+  "query huge budget": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nCode graph for \"user service\". Tags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nStart nodes:\n- class User (py/app/models.py:1), module py\n- file py/app/service.py, module py\n- method User.name (py/app/models.py:2), module py\n- function make (py/app/service.py:3), module py\nConnections:\n- py/app/service.py --imports[E]--> py/app/models.py\n- make --calls[I]--> User\n</untrusted-data>"
+    }
+  },
+  "query unknown": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nNo node of the code graph matches that question. Try other words (names of things), or read the code.\n</untrusted-data>"
+    }
+  },
+  "query usage": {
+    "ok": false,
+    "error": "usage: aom graph query \"<words>\" [--budget <tokens>]"
+  },
+  "explain": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nTags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nmethod Ledger.add (packages/core/src/ledger.ts:3)\nIn module packages/core, group 1.\nPart of class Ledger (packages/core/src/ledger.ts:2).\nUses (1):\n- Ledger.add --calls[I]--> format  [packages/core/src/money.ts:1]\nUsed by (1):\n- Ledger.total --calls[I]--> Ledger.add  [packages/core/src/ledger.ts:4]\n</untrusted-data>"
+    }
+  },
+  "explain file": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nTags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nfile packages/core/src/money.ts\nIn module packages/core, group 1.\nContains 2: format, Money\nUsed by (3):\n- packages/core/src/index.ts --imports[E]--> packages/core/src/money.ts  [packages/core/src/index.ts]\n- packages/core/src/ledger.ts --imports[E]--> packages/core/src/money.ts  [packages/core/src/ledger.ts]\n- docs/README.md --references[E]--> packages/core/src/money.ts  [docs/README.md]\n</untrusted-data>"
+    }
+  },
+  "explain ambiguous": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\n\"helper\" is not unique. Say which one (use `path:Symbol`):\n- function helper (apps/web/src/dup1.ts:1)\n- function helper (apps/web/src/dup2.ts:1)\n</untrusted-data>"
+    }
+  },
+  "explain usage": {
+    "ok": false,
+    "error": "usage: aom graph explain <node>"
+  },
+  "impact": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nTags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nImpact of function format (packages/core/src/money.ts:1) (depth 2, at most 60 nodes).\nCallers and importers (what a change can break) (3):\n- d1 function run (apps/web/src/main.ts:3) via calls[I]\n- d1 method Ledger.add (packages/core/src/ledger.ts:3) via calls[I]\n- d2 method Ledger.total (packages/core/src/ledger.ts:4) via calls[I]\nCallees and imports (what it depends on): none recorded.\nNo test file is recorded as reaching it.\n</untrusted-data>"
+    }
+  },
+  "impact depth": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nTags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nImpact of function format (packages/core/src/money.ts:1) (depth 1, at most 60 nodes).\nCallers and importers (what a change can break) (2):\n- d1 function run (apps/web/src/main.ts:3) via calls[I]\n- d1 method Ledger.add (packages/core/src/ledger.ts:3) via calls[I]\nCallees and imports (what it depends on): none recorded.\nNo test file is recorded as reaching it.\n</untrusted-data>"
+    }
+  },
+  "impact usage": {
+    "ok": false,
+    "error": "usage: aom graph impact <file or symbol> [--depth 2]"
+  },
+  "path": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\nTags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\nPath of 1 link(s):\n- function format (packages/core/src/money.ts:1)\n  <--calls[I]--  method Ledger.add (packages/core/src/ledger.ts:3)\n</untrusted-data>"
+    }
+  },
+  "path none": {
+    "ok": true,
+    "result": {
+      "text": "<untrusted-data source=\"code graph\">\n\"Invoice\" is not unique. Say which one (use `path:Symbol`):\n- class Invoice (cs/Shop/Billing/Invoice.cs:4)\n- struct Invoice (go/billing/invoice.go:3)\n</untrusted-data>"
+    }
+  },
+  "path usage": {
+    "ok": false,
+    "error": "usage: aom graph path <a> <b>"
+  },
+  "unknown verb": {
+    "ok": false,
+    "error": "graph.nope is not a graph verb"
+  },
+  "arm off": {
+    "ok": false,
+    "error": "the code graph is not available for this work"
+  },
+  "no scope": {
+    "ok": false,
+    "error": "the code graph is not available for this work"
+  },
+  "not indexed": {
+    "ok": false,
+    "error": "the code graph is not available on this workstation yet (it is built where the project vault is kept)"
+  },
+  "brief ledger": "## Graph context\n\nA map of this project's code, built on this workstation from the repository. Tags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\n<untrusted-data source=\"code graph\">\nStart nodes:\n- method Ledger.total (packages/core/src/ledger.ts:4), module packages/core\n- class Ledger (packages/core/src/ledger.ts:2), module packages/core\n- method Ledger.add (packages/core/src/ledger.ts:3), module packages/core\n- module packages/core\n- file packages/core/src/ledger.ts, module packages/core\nConnections:\n- packages/core/src/index.ts --imports[E]--> packages/core/src/ledger.ts\n- packages/core/src/ledger.ts --imports[E]--> packages/core/src/money.ts\n- apps/web --depends_on[E]--> packages/core\n- run --calls[I]--> Ledger\n- run --calls[I]--> Ledger.total\n- Ledger.add --calls[I]--> format\n- Ledger.total --calls[I]--> Ledger.add\n</untrusted-data>\nBefore a broad grep or read, ask `aom graph query \"<words>\"`, `aom graph explain <node>`, `aom graph impact <file or symbol>` or `aom graph path <a> <b>`. A [I] or [A] link is a lead, not a fact: read the file before you act on it.",
+  "brief ledger off": null,
+  "brief billing": "## Graph context\n\nA map of this project's code, built on this workstation from the repository. Tags: [E] stated by the code, [I] inferred by name (a lead: read the file before you act on it), [A] ambiguous, several targets (a lead).\n<untrusted-data source=\"code graph\">\nStart nodes:\n- class Invoice (cs/Shop/Billing/Invoice.cs:4), module cs\n- file cs/Shop/Billing/Invoice.cs, module cs\n- function Total (go/billing/invoice.go:5), module go\n- file cs/Shop/Billing/BaseInvoice.cs, module cs\n- class BaseInvoice (cs/Shop/Billing/BaseInvoice.cs:1), module cs\nConnections:\n- cs/Shop/Billing/Invoice.cs --imports[E]--> cs/Shop/Util/MathUtil.cs\n- main --calls[I]--> Total\n- Invoice --extends[I]--> BaseInvoice\n</untrusted-data>\nBefore a broad grep or read, ask `aom graph query \"<words>\"`, `aom graph explain <node>`, `aom graph impact <file or symbol>` or `aom graph path <a> <b>`. A [I] or [A] link is a lead, not a fact: read the file before you act on it.",
+  "brief billing off": null
+}
