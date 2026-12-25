@@ -33,6 +33,7 @@ import {
   type RuntimeEnvironment,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { CodexLatch, codexResponseGate, type GateLedger } from '../box/codex-exec-gate.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { stripShellStartupEnv } from '../box/guard-shell.ts';
 import {
@@ -44,11 +45,13 @@ import {
 } from '../box/harness-devops-box.ts';
 import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
 import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
+import { codexAomOnlyRequestFilter, codexDeclaredFunctions } from '../box/model-filter.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { type EgressRoute, RouteCredentialError } from '../sandbox/egress-proxy.ts';
 import { guardShellPaths, proxyEnv, realShellPath } from '../sandbox/harness-sandbox.ts';
 import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
 import {
@@ -516,6 +519,13 @@ export interface CodexHarnessCommandInput {
    * sends as its key, in place of the `/openai` stand-in; and Codex pinned to plain function tools (CODEX_BOX_OVERRIDES).
    */
   route?: { prefix: string; bearer: string };
+  /** GWP-657: a session that may only run aom: the tools the aom-only gate does not offer are switched off. */
+  aomOnly?: true;
+  /**
+   * GWP-657: the base URL Codex sends its model calls to in login mode (the runner's gated route). Absent: login mode keeps
+   * Codex's own URL.
+   */
+  baseUrl?: string;
 }
 
 /**
@@ -534,6 +544,103 @@ export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
   ['features.sleep_tool', false],
   ['features.goals', false],
 ];
+
+/**
+ * GWP-657: the `-c` overrides of a Codex session that may only run aom: the tools its gate would end an answer for (the
+ * `collaboration` and `clock` namespaces, the goal tools), proven under --strict-config on Codex 0.163.0 and 0.180.0.
+ */
+export const CODEX_AOM_ONLY_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  ['features.multi_agent', false],
+  ['features.sleep_tool', false],
+  ['features.goals', false],
+];
+
+/**
+ * GWP-657: a login session of a Codex session that may only run aom sends its model calls through the runner's gated route,
+ * which reads plain JSON only (a compressed body is refused with 415): request compression is switched off.
+ */
+export const CODEX_AOM_ONLY_LOGIN_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  ['features.enable_request_compression', false],
+];
+
+/** GWP-657: the paragraph a Codex session that may only run aom adds to its instructions. */
+export const CODEX_AOM_ONLY_FORM_NOTE = `
+
+## Commands in this session
+This session may only run aom. Every command is checked before it runs. Run aom commands with
+\`tools.exec_command({cmd: "aom <command>"})\` (or the exec_command tool with \`{"cmd": "aom <command>"}\`), with no shell
+and no login argument, in plain top-level statements, for example
+\`const r = await tools.exec_command({cmd: "aom card"}); text(JSON.stringify(r));\`.
+Any other script or call is refused and not run.
+`;
+
+/** GWP-657: the bridge prefix a login session that may only run aom sends its model calls to. */
+export const CODEX_LOGIN_ROUTE = '/codex-login';
+
+/**
+ * GWP-657: the model routes of a Codex session that may only run aom: `base` itself (plain, for `/models` and the rest), its
+ * `<responses>` path behind the pass-through filter and the exec gate in `aom-only` mode (a fresh latch per answer, so a stop
+ * ends only that answer), and `<responses>/compact` plain (a JSON answer, which the gate would turn into a 502; Codex runs no
+ * call from it). The proxy picks the longest prefix.
+ */
+export function codexAomOnlyRoutes(
+  base: EgressRoute,
+  responses: string,
+  refused: (callId: string, why: string) => void,
+): EgressRoute[] {
+  const ledger: GateLedger = {
+    gated: () => {},
+    refused: (callId, _what, why) => refused(callId, why),
+  };
+  // the proxy strips a route's whole prefix, so the path after `base` goes into the upstream of the longer routes
+  const upstream = `${base.upstream.replace(/\/+$/, '')}${responses}`;
+  return [
+    base,
+    {
+      ...base,
+      prefix: `${base.prefix}${responses}`,
+      upstream,
+      requestFilter: codexAomOnlyRequestFilter(),
+      allowQuery: [''],
+      responseGate: (_status, _headers, sent) =>
+        codexResponseGate({
+          mode: 'aom-only',
+          ledger,
+          latch: new CodexLatch(),
+          declared: codexDeclaredFunctions(sent),
+        }),
+    },
+    { ...base, prefix: `${base.prefix}${responses}/compact`, upstream: `${upstream}/compact` },
+  ];
+}
+
+/**
+ * GWP-657: where a login session's model calls go and with which credential, from the session's `auth.json` (read on every
+ * request, so a token Codex refreshed is used): a ChatGPT sign-in to the ChatGPT Codex backend, a stored API key to the API.
+ * Unreadable: a refusal (the session cannot be gated, so it does not start).
+ */
+export function codexLoginUpstream(
+  authFile: string,
+  testUpstream?: string,
+): { upstream: string; token: string } | { refuse: string } {
+  const refuse = {
+    refuse: 'the login of this Codex session cannot be read, so the runner cannot check its commands',
+  };
+  let j: unknown;
+  try {
+    j = JSON.parse(readFileSync(authFile, 'utf8'));
+  } catch {
+    return refuse;
+  }
+  if (typeof j !== 'object' || j === null) return refuse;
+  const rec = j as { tokens?: { access_token?: unknown }; OPENAI_API_KEY?: unknown };
+  const access = rec.tokens?.access_token;
+  if (typeof access === 'string' && access)
+    return { upstream: testUpstream ?? 'https://chatgpt.com/backend-api/codex', token: access };
+  if (typeof rec.OPENAI_API_KEY === 'string' && rec.OPENAI_API_KEY)
+    return { upstream: testUpstream ?? 'https://api.openai.com/v1', token: rec.OPENAI_API_KEY };
+  return refuse;
+}
 
 /** GWP-622: the paragraph a Codex DevOps box adds to its instructions: the one script form the route accepts. */
 export const CODEX_EXEC_FORM_NOTE = `
@@ -592,8 +699,12 @@ export function buildCodexHarnessCommand(
   if (i.auth === 'key') {
     overrides.push(['forced_login_method', 'api']);
     overrides.push(['openai_base_url', `http://127.0.0.1:${i.bridgePort}${i.route?.prefix ?? '/openai'}/v1`]);
+  } else if (i.baseUrl) {
+    overrides.push(['openai_base_url', i.baseUrl]);
+    for (const [k, v] of CODEX_AOM_ONLY_LOGIN_OVERRIDES) overrides.push([k, v]);
   }
   if (i.route) for (const [k, v] of CODEX_BOX_OVERRIDES) overrides.push([k, v]);
+  if (i.aomOnly && !i.route) for (const [k, v] of CODEX_AOM_ONLY_OVERRIDES) overrides.push([k, v]);
   if (i.effort && EFFORTS.includes(i.effort)) overrides.push(['model_reasoning_effort', i.effort]);
   const args = [
     'exec',
@@ -1962,6 +2073,19 @@ export class CodexAdapter implements RuntimeAdapter {
     // GWP-652: `aom file` reads with the box's masks only where every command runs in the box and the shell runs only aom
     if (o.readBox && (!aomOnly || seatbelt))
       throw new Error('codex_role_refused: the read box needs the aom-only shell in the runner box');
+    const authFile = join(codexHome, 'auth.json');
+    // GWP-657: every model answer of a session that may only run aom passes the exec gate (aom-only mode)
+    const aomOnlyLogin =
+      aomOnly && !seatbelt && sel.via === 'login'
+        ? codexLoginUpstream(authFile, this.host.upstream?.url)
+        : undefined;
+    if (aomOnlyLogin && 'refuse' in aomOnlyLogin)
+      throw new Error(`codex_role_refused: ${aomOnlyLogin.refuse}`);
+    if (aomOnly && files.instructionsFile)
+      writeFileAtomic(
+        files.instructionsFile,
+        `${readFileSync(files.instructionsFile, 'utf8')}${CODEX_AOM_ONLY_FORM_NOTE}`,
+      );
     const cmdFor = (port: number): CodexCommand => {
       const shellEnv = { ...this.shellEnv(input), ...proxyEnv(port) };
       // GWP-638: Codex sets these on every command it starts (shell_environment_policy), past the launch's own strip
@@ -1978,6 +2102,8 @@ export class CodexAdapter implements RuntimeAdapter {
           codexHome: own.dir,
           auth: sel.via,
           bridgePort: port,
+          ...(aomOnly ? { aomOnly: true as const } : {}),
+          ...(aomOnlyLogin ? { baseUrl: `http://127.0.0.1:${port}${CODEX_LOGIN_ROUTE}` } : {}),
         },
         this.cfg,
         this.parentEnv(),
@@ -1987,7 +2113,39 @@ export class CodexAdapter implements RuntimeAdapter {
       return c;
     };
     const cmd = cmdFor(BRIDGE_PORT);
-    const authFile = join(codexHome, 'auth.json');
+    const warn = this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`));
+    const gated = (r: EgressRoute, responses: string): EgressRoute[] =>
+      codexAomOnlyRoutes(r, responses, (callId, why) =>
+        warn(`codex aom-only gate: refused ${callId.slice(0, 80)}: ${why.slice(0, 300)}`),
+      );
+    const keyRoute: EgressRoute | undefined =
+      sel.via === 'key'
+        ? {
+            prefix: '/openai',
+            upstream: this.host.upstream?.url ?? 'https://api.openai.com',
+            headers: { authorization: `Bearer ${sel.apiKey}` },
+            ...(bearer ? { bearer } : {}),
+          }
+        : undefined;
+    const routes: EgressRoute[] | undefined = keyRoute
+      ? aomOnly && !seatbelt
+        ? gated(keyRoute, '/v1/responses')
+        : [keyRoute]
+      : aomOnlyLogin && 'upstream' in aomOnlyLogin
+        ? gated(
+            {
+              prefix: CODEX_LOGIN_ROUTE,
+              upstream: aomOnlyLogin.upstream,
+              headers: {},
+              dynamicHeaders: () => {
+                const r = codexLoginUpstream(authFile, this.host.upstream?.url);
+                if ('refuse' in r) throw new RouteCredentialError(r.refuse);
+                return { authorization: `Bearer ${r.token}` };
+              },
+            },
+            '/responses',
+          )
+        : undefined;
     const testServices = harnessTestServices(input, o.roleKey, o.chat);
     const launch: HarnessLaunch = {
       cliHosts: [
@@ -2000,18 +2158,7 @@ export class CodexAdapter implements RuntimeAdapter {
       extraHosts: o.extraHosts ?? this.cfg.extraAllowedDomains ?? [],
       ...(this.host.store?.endpoints().length ? { privateEndpoints: this.host.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
-      ...(sel.via === 'key'
-        ? {
-            routes: [
-              {
-                prefix: '/openai',
-                upstream: this.host.upstream?.url ?? 'https://api.openai.com',
-                headers: { authorization: `Bearer ${sel.apiKey}` },
-                ...(bearer ? { bearer } : {}),
-              },
-            ],
-          }
-        : {}),
+      ...(routes ? { routes } : {}),
       sandbox: {
         ...this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, own.dir, [
           ...(files.instructionsFile ? [files.instructionsFile] : []),

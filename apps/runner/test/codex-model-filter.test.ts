@@ -1,7 +1,11 @@
 import { CODEX_DEVOPS_TOOL_FORM_REFUSED } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { CodexLatch } from '../src/box/codex-exec-gate.ts';
-import { codexDeclaredFunctions, providerRequestFilter } from '../src/box/model-filter.ts';
+import {
+  codexAomOnlyRequestFilter,
+  codexDeclaredFunctions,
+  providerRequestFilter,
+} from '../src/box/model-filter.ts';
 import { strictParse } from '../src/box/strict-json.ts';
 
 /** GWP-622: the Codex profile of the Responses filter (additional_tools, the exec custom tool, the allow list). */
@@ -329,5 +333,33 @@ describe('GWP-650: codexDeclaredFunctions (the calls a request offered)', () => 
       ).size,
     ).toBe(0);
     expect(codexDeclaredFunctions(null).size).toBe(0);
+  });
+});
+
+describe('GWP-657: codexAomOnlyRequestFilter (the request side of an aom-only Codex session)', () => {
+  it('forwards the body unchanged and drops credentials, cookies, encodings and hop-by-hop headers', () => {
+    const body = { model: 'gpt-6-sol', tools: [{ type: 'web_search' }], stream: true, input: [] };
+    const r = codexAomOnlyRequestFilter()(body, {
+      authorization: 'Bearer secret',
+      'x-api-key': 'k',
+      cookie: 'c=1',
+      'accept-encoding': 'zstd, gzip',
+      connection: 'keep-alive',
+      'proxy-authorization': 'p',
+      upgrade: 'websocket',
+      'content-length': '12',
+      'content-type': 'text/plain',
+      'chatgpt-account-id': 'acct-1',
+      originator: 'codex_exec',
+      'x-multi': ['a', 'b'],
+      'x-bad': 'a\u0001b',
+    });
+    if ('refuse' in r) throw new Error(r.refuse);
+    expect(r.body).toBe(body);
+    expect(r.headers).toEqual({
+      'content-type': 'application/json',
+      'chatgpt-account-id': 'acct-1',
+      originator: 'codex_exec',
+    });
   });
 });
