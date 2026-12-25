@@ -2691,10 +2691,16 @@ const stringCommand = (what: string): GuardVerdict =>
 const CODE_VARS = /^(PS[0-4]|PROMPT_COMMAND)$/;
 /** GWP-671: the alias and command-hash tables as arrays (`BASH_ALIASES[l]=ssh`, `BASH_CMDS[ls]=/usr/bin/ssh`). */
 const NAME_TABLES = /^(BASH_ALIASES|BASH_CMDS)$/;
-/** GWP-671: code in a prompt string: backticks, backslash escapes (`\044` is `$`), `$(`, `$((`, `$[`, a subscript or nesting in `${..}`. */
-const PROMPT_CODE = /[`\\]|\$[([]|\$\{[^}]*[[(`$]/;
-/** GWP-671: `${PS4:=..}`, `${PS4=..}`: an expansion that assigns a code variable. */
-const CODE_VAR_DEFAULT = /\$\{(PS[0-4]|PROMPT_COMMAND):?=/;
+/**
+ * GWP-671: code in a prompt string: backticks, backslash escapes (`\044` is `$`), `$(`, `$((`, `$[`, a subscript, nesting
+ * or a transform (`${X@P}` prompt-expands another variable) in `${..}`.
+ */
+const PROMPT_CODE = /[`\\]|\$[([]|\$\{[^}]*[[(`$@]/;
+/**
+ * GWP-671: `${PS4:=..}`, `${PS4=..}`, `${BASH_CMDS[ls]=..}`: an expansion that assigns a code variable or fills the alias
+ * or command-hash table.
+ */
+const CODE_VAR_DEFAULT = /\$\{(PS[0-4]|PROMPT_COMMAND|BASH_ALIASES|BASH_CMDS)(\[[^\]]*\])?:?=/;
 
 /**
  * GWP-671: an assignment (`NAME=VALUE`, `NAME[i]+=VALUE`) that fills the alias or command-hash table, or gives a prompt
@@ -2734,6 +2740,11 @@ function stringCommandVerdict(
       if (nameref && (CODE_VARS.test(value) || NAME_TABLES.test(value) || /[$`]/.test(value)))
         return stringCommand(`A name reference to \`${value}\``);
     }
+  }
+  // `for PS4 in '$(ssh h)'; do ...`: the loop variable is assigned each value
+  if ((cmd === 'for' || cmd === 'select') && args[0] !== undefined) {
+    if (CODE_VARS.test(args[0]) || NAME_TABLES.test(args[0]))
+      return stringCommand(`A \`${cmd}\` loop over \`${args[0]}\``);
   }
   if (cmd === 'alias') {
     if (args.some((a) => a.includes('='))) return stringCommand('An alias definition');
@@ -3885,7 +3896,7 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
   // GWP-671: `${PS4:=...}` assigns a prompt variable wherever it is expanded
   if (CODE_VAR_DEFAULT.test(seg.raw) || (seg.rawWords ?? []).some((w) => CODE_VAR_DEFAULT.test(w)))
-    return stringCommand('Assigning a prompt variable in an expansion');
+    return stringCommand('Assigning a prompt variable or the alias or command-hash table in an expansion');
   let k = 0;
   while (k < seg.words.length && isAssign(seg.words[k] as string)) {
     const refused = assignRefusal(seg.words[k] as string, c, seg, seg.dyn?.[k] === true);
