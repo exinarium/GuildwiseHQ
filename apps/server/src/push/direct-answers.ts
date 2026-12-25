@@ -27,9 +27,8 @@ import {
   pushActionsFor,
   type TokenRow,
 } from './desk-actions.ts';
-import { deskNoticeText } from './notifier.ts';
+import { deskNoticeText, fitNotice } from './notifier.ts';
 import { deviceLabel, sendToUser } from './sender.ts';
-import { safeBody } from './text.ts';
 
 const UNDO_PURPOSE = 'desk-undo';
 /** Unexpected delivery errors are retried this many times before the held answer is given up. */
@@ -297,11 +296,12 @@ export async function undoDirectAnswer(
     );
   const item = await loadDeskItemForPush(ctx, p.desk_item_id);
   if (!item) throw notFound('desk item not found');
-  const words = deskNoticeText(item);
+  // the same words as the original notification
+  const words = fitNotice(deskNoticeText(item));
   return {
     deskItemId: item.id,
-    title: safeBody(words.title, 80),
-    body: safeBody(words.body),
+    title: words.title,
+    body: words.body,
     url: `/desk#desk-item-${item.id}`,
     actions: (await pushActionsFor(ctx, user.id, item.id)).slice(0, 3),
   };

@@ -107,8 +107,9 @@ describe('follow-up and chase', () => {
     expect(await sweep()).toEqual({ nudged: 1, requeued: 0 });
     expect(await followUp(id)).toMatchObject({ nudge_count: 1 });
     expect(pushes()).toHaveLength(1);
-    expect(pushes()[0]).toMatchObject({ title: 'Still waiting for you', url: `/desk#desk-item-${id}` });
-    expect(pushes()[0].body).toContain('open for 3 days');
+    // the age is in the title, what is needed in the body (watch-readable)
+    expect(pushes()[0]).toMatchObject({ title: 'Waiting for you · 3 days', url: `/desk#desk-item-${id}` });
+    expect(pushes()[0].body).toBe('Which payment provider should we use for the pilot?');
     // a second pass right after, and two days later: nothing
     expect(await sweep()).toEqual({ nudged: 0, requeued: 0 });
     await age(2 * DAY);

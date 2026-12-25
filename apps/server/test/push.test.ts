@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { streamId } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { notifyUsers, safeBody } from '../src/push/notifier.ts';
+import { notifyUsers, releaseHeldPushes, safeBody } from '../src/push/notifier.ts';
 import { inQuietHours, localMinutes } from '../src/push/prefs.ts';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -237,10 +237,58 @@ describe('routing', () => {
     expect(p.tag).toBe(`desk_blocking:${id}`);
     expect(p.title).toBe('A question for you');
     expect(p.body).toContain('Which database');
-    expect(p.body.length).toBeLessThanOrEqual(140);
+    expect(p.body.length).toBeLessThanOrEqual(160);
     expect(p.body).not.toContain('hunter2');
     expect(p.body).not.toContain('src/db.ts');
     expect(typeof p.badge).toBe('number');
+  });
+
+  it('says what is needed and what the CEO advises, within the watch limits, and still opens the item', async () => {
+    // raised before any device: no push yet; the CEO's advice is recorded, then the held decision is pushed
+    const id = await raise({
+      addresseeUserId: member.id,
+      options: [
+        { id: 'o1', label: 'Postgres' },
+        { id: 'o2', label: 'Redis' },
+      ],
+    });
+    expect(send).not.toHaveBeenCalled();
+    await q(`UPDATE desk_items SET ceo_recommendation=$2 WHERE id=$1`, [
+      id,
+      { option: 'o1', reason: 'It is already in use on the server. More words follow.' },
+    ]);
+    await subscribe(member);
+    await q('INSERT INTO push_held (user_id, org_id, desk_item_id, held_at) VALUES ($1,$2,$3,$4)', [
+      member.id,
+      owner.id,
+      id,
+      ctx().clock.now(),
+    ]);
+    expect(await releaseHeldPushes(ctx())).toBe(1);
+    const p = sent()[0]?.payload;
+    expect(p.title).toBe('A question for you');
+    expect(p.body).toBe(
+      'Which database should the report use? Ada advises Postgres: it is already in use on the server.',
+    );
+    expect(p.url).toBe(`/desk#desk-item-${id}`);
+    expect(p.deskItemId).toBe(id);
+  });
+
+  it('fits every notification, also one that is not about the Desk, to the watch limits', async () => {
+    await subscribe(owner);
+    await notifyUsers(ctx(), [owner.id], {
+      category: 'budget_paused',
+      subject: `long:${randomUUID()}`,
+      title: 'Still waiting for you: a very long title that goes on and on',
+      body: `First sentence here. Second sentence here. Third one is dropped. ${'word '.repeat(60)}`,
+      url: '/desk',
+      priority: 'normal',
+      orgId: null,
+    });
+    const p = sent()[0]?.payload;
+    expect(p.title.length).toBeLessThanOrEqual(40);
+    expect(p.title).toMatch(/^Still waiting for you: a very long( title)?…$/);
+    expect(p.body).toBe('First sentence here. Second sentence here.');
   });
 
   it('sends an org-level item without an addressee to the Owner and Admins, not to members', async () => {
@@ -463,11 +511,14 @@ describe('once per subject and quiet hours', () => {
     expect(inQuietHours({ enabled: true, start: '08:00', end: '08:00' }, at, 'UTC')).toBe(false);
   });
 
-  it('writes a body of at most 140 characters without code, paths or secrets', () => {
+  it('writes a body of at most 160 characters without code, paths or secrets', () => {
     const b = safeBody(
       'Run ```rm -rf /``` in /home/user/secret/dir now. token=abcd1234efgh5678 ' + 'x'.repeat(300),
     );
-    expect(b.length).toBeLessThanOrEqual(140);
+    expect(b.length).toBeLessThanOrEqual(160);
+    // shortened on a word boundary, never inside a word
+    expect(b).toMatch(/…$/);
+    expect(b).not.toMatch(/x…$/);
     expect(b).not.toMatch(/rm -rf|abcd1234|\/home\/pieter\/secret/);
   });
 });

@@ -22,6 +22,7 @@ import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
 import { canAnswerItem, levelOf as deskItemLevel } from '../queries/desk.ts';
 import { answerSettingFor } from './answer-setting.ts';
+import { CEO_NAME_SQL } from './ceo-name.ts';
 import { safeBody } from './text.ts';
 
 const PURPOSE = 'desk-action';
@@ -108,7 +109,9 @@ export async function issueDeskActionToken(
   return signValue(ctx, PURPOSE, id);
 }
 
-const DESK_ITEM_SQL = `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy
+/** The item with what its buttons and its notification words need (the same words as the original push). */
+const DESK_ITEM_SQL = `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy, c.ref AS card_ref,
+            c.title AS card_title, ${CEO_NAME_SQL} AS ceo_name
        FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id WHERE d.id=$1`;
 
 /**
