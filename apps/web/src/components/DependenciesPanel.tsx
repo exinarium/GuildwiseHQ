@@ -1,4 +1,12 @@
-import { type CardDto, DEPENDENCY_KIND_LABEL, dependencyKindOf } from '@aom/shared';
+import {
+  type CardDto,
+  DEPENDENCY_KIND_LABEL,
+  type DependencyWait,
+  type DependencyWaitLine,
+  dependencyKindOf,
+  dependencyWaitLineText,
+  elapsedText,
+} from '@aom/shared';
 import { Badge, Panel } from './ui.tsx';
 
 type Dependency = CardDto['dependencies'][number];
@@ -9,8 +17,14 @@ const QA_STAGES = new Set(['qa_steps', 'manual_qa']);
  * What a dependency's state means for this card: waiting for it, or its work is in the working branch. An 'only the
  * order' dependency that has not landed does not hold the build: the card is built now and merges after it.
  */
-export function dependencyLine(d: Dependency): { text: string; landed: boolean; orderOnly?: true } {
-  if (d.status === 'cancelled') return { text: `${d.ref} cancelled`, landed: true };
+export function dependencyLine(
+  d: Dependency,
+  wait?: DependencyWaitLine,
+): { text: string; landed: boolean; orderOnly?: true; cancelled?: true } {
+  // What the server says the card waits for (the dispatcher's own rule) comes first.
+  if (wait) return { text: `waiting for ${dependencyWaitLineText(wait)}`, landed: false };
+  // A cancelled card never landed: its code is not in the working branch.
+  if (d.status === 'cancelled') return { text: `${d.ref} cancelled`, landed: false, cancelled: true };
   if (d.status === 'done') return { text: `${d.ref} landed`, landed: true };
   if (d.landed) {
     const where = d.stage && QA_STAGES.has(d.stage) ? 'in manual QA' : 'finalized, still open';
@@ -39,8 +53,25 @@ export function setByText(d: Dependency): string {
  * while it waits in Manual QA. Also the design review: a design made before the dependencies landed records its
  * assumptions, which the architect reviews once they have.
  */
-export function DependenciesPanel({ card }: { card: CardDto }) {
+/** "since 24 Dec 14:02 UTC (2 h 5 min)": since when the card waits on a dependency. */
+export function sinceText(since: string, now: Date): string {
+  const d = new Date(since);
+  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `since ${day} ${d.toISOString().slice(11, 16)} UTC (${elapsedText(d, now)})`;
+}
+
+export function DependenciesPanel({
+  card,
+  wait,
+  now = new Date(),
+}: {
+  card: CardDto;
+  /** On what the card waits and since when (the card detail's workability), when it waits on a dependency. */
+  wait?: DependencyWait | undefined;
+  now?: Date;
+}) {
   const review = card.designReview;
+  const waitOf = new Map((wait?.on ?? []).map((l) => [l.cardId, l]));
   if (card.dependencies.length === 0 && !review) return null;
   const refs = review?.dependencies.join(', ') ?? '';
   return (
@@ -48,13 +79,31 @@ export function DependenciesPanel({ card }: { card: CardDto }) {
       {card.dependencies.length > 0 && (
         <ul className="flex flex-col gap-1 text-sm">
           {card.dependencies.map((d) => {
-            const line = dependencyLine(d);
+            const w = waitOf.get(d.cardId);
+            const line = dependencyLine(d, w);
             return (
               <li key={d.cardId} data-testid="dependency-line" className="flex flex-wrap items-center gap-2">
-                <Badge tone={line.landed ? 'green' : line.orderOnly ? 'blue' : 'amber'}>
-                  {line.landed ? 'Landed' : line.orderOnly ? 'Order only' : 'Waiting'}
+                <Badge
+                  tone={
+                    line.landed ? 'green' : line.orderOnly ? 'blue' : line.cancelled ? 'neutral' : 'amber'
+                  }
+                >
+                  {line.landed
+                    ? 'Landed'
+                    : line.orderOnly
+                      ? 'Order only'
+                      : line.cancelled
+                        ? 'Cancelled'
+                        : w?.awaited === 'decision'
+                          ? 'Waits for Ada'
+                          : 'Waiting'}
                 </Badge>
                 <span>{line.text}</span>
+                {w && (
+                  <span className="text-muted" data-testid="dependency-since" title={w.since}>
+                    {sinceText(w.since, now)}
+                  </span>
+                )}
                 <span className="text-muted">{d.title}</span>
                 <span className="text-muted" data-testid="dependency-kind">
                   {kindText(d)}

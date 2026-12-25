@@ -307,9 +307,11 @@ describe('when the decision is no longer needed, or the runner does not answer',
     const { a, b1 } = await world();
     await cancel(a.id);
     await reopenCard(ctx(), user(), a.id, 'build', 'needed after all');
-    expect((await q('SELECT DISTINCT state FROM dependency_decisions WHERE card_id=$1', [b1.id])).map((r) => r.state)).toEqual([
-      'superseded',
-    ]);
+    expect(
+      (await q('SELECT DISTINCT state FROM dependency_decisions WHERE card_id=$1', [b1.id])).map(
+        (r) => r.state,
+      ),
+    ).toEqual(['superseded']);
     expect((await itemFor(b1.id)).status).not.toBe('open');
     const wk = (await cardWorkability(ctx(), [await cardRow(b1.id)])).get(b1.id);
     expect(wk?.dependencyWait?.on).toEqual([expect.objectContaining({ ref: a.ref, awaited: 'landed' })]);
@@ -321,10 +323,14 @@ describe('when the decision is no longer needed, or the runner does not answer',
     await cancel(a.id);
     await patchCard(ctx(), user(), b1.id, { dependencies: [] } as never);
     await patchCard(ctx(), user(), b2.id, { dependencies: [] } as never);
-    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b1.id]))[0]?.state).toBe('superseded');
+    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b1.id]))[0]?.state).toBe(
+      'superseded',
+    );
     expect((await itemFor(b1.id)).status).not.toBe('open');
     expect(await orderGateRefusal(ctx().pool, await cardRow(b1.id))).toBeNull();
-    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.state).toBe('open');
+    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.state).toBe(
+      'open',
+    );
     expect((await orderGateRefusal(ctx().pool, await cardRow(b2.id)))?.code).toBe('dependency_decision_open');
   });
 
@@ -340,7 +346,9 @@ describe('when the decision is no longer needed, or the runner does not answer',
         dependencyCancelledAnswered(ctx(), tx, item, 'drop', '', {} as never, { cancel: async () => {} }),
       ),
     ).rejects.toThrow(/carries/);
-    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.state).toBe('open');
+    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.state).toBe(
+      'open',
+    );
   });
 
   it('a rebuild the runner has not answered in 30 minutes is asked again', async () => {
@@ -362,10 +370,13 @@ describe('when the decision is no longer needed, or the runner does not answer',
     await reset();
     const { a, b2 } = await world();
     await cancel(a.id);
-    await q(`UPDATE dependency_decisions SET state='decided', choice='rebuild', rebuild_state='done' WHERE card_id=$1`, [
+    await q(
+      `UPDATE dependency_decisions SET state='decided', choice='rebuild', rebuild_state='done' WHERE card_id=$1`,
+      [b2.id],
+    );
+    await q(`UPDATE cards SET stack_base_card_id=NULL, stack_base_sha=NULL, stack_chain='{}' WHERE id=$1`, [
       b2.id,
     ]);
-    await q(`UPDATE cards SET stack_base_card_id=NULL, stack_base_sha=NULL, stack_chain='{}' WHERE id=$1`, [b2.id]);
     expect(await excludedCommits(ctx().pool, b2.id)).toEqual([{ sha: SHA_A, ref: a.ref }]);
     await withAppendTx(ctx().pool, async (tx) => {
       await queueExecute(tx, await cardRow(b2.id), 'merge' as never);
@@ -378,11 +389,18 @@ describe('when the decision is no longer needed, or the runner does not answer',
     await reset();
     const { a, b1 } = await world();
     const before = await toPublicCard(ctx(), w.owner.id, b1.id);
-    expect(before.waiting?.on).toEqual([expect.objectContaining({ ref: a.ref, awaited: 'landed', kind: 'code' })]);
+    expect(before.waiting?.on).toEqual([
+      expect.objectContaining({ ref: a.ref, awaited: 'landed', kind: 'code' }),
+    ]);
     await cancel(a.id);
     const waiting = (await toPublicCard(ctx(), w.owner.id, b1.id)).waiting;
     expect(waiting?.on).toEqual([
-      expect.objectContaining({ ref: a.ref, title: a.title, awaited: 'decision', deskItemId: (await itemFor(b1.id)).id }),
+      expect.objectContaining({
+        ref: a.ref,
+        title: a.title,
+        awaited: 'decision',
+        deskItemId: (await itemFor(b1.id)).id,
+      }),
     ]);
     expect(Date.parse(waiting?.since ?? '')).not.toBeNaN();
     await answer((await itemFor(b1.id)).id, 'drop');
@@ -392,32 +410,36 @@ describe('when the decision is no longer needed, or the runner does not answer',
 
 describe('the board says a card waits exactly when the dispatcher holds it', () => {
   it('across the dependency states (open, cancelled with a decision, decided, landed; needs the code or only the order)', async () => {
-    const states: { name: string; kind: 'code' | 'order'; setup: (a: string, b: string) => Promise<void> }[] = [
-      { name: 'open, needs the code', kind: 'code', setup: async () => {} },
-      { name: 'open, only the order', kind: 'order', setup: async () => {} },
-      {
-        name: 'cancelled, decision open',
-        kind: 'code',
-        setup: async (a) => {
-          await cancel(a);
+    const states: { name: string; kind: 'code' | 'order'; setup: (a: string, b: string) => Promise<void> }[] =
+      [
+        { name: 'open, needs the code', kind: 'code', setup: async () => {} },
+        { name: 'open, only the order', kind: 'order', setup: async () => {} },
+        {
+          name: 'cancelled, decision open',
+          kind: 'code',
+          setup: async (a) => {
+            await cancel(a);
+          },
         },
-      },
-      {
-        name: 'cancelled, dropped',
-        kind: 'code',
-        setup: async (a, b) => {
-          await cancel(a);
-          await answer((await itemFor(b)).id, 'drop');
+        {
+          name: 'cancelled, dropped',
+          kind: 'code',
+          setup: async (a, b) => {
+            await cancel(a);
+            await answer((await itemFor(b)).id, 'drop');
+          },
         },
-      },
-      {
-        name: 'landed',
-        kind: 'code',
-        setup: async (a) => {
-          await q(`UPDATE cards SET status='done', stage='done', merged_into_working_at=now() WHERE id=$1`, [a]);
+        {
+          name: 'landed',
+          kind: 'code',
+          setup: async (a) => {
+            await q(
+              `UPDATE cards SET status='done', stage='done', merged_into_working_at=now() WHERE id=$1`,
+              [a],
+            );
+          },
         },
-      },
-    ];
+      ];
     for (const s of states) {
       await reset();
       const { t, a, b1 } = await world();

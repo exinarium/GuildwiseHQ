@@ -392,6 +392,7 @@ import {
   TipStore,
   tipStore,
 } from './git/pushable-tips.ts';
+import { rebuildWithout } from './git/rebuild.ts';
 import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
@@ -400,7 +401,6 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
-import { rebuildWithout } from './git/rebuild.ts';
 import { restackCard } from './git/restack.ts';
 import { sweepThenScan } from './git/sandbox-leftovers.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';

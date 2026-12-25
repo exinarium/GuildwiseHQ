@@ -120,7 +120,9 @@ export const PublicCardSchema = PublicCardSummarySchema.extend({
         }),
       ),
     }),
-  ).meta({ description: 'Set while the card waits on its dependencies: on what and since when; null otherwise.' }),
+  ).meta({
+    description: 'Set while the card waits on its dependencies: on what and since when; null otherwise.',
+  }),
 });
 same<Same<z.output<typeof PublicCardSchema>, PublicCard>>();
 

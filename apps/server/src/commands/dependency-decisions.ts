@@ -502,7 +502,12 @@ export async function supersedeDecisionEvents(
         actor,
         scope,
       },
-      cardMessage(b, { kind: 'system' }, 'system', `The decision on cancelled ${x.a_ref} is no longer needed: ${why}.`),
+      cardMessage(
+        b,
+        { kind: 'system' },
+        'system',
+        `The decision on cancelled ${x.a_ref} is no longer needed: ${why}.`,
+      ),
     );
   }
   return out;

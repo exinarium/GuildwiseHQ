@@ -65,7 +65,8 @@ const payload = (withoutSha: string) => ({
   workingBranch: 'main',
   withoutSha,
 });
-const mainTip = (clone: string) => sh(clone, 'git', ['ls-remote', 'origin', 'refs/heads/main']).split('\t')[0];
+const mainTip = (clone: string) =>
+  sh(clone, 'git', ['ls-remote', 'origin', 'refs/heads/main']).split('\t')[0];
 
 describe('card.rebuild', () => {
   it("replays only B's own commit onto the working branch: A's commit is gone, B's change stays", async () => {
@@ -85,7 +86,13 @@ describe('card.rebuild', () => {
     await recordTip(repo.clone, `refs/heads/${B_BRANCH}`, bEdit, 'shift-end');
     const tip = mainTip(repo.clone);
     const r = await rebuildWithout({ worktree: bPath, repoPath: repo.clone, payload: payload(aSha) });
-    expect(r).toEqual({ ok: true, outcome: 'reset', headFrom: bEdit, headTo: tip, kept: ['b.txt', 'shared.txt'] });
+    expect(r).toEqual({
+      ok: true,
+      outcome: 'reset',
+      headFrom: bEdit,
+      headTo: tip,
+      kept: ['b.txt', 'shared.txt'],
+    });
     expect(sh(bPath, 'git', ['rev-parse', 'HEAD'])).toBe(tip);
     expect(sh(bPath, 'git', ['symbolic-ref', '--short', 'HEAD'])).toBe(B_BRANCH);
     expect(contains(bPath, aSha)).toBe(false);
@@ -114,7 +121,7 @@ describe('card.rebuild', () => {
     expect(again).toEqual({ ok: true, outcome: 'rebased', headFrom: head, headTo: head, kept: [] });
   });
 
-  it("refuses when the working branch itself carries the cancelled commit, and leaves the branch where it was", async () => {
+  it('refuses when the working branch itself carries the cancelled commit, and leaves the branch where it was', async () => {
     const { repo, aPath, bPath, aSha, bOwn } = await stacked('from A\n');
     const bEdit = commit(bPath, 'shared.txt', 'from A\nand B\n');
     await recordTip(repo.clone, `refs/heads/${B_BRANCH}`, bEdit, 'shift-end');

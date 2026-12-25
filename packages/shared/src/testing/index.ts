@@ -216,7 +216,9 @@ export const FinalizeExecutePayloadSchema = z.object({
    * Commits of a cancelled card the card branch was built on: the runner refuses to land a branch that still carries one
    * (the branch is rebuilt without it first).
    */
-  excludedCommits: z.array(z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/), ref: z.string() })).optional(),
+  excludedCommits: z
+    .array(z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/), ref: z.string() }))
+    .optional(),
 });
 export type FinalizeExecutePayload = z.infer<typeof FinalizeExecutePayloadSchema>;
 

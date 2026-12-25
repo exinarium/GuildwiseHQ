@@ -32,7 +32,9 @@ export async function rebuildWithout(input: RebuildInput): Promise<CardRebuildRe
   const { worktree, payload: p } = input;
   const error = (message: string): CardRebuildResult => ({ ok: false, error: message });
   if (!isSafeGitRef(p.branchName) || !isSafeGitRef(p.workingBranch))
-    return error(`refusing unsafe branch ${JSON.stringify(p.branchName)} / ${JSON.stringify(p.workingBranch)}`);
+    return error(
+      `refusing unsafe branch ${JSON.stringify(p.branchName)} / ${JSON.stringify(p.workingBranch)}`,
+    );
   const head = await revParse(worktree, 'HEAD');
   if (!head) return error(`the worktree of ${p.ref} has no commit`);
   if (!(await isAncestor(worktree, p.withoutSha, head))) {
@@ -76,12 +78,15 @@ export async function rebuildWithout(input: RebuildInput): Promise<CardRebuildRe
 /** Origin's tip of the working branch (fetched, Rule B), or why it could not be read. */
 async function workingTip(input: RebuildInput): Promise<{ sha: string } | { error: string }> {
   const { worktree, payload: p } = input;
-  if (!(await hasRemote(worktree))) return { error: `the clone has no origin: ${p.workingBranch} could not be read` };
+  if (!(await hasRemote(worktree)))
+    return { error: `the clone has no origin: ${p.workingBranch} could not be read` };
   const a = await originAuth(worktree, input.auth);
   if (!a) return { error: 'no credentials for origin: the branch was not rebuilt' };
   await git(worktree, [...a.args, 'fetch', '--', 'origin', p.workingBranch], { env: a.env });
   const sha = await ruleBTip(worktree, p.workingBranch, a);
-  return sha ? { sha } : { error: `origin's ${p.workingBranch} could not be read: the branch was not rebuilt` };
+  return sha
+    ? { sha }
+    : { error: `origin's ${p.workingBranch} could not be read: the branch was not rebuilt` };
 }
 
 /** The branch starts again at origin's tip of the working branch; the old head is kept under a backup ref. */
@@ -102,7 +107,8 @@ async function resetToWorking(input: RebuildInput, head: string, target: string)
     );
   const backup = rebuildBackupRef(p.branchName, head);
   const saved = await git(worktree, ['update-ref', backup, head]);
-  if (saved.exitCode !== 0) return error(`could not keep the old head under ${backup}: ${saved.stderr.trim()}`);
+  if (saved.exitCode !== 0)
+    return error(`could not keep the old head under ${backup}: ${saved.stderr.trim()}`);
   const moved = await moveBranchAt(
     worktree,
     p.branchName,
