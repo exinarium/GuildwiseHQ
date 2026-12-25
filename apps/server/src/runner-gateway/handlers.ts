@@ -1473,6 +1473,7 @@ export class RunnerHandlers {
         msg.build?.stamp ?? null,
       ],
     );
+    conn.seenWrittenAt = now.getTime();
     // The workstation sealing key (still named sudoKey): secrets are encrypted with it; the private half stays on the runner.
     conn.setupCapable = !!msg.sudoKey;
     if (msg.sudoKey)
@@ -1825,6 +1826,7 @@ export class RunnerHandlers {
     recordEnforcedLimit(conn, msg.load, now);
     recordReportedShifts(conn, msg.activeShifts, msg.load, now, (s) => UUID_RE.test(s));
     await exec(ctx.pool, 'UPDATE workstations SET last_seen_at=$2 WHERE id=$1', [conn.workstationId, now]);
+    conn.seenWrittenAt = now.getTime();
     if (msg.activeShifts.length) {
       await exec(
         ctx.pool,
