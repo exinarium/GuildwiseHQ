@@ -97,7 +97,7 @@ async function renew(auth: SoftAuthenticator, keyId: string, cookie = owner.cook
 const next = (secret: string) =>
   t.req('GET', '/api/watch/v1/next', { headers: { authorization: `Bearer ${secret}` } });
 
-const keyRow = async (id: string) => (await q('SELECT * FROM device_keys WHERE id=$1', [id]))[0];
+const keyRow = async (id: string) => (await q('SELECT * FROM device_keys WHERE id=$1', [id]))[0]!;
 
 describe('issuing a watch key (test 12)', () => {
   it('needs a passkey, returns the secret once and stores only its hash', async () => {

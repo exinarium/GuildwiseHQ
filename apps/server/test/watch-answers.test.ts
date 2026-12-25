@@ -123,7 +123,7 @@ async function question(options: Array<{ id: string; label: string }>, over: Rec
 const held = () => q('SELECT * FROM desk_pending_answers');
 const itemStatus = async (id: string) =>
   (await q('SELECT status FROM desk_items WHERE id=$1', [id]))[0]?.status;
-const keyRow = async () => (await q('SELECT * FROM device_keys WHERE id=$1', [keyId]))[0];
+const keyRow = async () => (await q('SELECT * FROM device_keys WHERE id=$1', [keyId]))[0]!;
 const DB_OPTIONS = [
   { id: 'pg', label: 'Postgres' },
   { id: 'lite', label: 'SQLite' },
@@ -196,7 +196,7 @@ describe('routine answers (tests 2, 8, 16)', () => {
     const r = await answer({ promptId: n.prompt.promptId, choiceId: 'approve' });
     expect(r.body.kind).toBe('done');
     expect(r.body.undoToken).toBeTruthy();
-    const [p] = await held();
+    const p = (await held())[0]!;
     expect(p.device_key_id).toBe(keyId);
     expect(p.prompt_id).toBe(n.prompt.promptId);
     expect(p.words).toBe('[tapped] Approve');
