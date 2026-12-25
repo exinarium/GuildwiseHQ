@@ -76,7 +76,8 @@ export function runGraphJob(spec: GraphJobSpec, opts: RunGraphJobOptions = {}): 
         finish(m.code ? new GraphIndexError(m.code) : new Error(m.message || 'the graph worker failed'));
     });
     child.on('error', (err) => finish(new GraphJobError(`the graph worker could not start: ${err.message}`)));
-    child.on('exit', (code, signal) => {
+    // 'close', not 'exit': it comes after the IPC channel is drained, so a last 'done' message is never lost to the exit
+    child.on('close', (code, signal) => {
       if (timedOut)
         finish(
           new GraphJobError(`timed out after ${timeoutMs} ms${stderr.trim() ? `: ${stderr.trim()}` : ''}`),
