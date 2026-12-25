@@ -129,6 +129,8 @@ const config = defineConfig({
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['auth'] },
     { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['auth'] },
+    // needs the lean team workflow (AOM_E2E_LEAN=1); skips itself otherwise
+    { name: 'test-env-limit-wait', testMatch: 'test-env-limit-wait.spec.ts', dependencies: ['auth'] },
     { name: 'dependency-kind', testMatch: 'dependency-kind.spec.ts', dependencies: ['auth'] },
     { name: 'dependency-decision', testMatch: 'dependency-decision.spec.ts', dependencies: ['auth'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['auth'] },
