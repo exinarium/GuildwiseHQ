@@ -1,6 +1,9 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { IpcRpcRequest, ShiftReport } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AomContext, parseArgs, runAom } from '../src/aom/aom-cli.ts';
+import { type AomContext, ipcFetch, parseArgs, runAom } from '../src/aom/aom-cli.ts';
 import { IpcServer } from '../src/ipc/server.ts';
 
 // `--wait <n>` on the commands that wait, `--wait` as a switch on `aom run`, and loose words (GWP-716)
@@ -229,18 +232,104 @@ describe('aom question --wait and aom consult ask --wait', () => {
 });
 
 describe('aom maintenance benchmark-status --wait', () => {
-  it('--wait 5 sends 5 minutes, --wait 90s sends 1.5, and more than 30 is cut to 30', async () => {
-    const t = await cli(() => ({ state: 'done' }));
+  it('a finished run answers after one short call, with or without --wait (no wait is ever sent)', async () => {
+    const t = await cli(() => ({ state: 'completed' }));
     expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '5')).toBe(0);
     expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '90s')).toBe(0);
     expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '45')).toBe(0);
     expect(await t.run('maintenance', 'benchmark-status', 'B1')).toBe(0);
     expect(t.calls.map((c) => c.params)).toEqual([
-      { runId: 'B1', wait: 5 },
-      { runId: 'B1', wait: 1.5 },
-      { runId: 'B1', wait: 30 },
+      { runId: 'B1' },
+      { runId: 'B1' },
+      { runId: 'B1' },
       { runId: 'B1' },
     ]);
+    expect(t.sleeps).toEqual([]);
+  });
+
+  it('without --wait a running run is printed after one call', async () => {
+    const t = await cli(() => ({ state: 'running' }));
+    expect(await t.run('maintenance', 'benchmark-status', 'B1')).toBe(0);
+    expect(t.calls).toHaveLength(1);
+    expect(t.out.join('')).toContain('"state": "running"');
+  });
+
+  it('--wait polls every 10 seconds until the run ends and prints the final status', async () => {
+    let n = 0;
+    const t = await cli(() => (++n <= 3 ? { state: 'running' } : { state: 'failed', exit: 1 }));
+    // a failed job is printed with exit 0, as before: only a refused call is exit 1
+    expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '10')).toBe(0);
+    expect(t.calls).toHaveLength(4);
+    expect(t.sleeps).toEqual([10_000, 10_000, 10_000]);
+    expect(t.out.join('')).toContain('"state": "failed"');
+  });
+
+  it('still running at the deadline: prints the running status, exit 0', async () => {
+    const t = await cli(() => ({ state: 'running' }));
+    expect(await t.run('maintenance', 'benchmark-status', 'B1', '--wait', '1')).toBe(0);
+    expect(t.clock).toBe(60_000);
+    expect(t.sleeps.every((ms) => ms <= 10_000)).toBe(true);
+    expect(t.out.join('')).toContain('"state": "running"');
+  });
+
+  it('an unknown run (the runner refuses) is exit 1 after one call', async () => {
+    const calls: unknown[] = [];
+    const refuse: typeof fetch = async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ ok: false, error: 'unknown benchmark run B9' }), { status: 200 });
+    };
+    const err: string[] = [];
+    const code = await runAom(['maintenance', 'benchmark-status', 'B9', '--wait', '10'], {
+      env: { AOM_IPC_URL: 'http://127.0.0.1:1', AOM_SHIFT_TOKEN: 't' },
+      io: { out: () => {}, err: (s) => err.push(s) },
+      fetch: refuse,
+      readFile: () => '',
+      sleep: async () => {},
+      now: () => 0,
+    });
+    expect(code).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(err.join('')).toContain('unknown benchmark run B9');
+  });
+
+  it('a wait of more than 5 minutes ends normally on the loopback fetch fallback (no call outlasts the header limit)', async () => {
+    const clock = { t: 0 };
+    const sleeps: number[] = [];
+    const sent: Array<Record<string, unknown>> = [];
+    const rejected: string[] = [];
+    const HEADER_LIMIT_MS = 300_000;
+    // the loopback endpoint behind undici: a call that waits on the server for the header limit or longer fails
+    const loopback: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string; params: Record<string, unknown> };
+      sent.push(body.params);
+      const waitMin = Number(body.params.wait ?? 0);
+      if (waitMin * 60_000 >= HEADER_LIMIT_MS) {
+        rejected.push(body.method);
+        throw Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' });
+      }
+      const state = clock.t >= 6 * 60_000 ? 'completed' : 'running';
+      return new Response(JSON.stringify({ ok: true, result: { runId: 'B1', state } }), { status: 200 });
+    };
+    const out: string[] = [];
+    const dir = mkdtempSync(join(tmpdir(), 'aom-bench-'));
+    const env = { AOM_IPC_URL: 'http://127.0.0.1:1', AOM_SHIFT_TOKEN: 't', AOM_IPC_SOCKET: join(dir, 'missing.sock') };
+    const code = await runAom(['maintenance', 'benchmark-status', 'B1', '--wait', '10'], {
+      env,
+      io: { out: (s) => out.push(s), err: () => {} },
+      fetch: ipcFetch(env, loopback),
+      readFile: () => '',
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock.t += ms;
+      },
+      now: () => clock.t,
+    });
+    expect(code).toBe(0);
+    expect(out.join('')).toContain('"state": "completed"');
+    expect(clock.t).toBeGreaterThanOrEqual(6 * 60_000);
+    expect(sleeps.every((ms) => ms <= 10_000)).toBe(true);
+    expect(rejected).toEqual([]);
+    expect(sent.every((p) => !('wait' in p))).toBe(true);
   });
 
   it('--wait alone, abc, -1 and a loose word are usage errors and send nothing', async () => {
