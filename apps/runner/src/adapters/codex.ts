@@ -60,7 +60,7 @@ import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { type BinLookup, lookupBin } from './bin-lookup.ts';
-import { ceoReadBoxFallback } from './ceo-read-box.ts';
+import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
 import {
   agentEnv,
   BRANCH_MOVING_DENIED,
@@ -943,14 +943,25 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   /**
+   * GWP-625/652: why a woken CEO cannot get the read box here, or null. Codex reads files only through its shell, which runs
+   * only aom in the read box: it reads through `aom file read|list` inside the runner's bubblewrap box (Linux), where the box's
+   * masks apply.
+   */
+  ceoReadBoxMissing(): string | null {
+    if (this.sandboxKind() !== 'harness')
+      return "Codex: the read box needs the runner's harness box, and Codex runs in its own sandbox here";
+    const platform = this.host.platform ?? process.platform;
+    return harnessReadBoxMissing({
+      runtime: 'Codex',
+      platform,
+      probe: () => (this.host.harnessProbe ?? (() => probeHarnessSandbox(platform)))(),
+    });
+  }
+
+  /**
    * Does Codex's sandbox work here? `codex sandbox -- true` under the same kind of profile the sessions use, in a scratch
    * CODEX_HOME. Cached for ten minutes. A failure is the reason shown to the owner (no bubblewrap, no user namespaces, ...).
    */
-  /** GWP-625: Codex reads files only through its shell, and a woken CEO's shell runs only aom: the read box would give no read. */
-  ceoReadBoxMissing(): string | null {
-    return "Codex reads files only through its shell, and a woken CEO's shell runs only aom: the read box would give no read here";
-  }
-
   async probeSandbox(): Promise<{ ok: boolean; reason: string }> {
     if (this.sandboxKind() === 'harness') {
       if (this.host.harnessProbe) return this.host.harnessProbe();
@@ -1350,9 +1361,7 @@ export class CodexAdapter implements RuntimeAdapter {
    * GWP-444: the CEO's restricted profile, only in the runner's harness box (its bash is the aom-only shim). Codex in its own
    * sandbox always gives a full shell, so the CEO is refused there naming that guarantee (the shared rule's text).
    */
-  private startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
-    // GWP-625: Codex gets no read box (see ceoReadBoxMissing); an input that carries one is started restricted
-    if ('ceoReadBox' in input && input.ceoReadBox) input = ceoReadBoxFallback(input);
+  private async startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
     const harness = this.sandboxKind() === 'harness';
     const problem = codexRoleProblem(
       { roleKey: input.agent.roleKey, permissions: input.agent.permissions },
@@ -1369,15 +1378,30 @@ export class CodexAdapter implements RuntimeAdapter {
         String((err as Error).message).replace(/^runtime_role_refused:/, 'codex_role_refused:'),
       );
     }
-    return this.runHarness(input, {
-      prompt: 'message' in input ? input.message : input.prompt,
+    const ceoOpts = (i: ShiftStartInput | ChatStartInput, readBox: boolean) => ({
+      prompt: 'message' in i ? i.message : i.prompt,
       chat,
       readOnlyCwd: chat,
       mayCommit: false,
       perms: ceo.perms,
-      roleKey: input.agent.roleKey,
+      roleKey: i.agent.roleKey,
       extraHosts: ceo.extraHosts,
+      ...(readBox ? { readBox } : {}),
     });
+    // GWP-652: a woken CEO shift reads the project clones through `aom file` in the box; any failure starts today's
+    // restricted profile instead. A chat never gets the read box.
+    if (!chat && 'kind' in input && isCeoReadBoxShift(input)) {
+      const why = this.ceoReadBoxMissing();
+      if (!why) {
+        try {
+          return await this.runHarness(input, ceoOpts(input, true));
+        } catch (err) {
+          warnReadBox(err instanceof Error ? err.message : String(err));
+        }
+      } else warnReadBox(why);
+      input = ceoReadBoxFallback(input);
+    } else if ('ceoReadBox' in input && input.ceoReadBox) input = ceoReadBoxFallback(input);
+    return this.runHarness(input, ceoOpts(input, false));
   }
 
   private async assertCanRun(account?: string): Promise<void> {
@@ -1828,6 +1852,8 @@ export class CodexAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      /** GWP-652: the CEO read box (aom-only shell, no shell hosts, `aom file` granted). */
+      readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
     const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
@@ -1860,6 +1886,7 @@ export class CodexAdapter implements RuntimeAdapter {
       roleKey: string;
       writeScope?: WriteScope;
       extraHosts?: string[];
+      readBox?: boolean;
     },
     sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
@@ -1872,6 +1899,9 @@ export class CodexAdapter implements RuntimeAdapter {
     const bearer = seatbelt ? `aom-codex-box-${randomBytes(24).toString('base64url')}` : undefined;
     // Q68: no shell tool, or a chat: the box's shell runs `aom ...` and nothing else, whatever Codex's own rules say
     const aomOnly = !o.perms.allowedTools.includes('shell') || o.chat;
+    // GWP-652: `aom file` reads with the box's masks only where every command runs in the box and the shell runs only aom
+    if (o.readBox && (!aomOnly || seatbelt))
+      throw new Error('codex_role_refused: the read box needs the aom-only shell in the runner box');
     const cmdFor = (port: number): CodexCommand => {
       const shellEnv = { ...this.shellEnv(input), ...proxyEnv(port) };
       // GWP-638: Codex sets these on every command it starts (shell_environment_policy), past the launch's own strip
@@ -1936,6 +1966,8 @@ export class CodexAdapter implements RuntimeAdapter {
       // Codex starts `/bin/bash` by its absolute path: the masking shell is mounted over the box's bash
       replaceShell: true,
       ...(aomOnly ? { aomOnlyShell: true as const } : {}),
+      // GWP-652: the read box's shell reaches no host of the workstation's list
+      ...(o.readBox ? { noShellHosts: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     let harness: LaunchedHarness;
@@ -1978,6 +2010,8 @@ export class CodexAdapter implements RuntimeAdapter {
       own,
     );
     session.otherBranchesFenced = true;
+    // GWP-652: the folders `aom file` may read; the runner names them only to this session
+    if (o.readBox) session.inBoxReadRoots = [input.cwd, ...(input.readDirs ?? [])];
     return session;
   }
 
