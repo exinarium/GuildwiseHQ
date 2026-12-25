@@ -72,6 +72,9 @@ async function entry(cardId: string, covered: Array<{ name: string; key: string;
 const covers = (...names: string[]) =>
   names.map((n) => ({ name: n, key: unitSuiteKey(suite(n)), passed: true }));
 
+const suiteNames = (payload: unknown): string[] =>
+  ((payload as { suites: Array<{ name: string }> }).suites ?? []).map((s) => s.name);
+
 const merge = async (cardId: string, commit: string) =>
   queuePostMergeRun(ctx(), {
     orgId: await orgId(),
@@ -146,7 +149,7 @@ describe('the run after a merge skips what the merge check covered', () => {
       'command',
       (f) => f.command === 'postmerge.run' && f.payload.runId === runs[0].id,
     );
-    expect(cmd.payload.suites.map((s: { name: string }) => s.name)).toEqual(['web']);
+    expect(suiteNames(cmd.payload)).toEqual(['web']);
   });
 
   it('runs a suite whose command changed since the merge check ran it', async () => {
@@ -160,7 +163,7 @@ describe('the run after a merge skips what the merge check covered', () => {
       'command',
       (f) => f.command === 'postmerge.run' && f.payload.runId === runs[0].id,
     );
-    expect(cmd.payload.suites.map((s: { name: string }) => s.name)).toEqual(['server']);
+    expect(suiteNames(cmd.payload)).toEqual(['server']);
   });
 
   it('a waiting run skips only what every merge folded into it had covered', async () => {
@@ -193,7 +196,7 @@ describe('the run after a merge skips what the merge check covered', () => {
       'command',
       (f) => f.command === 'postmerge.run' && f.payload.runId === runs[0].id,
     );
-    expect(cmd.payload.suites.map((s: { name: string }) => s.name)).toEqual(['server', 'web']);
+    expect(suiteNames(cmd.payload)).toEqual(['server', 'web']);
   });
 
   it('with the unit suites after each merge off, nothing runs as today', async () => {
