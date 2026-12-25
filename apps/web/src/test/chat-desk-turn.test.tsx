@@ -46,7 +46,13 @@ describe('the Desk in the chat', () => {
       msg('Done.', {
         desk: {
           lines: [
-            { itemId: ITEM, ref: 'GWP-123', outcome: 'decided', line: 'Approved the GWP-123 design.', link: `/desk/${ITEM}` },
+            {
+              itemId: ITEM,
+              ref: 'GWP-123',
+              outcome: 'decided',
+              line: 'Approved the GWP-123 design.',
+              link: `/desk/${ITEM}`,
+            },
             {
               itemId: null,
               ref: 'GWP-140',
@@ -82,7 +88,11 @@ describe('the Desk in the chat', () => {
     ]);
     const ask = screen.getByTestId('desk-clarify');
     expect(ask).toHaveTextContent('Which design did you mean?');
-    expect(within(ask).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['GWP-123', 'GWP-124']);
+    expect(
+      within(ask)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['GWP-123', 'GWP-124']);
   });
 
   it('shows nothing extra for a reply without Desk data', () => {

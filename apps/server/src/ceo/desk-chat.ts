@@ -25,8 +25,8 @@ import {
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
 import type { Ctx } from '../context.ts';
-import { deskDecisionOf } from '../desk/choices.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { deskDecisionOf } from '../desk/choices.ts';
 import { DESK_VISIBLE, dismissOnlyCloses } from '../queries/desk.ts';
 import { DESK_WAITING_SQL, holdOf } from '../queries/desk-attention.ts';
 import type { CeoCall } from './gateway.ts';
@@ -197,10 +197,12 @@ export async function resolveItemRef(ctx: Ctx, call: CeoCall, turn: Row, ref: st
   if (id) {
     const row = await one(ctx.pool, `${ITEM_SELECT} WHERE d.id=$1 AND d.org_id=$2`, [id, call.orgId]);
     if (!row) return { refusal: `unknown_item: no Desk item ${s} in this organization` };
-    if (row.status !== 'open') return { refusal: `already_resolved: ${deskChatRef(factsOf(row))} is already decided` };
+    if (row.status !== 'open')
+      return { refusal: `already_resolved: ${deskChatRef(factsOf(row))} is already decided` };
     return { row };
   }
-  if (!/^[A-Z][A-Z0-9]*-\d+$/i.test(s)) return { refusal: `unknown_item: name the item by #n, its card ref or its id` };
+  if (!/^[A-Z][A-Z0-9]*-\d+$/i.test(s))
+    return { refusal: `unknown_item: name the item by #n, its card ref or its id` };
   const ownerId = await orgOwnerId(ctx.pool, call.orgId);
   const found = (await waitingRows(ctx, call.orgId, ownerId)).filter(
     (r) => String(r.card_ref ?? '').toUpperCase() === s.toUpperCase(),
@@ -264,7 +266,7 @@ async function openAsk(ctx: Ctx, turn: Row, itemId: string): Promise<Row | undef
 async function decide(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest): Promise<DeskChatReply> {
   const ref = req.items?.[0];
   if (!ref || req.items?.length !== 1 || !req.choice || !req.words)
-    return 'give one --item, a --choice and the owner\'s --words for this item';
+    return "give one --item, a --choice and the owner's --words for this item";
   const found = await resolveItemRef(ctx, call, turn, ref);
   if (found.refusal) return found.refusal;
   if (found.candidates)
@@ -295,7 +297,8 @@ async function decide(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest):
     `SELECT 1 FROM ceo_desk_lines WHERE turn_id=$1 AND item_id=$2 AND outcome='asked'`,
     [turn.id, row.id],
   );
-  if (asked) return `asked_owner: you asked the owner about ${f.cardRef ?? row.id} in this turn: wait for the answer`;
+  if (asked)
+    return `asked_owner: you asked the owner about ${f.cardRef ?? row.id} in this turn: wait for the answer`;
   if (passkeyOnlyOf(row)) {
     const gate = ownerWordGate({
       kind: row.kind,
@@ -331,7 +334,8 @@ async function decide(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest):
     return reply('decided', readbackLine(f, picked.choice as DeskChoice, req.note), {
       decisionId: res.decisionId,
     });
-  if (res.code === 'needs_passkey') return reply('needs_passkey', passkeyLine(f, link), { reason: res.message });
+  if (res.code === 'needs_passkey')
+    return reply('needs_passkey', passkeyLine(f, link), { reason: res.message });
   if (res.code === 'item_not_named' || res.code === 'choice_not_in_words' || res.code === 'ambiguous')
     return reply('unclear', DESK_CHAT_WORDS.unclear(deskChatRef(f)), { reason: res.message });
   return reply('refused', `${deskChatRef(f)} stays waiting: ${res.message}`, { reason: res.code });
@@ -389,14 +393,17 @@ async function leave(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest): 
   if (!ref || req.items?.length !== 1 || !req.why) return 'give one --item and --why';
   const found = await resolveItemRef(ctx, call, turn, ref);
   if (found.refusal) return found.refusal;
-  if (found.candidates) return `ambiguous_item: ${ref} has ${found.candidates.length} waiting items: name one by id`;
+  if (found.candidates)
+    return `ambiguous_item: ${ref} has ${found.candidates.length} waiting items: name one by id`;
   const row = found.row as Row;
   const f = factsOf(row);
   const link = ownerWordItemLink(row.id);
   const words = DESK_CHAT_WORDS.left;
   const ref2 = deskChatRef(f);
   const line =
-    req.why === 'needs_passkey' || req.why === 'desk_only' ? words[req.why](ref2, link) : words[req.why](ref2);
+    req.why === 'needs_passkey' || req.why === 'desk_only'
+      ? words[req.why](ref2, link)
+      : words[req.why](ref2);
   await writeLine(ctx, call, turn, {
     itemId: row.id,
     cardRef: f.cardRef,
@@ -410,7 +417,8 @@ async function leave(ctx: Ctx, call: CeoCall, turn: Row, req: DeskChatRequest): 
 /** `rpc ceo desk_chat`: the owner's Desk in their own chat turn only. */
 export async function deskChat(ctx: Ctx, call: CeoCall, req: DeskChatRequest): Promise<DeskChatReply> {
   const turn = ownerTurnOf(call);
-  if (!turn || !turn.message_id) return "not_owner_turn: the owner's Desk is handled in the owner's own chat turn only";
+  if (!turn || !turn.message_id)
+    return "not_owner_turn: the owner's Desk is handled in the owner's own chat turn only";
   switch (req.sub) {
     case 'waiting':
       return waiting(ctx, call, turn, req.more === true);
@@ -472,7 +480,5 @@ export async function actOnListedItem(
         AND p.turn_id = (SELECT turn_id FROM ada_desk_presentations WHERE thread_id=$1 ORDER BY presented_at DESC LIMIT 1)`,
     [turn.thread_id, ids],
   );
-  return hit
-    ? "this is the owner's decision: use `aom ceo desk decide` with their words"
-    : null;
+  return hit ? "this is the owner's decision: use `aom ceo desk decide` with their words" : null;
 }

@@ -7,10 +7,13 @@ import { Link } from 'react-router';
  */
 export function DeskTurnBlock({ desk }: { desk: DeskTurnData }) {
   return (
-    <div data-testid="desk-turn" className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-sm">
-      {desk.lines.map((l, i) => (
+    <div
+      data-testid="desk-turn"
+      className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-sm"
+    >
+      {desk.lines.map((l) => (
         <div
-          key={`${l.itemId ?? 'x'}-${i}`}
+          key={`${l.itemId ?? l.ref ?? ''}:${l.outcome}:${l.line}`}
           data-testid="desk-readback"
           data-outcome={l.outcome}
           className="flex flex-wrap items-baseline gap-x-2"
@@ -23,8 +26,8 @@ export function DeskTurnBlock({ desk }: { desk: DeskTurnData }) {
           )}
         </div>
       ))}
-      {desk.ask.map((a, i) => (
-        <div key={`ask-${i}`} data-testid="desk-clarify" className="flex flex-col gap-0.5">
+      {desk.ask.map((a) => (
+        <div key={`ask:${a.question}`} data-testid="desk-clarify" className="flex flex-col gap-0.5">
           <span className="font-medium">{a.question}</span>
           <ul className="list-disc pl-5">
             {a.options.map((o) => (

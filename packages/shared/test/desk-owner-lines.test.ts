@@ -40,7 +40,10 @@ const item = (o: Partial<DeskChatItemFacts> = {}): DeskChatItemFacts => ({
 const choice = (id: string, label: string, effect: DeskChoice['effect']): DeskChoice =>
   ({ id, label, effect, passkey: false, note: 'none' }) as DeskChoice;
 const decision = (choices: DeskChoice[], rec?: string, reason = 'covers all criteria'): DeskItemDecision =>
-  ({ choices, recommended: rec ? { choiceId: rec, reason, by: 'ada' } : null }) as unknown as DeskItemDecision;
+  ({
+    choices,
+    recommended: rec ? { choiceId: rec, reason, by: 'ada' } : null,
+  }) as unknown as DeskItemDecision;
 
 const APPROVAL = decision(
   [
@@ -81,7 +84,12 @@ describe('each line says what it is, what Ada advises and what happens if the ow
   it('a design approval', () => {
     const line = waitingLine(
       2,
-      item({ subkind: 'approval_step', holdAction: 'approve_design', holdLabel: 'approve design', decision: APPROVAL }),
+      item({
+        subkind: 'approval_step',
+        holdAction: 'approve_design',
+        holdLabel: 'approve design',
+        decision: APPROVAL,
+      }),
       NOW,
       { passkeyOnly: false, deskOnly: false, link: '/desk/x' },
     );
@@ -105,7 +113,9 @@ describe('each line says what it is, what Ada advises and what happens if the ow
     expect(ifYouWaitLine(item({ subkind: 'requirement_gap', holdAction: 'merge' }), NOW)).toContain(
       'stays open at finish',
     );
-    expect(ifYouWaitLine(item({ holdAction: 'approve_release' }), NOW)).toContain('the release does not go out');
+    expect(ifYouWaitLine(item({ holdAction: 'approve_release' }), NOW)).toContain(
+      'the release does not go out',
+    );
     expect(ifYouWaitLine(item({ kind: 'question', blocking: true }), NOW)).toContain('GWP-123 stays parked');
     expect(ifYouWaitLine(item(), NOW)).toContain('nothing else waits on it');
   });
@@ -123,8 +133,16 @@ describe('yes and no per item, from the choice effect', () => {
   });
   it('two approving choices: Ada asks', () => {
     const d = decision([
-      choice('once', 'Allow once', { via: 'resolve', resolution: 'approved', scope: 'once' } as DeskChoice['effect']),
-      choice('always', 'Always', { via: 'resolve', resolution: 'approved', scope: 'always' } as DeskChoice['effect']),
+      choice('once', 'Allow once', {
+        via: 'resolve',
+        resolution: 'approved',
+        scope: 'once',
+      } as DeskChoice['effect']),
+      choice('always', 'Always', {
+        via: 'resolve',
+        resolution: 'approved',
+        scope: 'always',
+      } as DeskChoice['effect']),
     ]);
     expect(yesNoOf(d).yes).toBeNull();
     expect(deskChatChoiceOf(d, 'yes')).toEqual({ choice: null, unclear: true });
@@ -164,7 +182,10 @@ describe('the one-line read-back (AC1)', () => {
     expect(
       readbackLine(
         item({ subkind: 'requirement_gap' }),
-        choice('approved', 'Finish anyway', { via: 'resolve', resolution: 'approved' } as DeskChoice['effect']),
+        choice('approved', 'Finish anyway', {
+          via: 'resolve',
+          resolution: 'approved',
+        } as DeskChoice['effect']),
       ),
     ).toBe('Finished GWP-123 anyway.');
     expect(
@@ -187,7 +208,10 @@ describe('choiceInWords: a yes to the recommended option (narrow)', () => {
       ok: false,
       code: 'choice_not_in_words',
     });
-    expect(choiceInWords('2 yes', 'option:o1', { option })).toEqual({ ok: false, code: 'choice_not_in_words' });
+    expect(choiceInWords('2 yes', 'option:o1', { option })).toEqual({
+      ok: false,
+      code: 'choice_not_in_words',
+    });
   });
   it('a yes and a no together is ambiguous', () => {
     expect(choiceInWords('yes, no', 'option:o1', { option, recommendedOptionId: 'o1' })).toEqual({
@@ -207,11 +231,22 @@ describe('the desk_chat rpc and the reply block', () => {
       CeoRpcSchema.safeParse({ op: 'desk_chat', sub: 'decide', items: ['#2'], choice: 'yes', words: '2 yes' })
         .success,
     ).toBe(true);
-    expect(CeoRpcSchema.safeParse({ op: 'desk_chat', sub: 'clarify', items: ['GWP-1'], question: 'Which?', options: ['a'] }).success).toBe(false);
+    expect(
+      CeoRpcSchema.safeParse({
+        op: 'desk_chat',
+        sub: 'clarify',
+        items: ['GWP-1'],
+        question: 'Which?',
+        options: ['a'],
+      }).success,
+    ).toBe(false);
     expect(CeoRpcSchema.safeParse({ op: 'desk_chat', sub: 'other' }).success).toBe(false);
   });
   it('parseDeskTurn reads data.desk and ignores an empty or malformed block', () => {
-    const desk = { lines: [{ itemId: null, ref: 'GWP-1', outcome: 'decided', line: 'x', link: null }], ask: [] };
+    const desk = {
+      lines: [{ itemId: null, ref: 'GWP-1', outcome: 'decided', line: 'x', link: null }],
+      ask: [],
+    };
     expect(parseDeskTurn({ desk })).toEqual(desk);
     expect(parseDeskTurn({ desk: { lines: [], ask: [] } })).toBeNull();
     expect(parseDeskTurn({ desk: { lines: [{ outcome: 'bogus' }], ask: [] } })).toBeNull();

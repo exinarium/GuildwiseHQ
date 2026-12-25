@@ -130,7 +130,9 @@ describe('"what needs me?" (AC2)', () => {
     expect(line).toMatchObject({ yes: 'o1', no: 'dismiss', passkeyOnly: false, deskOnly: false });
     expect(list.items.find((i: any) => i.itemId === qn.id)).toBeTruthy();
     expect(list.text).toContain('If you wait');
-    const rows = await q(`SELECT * FROM ada_desk_presentations WHERE turn_id=$1 ORDER BY position`, [t.chatId]);
+    const rows = await q(`SELECT * FROM ada_desk_presentations WHERE turn_id=$1 ORDER BY position`, [
+      t.chatId,
+    ]);
     expect(rows.map((x: any) => x.desk_item_id)).toEqual(list.items.map((i: any) => i.itemId));
     // one list per turn
     const again = await rpc(t, { sub: 'waiting' });

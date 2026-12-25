@@ -225,7 +225,11 @@ export function deskChatChoiceOf(
     const choice = id ? (decision.choices.find((c) => c.id === id) ?? null) : null;
     return { choice, unclear: !choice };
   }
-  const norm = (x: string) => x.replace(/[\s_-]+/g, ' ').trim().toLowerCase();
+  const norm = (x: string) =>
+    x
+      .replace(/[\s_-]+/g, ' ')
+      .trim()
+      .toLowerCase();
   const choice =
     decision.choices.find((c) => c.id.toLowerCase() === s) ??
     decision.choices.find((c) => norm(c.label) === norm(said)) ??
@@ -250,9 +254,7 @@ export function readbackLine(i: DeskChatItemFacts, choice: DeskChoice, note?: st
   if (i.subkind === 'approval_step' && e.via === 'approval') {
     const design = i.holdAction === 'approve_design';
     if (e.action === 'approve')
-      return design
-        ? `Approved the ${ref} design.`
-        : `Approved ${ref}${i.stage ? ` at ${i.stage}` : ''}.`;
+      return design ? `Approved the ${ref} design.` : `Approved ${ref}${i.stage ? ` at ${i.stage}` : ''}.`;
     return design ? `Sent the ${ref} design back${withNote}.` : `Sent ${ref} back${withNote}.`;
   }
   if (i.subkind === 'requirement_gap' && e.via === 'resolve')
@@ -268,7 +270,9 @@ export function readbackLine(i: DeskChatItemFacts, choice: DeskChoice, note?: st
 }
 
 /** The read-back of an item that needs the passkey or the Desk. */
-export const passkeyLine = (i: { id: string; cardRef: string | null; holdLabel?: string | null }, link: string) =>
-  `${deskChatRef(i)}${i.holdLabel ? ` (${i.holdLabel})` : ''} needs your passkey: ${link}.`;
+export const passkeyLine = (
+  i: { id: string; cardRef: string | null; holdLabel?: string | null },
+  link: string,
+) => `${deskChatRef(i)}${i.holdLabel ? ` (${i.holdLabel})` : ''} needs your passkey: ${link}.`;
 export const deskOnlyLine = (i: { id: string; cardRef: string | null }, link: string) =>
   `Decide ${deskChatRef(i)} on the Desk: ${link}.`;

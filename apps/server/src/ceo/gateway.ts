@@ -22,6 +22,7 @@ import { backlogLine, findBacklogItems } from './actions5.ts';
 import { recordCorrection } from './corrections.ts';
 import { showDecision } from './decision-memory.ts';
 import { delegate } from './delegation.ts';
+import { actOnListedItem, deskChat } from './desk-chat.ts';
 import {
   collectWorkstationDiagnostics,
   fullPowerRefusal,
@@ -44,7 +45,6 @@ import { addMemory, searchMemories } from './memory.ts';
 import { notifyOwner } from './notify.ts';
 import { orderTurnTerminal } from './order-turns.ts';
 import { currentAuthority } from './orders.ts';
-import { actOnListedItem, deskChat } from './desk-chat.ts';
 import { carryOutOwnerWord, presentDeskItems } from './owner-word.ts';
 import { askPermission, pollPermission } from './permissions.ts';
 import { ceoReviewReply } from './review.ts';
