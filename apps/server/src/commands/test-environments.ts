@@ -60,7 +60,7 @@ import {
 } from './runs.ts';
 import { dueServerStageCards } from './server-stage-due.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
-import { keepsReviewedCommit } from './verdict-binding.ts';
+import { keepsReviewedCommit, verdictLapsedEvents } from './verdict-binding.ts';
 
 export { testDeploySkipReason };
 
@@ -411,6 +411,19 @@ export async function applyEnvLimitRefusal(
 }
 
 /**
+ * Does the card's stage test the commit it has (the server-run Test deploy, or a strict environment stage)? An
+ * environment started there never rebases the card branch, whichever pass starts it.
+ */
+async function stageKeepsCommit(db: Queryable, card: Row): Promise<boolean> {
+  const st = await one<{ kind: string; env_strict: boolean | null }>(
+    db,
+    'SELECT kind, env_strict FROM workflow_stages WHERE workflow_version_id=$1 AND stage_id=$2',
+    [card.workflow_version_id, card.stage],
+  );
+  return st?.kind === 'server' || st?.env_strict === true;
+}
+
+/**
  * Starts a test environment for the card on its workstation: the environment row, the `run.start` command (with the
  * card rebase) and, when no saved plan can be replayed, a DevOps `run` request. Returns the environment id or why not.
  * `forceDevops`: file the DevOps request even if a plan exists (a plan that just failed).
@@ -450,9 +463,10 @@ async function startTestRunInner(
   if (!ws?.connected) return { skip: 'its workstation is offline' };
   const caps = await capsOf(tx, ws.id);
   if (!caps.testEnv) return { skip: 'the runner on its workstation cannot start test environments' };
-  // A reviewed classic card is tested at its reviewed commit: rebasing here would lapse the review (as lean, which
-  // marks the stage strict).
-  const noRebase = opts.noRebase === true || (await keepsReviewedCommit(tx, card));
+  // A reviewed classic card is tested at its reviewed commit: rebasing here would lapse the review. The same holds for
+  // a server stage (Test deploy) or a strict stage, whichever pass starts the environment.
+  const noRebase =
+    opts.noRebase === true || (await stageKeepsCommit(tx, card)) || (await keepsReviewedCommit(tx, card));
   const { commitAs, postAs: appPlan } = await loadIdentityPlan(tx, project.id);
   // The card branch is rebased as the project's app: a runner that does not know post-as would rebase as the owner.
   if (appPlan && !noRebase && !(await canPostAs(tx, ws.id))) return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
@@ -695,7 +709,7 @@ SELECT c.id, COALESCE(st.claim_role, 'tester') AS role, st.env_strict AS strict 
  ORDER BY c.queued_at NULLS LAST, c.created_at
  LIMIT 20`;
 
-async function provisionPass(ctx: Ctx): Promise<void> {
+export async function provisionPass(ctx: Ctx): Promise<void> {
   const due = await rows<{ id: string; role: string; strict: boolean }>(ctx.pool, NEEDS_ENV_SQL);
   const wss = new Set<string>();
   for (const { id, role, strict } of due) {
@@ -722,6 +736,64 @@ async function provisionPass(ctx: Ctx): Promise<void> {
 }
 
 // ------------------------------------------------------------------------------ test deploy (lean team)
+
+/**
+ * Was the environment already restarted once at this reviewed commit? The marker lives on the thread, so it survives a
+ * server restart; the old note text (no marker) counts too, so a card already in the loop lapses at once.
+ */
+async function restartedFor(db: Queryable, cardId: string, reviewed: string): Promise<boolean> {
+  return !!(await one(
+    db,
+    `SELECT 1 AS ok FROM thread_messages
+      WHERE thread_id=$1 AND (data->>'testDeployRestartOf' = $2
+         OR (author_kind = 'system' AND body LIKE $3)) LIMIT 1`,
+    [cardId, reviewed, `Test deploy: the environment runs % but ${reviewed.slice(0, 10)} was reviewed;%`],
+  ));
+}
+
+/**
+ * The events for a review that lapsed at Test deploy: back to Review at the present commit with one note saying why. A
+ * workflow without a Review stage uses the existing lapse (Build, fresh evidence).
+ */
+async function reviewLapsedAtTestDeployEvents(
+  db: Queryable,
+  card: Row,
+  def: Parameters<typeof getStage>[0],
+  i: { envId: string; reviewed: string; actual: string },
+): Promise<AppendInput[]> {
+  if (!getStage(def, 'review'))
+    return verdictLapsedEvents(
+      db,
+      card,
+      { verdict: 'review', boundSha: i.reviewed, actualSha: i.actual },
+      { reason: 'the card branch moved after the review (seen at Test deploy)' },
+    );
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'TestDeployReviewLapsed',
+        payload: {
+          cardId: card.id,
+          envId: i.envId,
+          reviewedSha: i.reviewed,
+          actualSha: i.actual,
+          fromStage: card.stage,
+          toStage: 'review',
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(card.org_id, card.project_id),
+    },
+    cardMessage(
+      card,
+      { kind: 'system' },
+      'system',
+      `Test deploy: the review approved ${i.reviewed.slice(0, 10)} but the branch of ${card.ref} is at ${i.actual.slice(0, 10)}, and the test environment still ran ${i.actual.slice(0, 10)} after a restart at the reviewed commit. The branch moved after the review, so the approval no longer counts: the environment is stopped and ${card.ref} goes back to Review at ${i.actual.slice(0, 10)}. After a new approval it goes through Test deploy again.`,
+      { envId: i.envId, testDeployLapseOf: i.reviewed },
+    ),
+  ];
+}
 
 /** The batch of cards one test deploy pass looks at (only cards waiting in a `test_deploy` stage). */
 const TEST_DEPLOY_BATCH = 20;
@@ -797,20 +869,36 @@ export async function testDeployPass(ctx: Ctx): Promise<void> {
           const sources = (env.sources ?? []) as Array<{ repoId: string; commit?: string | null }>;
           const at = sources.find((s) => s.repoId === card.repo_id)?.commit ?? null;
           if (card.head_sha && at && at !== card.head_sha) {
-            // Healthy, but at another commit than the reviewed one: it is stopped and a new one is started next pass.
-            // The server stops it on purpose, so however it ends (the runner reports this stop as failed) it is not a
-            // failed start: it is marked handled so handleFailedEnvironments neither parks nor hard-stops the card.
+            // Healthy, but at another commit than the reviewed one. The server stops it on purpose, so however it
+            // ends (the runner reports this stop as failed) it is not a failed start: it is marked handled so
+            // handleFailedEnvironments neither parks nor hard-stops the card.
+            const reviewed = String(card.head_sha);
             await exec(tx, 'UPDATE run_environments SET failure_handled=true WHERE id=$1', [env.id]);
-            await requestStopIn(ctx, tx, env, null, 'failed');
+            if (!(await restartedFor(tx, card.id, reviewed))) {
+              // The first time for this reviewed commit: a new environment is started next pass.
+              await requestStopIn(ctx, tx, env, null, 'failed');
+              await ctx.store.append(
+                [
+                  cardMessage(
+                    card,
+                    { kind: 'system' },
+                    'system',
+                    `Test deploy: the environment runs ${String(at).slice(0, 10)} but ${reviewed.slice(0, 10)} was reviewed; it is restarted at the reviewed commit.`,
+                    { envId: env.id, testDeployRestartOf: reviewed },
+                  ),
+                ],
+                { tx },
+              );
+              return env.workstation_id as string;
+            }
+            // Restarted once already and it still runs another commit: the branch moved after the review.
+            await requestStopIn(ctx, tx, env, null, 'card_left_test');
             await ctx.store.append(
-              [
-                cardMessage(
-                  card,
-                  { kind: 'system' },
-                  'system',
-                  `Test deploy: the environment runs ${String(at).slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed; it is restarted at the reviewed commit.`,
-                ),
-              ],
+              await reviewLapsedAtTestDeployEvents(tx, card, wf.definition, {
+                envId: env.id,
+                reviewed,
+                actual: String(at),
+              }),
               { tx },
             );
             return env.workstation_id as string;
