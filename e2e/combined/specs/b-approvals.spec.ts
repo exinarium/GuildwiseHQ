@@ -34,7 +34,7 @@ test.afterAll(async () => {
   await host?.stop();
 });
 
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 const devopsRequestRow = async (id: string) =>
   (
     await q<{ status: string; approval: { blockedBy?: string } | null }>(
@@ -75,7 +75,7 @@ test('[B1] the box state of this runtime: none (every request is held for a loca
   setBoxState(host, 'none');
 });
 
-test('[B1] an install request with Install off: ONE local hold; when the server lets the shift lapse and sends it again the same hold is updated, not doubled', async () => {
+test('[B1] an install request with Install off: ONE local hold; time passing does not send it again or double the hold', async () => {
   installReq = await sendDevopsRequest(api, workstationId, 'install the toy tools [scn:switchblock]');
   const held = await waitFor(
     'one held shift',
@@ -86,24 +86,43 @@ test('[B1] an install request with Install off: ONE local hold; when the server 
   expect(held).toHaveLength(1);
   const first = (await shiftsOfRequest(installReq))[0] as string;
   expect(held[0]?.detail, 'the hold names its shift').toContain(first);
-  // 10 minutes pass on the server's clock: a shift nobody started is released and the request is sent again (UAT finding 3
-  // was the hold doubling on every resend). Wait until that really happened, then count.
+  // 10 minutes pass on the server's clock. A held shift is kept (hello.heldShifts, ca80d6e57): it takes no slot and is never
+  // sent again, so the hold is not doubled (UAT finding 3). An unrelated request is the sentinel that the dispatcher ran
+  // after the jump; it passes the held one.
   await advanceClock(10 * 60_000);
+  const sentinel = await sendDevopsRequest(api, workstationId, 'check memory');
   await waitFor(
-    'the request was sent again',
-    () => shiftsOfRequest(installReq),
-    (ids) => ids.length >= 2,
-    120_000,
-  );
-  const latest = (await shiftsOfRequest(installReq)).slice(-1)[0] as string;
-  const updated = await waitFor(
-    'the one hold now names the newest shift',
+    'the sentinel is held too',
     () => waitingFor(() => true),
-    (w) => w.length === 1 && w[0]?.detail.includes(latest) === true,
+    (w) => w.length === 2,
+    90_000,
+  );
+  expect(await shiftsOfRequest(installReq), 'still the one shift').toEqual([first]);
+  const shiftRow = (
+    await q<{ status: string; local_hold_at: string | null }>(
+      `SELECT status, local_hold_at FROM shifts WHERE id=$1`,
+      [first],
+    )
+  )[0];
+  expect(shiftRow?.status, 'the held shift is not ended').not.toBe('ended');
+  expect(shiftRow?.local_hold_at, 'the shift is marked held on the computer').not.toBeNull();
+  const waiting = await waitingFor(() => true);
+  expect(
+    waiting.filter((w) => w.detail.includes(first)),
+    'exactly one hold names the install shift',
+  ).toHaveLength(1);
+  expect((await devopsRequestRow(installReq))?.status).toBe('running');
+  expect(await deskItemsOpenAbout('install the toy tools [scn:switchblock]')).toBeLessThanOrEqual(1);
+  // the sentinel is turned away; the next test expects the install hold alone
+  const sentinelHold = waiting.find((w) => !w.detail.includes(first));
+  await page.deny(sentinelHold?.id as string);
+  await waitRequest(sentinel, 'refused', (r) => TERMINAL(r?.status), 60_000);
+  await waitFor(
+    'only the install hold is left',
+    () => waitingFor(() => true),
+    (w) => w.length === 1,
     60_000,
   );
-  expect(updated).toHaveLength(1);
-  expect(await deskItemsOpenAbout('install the toy tools [scn:switchblock]')).toBeLessThanOrEqual(1);
 });
 
 test('[B1] approved locally, the run stops at the switch: one approvals-page entry, one Desk item, the request waits; turning Install on resumes it', async () => {
@@ -172,12 +191,12 @@ test('[B2] a local No ends the request: no retry, no second hold', async () => {
   expect(held[0]?.detail).toContain(shiftId);
   const r = await page.deny(held[0]?.id as string);
   expect(r.status, JSON.stringify(r.json)).toBe(200);
-  // the observable end: the request failed, its shift was turned away
+  // the observable end: a local No ends the request the way a Cancel on the website does (51c58eb43)
   const ended = await waitRequest(logsReq, 'ended', (x) => TERMINAL(x?.status), 60_000);
-  expect(ended?.status).toBe('failed');
+  expect(ended?.status).toBe('cancelled');
   expect(
     (await q<{ outcome: string }>(`SELECT outcome FROM shifts WHERE id=$1`, [shiftId]))[0]?.outcome,
-  ).toBe('rejected');
+  ).toBe('stopped');
   // time passes and the server could send it again: a newer request is the sentinel that the dispatcher ran after the jump
   await advanceClock(10 * 60_000);
   const sentinel = await sendDevopsRequest(api, workstationId, 'check the disk space');
@@ -189,7 +208,7 @@ test('[B2] a local No ends the request: no retry, no second hold', async () => {
   );
   expect(next[0]?.summary, 'the only hold is the newer request, not the refused one').toContain('disk space');
   expect((await shiftsOfRequest(logsReq)).length, 'shifts of the refused request').toBe(1);
-  expect((await devopsRequestRow(logsReq))?.status).toBe('failed');
+  expect((await devopsRequestRow(logsReq))?.status).toBe('cancelled');
   await page.deny(next[0]?.id as string);
   await waitRequest(sentinel, 'refused', (x) => TERMINAL(x?.status), 60_000);
 });

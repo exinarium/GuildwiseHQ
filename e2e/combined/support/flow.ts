@@ -171,7 +171,7 @@ export async function waitRequest(
   ms = 120_000,
 ): Promise<DevopsRequestRow | undefined> {
   const r = await waitFor(`devops request ${what}`, () => devopsRequest(id), pred, ms);
-  if (r?.status === 'done' || r?.status === 'failed') {
+  if (r?.status === 'done' || r?.status === 'failed' || r?.status === 'cancelled') {
     // the request is done when the agent reports; the runner's last card-worktree check and `shift.ended` come a moment
     // later. The next scenario must not start (or write in a worktree) before that, or it would be swept into this shift.
     await waitFor(
