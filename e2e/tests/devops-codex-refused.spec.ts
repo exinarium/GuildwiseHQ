@@ -18,8 +18,7 @@ const OWNER = {
 };
 const HOME = paths.runnerHome('devops-codex');
 const WS = 'Codex Box';
-const EXEC_FORM =
-  "Codex sends its commands as JavaScript to its own exec tool, which the runner's audited model route cannot read";
+const PROVEN = 'Codex 0.163.0 and 0.180.0';
 const GUARANTEES = /approval ceiling.*worktree protection.*grant folders/s;
 
 let api: APIRequestContext;
@@ -63,7 +62,7 @@ const shiftEvents = async (shiftId: string) =>
  * The workstation reports Codex as available (the mock runner has no Codex program): added to what the runner reported, so
  * the server hands the DevOps shift to the runner and the runner's own rule decides.
  */
-async function codexAvailable(): Promise<void> {
+async function codexAvailable(version = '0.163.0'): Promise<void> {
   await q(
     `UPDATE workstations
         SET runtimes = (SELECT COALESCE(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(COALESCE(runtimes, '[]'::jsonb)) e
@@ -75,7 +74,7 @@ async function codexAvailable(): Promise<void> {
       JSON.stringify([
         {
           id: 'codex',
-          version: '0.163.0',
+          version,
           available: true,
           capabilities: ['shell', 'edit', 'web'],
           sandbox: 'enforced',
@@ -161,22 +160,33 @@ test.afterAll(() => {
   killRunner('SIGTERM', HOME);
 });
 
-test('moving the DevOps engineer onto Codex is refused with the exec tool reason; the engineer stays where it was', async () => {
-  await codexAvailable();
-  for (const model of ['gpt-5-codex', 'gpt-6-sol']) {
-    const moved = await api.patch(`/api/agents/${devopsId}`, { data: { runtime: 'codex', model } });
+test('moving the DevOps engineer onto Codex succeeds on a proven version and is refused on any other', async () => {
+  await codexAvailable('0.163.0');
+  const ok = await api.patch(`/api/agents/${devopsId}`, { data: { runtime: 'codex', model: 'gpt-6-sol' } });
+  expect(ok.status(), await ok.text()).toBeLessThan(300);
+  await q('UPDATE agents SET runtime=$2, model=$3 WHERE id=$1', [devopsId, hired.runtime, hired.model]);
+
+  for (const [reported, shown] of [
+    ['0.170.0', 'Codex 0.170.0 is installed here'],
+    ['unknown', 'the Codex version here is unknown'],
+  ] as const) {
+    await codexAvailable(reported);
+    const moved = await api.patch(`/api/agents/${devopsId}`, {
+      data: { runtime: 'codex', model: 'gpt-6-sol' },
+    });
     const body = await moved.text();
     expect(moved.status(), body).toBe(400);
     const err = JSON.parse(body).error as { code: string; message: string };
     expect(err.code).toBe('runtime_not_for_role');
-    expect(err.message).toContain(EXEC_FORM);
+    expect(err.message).toContain(shown);
+    expect(err.message).toContain(PROVEN);
     expect(err.message).toMatch(GUARANTEES);
-    expect(err.message).toContain('use Claude Code, opencode or the Gemini CLI');
+    expect(err.message).not.toContain('use Claude Code, opencode or the Gemini CLI');
   }
   expect((await q('SELECT runtime, model FROM agents WHERE id=$1', [devopsId]))[0]).toEqual(hired);
 });
 
-test('a DevOps engineer already on Codex: its request is refused by the runner with the exec tool reason; nothing runs', async () => {
+test('a DevOps engineer already on Codex: its request is refused by the runner with the unknown-version reason; nothing runs', async () => {
   // an engineer put on Codex before the rule (the server no longer lets it move there): the runner's own rule refuses
   await codexAvailable();
   await q(`UPDATE agents SET runtime='codex', model='gpt-6-sol' WHERE id=$1`, [devopsId]);
@@ -193,12 +203,11 @@ test('a DevOps engineer already on Codex: its request is refused by the runner w
   expect(events.map((e) => e.type)).not.toContain('ShiftStarted');
   expect(events.find((e) => e.type === 'ShiftEnded')?.outcome).toBe('rejected');
 
-  // the reason names the unsupported Codex tool form and the guarantees it cannot hold
+  // the mock runner has no Codex program: the runner reads no version and says so, naming the proven ones
   const bodies = await threadBodies(r.thread_id);
-  const refusal = bodies.find((b) => b.includes(EXEC_FORM));
+  const refusal = bodies.find((b) => b.includes('Codex version here is unknown') && b.includes(PROVEN));
   expect(refusal, `thread of the request: ${JSON.stringify(bodies)}`).toBeTruthy();
   expect(refusal).toMatch(GUARANTEES);
-  expect(refusal).toContain('use Claude Code, opencode or the Gemini CLI');
 
   // nothing was held on the workstation for it (no local yes is asked for work the runtime refuses)
   expect(
@@ -211,7 +220,7 @@ test('a DevOps engineer already on Codex: its request is refused by the runner w
   await expect(row).toBeVisible({ timeout: 15_000 });
   const thread = row.getByTestId('devops-thread');
   await expect(thread).toBeVisible();
-  await expect(thread).toContainText('Codex sends its commands as JavaScript to its own exec tool');
+  await expect(thread).toContainText('Codex version here is unknown');
   await page.screenshot({ path: test.info().outputPath('devops-codex-refused.png'), fullPage: true });
 });
 
@@ -237,7 +246,7 @@ test('back on the runtime it was hired on, the same workstation dispatches DevOp
   expect(r.status, `request ${id.slice(0, 8)} on Claude Code`).not.toBe('failed');
   const bodies = await threadBodies(r.thread_id);
   expect(
-    bodies.some((b) => b.includes(EXEC_FORM)),
+    bodies.some((b) => b.includes(PROVEN)),
     JSON.stringify(bodies),
   ).toBe(false);
 });
