@@ -1,8 +1,10 @@
+import type { DeskTurnData } from '@aom/shared';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ChatSegment, groupSegments, liveStatus, segmentsText } from '../../lib/chatSegments.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Button } from '../ui/Button.tsx';
+import { DeskTurnBlock } from './DeskTurnBlock.tsx';
 import { CopyButton, Markdown } from './Markdown.tsx';
 import { ToolGroup } from './ToolRow.tsx';
 
@@ -54,10 +56,13 @@ export function AgentTurn({
   at,
   model,
   live,
+  desk,
   testId = 'chat-message',
   ...rest
 }: {
   name: string;
+  /** What Ada did on the owner's Desk in this turn (read-back lines, the one question). */
+  desk?: DeskTurnData | null | undefined;
   agentId?: string | null | undefined;
   body: string;
   segments?: ChatSegment[] | null | undefined;
@@ -103,6 +108,7 @@ export function AgentTurn({
         ) : hasText ? (
           <Markdown text={body} />
         ) : null}
+        {desk && <DeskTurnBlock desk={desk} />}
         {live && <LiveStatus segments={segments ?? []} startedAt={live.startedAt} />}
       </div>
       {!live && (

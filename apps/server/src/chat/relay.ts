@@ -25,6 +25,7 @@ import {
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import { projectRole } from '../authz/scope.ts';
+import { DESK_TURN_FAILED_BODY, deskTurnData } from '../ceo/desk-chat.ts';
 import { closePendingForTurn } from '../ceo/permissions.ts';
 import { loadCeo } from '../ceo/state.ts';
 import { ownsDevopsMachine, sharesAllowedProject } from '../commands/chats.ts';
@@ -951,7 +952,11 @@ export class ChatRelay {
             authorAgentId: c.agentId,
             kind: 'chat',
             body: turnBody(msg),
-            data: { ...replyData(msg, info, waitedMs), ...segmentData(msg) },
+            data: {
+              ...replyData(msg, info, waitedMs),
+              ...segmentData(msg),
+              ...(turn.mode === 'owner' ? await deskTurnData(tx, turn.id) : {}),
+            },
           },
         },
         actor: agentActor(c.agentId),
@@ -1016,12 +1021,36 @@ export class ChatRelay {
   ): Promise<ChatTerminal | undefined> {
     const turn = await loadTurn(tx, c.chatId);
     if (!turn) return undefined;
+    // What Ada already did on the Desk in this turn stays visible: the read-back is posted even though the turn failed.
+    const desk = turn.mode === 'owner' ? (await deskTurnData(tx, turn.id)).desk : undefined;
+    const deskMessageId = desk ? randomUUID() : undefined;
     // A turn cut off without an answer (not the owner's Stop): once more if it did nothing, else marked not answered.
     const cutOff = turn.mode === 'owner' && msg.error !== 'cancelled' && !!turn.message_id;
     const decision = cutOff ? this.ceoDecision(c, turn) : undefined;
     const online = this.ctx.services.runners.isOnline(c.workstationId);
     const retryId = randomUUID();
     const events: AppendInput[] = [
+      ...(desk && deskMessageId
+        ? [
+            {
+              streamId: streamId.thread(c.threadId),
+              event: {
+                type: 'ThreadMessagePosted' as const,
+                payload: {
+                  threadId: c.threadId,
+                  messageId: deskMessageId,
+                  authorKind: 'agent' as const,
+                  authorAgentId: c.agentId,
+                  kind: 'chat' as const,
+                  body: DESK_TURN_FAILED_BODY,
+                  data: { desk },
+                },
+              },
+              actor: agentActor(c.agentId),
+              scope: orgScope(c.orgId),
+            },
+          ]
+        : []),
       this.shiftEnded(c, msg.error === 'cancelled' ? 'stopped' : 'crashed'),
       this.turnFinished(turn, 'failed', msg.error, decision === 'not_answered' ? { notAnswered: true } : {}),
       ...(await closePendingForTurn(tx, turn)),

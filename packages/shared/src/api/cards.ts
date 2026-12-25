@@ -22,7 +22,7 @@ import { CardChangesSchema } from '../events/card.ts';
 import { CardMcpUsageSchema } from '../mcp/index.ts';
 import { StoredDesignSizingSchema } from '../projects/size-verdict.ts';
 import { CardApprovalSchema } from './approval.ts';
-import { WorkabilitySchema } from './board.ts';
+import { BaWaitSchema, WorkabilitySchema } from './board.ts';
 import { IsoTime } from './common.ts';
 import { SpendBriefSchema } from './costs.ts';
 import { CardQaSchema } from './qa.ts';
@@ -352,6 +352,8 @@ export const CardDetailResponseSchema = z.object({
   canSendToBa: z.boolean().optional(),
   /** Only on the response of "Send to BA": what became of the draft (queued for the BA, or why not). */
   baNotice: z.string().optional(),
+  /** Present while the card's queued BA task waits for a free shift (every BA's workstation is at its limit), and since when. */
+  baWait: BaWaitSchema.optional(),
   /** Only on the response of a move: it was accepted, but something will keep the card from running (unlanded dependencies). */
   moveNotice: z.string().optional(),
   diffStats: DiffStats.nullable().optional(),

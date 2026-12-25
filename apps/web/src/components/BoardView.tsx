@@ -9,6 +9,7 @@ import { ageLabel } from '../lib/time.ts';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { BackoffBadge } from './BackoffBadge.tsx';
 import {
+  BaWaitNotice,
   BlockedReasonNotice,
   BudgetNotice,
   GroupReservationNotice,
@@ -207,6 +208,7 @@ export function CardTile({
       <WaitingOnYouNotice card={card} />
       <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
       <GroupReservationNotice reservation={card.groupReservation} />
+      <BaWaitNotice wait={card.baWait} />
       <BudgetNotice budget={card.budget} projectId={projectId} />
       <HygieneNotice findings={card.hygiene} projectId={projectId} />
       <BackoffBadge backoff={card.backoff} banner />

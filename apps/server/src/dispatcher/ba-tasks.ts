@@ -28,6 +28,7 @@ import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from './ba-agent-sql.ts';
 import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectHeldSql } from './project-hold.ts';
+import type { WaitingWorkOpts } from './waiting-work.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 const OVERRUN_SLACK_MS = 10 * 60_000;
@@ -76,18 +77,24 @@ export async function baTaskPass(
   workstationFull: (workstationId: string) => boolean = () => false,
   /** The local model endpoint limit (default: never held). */
   endpoints: EndpointGate = NO_ENDPOINT_GATE,
+  /** Only these tasks, as the reserved shift (`reservedPass`); the normal pass takes every queued task. */
+  opts: WaitingWorkOpts = {},
 ): Promise<BaTaskDispatch[]> {
   const now = ctx.clock.now();
-  await endStaleShifts(ctx, now);
+  const only = opts.only ?? [];
+  // The normal pass (run in the same dispatcher pass) ends stale shifts and records why a task waits.
+  const normal = only.length === 0;
+  if (normal) await endStaleShifts(ctx, now);
   const onlineSince = new Date(now.getTime() - ONLINE_WINDOW_MS);
   const queued = await rows(
     ctx.pool,
     `SELECT t.* FROM ba_tasks t JOIN projects p ON p.id = t.project_id AND p.status = 'active'
        JOIN organizations po ON po.id = p.org_id AND po.status IN ('trial','active')
       WHERE t.status = 'queued' AND NOT ${projectHeldSql('p', '$1')}
+        AND (cardinality($2::uuid[]) = 0 OR t.id = ANY($2::uuid[]))
       ORDER BY (t.kind = 'batch_intake'), t.created_at,
                (SELECT i.position FROM intake_batch_items i WHERE i.id = t.batch_item_id) NULLS LAST, t.id`,
-    [now],
+    [now, only],
   );
   const started: BaTaskDispatch[] = [];
   const capCache = new Map<string, ProviderCapState>();
@@ -172,6 +179,10 @@ export async function baTaskPass(
     }
     // Whether some BA could work this task now (a busy one counts): decides the fallback below.
     let anyCanWork = false;
+    // BAs that could work it, and those of them held back only by a workstation at its shift limit.
+    let capable = 0;
+    let heldByLimit = 0;
+    let dispatched = false;
     for (const own of bas) {
       const a = effectiveAgentRow(own as typeof own & { runtime: string; model: string });
       const account = accountForAgent(accounts, accountProject, a as never, now);
@@ -190,9 +201,14 @@ export async function baTaskPass(
           continue;
       }
       anyCanWork = true;
+      capable++;
       // Busy now, so the task waits for it: it has the task of this pass already, it works another task, it was
       // refused a shift lately, its computer is at its shift limit, or the runner is not ready yet.
-      if (busy.has(a.id) || skipAgent(a.id) || workstationFull(a.ws_id)) continue;
+      if (busy.has(a.id) || skipAgent(a.id)) continue;
+      if (workstationFull(a.ws_id)) {
+        heldByLimit++;
+        continue;
+      }
       const ident = { runtime: a.runtime, model: a.model, accountKey: account?.key ?? null, orgId: t.org_id };
       if (endpoints.held(a.ws_id, ident)) continue;
       const conn = ctx.services.runners.get(a.ws_id);
@@ -221,6 +237,7 @@ export async function baTaskPass(
                   agentId: a.id,
                   workstationId: a.ws_id,
                   ...(account && account.key !== MAIN_ACCOUNT ? { accountKey: account.key } : {}),
+                  ...(opts.reserved ? { reserved: true } : {}),
                 },
               },
               actor: SYSTEM_ACTOR,
@@ -235,6 +252,7 @@ export async function baTaskPass(
       });
       busy.add(a.id);
       if (!ok) continue;
+      dispatched = true;
       started.push({ taskId: t.id, shiftId, agentId: a.id, workstationId: a.ws_id });
       endpoints.add(a.ws_id, ident);
       const built = await buildBaTaskShiftStart(ctx, t.id, shiftId);
@@ -255,9 +273,37 @@ export async function baTaskPass(
         ]);
         if (cur) await runBaTaskFallback(ctx, tx, cur);
       });
+      continue;
+    }
+    // Why it waits: every BA that could work it is on a workstation at its shift limit. Recorded only on a change.
+    if (normal && !dispatched) {
+      const reason = capable > 0 && heldByLimit === capable ? 'shift_limit' : null;
+      if ((t.wait_reason ?? null) !== reason) await recordWait(ctx, t, reason);
     }
   }
   return started;
+}
+
+async function recordWait(ctx: Ctx, t: Row, reason: 'shift_limit' | null): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const cur = await one(tx, `SELECT wait_reason FROM ba_tasks WHERE id=$1 AND status='queued' FOR UPDATE`, [
+      t.id,
+    ]);
+    if (!cur || (cur.wait_reason ?? null) === reason) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.baTask(t.id),
+          event: { type: 'BaTaskWaiting', payload: { taskId: t.id, reason } },
+          actor: SYSTEM_ACTOR,
+          scope: t.project_id
+            ? projectScope(t.org_id, t.project_id)
+            : { orgId: t.org_id, projectId: null, audience: 'org' },
+        },
+      ],
+      { tx },
+    );
+  });
 }
 
 /**

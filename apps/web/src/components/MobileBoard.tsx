@@ -7,6 +7,7 @@ import { DEFAULT_PRIORITY, priorityLabel, priorityLevel } from '../lib/priority.
 import { stageStyle } from '../lib/stages.ts';
 import { ageLabel } from '../lib/time.ts';
 import {
+  BaWaitNotice,
   BlockedReasonNotice,
   GroupReservationNotice,
   WaitingOnYouNotice,
@@ -117,11 +118,15 @@ function CardRow({
           </div>
           <DesignHeldBadge held={card.designHeld} />
         </Link>
-        {((card.waitingOnYou?.length ?? 0) > 0 || !!card.blockedReason || !!card.groupReservation) && (
+        {((card.waitingOnYou?.length ?? 0) > 0 ||
+          !!card.blockedReason ||
+          !!card.groupReservation ||
+          !!card.baWait) && (
           <div className="px-3 pb-3">
             <WaitingOnYouNotice card={card} />
             <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
             <GroupReservationNotice reservation={card.groupReservation} />
+            <BaWaitNotice wait={card.baWait} />
           </div>
         )}
       </div>

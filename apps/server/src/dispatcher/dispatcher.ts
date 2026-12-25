@@ -43,6 +43,7 @@ import { orderGatePass } from './order-gate.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';
+import { reservedPass } from './waiting-work.ts';
 
 /** Events that make a dispatch pass worthwhile (docs/ARCHITECTURE.md section 9.1). */
 const TRIGGER_TYPES = new Set([
@@ -356,6 +357,19 @@ export class Dispatcher {
       accountKey,
       orgId: row.org_id as string,
     });
+    // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
+    // start counts, so the next pass sees it). An overflow claim takes a slot too.
+    const counted = <T extends { workstationId: string }>(started: T[]): void => {
+      for (const s of started) load.set(s.workstationId, (load.get(s.workstationId) ?? 0) + 1);
+    };
+    const cooling = (agentId: string) => (this.cooldown.get(agentId) ?? 0) > nowMs;
+    // Waiting work that waited too long (a BA task, a question, a DevOps request) gets one reserved shift per
+    // workstation before the cards claim the free slots (GWP-694). With nothing overdue it starts nothing.
+    await this.safely(
+      'reserved',
+      () => reservedPass(this.ctx, cooling, full, slotsFull, endpoints, counted),
+      0,
+    );
     for (const [cardId, p] of [...this.preferred]) {
       if (p.until < nowMs) {
         this.preferred.delete(cardId);
@@ -454,11 +468,6 @@ export class Dispatcher {
     }
     // Every sub-pass below is isolated: a throw in one is logged and the others (and `sendShiftStart` for the claims
     // already made above) still run. Without this a throw released claims that never got their `shift.start`.
-    // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
-    // start counts, so the next pass sees it). An overflow claim takes a slot too.
-    const counted = <T extends { workstationId: string }>(started: T[]): void => {
-      for (const s of started) load.set(s.workstationId, (load.get(s.workstationId) ?? 0) + 1);
-    };
     const overflow = await this.safely(
       'overflow',
       () => this.overflowPass(agents, nowMs, full, accountOf, endpoints),
@@ -466,7 +475,6 @@ export class Dispatcher {
     );
     counted(overflow);
     made.push(...overflow);
-    const cooling = (agentId: string) => (this.cooldown.get(agentId) ?? 0) > nowMs;
     counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, slotsFull), []));
     await this.safely('blocked-questions', () => blockedQuestionPass(this.ctx), undefined);
     counted(await this.safely('question', () => questionPass(this.ctx, cooling, full, endpoints), []));
