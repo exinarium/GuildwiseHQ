@@ -253,6 +253,10 @@ describe('outgoing webhooks: matching, restart, auto-disable and redelivery', ()
     answer = 200;
     hits = [];
     const dId = await pending(id, `now() - interval '5 minutes'`);
+    // A pass started earlier (the previous test's fan-out sends detached) may have made its last claim before this
+    // insert and still be finishing: a kick would return that pass. Let it end, then run a pass that starts after the
+    // insert.
+    await kickWebhookSender(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
     const row = (await q('SELECT status, attempts FROM api_webhook_deliveries WHERE id=$1', [dId]))[0];
     expect(row).toMatchObject({ status: 'delivered', attempts: 1 });
