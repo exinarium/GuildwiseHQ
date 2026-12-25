@@ -483,6 +483,10 @@ export const projectProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'ProjectFullSuiteSet'>).payload;
     await exec(tx, 'UPDATE projects SET full_suite_after_finalize=$2 WHERE id=$1', [p.projectId, p.enabled]);
   },
+  ProjectMergeCheckSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectMergeCheckSet'>).payload;
+    await exec(tx, 'UPDATE projects SET merge_check_enabled=$2 WHERE id=$1', [p.projectId, p.enabled]);
+  },
   ProjectPostMergeUnitsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPostMergeUnitsSet'>).payload;
     await exec(tx, 'UPDATE projects SET post_merge_units=$2 WHERE id=$1', [p.projectId, p.enabled]);

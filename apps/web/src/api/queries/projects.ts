@@ -237,6 +237,18 @@ export function useSetPostMergeUnits(id: string) {
   });
 }
 
+/** "Test before the merge" (the merge check) switch; only the project owner may change it. */
+export function useSetMergeCheck(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => put(`/projects/${id}/merge-check`, { enabled }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
 /** Saves the project's known environment-only failures (never a bug card after a merge). */
 export function useSetPostMergeKnownFailures(id: string) {
   const qc = useQueryClient();

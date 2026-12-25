@@ -25,6 +25,7 @@ import {
   SetFullSuiteRequestSchema,
   SetHighRiskApprovalRequestSchema,
   SetManualQaRequestSchema,
+  SetMergeCheckRequestSchema,
   SetMergePolicyRequestSchema,
   SetOwnerApprovalRequestSchema,
   SetPostMergeKnownFailuresRequestSchema,
@@ -90,6 +91,7 @@ import {
   setFullSuite,
   setHighRiskApproval,
   setManualQa,
+  setMergeCheck,
   setMergePolicy,
   setPostMergeKnownFailures,
   setPostMergeUnits,
@@ -538,6 +540,16 @@ export function projectRoutes(ctx: Ctx) {
           req.params.id,
           req.body.scope,
         );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/merge-check',
+      { schema: { params: IdParamsSchema, body: SetMergeCheckRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setMergeCheck(ctx, a.session.user, req.params.id, req.body.enabled);
         return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },
     );
