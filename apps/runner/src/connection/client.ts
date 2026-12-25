@@ -47,6 +47,8 @@ export function toWsUrl(serverUrl: string): string {
 export const HANDSHAKE_TIMEOUT_MS = 15_000;
 /** After `open`, the server must send `welcome` within this, else the socket is terminated and retried. */
 export const WELCOME_TIMEOUT_MS = 30_000;
+/** A welcome timer that fires at least this late means the runner's own event loop was blocked (only for the log line). */
+const WELCOME_BUSY_MS = 1_000;
 /** A ready connection is dead when nothing was received for this many heartbeat intervals. */
 export const LIVENESS_HEARTBEATS = 3;
 /**
@@ -254,11 +256,10 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
       this.connectedAt = Date.now();
       this.lastRx = Date.now();
       this.clearWelcomeTimer();
-      this.welcomeTimer = setTimeout(() => {
-        if (ws !== this.ws || this.ready) return;
-        this.log.warn('no welcome from the server in time; dropping the connection');
-        ws.terminate();
-      }, this.opts.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS);
+      const welcomeMs = this.opts.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS;
+      const due = Date.now() + welcomeMs;
+      const timer: NodeJS.Timeout = setTimeout(() => this.checkWelcome(ws, timer, due), welcomeMs);
+      this.welcomeTimer = timer;
       this.welcomeTimer.unref?.();
       void this.sendHello(ws);
     });
@@ -422,6 +423,26 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
     setImmediate(() => {
       if (ws !== this.ws || timer !== this.livenessTimer || this.lastRx > since) return;
       this.log.warn(line);
+      ws.terminate();
+    });
+  }
+
+  /**
+   * The welcome deadline passed. A timer that fires late means the runner's own event loop was blocked, and the welcome
+   * may already wait in the socket: the drop is decided after one turn of the loop, so frames already received are read
+   * (and the welcome handled) first. A server that sends no welcome is still dropped, one turn later than the deadline.
+   * This relies on frames being delivered synchronously (no permessage-deflate on the runner gateway).
+   */
+  private checkWelcome(ws: WebSocket, timer: NodeJS.Timeout, due: number): void {
+    if (ws !== this.ws || timer !== this.welcomeTimer || this.ready) return;
+    const lateMs = Date.now() - due;
+    if (lateMs >= WELCOME_BUSY_MS)
+      this.log.warn(
+        `the runner was busy for ${lateMs} ms (event loop blocked) while waiting for the welcome; reading what has arrived before deciding`,
+      );
+    setImmediate(() => {
+      if (ws !== this.ws || timer !== this.welcomeTimer || this.ready) return;
+      this.log.warn('no welcome from the server in time; dropping the connection');
       ws.terminate();
     });
   }
