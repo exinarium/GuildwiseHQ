@@ -19,9 +19,9 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await q('UPDATE device_keys SET revoked_at = now() WHERE user_id=$1 AND revoked_at IS NULL', [userId]).catch(
-    () => undefined,
-  );
+  await q('UPDATE device_keys SET revoked_at = now() WHERE user_id=$1 AND revoked_at IS NULL', [
+    userId,
+  ]).catch(() => undefined);
   await q('UPDATE user_passkeys SET removed_at=now() WHERE user_id=$1 AND removed_at IS NULL', [userId]);
   await pool.end();
 });
@@ -83,9 +83,10 @@ test('add a watch with a passkey, see the key once, renew with a passkey step-up
   await expect(p.getByTestId('watch-secret')).toHaveCount(0);
 
   // Renew (passkey step-up): the expiry moves out.
-  await q(`UPDATE device_keys SET expires_at = now() + interval '2 days' WHERE user_id=$1 AND revoked_at IS NULL`, [
-    userId,
-  ]);
+  await q(
+    `UPDATE device_keys SET expires_at = now() + interval '2 days' WHERE user_id=$1 AND revoked_at IS NULL`,
+    [userId],
+  );
   await p.reload();
   await p.getByTestId('watch-renew').click();
   await expect(p.getByTestId('watch-renewed')).toBeVisible();
