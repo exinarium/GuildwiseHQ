@@ -41,6 +41,7 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { assertOrder, currentPrerequisites, orderAuthor, orderNotes } from './card-order.ts';
 import { needsRepoScoping, singleRepoDefault } from './card-repo.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { dependentsDecisionEvents } from './dependency-decisions.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { integrationTestsDefault, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
 import { openLoopAlerts } from './loop-breaker.ts';
@@ -1178,9 +1179,13 @@ export async function cancelCardIn(
       );
     }
   }
+  // Cards that depend on this one wait for Ada's (or the owner's) decision; appended before the cancellation so the
+  // dispatcher and the held designs never see the dependency as landed without it.
+  const dependents = await dependentsDecisionEvents(ctx, tx, card, opts);
   await ctx.store.append(
     [
       ...releaseEvents(card, user.id, 'manual'),
+      ...dependents,
       {
         streamId: streamId.card(card.id),
         event: {

@@ -1741,6 +1741,33 @@ export const CardRestackResultSchema = z.union([
 ]);
 export type CardRestackResult = z.infer<typeof CardRestackResultSchema>;
 
+/**
+ * `card.rebuild` (a cancelled dependency): the runner rebuilds the branch of a card built on the cancelled card's branch on
+ * origin's working branch without that card's commit `withoutSha` (only the card's own commits after it are replayed). On
+ * a conflict the branch starts again from the working branch and the old head is kept under a local backup ref; the card's
+ * own commits are listed as `kept`. The branch never keeps `withoutSha`: the runner verifies it.
+ */
+export const CardRebuildPayloadSchema = CardRestackPayloadSchema.omit({ onto: true }).extend({
+  decisionId: z.uuid(),
+  withoutSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+});
+export type CardRebuildPayload = z.infer<typeof CardRebuildPayloadSchema>;
+
+/** `command.result.result` of `card.rebuild`. */
+export const CardRebuildResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    outcome: z.enum(['rebased', 'reset']),
+    headFrom: z.string(),
+    headTo: z.string(),
+    /** The card's own commits (subjects) to redo after a reset. */
+    kept: z.array(z.string()),
+  }),
+  z.object({ ok: z.literal(false), busy: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+export type CardRebuildResult = z.infer<typeof CardRebuildResultSchema>;
+
 export const RunnerCommandNameSchema = z.enum([
   'agent.wipe',
   'worktree.remove',
@@ -1784,6 +1811,8 @@ export const RunnerCommandNameSchema = z.enum([
   'pr_review.run',
   /** Build ahead: update a card built on another card's branch onto that card's new head, or onto the working branch. */
   'card.restack',
+  /** A cancelled dependency: rebuild a card's branch on the working branch without the cancelled card's commit. */
+  'card.rebuild',
   /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
   'project.plan',
   'project.plan.cancel',
@@ -1956,6 +1985,7 @@ export const CommandPayloadSchemas = {
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
   'card.restack': CardRestackPayloadSchema,
+  'card.rebuild': CardRebuildPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
   'devops.closed': z.object({
     requestId: z.uuid(),

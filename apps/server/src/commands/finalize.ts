@@ -247,10 +247,17 @@ export async function orderGateRefusal(
   db: Queryable,
   card: Row,
 ): Promise<{
-  code: 'stacked_unlanded' | 'waits_for_dependency' | 'dependency_recheck_due';
+  code: 'dependency_decision_open' | 'stacked_unlanded' | 'waits_for_dependency' | 'dependency_recheck_due';
   message: string;
 } | null> {
   const g = await orderGate(db, card as { id: string });
+  if (g.decisions.length)
+    return {
+      code: 'dependency_decision_open',
+      message: `${card.ref} waits for a decision on cancelled ${g.decisions.map((d) => d.cancelledRef).join(', ')}${
+        g.decisions.some((d) => d.state === 'rebuild_pending') ? ' (its branch is being rebuilt without that code)' : ''
+      }: it does not merge until then`,
+    };
   if (g.stackedOn)
     return {
       code: 'stacked_unlanded',

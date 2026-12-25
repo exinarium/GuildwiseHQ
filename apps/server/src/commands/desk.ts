@@ -80,6 +80,8 @@ import { resolveTimedOutTwice } from './pr-size-check.ts';
 import { resolveRepoCreateIn, retryRepoCreateIn } from './repo-create.ts';
 import { resolveSizeExceptionIn } from './size-exception.ts';
 import { testerLoopAnswered } from './tester-loop.ts';
+import { cancelCardIn } from './cards.ts';
+import { dependencyCancelledAnswered, requestBranchRebuild } from './dependency-decisions.ts';
 import { resolveVaultConflictIn } from './vaults.ts';
 import { environmentRequestEvents } from './workstation-setup.ts';
 
@@ -302,6 +304,26 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       author: { kind: 'user', userId: user.id },
     });
+    // A cancelled dependency: drop it, rebuild the card without its code, wait for a replacement, or cancel the card.
+    await dependencyCancelledAnswered(
+      ctx,
+      tx,
+      item,
+      req.optionId,
+      req.answer,
+      {
+        user,
+        actor: userActor(user.id),
+        author: { kind: 'user', userId: user.id },
+        by: { kind: 'user', userId: user.id },
+      },
+      {
+        cancel: async (b, reason) => {
+          await cancelCardIn(ctx, tx, user, b, reason);
+        },
+        rebuild: (b, decision) => requestBranchRebuild(ctx, tx, b, decision, userActor(user.id)),
+      },
+    );
     // A card escalation (parked loop, repeated question, conflict, stop-loss): to the BA or cancel the card.
     await cardEscalationAnswered(ctx, tx, item, req.optionId, req.answer, {
       user,

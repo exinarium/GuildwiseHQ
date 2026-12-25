@@ -1,0 +1,76 @@
+import type { EventOf, EventType } from '@aom/shared';
+import { exec } from '../db/sql.ts';
+import type { Projector, StoredEvent } from '../eventstore/types.ts';
+
+const ev = <T extends EventType>(e: StoredEvent): EventOf<T> => e.event as EventOf<T>;
+
+/**
+ * Decisions on a cancelled dependency (`dependency_decisions`): one row per (dependent card, cancelled card). The row
+ * holds the dependent card while it is open or its branch rebuild is pending (dispatcher `decisionHoldSql`).
+ */
+export const dependencyDecisionProjectors: Record<string, Projector> = {
+  DependencyDecisionOpened: async (tx, e) => {
+    const p = ev<'DependencyDecisionOpened'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO dependency_decisions (id, org_id, project_id, card_id, cancelled_card_id, dep_kind, built_on_sha,
+                                         via_card_id, state, opened_at)
+       SELECT $1, c.org_id, c.project_id, c.id, $3, $4, $5, $6, $7, $8 FROM cards c WHERE c.id = $2
+       ON CONFLICT DO NOTHING`,
+      [
+        p.decisionId,
+        p.cardId,
+        p.cancelledCardId,
+        p.kind,
+        p.builtOnSha,
+        p.viaCardId,
+        p.exclusionOnly ? 'superseded' : 'open',
+        e.createdAt,
+      ],
+    );
+  },
+
+  DependencyDecisionTaken: async (tx, e) => {
+    const p = ev<'DependencyDecisionTaken'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET state='decided', choice=$2, replacement_card_id=$3, decided_by=$4::jsonb,
+              decided_at=$5
+        WHERE id=$1`,
+      [p.decisionId, p.choice, p.replacementCardId ?? null, JSON.stringify(p.by), e.createdAt],
+    );
+  },
+
+  DependencyDecisionSuperseded: async (tx, e) => {
+    const p = ev<'DependencyDecisionSuperseded'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET state='superseded', decided_at=$2,
+              rebuild_state = CASE WHEN rebuild_state = 'pending' THEN NULL ELSE rebuild_state END
+        WHERE id=$1 AND state='open'`,
+      [p.decisionId, e.createdAt],
+    );
+  },
+
+  CardBranchRebuildRequested: async (tx, e) => {
+    const p = ev<'CardBranchRebuildRequested'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET rebuild_state='pending', rebuild_requested_at=$2 WHERE id=$1`,
+      [p.decisionId, e.createdAt],
+    );
+  },
+
+  CardBranchRebuilt: async (tx, e) => {
+    const p = ev<'CardBranchRebuilt'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET rebuild_state=$2, rebuild_result=$3::jsonb WHERE id=$1`,
+      [
+        p.decisionId,
+        p.outcome === 'failed' ? 'failed' : 'done',
+        JSON.stringify({ outcome: p.outcome, head: p.head ?? null, kept: p.kept, error: p.error ?? null }),
+      ],
+    );
+  },
+};

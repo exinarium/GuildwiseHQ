@@ -121,6 +121,13 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     `DELETE FROM card_dependencies WHERE card_id IN (${cards}) OR depends_on_card_id IN (${cards})`,
     P,
   );
+  await exec(
+    tx,
+    `DELETE FROM dependency_decisions
+      WHERE card_id IN (${cards}) OR cancelled_card_id IN (${cards}) OR via_card_id IN (${cards})
+         OR replacement_card_id IN (${cards})`,
+    P,
+  );
   // A sub-workflow run links two cards (possibly of two projects) and has no nullable key: the link goes when either
   // side does (archiving the project already ended its children and released their parents).
   await exec(

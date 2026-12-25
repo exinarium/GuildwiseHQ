@@ -11,6 +11,15 @@ import { type Queryable, rows } from '../db/sql.ts';
 export const landedSql = (dc = 'dc'): string =>
   `(${dc}.status IN ('done','cancelled') OR ${dc}.merged_into_working_at IS NOT NULL)`;
 
+/**
+ * SQL: card `c` has an undecided cancelled dependency, or a branch rebuild without that card's commit is in flight
+ * (`dependency_decisions`, migration 3074). It holds the card at every agent stage, planning included, and every landing
+ * path refuses it. Independent of landedSql: a cancelled dependency still counts as landed for everything else.
+ */
+export const decisionHoldSql = (c = 'c'): string =>
+  `EXISTS (SELECT 1 FROM dependency_decisions xdd WHERE xdd.card_id = ${c}.id
+             AND (xdd.state = 'open' OR xdd.rebuild_state = 'pending'))`;
+
 export interface DependencyState {
   id: string;
   ref: string;
@@ -193,6 +202,8 @@ export interface OrderGate {
   waitingFor: DependencyState[];
   /** Dependencies that landed with code after the card was last verified (built ahead): it is checked again first. */
   recheck: DependencyState[];
+  /** Cancelled dependencies whose decision is open, or whose branch rebuild is in flight: the card may not land. */
+  decisions: { cancelledRef: string; state: 'open' | 'rebuild_pending' }[];
 }
 
 /** The gate for a card about to land (every landing path asserts it): what it still waits for and what it must re-check. */
@@ -212,7 +223,21 @@ export async function orderGate(db: Queryable, card: { id: string }): Promise<Or
     [card.id],
   );
   const stackedOn = stack[0] ? { ref: stack[0].ref, sha: stack[0].sha ?? null } : null;
-  return { stackedOn, waitingFor, recheck: deps.filter((d) => dueIds.has(d.id)) };
+  const decisions = await rows<{ ref: string; state: string }>(
+    db,
+    `SELECT a.ref, x.state FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
+      WHERE x.card_id = $1 AND (x.state = 'open' OR x.rebuild_state = 'pending') ORDER BY a.number`,
+    [card.id],
+  );
+  return {
+    stackedOn,
+    waitingFor,
+    recheck: deps.filter((d) => dueIds.has(d.id)),
+    decisions: decisions.map((d) => ({
+      cancelledRef: d.ref,
+      state: d.state === 'open' ? ('open' as const) : ('rebuild_pending' as const),
+    })),
+  };
 }
 
 /** "GWP-1, GWP-2" for a list of dependencies. */

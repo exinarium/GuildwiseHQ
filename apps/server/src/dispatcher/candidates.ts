@@ -6,7 +6,7 @@ import {
 } from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
-import { actsAsSql, holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
+import { actsAsSql, decisionHoldSql, holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
 import { projectHeldSql } from './project-hold.ts';
 import { stackDispatchSql, stackExemptSql } from './stack.ts';
 
@@ -305,6 +305,9 @@ WHERE c.status = 'queued'
                     AND c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL
                     AND EXISTS (SELECT 1 FROM workstation_capabilities wc
                                  WHERE wc.workstation_id = $6 AND '${READONLY_DESIGN_CAPABILITY}' = ANY (wc.capabilities))))
+  -- A card whose dependency was cancelled waits at every stage until Ada or the owner decides how it goes on, and while
+  -- its branch is rebuilt without that card's commit (dependency_decisions; dependencies.ts decisionHoldSql).
+  AND NOT ${decisionHoldSql('c')}
   -- A card built on another card's branch (build ahead) never goes to Finalize, and works only while it is up to date
   -- with that card's reviewed head (dispatcher/stack.ts).
   AND ${stackDispatchSql('c')}
