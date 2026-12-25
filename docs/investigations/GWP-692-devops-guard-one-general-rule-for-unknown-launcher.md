@@ -730,6 +730,20 @@ plan. There are no E2E spec changes.
 - **Double messages.** An R1 refusal of a known rule wraps the inner reason. Tests assert the wrap only through
   `toMatch`.
 
+## 13. As built
+
+- The guard-limits page (R6) is [docs/security/devops-guard-limits.md](../security/devops-guard-limits.md).
+- Built: R1 (`generalVerdict`, bounds), R2 (`DATA_ONLY`, plus cp/mv/ln, whose writes the write rules judge),
+  `KNOWN_TAIL` (without `blkdiscard`: the disk rule refuses it first), install forms with apt `-o` hooks and the npm-likes'
+  `--script-shell`, R3 (`lldbStep`, `capshVerdict`, `expectVerdict`, the loader's `--preload`/`--audit`), R4 (start-up
+  files including `~/.perfconfig`; LD_PRELOAD, LD_AUDIT, VALGRIND_OPTS, VALGRIND_LIB, PERF_CONFIG, PERF_EXEC_PATH;
+  `systemctl --user`, `loginctl enable-linger`), R5 (`${X@P}`, fed input to `script -c`, `screen`, `tmux attach`).
+- `mkdir` of a start-up folder is left to the folder rules (gate-fixes-5 pins `path_denied` for it); writing a file
+  there is `runs_later`.
+- Not built in this change: git's own exec places (7.4) and the command-valued variables (`PAGER`, `GIT_SSH_COMMAND`,
+  … in 7.2). They are listed as a gap on the limits page.
+- No existing test expectation changed.
+
 ## Appendix A: draft of `docs/security/devops-guard-limits.md` (R6)
 
 The builder commits this text as `docs/security/devops-guard-limits.md`, edited only for facts that changed on the

@@ -1,0 +1,68 @@
+# What the DevOps guard is for, and what it cannot see
+
+## What it is for
+
+The DevOps guard reads every shell command of a DevOps session before it runs (`classifyCommand` in
+`apps/runner/src/devops/guard.ts`, used by the Claude Code hook, the guard shell of the boxes, and the OpenCode,
+Gemini and Codex adapters). It catches a command that does one of these:
+
+- leaves the workstation (ssh, cloud and cluster tools);
+- needs root or changes users and disks;
+- deletes outside the worktrees and data folders;
+- touches protected branches, the card worktrees, app repositories or the local approval settings;
+- installs, uses Docker or writes outside the allowed folders while those switches are off;
+- prepares something that runs later, outside the session (schedules, user services, start-up files of gdb, lldb,
+  valgrind, perf, screen and tmux, `LD_PRELOAD`-like variables);
+- hides any of the above in a form the guard cannot read.
+
+Its answer is a refusal with a reason, or an approval ask on the Desk.
+
+The guard judges command text. It is a fast first layer that explains itself. It is not the security boundary.
+
+## How it reads commands
+
+- Known programs have rules of their own: git, gh, docker, rsync, rm, find, shells, eval, the wrappers (env, nohup,
+  timeout, xargs, …), the launchers (gdb, lldb, valgrind, perf, capsh, expect, …), systemctl, tmux and screen.
+- Any other program gets the general rule: each run of its arguments (`zz ssh host`: `ssh host`), and the text of each
+  argument (`zz -c 'ssh host'`, `zz --run="ssh host"`), is judged as a command. If any of them would be refused, the
+  whole command is refused with the inner rule, and the reason names the program and the inner command.
+- A short list of programs whose arguments are only data (`DATA_ONLY`: echo, grep, ls, cat, …) is free from the
+  general rule. A program is on it only if no argument can make it start a command.
+- The operands of an install (`apt-get install -y ssh`) are package names, not commands.
+- A command the guard cannot read is refused, never guessed. The general rule is bounded (512 arguments, 3 nested
+  argument texts, 4000 judgements per line); over a bound is refused.
+
+## What it cannot see, and what holds then
+
+| Gap | Example | What still holds |
+|---|---|---|
+| Programs that read their commands from files written earlier, or downloaded at run time | `bash ./deploy.sh`, `make deploy`, `npm run x`, `python x.py`, `expect x.exp`, git hooks | The box: an empty root, the egress allowlist (registries, the project's git remotes, approved deploy hosts), no root, no set-uid, no Docker socket. Secrets are not in the box except the outer box's read-only `~/.ssh`. |
+| Code in another language | `python -c`, `node -e`, `perl -e`, `awk 'BEGIN{system(…)}'`, `sed 's/…/…/e'`, gdb/lldb python, psql meta-commands | The same box. The general rule still catches the parts that read as shell (`sed '1e ssh h'`, `psql -c '\! ssh h'`). |
+| Binaries compiled or downloaded during the session | `go build -o x && ./x` | The box. Installs and downloads only reach the registry and allowlisted hosts. |
+| Input fed to a program that is not a shell or a session tool | `echo 'ssh h' \| zz` | The box. Shells, `script`, `screen`, `tmux`, `expect`, `gdb`, `lldb` and `crontab` are judged. |
+| Arguments the general rule cannot read (variables with unknown values, substitutions) given to an unknown launcher | `zz "$CMD" host` | The box. A variable as the command word itself is refused (`command_unknown`). |
+| A refused name among the data of an unknown program | `man ssh`, `dpkg -s sudo` | Not a gap but the other side: such lines are refused (strict). The reason names the inner command; an off-workstation, install or Docker refusal can be approved as the exact line. |
+| git's own places that run a command | `git -c core.sshCommand=…`, `git rebase --exec`, `alias.x=!…`, command-valued variables such as `PAGER` | The box and the egress allowlist. A refusal for these is planned as a follow-up. |
+| Hosts reachable in the outer box | Any code above reaching an approved deploy host or a git remote with `~/.ssh` | The host list is the owner's: only remotes and hosts that had an approved deploy. Every command is in the DevOps audit. |
+| Container contents | `docker run img …` | The Docker switch (the owner's), the runner's Docker gatekeeper, the box without the socket in the inner box. |
+| Sessions without the box (a workstation where DevOps runs unboxed) | Any row above | The guard alone for the rows above. Plus the missing credentials (no cloud or cluster keys are handed to the session) and the owner's approval for every switch and off-workstation step. |
+
+## Found later, and already stopped by the box
+
+When a later find is already stopped by the box, it is added here as a note. It does not need a new card.
+
+- `at` and `batch`: set-uid/set-gid helpers, and the box runs with no_new_privs, so the job is never queued. The guard
+  refuses them too (`runs_later`).
+- User systemd units and timers, `systemctl --user`, `systemd-run --user`, `loginctl enable-linger`, D-Bus calls to the
+  user manager (`busctl`, `gdbus`): `/run/user/<uid>` and `~/.config/systemd` are not in the box. The guard refuses
+  the readable forms too.
+- `crontab` installs: set-gid, so they fail in the box. The guard refuses them too (`runs_later`).
+
+## The rule for the future
+
+A new way to run a hidden command is handled like this:
+
+- If it is a program with no rules, the general rule already covers it. Add a test row, no new code.
+- If it needs a parser (it reads a command from an option the general rule cannot read, or it hides text another way),
+  write a card.
+- If the box already stops it, add a note in the list above. Do not write a card.
