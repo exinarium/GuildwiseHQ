@@ -3195,7 +3195,7 @@ export class ShiftSupervisor {
     // The project's code graph: a short, fenced "Graph context" for the card's own words (the holdout arm gets none).
     if (msg.kind === 'card') {
       const card = (s.brief ?? msg.brief).card;
-      const section = this.deps
+      const section = await this.deps
         .graph?.()
         ?.briefSection(msg.graph, { title: card.title, fields: card.fields });
       if (section) {
@@ -4981,7 +4981,7 @@ export class ShiftSupervisor {
               ok: false,
               error: 'the code graph is not available on this workstation',
             } as IpcRpcResponse;
-          const r = g.rpc(req.method, req.params, s.msg.graph);
+          const r = await g.rpc(req.method, req.params, s.msg.graph);
           if (r.ok)
             s.counter?.onGraphVerb(
               Buffer.byteLength(String((r.result as { text?: string } | undefined)?.text ?? '')),

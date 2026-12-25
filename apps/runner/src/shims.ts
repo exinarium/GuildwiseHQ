@@ -36,15 +36,37 @@ export function selfCommand(script: 'aom' | 'mock-agent' | 'aom-runner' | 'graph
         : script === 'graph-worker'
           ? join(here, 'graph', 'worker.ts')
           : join(here, 'adapters', 'mock-agent.ts');
+  const hook = tsxHook();
+  return hook ? [process.execPath, '--import', hook, src] : ['tsx', src];
+}
+
+/**
+ * tsx's ESM import hook (a file URL), or null when tsx is not installed. tsx registered as an import hook, not its CLI:
+ * the CLI opens an IPC socket (a unix socket in the temp folder) that a sandbox without unix sockets refuses, which
+ * crashed every script started this way.
+ */
+function tsxHook(): string | null {
   try {
     const pkg = createRequire(import.meta.url).resolve('tsx/package.json');
-    // tsx registered as an import hook, not its CLI: the CLI opens an IPC socket (a unix socket in the temp folder) that a
-    // sandbox without unix sockets refuses, which crashed every script started this way.
-    const hook = pathToFileURL(join(dirname(pkg), 'dist', 'esm', 'index.mjs')).href;
-    return [process.execPath, '--import', hook, src];
+    return pathToFileURL(join(dirname(pkg), 'dist', 'esm', 'index.mjs')).href;
   } catch {
-    return ['tsx', src];
+    return null;
   }
+}
+
+/**
+ * How to start one of the runner's own worker threads. Bundled (`dist/<name>.mjs` next to this file): the file itself.
+ * From source (dev, vitest): the TypeScript entry with tsx's import hook in the worker's `execArgv`.
+ */
+export function selfWorker(name: 'graph-index-worker'): { url: URL; execArgv: string[] } {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const bundled = join(here, `${name}.mjs`);
+  if (existsSync(bundled)) return { url: pathToFileURL(bundled), execArgv: [] };
+  const hook = tsxHook();
+  return {
+    url: pathToFileURL(join(here, 'graph', 'index-worker.ts')),
+    execArgv: hook ? ['--import', hook] : [],
+  };
 }
 
 const q = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`;
