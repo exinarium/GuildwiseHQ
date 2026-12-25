@@ -1,14 +1,26 @@
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { lookupBin } from '../src/adapters/bin-lookup.ts';
 import { binHome } from './bin-home.ts';
 
+// R3 checks owners up to `/`: in a sandbox that leaves root unmapped, read the overflow owner as root (see userns-root.ts)
+vi.mock('node:fs', async (importOriginal) =>
+  (await import('./userns-root.ts')).overflowOwnerAsRoot(await importOriginal<typeof import('node:fs')>()),
+);
+
 const uid = process.geteuid?.() ?? null;
 
+/** R3's reason for an entry `bad` in the chain of `p` (the text of bin-lookup.ts). */
+const swapped = (bad: string, p: string): string =>
+  `${bad} is writable by group or others, or belongs to another user, so ${p} could be swapped: fix its permissions (for example an npm prefix under ~/.local)`;
+
 /** `<home>/lib/claude.exe` (the real install) and `<home>/bin/claude` (the PATH link). */
-function install(home = binHome(), mode = 0o755): { home: string; real: string; link: string; bin: string } {
+function install(
+  home = binHome(),
+  mode = 0o755,
+): { home: string; real: string; link: string; bin: string; lib: string } {
   const lib = join(home, 'lib');
   const bin = join(home, 'bin');
   mkdirSync(lib, { recursive: true, mode: 0o755 });
@@ -18,7 +30,7 @@ function install(home = binHome(), mode = 0o755): { home: string; real: string; 
   chmodSync(real, mode);
   const link = join(bin, 'claude');
   symlinkSync(real, link);
-  return { home, real, link, bin };
+  return { home, real, link, bin, lib };
 }
 
 describe('runner-bare-bin: lookupBin', () => {
@@ -87,17 +99,23 @@ describe('runner-bare-bin: lookupBin', () => {
 
   it('R3: a group-writable file or parent folder is refused', () => {
     const i = install();
-    chmodSync(join(i.home, 'lib'), 0o775);
+    chmodSync(i.lib, 0o775);
     const r = lookupBin('claude', i.bin, { uid });
     expect(!r.ok && r.reason).toMatch(/writable by group or others/);
-    chmodSync(join(i.home, 'lib'), 0o755);
+    // lib is not in the link's chain: the real path's chain names it
+    expect(r).toEqual({ ok: false, reason: swapped(i.lib, i.real) });
+    chmodSync(i.lib, 0o755);
     chmodSync(i.bin, 0o777);
     expect(lookupBin('claude', i.bin, { uid }).ok).toBe(false);
+    expect(lookupBin('claude', i.bin, { uid })).toEqual({ ok: false, reason: swapped(i.bin, i.link) });
     chmodSync(i.bin, 0o755);
     chmodSync(i.real, 0o775);
     expect(lookupBin('claude', i.bin, { uid }).ok).toBe(false);
+    // the first entry of the link's chain is stat-ed through the link, so the group-writable file is named as the link
+    expect(lookupBin('claude', i.bin, { uid })).toEqual({ ok: false, reason: swapped(i.link, i.link) });
     chmodSync(i.real, 0o755);
     expect(lookupBin('claude', i.bin, { uid }).ok).toBe(true);
+    expect(lookupBin('claude', i.bin, { uid })).toEqual({ ok: true, path: i.link, real: i.real });
   });
 
   it.skipIf(uid === null || uid === 0)(
@@ -120,5 +138,6 @@ describe('runner-bare-bin: lookupBin', () => {
     // the same tree judged as if the runner were a different uid: every entry the test user owns is foreign
     const r = lookupBin('claude', i.bin, { uid: (uid as number) + 1 });
     expect(!r.ok && r.reason).toMatch(/another user/);
+    expect(r).toEqual({ ok: false, reason: `${i.link} belongs to another user` });
   });
 });
