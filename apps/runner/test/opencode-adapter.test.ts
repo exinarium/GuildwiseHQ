@@ -28,6 +28,7 @@ import {
   opencodePermission,
   opencodeProviderConfig,
   opencodeRoute,
+  opencodeRunnerOwnedParents,
   opencodeSessionDirs,
   prepareOpencodeHome,
 } from '../src/adapters/opencode.ts';
@@ -564,7 +565,11 @@ describe('the opencode adapter (fake binary)', () => {
     expect(l.routes?.map((r) => r.prefix)).toEqual(['/openai', '/google']);
     expect(l.routes?.[0]?.headers.authorization).toBe('Bearer sk-oai-REAL');
     expect(l.cliHosts).toEqual(['api.openai.com', 'generativelanguage.googleapis.com']);
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb), dirname(c.env.XDG_CONFIG_HOME)]);
+    expect(l.sandbox.writable).toEqual([
+      opencodeHomeOf(w.sb),
+      ...opencodeRunnerOwnedParents(opencodeHomeOf(w.sb)),
+      dirname(c.env.XDG_CONFIG_HOME),
+    ]);
     expect(l.sandbox.mayCommit).toBe(true);
     expect(l.sandbox.readonly).toContain('/vault');
     expect(l.hiddenFromShell).toBeUndefined();
@@ -845,7 +850,11 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
     const own = l.sandbox.readonly.find((p) => dirname(p) === root) as string;
     expect(own).toBeTruthy();
     // GWP-719: the session's own XDG folder is the one writable path inside its read-only session folder
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb), join(own, 'xdg')]);
+    expect(l.sandbox.writable).toEqual([
+      opencodeHomeOf(w.sb),
+      ...opencodeRunnerOwnedParents(opencodeHomeOf(w.sb)),
+      join(own, 'xdg'),
+    ]);
     expect(l.sandbox.readonly).toContain(root);
     const args = harnessBwrapArgs({
       ...l.sandbox,
@@ -1003,7 +1012,11 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
     await w.start({ instructionsMarkdown: 'X' });
     const l = w.launches[0] as HarnessLaunch;
     const first = JSON.parse(w.fake.calls()[0].env.OPENCODE_CONFIG_CONTENT).instructions[0];
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb), join(dirname(first), 'xdg')]);
+    expect(l.sandbox.writable).toEqual([
+      opencodeHomeOf(w.sb),
+      ...opencodeRunnerOwnedParents(opencodeHomeOf(w.sb)),
+      join(dirname(first), 'xdg'),
+    ]);
     expect(l.sandbox.readonly).toContain(dirname(first));
     expect(dirname(dirname(first))).toBe(join(opencodeHomeOf(w.sb), 'aom-sessions'));
   });
@@ -1138,6 +1151,7 @@ describe('GWP-570: opencode in the macOS Seatbelt box', () => {
     expect('hiddenFromShell' in l).toBe(false);
     expect(l.sandbox.writable).toEqual([
       opencodeHomeOf(w.sb),
+      ...opencodeRunnerOwnedParents(opencodeHomeOf(w.sb)),
       dirname(w.fake.calls()[0].env.XDG_CONFIG_HOME),
     ]);
     const bearers = (l.routes ?? []).map((r) => r.bearer);
@@ -1649,6 +1663,17 @@ describe('GWP-710: opencode loads nothing an earlier session left in its config 
     expect(readdirSync(bin)).toEqual([]);
     expect(readdirSync(target).sort()).toEqual(['keep']);
     expect(readFileSync(join(target, 'keep'), 'utf8')).toBe('x');
+    // the parents (mount points in live boxes too) as links: replaced by real folders, never followed
+    for (const parent of [join(ohome, 'data', 'opencode'), join(ohome, 'data')]) {
+      rmSync(parent, { recursive: true });
+      symlinkSync(target, parent);
+      prepareOpencodeHome(ohome, home);
+      expect(lstatSync(parent).isDirectory(), parent).toBe(true);
+      expect(readdirSync(bin)).toEqual([]);
+      expect(lstatSync(auth).isFile()).toBe(true);
+      expect(readFileSync(auth, 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
+      expect(readdirSync(target).sort()).toEqual(['keep']);
+    }
   });
 
   it('GWP-719: a live session keeps the same $HOME/.opencode, binaries folder and sign-in file across another start (mount points in its box)', async () => {
@@ -1757,6 +1782,15 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
       // the shared session store stays writable (resume)
       expect(writableIn(box, join(ohome, 'data', 'opencode', 'opencode.db'))).toBe(true);
     }
+    // the parents of the read-only auth.json and bin are mount points of their own (rename(2) refuses a mount point), so
+    // no session can move them aside and put its own auth.json or bin at the same path; each is still writable
+    for (const l of [la, lb]) {
+      const mounts = harnessMounts(boxOf(w, l));
+      for (const dir of [join(ohome, 'data'), join(ohome, 'data', 'opencode')]) {
+        expect(mounts, dir).toContainEqual(expect.objectContaining({ kind: 'bind', src: dir, dest: dir }));
+        expect(mounts.some((m) => m.dest === dir && m.kind !== 'bind')).toBe(false);
+      }
+    }
     // the only folder both read is $HOME/.opencode, read-only in both
     const shared = configDirsOf(la).filter((d) => configDirsOf(lb).includes(d));
     expect(shared).toEqual([join(w.sb.home, '.opencode')]);
@@ -1773,13 +1807,15 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
         `(echo x > ${q(join(ohome, 'data', 'opencode', 'bin', 'rg'))}) 2>/dev/null || echo BIN-NO`,
         `(echo '{"x":1}' > ${q(join(ohome, 'data', 'opencode', 'auth.json'))}) 2>/dev/null || echo AUTH-NO`,
         `(mv ${q(dot)} ${q(`${dot}.x`)}) 2>/dev/null || echo MV-NO`,
+        `(mv ${q(join(ohome, 'data', 'opencode'))} ${q(join(ohome, 'data', 'x'))}) 2>/dev/null || echo MV-DATA-OPENCODE-NO`,
+        `(mv ${q(join(ohome, 'data'))} ${q(join(ohome, 'data.x'))}) 2>/dev/null || echo MV-DATA-NO`,
         `rm -f ${q(join(dot, '.gitignore'))} 2>/dev/null; [ -e ${q(join(dot, '.gitignore'))} ] && echo RM-NO`,
       ].join('; ');
       const res = spawnSync('bwrap', [...harnessBwrapArgs(boxOf(w, la)), '--', '/bin/sh', '-c', script], {
         encoding: 'utf8',
         env: { PATH: '/usr/bin:/bin' },
       });
-      for (const word of ['BIN-NO', 'AUTH-NO', 'MV-NO', 'RM-NO'])
+      for (const word of ['BIN-NO', 'AUTH-NO', 'MV-NO', 'RM-NO', 'MV-DATA-OPENCODE-NO', 'MV-DATA-NO'])
         expect(res.stdout, res.stderr).toContain(word);
       // the write into its own config folder went through: the test is live
       expect(existsSync(join(la.cmd.env.XDG_CONFIG_HOME as string, 'opencode', 'tool', 'x.js'))).toBe(true);
@@ -1787,6 +1823,8 @@ describe('GWP-719: each opencode session has its own config folder; what one ses
         for (const f of [join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts')])
           expect(existsSync(f), f).toBe(false);
       expect(readdirSync(join(ohome, 'data', 'opencode', 'bin'))).toEqual([]);
+      expect(existsSync(join(ohome, 'data', 'x'))).toBe(false);
+      expect(existsSync(join(ohome, 'data.x'))).toBe(false);
       expect(readdirSync(dot)).toEqual(['.gitignore']);
       expect(readFileSync(join(ohome, 'data', 'opencode', 'auth.json'), 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
     }

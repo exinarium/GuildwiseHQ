@@ -227,6 +227,16 @@ const lstatOf = (p: string): Stats | undefined => {
   }
 };
 
+/**
+ * The folders between the writable opencode home and the read-only `auth.json` and `bin`. They are bound (writable) in
+ * every box so that each is a mount point: Linux refuses to rename a mount point, so a session cannot move one aside and
+ * recreate `auth.json` or `bin` at the same path, writable, where another session reads them.
+ */
+export const opencodeRunnerOwnedParents = (ohome: string): string[] => [
+  join(ohome, 'data'),
+  join(ohome, 'data', 'opencode'),
+];
+
 /** A folder the runner owns that is a mount point in live boxes: a link or a non-folder is replaced, a folder kept as it is. */
 function ensureRunnerDir(dir: string): void {
   const st = lstatOf(dir);
@@ -261,6 +271,8 @@ export function prepareOpencodeHome(ohome: string, home: string): void {
   rmSync(join(ohome, 'cache'), { recursive: true, force: true });
   rmSync(join(ohome, 'data', 'opencode', 'snapshot'), { recursive: true, force: true });
   const own = opencodeRunnerOwned(ohome, home);
+  // the parents are mount points in live boxes too: a link there is replaced, never followed
+  for (const dir of opencodeRunnerOwnedParents(ohome)) ensureRunnerDir(dir);
   ensureRunnerDir(own.dataBin);
   resetBoxDir(own.dataBin, KEEP_NOTHING);
   ensureRunnerFile(own.auth, OPENCODE_AUTH_STANDIN);
@@ -1051,7 +1063,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
         tmp: input.sandbox.tmp,
         ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
         // GWP-719: the session's own config and cache folders (inside its read-only session folder) are writable here only
-        writable: [ohome, dirs.xdg],
+        // `data` and `data/opencode` are binds of their own (writable as before) so the parents of the read-only
+        // auth.json and bin are mount points too: rename(2) refuses a mount point, so no session can move them aside
+        // and put its own auth.json or bin at the same path for another session
+        writable: [ohome, ...opencodeRunnerOwnedParents(ohome), dirs.xdg],
         readonly: [
           ...toolchainReadPaths(
             [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
