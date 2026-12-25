@@ -14,6 +14,7 @@ import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectPausedSql } from './project-hold.ts';
+import type { WaitingWorkOpts } from './waiting-work.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 const MAX_ATTEMPTS = 2;
@@ -39,9 +40,12 @@ export async function questionPass(
   workstationFull: (workstationId: string) => boolean = () => false,
   /** The local model endpoint limit (default: never held). */
   endpoints: EndpointGate = NO_ENDPOINT_GATE,
+  /** Only these desk items, as the reserved shift (`reservedPass`); the normal pass takes every open item. */
+  opts: WaitingWorkOpts = {},
 ): Promise<QuestionDispatch[]> {
   const now = ctx.clock.now();
-  await endStaleShifts(ctx, now);
+  const only = opts.only ?? [];
+  if (only.length === 0) await endStaleShifts(ctx, now);
   const onlineSince = new Date(now.getTime() - ONLINE_WINDOW_MS);
   const queued = await rows(
     ctx.pool,
@@ -54,6 +58,7 @@ export async function questionPass(
        LEFT JOIN cards dc ON dc.id = d.card_id LEFT JOIN projects cp ON cp.id = dc.project_id
        JOIN organizations po ON po.id = d.org_id AND po.status IN ('trial','active')
       WHERE d.status = 'open' AND d.routed_to = 'agent'
+        AND (cardinality($1::uuid[]) = 0 OR d.id = ANY($1::uuid[]))
         AND (ws.id IS NULL OR ${wsServesOrgSql('ws', 'd.org_id')})
         AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.desk_item_id = d.id AND s.status <> 'ended')
         -- GWP-615: an item carried by an open colleague consultation has no question shift; its deadline moves it on.
@@ -63,6 +68,7 @@ export async function questionPass(
       -- an asker that is waiting inside its shift (aom question --wait) goes first, then blocking questions
       ORDER BY EXISTS (SELECT 1 FROM shifts a WHERE a.id = d.shift_id AND a.status <> 'ended') DESC,
                d.blocking DESC, d.created_at, d.id`,
+    [only],
   );
   const started: QuestionDispatch[] = [];
   const accounts = await loadProjectAccounts(ctx.pool);
@@ -137,6 +143,7 @@ export async function questionPass(
                 agentId: r.routed_agent_id,
                 workstationId: r.ws_id,
                 ...(account && account.key !== MAIN_ACCOUNT ? { accountKey: account.key } : {}),
+                ...(opts.reserved ? { reserved: true } : {}),
               },
             },
             actor: SYSTEM_ACTOR,

@@ -95,8 +95,8 @@ export const intakeProjectors: Record<string, Projector> = {
     if (!a) return;
     await exec(
       tx,
-      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at, desk_item_id, account_key)
-       VALUES ($1,$2,$3,$4,NULL,'question',NULL,'starting',$5,$6,false,$7,$8,$9)
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at, desk_item_id, account_key, reserved)
+       VALUES ($1,$2,$3,$4,NULL,'question',NULL,'starting',$5,$6,false,$7,$8,$9,$10)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.shiftId,
@@ -108,6 +108,7 @@ export const intakeProjectors: Record<string, Projector> = {
         e.createdAt,
         p.deskItemId,
         p.accountKey ?? null,
+        p.reserved === true,
       ],
     );
   },

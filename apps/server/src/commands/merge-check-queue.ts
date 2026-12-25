@@ -23,7 +23,13 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
-import { applyFinalizeResult, finalizePayload, queueExecute } from './finalize.ts';
+import {
+  applyFinalizeResult,
+  finalizePayload,
+  orderGateRefusal,
+  orderHeldEvents,
+  queueExecute,
+} from './finalize.ts';
 import { integrationTestsOf } from './integration-tests.ts';
 import {
   type BaseFailing,
@@ -424,7 +430,16 @@ async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise
     ctx.clock.now(),
   );
   if (left.events.length) await ctx.store.append(left.events, { tx });
-  const queued = open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id));
+  // a card whose order holds it (a dependency opened again) leaves the queue before it is tested for nothing
+  const held = await heldEntries(
+    tx,
+    open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id)),
+  );
+  if (held.length) await ctx.store.append(sendBackEvents(lane, held, null, ctx.clock.now()), { tx });
+  const queued = open.filter(
+    (e) =>
+      e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id) && !held.some((d) => d.e === e),
+  );
   const first = queued[0];
   if (!first) return null;
   if (
@@ -917,9 +932,10 @@ async function onBatchResult(
       if (!result.tested) break;
       for (const f of step.baseFailing)
         toJudge.push(() => reportBaseFailure(ctx, lane, batch, baseTree, f, open[0]));
+      // the batch is finished whatever happens to its landing: a green result is never tested again
       await ctx.store.append(events, { tx });
       const covered = await landingCoverage(tx, batch, result, open, step.flaky);
-      const ws = await dispatchLanding(
+      return dispatchLanding(
         ctx,
         tx,
         lane,
@@ -929,7 +945,6 @@ async function onBatchResult(
         { baseFailing: step.baseFailing, flaky: step.flaky },
         covered,
       );
-      return ws;
     }
     case 'baseline': {
       // the failing tests are not known on this base yet: run the working branch alone first, then test again
@@ -1352,7 +1367,23 @@ async function landingCoverage(
   return whole ? coveredSuites((whole.suites ?? []) as RunResult['suites'], whole.suite_keys, flaky) : [];
 }
 
-/** A green batch lands as one chain: exactly the tested commits on exactly the tested base, checked against the tree. */
+/** An entry of a green batch that cannot land: its order holds it, or preparing its landing failed. */
+interface Dropped {
+  e: Row;
+  card: Row | null;
+  why: string;
+  kind: 'held' | 'error';
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * A green batch lands as one chain: exactly the tested commits on exactly the tested base, checked against the tree.
+ * Each card is prepared under its own savepoint and passes the order gate of every landing path first. When one card
+ * cannot land (a dependency opened again, an error), nothing of the result lands: that card leaves the queue with the
+ * reason and the others are tested again without it, because they were never tested without it. The result is written
+ * once either way, so the batch is never tested again for it.
+ */
 async function dispatchLanding(
   ctx: Ctx,
   tx: Tx,
@@ -1362,19 +1393,97 @@ async function dispatchLanding(
   tested: NonNullable<RunResult['tested']>,
   reported: { baseFailing: SuiteFailing[]; flaky: SuiteFailing[] },
   covered: CoveredSuite[] = [],
-): Promise<string> {
-  const landingId = randomUUID();
+): Promise<string | null | 'advance'> {
+  await exec(tx, 'SAVEPOINT merge_check_landing');
   const cards: MergeCheckLandPayload['cards'] = [];
-  const events: AppendInput[] = [];
-  for (const e of open) {
-    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id])) as Row;
-    const req = (e.request ?? {}) as Partial<LandingRequest>;
-    const sha = tested.merges.find((m) => m.ref === e.card_ref)?.commit ?? e.card_sha;
-    cards.push({
-      finalize: await finalizePayload(tx, card, e.action as CompletionAction, { expectedSha: e.card_sha }),
-      sha,
-    });
-    events.push(
+  const dropped: Dropped[] = [];
+  for (const [i, e] of open.entries()) {
+    const sp = `merge_check_entry_${i}`;
+    await exec(tx, `SAVEPOINT ${sp}`);
+    try {
+      const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+      if (!card) throw new Error('the card no longer exists');
+      // the one order gate of every landing path (a dependency may have opened again while the card was tested)
+      const held = await orderGateRefusal(tx, card);
+      if (held) {
+        await exec(tx, `ROLLBACK TO SAVEPOINT ${sp}`);
+        dropped.push({ e, card, why: held.message, kind: 'held' });
+        continue;
+      }
+      cards.push(await landingCard(ctx, tx, lane, card, e, tested, reported));
+      await exec(tx, `RELEASE SAVEPOINT ${sp}`);
+    } catch (err) {
+      await exec(tx, `ROLLBACK TO SAVEPOINT ${sp}`);
+      ctx.log.error({ err, cardRef: e.card_ref, batchId: batch.id }, 'merge-check entry could not be landed');
+      const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+      dropped.push({ e, card: card ?? null, why: errorText(err), kind: 'error' });
+    }
+  }
+  if (dropped.length) {
+    // nothing lands from this result: undo the landing requests of the cards that were ready
+    await exec(tx, 'ROLLBACK TO SAVEPOINT merge_check_landing');
+    await ctx.store.append(sendBackEvents(lane, dropped, open, ctx.clock.now()), { tx });
+    await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
+    return 'advance';
+  }
+  try {
+    const landingId = randomUUID();
+    const payload: MergeCheckLandPayload = { landingId, baseSha: tested.base, tree: tested.tree, cards };
+    const commandId = await enqueueRunnerCommand(
+      tx,
+      batch.workstation_id,
+      'mergecheck.land',
+      payload as unknown as Record<string, unknown>,
+    );
+    await ctx.store.append(
+      [
+        event(lane, 'MergeCheckLandingRequested', {
+          landingId,
+          projectId: lane.projectId,
+          batchId: batch.id,
+          entryIds: open.map((e) => e.id),
+          workstationId: batch.workstation_id,
+          commandId,
+          baseSha: tested.base,
+          tree: tested.tree,
+          result: { baseFailing: reported.baseFailing, flaky: reported.flaky },
+          at: ctx.clock.now().toISOString(),
+          coveredSuites: covered,
+        }),
+      ],
+      { tx },
+    );
+  } catch (err) {
+    // no single card is at fault: the whole batch waits in the queue again, and a landing that keeps failing pauses
+    await exec(tx, 'ROLLBACK TO SAVEPOINT merge_check_landing');
+    ctx.log.error(
+      { err, batchId: batch.id, cardRefs: open.map((e) => e.card_ref) },
+      'merge-check landing could not be requested',
+    );
+    const out = landingNotRequestedEvents(lane, open, errorText(err));
+    await ctx.store.append(out.events, { tx });
+    await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
+    return out.paused ? null : 'advance';
+  }
+  await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
+  return batch.workstation_id;
+}
+
+/** One card of a landing chain: what the runner needs, and the card's landing request (appended here). */
+async function landingCard(
+  ctx: Ctx,
+  tx: Tx,
+  lane: Lane,
+  card: Row,
+  e: Row,
+  tested: NonNullable<RunResult['tested']>,
+  reported: { baseFailing: SuiteFailing[]; flaky: SuiteFailing[] },
+): Promise<MergeCheckLandPayload['cards'][number]> {
+  const req = (e.request ?? {}) as Partial<LandingRequest>;
+  const sha = tested.merges.find((m) => m.ref === e.card_ref)?.commit ?? e.card_sha;
+  const finalize = await finalizePayload(tx, card, e.action as CompletionAction, { expectedSha: e.card_sha });
+  await ctx.store.append(
+    [
       {
         streamId: streamId.card(card.id),
         event: {
@@ -1399,35 +1508,128 @@ async function dispatchLanding(
             : ''
         }${reported.flaky.length ? ` Flaky (failed once, passed on a second run): ${reported.flaky.map((f) => f.suite).join(', ')}.` : ''}`,
       ),
-    );
-  }
-  const payload: MergeCheckLandPayload = { landingId, baseSha: tested.base, tree: tested.tree, cards };
-  const commandId = await enqueueRunnerCommand(
-    tx,
-    batch.workstation_id,
-    'mergecheck.land',
-    payload as unknown as Record<string, unknown>,
-  );
-  await ctx.store.append(
-    [
-      event(lane, 'MergeCheckLandingRequested', {
-        landingId,
-        projectId: lane.projectId,
-        batchId: batch.id,
-        entryIds: open.map((e) => e.id),
-        workstationId: batch.workstation_id,
-        commandId,
-        baseSha: tested.base,
-        tree: tested.tree,
-        result: { baseFailing: reported.baseFailing, flaky: reported.flaky },
-        at: ctx.clock.now().toISOString(),
-        coveredSuites: covered,
-      }),
-      ...events,
     ],
     { tx },
   );
-  return batch.workstation_id;
+  return { finalize, sha };
+}
+
+/**
+ * The cards of a green batch that cannot land leave the queue and stay in Finalize with the reason (the order-held
+ * refusal of every landing path, not a rework round); the other cards of the batch wait in the queue again with their
+ * places. `batch` is null for queued cards that leave before they are tested.
+ */
+function sendBackEvents(lane: Lane, dropped: Dropped[], batch: Row[] | null, now: Date): AppendInput[] {
+  const at = now.toISOString();
+  const out: AppendInput[] = [];
+  const others = batch ? 'the other cards of its batch are tested again without it.' : 'it was not tested.';
+  for (const d of dropped) {
+    const ref = String(d.card?.ref ?? d.e.card_ref);
+    out.push(
+      event(lane, 'MergeCheckEntryWithdrawn', {
+        entryId: d.e.id,
+        projectId: lane.projectId,
+        reason: (d.kind === 'held'
+          ? `a dependency is not ready: ${d.why}`
+          : `the landing could not be prepared: ${d.why}`
+        ).slice(0, 500),
+        at,
+      }),
+    );
+    if (!d.card) continue;
+    const scope = projectScope(d.card.org_id, d.card.project_id);
+    const action = d.e.action as CompletionAction;
+    if (d.kind === 'held')
+      out.push(
+        ...orderHeldEvents(
+          d.card,
+          action,
+          d.why,
+          null,
+          SYSTEM_ACTOR,
+          scope,
+          `${ref} left the merge check of ${lane.branch}; ${others}`,
+        ),
+      );
+    else {
+      const why = `the merge check could not prepare ${ref} for landing (${d.why.slice(0, 1000)})`;
+      out.push(
+        {
+          streamId: streamId.card(d.card.id),
+          event: {
+            type: 'FinalizeFailed',
+            payload: { cardId: d.card.id, action, error: `${why}. Nothing was merged.`, conflictedFiles: [] },
+          },
+          actor: SYSTEM_ACTOR,
+          scope,
+        },
+        cardMessage(
+          d.card,
+          { kind: 'system' },
+          'system',
+          `Not merged: ${why}. Nothing was merged; ${others}`,
+        ),
+      );
+    }
+  }
+  const gone = new Set(dropped.map((d) => d.e.id));
+  for (const e of batch ?? [])
+    if (!gone.has(e.id))
+      out.push(
+        event(lane, 'MergeCheckEntryRequeued', {
+          entryId: e.id,
+          projectId: lane.projectId,
+          reason: 'batch_discarded',
+          batchCap: e.batch_cap ?? null,
+          attempts: Number(e.attempts ?? 0),
+          note: 'another card of the batch left the merge check before landing',
+        }),
+      );
+  return out;
+}
+
+/** Queued entries whose card the order gate holds now (the gate of every landing path; its rules live there). */
+async function heldEntries(tx: Tx, entries: Row[]): Promise<Dropped[]> {
+  const out: Dropped[] = [];
+  for (const e of entries) {
+    const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+    if (!card) continue;
+    const held = await orderGateRefusal(tx, card);
+    if (held) out.push({ e, card, why: held.message, kind: 'held' });
+  }
+  return out;
+}
+
+/** The landing of a green batch could not be requested: every card waits again, counted as a run that did not happen. */
+function landingNotRequestedEvents(
+  lane: Lane,
+  open: Row[],
+  why: string,
+): { events: AppendInput[]; paused: boolean } {
+  const note = `the landing could not be requested: ${why}`.slice(0, 500);
+  const attempts = Math.max(0, ...open.map((e) => Number(e.attempts ?? 0))) + 1;
+  const events = open.map((e) =>
+    event(lane, 'MergeCheckEntryRequeued', {
+      entryId: e.id,
+      projectId: lane.projectId,
+      reason: 'not_run',
+      batchCap: e.batch_cap ?? null,
+      attempts: Number(e.attempts ?? 0) + 1,
+      note,
+    }),
+  );
+  const paused = attempts >= MERGE_CHECK_NOT_RUN_MAX;
+  if (paused)
+    events.push(
+      event(lane, 'MergeCheckLanePaused', {
+        projectId: lane.projectId,
+        repoId: lane.repoId,
+        branch: lane.branch,
+        reason: note,
+      }),
+      ...pausedDeskItem(lane, note),
+    );
+  return { events, paused };
 }
 
 /** `mergecheck.land` answered: each landed card is finalized as today; a moved base or another tree tests again. */

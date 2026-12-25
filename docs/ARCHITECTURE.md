@@ -938,6 +938,8 @@ A phase groups cards of one project; when every confirmed member card's work is 
 | `PhaseCancelled` | `{phaseId, reason}` | the project was archived: status `cancelled`, pending follow-ups cancelled |
 | `ProjectFollowupDefaultsSet`, `DeployTargetAdded/Updated/Removed` | on the project stream | `projects.default_followups`, `deploy_targets` |
 | `BaTaskQueued`, `BaTaskDispatched`, `BaTaskRequeued{attempt}`, `BaTaskCompleted{status}` | `{taskId, phaseId, kind…}` | `ba_tasks`; `BaTaskDispatched` also creates the `ba_task` shift row |
+| `BaTaskWaiting` | `{taskId, reason: 'shift_limit' \| null}` | `ba_tasks.wait_reason`, `wait_since` (kept while the reason stays; null clears both). Appended by `baTaskPass` only on change, when every BA that could work the task was held back only by a full workstation; `BaTaskDispatched`, `BaTaskRequeued` and `BaTaskCompleted` clear it. Shown as "BA task waits for a free shift since HH:MM" on the board card, the card page and the phase's BA task list |
+| `BaTaskDispatched`, `QuestionShiftDispatched`, `DevOpsShiftDispatched` | `reserved?: boolean` | `shifts.reserved`: the shift took the workstation's reserved shift for overdue waiting work (§9.2) |
 
 `CardCreated` gained `homeWorkstationId?` (a regression card of a follow-up runs where the local stack was deployed) and `phaseFollowupId?`; card fields gained `targetUrl` and `deployTarget`.
 
@@ -1212,7 +1214,7 @@ UPDATE workstations SET last_seen_at = now() WHERE id = $1;
 - A shift that the server has but the heartbeat does not report for 2 consecutive heartbeats after `shift.started` is treated as lost: `ClaimReleased(reason runner_lost_shift)`.
 - Server-side max: if `now() > claimed_at + stage.maxShiftMinutes + 10 min`, the server sends `shift.stop {reason:'timeout'}`; the runner enforces `maxShiftMinutes` locally too.
 
-### 8.3 Reaper (`apps/server/src/dispatcher/reaper.ts`, every 60 s)
+### 8.3 Reaper (`apps/server/src/dispatcher/reaper.ts`, every 10 s)
 
 ```sql
 SELECT id, claim_id, claimed_by_agent_id FROM cards
@@ -1223,6 +1225,8 @@ SELECT id, claim_id, claimed_by_agent_id FROM cards
 For each row append `ClaimReleased{reason:'lease_expired', lastHandoffId}` and a system `ThreadMessagePosted` ("Released after workstation offline for 1h; last handoff attached"). The card returns to the queue of its stage. Because the card keeps `home_workstation_id` (§13.5), only agents on that workstation can pick it up again unless the manager re-homes it (`POST /api/cards/:id/rehome`, which clears `home_workstation_id`, `worktree_path` and restarts the stage from the base branch with a system note).
 
 Pending shift starts: if `shift.accepted` is not received within 30 s of `CardClaimed`, release with `runner_rejected`.
+
+Stale presence: a connected workstation whose `last_seen_at` is older than 45 s is closed with 4408 (`heartbeat timeout`) and gets `WorkstationDisconnected`, unless its open socket had a sign of life within those 45 s (any frame read from it or a WebSocket pong, kept in memory as `RunnerConn.aliveAt`). A sign of life refreshes `last_seen_at` at most every 20 s when no heartbeat did, so the "online" views agree. When the reaper's own timer fires a whole interval late (the server's event loop was blocked), the stale check waits one turn of the loop first, so the frames already queued on the runner sockets are read before it decides.
 
 ### 8.4 Release paths
 
@@ -1250,6 +1254,7 @@ Pending shift starts: if `shift.accepted` is not received within 30 s of `CardCl
 
 ```
 phasePass()                                          -- §9.8, first: what it creates is dispatched in this pass
+reservedPass()                                       -- overdue waiting work before the cards (below)
 freeAgents = SELECT a.*, ws.runtimes, count(active claims) AS active
              FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
              WHERE a.status='active' AND NOT a.is_devops
@@ -1264,6 +1269,8 @@ overflowPass()                                       -- §9.4
 devopsPass(); questionPass(); baTaskPass()           -- non-card queues, one shift at a time per agent (§9.8)
 testerBottleneckCheck()                              -- M4 (§9.5)
 ```
+
+**Reserved shift for overdue waiting work** (`dispatcher/waiting-work.ts`). A queued BA task, an open agent-routed question without an open shift, or a queued DevOps request that has waited longer than `WAITING_WORK_PRIORITY_MS` (2 minutes) is overdue. `reservedPass` runs before the card claims and starts the overdue items oldest first across the three kinds, each through its own pass limited to that one item (`{only, reserved}`), so every eligibility rule of that pass still applies. The overdue list (`overdueWaitingWork`) already leaves out work no pass would start now (a paused or budget-held project, an inactive organization, a batch at its in-flight limit, a question carried by a consultation, a question or DevOps request for an offline or unlimited workstation, a parked or held-back DevOps request), puts batch intake tasks after the other work, and is read page by page while a limited workstation can still reserve, so old work that cannot run never hides work that can. A workstation gives at most one shift at a time to this rule (`shifts.reserved`, set from `reserved` on the dispatched event), so a long queue of drafts or questions cannot starve the cards; a workstation with a limit of 1 alternates (the next reserved start waits until a card shift took the slot after the last reserved one). It is skipped on a full workstation (`slotsFull` for DevOps), an unlimited one, or one with an open reserved shift, and every start counts in the pass's load, so it takes a slot from the owner's shift limit and never adds one. Without overdue work the card order is unchanged, and `devopsPass`, `questionPass` and `baTaskPass` after the cards still use the room left, as before.
 
 An agent claims at most one card per pass. Agents with capacity > 1 (and agents that become free) are picked up by the next pass: the dispatcher re-runs a pass immediately whenever the previous pass made at least one claim, up to 20 consecutive passes, then falls back to event triggers and the 10 s tick.
 
@@ -1787,7 +1794,7 @@ Reconciliation (server, on `outbox.flushed`): for every card with `claim_worksta
 
 Runner process restarts (decided in M1.5): the runner persists each accepted `shift.start` as `<dataDir>/active-shifts/<shiftId>.json` and deletes it when the shift ends. After a crash or restart it re-runs the persisted shifts under the **same shift id** in the same worktree before connecting, and lists them in `hello.activeShifts`, so the server keeps the claim ("restart within the lease keeps the claim"). A resumed shift does not re-send `shift.accepted`/`shift.started` (unless `shift.started` was never sent). The agent process itself is restarted, not re-attached: Claude sessions start a fresh run on the card branch, the mock agent counts it as the next attempt. If the server released the claim meanwhile (offline past the 1 h lease), `hello` is answered with `shift.stop {claim_lost}` and the runner stops the resumed session. A restart that loses the persisted file (data dir wiped) falls back to `runner_lost_shift` release as above.
 
-Presence: server marks `connected=true` + `WorkstationConnected` on `welcome`, `connected=false` + `WorkstationDisconnected` on socket close or 45 s without heartbeat (WS ping/pong every 15 s too). The runner drops a ready connection after 45 s without any frame from the server; it decides only after one turn of its event loop (so frames already waiting in the socket count), and when its own check ran at least one period late (the runner's event loop was blocked) it logs `the runner was busy for N ms`, pings, and drops only if the server sends nothing within the next check period. The welcome timer (30 s after `open`) also decides after one turn of the event loop, so a welcome already waiting in the socket counts; when it fired late the runner logs `the runner was busy for N ms`.
+Presence: server marks `connected=true` + `WorkstationConnected` on `welcome`, `connected=false` + `WorkstationDisconnected` on socket close or 45 s without heartbeat (WS ping/pong every 15 s too). A WebSocket pong counts as a sign of life, like a frame; a late reaper check does not close a runner for silence caused by the server's own blocked loop (section 8.3). The runner drops a ready connection after 45 s without any frame from the server; it decides only after one turn of its event loop (so frames already waiting in the socket count), and when its own check ran at least one period late (the runner's event loop was blocked) it logs `the runner was busy for N ms`, pings, and drops only if the server sends nothing within the next check period. The welcome timer (30 s after `open`) also decides after one turn of the event loop, so a welcome already waiting in the socket counts; when it fired late the runner logs `the runner was busy for N ms`.
 
 ### 11.3 Runner command queue
 

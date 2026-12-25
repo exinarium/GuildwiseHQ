@@ -71,6 +71,8 @@ export const intakeEvents = [
       workstationId: Id,
       /** The Claude account the shift runs on; absent = main. */
       accountKey: AccountKeySchema.optional(),
+      /** Started ahead of the queued cards because the question waited too long (the workstation's reserved shift). */
+      reserved: z.boolean().optional(),
     }),
   ),
 ] as const;

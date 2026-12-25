@@ -126,18 +126,18 @@ const config = defineConfig({
     { name: 'consultations-paging', testMatch: 'consultations-paging.spec.ts', dependencies: ['auth'] },
     // Consultations in the audit log: search, read, visibility, redaction, the ledger link, the owner's report.
     { name: 'consultations-audit', testMatch: 'consultations-audit.spec.ts', dependencies: ['auth'] },
-    { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
+    { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['auth'] },
     { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
-    { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },
+    { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['auth'] },
     { name: 'dependency-kind', testMatch: 'dependency-kind.spec.ts', dependencies: ['auth'] },
     { name: 'dependency-decision', testMatch: 'dependency-decision.spec.ts', dependencies: ['auth'] },
-    { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
+    { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['auth'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
     { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },
     // Routine repository housekeeping without an agent (finished cards' worktrees, the audit, kept unsaved work): its own
     // user (no DevOps engineer), mock runner and clone of the toy repo.
     { name: 'housekeeping', testMatch: 'housekeeping.spec.ts', dependencies: ['auth'] },
-    { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
+    { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['auth'] },
     { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
     { name: 'crews', testMatch: 'crews.spec.ts', dependencies: ['auth'] },
     // A project from one sentence (2.0 B4): its own user, organization with its CEO, and a paired mock runner.
@@ -145,9 +145,10 @@ const config = defineConfig({
     // Bring in existing code (2.0 B6): its own user and paired mock runner with three sample clones under its own repo root.
     { name: 'bring-in-existing-code', testMatch: 'bring-in-existing-code.spec.ts', dependencies: ['auth'] },
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
+    // architect and phases stay on intake: global checks in research/test-loop/devops count cards, and phases heads the reporter->tour chain.
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'doc-filing', testMatch: 'doc-filing.spec.ts', dependencies: ['auth'] },
-    { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },
+    { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['auth'] },
     { name: 'phases', testMatch: 'phases.spec.ts', dependencies: ['intake'] },
     // Release prep (docs and videos): its own owner, guest, runner (mock) and two local origins; needs only the shared stack.
     { name: 'release-docs-prep', testMatch: 'release-docs-prep.spec.ts', dependencies: ['auth'] },
