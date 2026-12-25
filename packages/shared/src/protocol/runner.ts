@@ -1625,6 +1625,11 @@ export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
 export const CONSULT_CHAIN_CAPABILITY = 'consult-chain:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
+/** Announced by a runner that names the capacity limit with every refusal caused by one (`shift.rejected.atLimit`). */
+export const REJECT_LIMIT_CAPABILITY = 'reject-limit:1';
+/** The capacity limits a runner names in `shift.rejected.atLimit`: the shift limit (also the CEO and consultation slots) and the disk-space hold. */
+export const SHIFT_REJECT_LIMITS = ['shifts', 'disk'] as const;
+export type ShiftRejectLimit = (typeof SHIFT_REJECT_LIMITS)[number];
 /** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */
 export const HELD_DENY_CAPABILITY = 'approvals.deny';
 /**
@@ -2480,6 +2485,11 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
   shiftId: z.uuid(),
   reason: ShiftRejectReasonSchema,
   detail: z.string().optional(),
+  /**
+   * Additive (`reject-limit:1`): the refusal is a capacity limit doing its work (the workstation is full), not a fault.
+   * A string on the wire so a limit named later still parses on an older server; the known values are SHIFT_REJECT_LIMITS.
+   */
+  atLimit: z.string().min(1).max(40).optional(),
   /** With `reason: 'devops_blocked'` (or `internal` from a runner that does not know the server parks): what is missing. */
   devopsBlocked: DevopsBlockedSchema.optional(),
   /**
