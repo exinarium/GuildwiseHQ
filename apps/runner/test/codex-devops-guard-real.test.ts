@@ -12,7 +12,6 @@ import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { homeTemp } from './bin-home.ts';
-import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { sealWs } from './seal-helpers.ts';
 
 /**
@@ -30,9 +29,9 @@ import { sealWs } from './seal-helpers.ts';
  * GWP-622: Codex 0.163 sends its tools in an `additional_tools` input item and runs every command as JavaScript through the
  * `exec` custom tool (a `custom_tool_call`). The fake answers in that form: one straight-line script per turn
  * (`await tools.exec_command({cmd: "..."})`), the only form the route's response gate lets through. Each command must leave a
- * guard audit record AND a ledger entry `proxy:requested <call id>#1`. The refusal of DevOps on Codex stays in force
- * (`CODEX_GUARD_SHELL_PROVEN` is empty) until this proof has passed on a devbox with 0.163.0 (and 0.180.0), and the run is
- * the owner's: AOM_CODEX_REAL_BIN=<bin> pnpm --dir apps/runner exec vitest run test/codex-devops-guard-real.test.ts
+ * guard audit record AND a ledger entry `proxy:requested <call id>#1`. GWP-650: DevOps runs only on the Codex versions this
+ * proof passed with (`CODEX_DEVOPS_PROVEN_VERSIONS`, 0.163.0 and 0.180.0); a new version needs this proof on a devbox first,
+ * and the run is the owner's: AOM_CODEX_REAL_BIN=<bin> pnpm --dir apps/runner exec vitest run test/codex-devops-guard-real.test.ts
  *
  * The guard shell runs `aom devops-guard --shell-check` inside the box. From source that is tsx, which cannot load in the box
  * (exit 126, ERR_MODULE_NOT_FOUND), so this test runs the bundled CLI (`apps/runner/dist/aom.mjs`, build it first with
@@ -268,8 +267,7 @@ describe('the proof setup', () => {
 describe.skipIf(!!skipWhy)(
   'GWP-576 (R4): the real Codex as DevOps in the outer box goes through the guard shell',
   () => {
-    // the guard-shell layer under the tool-form refusal: lifted here, the proof stands for lifting it
-    liftCodexToolFormRefusal();
+    // GWP-650: the binary under test must be a proven version (0.163.0 or 0.180.0): the runner reads it from the binary
     const proof = async (model: string, form: 'exec' | 'function'): Promise<void> => {
       const home = realpathSync(homeTemp('aom-cx-guard-'));
       const paths = runnerPaths(join(home, '.aom-runner'));
@@ -300,7 +298,7 @@ describe.skipIf(!!skipWhy)(
           store,
           upstream: { url: api.url, allowPrivate: true },
           boxedBin: () => ({ path: bin, real: realpathSync(bin) }),
-          // the check this proof stands for
+          // the login-shell check this proof stands for (the version rule still reads the binary)
           shellCoverage: () => null,
         } as never,
       );

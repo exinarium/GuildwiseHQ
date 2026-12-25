@@ -149,7 +149,7 @@ describe('direct function calls', () => {
 
 const sse = (type: string, d: object): string =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
-const mk = () => {
+const mk = (declared?: ReadonlySet<string>) => {
   const gated: Array<[string, CodexCall[], boolean | undefined]> = [];
   const refused: Array<[string, string, string]> = [];
   const latch = new CodexLatch();
@@ -163,6 +163,7 @@ const mk = () => {
       },
     },
     latch,
+    ...(declared ? { declared } : {}),
   });
   return { gate, gated, refused, latch };
 };
@@ -231,7 +232,13 @@ describe('response gate', () => {
       { type: 'web_search_call', id: 'a' },
       { type: 'custom_tool_call', call_id: 'a', name: 'exec2', input: '' },
       { type: 'function_call', call_id: 'a', name: 'shell', arguments: '{"command":["ls"]}' },
-      { type: 'function_call', call_id: 'a', name: 'exec_command', arguments: '{"cmd":"ls","tty":true}' },
+      {
+        type: 'function_call',
+        call_id: 'a',
+        name: 'exec_command',
+        arguments: '{"cmd":"ls","tty":true}',
+        namespace: 'functions',
+      },
     ]) {
       const g = mk();
       expect(feed(g, sse('response.output_item.done', { output_index: 0, item }))).toHaveProperty('refuse');
@@ -243,7 +250,13 @@ describe('response gate', () => {
       g,
       sse('response.output_item.done', {
         output_index: 0,
-        item: { type: 'function_call', call_id: 'd1', name: 'exec_command', arguments: '{"cmd":"pwd"}' },
+        item: {
+          type: 'function_call',
+          call_id: 'd1',
+          name: 'exec_command',
+          arguments: '{"cmd":"pwd"}',
+          namespace: 'functions',
+        },
       }),
     );
     expect(g.gated).toEqual([['d1', [{ tool: 'exec_command', command: 'pwd' }], true]]);
@@ -280,6 +293,7 @@ describe('response gate', () => {
           call_id: 'p1',
           name: 'exec_command',
           arguments: '{"cmd":"ls","__proto__":{"shell":"/bin/sh"}}',
+          namespace: 'functions',
         },
       }),
     );
@@ -295,5 +309,80 @@ describe('response gate', () => {
     });
     feed(g, big);
     expect(feed(g, big)).toHaveProperty('refuse');
+  });
+});
+
+describe('GWP-650: function_call.namespace against what the request offered', () => {
+  const CODE_MODE = new Set(['functions/exec_command', 'functions/wait']);
+  const PLAIN = new Set(['/exec_command', '/shell_command']);
+  const call = (namespace?: unknown, name = 'exec_command') => ({
+    type: 'function_call',
+    call_id: 'n1',
+    name,
+    arguments: '{"cmd":"pwd"}',
+    ...(namespace === undefined ? {} : { namespace }),
+  });
+  const done = (item: object) => sse('response.output_item.done', { output_index: 0, item });
+  const added = sse('response.output_item.added', { output_index: 0, item: { type: 'function_call' } });
+
+  it('code-mode form: a call in functions to an offered, allowed tool passes and is recorded', () => {
+    const g = mk(CODE_MODE);
+    expect(feed(g, added)).toBe('');
+    expect(feed(g, done(call('functions')))).toBe(added + done(call('functions')));
+    expect(g.gated).toEqual([['n1', [{ tool: 'exec_command', command: 'pwd' }], true]]);
+  });
+
+  it.each([
+    [undefined, /names no namespace, and the request offered it only in functions/],
+    ['clock', /namespace "clock", which the request did not offer/],
+    ['collaboration', /namespace "collaboration"/],
+    ['', /namespace "", which the request did not offer/],
+    [1, /bad namespace/],
+    [null, /bad namespace/],
+  ])('code-mode form: namespace %s is refused; the held call never reaches the box', (ns, why) => {
+    const g = mk(CODE_MODE);
+    expect(feed(g, added)).toBe('');
+    const r = feed(g, done(call(ns)));
+    expect(r).toMatchObject({ refuse: expect.stringMatching(why) });
+    expect(g.gated).toEqual([]);
+    expect(g.refused).toHaveLength(1);
+    expect(g.latch.reason).toMatch(why);
+    // nothing more passes once refused
+    expect(g.gate.write(Buffer.from(sse('response.completed', { response: {} })))).toHaveProperty('refuse');
+  });
+
+  it('plain form: a call without a namespace to an offered top-level tool passes; one in functions is refused', () => {
+    const g = mk(PLAIN);
+    feed(g, done(call()));
+    expect(g.gated).toEqual([['n1', [{ tool: 'exec_command', command: 'pwd' }], true]]);
+    expect(feed(mk(PLAIN), done(call('functions')))).toMatchObject({
+      refuse: expect.stringContaining('namespace "functions", which the request did not offer'),
+    });
+  });
+
+  it('a tool the request did not offer is refused, even when the gate allows its name', () => {
+    expect(feed(mk(PLAIN), done(call(undefined, 'wait')))).toMatchObject({
+      refuse: expect.stringContaining('was not offered in this request'),
+    });
+    expect(feed(mk(new Set()), done(call('functions')))).toHaveProperty('refuse');
+  });
+
+  it('without the request the literal rule holds: functions only, a missing namespace is refused', () => {
+    expect(feed(mk(), done(call()))).toHaveProperty('refuse');
+    const g = mk();
+    feed(g, done(call('functions')));
+    expect(g.gated).toHaveLength(1);
+  });
+
+  it('an exec custom call in another namespace is refused; without one, or in functions, it passes', () => {
+    const exec = { ...execItem('await tools.exec_command({cmd: "ls"});', 'e1') };
+    expect(feed(mk(CODE_MODE), done({ ...exec, namespace: 'clock' }))).toMatchObject({
+      refuse: expect.stringContaining('another namespace'),
+    });
+    for (const item of [exec, { ...exec, namespace: 'functions' }]) {
+      const g = mk(CODE_MODE);
+      feed(g, done(item));
+      expect(g.gated).toHaveLength(1);
+    }
   });
 });

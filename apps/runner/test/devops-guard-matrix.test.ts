@@ -1,4 +1,4 @@
-import { CODEX_DEVOPS_TOOL_FORM_REFUSED, devopsWorkProblem } from '@aom/shared';
+import { devopsWorkProblem } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { CodexAdapter, codexShellCoverage } from '../src/adapters/codex.ts';
 import { GeminiAdapter } from '../src/adapters/gemini.ts';
@@ -10,7 +10,6 @@ import {
   devopsWorkOfRoute,
 } from '../src/policy/devops-route.ts';
 import { guardShellPaths } from '../src/sandbox/harness-sandbox.ts';
-import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 
 /**
  * The DevOps guard matrix per runtime and backend (GWP-443): which work each agent may start, decided by the runner before
@@ -44,7 +43,9 @@ const verdict = (
   route: string,
   kind = 'devops',
   guardShellMissing: string | null = null,
-  env: { harness?: boolean } = agent === 'codex' ? { harness: true } : {},
+  env: { harness?: boolean; runtimeVersion?: string | null } = agent === 'codex'
+    ? { harness: true, runtimeVersion: '0.163.0' }
+    : {},
 ) =>
   devopsRouteProblem(
     ROUTES[route] as DevopsRoute,
@@ -161,11 +162,16 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       expect('outerBoxLacks' in A.prototype).toBe(false);
   });
 
-  it('GWP-576: Codex is refused on every route with the tool-form reason (its commands come as JavaScript to its exec tool)', () => {
-    const why = `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${CODEX_DEVOPS_TOOL_FORM_REFUSED}`;
-    for (const r of ['box', 'outside', 'held', 'scan', 'prep']) expect(verdict('codex', r)).toBe(why);
-    expect(verdict('codex', 'held', 'release_prep')).toBe(why);
-    expect(devopsOuterProblem({ agent: AGENTS.codex }, null, { harness: true })).toBe(why);
+  it('GWP-650: Codex on an unproven or unreadable version is refused on every route, naming the version and the proven ones', () => {
+    for (const v of ['0.170.0', '0.181.0', null]) {
+      const env = { harness: true, runtimeVersion: v };
+      const shown = v === null ? 'the Codex version here is unknown' : `Codex ${v} is installed here`;
+      const why = `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${shown}`;
+      for (const r of ['box', 'outside', 'held', 'scan', 'prep'])
+        expect(verdict('codex', r, 'devops', null, env)).toMatch(new RegExp(`^${why.replace(/[()]/g, '\\$&')}.*Codex 0\\.163\\.0 and 0\\.180\\.0`));
+      expect(verdict('codex', 'held', 'release_prep', null, env)).toContain(shown);
+      expect(devopsOuterProblem({ agent: AGENTS.codex }, null, env)).toContain(shown);
+    }
     // the Gemini CLI keeps Claude Code's answers
     for (const r of Object.keys(ROUTES)) expect(verdict('gemini', r)).toBe(verdict('subscription', r));
   });
@@ -208,27 +214,35 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
   it('the shared rule gives the runner and the adapters the same verdict (mock and other runtimes: none)', () => {
     expect(devopsWorkProblem('mock', 'x', 'scan')).toBeNull();
     expect(devopsWorkProblem('opencode', '', 'box')).toBeNull();
-    expect(devopsWorkProblem('codex', '', 'box', { harness: true })).toContain(
-      CODEX_DEVOPS_TOOL_FORM_REFUSED,
+    expect(devopsWorkProblem('codex', '', 'box', { harness: true, runtimeVersion: '0.170.0' })).toContain(
+      'Codex 0.170.0 is installed here',
     );
     expect(devopsWorkProblem('codex', '', 'box', { harness: false })).toMatch(/approval ceiling/);
   });
 });
 
-describe('DevOps guard matrix: Codex once its tool form is read (the guard-shell layer under the tool-form refusal)', () => {
-  liftCodexToolFormRefusal();
-
-  it('GWP-576: Codex whose commands are proven to pass the guard shell gives the same answer as Claude Code on every route', () => {
+describe('DevOps guard matrix: Codex on a proven version (the guard-shell layer)', () => {
+  it('GWP-650: Codex 0.163.0 and 0.180.0 give the same answer as Claude Code on every route', () => {
+    for (const v of ['0.163.0', '0.180.0']) {
+      const env = { harness: true, runtimeVersion: v };
+      for (const r of Object.keys(ROUTES))
+        expect(verdict('codex', r, 'devops', null, env)).toBe(verdict('subscription', r));
+    }
     for (const r of Object.keys(ROUTES)) expect(verdict('codex', r)).toBe(verdict('subscription', r));
     expect(verdict('codex', 'held', 'release_prep')).toBe(verdict('subscription', 'held', 'release_prep'));
   });
 
-  it('GWP-576: Codex not proven: outside, held, scan and release prep refused naming the approval ceiling and the proof; box and hygiene run', () => {
-    const why = codexShellCoverage(guardShellPaths()[0] as string) as string;
-    expect(why).toMatch(/not yet been checked/);
+  it('GWP-650: guard shell not proven for this Codex (codexShellCoverage on 0.181.0): outside, held, scan and release prep refused; box and hygiene run', () => {
+    const why = codexShellCoverage(
+      guardShellPaths()[0] as string,
+      undefined,
+      undefined,
+      '0.181.0',
+    ) as string;
+    expect(why).toMatch(/Codex 0\.181\.0 is installed here/);
     for (const r of ['outside', 'held'])
       expect(verdict('codex', r, 'devops', why)).toMatch(
-        /^DevOps needs its approval ceiling, which cannot be held here: .*not yet been checked/,
+        /^DevOps needs its approval ceiling, which cannot be held here: .*Codex 0\.181\.0 is installed here/,
       );
     expect(verdict('codex', 'scan', 'devops', why)).toMatch(
       /^DevOps needs its approval ceiling, .*read-only scan needs/,
@@ -240,8 +254,10 @@ describe('DevOps guard matrix: Codex once its tool form is read (the guard-shell
     expect(verdict('codex', 'hygiene', 'devops', why)).toBeNull();
   });
 
-  it('the inner box runs once the tool-form refusal is lifted', () => {
-    expect(devopsWorkProblem('codex', '', 'box', { harness: true })).toBeNull();
-    expect(devopsOuterProblem({ agent: AGENTS.codex }, null, { harness: true })).toBeNull();
+  it('the inner and the outer box run on a proven version', () => {
+    expect(devopsWorkProblem('codex', '', 'box', { harness: true, runtimeVersion: '0.180.0' })).toBeNull();
+    expect(
+      devopsOuterProblem({ agent: AGENTS.codex }, null, { harness: true, runtimeVersion: '0.180.0' }),
+    ).toBeNull();
   });
 });

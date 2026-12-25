@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { CodexLatch, codexResponseGate } from '../src/box/codex-exec-gate.ts';
-import { gatedResponse, type ResponseGate, startEgressProxy } from '../src/sandbox/egress-proxy.ts';
+import { codexDeclaredFunctions, providerRequestFilter } from '../src/box/model-filter.ts';
+import type { JsonValue } from '../src/box/strict-json.ts';
+import {
+  type EgressRoute,
+  gatedResponse,
+  type ResponseGate,
+  startEgressProxy,
+} from '../src/sandbox/egress-proxy.ts';
 
 /** GWP-622: the response gate of a filtered route: held tool calls, the refusal answer, and routes without a gate. */
 
@@ -48,14 +55,14 @@ function upstream(parts: string[], contentType = 'text/event-stream', status = 2
 }
 
 /** A tiny proxy over TCP that runs `gatedResponse` exactly as `startEgressProxy` does. */
-function gateProxy(upPort: number, gate: () => ResponseGate) {
+function gateProxy(upPort: number, gate: () => ResponseGate, all = false) {
   const s = createServer((req: IncomingMessage, res: ServerResponse) => {
     const fail = (code: number, text: string): void => {
       if (!res.headersSent) res.writeHead(code, { 'content-type': 'text/plain' });
       res.end(text);
     };
     const up = request({ host: '127.0.0.1', port: upPort, method: 'POST', path: '/' }, (upRes) => {
-      if (upRes.statusCode !== 200) {
+      if (upRes.statusCode !== 200 && !all) {
         res.writeHead(upRes.statusCode ?? 502, upRes.headers);
         upRes.pipe(res);
         return;
@@ -221,6 +228,170 @@ describe('startEgressProxy with a responseGate route', () => {
       expect(up.state.requests).toBe(1);
     } finally {
       await proxy.close();
+    }
+  });
+});
+
+describe('GWP-650: gatedResponse keeps the upstream status', () => {
+  const ERR = sse('response.failed', { response: { status: 'failed', error: { code: 'rate_limit', message: 'slow down' } } });
+  it.each([400, 403, 429, 500])('an event-stream error %i reaches the box with its status and its body', async (status) => {
+    const up = await upstream([ERR], 'text/event-stream', status);
+    const x = newGate();
+    const r = await post(await gateProxy(up.port, () => x.g, true));
+    expect(r.status).toBe(status);
+    expect(r.body).toBe(ERR);
+  });
+  it('a 429 event stream with a refused tool call keeps 429 and ends with response.failed', async () => {
+    const up = await upstream([call(BAD)], 'text/event-stream', 429);
+    const x = newGate();
+    const r = await post(await gateProxy(up.port, () => x.g, true));
+    expect(r.status).toBe(429);
+    expect(r.body).not.toContain('custom_tool_call');
+    expect(r.body).toContain('runner_refused');
+  });
+  it('a gate that cannot be built on a 500 answers 500, never 200', async () => {
+    const up = await upstream([ERR], 'text/event-stream', 500);
+    const r = await post(
+      await gateProxy(
+        up.port,
+        () => {
+          throw new Error('boom');
+        },
+        true,
+      ),
+    );
+    expect(r.status).toBe(500);
+    expect(r.body).toContain('response.failed');
+  });
+  it('a refused 200 answer stays 200 with response.failed, as before', async () => {
+    const up = await upstream([call(BAD)]);
+    const x = newGate();
+    const r = await post(await gateProxy(up.port, () => x.g, true));
+    expect(r.status).toBe(200);
+    expect(r.body).toContain('response.failed');
+  });
+});
+
+/** A started proxy with one Codex-filtered, gated route to `upPort`, or undefined where unix sockets are refused. */
+async function codexRoute(upPort: number, gateOf: NonNullable<EgressRoute['responseGate']>, latch: CodexLatch) {
+  const socketPath = join(mkdtempSync(join(tmpdir(), 'aom-rg-')), 'p.sock');
+  const started = await startEgressProxy({
+    socketPath,
+    allowedHosts: ['up.test'],
+    routes: [
+      {
+        prefix: '/openai',
+        upstream: `http://up.test:${upPort}`,
+        headers: {},
+        allowPaths: ['/v1/responses'],
+        allowPrivateUpstream: true,
+        requestFilter: providerRequestFilter({ dialect: 'openai-responses', profile: 'codex', latch }),
+        responseGate: gateOf,
+      },
+    ],
+  }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'EPERM') return undefined;
+    throw e;
+  });
+  const send = (body: object): Promise<{ status: number; body: string }> =>
+    new Promise((resolve, reject) => {
+      const r = request(
+        {
+          socketPath,
+          path: '/openai/v1/responses',
+          method: 'POST',
+          headers: { 'content-type': 'application/json', host: 'x' },
+        },
+        (res) => {
+          let b = '';
+          res.on('data', (d) => {
+            b += d;
+          });
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: b }));
+        },
+      );
+      r.on('error', reject);
+      r.end(JSON.stringify(body));
+    });
+  return started ? { proxy: started, send } : undefined;
+}
+
+describe('GWP-650: startEgressProxy with a gated route', () => {
+  it.for([400, 403, 429, 500])('upstream %i (JSON or event stream) reaches the box with the same status and body', async (status, ctx) => {
+    for (const [ct, body] of [
+      ['application/json', '{"error":{"message":"x"}}'],
+      ['text/event-stream', sse('response.failed', { response: { status: 'failed' } })],
+    ] as const) {
+      const up = await upstream([body], ct, status);
+      const latch = new CodexLatch();
+      const r = await codexRoute(up.port, () => codexResponseGate({ ledger: { gated: () => {}, refused: () => {} }, latch }), latch);
+      if (!r) return ctx.skip();
+      try {
+        const got = await r.send({ model: 'm', input: 'hi' });
+        expect(got.status).toBe(status);
+        expect(got.body).toBe(body);
+      } finally {
+        await r.proxy.close();
+      }
+    }
+  });
+
+  it('the gate gets the request as sent: a code-mode call without a namespace is refused and nothing more goes upstream', async (ctx) => {
+    const item = { type: 'function_call', call_id: 'f1', name: 'exec_command', arguments: '{"cmd":"ls"}' };
+    const up = await upstream([
+      sse('response.output_item.added', { output_index: 0, item: { type: 'function_call' } }),
+      sse('response.output_item.done', { output_index: 0, item }),
+    ]);
+    const latch = new CodexLatch();
+    const refused: string[] = [];
+    const sent: JsonValue[] = [];
+    const r = await codexRoute(
+      up.port,
+      (_s, _h, body) => {
+        sent.push(body);
+        return codexResponseGate({
+          ledger: { gated: () => {}, refused: (_id, _w, why) => void refused.push(why) },
+          latch,
+          declared: codexDeclaredFunctions(body),
+        });
+      },
+      latch,
+    );
+    if (!r) return ctx.skip();
+    const exec = {
+      type: 'function',
+      name: 'exec_command',
+      description: 'd',
+      parameters: { type: 'object', properties: {} },
+    };
+    const body = {
+      model: 'gpt-6-sol',
+      stream: true,
+      input: [
+        {
+          type: 'additional_tools',
+          role: 'developer',
+          tools: [
+            { type: 'namespace', name: 'functions', tools: [exec] },
+            { type: 'namespace', name: 'clock', tools: [{ ...exec, name: 'sleep' }] },
+          ],
+        },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+      ],
+    };
+    try {
+      const first = await r.send(body);
+      expect(first.status).toBe(200);
+      expect(first.body).not.toContain('"function_call"');
+      expect(first.body).toContain('response.failed');
+      expect(refused[0]).toContain('names no namespace');
+      // the clock namespace never went upstream
+      expect(JSON.stringify(sent[0])).not.toContain('clock');
+      const second = await r.send(body);
+      expect(second.status).toBe(403);
+      expect(up.state.requests).toBe(1);
+    } finally {
+      await r.proxy.close();
     }
   });
 });
