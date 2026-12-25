@@ -28,6 +28,7 @@ export const LOCAL_APPROVAL_TEST_PROJECTS = [
   'ranking',
   'convert',
   'journey-waits',
+  'run-steps',
 ];
 
 /** The Docker run projects (their setup and teardown come as dependencies) that DevOps ran before as `docker`. */

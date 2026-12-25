@@ -125,8 +125,8 @@ anyone: when a check fails, step 10 says whom to ask for what.
   - `storage-vault` and `approval-passkey`: the whole spec.
   - the local-approval tests of `devops`, `devops-cancel` (its three local-yes tests), `hygiene`, `test-loop` ("app not
     deployed": the step where the DevOps request is done and the card goes on to finalize; the park itself runs
-    everywhere), `research`, `architect`, `interests`, `interests-migration`, `ranking`, `project-convert`, `phases` (AC4 to AC7: the
-    follow-ups need a DevOps shift) and `journey-waits` (its local-yes tests).
+    everywhere), `research`, `architect`, `interests`, `interests-migration`, `ranking`, `project-convert`, `phases` (AC4 and AC5: the
+    deploy follow-ups need a DevOps shift), `run-steps` (the two DevOps scan tests) and `journey-waits` (its local-yes tests).
 - **The outside-session command.** `pnpm -C e2e outside-shift` runs exactly these projects (and the Docker projects).
   Inside an agent session it refuses to start (exit code 2) and runs nothing. Outside, it prints the summary, one
   `ran` or `NOT RUN` line per project and a last line `outside-shift: PASS` or `outside-shift: FAIL`.
