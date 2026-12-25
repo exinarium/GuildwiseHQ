@@ -5471,11 +5471,12 @@ const arithProtected = (name: string): boolean => GIT_LOAD_VARS.test(name);
  * GWP-723: the first protected variable (`arithProtected`) an arithmetic expression assigns, increments or decrements;
  * '$' when the target is an expansion (`$N=0`, `${N}++`: the guard cannot tell which variable it is); null when it writes
  * none of them. Reads and comparisons never match, and names match whole. Fails closed: an unbalanced `[` after a target
- * counts as a write.
+ * counts as a write. With `expansions` false (a value that is only maybe arithmetic, such as `ARGS="$ARGS --x"`), an
+ * expansion is skipped whole and never counts as a target: only a named protected target does.
  */
-function arithWrite(expr: string): string | null {
-  // bash removes quotes inside `(( ))`; `let` words are already unquoted
-  const t = expr.replace(/["'\\]/g, '');
+function arithWrite(expr: string, expansions = true): string | null {
+  // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted
+  const t = expr.replace(/\\\n/g, '').replace(/["'\\]/g, '');
   /** The write operator after a target that ends before `from`, through an optional subscript. */
   const writeAfter = (from: number): boolean => {
     let p = from;
@@ -5498,7 +5499,8 @@ function arithWrite(expr: string): string | null {
   for (let i = 0; i < t.length; i++) {
     const ch = t[i] as string;
     if (ch === '$' || ch === '`') {
-      // an expansion as the target: `$N`, `${N}`, `$(cmd)`, a backtick run; its inside is walked on as well
+      // an expansion as the target: `$N`, `${N}`, `$(cmd)`, a backtick run. The inside of `${ }` is walked on (its
+      // subscripts are arithmetic); a command substitution is judged as its own line, so its inside is skipped.
       let end: number;
       const nx = t[i + 1] ?? '';
       if (ch === '`') end = t.indexOf('`', i + 1);
@@ -5506,7 +5508,8 @@ function arithWrite(expr: string): string | null {
       else if (nx === '(') end = matchClose(t, i + 1, '(', ')');
       else end = i + (/^(?:[A-Za-z_]\w*|\d|[@*#?$!-])/.exec(t.slice(i + 1))?.[0].length ?? 0);
       if (end < 0 || end >= t.length) end = t.length - 1;
-      if (writeBefore(i) || writeAfter(end + 1)) return '$';
+      if (expansions && (writeBefore(i) || writeAfter(end + 1))) return '$';
+      if (ch === '`' || nx === '(' || !expansions) i = end;
       continue;
     }
     if (!/[A-Za-z_]/.test(ch) || /[\w$]/.test(t[i - 1] ?? '')) continue;
@@ -5542,12 +5545,14 @@ const subscriptOf = (w: string): string | null => {
 /**
  * GWP-723: `NAME[sub]=value` (in front of a command or as an argument of declare): the subscript is arithmetic, and so
  * may the value be (an integer variable, or a variable later used in arithmetic: `y=GIT_CONFIG_COUNT=0; (( y ))`).
+ * `integer`: the value is surely arithmetic (`declare -i`), so an expansion as its target counts too; otherwise only a
+ * named protected target does (`ARGS="$ARGS --verbose"` is a plain string).
  */
-function arithAssign(w: string, how: string): GuardVerdict | null {
+function arithAssign(w: string, how: string, integer = false): GuardVerdict | null {
   const sub = subscriptOf(w);
   const inSub = sub === null ? null : arithWrite(sub);
   if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
-  const value = arithWrite(w.slice(w.indexOf('=') + 1));
+  const value = arithWrite(w.slice(w.indexOf('=') + 1), integer);
   return value === null ? null : gitSessionArith(value, how);
 }
 
@@ -5563,7 +5568,7 @@ function gitSessionArithArgs(cmd: string, args: readonly string[]): GuardVerdict
       if (a.startsWith('-') || a.startsWith('+')) continue;
       if (integer && arithProtected(a.replace(/[[=+][\s\S]*$/, '')))
         return gitSessionArith(a.replace(/[[=+][\s\S]*$/, ''), 'An integer declaration (`declare -i`)');
-      const r = isAssign(a) ? arithAssign(a, 'A value for an integer variable') : null;
+      const r = isAssign(a) ? arithAssign(a, 'A value for an integer variable', integer) : null;
       if (r) return r;
       const sub = isAssign(a) ? null : subscriptOf(a);
       const inSub = sub === null ? null : arithWrite(sub);

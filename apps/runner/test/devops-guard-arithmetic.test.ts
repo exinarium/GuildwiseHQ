@@ -61,6 +61,13 @@ const REFUSED: string[] = [
   'y=GIT_CONFIG_COUNT=0; echo $((y))',
   'N=GIT_CONFIG_COUNT; let "$N=0"',
   '[[ 1 -eq GIT_CONFIG_COUNT++ ]]',
+  // a backslash-newline inside the name: bash joins it before it reads the arithmetic
+  '(( GIT_CONFIG_\\\nCOUNT++ ))',
+  'echo $((GIT_CONFIG_\\\nCOUNT++))',
+  'for (( i=0; i<1; GIT_CONFIG_\\\nCOUNT++ )); do :; done',
+  'echo ${a[GIT_CONFIG_\\\nCOUNT=0]}',
+  'echo $[GIT_CONFIG_\\\nCOUNT=0]',
+  '(( GIT_CONFIG_COUNT\\\n=0 ))',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -103,9 +110,17 @@ describe('GWP-723: arithmetic that writes a session git variable is refused', ()
   });
 
   it('an expansion as the target is refused: the guard cannot tell which variable it is', () => {
-    const v = judge('N=GIT_CONFIG_COUNT; (( $N = 0 ))');
-    expect(v.decision).toBe('refused');
-    expect(v.reason).toMatch(/variable named by an expansion/);
+    for (const line of [
+      'N=GIT_CONFIG_COUNT; (( $N = 0 ))',
+      'N=GIT_CONFIG_COUNT; let "$N++"',
+      'N=GIT_CONFIG_COUNT; echo $(( ${N}=0 ))',
+      'N=GIT_CONFIG_COUNT; declare -i n=$N=0',
+      'N=GIT_CONFIG_COUNT; a[$N=0]=1',
+    ]) {
+      const v = judge(line);
+      expect(v.decision, line).toBe('refused');
+      expect(v.reason, line).toMatch(/variable named by an expansion/);
+    }
   });
 });
 
@@ -166,6 +181,15 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'echo $(( 5 - -GIT_CONFIG_COUNT ))',
     '[[ GIT_CONFIG_COUNT -eq 0 ]]',
     'unset "a[i]"',
+    // plain values: an expansion followed by `--`, `=` or `++` is text, not an arithmetic target
+    'ARGS="$ARGS --verbose"',
+    'export ARGS="$ARGS --x"',
+    'V=$(grep "^$KEY=" app.ini)',
+    'OUT=$(ls -l $DIR --color=never)',
+    'f() { local out=$(echo $x --y); echo "$out"; }; f',
+    'FLAGS="$FLAGS --opt=$VAL"; echo "$FLAGS"',
+    'X=`echo $A --b`',
+    'declare -i n=$(wc -l < notes.txt)',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
