@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { MOCK_SCAN_PROMPT_ENV, type MockScanTask, scanTaskFromPrompt } from './mock-scan.ts';
 import { vaultFileContent, vaultFileStep } from './mock-vault-file.ts';
 
 type Action =
@@ -673,24 +674,30 @@ interface DevopsBrief extends Brief {
     access: { allowInstall: boolean; allowDocker: boolean; allowedPaths: string[]; sudo: boolean };
     approval?: { action: string };
     hygiene?: { repos: unknown[] };
-    /** A "Scan with DevOps" request: the mock submits a fixed proposal (`[no_proposal]` in the request text skips it). */
-    scan?: {
-      area: string;
-      repos: Array<{ repoId: string; name: string }>;
-      deploy?: { targets: Array<{ name: string; kind: string; host: string | null }> };
-    };
+    /**
+     * A "Scan with DevOps" request: the mock submits a fixed proposal (`[no_proposal]` in the request text skips it).
+     * Read from the scan prompt (a scan may not call `aom card`), see mock-scan.ts.
+     */
+    scan?: MockScanTask['scan'];
   };
 }
+
+/** A scan asks for no access: only the approval path of a plain request reads it, and a scan never reaches that. */
+const SCAN_ACCESS: DevopsBrief['devops']['access'] = {
+  allowInstall: false,
+  allowDocker: false,
+  allowedPaths: [],
+  sudo: false,
+};
 
 /**
  * DevOps shift (docs/ARCHITECTURE.md section 16.2). Deterministic: a request that needs more than the granted access
  * (see `needsApproval`) asks for approval unless the manager already approved it; anything else is "done". Tokens in
  * the request text drive failure paths: `[crash]`, `[hang]`, `[no_report]`.
  */
-async function devopsMain(brief: DevopsBrief): Promise<number> {
+async function devopsMain(d: DevopsBrief['devops']): Promise<number> {
   // Loaded lazily: card shifts must start as fast as before (zod is not needed for them).
   const { needsApproval } = await import('@aom/shared/devops');
-  const d = brief.devops;
   for (let i = 1; i <= 3; i++) {
     emit({ kind: 'progress', text: `mock devops: step ${i}/3 (${d.summary.slice(0, 60)})` });
     await sleep(stepMs);
@@ -2334,13 +2341,23 @@ async function main(): Promise<number> {
   if (process.env.AOM_MOCK_CHAT === 'intake') return intakeMain();
   if (process.env.AOM_MOCK_CHAT === 'design') return designMain();
   if (process.env.AOM_MOCK_CHAT === 'ceo') return ceoChatMain();
+  // A read-only scan may not call `aom card`: its task is in the prompt the runner gave the session (mock.ts).
+  const scanPromptFile = process.env[MOCK_SCAN_PROMPT_ENV];
+  if (scanPromptFile) {
+    const task = scanTaskFromPrompt(readFileSync(scanPromptFile, 'utf8'));
+    if (!task) {
+      process.stderr.write('mock scan: the prompt has no scan request\n');
+      return 1;
+    }
+    return devopsMain({ ...task, access: SCAN_ACCESS });
+  }
   const card = aom(['card', '--json']);
   if (card.code !== 0) {
     process.stderr.write(`aom card failed: ${card.err}\n`);
     return 1;
   }
   const brief = JSON.parse(card.out) as Brief;
-  if ((brief.shift as { kind?: string }).kind === 'devops') return devopsMain(brief as DevopsBrief);
+  if ((brief.shift as { kind?: string }).kind === 'devops') return devopsMain((brief as DevopsBrief).devops);
   if (brief.shift.kind === 'question') return questionMain(brief);
   if ((brief.shift as { kind?: string }).kind === 'ceo') return ceoMain(brief);
   if ((brief.shift as { kind?: string }).kind === 'ba_task') return baTaskMain(brief as BaTaskBrief);
