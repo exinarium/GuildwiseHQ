@@ -308,6 +308,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     seq: 0,
     segment: { type: 'thinking' },
   },
+  'chat.profile': { ...env('chat.profile'), chatId: 'c1', threadId: U.c, profile: 'restricted' },
   'chat.done': { ...env('chat.done'), chatId: 'c1', threadId: U.c, messageText: 'hi there', usage },
   'run.usage': { ...env('run.usage'), kind: 'chat', id: 'c1', usage },
   'chat.error': { ...env('chat.error'), chatId: 'c1', threadId: U.c, error: 'boom' },

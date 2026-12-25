@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cutOffDecision, rpcChangesState, toolChangesState } from '../src/chat/turn-retry.ts';
+import {
+  cutOffDecision,
+  localToolsOf,
+  profileReportCounts,
+  rpcChangesState,
+  toolChangesState,
+} from '../src/chat/turn-retry.ts';
 
 const base = { ownerTurn: true, isRetry: false, acted: false, localTools: false, observedAll: true };
 
@@ -94,5 +100,32 @@ describe('toolChangesState', () => {
       'x',
     ])
       expect(toolChangesState(t)).toBe(true);
+  });
+});
+
+describe('profileReportCounts (GWP-729)', () => {
+  const ok = { ownerTurn: true, reported: false, toolSeen: false, acted: false, observedAll: true };
+  it('counts the first report of a watched owner turn before any tool', () => {
+    expect(profileReportCounts(ok)).toBe(true);
+  });
+  it('ignores a report when any fact is against it', () => {
+    expect(profileReportCounts({ ...ok, ownerTurn: false })).toBe(false);
+    expect(profileReportCounts({ ...ok, reported: true })).toBe(false);
+    expect(profileReportCounts({ ...ok, toolSeen: true })).toBe(false);
+    expect(profileReportCounts({ ...ok, acted: true })).toBe(false);
+    expect(profileReportCounts({ ...ok, observedAll: false })).toBe(false);
+  });
+});
+
+describe('localToolsOf (GWP-729)', () => {
+  it('lets an accepted report win', () => {
+    expect(localToolsOf('restricted', true)).toBe(false);
+    expect(localToolsOf('full', false)).toBe(true);
+  });
+  it('falls back to the view at start, and to true when unknown', () => {
+    expect(localToolsOf(null, false)).toBe(false);
+    expect(localToolsOf(undefined, true)).toBe(true);
+    expect(localToolsOf(null, null)).toBe(true);
+    expect(localToolsOf(undefined, undefined)).toBe(true);
   });
 });

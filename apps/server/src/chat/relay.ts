@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BA_ROLE_KEY,
+  type CeoTurnProfile,
   CHAT_ACCOUNTS_CAPABILITY,
   CHAT_ACTIVITY_CAPABILITY,
   CHAT_ERROR,
@@ -73,7 +74,13 @@ import {
   workstationFullPower,
 } from './ceo-turns.ts';
 import { type MessageMarks, messageMarks, UNKNOWN_ORIGINAL } from './resend-marks.ts';
-import { cutOffDecision, rpcChangesState, toolChangesState } from './turn-retry.ts';
+import {
+  cutOffDecision,
+  localToolsOf,
+  profileReportCounts,
+  rpcChangesState,
+  toolChangesState,
+} from './turn-retry.ts';
 
 /** How long a direct chat cut off by a lost workstation waits for it to come back for its one retry. */
 export const DIRECT_RETRY_WAIT_MS = 120_000;
@@ -129,6 +136,10 @@ interface Inflight {
   localTools?: boolean;
   /** The server watched the whole turn: started here, no connection gap, the runner reports every tool call. */
   observedAll?: boolean;
+  /** GWP-729: the profile the runner reported in time ('full' | 'restricted'); absent: unknown. */
+  profile?: CeoTurnProfile;
+  /** GWP-729: a tool segment or a request of this turn was seen (a profile report after it is too late). */
+  toolSeen?: boolean;
 }
 
 /** What a terminal chat frame produced, for the notification after the transaction committed. */
@@ -918,7 +929,8 @@ export class ChatRelay {
       },
       ...(turn.retry_of ? { retryOf: turn.retry_of as string } : {}),
       acted: turn.acted_at != null,
-      localTools: turn.local_tools ?? true,
+      localTools: localToolsOf(turn.reported_profile, turn.local_tools),
+      ...(turn.reported_profile ? { profile: turn.reported_profile as CeoTurnProfile } : {}),
       // rebuilt after a restart of the server: what happened meanwhile was not watched
       observedAll: false,
     };
@@ -1093,7 +1105,7 @@ export class ChatRelay {
       ownerTurn: turn.mode === 'owner',
       isRetry: turn.retry_of != null,
       acted: c?.acted === true || turn.acted_at != null,
-      localTools: c?.localTools ?? turn.local_tools ?? true,
+      localTools: c?.localTools ?? localToolsOf(turn.reported_profile, turn.local_tools),
       observedAll: c?.observedAll === true,
     });
   }
@@ -1373,9 +1385,39 @@ export class ChatRelay {
       this.tell(c.userId, { type: 'chat.delta', threadId: c.threadId, text: msg.text });
   }
 
+  /** GWP-729: the runner's profile of a CEO owner turn. Counts once and only in time; otherwise the turn stays unknown. */
+  async onProfile(workstationId: string, msg: RunnerToServerOf<'chat.profile'>): Promise<void> {
+    const c = this.inflight.get(msg.chatId);
+    if (!c) return;
+    const counts = profileReportCounts({
+      ownerTurn: c.workstationId === workstationId && c.ceo?.mode === 'owner',
+      reported: c.profile !== undefined,
+      toolSeen: c.toolSeen === true,
+      acted: c.acted === true,
+      observedAll: c.observedAll === true,
+    });
+    if (!counts) return;
+    await this.ctx.store.append([
+      {
+        streamId: streamId.ceo(c.orgId),
+        event: {
+          type: 'CeoTurnProfileReported',
+          payload: { turnId: c.chatId, orgId: c.orgId, profile: msg.profile },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(c.orgId),
+      },
+    ]);
+    // memory only after the append succeeded: a failed write leaves the turn unknown
+    c.profile = msg.profile;
+    c.localTools = localToolsOf(msg.profile, c.localTools);
+  }
+
   /** Tool activity of the running turn: forwarded to the browser as it is (not stored; the segments arrive in `chat.done`). */
   onActivity(workstationId: string, msg: RunnerToServerOf<'chat.activity'>): void {
     const c = this.inflight.get(msg.chatId);
+    // any tool segment, also a read tool, makes a later profile report too late
+    if (c && c.workstationId === workstationId && msg.segment.type === 'tool') c.toolSeen = true;
     // a tool that may change the machine counts as an action (memory only: after a restart the turn is not watched anyway)
     if (c && c.workstationId === workstationId && c.localTools && msg.segment.type === 'tool')
       if (toolChangesState(msg.segment.name)) c.acted = true;
@@ -1554,8 +1596,10 @@ export class ChatRelay {
    * request fails.
    */
   async noteRpc(shiftId: string, method: string, params: unknown): Promise<void> {
-    if (!rpcChangesState(method, params)) return;
     const c = this.inflight.get(shiftId);
+    // any request, also a read, makes a later profile report too late
+    if (c) c.toolSeen = true;
+    if (!rpcChangesState(method, params)) return;
     if (c?.acted) return;
     if (c && !c.ceo) {
       c.acted = true;

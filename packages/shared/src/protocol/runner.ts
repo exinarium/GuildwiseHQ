@@ -43,7 +43,7 @@ import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
 import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
-import { CeoOrderSpecSchema, ToolCountsSchema } from '../ceo/turns.ts';
+import { CeoOrderSpecSchema, CeoTurnProfile, ToolCountsSchema } from '../ceo/turns.ts';
 import {
   AccountKeySchema,
   ClaudeAccountEnsurePayloadSchema,
@@ -2852,6 +2852,18 @@ export const CHAT_ACTIVITY_FEATURE = 'chat-activity:1';
  * before its result (the server can then tell that a turn used no tool that changes the machine).
  */
 export const CHAT_ACTIVITY_CAPABILITY = 'chat-activity-tools:1';
+/**
+ * The profile the runner runs a CEO owner turn in (GWP-729), sent once after it chose the profile and before the turn's
+ * first tool can run. Best effort, not acked, never awaited: a report that is lost or arrives after the turn's first tool
+ * leaves the profile unknown on the server (unknown counts as "may have used local tools").
+ */
+export const ChatProfileSchema = msg('chat.profile', {
+  chatId: z.string(),
+  threadId: z.uuid(),
+  profile: CeoTurnProfile,
+});
+/** Announced in `welcome.features` by servers that accept `chat.profile`. A runner sends it to no other. */
+export const CHAT_PROFILE_FEATURE = 'chat-profile:1';
 /** Announced in `welcome.features` by servers that accept `run.usage` (live usage of a running shift or chat turn, for the provider caps). */
 export const RUN_USAGE_FEATURE = 'run-usage:1';
 /** Announced by servers that ack a final `run.status` (stopped/failed); the runner then sends final statuses through its outbox. */
@@ -3650,6 +3662,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   RunReplayFailedMsgSchemaWire,
   ChatDeltaSchema,
   ChatActivitySchema,
+  ChatProfileSchema,
   RunUsageSchema,
   ChatDoneSchema,
   ChatErrorSchema,

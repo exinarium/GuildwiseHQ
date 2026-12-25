@@ -119,9 +119,18 @@ export interface ChatDeps {
   log?: Logger;
   /** Acked types (`chat.done`, `chat.error`) go through the outbox; `chat.delta` is dropped while offline. */
   send(
-    type: 'chat.delta' | 'chat.activity' | 'run.usage' | 'chat.done' | 'chat.error' | 'devops.audit',
+    type:
+      | 'chat.delta'
+      | 'chat.activity'
+      | 'chat.profile'
+      | 'run.usage'
+      | 'chat.done'
+      | 'chat.error'
+      | 'devops.audit',
     payload: Record<string, unknown>,
   ): string | undefined;
+  /** The server accepts `chat.profile` (it announced `CHAT_PROFILE_FEATURE` in `welcome`); absent: no. */
+  turnProfile?: () => boolean;
   /** The server accepts `chat.activity` (it announced `CHAT_ACTIVITY_FEATURE` in `welcome`); absent: yes. */
   chatActivity?: () => boolean;
   /** The server accepts `run.usage` (it announced `RUN_USAGE_FEATURE`); absent: no. */
@@ -362,6 +371,18 @@ export class ChatManager {
   /** The runner's local gate refused this chat (R18-S: a DevOps chat without a local grant): it ends with chat.error. */
   refuseStart(msg: ChatStartMsg, error: string): void {
     this.error(msg, error);
+  }
+
+  /** GWP-729: tells the server the profile of a CEO owner turn. Never awaited; a failure leaves the profile unknown there. */
+  private reportProfile(msg: ChatStartMsg, profile: 'full' | 'restricted'): void {
+    if (msg.ceoMode !== 'owner' || !(this.deps.turnProfile?.() ?? false)) return;
+    try {
+      this.deps.send('chat.profile', { chatId: msg.chatId, threadId: msg.threadId, profile });
+    } catch (err) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: the profile report was not sent: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   private error(msg: ChatStartMsg, error: string): void {
@@ -1485,6 +1506,11 @@ export class ChatManager {
           : profile.error,
       );
     const chosen = this.deps.adapters.get(msg.agent.runtime);
+    // GWP-729: the server learns the profile this owner turn really runs in, before its first tool can run (best effort)
+    this.reportProfile(
+      msg,
+      profile.kind === 'full' && chosen?.instructionStyle !== 'tools' ? 'full' : 'restricted',
+    );
     if (chosen?.instructionStyle === 'tools') {
       // a direct-model CEO turn is restricted too: it ends the full-power conversation as on every other runtime
       if (profile.kind !== 'full') this.dropFullPowerConversations(msg);

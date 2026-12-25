@@ -403,8 +403,8 @@ unknown method, `dryRun`) and `toolChangesState`.
     (cancel paths must stay unchanged).
 - **The full-power trade-off:** on a workstation where the owner switched full power on, every CEO turn counts as
   "may have local tools". After a connection gap it is never auto-retried, even if the runner actually ran it restricted
-  (web turns without a local action). That is the "unknown = acted" rule. A follow-up could have the runner report the
-  chosen profile at turn start (backlog suggestion, not this card).
+  (web turns without a local action). That is the "unknown = acted" rule. GWP-729 removed this for turns the runner
+  reports as restricted before their first tool (`chat.profile`); a `full`, missing or late report keeps the rule.
 - **Old runners** never get an auto-retry for local-tool turns until they announce the capability. Restricted CEO turns
   are retried on any runner version.
 - **Queue order:** the retry takes the failed turn's `queued_at`. If the original waited more than 72 h in the queue,
