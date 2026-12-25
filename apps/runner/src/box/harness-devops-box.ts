@@ -31,7 +31,7 @@ import {
 import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { CodexLatch, codexResponseGate } from './codex-exec-gate.ts';
-import { boxConfigDir, type KeepRule, resetBoxDir } from './config-dir.ts';
+import { boxConfigDir, type KeepRule, type RoOverlay, resetBoxDir } from './config-dir.ts';
 import {
   type BoxDockerGate,
   boxGrantLines,
@@ -50,6 +50,7 @@ import {
 import { impliedHosts, sshThroughProxy } from './egress-allow.ts';
 import type { GrantContext } from './folder-check.ts';
 import { GUARDED_MARKER, stripShellStartupEnv, writeDevopsGuardShell } from './guard-shell.ts';
+import { boxPath, identityOf, pinGitCommandScope, writeBoxToolPins } from './tool-pins.ts';
 import {
   type BoxPlanInput,
   boxSandbox,
@@ -175,6 +176,11 @@ export interface HarnessBoxCli {
     grantDirs: string[];
     /** The audited model route: its prefix behind the bridge port, and the per-session bearer the box presents. */
     plan: ModelProxyPlan;
+    /**
+     * GWP-665: the tool pins (`writeBoxToolPins`: git, npm, pnpm, curl, docker ... pointed at runner files in `<roDir>/tools`).
+     * The launch adds them to the CLI's environment; a CLI whose commands do not inherit it (Codex) passes them on itself.
+     */
+    toolEnv: Record<string, string>;
   }): {
     args: string[];
     env: Record<string, string>;
@@ -182,6 +188,10 @@ export interface HarnessBoxCli {
     files: string[];
     /** GWP-654: folders inside the writable request folder the box hides behind an empty tmpfs (a CLI's workspace config). */
     maskDirs?: string[];
+    /** GWP-665: files and folders in the config dir bound read-only over themselves for the turn (`roOverlay`). */
+    roOverlays?: RoOverlay[];
+    /** GWP-665: folders reset to their keep rule at exit and on a failed start (Codex: only the rollouts stay). */
+    resetAtExit?: Array<{ dir: string; keep: KeepRule }>;
   };
   /** The stream parser of a session; `ledger` is the proxy's view of auth failures and limits (outside the box). */
   session(
@@ -464,6 +474,10 @@ export async function launchHarnessDevopsBox(
   // R4-B2: Docker only through the gatekeeper (started below, closed with the session or on a failed start)
   let docker: BoxDockerGate | undefined;
   let files: string[] = [];
+  let resets: Array<{ dir: string; keep: KeepRule }> = [];
+  const resetAll = (list: Array<{ dir: string; keep: KeepRule }>) => {
+    for (const r of list) resetBoxDir(r.dir, r.keep);
+  };
   try {
     if (shift && outer && pathGrant) {
       const cfg = outerGuardConfig(shift, grantDirs, pathGrant);
@@ -516,6 +530,8 @@ export async function launchHarnessDevopsBox(
           }
         : {}),
     });
+    const identity = identityOf(input.env);
+    const toolEnv = writeBoxToolPins({ roDir, boxHome, ...(identity ? { identity } : {}) });
     const cmd = cli.command({
       input,
       chat,
@@ -529,14 +545,25 @@ export async function launchHarnessDevopsBox(
       instructions: `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, d.realHome, prep ? PREP_WRITE_TEXT : undefined)}`,
       grantDirs: opened.filter((f) => f.writable !== false).map((f) => f.real),
       plan,
+      toolEnv,
     });
     files = cmd.files;
+    resets = cmd.resetAtExit ?? [];
     // GWP-654: a CLI's workspace config folder in the request folder, hidden behind an empty tmpfs (never writable on the host)
-    const masked = cmd.maskDirs?.length ? { ...boxPlan, maskDirs: cmd.maskDirs } : boxPlan;
+    const maskedOnly = cmd.maskDirs?.length ? { ...boxPlan, maskDirs: cmd.maskDirs } : boxPlan;
+    // GWP-665: the CLI's own config files and code folders, read-only for the turn
+    const masked = cmd.roOverlays?.length ? { ...maskedOnly, roOverlays: cmd.roOverlays } : maskedOnly;
     const sandboxPlan = guard
       ? { ...masked, guardShell: { shim: guard.shell, real: realShellPath() } }
       : masked;
     const env: Record<string, string> = { ...cmd.env };
+    // GWP-665: every tool a command runs reads the runner's config, never a file a command of this turn wrote into the box
+    // HOME; a CLI's own read-only XDG_CONFIG_HOME (opencode, under roDir) is kept
+    const ownXdg = env.XDG_CONFIG_HOME?.startsWith(`${roDir}/`) ? env.XDG_CONFIG_HOME : undefined;
+    Object.assign(env, toolEnv, ownXdg ? { XDG_CONFIG_HOME: ownXdg } : {});
+    pinGitCommandScope(env);
+    if (env.PATH !== undefined)
+      env.PATH = boxPath(env.PATH, [configDir, tmp, input.cwd], outer ? [join(root, 'devops-tools')] : []);
     if (guard) {
       // for the agent's information (the guard shell has the file baked in); git over ssh only through the egress proxy, and
       // only in the outer box (a scan has no push)
@@ -589,6 +616,7 @@ export async function launchHarnessDevopsBox(
     const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
     const dk = docker;
     const cleanupFiles = files;
+    const cleanupResets = resets;
     const session = spawnSession({
       otherBranchesFenced: true,
       bin: harness.command.bin,
@@ -605,6 +633,7 @@ export async function launchHarnessDevopsBox(
           await harness.cleanup();
         } finally {
           for (const f of cleanupFiles) rmSync(f, { recursive: true, force: true });
+          resetAll(cleanupResets);
           if (guarded) rmSync(guardDir, { recursive: true, force: true });
           rmSync(roDir, { recursive: true, force: true });
           await releaseWriters();
@@ -625,6 +654,7 @@ export async function launchHarnessDevopsBox(
       : session;
   } catch (err) {
     for (const f of files) rmSync(f, { recursive: true, force: true });
+    resetAll(resets);
     if (guarded) rmSync(guardDir, { recursive: true, force: true });
     rmSync(roDir, { recursive: true, force: true });
     await docker?.close();

@@ -26,7 +26,14 @@ import {
 import { execa } from 'execa';
 import type { z } from 'zod';
 import { probeBwrap } from '../box/bwrap.ts';
-import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from '../box/config-dir.ts';
+import {
+  type BoxLevel,
+  boxConfigDir,
+  CLAUDE_BOX_RO_DIRS,
+  claudeBoxRoOverlays,
+  resetBoxConfigDir,
+  writeBoxSettings,
+} from '../box/config-dir.ts';
 import {
   type BoxDockerGate,
   boxGrantLines,
@@ -46,6 +53,8 @@ import {
   writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
+import { guardCommandWords, writeStartupFreeShell } from '../box/guard-shell.ts';
+import { sealBoxEnv } from '../box/tool-pins.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import { type GrantContext, openNamedFolder } from '../box/folder-check.ts';
 import {
@@ -97,7 +106,7 @@ import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
-import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { harnessMounts, realShellPath, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
 import {
   harnessWriteScope,
@@ -1214,10 +1223,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return { command: this.guardCommand(), file, cfg };
   }
 
-  /** The hook command of the DevOps guard. */
+  /** The hook command of the DevOps guard (GWP-665: started without the variables that make node load other code). */
   private guardCommand(): string {
     const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
-    return `${[...selfCommand('aom'), 'devops-guard'].map(quote).join(' ')}`;
+    return guardCommandWords(selfCommand('aom')).map(quote).join(' ');
   }
 
   /** gate-fixes-5: the DevOps guard's configuration (pure: nothing is written). See `devopsGuard`. */
@@ -1945,6 +1954,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     rmSync(guardDir, { recursive: true, force: true });
     const launchDir = `${configDir}.launch`;
     rmSync(launchDir, { recursive: true, force: true });
+    // GWP-665: the runner's read-only folder beside the config dir (the startup-free shell, the tool config files), per start
+    const roDir = `${configDir}.ro`;
+    rmSync(roDir, { recursive: true, force: true });
     // REVIEW S2 (R5-B1 rule 4): a Desk folder grant inside the ceiling is bound by the fd the runner checked
     const nl = {
       home: this.realHome(),
@@ -2118,6 +2130,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(input.resumeSessionId ? { keepSession: input.resumeSessionId } : {}),
       });
       mkdirSync(join(configDir, 'home'), { recursive: true, mode: 0o700 });
+      mkdirSync(roDir, { mode: 0o700 });
       // devops-box-access: the plan first (its folders exist now), then the settings list exactly what it binds
       const planInput: BoxPlanInput = {
         level,
@@ -2137,6 +2150,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         plumbingReadPaths: [
           ...(guard ? [guardDir] : []),
           ...(launchFile ? [launchDir] : []),
+          roDir,
           ...(docker ? [docker.dir] : []),
           ...(input.boxReadOnly ?? []),
         ],
@@ -2163,6 +2177,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
       );
       writeBoxSettings(configDir, settings);
+      // GWP-665: the runner's files (settings.json, mcp.json, CLAUDE.md) and the code folders (shell snapshots, skills,
+      // plugins, ...) read-only for the turn: no command changes what Claude Code reads or sources before the next Bash call
+      const sealedPlan = { ...boxPlan, roOverlays: claudeBoxRoOverlays(configDir) };
       // B1: web search only where the session's settings allow it (the outer box); B2: the ledger outside the box
       const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
       const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
@@ -2177,6 +2194,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // REVIEW S3: git over ssh goes through the egress proxy too (only to the project's own remotes and deploy targets)
       // GWP-566: release prep never pushes and has no ssh path at all
       if (level === 'outer' && !prep) env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
+      sealBoxEnv(env, {
+        roDir,
+        boxHome,
+        shell: writeStartupFreeShell(roDir, realShellPath()),
+        writable: [configDir, tmp, input.cwd],
+        keepPath: level === 'outer' ? [join(root, 'devops-tools')] : [],
+      });
       launch = await launchInHarnessSandbox({
         routes: [plan.route],
         // S5: no direct line to any model service; the model only through the route
@@ -2202,7 +2226,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(level === 'outer' && input.outerEgress?.privateEndpoints.length
           ? { privateEndpoints: input.outerEgress.privateEndpoints }
           : {}),
-        sandbox: boxPlan,
+        sandbox: sealedPlan,
         // the install is bound by its real folder: start it by its checked real path (a ~/.local/bin link is not in the box)
         cmd: { bin: bin.real, args: cmd.args, env },
       });
@@ -2232,6 +2256,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         onExit: async () => {
           // the box's launch file and settings are per request: gone with the session (the transcript stays for --resume)
           rmSync(launchDir, { recursive: true, force: true });
+          rmSync(roDir, { recursive: true, force: true });
           rmSync(join(configDir, 'settings.json'), { force: true });
           // S5: what the box asked for and was refused (host names only), for the owner's diagnosis
           const denied = l.proxy.denied();
@@ -2262,6 +2287,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       await launch?.cleanup();
       await closeDocker();
       dropWriter();
+      rmSync(roDir, { recursive: true, force: true });
       throw err;
     } finally {
       // the child holds its own copies of the fds after spawn
@@ -2359,6 +2385,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     });
     const home = join(configDir, 'home');
     mkdirSync(home, { recursive: true, mode: 0o700 });
+    // GWP-665: the runner's read-only folder beside the config dir (the startup-free shell, the tool config files)
+    const roDir = `${configDir}.ro`;
+    rmSync(roDir, { recursive: true, force: true });
+    mkdirSync(roDir, { mode: 0o700 });
     // devops-box-access: the plan first; the settings list what the profile lets the session read (Seatbelt checks the
     // resolved path, so a folder that exists is a folder it shows)
     const planInput: BoxPlanInput = {
@@ -2367,7 +2397,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       configDir,
       tmp,
       aomReadPaths: policyCtx.aomReadPaths,
-      plumbingReadPaths: [...(guard ? [guardDir] : []), ...(launchFile ? [launchDir] : [])],
+      plumbingReadPaths: [...(guard ? [guardDir] : []), ...(launchFile ? [launchDir] : []), roDir],
       claudeBin: bin.real,
       toolchainReadDirs: policyCtx.toolchainReadPaths ?? [],
       cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prep ? [prep.clone] : [])])],
@@ -2387,6 +2417,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       configDir,
       withBoxWorkDirs(rb.settings, boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)),
     );
+    // GWP-665: as the Linux overlays, by a Seatbelt write deny (path-based: a recreated name matches again)
+    const sealed = claudeBoxRoOverlays(configDir).map((o) => o.dest);
+    const denyWrite = {
+      files: sealed.filter((p) => !CLAUDE_BOX_RO_DIRS.some((d) => p === join(configDir, d))),
+      dirs: sealed.filter((p) => CLAUDE_BOX_RO_DIRS.some((d) => p === join(configDir, d))),
+    };
     const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const cmd = buildClaudeCommand(
@@ -2424,6 +2460,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         home: this.realHome(),
         readPaths: [...sb.readonly, ...sb.readDirs],
         writePaths: [sb.cwd, sb.home, sb.tmp, ...sb.writable],
+        denyWrite,
         ...(prep ? { releasePrep: { gitPointers: macGitPointers(input.cwd) } } : {}),
         ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
       },
@@ -2439,6 +2476,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       bk,
       docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {},
     );
+    // GWP-665: the tool pins and the startup-free bash (Claude Code on macOS would start zsh, which reads ~/.zshenv)
+    sealBoxEnv(env, {
+      roDir,
+      boxHome: home,
+      shell: writeStartupFreeShell(roDir, '/bin/bash'),
+      writable: [configDir, tmp, input.cwd],
+      keepPath: level === 'outer' ? [join(root, 'devops-tools')] : [],
+    });
     const parser = new ClaudeStreamParser();
     const session = spawnSession({
       bin: launch.command.bin,
@@ -2456,6 +2501,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
       onExit: async () => {
         rmSync(launchDir, { recursive: true, force: true });
+        rmSync(roDir, { recursive: true, force: true });
         rmSync(join(configDir, 'settings.json'), { force: true });
         await launch.cleanup();
         bk?.cleanup();

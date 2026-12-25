@@ -24,7 +24,7 @@ import {
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { KEEP_NOTHING, type KeepRule } from '../box/config-dir.ts';
+import { KEEP_NOTHING, type KeepRule, roOverlay } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import {
   type HarnessBoxCli,
@@ -191,6 +191,86 @@ function mergeSettings(
     out[k] = isPlainObject(b) && isPlainObject(v) && Object.keys(v).length ? mergeSettings(b, v) : v;
   }
   return out;
+}
+
+/**
+ * GWP-665: the computer's own Gemini system settings file: `GEMINI_CLI_SYSTEM_SETTINGS_PATH` of the runner's own environment,
+ * else the platform's default (the box overrides that variable, so without the merge below the computer's file is not read).
+ */
+export function computerGeminiSystemSettingsPath(parent: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  const own = parent.GEMINI_CLI_SYSTEM_SETTINGS_PATH;
+  if (own) return own;
+  if (platform === 'darwin') return '/Library/Application Support/GeminiCli/settings.json';
+  if (platform === 'win32') return 'C:\\ProgramData\\gemini-cli\\settings.json';
+  return '/etc/gemini-cli/settings.json';
+}
+
+/** JSON with comments and trailing commas (as the Gemini CLI reads its settings) to plain JSON text. */
+function stripJsonc(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    const n = text[i + 1];
+    if (inString) {
+      out += c;
+      if (c === '\\') {
+        out += n ?? '';
+        i++;
+      } else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') {
+      inString = true;
+      out += c;
+    } else if (c === '/' && n === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && n === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 1;
+    } else if (c === ',') {
+      // a trailing comma: the next non-space character closes the object or array
+      const rest = text.slice(i + 1).match(/^\s*(\S)/);
+      if (rest?.[1] !== '}' && rest?.[1] !== ']') out += c;
+    } else out += c;
+  }
+  return out;
+}
+
+/**
+ * GWP-665: the computer's Gemini system settings as an object (comments and trailing commas allowed), or null when the file is
+ * missing, unreadable, not JSON or not an object. `warn` gets one line naming the path on a parse error (never the content).
+ */
+export function readComputerGeminiSettings(
+  file: string,
+  warn?: (m: string) => void,
+): Record<string, unknown> | null {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const v: unknown = JSON.parse(stripJsonc(text));
+    return isPlainObject(v) ? v : null;
+  } catch {
+    warn?.(`the computer's Gemini settings file ${file} could not be read as JSON; the box uses the runner's settings only`);
+    return null;
+  }
+}
+
+/**
+ * GWP-665: the computer's settings under the runner's pins: every key the runner sets wins (a primitive, an array or an EMPTY
+ * object replaces, so `hooks: {}` and `mcpServers: {}` drop the computer's hooks and servers; a non-empty object recurses, so
+ * `admin.secureModeEnabled` stays next to the pinned `admin.mcp`), and the computer's other keys are kept.
+ */
+export function mergeUnderPins(
+  computer: Record<string, unknown> | null,
+  pins: Record<string, unknown>,
+): Record<string, unknown> {
+  return computer ? mergeSettings(computer, pins) : pins;
 }
 
 /**
@@ -1122,20 +1202,32 @@ export class GeminiAdapter implements RuntimeAdapter {
         // GWP-654: the system settings, read-only in the box. The CLI skips them where their folder is not owned by root (it
         // never is here), so the same pins are in the user settings below, which the runner rewrites at every start
         const systemSettings = join(o.roDir, 'gemini-system.json');
-        writeFileAtomic(systemSettings, `${JSON.stringify(geminiBoxSystemSettings(), null, 2)}\n`);
+        // GWP-665: the computer's system settings under the runner's pins (the runner wins on every key it sets), written to
+        // both layers: the user file is the one the CLI really reads here, and it is read-only for the turn
+        const merged = `${JSON.stringify(
+          mergeUnderPins(
+            readComputerGeminiSettings(
+              computerGeminiSystemSettingsPath(this.parentEnv(), process.platform),
+              (m) => (this.host.warn ?? ((x: string) => console.warn(`[gemini] ${x}`)))(m),
+            ),
+            geminiBoxSettings({ auth: 'gemini-api-key' }),
+          ),
+          null,
+          2,
+        )}\n`;
+        writeFileAtomic(systemSettings, merged);
         // GWP-654: the request folder's workspace config (`.gemini`: settings, `.env`) is hidden behind an empty tmpfs; a link
         // or file planted at that name is removed first, so the mask lands on a real folder inside the request folder
         const workspace = workspaceGeminiDir(o.input.cwd);
         const dir = dotGemini(o.boxHome);
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        writeFileAtomic(
-          join(dir, 'settings.json'),
-          `${JSON.stringify(geminiBoxSettings({ auth: 'gemini-api-key' }), null, 2)}\n`,
-        );
         const instructionsFile = join(dir, 'GEMINI.md');
-        writeFileAtomic(instructionsFile, o.instructions);
         const policyFile = join(o.configDir, 'aom-policy.toml');
-        writeFileAtomic(policyFile, geminiBoxPolicy(o.input.agent.permissions, o.input.agent.roleKey));
+        // GWP-665: the user settings, the instructions and the policy file, read-only for the turn
+        const roOverlays = [
+          roOverlay(join(dir, 'settings.json'), merged),
+          roOverlay(instructionsFile, o.instructions),
+          roOverlay(policyFile, geminiBoxPolicy(o.input.agent.permissions, o.input.agent.roleKey)),
+        ];
         const cmd = buildGeminiCommand(
           {
             prompt: o.chat ? (o.input as ChatStartInput).message : (o.input as ShiftStartInput).prompt,
@@ -1160,6 +1252,7 @@ export class GeminiAdapter implements RuntimeAdapter {
           stdin: cmd.stdin,
           files: [instructionsFile],
           maskDirs: [workspace],
+          roOverlays,
         };
       },
       session: (input, chat, ledger) => {
