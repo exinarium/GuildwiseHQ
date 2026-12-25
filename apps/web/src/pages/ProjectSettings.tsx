@@ -21,6 +21,7 @@ import { MembersPanel } from '../components/MembersPanel.tsx';
 import { MergePolicyPanel } from '../components/MergePolicyPanel.tsx';
 import { OwnerApprovalPanel } from '../components/OwnerApprovalPanel.tsx';
 import { PhasesPanel } from '../components/PhasesPanel.tsx';
+import { MergeCheckPanel } from '../components/MergeCheckPanel.tsx';
 import { PostMergeUnitsPanel } from '../components/PostMergeUnitsPanel.tsx';
 import { ProjectDangerZone } from '../components/ProjectDangerZone.tsx';
 import { ProjectPolicyPanel } from '../components/ProjectPolicyPanel.tsx';
@@ -559,6 +560,11 @@ export function ProjectSettings() {
             catalogs={q.data?.regressionCatalogs ?? []}
             canChange={project.myRole === 'owner' || canConvert}
           />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="merge-check" className="scroll-mt-20">
+          <MergeCheckPanel projectId={id} project={project} />
         </div>
       )}
       {project && repoUi && (
