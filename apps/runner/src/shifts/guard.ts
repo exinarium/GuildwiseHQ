@@ -162,6 +162,12 @@ export interface GuardInput {
   /** GWP-80: `baseSha` was read from origin (ls-remote), not from the clone's `origin/<base>`. */
   baseFromOrigin?: boolean;
   /**
+   * The conflict build of a stacked card: the base card's head recorded by the server that the builder merges. Used
+   * only as the trusted base of the builder end-to-end rule, and only when `baseFromOrigin` is not set; never a base
+   * tip, an origin tip or a merge exemption.
+   */
+  stackTargetSha?: string;
+  /**
    * GWP-108: shas origin had, as the runner itself learned them (the start-of-shift ls-remote, later ls-remote answers
    * and pushes of the runner, the recorded base tips and main shas). Never read from the clone's refs or reflogs.
    */
@@ -1066,16 +1072,22 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
   if (input.roleKey === 'builder' && input.e2eGlobs.length > 0) {
     const isE2e = builderE2eMatcher(input.e2eGlobs);
     const e2e = changed.filter((p) => isE2e(p));
+    // the conflict build of a stacked card: the base card's recorded head it merges is the trusted base (its tester's
+    // specs are not the builder's); only content that equals that commit's is trusted
+    const stackTarget = input.baseFromOrigin ? undefined : input.stackTargetSha;
     // GWP-174: without a remote the trusted base is the local base branch, when it is a tip this runner made or recorded
     const local =
-      e2e.length > 0 && !input.baseFromOrigin && !!input.baseBranch && !(await hasRemote(input.worktree));
+      e2e.length > 0 &&
+      !input.baseFromOrigin &&
+      !stackTarget &&
+      !!input.baseBranch &&
+      !(await hasRemote(input.worktree));
     // (records of a clone without a remote are keyed by the clone's own path, not the worktree's)
     const clone = local ? await cloneRootOf(input.worktree) : null;
     const sha = input.baseFromOrigin
       ? input.baseSha
-      : clone && input.baseBranch
-        ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined)
-        : undefined;
+      : (stackTarget ??
+        (clone && input.baseBranch ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined) : undefined));
     const touched = await netChangedFromBase(
       input.worktree,
       { sha, branch: input.baseBranch, local },

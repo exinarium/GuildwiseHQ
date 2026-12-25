@@ -1,7 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { knowClone, recordTip, setTipStore, TipStore, tipStore } from '../src/git/pushable-tips.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import { runGuard, snapshotBranches } from '../src/shifts/guard.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
@@ -129,5 +130,126 @@ describe('builder_edited_e2e counts only real test content (BLOCKERS.md section 
       baseTipShas: [tip],
     });
     expect(guard).toEqual([]);
+  });
+});
+
+// Build ahead: the conflict build of card TOY-2 (built on TOY-1's branch) merges TOY-1's new head, which the server
+// recorded as the stack target. TOY-1's tester wrote specs there; they are not TOY-2's builder's work.
+describe('builder_edited_e2e in the conflict build of a stacked card', () => {
+  let saved: TipStore | null;
+  beforeEach(() => {
+    saved = tipStore();
+    setTipStore(TipStore.forRoot(mkdtempSync(join(tmp(), 'tips-'))));
+  });
+  afterEach(() => setTipStore(saved));
+
+  const A_BRANCH = 'aom/toy-1-base';
+  const B_BRANCH = 'aom/toy-2-builds-on';
+  const commit = (cwd: string, files: Record<string, string>, msg = Object.keys(files).join(' ')) => {
+    for (const [f, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, f)), { recursive: true });
+      writeFileSync(join(cwd, f), text);
+    }
+    sh(cwd, 'git', ['add', '-A']);
+    sh(cwd, 'git', ['commit', '-qm', msg]);
+    return sh(cwd, 'git', ['rev-parse', 'HEAD']);
+  };
+
+  /** TOY-1 reviewed with a spec; TOY-2 cut from it with its own commit; TOY-1's tester then adds a spec (`next`). */
+  async function stackedConflictBuild() {
+    const repo = makeRepo();
+    await knowClone(repo.clone);
+    const aPath = join(tmp(), 'wt', 'TOY-1');
+    sh(repo.clone, 'git', ['worktree', 'add', '-q', '-b', A_BRANCH, aPath, 'main']);
+    const reviewed = commit(aPath, { 'src/a.ts': 'a\n', 'e2e/a.spec.ts': 'a spec\n' });
+    await recordTip(repo.clone, `refs/heads/${A_BRANCH}`, reviewed, 'shift-end');
+    const path = join(tmp(), 'wt', 'TOY-2');
+    await ensureWorktree({
+      repoPath: repo.clone,
+      roots: ['/'],
+      spec: {
+        mode: 'create',
+        repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+        remoteUrlNormalized: 'x',
+        baseBranch: 'main',
+        branchName: B_BRANCH,
+        stack: { baseCardRef: 'TOY-1', baseBranch: A_BRANCH, baseSha: reviewed },
+      },
+      defaultPath: path,
+    });
+    const startSha = commit(path, { 'src/b.ts': 'b\n' });
+    const next = commit(aPath, { 'e2e/a2.spec.ts': 'tester spec\n', 'src/a.ts': 'a2\n' });
+    await recordTip(repo.clone, `refs/heads/${A_BRANCH}`, next, 'shift-end');
+    const branchesAtStart = await snapshotBranches(path);
+    // the conflict build merges the recorded target
+    const merge = (sha: string) => sh(path, 'git', ['merge', '-q', '--no-edit', sha]);
+    // as the supervisor passes it for a stacked shift (baseFromOrigin not set)
+    const guard = (stackTargetSha?: string) =>
+      runGuard({
+        worktree: path,
+        roleKey: 'builder',
+        permissions: builder.permissions,
+        branchName: B_BRANCH,
+        startSha,
+        baseSha: reviewed,
+        baseBranch: 'main',
+        branchesAtStart,
+        e2eGlobs: E2E,
+        cardRef: 'TOY-2',
+        projectKey: 'TOY',
+        ...(stackTargetSha ? { stackTargetSha } : {}),
+      });
+    return { repo, path, aPath, next, merge, guard };
+  }
+  const e2eViolation = (v: Awaited<ReturnType<typeof runGuard>>) => v.find((x) => x.rule === 'builder_edited_e2e');
+
+  it("merging the base card's recorded head with its tester's specs passes", async () => {
+    const t = await stackedConflictBuild();
+    t.merge(t.next);
+    expect(e2eViolation(await t.guard(t.next))).toBeUndefined();
+  });
+
+  it('a spec the builder edits or adds on top of the merged target is still flagged', async () => {
+    const t = await stackedConflictBuild();
+    t.merge(t.next);
+    commit(t.path, { 'e2e/a2.spec.ts': 'builder edit\n' });
+    expect(e2eViolation(await t.guard(t.next))?.paths).toEqual(['e2e/a2.spec.ts']);
+
+    const u = await stackedConflictBuild();
+    u.merge(u.next);
+    commit(u.path, { 'e2e/b.spec.ts': 'builder spec\n' });
+    expect(e2eViolation(await u.guard(u.next))?.paths).toEqual(['e2e/b.spec.ts']);
+  });
+
+  it('a newer head of the base card than the recorded target is not trusted', async () => {
+    const t = await stackedConflictBuild();
+    const newer = commit(t.aPath, { 'e2e/a3.spec.ts': 'unreviewed\n' });
+    t.merge(newer);
+    expect(e2eViolation(await t.guard(t.next))?.paths).toEqual(['e2e/a3.spec.ts']);
+  });
+
+  it('without a stack target the guard behaves as before: the merged specs count', async () => {
+    const t = await stackedConflictBuild();
+    t.merge(t.next);
+    expect(e2eViolation(await t.guard())?.paths).toEqual(['e2e/a2.spec.ts']);
+  });
+
+  it('the stack target is ignored when the base was read from origin', async () => {
+    const t = await stackedConflictBuild();
+    t.merge(t.next);
+    const v = await runGuard({
+      worktree: t.path,
+      roleKey: 'builder',
+      permissions: builder.permissions,
+      branchName: B_BRANCH,
+      startSha: sh(t.path, 'git', ['rev-parse', 'HEAD~1']),
+      baseSha: sh(t.repo.origin, 'git', ['rev-parse', 'main']),
+      baseFromOrigin: true,
+      baseBranch: 'main',
+      branchesAtStart: await snapshotBranches(t.path),
+      e2eGlobs: E2E,
+      stackTargetSha: t.next,
+    });
+    expect(e2eViolation(v)?.paths).toEqual(['e2e/a2.spec.ts']);
   });
 });
