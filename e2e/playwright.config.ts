@@ -115,6 +115,8 @@ const config = defineConfig({
     { name: 'consultations', testMatch: 'consultations.spec.ts', dependencies: ['auth'] },
     // Agents ask each other: routing to who knows most, colleague → Ada → owner, a file order, a group, owner-only asks.
     { name: 'consultation-chain', testMatch: 'consultation-chain.spec.ts', dependencies: ['auth'] },
+    // Consultations in the audit log: search, read, visibility, redaction, the ledger link, the owner's report.
+    { name: 'consultations-audit', testMatch: 'consultations-audit.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
     { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },

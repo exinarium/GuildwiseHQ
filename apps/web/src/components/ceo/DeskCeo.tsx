@@ -208,8 +208,49 @@ function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['c
           </ul>
         </div>
       )}
+      {r.consultations && r.consultations.entries.length > 0 && (
+        <TeamConsultationsSection entries={r.consultations.entries} more={r.consultations.more} />
+      )}
       {r.repeats && <RepeatsSection repeats={r.repeats} owner={owner} />}
       <TopicsReportSection />
+    </div>
+  );
+}
+
+type ConsultationEntry = NonNullable<
+  NonNullable<DeskItemDto['ceoReport']>['consultations']
+>['entries'][number];
+
+const CONSULT_OUTCOME = { answer: 'Answer', decision: 'Decision', no_answer: 'No answer' } as const;
+
+/** "Team consultations": what colleagues decided or answered among themselves; the outcome only, never the turns. */
+export function TeamConsultationsSection({ entries, more }: { entries: ConsultationEntry[]; more: number }) {
+  return (
+    <div data-testid="report-consultations">
+      <div className="text-xs font-medium text-muted">Team consultations</div>
+      <ul className="mt-1 divide-y divide-border">
+        {entries.map((e) => (
+          <li key={e.consultationId} className="py-1.5 text-sm" data-testid="report-consultation">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={e.outcome.kind === 'no_answer' ? 'neutral' : 'blue'}>
+                {CONSULT_OUTCOME[e.outcome.kind]}
+              </Badge>
+              <span>
+                {e.asker} asked {e.answerers.join(', ') || 'colleagues'}
+                {e.subjects.length ? ` about ${e.subjects.join(', ')}` : ''}: “{e.question}”
+              </span>
+            </div>
+            {e.outcome.summary && <p className="text-muted">{e.outcome.summary}</p>}
+            <Link
+              to={`/consultations/${e.consultationId}`}
+              className="text-xs text-brand-text hover:underline"
+            >
+              Read the conversation
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p className="text-xs text-muted">and {more} more in Organization settings → Audit log</p>}
     </div>
   );
 }

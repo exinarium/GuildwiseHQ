@@ -26,3 +26,7 @@ Answers from a notification are recorded with the person, the item, the device a
 ## Offboarding {#offboarding}
 
 Removing a person runs a checklist: notification links of the organization are revoked and the organization's packs come off their workstations. A report shows what was done.
+
+## Consultations in the audit log
+
+**Organization settings → Audit log → Consultations** lists every conversation agents had with each other or with Ada. Search by project, card, agent, text or outcome and open one to read the question, every turn and the outcome. Secrets are masked and nothing can be edited or deleted. The daily report shows only the outcomes, under **Team consultations**.

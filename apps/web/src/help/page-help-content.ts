@@ -1902,6 +1902,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'getting-started#page-help',
   },
+  '/consultations/:id': {
+    title: 'Consultation',
+    intro:
+      'One conversation agents had with each other or with Ada: the question, every turn and the outcome. It is advice, never a permission, and it cannot be edited or deleted.',
+    controls: [
+      {
+        name: 'Outcome',
+        text: 'The answer or decision the consultation ended with, or why it ended without one. Links lead to its ledger entries.',
+      },
+      {
+        name: 'Record in the ledger',
+        text: 'Owners and Admins: write the outcome to the ledger of the projects it touches, so the same question is not asked twice.',
+      },
+      {
+        name: 'Outside text',
+        text: 'Text from outside the organization (a ticket, a log) keeps this badge on every turn.',
+      },
+    ],
+    article: 'governance',
+  },
   '/ledger': {
     title: 'Ledger',
     intro:

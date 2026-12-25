@@ -29,6 +29,7 @@ import { CardNew } from './pages/CardNew.tsx';
 import { Ceo } from './pages/Ceo.tsx';
 import { CeoChat } from './pages/CeoChat.tsx';
 import { Chat } from './pages/Chat.tsx';
+import { ConsultationDetail } from './pages/ConsultationDetail.tsx';
 import CopyAccess from './pages/CopyAccess.tsx';
 import { Costs } from './pages/Costs.tsx';
 import { Desk } from './pages/Desk.tsx';
@@ -259,6 +260,7 @@ export const routes = [
       { path: '/help/blog/:slug', element: <Help /> },
       { path: '/help/:slug', element: <Help /> },
       { path: '/ledger', element: <Ledger /> },
+      { path: '/consultations/:id', element: <ConsultationDetail /> },
       { path: '/chat/:threadId', element: <Chat /> },
       { path: '/ceo-chat', element: <CeoChat /> },
       { path: '/ceo-chat/:threadId', element: <CeoChat /> },
