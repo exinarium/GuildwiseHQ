@@ -195,7 +195,7 @@ export function ChatPanel({
         ? sock?.sendChat(threadId, body, id, model, opts.resendOf, ranges.length ? ranges : undefined)
         : model
           ? sock?.sendChat(threadId, body, id, model)
-        : sock?.sendChat(threadId, body, id);
+          : sock?.sendChat(threadId, body, id);
     if (!sent) {
       setError('The live connection is down. Reload the page and try again.');
       return;
