@@ -20,6 +20,8 @@ export const DependencyWaitLineSchema = z.object({
   title: z.string(),
   kind: DependencyKind,
   awaited: DependencyAwaited,
+  /** How it acts for this card when not its kind ('only the order' acts as 'needs the code' where building ahead is not possible). */
+  actsAs: DependencyKind.optional(),
   /** Since when the card waits for this line. */
   since: Time,
   /** The open decision on the desk (`decision` only). */
@@ -51,13 +53,6 @@ export type DependencyDecisionChoice = z.infer<typeof DependencyDecisionChoice>;
 /** Ada may cancel at most this many dependent cards of one cancelled card herself (the owner's mass-cancel rule). */
 export const DEPENDENCY_CANCEL_CAP = 3;
 
-const AWAITED_TEXT: Record<DependencyAwaited, string> = {
-  landed: 'to land',
-  review: 'to pass review',
-  update: 'an update of this branch',
-  decision: 'a decision',
-};
-
 /** "2 h 5 min", "12 min", "under a minute": the time between two instants. */
 export function elapsedText(from: Date | string, now: Date): string {
   const ms = Math.max(0, now.getTime() - new Date(from).getTime());
@@ -69,23 +64,33 @@ export function elapsedText(from: Date | string, now: Date): string {
   return `${Math.floor(h / 24)} days`;
 }
 
-/** The text of one wait line: "GWP-611 (needs the code) to pass review". */
-export function dependencyWaitLineText(l: Pick<DependencyWaitLine, 'ref' | 'kind' | 'awaited'>): string {
-  if (l.awaited === 'decision') return `${l.ref} was cancelled: waiting for Ada's decision`;
-  if (l.awaited === 'update') return `${l.ref} (${DEPENDENCY_KIND_LABEL[l.kind]}): ${AWAITED_TEXT.update}`;
-  return `${l.ref} (${DEPENDENCY_KIND_LABEL[l.kind]}) ${AWAITED_TEXT[l.awaited]}`;
+/** The text of one wait line: "GWP-611 to pass review (needs the code)". */
+export function dependencyWaitLineText(
+  l: Pick<DependencyWaitLine, 'ref' | 'kind' | 'awaited' | 'actsAs'>,
+): string {
+  const kind = DEPENDENCY_KIND_LABEL[l.kind];
+  switch (l.awaited) {
+    case 'decision':
+      return `a decision on cancelled ${l.ref} (Ada decides)`;
+    case 'update':
+      return `this branch to be updated on ${l.ref} (${kind})`;
+    case 'review':
+      return `${l.ref} to pass review (${kind})`;
+    default:
+      return `${l.ref} to land${(l.actsAs ?? l.kind) === 'order' ? ' before it merges' : ''} (${kind})`;
+  }
 }
 
 /**
- * The one sentence the board, the card detail, the card facts and Ada read: on what the card waits and since when.
- * "Waiting since 2026-12-24 14:02 (2 h): GWP-611 (needs the code) to pass review; GWP-612 (only the order) to land."
+ * The one sentence the board, the card detail and Ada read: on what the card waits and since when.
+ * "Waiting for GWP-611 to pass review (needs the code); GWP-612 to land before it merges (only the order), since
+ * 2026-12-24 14:02 UTC (2 h). It moves on its own when the wait ends or the order is removed."
  */
 export function dependencyWaitText(w: Pick<DependencyWait, 'since' | 'on'>, now: Date): string {
   const at = new Date(w.since).toISOString().slice(0, 16).replace('T', ' ');
   const lines = w.on.map(dependencyWaitLineText).join('; ');
-  const decision = w.on.some((l) => l.awaited === 'decision');
-  const tail = decision
+  const tail = w.on.some((l) => l.awaited === 'decision')
     ? ' It goes on once the decision is taken.'
     : ' It moves on its own when the wait ends or the order is removed.';
-  return `Waiting since ${at} UTC (${elapsedText(w.since, now)}): ${lines}.${tail}`;
+  return `Waiting for ${lines}, since ${at} UTC (${elapsedText(w.since, now)}).${tail}`;
 }

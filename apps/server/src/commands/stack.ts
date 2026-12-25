@@ -116,7 +116,12 @@ export async function stackPass(ctx: Ctx): Promise<number> {
   return asked;
 }
 
-export async function restackPayload(tx: Tx, card: Row, base: Row, target: string): Promise<CardRestackPayload> {
+export async function restackPayload(
+  tx: Tx,
+  card: Row,
+  base: Row,
+  target: string,
+): Promise<CardRestackPayload> {
   const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [card.repo_id])) as Row;
   const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
   return CardRestackPayloadSchema.parse({

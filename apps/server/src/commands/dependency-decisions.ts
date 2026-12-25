@@ -7,17 +7,18 @@ import {
   DEPENDENCY_DECISION_OPTIONS,
   DEPENDENCY_KIND_LABEL,
   type DependencyDecisionChoice,
-  dependencyKindOf,
   type DeskActor,
+  dependencyKindOf,
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { withAppendTx } from '../db/tx.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { withAppendTx } from '../db/tx.ts';
+import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { restackPayload } from './stack.ts';
 import { adaFirstRoute } from './stop-loss.ts';
 
@@ -245,7 +246,8 @@ export async function replacementOf(
   if (!ref) return { refuse: 'name the replacement card by its ref (for example GWP-12) in the answer' };
   const r = await one(db, 'SELECT * FROM cards WHERE project_id=$1 AND ref=$2', [b.project_id, ref]);
   if (!r) return { refuse: `${ref} is not a card of this project` };
-  if (r.id === b.id || r.id === cancelledCardId) return { refuse: `${ref} cannot replace itself or ${b.ref}` };
+  if (r.id === b.id || r.id === cancelledCardId)
+    return { refuse: `${ref} cannot replace itself or ${b.ref}` };
   if (r.status === 'cancelled') return { refuse: `${ref} is cancelled` };
   const cycle = await one(
     db,
@@ -355,25 +357,31 @@ export async function dependencyCancelledAnswered(
           actor: by.actor,
           scope,
         },
-        cardMessage(b, by.author, 'comment', `The decision on cancelled ${a.ref} was not carried out: ${b.ref} is ${b.status}.`),
+        cardMessage(
+          b,
+          by.author,
+          'comment',
+          `The decision on cancelled ${a.ref} was not carried out: ${b.ref} is ${b.status}.`,
+        ),
       ],
       { tx },
     );
     return;
   }
+  // An answer that cannot be carried out is refused (the transaction rolls back and the question stays open): the card
+  // must never be left without a decision.
   const choice = (optionId ?? '') as DependencyDecisionChoice;
-  if (!Object.values(DEPENDENCY_DECISION_OPTIONS).includes(choice)) return;
-  if (choice === 'drop' && decision.built_on_sha) return; // not offered: the branch carries the cancelled code
+  if (!Object.values(DEPENDENCY_DECISION_OPTIONS).includes(choice))
+    throw conflict('option_required', 'choose one of the options: drop, rebuild, replace or cancel');
+  if (choice === 'drop' && decision.built_on_sha)
+    throw conflict(
+      'option_not_offered',
+      `${b.ref}'s branch carries ${a.ref}'s code: rebuild, replace or cancel`,
+    );
   let replacement: Row | undefined;
   if (choice === 'replace') {
     const r = await replacementOf(tx, b, a.id, answer);
-    if ('refuse' in r) {
-      await ctx.store.append(
-        [cardMessage(b, by.author, 'comment', `The replacement for cancelled ${a.ref} was not set: ${r.refuse}.`)],
-        { tx },
-      );
-      return;
-    }
+    if ('refuse' in r) throw conflict('invalid_replacement', r.refuse);
     replacement = r.card;
   }
   const taken: AppendInput = {
@@ -398,10 +406,11 @@ export async function dependencyCancelledAnswered(
     return;
   }
   const events: AppendInput[] = [taken];
-  const hasEdge = !!(await one(tx, 'SELECT 1 FROM card_dependencies WHERE card_id=$1 AND depends_on_card_id=$2', [
-    b.id,
-    a.id,
-  ]));
+  const hasEdge = !!(await one(
+    tx,
+    'SELECT 1 FROM card_dependencies WHERE card_id=$1 AND depends_on_card_id=$2',
+    [b.id, a.id],
+  ));
   if (hasEdge || replacement)
     events.push({
       streamId: streamId.card(b.id),
@@ -411,7 +420,9 @@ export async function dependencyCancelledAnswered(
           cardId: b.id,
           changes: {
             dependencies: await nextDependencies(tx, b, a.id, replacement?.id),
-            ...(replacement ? { dependencyKinds: { [replacement.id]: dependencyKindOf(decision.dep_kind) } } : {}),
+            ...(replacement
+              ? { dependencyKinds: { [replacement.id]: dependencyKindOf(decision.dep_kind) } }
+              : {}),
           },
         },
       },
@@ -421,21 +432,28 @@ export async function dependencyCancelledAnswered(
   // Built directly on the cancelled card's branch: the branch is rebuilt without its commit before the card goes on.
   const direct = !!decision.built_on_sha && !decision.via_card_id && b.stack_base_card_id === a.id;
   let text: string;
-  if (choice === 'drop') text = `${a.ref} was removed from ${b.ref}'s dependencies; ${b.ref} goes on where it is.`;
+  if (choice === 'drop')
+    text = `${a.ref} was removed from ${b.ref}'s dependencies; ${b.ref} goes on where it is.`;
   else if (choice === 'replace')
     text = `${b.ref} now waits for ${replacement?.ref} instead of cancelled ${a.ref}.`;
-  else text = `${a.ref} was removed from ${b.ref}'s dependencies; ${b.ref} is rebuilt from the working branch without ${a.ref}'s code.`;
+  else
+    text = `${a.ref} was removed from ${b.ref}'s dependencies; ${b.ref} is rebuilt from the working branch without ${a.ref}'s code.`;
   if (direct && choice !== 'drop')
     text += ` Its branch is rebuilt on the working branch without ${a.ref}'s commit ${String(decision.built_on_sha).slice(0, 12)} first; then it goes back to Build and through review and test again.`;
   else if (decision.built_on_sha)
     text += ` ${a.ref}'s commit ${String(decision.built_on_sha).slice(0, 12)} reaches it through ${b.ref}'s base card; it never lands through ${b.ref} (the merge refuses it until the base card is rebuilt).`;
-  events.push(cardMessage(b, by.author, 'comment', `Decision on cancelled ${a.ref}: ${text}`, { deskItemId: item.id }));
+  events.push(
+    cardMessage(b, by.author, 'comment', `Decision on cancelled ${a.ref}: ${text}`, { deskItemId: item.id }),
+  );
   await ctx.store.append(events, { tx });
   if (direct && choice !== 'drop' && deps.rebuild) await deps.rebuild(b, decision);
 }
 
 /** The commits that may never land through card `cardId` (a cancelled card's commit its branch carried). */
-export async function excludedCommits(db: Queryable, cardId: string): Promise<{ sha: string; ref: string }[]> {
+export async function excludedCommits(
+  db: Queryable,
+  cardId: string,
+): Promise<{ sha: string; ref: string }[]> {
   return rows<{ sha: string; ref: string }>(
     db,
     `SELECT DISTINCT x.built_on_sha AS sha, a.ref FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
@@ -479,7 +497,12 @@ export async function requestBranchRebuild(
         streamId: streamId.card(b.id),
         event: {
           type: 'CardBranchRebuildRequested',
-          payload: { cardId: b.id, decisionId: decision.id, withoutSha: decision.built_on_sha, onto: 'working' },
+          payload: {
+            cardId: b.id,
+            decisionId: decision.id,
+            withoutSha: decision.built_on_sha,
+            onto: 'working',
+          },
         },
         actor,
         scope: projectScope(b.org_id, b.project_id),
@@ -510,7 +533,9 @@ export async function applyRebuildResult(
   const result = CardRebuildResultSchema.safeParse(rawResult);
   await withAppendTx(ctx.pool, async (tx) => {
     const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [p.cardId]);
-    const decision = await one(tx, 'SELECT * FROM dependency_decisions WHERE id=$1 FOR UPDATE', [p.decisionId]);
+    const decision = await one(tx, 'SELECT * FROM dependency_decisions WHERE id=$1 FOR UPDATE', [
+      p.decisionId,
+    ]);
     if (!card || decision?.rebuild_state !== 'pending') return;
     if (card.stack_base_sha && card.stack_base_sha !== p.withoutSha) return;
     const scope = projectScope(card.org_id, card.project_id);
@@ -528,7 +553,13 @@ export async function applyRebuildResult(
             streamId: streamId.card(card.id),
             event: {
               type: 'CardBranchRebuilt',
-              payload: { cardId: card.id, decisionId: p.decisionId, outcome: 'failed', kept: [], error: why.slice(0, 2000) },
+              payload: {
+                cardId: card.id,
+                decisionId: p.decisionId,
+                outcome: 'failed',
+                kept: [],
+                error: why.slice(0, 2000),
+              },
             },
             actor: SYSTEM_ACTOR,
             scope,

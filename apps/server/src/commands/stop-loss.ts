@@ -334,7 +334,10 @@ export async function adaFirstRoute(
   const first = await ceoUnavailable(ctx, tx, card);
   if (first.unavailable) return first.unavailable;
   if (!first.ceo)
-    return { route: { routedTo: 'manager', level: 'desk' }, note: "Asked: the manager's desk (no CEO is active)." };
+    return {
+      route: { routedTo: 'manager', level: 'desk' },
+      note: "Asked: the manager's desk (no CEO is active).",
+    };
   return {
     route: { routedTo: 'manager', level: 'desk' },
     ceoHold: {

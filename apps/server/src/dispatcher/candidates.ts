@@ -6,7 +6,13 @@ import {
 } from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
-import { actsAsSql, decisionHoldSql, holdsAtStageSql, landedSql, orderRecheckDueSql } from './dependencies.ts';
+import {
+  actsAsSql,
+  decisionHoldSql,
+  holdsAtStageSql,
+  landedSql,
+  orderRecheckDueSql,
+} from './dependencies.ts';
 import { projectHeldSql } from './project-hold.ts';
 import { stackDispatchSql, stackExemptSql } from './stack.ts';
 

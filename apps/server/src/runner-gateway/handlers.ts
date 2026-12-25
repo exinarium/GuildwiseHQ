@@ -58,6 +58,7 @@ import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
 import { applyAccountEnsureResult, queueMissingAccountEnsures } from '../commands/claude-accounts.ts';
 import { cardMessage, SYSTEM_ACTOR, userScope } from '../commands/common.ts';
+import { applyRebuildResult } from '../commands/dependency-decisions.ts';
 import { designRpc } from '../commands/design-rpc.ts';
 import {
   alignDevopsRuntime,
@@ -146,7 +147,6 @@ import {
   type ReportResult,
   releaseClaimEvents,
 } from '../commands/shifts.ts';
-import { applyRebuildResult } from '../commands/dependency-decisions.ts';
 import { applyRestackResult } from '../commands/stack.ts';
 import {
   applyStorageAuth,

@@ -255,7 +255,9 @@ export async function orderGateRefusal(
     return {
       code: 'dependency_decision_open',
       message: `${card.ref} waits for a decision on cancelled ${g.decisions.map((d) => d.cancelledRef).join(', ')}${
-        g.decisions.some((d) => d.state === 'rebuild_pending') ? ' (its branch is being rebuilt without that code)' : ''
+        g.decisions.some((d) => d.state === 'rebuild_pending')
+          ? ' (its branch is being rebuilt without that code)'
+          : ''
       }: it does not merge until then`,
     };
   if (g.stackedOn)

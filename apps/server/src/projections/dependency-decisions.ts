@@ -63,14 +63,10 @@ export const dependencyDecisionProjectors: Record<string, Projector> = {
 
   CardBranchRebuilt: async (tx, e) => {
     const p = ev<'CardBranchRebuilt'>(e).payload;
-    await exec(
-      tx,
-      `UPDATE dependency_decisions SET rebuild_state=$2, rebuild_result=$3::jsonb WHERE id=$1`,
-      [
-        p.decisionId,
-        p.outcome === 'failed' ? 'failed' : 'done',
-        JSON.stringify({ outcome: p.outcome, head: p.head ?? null, kept: p.kept, error: p.error ?? null }),
-      ],
-    );
+    await exec(tx, `UPDATE dependency_decisions SET rebuild_state=$2, rebuild_result=$3::jsonb WHERE id=$1`, [
+      p.decisionId,
+      p.outcome === 'failed' ? 'failed' : 'done',
+      JSON.stringify({ outcome: p.outcome, head: p.head ?? null, kept: p.kept, error: p.error ?? null }),
+    ]);
   },
 };

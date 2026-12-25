@@ -66,7 +66,7 @@ export function awaitedOf(
     c.stage === 'build' &&
     !c.stackBaseCardId &&
     !hasWorktree &&
-    c.top &&
+    c.top?.home &&
     (c.top.id === e.id || c.top.chain.includes(e.id)) &&
     !c.top.passedReview
   )
@@ -129,7 +129,9 @@ export async function dependencyWaits(
         title: r.title,
         kind: dependencyKindOf(r.dep_kind),
         awaited: r.state === 'open' ? 'decision' : 'update',
-        since: new Date(r.state === 'open' ? r.opened_at : (r.rebuild_requested_at ?? r.opened_at)).toISOString(),
+        since: new Date(
+          r.state === 'open' ? r.opened_at : (r.rebuild_requested_at ?? r.opened_at),
+        ).toISOString(),
         ...(r.state === 'open' ? { deskItemId: r.id } : {}),
       },
     ]);
@@ -178,6 +180,7 @@ export function waitLines(
         ref: e.ref,
         title: e.title,
         kind: e.kind,
+        ...(e.kind === 'order' && !c.buildsAhead ? { actsAs: 'code' as const } : {}),
         awaited,
         since: later(awaited === 'update' ? facts.restackPendingAt : null),
       });
