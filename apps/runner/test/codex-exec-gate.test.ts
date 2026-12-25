@@ -386,3 +386,318 @@ describe('GWP-650: function_call.namespace against what the request offered', ()
     }
   });
 });
+
+// ------------------------------------------------------------------------------------------------ GWP-657: aom-only mode
+
+describe('GWP-657: the gate in a session that may only run aom', () => {
+  const ESCAPES: Array<[string, string]> = [
+    ['shell /usr/bin/python3', '{cmd: "open(\'/tmp/p\',\'w\')", shell: "/usr/bin/python3"}'],
+    ['shell python3', '{cmd: "print(1)", shell: "python3"}'],
+    ['shell sh', '{cmd: "touch /tmp/s", shell: "sh"}'],
+    ['shell /bin/sh', '{cmd: "touch /tmp/s", shell: "/bin/sh"}'],
+    ['shell /bin/dash', '{cmd: "touch /tmp/d", shell: "/bin/dash"}'],
+    ['login true', '{cmd: "aom card", login: true}'],
+  ];
+  const aomNo = (src: string): string => {
+    const r = checkCodexExecScript(src, 'aom-only');
+    if (!('refuse' in r)) throw new Error(`accepted: ${src}`);
+    return r.refuse;
+  };
+  const mkAom = (declared?: ReadonlySet<string>) => {
+    const gated: Array<[string, CodexCall[], boolean | undefined]> = [];
+    const refused: Array<[string, string, string]> = [];
+    const latch = new CodexLatch();
+    const gate = codexResponseGate({
+      mode: 'aom-only',
+      ledger: {
+        gated: (id, calls, direct) => {
+          gated.push([id, calls, direct]);
+        },
+        refused: (id, what, why) => {
+          refused.push([id, what, why]);
+        },
+      },
+      latch,
+      ...(declared ? { declared } : {}),
+    });
+    return { gate, gated, refused, latch };
+  };
+  const events = (out: string): Array<Record<string, unknown>> =>
+    out
+      .split('\n\n')
+      .filter((b) => b.includes('data:'))
+      .map((b) => JSON.parse((b.split('\n').find((l) => l.startsWith('data:')) as string).slice(6)));
+
+  describe('exec form (checkCodexExecScript)', () => {
+    for (const [name, args] of ESCAPES)
+      it(`refuses ${name}, naming the argument`, () => {
+        const why = aomNo(`const r = await tools.exec_command(${args});\ntext(JSON.stringify(r));`);
+        expect(why).toMatch(
+          name.startsWith('login')
+            ? /"login" must be false \(no login shell\)/
+            : /the "shell" argument is not allowed/,
+        );
+        expect(why).toContain('exec_command');
+      });
+    it('refuses a shell call inside Promise.all with an allowed call', () => {
+      expect(
+        aomNo(
+          'await Promise.all([tools.exec_command({cmd: "aom card"}), tools.exec_command({cmd: "x", shell: "sh"})]);',
+        ),
+      ).toContain('"shell" argument');
+    });
+    it('passes aom commands with the default shell and no login', () => {
+      for (const src of [
+        'const r = await tools.exec_command({cmd: "aom card", login: false});\ntext(JSON.stringify(r));',
+        'const r = await tools.exec_command({cmd: "aom file read x"});\ntext(r.output);',
+      ])
+        expect(checkCodexExecScript(src, 'aom-only')).toMatchObject({ calls: [{ tool: 'exec_command' }] });
+    });
+    it('names the aom-only tools in the allow-list refusal; the DevOps texts stay without a mode', () => {
+      expect(aomNo('await tools.spawn_agent({x: 1});')).toContain(
+        'the tools of a session that may only run aom',
+      );
+      expect(no('await tools.spawn_agent({x: 1});')).toContain('the Codex DevOps allow list');
+      expect(no('await tools.exec_command({cmd: "x", shell: "sh"});')).toContain(
+        'argument "shell" is not allowed in a DevOps box',
+      );
+      expect(no('await tools.exec_command({cmd: "x", login: true});')).toMatch(/"login" must be false$/);
+    });
+    it('refuses an unparseable script in both modes', () => {
+      expect(aomNo('while (true) {')).toContain('does not parse');
+    });
+  });
+
+  describe('plain function-tool form (checkCodexToolArgs, direct)', () => {
+    const direct = (args: Parameters<typeof checkCodexToolArgs>[1]) =>
+      checkCodexToolArgs('exec_command', args, 'direct', 'aom-only');
+    it.each([['/usr/bin/python3'], ['python3'], ['sh'], ['/bin/dash']])('refuses shell %s', (shell) => {
+      expect(direct({ cmd: 'touch /tmp/x', shell })).toMatchObject({
+        refuse: expect.stringContaining('"shell" argument'),
+      });
+    });
+    it('refuses login: true, also on shell_command; passes an aom command', () => {
+      expect(direct({ cmd: 'aom card', login: true })).toMatchObject({
+        refuse: expect.stringContaining('no login shell'),
+      });
+      expect(
+        checkCodexToolArgs('shell_command', { command: 'x', shell: 'sh' }, 'direct', 'aom-only'),
+      ).toMatchObject({ refuse: expect.stringContaining('"shell" argument') });
+      expect(direct({ cmd: 'aom card', login: false })).toEqual({
+        call: { tool: 'exec_command', command: 'aom card' },
+      });
+    });
+  });
+
+  /** Codex 0.163.0 and 0.180.0 with gpt-6-sol: the custom `exec` in the `functions` namespace; a call carries `namespace`. */
+  for (const version of ['0.163.0', '0.180.0'])
+    describe(`the response gate rewrites a refused call (exec form, Codex ${version})`, () => {
+      const item = (input: string, id: string) => ({
+        type: 'custom_tool_call',
+        id: `ctc_${id}`,
+        call_id: id,
+        namespace: 'functions',
+        name: 'exec',
+        status: 'completed',
+        input,
+      });
+      for (const [name, args] of ESCAPES)
+        it(`${name}: reaches Codex as text(<refusal>), no delta, no latch, the answer goes on`, () => {
+          const g = mkAom();
+          const bad = item(
+            `const r = await tools.exec_command(${args});\ntext(JSON.stringify(r));`,
+            'call_bad',
+          );
+          const good = item(
+            'const r = await tools.exec_command({cmd: "aom card"});\ntext(r.output);',
+            'call_ok',
+          );
+          const text =
+            sse('response.created', { response: { id: 'r' } }) +
+            sse('response.output_item.added', {
+              output_index: 0,
+              sequence_number: 2,
+              item: { ...bad, input: '', status: 'in_progress' },
+            }) +
+            sse('response.custom_tool_call_input.delta', {
+              output_index: 0,
+              item_id: bad.id,
+              delta: bad.input,
+            }) +
+            sse('response.custom_tool_call_input.done', {
+              output_index: 0,
+              item_id: bad.id,
+              input: bad.input,
+            }) +
+            sse('response.output_item.done', { output_index: 0, item: bad }) +
+            sse('response.output_item.added', { output_index: 1, item: { ...good, input: '' } }) +
+            sse('response.output_item.done', { output_index: 1, item: good }) +
+            sse('response.completed', { response: { id: 'r', output: [bad, good] } });
+          const out = feed(g, text);
+          if (typeof out !== 'string') throw new Error(`stopped: ${out.refuse}`);
+          expect(g.gate.end()).toEqual({ forward: [] });
+          const evs = events(out);
+          expect(evs.map((e) => e.type)).toEqual([
+            'response.created',
+            'response.output_item.added',
+            'response.output_item.done',
+            'response.output_item.added',
+            'response.output_item.done',
+            'response.completed',
+          ]);
+          expect(out).not.toContain('custom_tool_call_input');
+          expect(out).toContain('event: response.output_item.added');
+          const added = evs[1] as { sequence_number: number; item: { input: string } };
+          const done = evs[2] as { item: { input: string; call_id: string } };
+          expect(added.sequence_number).toBe(2);
+          expect(added.item.input).toBe(done.item.input);
+          expect(done.item.call_id).toBe('call_bad');
+          expect(done.item.input).toMatch(/^text\("refused by the runner: this session may only run aom: /);
+          expect(done.item.input).toMatch(name.startsWith('login') ? /\\"login\\"/ : /\\"shell\\"/);
+          // the rewritten script itself is one the gate accepts, and it calls no tool
+          expect(checkCodexExecScript(done.item.input, 'aom-only')).toEqual({ calls: [] });
+          const completed = evs[5] as { response: { output: Array<{ call_id: string; input: string }> } };
+          expect(completed.response.output[0]?.input).toBe(done.item.input);
+          expect(completed.response.output[1]?.input).toBe(good.input);
+          expect(g.latch.reason).toBeUndefined();
+          expect(g.refused).toHaveLength(1);
+          expect(g.refused[0]?.[0]).toBe('call_bad');
+          expect(g.gated.map((x) => x[0])).toEqual(['call_ok']);
+        });
+    });
+
+  describe('the response gate rewrites a refused call (plain function tools, gpt-5)', () => {
+    const declared = new Set(['/exec_command', 'functions/exec_command']);
+    for (const ns of [undefined, 'functions'])
+      for (const [name, args] of [
+        ['shell /usr/bin/python3', { cmd: 'x', shell: '/usr/bin/python3' }],
+        ['shell sh', { cmd: 'touch /tmp/s', shell: 'sh' }],
+        ['shell /bin/dash', { cmd: 'touch /tmp/d', shell: '/bin/dash' }],
+        ['login true', { cmd: 'aom card', login: true }],
+        ['arguments not JSON', '{"cmd":'],
+      ] as const)
+        it(`${ns ?? 'no namespace'}: ${name} reaches Codex as a JSON string of the refusal`, () => {
+          const g = mkAom(declared);
+          const raw = typeof args === 'string' ? args : JSON.stringify(args);
+          const it0 = {
+            type: 'function_call',
+            id: 'fc_1',
+            call_id: 'call_f',
+            name: 'exec_command',
+            ...(ns ? { namespace: ns } : {}),
+            arguments: raw,
+          };
+          const out = feed(
+            g,
+            sse('response.output_item.added', { output_index: 0, item: { ...it0, arguments: '' } }) +
+              sse('response.function_call_arguments.delta', {
+                output_index: 0,
+                item_id: 'fc_1',
+                delta: raw,
+              }) +
+              sse('response.output_item.done', { output_index: 0, item: it0 }) +
+              sse('response.completed', { response: { output: [it0] } }),
+          );
+          if (typeof out !== 'string') throw new Error(`stopped: ${out.refuse}`);
+          expect(out).not.toContain('function_call_arguments');
+          const evs = events(out);
+          const done = evs[1] as { item: { arguments: string } };
+          const parsed = JSON.parse(done.item.arguments) as unknown;
+          expect(typeof parsed).toBe('string');
+          expect(parsed as string).toMatch(/^refused by the runner: this session may only run aom: /);
+          expect(parsed as string).toContain('Nothing was run.');
+          expect((parsed as string).length).toBeLessThanOrEqual(1000);
+          expect(
+            (evs[2] as { response: { output: Array<{ arguments: string }> } }).response.output[0]?.arguments,
+          ).toBe(done.item.arguments);
+          expect(g.latch.reason).toBeUndefined();
+          expect(g.refused).toHaveLength(1);
+        });
+    it('an aom command passes unchanged', () => {
+      const g = mkAom(declared);
+      const it0 = {
+        type: 'function_call',
+        id: 'fc_1',
+        call_id: 'c',
+        name: 'exec_command',
+        arguments: '{"cmd":"aom card"}',
+      };
+      const text =
+        sse('response.output_item.added', { output_index: 0, item: it0 }) +
+        sse('response.output_item.done', { output_index: 0, item: it0 }) +
+        sse('response.completed', { response: { output: [it0] } });
+      expect(feed(g, text)).toBe(text);
+      expect(g.gated).toEqual([['c', [{ tool: 'exec_command', command: 'aom card' }], true]]);
+    });
+  });
+
+  describe('what still ends the answer, and what passes', () => {
+    const one = (g: ReturnType<typeof mkAom>, item: Record<string, unknown>) =>
+      feed(
+        g,
+        sse('response.output_item.added', { output_index: 0, item }) +
+          sse('response.output_item.done', { output_index: 0, item }) +
+          sse('response.completed', { response: { output: [item] } }),
+      );
+    it('hard stops stay: a call not offered, local_shell_call, an unknown custom tool (naming the type), a bare CR', () => {
+      expect(
+        one(mkAom(new Set(['/exec_command'])), {
+          type: 'function_call',
+          call_id: 'c',
+          name: 'spawn_agent',
+          arguments: '{}',
+        }),
+      ).toEqual({ refuse: 'the call to spawn_agent was not offered in this request' });
+      expect(one(mkAom(), { type: 'local_shell_call', call_id: 'c' })).toEqual({
+        refuse: 'output item "local_shell_call" is not allowed in a session that may only run aom',
+      });
+      expect(one(mkAom(), { type: 'custom_tool_call', call_id: 'c', name: 'js', input: 'x' })).toEqual({
+        refuse: 'custom tool "js" is not allowed in a session that may only run aom',
+      });
+      expect(feed(mkAom(), 'data: {"type":"x"}\rdata: {}\n\n')).toEqual({
+        refuse: 'the model answer has a line ending the runner cannot read',
+      });
+    });
+    it('web search, image generation and compaction items pass in aom-only mode and still stop a DevOps box', () => {
+      for (const type of [
+        'web_search_call',
+        'image_generation_call',
+        'compaction',
+        'compaction_trigger',
+        'context_compaction',
+        'compaction_summary',
+      ]) {
+        const item = { type, id: `x_${type}` };
+        expect(typeof one(mkAom(), item)).toBe('string');
+        expect(one(mk(), item)).toEqual({ refuse: `output item "${type}" is not allowed from a DevOps box` });
+      }
+    });
+    it('freeform apply_patch passes in aom-only mode and still stops a DevOps box', () => {
+      const item = {
+        type: 'custom_tool_call',
+        call_id: 'p',
+        name: 'apply_patch',
+        input: '*** Begin Patch\n*** End Patch',
+      };
+      expect(typeof one(mkAom(), item)).toBe('string');
+      expect(one(mk(), item)).toEqual({
+        refuse: 'custom tool "apply_patch" is not allowed from a DevOps box',
+      });
+    });
+    it('DevOps mode (no mode) is unchanged: a shell argument stops the answer and sets the latch', () => {
+      const g = mk();
+      const r = one(g, {
+        type: 'custom_tool_call',
+        call_id: 'c',
+        name: 'exec',
+        input: 'await tools.exec_command({cmd: "x", shell: "sh"});',
+      });
+      expect(r).toEqual({
+        refuse: 'exec script line 1: exec_command: argument "shell" is not allowed in a DevOps box',
+      });
+      expect(g.latch.reason).toBe(
+        'exec script line 1: exec_command: argument "shell" is not allowed in a DevOps box',
+      );
+    });
+  });
+});

@@ -16,6 +16,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
+import { laneResumedEvents, MERGE_CHECK_PAUSED_SUBKIND } from './merge-check-queue.ts';
 import type { ReportResult, WsRef } from './shifts.ts';
 
 /**
@@ -721,6 +722,8 @@ export async function applyQuestionReport(
       ...(optionId ? { optionId } : {}),
       ...(keep ? { keep } : {}),
     });
+    // A paused merge check: the lane goes on (the delivery sweep sends its next job).
+    if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) events.push(...(await laneResumedEvents(tx, item)));
     await ctx.store.append(events, { tx });
     return {
       accepted: true,

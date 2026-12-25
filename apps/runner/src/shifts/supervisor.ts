@@ -6022,6 +6022,9 @@ export class ShiftSupervisor {
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
       ...(s.baseSha ? { baseSha: s.baseSha } : {}),
       ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
+      ...(msg.worktree?.stack?.mergeOnto && !msg.worktree.stack.landed
+        ? { stackTargetSha: msg.worktree.stack.mergeOnto }
+        : {}),
       ...(originTips.length ? { originTips } : {}),
       ...(s.originReadError ? { originReadError: s.originReadError } : {}),
       ...this.repoGuardInput(s),

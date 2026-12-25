@@ -454,7 +454,10 @@ export function editRefusal(card: Row, patch: PatchCardRequest): { code: string;
         message: `${card.ref} is ${card.status}: only a draft or a queued, unclaimed card can be edited`,
       };
   }
-  const pending = card.finalize_state === 'awaiting_approval' || card.finalize_state === 'running';
+  const pending =
+    card.finalize_state === 'awaiting_approval' ||
+    card.finalize_state === 'checking' ||
+    card.finalize_state === 'running';
   if (riskTier !== undefined && pending)
     return {
       code: 'finalize_pending',

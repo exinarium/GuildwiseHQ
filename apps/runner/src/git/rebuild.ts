@@ -45,6 +45,7 @@ export async function rebuildWithout(input: RebuildInput): Promise<CardRebuildRe
     worktree,
     repoPath: input.repoPath,
     payload: { ...p, from: p.withoutSha, onto: { kind: 'working' } },
+    noMerge: true,
     ...(input.commitAs !== undefined ? { commitAs: input.commitAs } : {}),
     ...(input.postAs !== undefined ? { postAs: input.postAs } : {}),
     ...(input.auth ? { auth: input.auth } : {}),

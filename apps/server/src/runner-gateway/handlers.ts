@@ -91,6 +91,11 @@ import { investigationRecordRpc } from '../commands/investigation.ts';
 import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { maintenanceVaultFileBegin } from '../commands/maintenance-documents.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
+import {
+  applyMergeCheckLandResult,
+  applyMergeCheckProgress,
+  applyMergeCheckResult,
+} from '../commands/merge-check-queue.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
 import { dispatchOrgGraph } from '../commands/org-graph.ts';
@@ -667,6 +672,9 @@ export class RunnerHandlers {
       case 'testrun.progress':
         await applyAgentTestRunProgress(this.ctx, conn.workstationId, msg);
         return;
+      case 'mergecheck.progress':
+        await applyMergeCheckProgress(this.ctx, conn.workstationId, msg);
+        return;
       case 'suite.progress':
         await applySuiteJobProgress(this.ctx, conn.workstationId, msg);
         return;
@@ -1134,6 +1142,28 @@ export class RunnerHandlers {
     } else if (cmd?.type === 'testrun.request') {
       // Terminal: an agent's test run ended; its result and logs become proof on the card.
       await applyAgentTestRunResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'mergecheck.run') {
+      // Terminal: the merge-check job of a lane ended; the lane takes its next step (land, split, back to Build).
+      await applyMergeCheckResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'mergecheck.land') {
+      // Terminal: the tested chain landed (each card finalized as today), or the base moved and the lane tests again.
+      await applyMergeCheckLandResult(
         this.ctx,
         conn.workstationId,
         msg.commandId,
