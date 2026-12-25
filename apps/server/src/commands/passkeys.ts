@@ -22,11 +22,11 @@ import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
-import { revokeWatchKeysOf } from '../watch/keys.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { completeCommand, enqueueRunnerCommand, failCommandFinal } from '../runner-gateway/commands-queue.ts';
 import { heldItemsOf } from '../runner-gateway/held-items.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 import { userActor, userScope } from './common.ts';
 
 /*

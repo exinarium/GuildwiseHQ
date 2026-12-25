@@ -26,7 +26,8 @@ const SECRET_CLEAR_MS = 60_000;
 export function WatchAnswers({ keys, devices }: { keys: WatchKey[]; devices: PushDevice[] }) {
   const [adding, setAdding] = useState(false);
   // No passkey on a computer: the watch is added on the phone.
-  const needsPhone = deviceHint() === 'computer' && !devices.some((d) => d.passkey || d.mayDecide === 'everything');
+  const needsPhone =
+    deviceHint() === 'computer' && !devices.some((d) => d.passkey || d.mayDecide === 'everything');
   return (
     <Panel title={W.title} padding="none" data-testid="watch-answers">
       <p className="px-4 pt-3 text-sm text-muted">{W.sub}</p>

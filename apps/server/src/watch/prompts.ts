@@ -16,12 +16,12 @@ import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { deskDecisionOf } from '../desk/choices.ts';
-import { DESK_VISIBLE } from '../queries/desk.ts';
-import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { CEO_NAME_SQL } from '../push/ceo-name.ts';
 import { isRoutine, mayAct, needsStepUpToApprove, quickActionsOf } from '../push/desk-actions.ts';
 import { approvalPushInput, deskNoticeText, fitNotice } from '../push/notifier.ts';
 import { deskPushText } from '../push/watch-text.ts';
+import { DESK_VISIBLE } from '../queries/desk.ts';
+import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import type { DeviceKeyRow } from './keys.ts';
 
 /** The item with everything the watch reads: level, choices, words, version, the Desk order and who may act. */

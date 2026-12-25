@@ -13,7 +13,6 @@ import {
   type MarkDeskItemsReadResponse,
   type OutsideMark,
   type OwnerWordMark,
-  type WatchAnswerMark,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
   RECOMMENDABLE_CHOICES,
@@ -24,6 +23,7 @@ import {
   streamId,
   TOPICS_DESK_SUBKIND,
   UNMAPPED_TICKET_SUBKIND,
+  type WatchAnswerMark,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';

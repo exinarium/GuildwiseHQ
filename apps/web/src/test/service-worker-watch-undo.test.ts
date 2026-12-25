@@ -67,7 +67,12 @@ describe('a push about an answer given from the watch', () => {
 
   it('shows Undo, and a tap undoes the held answer with the token from the payload', async () => {
     const sw = load(async () =>
-      json(200, { deskItemId: 'i1', title: 'TOY-3: Keep the rule?', body: 'Details', url: '/desk#desk-item-i1' }),
+      json(200, {
+        deskItemId: 'i1',
+        title: 'TOY-3: Keep the rule?',
+        body: 'Details',
+        url: '/desk#desk-item-i1',
+      }),
     );
     await sw.fire('push', { data: { json: () => fromWatch } });
     expect(sw.shown[0]?.options.actions).toEqual([{ action: 'undo', title: 'Undo · 30 s' }]);

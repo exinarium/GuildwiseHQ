@@ -21,9 +21,9 @@ import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
 import { canAnswerItem, levelOf as deskItemLevel } from '../queries/desk.ts';
+import { sweepWatchKeys } from '../watch/keys.ts';
 import { answerSettingFor } from './answer-setting.ts';
 import { CEO_NAME_SQL } from './ceo-name.ts';
-import { sweepWatchKeys } from '../watch/keys.ts';
 import { safeBody } from './text.ts';
 
 const PURPOSE = 'desk-action';

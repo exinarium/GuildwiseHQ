@@ -93,7 +93,8 @@ beforeEach(() => {
         watchKeys = [watchKey()];
         return json({ key: watchKey(), secret: SECRET }, 201);
       }
-      if (url === `/api/devices/watch-keys/${KEY}` && method === 'GET') return json(watchKey({ state: keyState }));
+      if (url === `/api/devices/watch-keys/${KEY}` && method === 'GET')
+        return json(watchKey({ state: keyState }));
       if (url === `/api/devices/watch-keys/${KEY}/renew`)
         return json(watchKey({ state: 'active', expiresAt: '2027-01-30T10:00:00.000Z' }));
       if (url === `/api/devices/watch-keys/${KEY}` && method === 'DELETE') {
@@ -135,7 +136,9 @@ describe('Settings > Phones and watches: Apple Watch answers', () => {
     await userEvent.click(within(sheet).getByTestId('watch-confirm'));
     expect(await within(sheet).findByTestId('watch-secret')).toHaveTextContent(SECRET);
     expect(webauthn.startAuthentication).toHaveBeenCalledTimes(1);
-    expect(calls.find((c) => c.url === '/api/devices/watch-keys/options')?.body).toEqual({ purpose: 'issue' });
+    expect(calls.find((c) => c.url === '/api/devices/watch-keys/options')?.body).toEqual({
+      purpose: 'issue',
+    });
     const issued = calls.find((c) => c.url === '/api/devices/watch-keys' && c.method === 'POST');
     expect(issued?.body).toMatchObject({ label: "Sam's Apple Watch", challengeId: CHALLENGE });
     expect(issued?.body.credential.id).toBe('cred1');

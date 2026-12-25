@@ -6,9 +6,9 @@ import { queueClear } from '../commands/org-provider-keys.ts';
 import { unlinkWorkstationIn } from '../commands/workstations.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { revokeWatchKeysOf } from '../watch/keys.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 
 /** What the offboarding of one member would touch, counted without changing anything (the removal dialog shows it). */
 export interface OffboardingFacts {
