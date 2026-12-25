@@ -59,6 +59,7 @@ import {
   modelProxyPlan,
 } from './launch.ts';
 import { boxAuditOf, ledgerAuditOptions } from './model-audit.ts';
+import { codexDeclaredFunctions } from './model-filter.ts';
 import { type LedgerCommandOf, type LedgerDialect, ModelLedger } from './model-ledger.ts';
 
 type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>;
@@ -274,7 +275,13 @@ export async function launchHarnessDevopsBox(
       serverTools: 'none',
       observe: ledger.observer(),
       ...(latch
-        ? { profile: 'codex' as const, latch, responseGate: () => codexResponseGate({ ledger, latch }) }
+        ? {
+            profile: 'codex' as const,
+            latch,
+            // GWP-650: a function call must match a tool the request offered (its namespace included)
+            responseGate: (_status, _headers, sent) =>
+              codexResponseGate({ ledger, latch, declared: codexDeclaredFunctions(sent) }),
+          }
         : {}),
     });
   } catch (e) {

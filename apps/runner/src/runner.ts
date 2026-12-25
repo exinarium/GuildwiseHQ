@@ -5710,7 +5710,7 @@ export class Runner {
   }
 
   /** GWP-509: where the agent's runtime runs here, for the DevOps rule (Codex: its harness sandbox or its own). */
-  private devopsEnvOf(msg: { agent: { runtime: string } }): Pick<RuntimeEnvironment, 'harness'> {
+  private devopsEnvOf(msg: { agent: { runtime: string } }): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> {
     return this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {};
   }
 

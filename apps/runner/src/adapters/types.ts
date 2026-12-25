@@ -499,9 +499,10 @@ export interface RuntimeAdapter {
   outerBoxLacks?(): { docker?: string; toolWrite?: string };
   /**
    * GWP-509: where the DevOps rule sees this runtime run here (Codex: the runner's harness sandbox or its own), for the
-   * runner's checks before it routes or holds anything; absent: nothing to add.
+   * runner's checks before it routes or holds anything; absent: nothing to add. GWP-650: and the version of the binary a box
+   * would start, for a runtime whose DevOps runs only on proven versions (Codex).
    */
-  devopsEnvironment?(): Pick<RuntimeEnvironment, 'harness'>;
+  devopsEnvironment?(): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'>;
   /**
    * Writes the instructions where a runtime reads them from a shared file (the mock). The CLI runtimes take them with the start
    * input (`instructionsMarkdown`) instead and implement this as a no-op.
