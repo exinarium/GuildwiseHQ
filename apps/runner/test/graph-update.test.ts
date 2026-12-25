@@ -5,6 +5,7 @@ import { indexTree } from '../src/graph/core.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
 import { loadGraph } from '../src/graph/load.ts';
 import { GraphIndex } from '../src/graph/query.ts';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { GraphService } from '../src/graph/service.ts';
 import { readManifest } from '../src/graph/store.ts';
 import { updateRepository } from '../src/graph/update.ts';
@@ -235,6 +236,7 @@ describe('GraphService: graph.update and the rebuild after a vault conflict', ()
       version: '0.1.32',
       // the job in this process: the worker process itself is tested in graph-offthread.test.ts
       runJob: ({ nowIso, ...spec }) => indexTree({ ...spec, now: () => new Date(nowIso) }),
+      indexLoader: inProcessIndexLoader,
     });
     let repoPath = '';
     return { svc, vaultDir, setRepo: (p: string) => (repoPath = p), synced };

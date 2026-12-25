@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { GraphScope } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { indexRepository } from '../src/graph/indexer.ts';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { GraphService, type GraphServiceDeps } from '../src/graph/service.ts';
 import { makeGraphRepo } from './graph-fixtures.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
@@ -48,7 +49,7 @@ const CARDS = [
 
 const services: GraphService[] = [];
 afterEach(async () => {
-  for (const s of services.splice(0)) await (s as { stop?: () => Promise<void> }).stop?.();
+  for (const s of services.splice(0)) await s.stop();
 });
 
 async function fixtureService(extra: Partial<GraphServiceDeps> = {}) {
@@ -92,7 +93,7 @@ export async function answersOf(svc: GraphService): Promise<Record<string, unkno
 
 describe('aom graph answers are the same as before', () => {
   it('every verb, usage error and brief section on the fixture graph equals the recorded answers', async () => {
-    const svc = await fixtureService(await seam());
+    const svc = await fixtureService({ indexLoader: inProcessIndexLoader });
     const answers = await answersOf(svc);
     if (process.env.AOM_GRAPH_GOLDEN_RECORD === '1' || !existsSync(GOLDEN)) {
       writeFileSync(GOLDEN, `${JSON.stringify(answers, null, 2)}\n`);
@@ -100,13 +101,3 @@ describe('aom graph answers are the same as before', () => {
     expect(answers).toEqual(JSON.parse(readFileSync(GOLDEN, 'utf8')));
   });
 });
-
-/** The in-process index loader when this code has one (ordinary GraphService tests use it). */
-async function seam(): Promise<Partial<GraphServiceDeps>> {
-  try {
-    const host = (await import('../src/graph/index-host.ts')) as { inProcessIndexLoader?: unknown };
-    return host.inProcessIndexLoader ? ({ indexLoader: host.inProcessIndexLoader } as never) : {};
-  } catch {
-    return {};
-  }
-}

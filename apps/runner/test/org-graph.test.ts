@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { GraphOrgPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { indexRepository } from '../src/graph/indexer.ts';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { readOrgGraph } from '../src/graph/org.ts';
 import { GraphService } from '../src/graph/service.ts';
 import { makeGraphRepo } from './graph-fixtures.ts';
@@ -54,6 +55,7 @@ async function world() {
     } as never,
     findRepo: async () => undefined,
     version: 't',
+    indexLoader: inProcessIndexLoader,
   });
   const graph = async (projectId: string, files: Record<string, string>, repoKey: string) => {
     const fx = makeGraphRepo(files);

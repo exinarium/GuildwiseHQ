@@ -9,6 +9,7 @@ import { indexRepository } from '../src/graph/indexer.ts';
 import { loadGraph } from '../src/graph/load.ts';
 import { GraphIndex } from '../src/graph/query.ts';
 import { fenceUntrusted } from '../src/graph/sanitize.ts';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { GraphService, type GraphServiceDeps } from '../src/graph/service.ts';
 import { IpcServer } from '../src/ipc/server.ts';
 import { runnerNode, selfCommand } from '../src/shims.ts';
@@ -86,6 +87,7 @@ function service(out: string, repoPath: string, extra: Partial<GraphServiceDeps>
     now: () => new Date('2026-12-25T08:00:00Z'),
     log: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
     workerCommand,
+    indexLoader: inProcessIndexLoader,
     ...extra,
   });
   return { svc, vaultDir, logs };
@@ -154,7 +156,7 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
     expect(idx.gapMs).toBeLessThan(200);
 
     // load the graph once (a query cost, not part of the update), as a shift's first `aom graph` does
-    expect(svc.rpc('graph.explain', { node: 'f3500' }, scope)).toMatchObject({ ok: true });
+    expect(await svc.rpc('graph.explain', { node: 'f3500' }, scope)).toMatchObject({ ok: true });
 
     // the aom command path: a shift's `aom graph query` goes through the runner's IPC server
     const ipc = new IpcServer();
@@ -239,7 +241,7 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
       },
     });
     expect(await svc.index(payload(fx.repoKey))).toMatchObject({ ok: true, commit: fx.commit });
-    const before = svc.rpc('graph.explain', { node: 'use' }, scope);
+    const before = await svc.rpc('graph.explain', { node: 'use' }, scope);
     expect(before).toMatchObject({ ok: true });
 
     writeFiles(fx.repo, { 'py/app/extra.py': 'def extra():\n    return 1\n' });
@@ -252,7 +254,7 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
     expect(logs.join('\n')).toMatch(
       /graph job for fixture failed; the previous graph stays: ended without an answer \(code none, signal SIGKILL\)/,
     );
-    expect(svc.rpc('graph.explain', { node: 'use' }, scope)).toEqual(before);
+    expect(await svc.rpc('graph.explain', { node: 'use' }, scope)).toEqual(before);
 
     // a job past its limit is killed the same way
     const slow = service(out, fx.repo, { jobTimeoutMs: 1 });
@@ -267,7 +269,7 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
       ok: true,
       commit: head,
     });
-    expect(svc.rpc('graph.explain', { node: 'extra' }, scope)).toMatchObject({ ok: true });
+    expect(await svc.rpc('graph.explain', { node: 'extra' }, scope)).toMatchObject({ ok: true });
     expect(existsSync(join(vaultDir, 'projects/toy/graph/manifest.json'))).toBe(true);
   }, 120_000);
 
@@ -291,17 +293,17 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
     const g = new GraphIndex(
       loadGraph(join(local, 'graph'), join(local, 'cache')) as NonNullable<ReturnType<typeof loadGraph>>,
     );
-    const viaWorker = (method: string, params: Record<string, unknown>) =>
-      (svc.rpc(method, params, scope) as { result: { text: string } }).result.text;
+    const viaWorker = async (method: string, params: Record<string, unknown>) =>
+      ((await svc.rpc(method, params, scope)) as { result: { text: string } }).result.text;
     const fenced = (s: string) => fenceUntrusted('code graph', s);
     for (const node of ['use', 'helper', 'Ledger', 'packages/core', 'round']) {
-      expect(viaWorker('graph.explain', { node })).toBe(fenced(g.explain(node)));
-      expect(viaWorker('graph.impact', { node, depth: 2 })).toBe(fenced(g.impact(node, 2)));
+      expect(await viaWorker('graph.explain', { node })).toBe(fenced(g.explain(node)));
+      expect(await viaWorker('graph.impact', { node, depth: 2 })).toBe(fenced(g.impact(node, 2)));
     }
-    expect(viaWorker('graph.query', { text: 'ledger total', budget: 1500 })).toBe(
+    expect(await viaWorker('graph.query', { text: 'ledger total', budget: 1500 })).toBe(
       fenced(g.query('ledger total', { budget: 1500 }).text),
     );
-    expect(viaWorker('graph.path', { a: 'Ledger', b: 'format' })).toBe(fenced(g.path('Ledger', 'format')));
+    expect(await viaWorker('graph.path', { a: 'Ledger', b: 'format' })).toBe(fenced(g.path('Ledger', 'format')));
     rmSync(local, { recursive: true, force: true });
   }, 120_000);
 });
