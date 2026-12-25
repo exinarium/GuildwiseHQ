@@ -194,10 +194,18 @@ export async function carryOutOwnerWord(
     Array.isArray(data.pasted) ? data.pasted : [],
   );
   if (!verbatim) return refuse({ code: 'words_not_owners' }, { ownerUserId: ownerId });
-  // Idempotency: the same message decides an item once.
+  // Idempotency: the same message, and every message it sends again (a chain of "Send again"), decide an item once.
   const done = await one(
     ctx.pool,
-    `SELECT id FROM owner_word_decisions WHERE message_id=$1 AND desk_item_id=$2 AND outcome='decided'`,
+    `WITH RECURSIVE chain(id, depth) AS (
+       SELECT $1::uuid, 0
+       UNION
+       SELECT (m.data->>'resendOf')::uuid, c.depth + 1
+         FROM chain c JOIN thread_messages m ON m.id = c.id
+        WHERE m.data->>'resendOf' ~* '^[0-9a-f-]{36}$' AND c.depth < 50
+     )
+     SELECT id FROM owner_word_decisions
+      WHERE message_id IN (SELECT id FROM chain) AND desk_item_id=$2 AND outcome='decided' LIMIT 1`,
     [req.message, req.item],
   );
   if (done) return { status: 'duplicate', decisionId: done.id, message: 'already decided on this message' };

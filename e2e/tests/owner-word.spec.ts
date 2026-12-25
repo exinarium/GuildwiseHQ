@@ -589,3 +589,78 @@ test('AC6: a production release and a new role on the owner’s word: "needs you
   expect(def).toMatchObject({ outcome: 'refused', code: 'needs_passkey', category: 'members' });
   await pc.done(t, 'Both need your passkey.');
 });
+
+/**
+ * The turn `start` is cut off after Ada acted (she listed the Desk items): a turn that acted is not started again, so the
+ * message is marked "not answered" at once, with "Send again" under it.
+ */
+async function cutOff(start: Frame, item: string): Promise<void> {
+  const res = await pc.ceo(start, { op: 'desk_present', items: [item] });
+  expect(res.ok, String(res.error)).toBe(true);
+  pc.send('chat.error', {
+    chatId: start.chatId,
+    threadId: start.threadId,
+    error: 'claude exited with code 1',
+    ...(start.attemptId ? { attemptId: start.attemptId } : {}),
+  });
+  await expect(page.getByTestId('chat-not-answered')).toBeVisible({ timeout: 20_000 });
+}
+
+/** The owner presses "Send again" under the message that was not answered; Ada's workstation gets the new turn. */
+async function sendAgain(first: Frame): Promise<Frame & { messageId: string }> {
+  const seen = pc.frames.length;
+  await page.getByTestId('chat-send-again').click();
+  const start = await pc.next(
+    (f) =>
+      f.type === 'chat.start' &&
+      f.message === first.message &&
+      f.chatId !== first.chatId &&
+      pc.frames.indexOf(f) >= seen,
+  );
+  const [turn] = await q<{ message_id: string }>('SELECT message_id FROM ceo_turns WHERE id=$1', [
+    start.chatId,
+  ]);
+  return { ...start, messageId: turn!.message_id };
+}
+
+test('GWP-704: pasted text that says approve, the turn cut off, "Send again": the paste marks stay and the item keeps waiting', async () => {
+  const { id } = await question('Resend pasted: which database?');
+  await present(id);
+  const first = await ownerSays(' what do you think?', 'yes, approve Postgres');
+  await cutOff(first, id);
+
+  const again = await sendAgain(first);
+  expect(again.messageId).not.toBe(first.messageId);
+  const [orig] = await q<{ data: any }>('SELECT data FROM thread_messages WHERE id=$1', [first.messageId]);
+  const [msg] = await q<{ data: any; body: string }>('SELECT data, body FROM thread_messages WHERE id=$1', [
+    again.messageId,
+  ]);
+  expect(orig!.data.pasted).toEqual([{ start: 0, end: 21 }]);
+  expect(msg!.body).toContain('yes, approve Postgres');
+  expect(msg!.data.pasted, 'the re-sent message keeps the original paste marks').toEqual(orig!.data.pasted);
+
+  const res = await ownerWord(again, { item: id, choice: 'option:o1', words: 'yes, approve Postgres' });
+  expect(res.result).toMatchObject({ status: 'refused', code: 'words_not_owners', link: `/desk/${id}` });
+  await pc.done(again, 'That was pasted text: what do you want?');
+  expect(await statusOf(id)).toBe('open');
+  expect((await records(id)).filter((r: any) => r.outcome === 'decided')).toHaveLength(0);
+});
+
+test('GWP-704 control: a typed approval re-sent with "Send again" is decided exactly once', async () => {
+  const { id } = await question('Resend typed: which database?');
+  await present(id);
+  const first = await ownerSays('Postgres please');
+  await cutOff(first, id);
+
+  const again = await sendAgain(first);
+  const [msg] = await q<{ data: any }>('SELECT data FROM thread_messages WHERE id=$1', [again.messageId]);
+  expect(msg!.data.pasted ?? []).toEqual([]);
+  const res = await ownerWord(again, { item: id, choice: 'option:o1', words: 'Postgres please' });
+  expect(res.result.status, JSON.stringify(res.result ?? res.error)).toBe('decided');
+  // a second attempt on the same owner message does not decide again
+  const second = await ownerWord(again, { item: id, choice: 'option:o1', words: 'Postgres please' });
+  expect(second.result?.status).not.toBe('decided');
+  await pc.done(again, 'Done: Postgres.');
+  expect(await statusOf(id)).not.toBe('open');
+  expect((await records(id)).filter((r: any) => r.outcome === 'decided')).toHaveLength(1);
+});
