@@ -181,7 +181,6 @@ describe('a tester rejects run_failed while other cards hold every test environm
     expect((await workabilityOf(a.id))?.reason).toContain('Waits for a free test environment');
     // the broken environment is stopped: the stop is queued and goes out with the runner's next delivery
     expect((await envOf(a.id)).stop_requested_at).not.toBeNull();
-    await w.t.app.ctx.services.gateway.deliverPending(w.workstationId);
     await r.waitFor('command', (f) => f.command === 'run.stop' && f.payload.envId === envA.id);
 
     // when the slots are free again, the card gets a new environment by itself
