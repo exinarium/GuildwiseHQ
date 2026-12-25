@@ -357,48 +357,61 @@ test('a group an agent asked for, with no active Ada, falls back to the first co
       [orgId],
     );
   const before = await deskRows();
-  const opened = openConsultation({
-    orgId,
-    askerKind: 'agent',
-    askerAgentId: builderId,
-    answererAgentIds: [architectId, adaId],
-    projectId: projectA,
-    kind: 'group',
-    approval: 'pending',
-    question: question('Who should review the login change?'),
-  });
-  expect(opened.error, JSON.stringify(opened)).toBeUndefined();
-  const id = opened.consultationId as string;
-  const [c] = await q<any>(
-    `SELECT status, approval_status, kind, approval_deadline_at - opened_at AS wait FROM consultations WHERE id=$1`,
-    [id],
-  );
-  expect(c).toMatchObject({ approval_status: expect.stringMatching(/pending|fallback/), kind: 'group' });
-  // this organization has no active Ada: the running server's sweep falls the group back to the first colleague named
-  const fell = await waitFor(
-    'the group falls back',
-    async () =>
-      (await q<any>('SELECT status, approval_status, end_reason FROM consultations WHERE id=$1', [id]))[0],
-    (r) => r?.approval_status === 'fallback',
-    60_000,
-  );
-  expect(fell).toMatchObject({ status: 'ended', end_reason: 'group_not_approved' });
-  const fallbacks = await q<any>(
-    `SELECT f.kind, f.asker_agent_id, (SELECT array_agg(agent_id) FROM consultation_answerers WHERE consultation_id=f.id) AS answerers
+  // Ada is paused for this test, so there is no active Ada; she is switched back on at the end
+  await q('UPDATE ceo_settings SET paused=true WHERE org_id=$1', [orgId]);
+  try {
+    const opened = openConsultation({
+      orgId,
+      askerKind: 'agent',
+      askerAgentId: builderId,
+      answererAgentIds: [architectId, adaId],
+      projectId: projectA,
+      kind: 'group',
+      approval: 'pending',
+      question: question('Who should review the login change?'),
+    });
+    expect(opened.error, JSON.stringify(opened)).toBeUndefined();
+    const id = opened.consultationId as string;
+    const [c] = await q<any>(
+      `SELECT status, approval_status, kind, approval_deadline_at - opened_at AS wait FROM consultations WHERE id=$1`,
+      [id],
+    );
+    expect(c).toMatchObject({ approval_status: expect.stringMatching(/pending|fallback/), kind: 'group' });
+    // this organization has no active Ada: the running server's sweep falls the group back to the first colleague named
+    const fell = await waitFor(
+      'the group falls back',
+      async () =>
+        (await q<any>('SELECT status, approval_status, end_reason FROM consultations WHERE id=$1', [id]))[0],
+      (r) => r?.approval_status === 'fallback',
+      60_000,
+    );
+    expect(fell).toMatchObject({ status: 'ended', end_reason: 'group_not_approved' });
+    const fallbacks = await q<any>(
+      `SELECT f.kind, f.asker_agent_id, (SELECT array_agg(agent_id) FROM consultation_answerers WHERE consultation_id=f.id) AS answerers
        FROM consultations f WHERE f.fallback_of=$1`,
-    [id],
-  );
-  expect(fallbacks).toHaveLength(1);
-  expect(fallbacks[0]).toMatchObject({ asker_agent_id: builderId, answerers: [architectId] });
-  expect(fallbacks[0].kind).not.toBe('group');
-  // the group itself ran no turn, and nothing reached the desk or the owner
-  expect(
-    await q(`SELECT id FROM consultation_turns WHERE consultation_id=$1 AND kind<>'question'`, [id]),
-  ).toEqual([]);
-  expect(await deskRows()).toEqual(before);
+      [id],
+    );
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]).toMatchObject({ asker_agent_id: builderId, answerers: [architectId] });
+    expect(fallbacks[0].kind).not.toBe('group');
+    // the group itself ran no turn, and nothing reached the desk or the owner
+    expect(
+      await q(`SELECT id FROM consultation_turns WHERE consultation_id=$1 AND kind<>'question'`, [id]),
+    ).toEqual([]);
+    expect(await deskRows()).toEqual(before);
+  } finally {
+    await q('UPDATE ceo_settings SET paused=false WHERE org_id=$1', [orgId]);
+  }
 });
 
 test('the open limit of the organization holds: past maxOpenPerOrg a new consultation is refused', async () => {
+  // consultations of the earlier tests (the fallback colleague's) are finished first, so they do not count against the limit
+  await waitFor(
+    'no open consultation left',
+    async () => await q<any>(`SELECT id FROM consultations WHERE org_id=$1 AND status <> 'ended'`, [orgId]),
+    (rows) => rows.length === 0,
+    120_000,
+  );
   const set = await api.patch('/api/org/consultation-limits', { data: { maxOpenPerOrg: 1 } });
   expect(set.status(), await set.text()).toBe(200);
   // the runner is stopped first, so the first consultation stays open (nothing can dispatch it)
