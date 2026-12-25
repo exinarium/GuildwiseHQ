@@ -62,7 +62,10 @@ describe('watch matcher (test 9)', () => {
   });
 
   it('matches a choice label exactly and by 80 % of its words', () => {
-    expect(matchWords('use sqlite for now', question(options))).toEqual({ kind: 'choice', choiceId: 'opt-2' });
+    expect(matchWords('use sqlite for now', question(options))).toEqual({
+      kind: 'choice',
+      choiceId: 'opt-2',
+    });
     expect(matchWords('sqlite for now please use', question(options))).toEqual({
       kind: 'choice',
       choiceId: 'opt-2',
@@ -74,7 +77,10 @@ describe('watch matcher (test 9)', () => {
       { id: 'a', label: 'Postgres', recommended: false },
       { id: 'b', label: 'SQLite', recommended: false },
     ];
-    expect(matchWords('postgres or sqlite', question(two))).toEqual({ kind: 'ask_back', reason: 'two_matches' });
+    expect(matchWords('postgres or sqlite', question(two))).toEqual({
+      kind: 'ask_back',
+      reason: 'two_matches',
+    });
   });
 
   it('asks back on another card ref', () => {
@@ -93,7 +99,10 @@ describe('watch matcher (test 9)', () => {
   });
 
   it('asks back on words that match nothing', () => {
-    expect(matchWords('the weather is nice', question(options))).toEqual({ kind: 'ask_back', reason: 'no_match' });
+    expect(matchWords('the weather is nice', question(options))).toEqual({
+      kind: 'ask_back',
+      reason: 'no_match',
+    });
   });
 
   it('never reads a yes word inside another word', () => {

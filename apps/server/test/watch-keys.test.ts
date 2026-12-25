@@ -154,7 +154,11 @@ describe('issuing a watch key (test 12)', () => {
     t.clock.setOffset(4 * 60_000);
     const expired = await t.req('POST', '/api/devices/watch-keys', {
       cookie: owner.cookie,
-      body: { label: 'W', challengeId: late.challengeId, credential: credentialOf(auth, late.options.challenge) },
+      body: {
+        label: 'W',
+        challengeId: late.challengeId,
+        credential: credentialOf(auth, late.options.challenge),
+      },
     });
     expect(expired.status).toBe(400);
     expect(await q('SELECT 1 FROM device_keys')).toHaveLength(0);
@@ -203,7 +207,9 @@ describe('removing a watch (test 3, a lost watch)', () => {
     const { auth } = await signInPasskey();
     const r = await issue(auth);
     const stranger = await t.userSession(uniqueEmail('watch-other'));
-    const del = await t.req('DELETE', `/api/devices/watch-keys/${r.body.key.id}`, { cookie: stranger.cookie });
+    const del = await t.req('DELETE', `/api/devices/watch-keys/${r.body.key.id}`, {
+      cookie: stranger.cookie,
+    });
     expect(del.status).toBe(404);
     const get = await t.req('GET', `/api/devices/watch-keys/${r.body.key.id}`, { cookie: stranger.cookie });
     expect(get.status).toBe(404);
@@ -280,7 +286,9 @@ describe('key separation (test 11)', () => {
   it('a watch key is no API key, and only a watch key opens the watch routes', async () => {
     const { auth } = await signInPasskey();
     const r = await issue(auth);
-    const api = await t.req('GET', '/api/v1/projects', { headers: { authorization: `Bearer ${r.body.secret}` } });
+    const api = await t.req('GET', '/api/v1/projects', {
+      headers: { authorization: `Bearer ${r.body.secret}` },
+    });
     expect(api.status).toBe(401);
 
     const cookieOnly = await t.req('GET', '/api/watch/v1/next', { cookie: owner.cookie });
@@ -329,10 +337,20 @@ describe('revocation hooks (test 14)', () => {
     const { auth, id } = await signInPasskey();
     const r = await issue(auth);
     // an approval passkey with the same id never matches a sign-in issued key
-    await revokeWatchKeysOf(t.app.ctx.pool, owner.id, { passkeyId: id, passkeyKind: 'approval' }, 'passkey_removed');
+    await revokeWatchKeysOf(
+      t.app.ctx.pool,
+      owner.id,
+      { passkeyId: id, passkeyKind: 'approval' },
+      'passkey_removed',
+    );
     expect((await keyRow(r.body.key.id)).revoked_at).toBeNull();
     await q(`UPDATE device_keys SET issued_with_passkey_kind='approval' WHERE id=$1`, [r.body.key.id]);
-    await revokeWatchKeysOf(t.app.ctx.pool, owner.id, { passkeyId: id, passkeyKind: 'approval' }, 'passkey_removed');
+    await revokeWatchKeysOf(
+      t.app.ctx.pool,
+      owner.id,
+      { passkeyId: id, passkeyKind: 'approval' },
+      'passkey_removed',
+    );
     expect((await keyRow(r.body.key.id)).revoked_reason).toBe('passkey_removed');
   });
 
@@ -341,7 +359,12 @@ describe('revocation hooks (test 14)', () => {
     const r = await issue(auth);
     await revokeWatchKeysOf(t.app.ctx.pool, owner.id, { orgId: randomUUID() }, 'offboarded');
     expect((await keyRow(r.body.key.id)).revoked_at).toBeNull();
-    await revokeWatchKeysOf(t.app.ctx.pool, owner.id, { orgId: (await keyRow(r.body.key.id)).org_id }, 'offboarded');
+    await revokeWatchKeysOf(
+      t.app.ctx.pool,
+      owner.id,
+      { orgId: (await keyRow(r.body.key.id)).org_id },
+      'offboarded',
+    );
     expect((await keyRow(r.body.key.id)).revoked_reason).toBe('offboarded');
   });
 
