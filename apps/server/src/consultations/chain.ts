@@ -327,13 +327,27 @@ export async function orderCardsOf(
  * a card's prerequisites. A cycle, a closed card or another project leaves it unapplied, with the reason recorded; an
  * order that names a card outside the consultation is never applied.
  */
+type NotApplied = {
+  code: 'cycle' | 'closed' | 'landed' | 'already' | 'refused';
+  reason: string;
+  cycle?: string[];
+};
+
+/** A card that is done, cancelled or already on the working branch cannot take part in a new order. */
+const closedOrLanded = (k: Row): NotApplied | null =>
+  k.status === 'done' || k.status === 'cancelled'
+    ? { code: 'closed', reason: `${k.ref} is ${k.status}: an order is set between open cards` }
+    : k.merged_into_working_at
+      ? { code: 'landed', reason: `${k.ref} has already landed on the working branch` }
+      : null;
+
 export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> {
   const order = (c.proposal as { order?: { first: string; after: string }; by?: string } | null)?.order;
   if (!order || !c.project_id) return;
   const bound = await orderCardsOf(tx, c, order);
   const first = bound.first;
   const then = bound.then;
-  const record = async (applied: boolean, reason?: string) => {
+  const record = async (applied: boolean, why?: NotApplied) => {
     if (!first || !then) return;
     await ctx.store.append(
       [
@@ -346,7 +360,8 @@ export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> 
               firstCardId: first.id,
               thenCardId: then.id,
               applied,
-              ...(reason ? { reason: reason.slice(0, 500) } : {}),
+              ...(why ? { reason: why.reason.slice(0, 500), code: why.code } : {}),
+              ...(why?.cycle ? { cycle: why.cycle } : {}),
               at: ctx.clock.now().toISOString(),
             },
           } as never,
@@ -357,9 +372,15 @@ export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> 
       { tx },
     );
   };
+  // Recorded on the consultation; Ada is told (a question that blocks nothing) only when the cards cannot take an order.
+  const notApplied = async (why: NotApplied) => {
+    await record(false, why);
+    if (first && then && (why.code === 'cycle' || why.code === 'closed' || why.code === 'landed'))
+      await askAdaOrderNotApplied(ctx, tx, c, { first, then, order, why });
+  };
   if (bound.refused) {
     // Checked again here: an order that names a card outside the consultation is never applied.
-    await record(false, bound.refused);
+    await notApplied({ code: 'refused', reason: bound.refused });
     return;
   }
   if (!first || !then) return;
@@ -372,9 +393,15 @@ export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> 
   const authorId = (lastAgree?.author_agent_id as string | undefined) ?? (c.asker_agent_id as string);
   const authorName = (lastAgree?.name as string | undefined) ?? 'an agent';
   const locked = await lockCard(tx, then.id as string);
+  const firstNow = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [first.id])) ?? first;
+  const shut = closedOrLanded(locked) ?? closedOrLanded(firstNow);
+  if (shut) {
+    await notApplied(shut);
+    return;
+  }
   const existing = await currentPrerequisites(tx, then.id as string);
   if (existing.includes(first.id as string)) {
-    await record(false, `${then.ref} already waits for ${first.ref}`);
+    await notApplied({ code: 'already', reason: `${then.ref} already waits for ${first.ref}` });
     return;
   }
   try {
@@ -387,9 +414,92 @@ export async function applyAgreedOrder(ctx: Ctx, tx: Tx, c: Row): Promise<void> 
     await record(true);
   } catch (err) {
     if (err instanceof HttpError) {
-      await record(false, err.message);
+      const d = (err.details ?? {}) as { reason?: unknown; cycle?: unknown };
+      const cycle = d.reason === 'cycle' && Array.isArray(d.cycle) ? (d.cycle as string[]) : undefined;
+      await notApplied(
+        cycle
+          ? {
+              code: 'cycle',
+              reason: `it would make a dependency cycle: ${cycle.join(' -> ')}`,
+              cycle,
+            }
+          : { code: 'refused', reason: err.message },
+      );
       return;
     }
     throw err;
   }
+}
+
+/**
+ * An agreed order could not be applied (a cycle, a closed or landed card): Ada gets a question that blocks nothing, with
+ * the reason, when she is active and reachable. It is hers alone: `escalateEvents` closes it instead of passing it on,
+ * so the owner is never asked. Without Ada nothing is raised; the consultation still records why.
+ */
+async function askAdaOrderNotApplied(
+  ctx: Ctx,
+  tx: Tx,
+  c: Row,
+  p: { first: Row; then: Row; order: { first: string; after: string }; why: NotApplied },
+): Promise<void> {
+  const ceo = await ceoActive(tx, c.org_id as string);
+  if (!ceo?.agentId) return;
+  if (!(await ceoReachable(tx, c.org_id as string, ctx.clock.now())).ok) return;
+  const asker = await one(tx, 'SELECT id, role_key FROM agents WHERE id=$1', [c.asker_agent_id]);
+  const { first, then, why } = p;
+  const deskItemId = randomUUID();
+  const cardId = (c.asker_card_id ?? c.card_id ?? null) as string | null;
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'QuestionRaised',
+          payload: {
+            deskItemId,
+            ...(cardId ? { cardId } : {}),
+            affectedCardIds: [first.id, then.id],
+            ...(c.project_id ? { projectId: c.project_id } : {}),
+            askedBy: asker
+              ? { kind: 'agent', agentId: asker.id, role: asker.role_key ?? null }
+              : { kind: 'system' },
+            doing: `agreed a file order in consultation ${c.id}; it could not be applied`,
+            question:
+              `${first.ref} (${first.title}) and ${then.ref} (${then.title}) agreed in consultation ${c.id} that ${first.ref} goes first, then ${then.ref}. ` +
+              `The order was not applied: ${why.reason}. No card order was changed. Do you want to change the order of these cards?`,
+            options: [
+              { id: optionId(0), label: 'Leave the order as it is' },
+              { id: optionId(1), label: 'I change the order myself (aom ceo act depend-...)' },
+            ],
+            recommendation: optionId(0),
+            recommendationReason: 'Nothing changed; the cards keep their current order.',
+            blocking: false,
+            routedTo: 'agent',
+            routedAgentId: ceo.agentId,
+            chainLevel: 'ceo',
+            data: {
+              consultationId: c.id,
+              routeReason: 'order_not_applied',
+              order: p.order,
+              code: why.code,
+              reason: why.reason,
+              ...(why.cycle ? { cycle: why.cycle } : {}),
+            },
+          },
+        } as never,
+        actor: SYSTEM_ACTOR,
+        scope: scopeOf(c),
+      },
+      {
+        streamId: streamId.consultation(c.id),
+        event: {
+          type: 'ConsultationEscalated',
+          payload: { consultationId: c.id, toStep: 'ada', deskItemId, at: ctx.clock.now().toISOString() },
+        } as never,
+        actor: SYSTEM_ACTOR,
+        scope: scopeOf(c),
+      },
+    ],
+    { tx },
+  );
 }

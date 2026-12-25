@@ -221,6 +221,8 @@ const EnvSchema = z.object({
   AOM_VAPID_SUBJECT: z.string().optional(),
   /** A workstation must stay disconnected this long before its owner is notified (restarts and updates reconnect within it). */
   AOM_PUSH_OFFLINE_GRACE_SECONDS: z.coerce.number().int().min(0).max(3600).default(120),
+  /** A decision push waits up to this long for the CEO's advice, so one notification carries it (0: push at once). */
+  AOM_PUSH_ADVICE_WAIT_SECONDS: z.coerce.number().int().min(0).max(900).default(180),
   /** Project graphs (docs/design/project-graphs.md): every project gets a vault and its code graph is indexed on the workstation. A kill switch, on by default. */
   /** Persona chats (R3c) are removed from the lists after this many days without a message (0: keep for ever). */
   AOM_PERSONA_CHAT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
@@ -556,6 +558,8 @@ export interface Config {
     privateKey: string | undefined;
     subject: string | undefined;
     offlineGraceSeconds: number;
+    /** How long a decision push waits for the CEO's advice (0: no wait). */
+    adviceWaitSeconds: number;
   };
 }
 
@@ -817,6 +821,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         privateKey,
         subject,
         offlineGraceSeconds: e.AOM_PUSH_OFFLINE_GRACE_SECONDS,
+        adviceWaitSeconds: e.AOM_PUSH_ADVICE_WAIT_SECONDS,
       };
     })(),
     twoFactorKey: e.AOM_TWO_FACTOR_KEY,

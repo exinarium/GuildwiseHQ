@@ -301,7 +301,11 @@ describe('answering from the notification', () => {
     expect(r.status).toBe(200);
     const body = r.body;
     expect(body.deskItemId).toBe(id);
-    expect(body.title).toBe('Keep the rule?');
+    // the original notification again: the same words as the push
+    const original = payloads().find((p: any) => p.deskItemId === id);
+    expect(body.title).toBe('An approval for you');
+    expect(body.body).toBe('Keep the rule?');
+    expect({ title: body.title, body: body.body }).toEqual({ title: original.title, body: original.body });
     expect(body.actions.map((a: any) => a.mode)).toEqual(['direct', 'direct', 'not_now']);
     expect(tokenOf(body.actions[0].url)).not.toBe(token);
     t.clock.advance(60_000);

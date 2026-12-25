@@ -11,6 +11,7 @@ import {
   DUMMY_KEY,
   detectOpencode,
   OpencodeAdapter,
+  opencodeExternalDirectory,
   opencodeHomeOf,
   opencodePermission,
   opencodeProviderConfig,
@@ -1253,7 +1254,13 @@ describe('GWP-625: the CEO read box on opencode', () => {
     expect(l.aomOnlyShell).toBeUndefined();
     expect(l.noShellHosts).toBeUndefined();
     const cfg = JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
-    expect(cfg.permission.external_directory).toBe('deny');
+    // GWP-651: the restricted CEO keeps reading its vault folders (every role reads its read folders), never the clone
+    expect(cfg.permission.external_directory).toEqual({
+      '*': 'deny',
+      '/vault': 'allow',
+      '/vault/*': 'allow',
+    });
+    expect(cfg.permission.external_directory).not.toHaveProperty('/clone');
   });
 
   it('without the read box a CEO shift is as before', async () => {
@@ -1262,5 +1269,174 @@ describe('GWP-625: the CEO read box on opencode', () => {
     const l = w.launches.at(-1) as HarnessLaunch;
     expect(l.aomOnlyShell).toBeUndefined();
     expect(l.noShellHosts).toBeUndefined();
+  });
+});
+
+describe('GWP-651: every role on opencode reads its read folders', () => {
+  const REF = { '*': 'deny', '/ref': 'allow', '/ref/*': 'allow' };
+  const p = (allowedTools: string[]) => ({ allowedTools, deniedShellPatterns: [] as string[] });
+  const shiftInput = (w: Awaited<ReturnType<typeof world>>, over: object = {}) =>
+    ({
+      shiftId: 's-651',
+      prompt: 'do the card',
+      instructionsMarkdown: '',
+      cwd: w.cwd,
+      sandbox: w.sb,
+      readDirs: ['/ref'],
+      env: { PATH: '/usr/bin', HOME: w.sb.home, AOM_SHIFT_TOKEN: 'tok', AOM_IPC_SOCKET: '/run/ipc.sock' },
+      maxShiftMinutes: 5,
+      agent: w.agent(),
+      orgId: ORG,
+      ...over,
+    }) as never;
+  const configOf = (w: Awaited<ReturnType<typeof world>>) =>
+    JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
+  const runShift = async (w: Awaited<ReturnType<typeof world>>, over: object = {}) => {
+    const s = await w.adapter.start(shiftInput(w, over));
+    for await (const _ of s.events());
+    return configOf(w);
+  };
+
+  it('opencodeExternalDirectory: deny without folders; the read-box entries in order; hidden paths denied last', () => {
+    expect(opencodeExternalDirectory()).toBe('deny');
+    expect(opencodeExternalDirectory([])).toBe('deny');
+    expect(opencodeExternalDirectory([], ['/v/.git'])).toBe('deny');
+    expect(Object.entries(opencodeExternalDirectory(['/c1', '/c2']))).toEqual([
+      ['*', 'deny'],
+      ['/c1', 'allow'],
+      ['/c1/*', 'allow'],
+      ['/c2', 'allow'],
+      ['/c2/*', 'allow'],
+    ]);
+    expect(Object.entries(opencodeExternalDirectory(['/v'], ['/v/.git', '/v/projects/b']))).toEqual([
+      ['*', 'deny'],
+      ['/v', 'allow'],
+      ['/v/*', 'allow'],
+      ['/v/.git', 'deny'],
+      ['/v/.git/*', 'deny'],
+      ['/v/projects/b', 'deny'],
+      ['/v/projects/b/*', 'deny'],
+    ]);
+    // a hidden path equal to a read folder: its deny still comes after every allow
+    expect(Object.entries(opencodeExternalDirectory(['/a', '/b'], ['/a']))).toEqual([
+      ['*', 'deny'],
+      ['/b', 'allow'],
+      ['/b/*', 'allow'],
+      ['/a', 'deny'],
+      ['/a/*', 'deny'],
+    ]);
+  });
+
+  it('opencodePermission: the same external_directory for every role, chat or not; nothing else changes', () => {
+    for (const roleKey of ['builder', 'architect', 'reviewer', 'analyst', 'tester', 'writer', 'ceo'])
+      for (const chat of [false, true]) {
+        const base = { perms: p(['read', 'edit', 'shell']), roleKey, chat };
+        const withRef = opencodePermission({ ...base, readDirs: ['/ref'] });
+        expect(withRef.external_directory, `${roleKey} chat=${chat}`).toEqual(REF);
+        // only external_directory differs from the permission without read folders: edit, bash, webfetch unchanged
+        const without = opencodePermission(base);
+        expect({ ...withRef, external_directory: 'deny' }).toEqual(without);
+      }
+  });
+
+  it("without read folders the permission is exactly today's", () => {
+    const today = {
+      bash: {
+        '*': 'allow',
+        'git push': 'deny',
+        'git push *': 'deny',
+        'git reset --hard': 'deny',
+        'git reset --hard *': 'deny',
+        'git stash clear': 'deny',
+        'git stash clear *': 'deny',
+        'git stash drop': 'deny',
+        'git stash drop *': 'deny',
+        'git stash pop': 'deny',
+        'git stash pop *': 'deny',
+      },
+      edit: 'allow',
+      webfetch: 'deny',
+      websearch: 'deny',
+      codesearch: 'deny',
+      external_directory: 'deny',
+      doom_loop: 'deny',
+      question: 'deny',
+    };
+    const base = { perms: p(['read', 'edit', 'shell']), roleKey: 'builder', chat: false };
+    expect(opencodePermission(base)).toEqual(today);
+    expect(opencodePermission({ ...base, readDirs: [] })).toEqual(today);
+    expect(opencodePermission({ ...base, hiddenReads: ['/v/.git'] })).toEqual(today);
+  });
+
+  it('a builder, a path-limited architect and a shell-less analyst read the folder; edit is not widened', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const builder = await runShift(w);
+    expect(builder.permission.external_directory).toEqual(REF);
+    expect(builder.permission.edit).toBe('allow');
+    const l = w.launches.at(-1) as HarnessLaunch;
+    // the box mounts the folder read-only with the secret masks (they key off sandbox.readDirs)
+    expect(l.sandbox.readDirs).toEqual(['/ref']);
+    expect(l.aomOnlyShell).toBeUndefined();
+    expect(l.noShellHosts).toBeUndefined();
+
+    const architect = await runShift(w, {
+      agent: w.agent({ roleKey: 'architect', permissions: { ...PERMS, writableGlobs: ['docs/**'] } }),
+    });
+    expect(architect.permission.external_directory).toEqual(REF);
+    expect((w.launches.at(-1) as HarnessLaunch).sandbox.readDirs).toEqual(['/ref']);
+
+    const analyst = await runShift(w, {
+      agent: w.agent({ roleKey: 'analyst', permissions: { ...PERMS, allowedTools: ['read'] } }),
+    });
+    expect(analyst.permission.external_directory).toEqual(REF);
+    expect(analyst.permission.edit).toBe('deny');
+    expect(analyst.permission.bash['*']).toBe('deny');
+  });
+
+  it('a chat reads the folder too, read-only', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const s = await w.adapter.startChat({
+      chatId: 'c-651',
+      message: 'hello',
+      cwd: w.cwd,
+      sandbox: w.sb,
+      readDirs: ['/ref'],
+      agent: w.agent({ roleKey: 'reviewer' }),
+      env: { PATH: '/usr/bin', HOME: w.sb.home, AOM_SHIFT_TOKEN: 'tok', AOM_IPC_SOCKET: '/run/ipc.sock' },
+      readOnly: true,
+    } as never);
+    for await (const _ of s.events());
+    const cfg = configOf(w);
+    expect(cfg.permission.external_directory).toEqual(REF);
+    expect(cfg.permission.edit).toBe('deny');
+  });
+
+  it('a shift without read folders gets external_directory deny; addDirs are never allowed', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await w.start(); // addDirs ['/vault'], no readDirs
+    const cfg = configOf(w);
+    expect(cfg.permission.external_directory).toBe('deny');
+  });
+
+  it("a card shift's other vault projects and the vault's .git stay denied; its own project is readable", async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const vault = tmp();
+    mkdirSync(join(vault, 'projects', 'a'), { recursive: true });
+    mkdirSync(join(vault, 'projects', 'b'), { recursive: true });
+    const cfg = await runShift(w, {
+      readDirs: ['/ref', vault],
+      scopedVaults: [{ dir: vault, keep: join(vault, 'projects', 'a') }],
+    });
+    const ext = cfg.permission.external_directory as Record<string, string>;
+    expect(ext['*']).toBe('deny');
+    expect(ext[vault]).toBe('allow');
+    expect(ext[`${vault}/*`]).toBe('allow');
+    expect(ext[join(vault, 'projects', 'b')]).toBe('deny');
+    expect(ext[`${join(vault, 'projects', 'b')}/*`]).toBe('deny');
+    expect(ext[join(vault, '.git')]).toBe('deny');
+    expect(ext[join(vault, 'projects', 'a')]).toBeUndefined();
+    // the denies come after the allows (the last matching rule wins)
+    const keys = Object.keys(ext);
+    expect(keys.indexOf(join(vault, 'projects', 'b'))).toBeGreaterThan(keys.indexOf(`${vault}/*`));
   });
 });

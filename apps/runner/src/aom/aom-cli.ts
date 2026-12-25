@@ -539,6 +539,8 @@ interface ConsultShowWire {
   rounds_used?: number;
   max_rounds?: number;
   deadline_at?: string;
+  /** An agreed file order: whether it was applied, and why not. */
+  order_applied?: { applied: boolean; reason?: string } | null;
   turns?: ConsultTurnWire[];
 }
 
@@ -569,9 +571,12 @@ export function renderConsultShow(s: ConsultShowWire): string {
     ...(s.end_reason ? [`End reason: ${s.end_reason}`] : []),
     `Rounds: ${s.rounds_used ?? 0} of ${s.max_rounds ?? '?'}`,
     ...(s.deadline_at ? [`Deadline: ${s.deadline_at}`] : []),
+    ...(s.order_applied?.applied ? ['Order: applied'] : []),
   ];
   const blocks = [fields.join('\n')];
   if (s.end_detail) blocks.push(renderOrgText('End detail', s.end_detail));
+  if (s.order_applied && !s.order_applied.applied)
+    blocks.push(renderOrgText('Order not applied', s.order_applied.reason ?? 'no reason recorded'));
   for (const t of s.turns ?? []) {
     const who = t.role === 'answerer' ? 'Answer' : t.role === 'asker' ? 'Asker' : (t.role ?? 'Turn');
     const label = `${who}, round ${t.round ?? '?'}${t.kind ? ` (${t.kind})` : ''}`;

@@ -376,7 +376,8 @@ export async function consultShowRpc(
   // A participant, or an agent of the organization allowed on every project the consultation touches.
   const c = await one(
     ctx.pool,
-    `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at
+    `SELECT c.id, c.status, c.outcome, c.end_reason, c.end_detail, c.rounds_used, c.max_rounds, c.deadline_at,
+            c.kind, c.order_applied
        FROM consultations c
       WHERE c.id=$1 AND c.org_id=$2 AND ${agentMayReadSql('c', '$3')}`,
     [id, shift.org_id, shift.agent_id],
