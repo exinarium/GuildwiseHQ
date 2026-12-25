@@ -732,38 +732,55 @@ export async function requestBranchRebuild(
 }
 
 /**
- * A rebuild still pending this long after it was asked is asked again: an offline runner, a lost answer, or a busy
- * answer while a shift worked in the card's worktree.
+ * A rebuild the runner has not answered within this time is asked again (an offline runner, a lost answer). A busy
+ * answer is recorded and follows its own rule (rebuildRetryPass).
  */
 export const REBUILD_TIMEOUT_MS = 30 * 60_000;
 
 /**
- * Rebuilds asked more than REBUILD_TIMEOUT_MS ago and still pending (unanswered, or answered busy) are asked again once
- * the card is not claimed (the card stays held meanwhile). Run by the dispatcher next to the build-ahead stack pass.
- * Returns how many were asked again.
+ * A busy answer that came while no shift of the card was running (the runner still freeing the worktree) is asked again
+ * after this time rather than on every pass.
+ */
+export const REBUILD_BUSY_RETRY_MS = 5 * 60_000;
+
+// When a pending rebuild is due to be asked again ($1 = now - REBUILD_TIMEOUT_MS, $2 = now - REBUILD_BUSY_RETRY_MS;
+// x = dependency_decisions). The same rule is used by the scan and by the re-check under the row lock.
+const REBUILD_DUE_SQL = `x.rebuild_state = 'pending' AND (
+    (x.rebuild_busy_at IS NULL AND x.rebuild_requested_at < $1)
+    OR (x.rebuild_busy_at IS NOT NULL AND (
+          x.rebuild_busy_at < $2
+          OR EXISTS (SELECT 1 FROM shifts s WHERE s.card_id = x.card_id AND s.ended_at >= x.rebuild_busy_at))))`;
+
+/**
+ * Pending rebuilds of an unclaimed card are asked again in three cases: (a) the runner answered busy and a shift of the
+ * card has ended since: at once; (b) it answered busy while no shift was running: after REBUILD_BUSY_RETRY_MS; (c) it
+ * has not answered: after REBUILD_TIMEOUT_MS. A claimed card is never asked (the card stays held meanwhile). Run by the
+ * dispatcher next to the build-ahead stack pass. Returns how many were asked again.
  */
 export async function rebuildRetryPass(ctx: Ctx): Promise<number> {
-  const stale = new Date(ctx.clock.now().getTime() - REBUILD_TIMEOUT_MS);
+  const now = ctx.clock.now().getTime();
+  const stale = new Date(now - REBUILD_TIMEOUT_MS);
+  const busyStale = new Date(now - REBUILD_BUSY_RETRY_MS);
   const due = await rows<{ id: string }>(
     ctx.pool,
     `SELECT x.id FROM dependency_decisions x JOIN cards b ON b.id = x.card_id
-      WHERE x.rebuild_state = 'pending' AND x.rebuild_requested_at < $1
+      WHERE ${REBUILD_DUE_SQL}
         AND b.status NOT IN ('done','cancelled') AND b.claim_id IS NULL
       ORDER BY x.rebuild_requested_at LIMIT 20`,
-    [stale],
+    [stale, busyStale],
   );
   let asked = 0;
   for (const { id } of due) {
     const again = await withAppendTx(ctx.pool, async (tx) => {
       const decision = await one(
         tx,
-        `SELECT * FROM dependency_decisions WHERE id=$1 AND rebuild_state='pending' AND rebuild_requested_at < $2
-           FOR UPDATE SKIP LOCKED`,
-        [id, stale],
+        `SELECT x.* FROM dependency_decisions x WHERE x.id=$3 AND ${REBUILD_DUE_SQL} FOR UPDATE OF x SKIP LOCKED`,
+        [stale, busyStale, id],
       );
       if (!decision) return false;
       const b = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [decision.card_id]);
-      if (!b) return false;
+      // a claim taken between the scan and the lock waits for the next pass
+      if (!b || b.claim_id) return false;
       return requestBranchRebuild(ctx, tx, b, decision, SYSTEM_ACTOR);
     });
     if (again) asked++;
@@ -774,8 +791,8 @@ export async function rebuildRetryPass(ctx: Ctx): Promise<number> {
 /**
  * `command.result` of `card.rebuild`. `rebased`/`reset`: `CardBranchRebuilt`, then GWP-612's `CardRestacked` onto the
  * working branch (no longer stacked, back to Build for its checks, review and test). A reset lists the card's own commits
- * to redo. Busy (a shift works in the card's worktree): the request stays pending and is not sent again here;
- * rebuildRetryPass asks again once REBUILD_TIMEOUT_MS has passed since the request and the card is not claimed. An error:
+ * to redo. Busy (a shift works in the card's worktree): recorded (`CardBranchRebuildBusy`); the request stays pending
+ * and rebuildRetryPass asks again once that shift has ended. An error:
  * `failed`; the card stays held and the item is reopened for the owner. An answer for an older request (the card's base
  * sha moved since) is ignored.
  */
@@ -800,9 +817,19 @@ export async function applyRebuildResult(
     const scope = projectScope(card.org_id, card.project_id);
     const r = result.success ? result.data : null;
     if (r && !r.ok && 'busy' in r) {
-      // the runner works in the worktree now: the request stays pending; rebuildRetryPass asks again once
-      // REBUILD_TIMEOUT_MS has passed since the request and the card's shift has ended (not claimed), rather than
-      // sending it again on every delivery while the shift runs
+      // a shift works in the card's worktree: the request stays pending, and the busy answer is recorded so that
+      // rebuildRetryPass asks again as soon as that shift has ended (not on every delivery while it runs)
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.card(card.id),
+            event: { type: 'CardBranchRebuildBusy', payload: { cardId: card.id, decisionId: p.decisionId } },
+            actor: SYSTEM_ACTOR,
+            scope,
+          },
+        ],
+        { tx },
+      );
       return;
     }
     if (!ok || !r || !r.ok) {
