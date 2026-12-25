@@ -176,6 +176,30 @@ export const codeV6Projectors: Record<string, Projector> = {
     );
   },
 
+  // The branch moved after the review (seen at Test deploy): back to Review at the present commit, with the resets of a
+  // new review request. The build evidence moves to the new commit only when it was for the reviewed one (the same
+  // carry as a clean rebase); otherwise the review refuses it.
+  TestDeployReviewLapsed: async (tx, e) => {
+    const p = ev<'TestDeployReviewLapsed'>(e).payload;
+    await mutateCard(tx, e, p.cardId, () =>
+      exec(
+        tx,
+        `UPDATE cards SET stage=$4, status='queued', queued_at=$2, updated_at=$2, head_sha=$3,
+                build_evidence = CASE WHEN build_evidence->>'sha' = $5::text
+                                      THEN build_evidence || jsonb_build_object('sha', $3::text, 'rebasedFrom', $5::text)
+                                      ELSE build_evidence END,
+                review_approvals=0, review_risk=NULL, reviewed_sha=NULL, tested_sha=NULL, tested_head_sha=NULL,
+                test_deploy_state=NULL, owner_approval_required=NULL, owner_approval_reason=NULL, owner_approved_sha=NULL,
+                merge_review=NULL, excluded_agent_ids='{}',
+                finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
+                claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                claimed_at=NULL, lease_expires_at=NULL
+          WHERE id=$1`,
+        [p.cardId, e.createdAt, p.actualSha, p.toStage, p.reviewedSha],
+      ),
+    );
+  },
+
   // Finalize refused an intake card's commits that name its internal ref: back to Build; rewording moves the head, so
   // fresh evidence is due and the approvals no longer count.
   InternalRefInHistory: async (tx, e) => {

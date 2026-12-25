@@ -1,4 +1,5 @@
 import { BASE_URL, MAIL_TAG, MAILPIT_API, PORT } from './env.ts';
+import { withWaitBudget } from './wait-budget.ts';
 
 /**
  * Mail of a run. Concurrent runs share one Mailpit, so every helper here acts only on this run's messages:
@@ -102,15 +103,17 @@ export function mailbox(run: MailRun) {
 
   async function waitFor(to: string, subject: RegExp | undefined, timeoutMs: number): Promise<Mail> {
     scope(to); // refuse a shared address at once, not after the timeout
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      for (const m of await messages(to))
-        if ((!subject || subject.test(m.subject)) && !otherRunsMail(m.text, run.baseUrl, run.port))
-          return { subject: m.subject, text: m.text };
-      if (Date.now() >= deadline) break;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    throw new Error(`no mail for ${to}${subject ? ` matching ${subject}` : ''} within ${timeoutMs} ms`);
+    return withWaitBudget(timeoutMs, async () => {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        for (const m of await messages(to))
+          if ((!subject || subject.test(m.subject)) && !otherRunsMail(m.text, run.baseUrl, run.port))
+            return { subject: m.subject, text: m.text };
+        if (Date.now() >= deadline) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw new Error(`no mail for ${to}${subject ? ` matching ${subject}` : ''} within ${timeoutMs} ms`);
+    });
   }
 
   return {

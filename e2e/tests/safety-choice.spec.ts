@@ -4,6 +4,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, PORT, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 // One safety choice, web and server side: Settings > Computers shows the preset and the twelve settings each computer
 // reports, and a change asked there is only relayed. A scripted computer speaks the real runner protocol over
@@ -84,13 +85,15 @@ class ScriptedComputer {
   }
 
   async next(match: (f: Frame) => boolean, timeoutMs = 20_000): Promise<Frame> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const f = this.frames.find(match);
-      if (f) return f;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    return withWaitBudget(timeoutMs, async () => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const f = this.frames.find(match);
+        if (f) return f;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    });
   }
 
   /** The next `safety.request` command not seen before. */

@@ -1141,6 +1141,198 @@ describe('merge check queue: a card of a green batch that cannot land', () => {
   });
 });
 
+// ------------------------------------------------------------------------------------------------ switching it off
+
+const switchOff = () =>
+  ok<any>(
+    w.t.req('PUT', `/api/projects/${w.projectId}/merge-check`, {
+      cookie: w.owner.cookie,
+      body: { enabled: false },
+    }),
+  );
+const executesOf = async (cardId: string) =>
+  q(`SELECT id, status FROM runner_commands WHERE type='finalize.execute' AND payload->>'cardId'=$1`, [
+    cardId,
+  ]);
+const notesOf = async (cardId: string) =>
+  (await q(`SELECT body FROM thread_messages WHERE thread_id=$1 ORDER BY created_at`, [cardId])).map(
+    (m) => m.body as string,
+  );
+
+describe('merge check queue: switching it off with real cards', () => {
+  it('one card lands, one the order rule refuses waits and lands after its predecessor, a running one lands once', {
+    timeout: 240_000,
+  }, async () => {
+    await armLane();
+    await hireTeam(w);
+    // C is tested: its job runs
+    const c = (await finalize('Switch C', sha('head:switch:c'), false)).card;
+    const run = await pendingRun();
+    expect(run.payload.job.merges.map((m: any) => m.ref)).toEqual([c.ref]);
+    // A and B wait behind it; B must land after P, which has not landed yet
+    const a = (await finalize('Switch A', sha('head:switch:a'), false)).card;
+    const b = (await finalize('Switch B', sha('head:switch:b'), false)).card;
+    const pred = await w.card({ title: 'Switch P' });
+    // P is open and not offered to anyone, so the only work for the dispatcher below is B
+    await q(`UPDATE cards SET status='blocked' WHERE id=$1`, [pred.id]);
+    await q('INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES ($1,$2)', [b.id, pred.id]);
+    expect(
+      (await q('SELECT status FROM merge_check_entries ORDER BY position')).map((e) => e.status),
+    ).toEqual(['testing', 'queued', 'queued']);
+
+    // the owner switches it off: no conflict, the check is off, nothing rolled back
+    await switchOff();
+    const proj = await ok<any>(w.t.req('GET', `/api/projects/${w.projectId}`, { cookie: w.owner.cookie }));
+    expect(proj.project.mergeCheck).toBe(false);
+    expect((await q('SELECT status FROM merge_check_entries')).every((e) => e.status === 'withdrawn')).toBe(
+      true,
+    );
+
+    // A lands without the check
+    expect(await executesOf(a.id)).toHaveLength(1);
+    expect(await eventsOf('FinalizeRequested', a.id)).toHaveLength(1);
+
+    // B waits in Finalize with a note naming P
+    expect(await executesOf(b.id)).toHaveLength(0);
+    expect(await eventsOf('FinalizeRequested', b.id)).toHaveLength(0);
+    const rowB = await cardRow(b.id);
+    expect(rowB).toMatchObject({ stage: 'finalize', status: 'queued', finalize_state: 'failed' });
+    expect(rowB.finalize_error).toMatch(new RegExp(`waits for ${pred.ref}`));
+    expect((await notesOf(b.id)).join('\n')).toMatch(
+      new RegExp(`Not merged: ${b.ref} waits for ${pred.ref} to land before it merges`),
+    );
+    const [entryB] = await q('SELECT note FROM merge_check_entries WHERE card_id=$1', [b.id]);
+    expect(entryB.note).toMatch(new RegExp(`waits for ${pred.ref}`));
+
+    // C's job is cancelled in the service and C lands once
+    const cancels = await q(`SELECT payload FROM runner_commands WHERE type='mergecheck.cancel'`);
+    expect(cancels.map((x) => x.payload)).toEqual([{ jobId: run.payload.job.jobId }]);
+    const [batchC] = await q('SELECT status FROM merge_check_batches WHERE id=$1', [run.payload.job.jobId]);
+    expect(batchC.status).toBe('cancelled');
+    expect(await executesOf(c.id)).toHaveLength(1);
+    expect(await eventsOf('FinalizeRequested', c.id)).toHaveLength(1);
+
+    // the BA is not offered B while P has not landed
+    await w.hire('Ben', 'ba', 'senior');
+    await r.barrier();
+    await w.t.app.ctx.services.dispatcher.run();
+    expect(
+      await q(`SELECT 1 FROM shifts s JOIN agents g ON g.id=s.agent_id WHERE g.name='Ben' AND s.card_id=$1`, [
+        b.id,
+      ]),
+    ).toHaveLength(0);
+
+    // P lands (merge check still off): B goes on through the normal finalize, without a merge check run
+    await q(`UPDATE cards SET status='done', stage='done' WHERE id=$1`, [pred.id]);
+    const runsBefore = (await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`)).length;
+    const from = r.received.length;
+    const start = await p.next('Ben');
+    expect(start.brief.card.ref).toBe(b.ref);
+    await p.startShift(r, start, sha('head:switch:b'));
+    const res = await p.report(r, start.shiftId, {
+      kind: 'outcome',
+      outcomeId: 'finalized',
+      note: 'ready',
+      data: {},
+    });
+    expect(res).toMatchObject({ accepted: true });
+    r.ended(start.shiftId, 'reported');
+    const cmdB = (await r.waitFor(
+      'command',
+      (f) => f.command === 'finalize.execute' && f.payload.cardId === b.id,
+      15_000,
+      from,
+    )) as any;
+    expect(await executesOf(b.id)).toHaveLength(1);
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`)).toHaveLength(runsBefore);
+    expect(
+      await q('SELECT 1 FROM merge_check_entries WHERE card_id=$1 AND status<>$2', [b.id, 'withdrawn']),
+    ).toHaveLength(0);
+    expect((await cardRow(b.id)).finalize_error).toBeNull();
+    r.send('command.result', {
+      commandId: cmdB.commandId,
+      ok: true,
+      result: { ok: true, action: 'merge', mergeCommit: 'abc1234567' },
+    });
+    await until(async () => (await cardRow(b.id)).status === 'done', 5000, 'B landed');
+  });
+
+  it('a late result of the cancelled job changes nothing; the runner command is completed', {
+    timeout: 180_000,
+  }, async () => {
+    await armLane();
+    await hireTeam(w);
+    const c = (await finalize('Late C', sha('head:late:c'), false)).card;
+    const run = await pendingRun();
+    await switchOff();
+    expect(await executesOf(c.id)).toHaveLength(1);
+
+    const snapshot = async () => ({
+      card: await q('SELECT stage, status, finalize_state, finalize_error, claim_id FROM cards WHERE id=$1', [
+        c.id,
+      ]),
+      notes: await notesOf(c.id),
+      entries: await q('SELECT id, status, note, attempts FROM merge_check_entries ORDER BY id'),
+      batches: await q('SELECT id, status, verdict FROM merge_check_batches ORDER BY id'),
+      cards: (await q('SELECT count(*)::int AS n FROM cards'))[0].n,
+      cardEvents: (
+        await q('SELECT count(*)::int AS n FROM events WHERE stream_id=$1', [streamId.card(c.id)])
+      )[0].n,
+      lands: await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.land'`),
+      executes: await executesOf(c.id),
+      desk: (await q('SELECT count(*)::int AS n FROM desk_items'))[0].n,
+    });
+    const before = await snapshot();
+    const merges = run.payload.job.merges.map((m: any) => ({ ref: m.ref, commit: m.commit }));
+    const jobId = run.payload.job.jobId;
+    // pass, fail and a job that did not run
+    await applyMergeCheckResult(ctx(), w.workstationId, run.id, run.payload, true, result(jobId, merges));
+    await applyMergeCheckResult(
+      ctx(),
+      w.workstationId,
+      run.id,
+      run.payload,
+      true,
+      result(jobId, merges, ['apps/server/test/late.test.ts']),
+    );
+    await applyMergeCheckResult(ctx(), w.workstationId, run.id, run.payload, false, null, 'service down');
+    // the sweep never picks it up, also past its deadline
+    await q(`UPDATE merge_check_batches SET deadline_at=now() - interval '1 day' WHERE id=$1`, [jobId]);
+    await sweepMergeCheck(ctx());
+    expect(await snapshot()).toEqual(before);
+    expect(await eventsOf('MergeCheckFailed', c.id)).toHaveLength(0);
+    // acknowledged, also after the failed answer: the cancelled job is never delivered again
+    const [cmd] = await q('SELECT status FROM runner_commands WHERE id=$1', [run.id]);
+    expect(cmd.status).toBe('done');
+  });
+
+  it('a card that cannot be prepared goes back to Finalize with the reason; the switch-off still takes effect', {
+    timeout: 120_000,
+  }, async () => {
+    await armLane();
+    await q('UPDATE merge_check_lanes SET paused=true');
+    await hireTeam(w);
+    const a = (await finalize('Prepared A', sha('head:prep:a'), false)).card;
+    const b = (await finalize('Unprepared B', sha('head:prep:b'), false)).card;
+    await q('UPDATE cards SET branch_name=NULL WHERE id=$1', [b.id]);
+    await switchOff();
+    const [proj] = await q('SELECT merge_check_enabled FROM projects WHERE id=$1', [w.projectId]);
+    expect(proj.merge_check_enabled).toBe(false);
+    expect(await executesOf(a.id)).toHaveLength(1);
+    expect(await executesOf(b.id)).toHaveLength(0);
+    expect(await eventsOf('FinalizeRequested', b.id)).toHaveLength(0);
+    const rowB = await cardRow(b.id);
+    expect(rowB).toMatchObject({ stage: 'finalize', finalize_state: 'failed' });
+    expect(rowB.finalize_error).toMatch(/no worktree/);
+    expect((await notesOf(b.id)).join('\n')).toMatch(
+      new RegExp(`Not merged: the merge check was switched off, but ${b.ref} could not be landed`),
+    );
+    const [entryB] = await q('SELECT status, note FROM merge_check_entries WHERE card_id=$1', [b.id]);
+    expect(entryB.status).toBe('withdrawn');
+    expect(entryB.note).toMatch(/could not be landed/);
+  });
+});
+
 // ------------------------------------------------------------------------------------------------ what a landing covered
 
 const server = suites[0] as (typeof suites)[number];

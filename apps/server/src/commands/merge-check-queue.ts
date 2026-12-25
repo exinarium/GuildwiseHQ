@@ -430,8 +430,10 @@ export const MERGE_CHECK_SWITCHED_OFF = 'the project owner switched the merge ch
 /**
  * The project owner switched the merge check off: every card still waiting or being tested lands as today (the unit
  * suites run after the merge), and a running job of cards is cancelled in the service. A green or landing batch lands
- * exactly its tested result; a lane's paused and armed state stays for when the switch goes back on. Returns the
- * workstations to tell.
+ * exactly its tested result; a lane's paused and armed state stays for when the switch goes back on. Each card is
+ * handled by itself: a card the order rule refuses waits in Finalize with the reason and is offered again once its
+ * order allows; a card that cannot be prepared goes back to Finalize with the reason. The switch-off itself always
+ * takes effect. Returns the workstations to tell.
  */
 export async function releaseMergeCheckQueue(ctx: Ctx, tx: Tx, projectId: string): Promise<string[]> {
   const lanes = await rows(
@@ -446,7 +448,6 @@ export async function releaseMergeCheckQueue(ctx: Ctx, tx: Tx, projectId: string
     await lockLane(tx, lane.repoId, lane.branch);
     const now = ctx.clock.now();
     const at = now.toISOString();
-    const events: AppendInput[] = [];
     const running = await one(
       tx,
       `SELECT * FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='running'`,
@@ -454,7 +455,7 @@ export async function releaseMergeCheckQueue(ctx: Ctx, tx: Tx, projectId: string
     );
     // a job of cards is dropped; a job on the working branch alone only arms the lane, so it goes on
     if (running && running.kind !== 'base') {
-      events.push(cancelledJob(lane, running, MERGE_CHECK_SWITCHED_OFF, at));
+      await ctx.store.append([cancelledJob(lane, running, MERGE_CHECK_SWITCHED_OFF, at)], { tx });
       await enqueueRunnerCommand(
         tx,
         running.workstation_id,
@@ -470,46 +471,110 @@ export async function releaseMergeCheckQueue(ctx: Ctx, tx: Tx, projectId: string
           AND status IN ('queued','testing') ORDER BY position`,
       [lane.projectId, lane.repoId, lane.branch],
     );
-    for (const e of open) {
-      events.push(
+    for (const [i, e] of open.entries()) {
+      const withdrawn = (reason: string) =>
         event(lane, 'MergeCheckEntryWithdrawn', {
           entryId: e.id,
           projectId: lane.projectId,
-          reason: MERGE_CHECK_SWITCHED_OFF,
+          reason: reason.slice(0, 500),
           at,
-        }),
-      );
+        });
       const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
       // only a card still waiting for its check lands; one that left (moved, cancelled) is just withdrawn
-      if (!card || card.finalize_state !== 'checking') continue;
-      const req = (e.request ?? {}) as Partial<LandingRequest>;
-      sent.push(await queueExecute(tx, card, e.action as CompletionAction, { expectedSha: e.card_sha }));
-      events.push(
-        {
-          streamId: streamId.card(card.id),
-          event: {
-            type: 'FinalizeRequested',
-            payload: {
-              cardId: card.id,
-              action: e.action,
-              requestedBy: req.requestedBy ?? 'system',
-              ...(req.waiver ? { withoutApproval: true, waiver: req.waiver } : {}),
+      if (!card || card.finalize_state !== 'checking') {
+        await ctx.store.append([withdrawn(MERGE_CHECK_SWITCHED_OFF)], { tx });
+        continue;
+      }
+      const action = e.action as CompletionAction;
+      const scope = projectScope(card.org_id, card.project_id);
+      // the one order gate of every landing path: a refused card waits in Finalize with the reason, the others go on
+      const held = await orderGateRefusal(tx, card);
+      if (held) {
+        await ctx.store.append(
+          [
+            withdrawn(`${MERGE_CHECK_SWITCHED_OFF}; a dependency is not ready: ${held.message}`),
+            ...orderHeldEvents(
+              card,
+              action,
+              held.message,
+              null,
+              SYSTEM_ACTOR,
+              scope,
+              `The project owner switched the merge check off; ${card.ref} left its queue, waits in Finalize and lands once its order allows.`,
+            ),
+          ],
+          { tx },
+        );
+        continue;
+      }
+      const sp = `merge_check_release_${i}`;
+      await exec(tx, `SAVEPOINT ${sp}`);
+      try {
+        const ws = await queueExecute(tx, card, action, { expectedSha: e.card_sha });
+        await ctx.store.append([withdrawn(MERGE_CHECK_SWITCHED_OFF), ...releasedEvents(card, e)], { tx });
+        await exec(tx, `RELEASE SAVEPOINT ${sp}`);
+        sent.push(ws);
+      } catch (err) {
+        await exec(tx, `ROLLBACK TO SAVEPOINT ${sp}`);
+        ctx.log.error({ err, cardRef: e.card_ref, projectId }, 'merge-check entry not landed at switch-off');
+        const why = `the merge check was switched off, but ${card.ref} could not be landed (${errorText(err).slice(0, 1000)})`;
+        await ctx.store.append(
+          [
+            withdrawn(`${MERGE_CHECK_SWITCHED_OFF}; it could not be landed: ${errorText(err)}`),
+            {
+              streamId: streamId.card(card.id),
+              event: {
+                type: 'FinalizeFailed',
+                payload: {
+                  cardId: card.id,
+                  action,
+                  error: `${why}. Nothing was merged.`,
+                  conflictedFiles: [],
+                },
+              },
+              actor: SYSTEM_ACTOR,
+              scope,
             },
-          },
-          actor: req.actor ?? SYSTEM_ACTOR,
-          scope: projectScope(card.org_id, card.project_id),
-        } as AppendInput,
-        cardMessage(
-          card,
-          { kind: 'system' },
-          'system',
-          'The merge check was switched off by the project owner; landing without it. The unit suites run after the merge.',
-        ),
-      );
+            cardMessage(
+              card,
+              { kind: 'system' },
+              'system',
+              `Not merged: ${why}. Nothing was merged; it waits in Finalize.`,
+            ),
+          ],
+          { tx },
+        );
+      }
     }
-    if (events.length) await ctx.store.append(events, { tx });
   }
   return sent;
+}
+
+/** The landing request and note of a card released without its merge check (the switch went off). */
+function releasedEvents(card: Row, e: Row): AppendInput[] {
+  const req = (e.request ?? {}) as Partial<LandingRequest>;
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'FinalizeRequested',
+        payload: {
+          cardId: card.id,
+          action: e.action,
+          requestedBy: req.requestedBy ?? 'system',
+          ...(req.waiver ? { withoutApproval: true, waiver: req.waiver } : {}),
+        },
+      },
+      actor: req.actor ?? SYSTEM_ACTOR,
+      scope: projectScope(card.org_id, card.project_id),
+    } as AppendInput,
+    cardMessage(
+      card,
+      { kind: 'system' },
+      'system',
+      'The merge check was switched off by the project owner; landing without it. The unit suites run after the merge.',
+    ),
+  ];
 }
 
 /** The record of a job dropped before its result: its late result is ignored (the batch is no longer running). */
@@ -984,7 +1049,11 @@ export async function applyMergeCheckResult(
     if (!head) return null;
     await lockLane(tx, head.repo_id, head.branch);
     const batch = await one(tx, `SELECT * FROM merge_check_batches WHERE id=$1 FOR UPDATE`, [jobId]);
-    if (!batch || batch.status !== 'running') return null; // a redelivered or late answer
+    if (!batch || batch.status !== 'running') {
+      // a redelivered or late answer (a cancelled job): a failed one is not retried, the job is never sent again
+      if (!ok) await completeCommand(tx, commandId, true, undefined, ctx.clock.now());
+      return null;
+    }
     const lane = laneOfRow(batch);
     const result =
       ok && parsed.success

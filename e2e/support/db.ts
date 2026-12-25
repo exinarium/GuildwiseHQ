@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { DATABASE_URL } from './env.ts';
+import { withWaitBudget } from './wait-budget.ts';
 
 export const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 3 });
 
@@ -24,12 +25,22 @@ export const transitionsFor = (ref: string) =>
     [ref],
   );
 
-/** Poll a DB-derived value until `pred` holds. */
+/** Poll a DB-derived value until `pred` holds. The running test's limit follows the time spent here. */
 export async function waitFor<T>(
   what: string,
   get: () => Promise<T>,
   pred: (v: T) => boolean,
   timeoutMs = 60_000,
+): Promise<T> {
+  return withWaitBudget(timeoutMs, () => pollUntil(what, get, pred, timeoutMs));
+}
+
+/** The poll loop of `waitFor`: its own deadline and its own message. */
+export async function pollUntil<T>(
+  what: string,
+  get: () => Promise<T>,
+  pred: (v: T) => boolean,
+  timeoutMs: number,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;

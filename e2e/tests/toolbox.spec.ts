@@ -4,6 +4,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, PORT, paths, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 // Tool manager, server and web side (trusted list, organization tool policy, Desk 'tool' items, Settings > Tools).
 // A scripted computer speaks the real runner protocol over /api/runner/ws: it pairs with a code, says hello with or
@@ -84,13 +85,15 @@ class ScriptedComputer {
   }
 
   async next(match: (f: Frame) => boolean, timeoutMs = 20_000): Promise<Frame> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const f = this.frames.find(match);
-      if (f) return f;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    return withWaitBudget(timeoutMs, async () => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const f = this.frames.find(match);
+        if (f) return f;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    });
   }
 
   command(name: string, match: (p: Record<string, unknown>) => boolean = () => true): Promise<Frame> {

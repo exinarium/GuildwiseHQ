@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { withWaitBudget } from '../../support/wait-budget.ts';
 
 /**
  * The cross-process gate between a spec (the Playwright worker) and the scripted runner host (another process).
@@ -37,12 +38,14 @@ export async function waitRelease(dir: string, name: string, signal?: AbortSigna
 /** Spec side: wait for the marker; returns its note. */
 export async function waitReached(dir: string, name: string, timeoutMs = 90_000): Promise<string> {
   const file = join(dir, 'reached', safe(name));
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (existsSync(file)) return readFileSync(file, 'utf8');
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`timed out waiting for the agent to reach gate "${name}" in ${dir}`);
+  return withWaitBudget(timeoutMs, async () => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (existsSync(file)) return readFileSync(file, 'utf8');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`timed out waiting for the agent to reach gate "${name}" in ${dir}`);
+  });
 }
 
 export function release(dir: string, name: string): void {
