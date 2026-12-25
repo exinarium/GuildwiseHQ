@@ -129,7 +129,7 @@ interface QuestionRule {
 const SENTENCE_TAIL = /[^.?!;\n]*$/;
 /** A product actor before the act, with no "we/I/us/you/me" after it: the product's user does it, not the owner. */
 const PRODUCT_ACTOR =
-  /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?|(?:the|our|this|a) (?:app|shop|store|site|website|form|checkout|cart|page|ui|system|product|button|handler|service))\b(?:(?!\b(?:we|i|us|you|me)\b)[\s\S])*$/i;
+  /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?)\b(?:(?!\b(?:we|i|us|you|me)\b)[\s\S])*$/i;
 /** Words that make a subject noun a rule of the product being built (surface, actor, presentation, code). */
 const PRODUCT_CONTEXT =
   /\b(?:users?|customers?|clients?|buyers?|shoppers?|visitors?|end[- ]users?|app|shop|site|website|forms?|fields?|pages?|screens?|views?|dialogs?|buttons?|checkout|cart|ui|frontend|templates?|pdf|emails?|columns?|lists?|reports?|features?|product|system|round(?:s|ed|ing)?|totals?|show(?:s|n|ing)?|display(?:s|ed|ing)?|render(?:s|ed|ing)?|format(?:s|ted|ting)?|sort(?:s|ed|ing)?|filter(?:s|ed|ing)?|mask(?:s|ed|ing)?|hid(?:e|es|den|ing)|redact(?:s|ed|ing)?|validat(?:e|es|ed|ion)|hash(?:es|ed|ing)?|encrypt(?:s|ed|ing)?|logs?|logged|logging|logger|formatter|pars(?:e|es|ed|er|ing)|functions?|methods?|class(?:es)?|modules?|endpoints?|handlers?|middleware|schema|models?|tests?|checks?|line items?|vat|tax(?:es)?|currenc(?:y|ies)|discounts?|numbering|reminders?)\b|\b[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|cs|py|go|rb|java|sql|json|ya?ml|md)\b/i;
