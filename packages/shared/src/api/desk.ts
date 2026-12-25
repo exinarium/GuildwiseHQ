@@ -524,6 +524,22 @@ export const DeskItemParamsSchema = z.object({ id: z.uuid() });
 export const DeskDecision = z.enum(['answered', 'approved', 'rejected', 'acknowledged', 'dismissed']);
 export type DeskDecision = z.infer<typeof DeskDecision>;
 
+/** The trace of a decision Ada carried out on the owner's word (GWP-606). */
+export const DeskViaAdaSchema = z.object({
+  words: z.string(),
+  threadId: z.uuid(),
+  messageId: z.uuid(),
+});
+export type DeskViaAda = z.infer<typeof DeskViaAdaSchema>;
+
+/** Where the owner's message of a decision via Ada opens: their conversation with Ada, at that message. */
+export const viaAdaMessageLink = (v: Pick<DeskViaAda, 'threadId' | 'messageId'>): string =>
+  `/ceo-chat/${v.threadId}#message-${v.messageId}`;
+
+/** The trace line on the resolved item and in the card thread. */
+export const viaAdaLine = (ownerName: string, words: string): string =>
+  `Decided by ${ownerName} via Ada: "${words}"`;
+
 /** One line of "What you decided": a closed item the caller could act on, newest first. */
 export const DeskHistoryEntrySchema = z.object({
   id: z.uuid(),
@@ -553,6 +569,8 @@ export const DeskHistoryEntrySchema = z.object({
   /** Null with a person deciding: decided before the device was recorded. */
   device: DeskDecisionDevice.nullable(),
   restorable: z.boolean(),
+  /** Decided on the owner's word, carried out by Ada: the owner's words and the message they came from. */
+  viaAda: DeskViaAdaSchema.nullable().optional(),
 });
 export type DeskHistoryEntry = z.infer<typeof DeskHistoryEntrySchema>;
 

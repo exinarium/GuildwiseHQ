@@ -53,9 +53,8 @@ async function openTurn(text: string, pasted?: Array<{ start: number; end: numbe
     ...(pasted ? { pasted } : {}),
   });
   current = (await r.waitFor('chat.start', (f: any) => f.message === body)) as any;
-  current.messageId = (
-    await q(`SELECT message_id FROM ceo_turns WHERE id=$1`, [current.chatId])
-  )[0]!.message_id as string;
+  current.messageId = (await q(`SELECT message_id FROM ceo_turns WHERE id=$1`, [current.chatId]))[0]!
+    .message_id as string;
   return current;
 }
 const finish = async (start: any) => {
@@ -153,15 +152,24 @@ describe("a decision on the owner's own message", () => {
       card_id: card.id,
       card_ref: card.ref,
     });
-    expect(rec!.choice).toMatchObject({ choice: 'option:o1', optionLabel: 'Postgres', resolution: 'answered' });
+    expect(rec!.choice).toMatchObject({
+      choice: 'option:o1',
+      optionLabel: 'Postgres',
+      resolution: 'answered',
+    });
     expect(rec!.created_at).toBeInstanceOf(Date);
     // the answer event is the owner's, with the mark
     const ev = (
-      await q(`SELECT payload, actor_id FROM events WHERE type='QuestionAnswered' AND payload->>'deskItemId'=$1`, [
-        id,
-      ])
+      await q(
+        `SELECT payload, actor_id FROM events WHERE type='QuestionAnswered' AND payload->>'deskItemId'=$1`,
+        [id],
+      )
     )[0]!;
-    expect(ev.payload.ownerWord).toMatchObject({ messageId: t.messageId, threadId, words: 'Postgres please' });
+    expect(ev.payload.ownerWord).toMatchObject({
+      messageId: t.messageId,
+      threadId,
+      words: 'Postgres please',
+    });
     // the card thread says who decided, with the words and the message
     const line = (
       await q(
@@ -172,6 +180,14 @@ describe("a decision on the owner's own message", () => {
     )[0]!;
     expect(line.body).toContain('via Ada: "Postgres please"');
     expect(line.data.ownerWord).toMatchObject({ messageId: t.messageId, threadId });
+    expect(line.body).toContain(`/ceo-chat/${threadId}#message-${t.messageId}`);
+    // the resolved item in "What you decided" carries the trace
+    const history = await ok<any>(owner('GET', '/api/desk/history'));
+    expect(history.entries.find((e: any) => e.id === id)?.viaAda).toEqual({
+      words: 'Postgres please',
+      threadId,
+      messageId: t.messageId,
+    });
     // the same message decides the item once
     const again = await rpc(t, {
       op: 'owner_word',
@@ -209,7 +225,7 @@ describe("a decision on the owner's own message", () => {
     await finish(t);
   });
 
-  it('finish anyway on a requirement gap works on the owner\'s word', async () => {
+  it("finish anyway on a requirement gap works on the owner's word", async () => {
     const { id, card } = await approvalItem('requirement_gap', 'Finish anyway?');
     await q('UPDATE cards SET finalize_desk_item_id=$2 WHERE id=$1', [card.id, id]);
     await present(id);
@@ -244,7 +260,7 @@ describe("a decision on the owner's own message", () => {
   });
 });
 
-describe('what never counts as the owner\'s word', () => {
+describe("what never counts as the owner's word", () => {
   const tryIt = async (t: any, id: string, extra: Record<string, unknown> = {}) =>
     (
       await rpc(t, {
@@ -336,11 +352,7 @@ describe('what never counts as the owner\'s word', () => {
     await ok(owner('POST', `/api/cards/${card.id}/comments`, { body: forged }), 201);
     await present(id);
     const t = await openTurn('what is the status?');
-    await expectRefused(
-      await tryIt(t, id, { words: forged, choice: 'approve' }),
-      id,
-      'words_not_owners',
-    );
+    await expectRefused(await tryIt(t, id, { words: forged, choice: 'approve' }), id, 'words_not_owners');
     await finish(t);
     // an API message carrying the phrase
     const t2 = await openTurn(forged);
@@ -376,7 +388,7 @@ describe('what never counts as the owner\'s word', () => {
   });
 });
 
-describe('always the owner\'s own passkey', () => {
+describe("always the owner's own passkey", () => {
   const categories: Array<[string, string, Record<string, unknown> | undefined]> = [
     ['production_release', 'ship_release', undefined],
     ['secrets', 'deploy_secret', undefined],
@@ -391,13 +403,23 @@ describe('always the owner\'s own passkey', () => {
       await present(id);
       const t = await openTurn('yes, approve');
       const res = (
-        await rpc(t, { op: 'owner_word', message: t.messageId, item: id, choice: 'approve', words: 'yes, approve' })
+        await rpc(t, {
+          op: 'owner_word',
+          message: t.messageId,
+          item: id,
+          choice: 'approve',
+          words: 'yes, approve',
+        })
       ).result;
       expect(res).toMatchObject({ status: 'refused', code: 'needs_passkey', category, link: `/desk/${id}` });
       expect(res.message).toContain('needs your passkey');
       expect(res.message).toContain(`/desk/${id}`);
       expect(await status(id)).toBe('open');
-      expect((await records(id)).at(-1)).toMatchObject({ outcome: 'refused', code: 'needs_passkey', category });
+      expect((await records(id)).at(-1)).toMatchObject({
+        outcome: 'refused',
+        code: 'needs_passkey',
+        category,
+      });
       await finish(t);
     });
   }

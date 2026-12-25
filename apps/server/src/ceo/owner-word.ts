@@ -11,6 +11,8 @@ import {
   ownerWordItemLink,
   ownerWordPasskeyText,
   type PastedRange,
+  viaAdaLine,
+  viaAdaMessageLink,
   wordsInOwnText,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
@@ -327,7 +329,7 @@ export async function carryOutOwnerWord(
               card,
               { kind: 'agent', agentId: call.agent.id },
               'answer',
-              `${decidedByLine(owner.displayName, mark.words)} (${choiceWords(choice)})`,
+              `${decidedByLine(owner.displayName, mark.words)} (${choiceWords(choice)}). Message: ${viaAdaMessageLink(mark)}`,
               {
                 deskItemId: item.id,
                 ownerWord: { decisionId, threadId: mark.threadId, messageId: mark.messageId },
@@ -419,8 +421,7 @@ async function boundMergeSha(db: Queryable, item: Row, shownSha: string | null):
   return repo ? shownSha : null;
 }
 
-export const decidedByLine = (ownerName: string, words: string): string =>
-  `Decided by ${ownerName} via Ada: "${words}"`;
+export const decidedByLine = viaAdaLine;
 
 function choiceWords(c: { resolution: string; optionLabel?: string }): string {
   if (c.optionLabel) return c.optionLabel;
