@@ -2847,6 +2847,11 @@ export const ChatActivitySchema = msg('chat.activity', {
 });
 /** Announced in `welcome.features` by servers that accept `chat.activity` (an older server would log and drop it). */
 export const CHAT_ACTIVITY_FEATURE = 'chat-activity:1';
+/**
+ * Announced in `hello.capabilities` by runners that send a `chat.activity` tool segment for every tool call of a chat turn,
+ * before its result (the server can then tell that a turn used no tool that changes the machine).
+ */
+export const CHAT_ACTIVITY_CAPABILITY = 'chat-activity-tools:1';
 /** Announced in `welcome.features` by servers that accept `run.usage` (live usage of a running shift or chat turn, for the provider caps). */
 export const RUN_USAGE_FEATURE = 'run-usage:1';
 /** Announced by servers that ack a final `run.status` (stopped/failed); the runner then sends final statuses through its outbox. */

@@ -44,8 +44,9 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO merge_check_batches (id, org_id, project_id, repo_id, branch, kind, entry_ids, card_ids, workstation_id,
-          command_id, status, base_sha, deadline_at, requested_at, event_seq)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::uuid[],$8::uuid[],$9,$10,'running',$11,$12,$13,$14) ON CONFLICT (id) DO NOTHING`,
+          command_id, status, base_sha, deadline_at, requested_at, event_seq, suite_keys)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::uuid[],$8::uuid[],$9,$10,'running',$11,$12,$13,$14,$15::jsonb)
+       ON CONFLICT (id) DO NOTHING`,
       [
         p.batchId,
         p.orgId,
@@ -61,6 +62,7 @@ export const mergeCheckProjectors: Record<string, Projector> = {
         p.deadlineAt,
         p.at,
         e.seq.toString(),
+        p.suiteKeys ? JSON.stringify(p.suiteKeys) : null,
       ],
     );
     if (p.entryIds.length > 0)
@@ -151,9 +153,16 @@ export const mergeCheckProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE merge_check_entries SET status='landing', landing_id=$2, result=COALESCE($3::jsonb, result), event_seq=$4,
-          progress_at=$5
+          progress_at=$5, covered_suites=$6::jsonb
         WHERE id = ANY($1::uuid[]) AND status IN ('testing', 'green', 'landing')`,
-      [p.entryIds, p.landingId, p.result ? JSON.stringify(p.result) : null, e.seq.toString(), p.at],
+      [
+        p.entryIds,
+        p.landingId,
+        p.result ? JSON.stringify(p.result) : null,
+        e.seq.toString(),
+        p.at,
+        p.coveredSuites ? JSON.stringify(p.coveredSuites) : null,
+      ],
     );
   },
   MergeCheckEntryLanded: async (tx, e) => {

@@ -226,3 +226,17 @@ export const runnerConnectedIn =
   (runners: { get(id: string): { reconciled?: boolean } | undefined }): RunnerConnected =>
   (ws) =>
     !!runners.get(ws);
+
+/**
+ * At Hands-off: the card no longer waits on the conflict request (not parked on it, or the card is gone). Unlike
+ * {@link followConditionCleared} a later block of the card does not count: it has nothing to do with this request.
+ */
+export async function conflictConditionCleared(db: Queryable, req: Row): Promise<boolean> {
+  if (!req.card_id) return true;
+  const c = await one(db, `SELECT parked_request_id FROM cards WHERE id=$1`, [req.card_id]);
+  return !c || c.parked_request_id !== req.id;
+}
+
+/** The runner applied the conflict resolution (`context.conflictMove.status`): its measurement, never the text. */
+export const conflictAttemptApplied = (req: Row): boolean =>
+  (req.context as { conflictMove?: { status?: unknown } } | null)?.conflictMove?.status === 'applied';

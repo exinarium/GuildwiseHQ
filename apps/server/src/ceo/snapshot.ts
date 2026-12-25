@@ -1,4 +1,5 @@
-import { deskMode, renderCeoData, repairGround } from '@aom/shared';
+import { deskMode, involvementOf, renderCeoData, repairGround } from '@aom/shared';
+import { MAX_CONFLICT_ATTEMPTS } from '../commands/conflict-attempts.ts';
 import { devopsFollowFacts, lastFinishedRepair, runnerConnectedIn } from '../commands/devops-follow.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -6,6 +7,7 @@ import { landedSql } from '../dispatcher/dependencies.ts';
 import { computeRecommendations } from '../hr/recommendations.ts';
 import { orgWorkstationSql } from '../queries/move-targets.ts';
 import { closeSupersededNotices } from './notice-supersede.ts';
+import { followedConflictRequests } from './operator-devops.ts';
 import { loadCeo } from './state.ts';
 import { wakeCounts } from './wake-counts.ts';
 
@@ -418,6 +420,22 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
           reqs.map((r) => `${String(r.id).slice(0, 8)}: ${clip(r.summary, 140)}`).join('\n'),
         ),
       );
+    // At Hands-off you also follow the conflict requests the server opens for your organization's cards; the server
+    // closes them as yours when it sees the result. Their brief texts are not shown.
+    if (involvementOf(ceo.policy).level === 'hands_off') {
+      const conflicts = (await followedConflictRequests(ctx.pool, orgId, now)).slice(0, 20);
+      const conflictLines: string[] = [];
+      for (const r of conflicts) {
+        const facts = await devopsFollowFacts(ctx.pool, r, connected, now);
+        const g = repairGround(facts, now);
+        conflictLines.push(
+          `request=${r.id} status=${r.status} card=${r.card_ref} attempt=${Number(r.attempt ?? 1)}/${MAX_CONFLICT_ATTEMPTS} age=${ago(r.created_at, now)} last_progress=${facts.lastProgressAt.toISOString()} (${ago(facts.lastProgressAt, now)} ago) ground=${g ? g.ground : 'none'}; repair: not for conflict requests`,
+        );
+      }
+      out.push(
+        `## Conflict requests you follow (Hands-off: the server opens them, you close them)\n${conflictLines.join('\n') || 'none'}`,
+      );
+    }
   }
 
   if (want('wakes')) {

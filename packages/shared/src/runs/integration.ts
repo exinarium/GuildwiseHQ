@@ -179,6 +179,20 @@ export const unitSuites = (s: Pick<IntegrationTests, 'suites'>, repoId: string |
     .filter((x) => x.kind === 'unit' && x.confirmed && (repoId === null || x.repoId === repoId))
     .slice(0, UNIT_SUITES_MAX);
 
+/** 64-bit FNV-1a of a string's UTF-16 code units, as 16 hex digits (no `node:crypto`: this runs in the browser too). */
+const fnv1a64 = (text: string): string => {
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < text.length; i++) {
+    h ^= BigInt(text.charCodeAt(i));
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, '0');
+};
+
+/** A unit suite's identity for the merge check: its name and the command it ran (an edited command is another suite). */
+export const unitSuiteKey = (s: Pick<IntegrationSuite, 'name' | 'cmd' | 'cwd'>): string =>
+  `${s.name.trim().toLowerCase()}:${fnv1a64(JSON.stringify([s.cwd ?? null, s.cmd]))}`;
+
 /** The suites a tester must report on: confirmed ones (checks and unit suites are the runner's, not the tester's). */
 export const requiredSuites = (s: Pick<IntegrationTests, 'suites'>): IntegrationSuite[] =>
   s.suites.filter((x) => x.confirmed && x.kind !== 'check' && x.kind !== 'unit');

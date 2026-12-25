@@ -2787,6 +2787,8 @@ Board, cards, decisions and their history. Not your code, sign-ins or keys.
 
 Pictures: GW2-boards-5-phone-and-watch.pdf
 
+Answering from the watch without a native app (proposed, waiting for approval): `docs/investigations/GWP-610-design-only-yes-no-or-a-spoken-answer-from-the-own.md`.
+
 ### d-01-pair: Add your phone and watch
 
 - Route: `/start/devices` (computer, 1360 px wide)

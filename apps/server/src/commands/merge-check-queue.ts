@@ -14,6 +14,7 @@ import {
   MergeCheckRunResultSchema,
   type MergeCheckTest,
   streamId,
+  unitSuiteKey,
   unitSuites,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
@@ -23,13 +24,21 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { anyItemForSubject, openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
-import { applyFinalizeResult, finalizePayload } from './finalize.ts';
+import {
+  applyFinalizeResult,
+  finalizePayload,
+  orderGateRefusal,
+  orderHeldEvents,
+  queueExecute,
+} from './finalize.ts';
 import { integrationTestsOf } from './integration-tests.ts';
 import {
   type BaseFailing,
   type BatchContext,
   baseFailingOf,
+  type CoveredSuite,
   conflictEntry,
+  coveredSuites,
   failingTests,
   judgeBatch,
   type LandingRoute,
@@ -311,22 +320,7 @@ async function cancelLeftJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<
   if (left.events.length === 0) return null;
   const at = now.toISOString();
   const events: AppendInput[] = [
-    event(lane, 'MergeCheckBatchFinished', {
-      batchId: batch.id,
-      projectId: lane.projectId,
-      status: 'cancelled',
-      verdict: 'cancelled',
-      baseSha: batch.base_sha ?? null,
-      baseTree: null,
-      tested: null,
-      suites: [],
-      reason: 'a card of the job left the merge check',
-      reasonKind: 'cancelled',
-      attempts: 0,
-      durationMs: 0,
-      baseResults: [],
-      at,
-    }),
+    cancelledJob(lane, batch, 'a card of the job left the merge check', at),
     ...left.events,
   ];
   for (const e of entries)
@@ -430,6 +424,114 @@ async function laneBlockage(open: Row[], queued: Row[], available: Availability)
   return { ready, blocked, canMove: landing.length ? landingMoves : ready.length > 0 };
 }
 
+/** Why cards left the queue when the project owner switched the merge check off. */
+export const MERGE_CHECK_SWITCHED_OFF = 'the project owner switched the merge check off';
+
+/**
+ * The project owner switched the merge check off: every card still waiting or being tested lands as today (the unit
+ * suites run after the merge), and a running job of cards is cancelled in the service. A green or landing batch lands
+ * exactly its tested result; a lane's paused and armed state stays for when the switch goes back on. Returns the
+ * workstations to tell.
+ */
+export async function releaseMergeCheckQueue(ctx: Ctx, tx: Tx, projectId: string): Promise<string[]> {
+  const lanes = await rows(
+    tx,
+    `SELECT DISTINCT org_id, project_id, repo_id, branch FROM merge_check_entries
+      WHERE project_id=$1 AND status IN ('queued','testing')`,
+    [projectId],
+  );
+  const sent: string[] = [];
+  for (const l of lanes) {
+    const lane = laneOfRow(l);
+    await lockLane(tx, lane.repoId, lane.branch);
+    const now = ctx.clock.now();
+    const at = now.toISOString();
+    const events: AppendInput[] = [];
+    const running = await one(
+      tx,
+      `SELECT * FROM merge_check_batches WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='running'`,
+      [lane.projectId, lane.repoId, lane.branch],
+    );
+    // a job of cards is dropped; a job on the working branch alone only arms the lane, so it goes on
+    if (running && running.kind !== 'base') {
+      events.push(cancelledJob(lane, running, MERGE_CHECK_SWITCHED_OFF, at));
+      await enqueueRunnerCommand(
+        tx,
+        running.workstation_id,
+        'mergecheck.cancel',
+        { jobId: running.id },
+        new Date(now.getTime() + MERGE_CHECK_DELIVERY_MS),
+      );
+      sent.push(running.workstation_id as string);
+    }
+    const open = await rows(
+      tx,
+      `SELECT * FROM merge_check_entries WHERE project_id=$1 AND repo_id=$2 AND branch=$3
+          AND status IN ('queued','testing') ORDER BY position`,
+      [lane.projectId, lane.repoId, lane.branch],
+    );
+    for (const e of open) {
+      events.push(
+        event(lane, 'MergeCheckEntryWithdrawn', {
+          entryId: e.id,
+          projectId: lane.projectId,
+          reason: MERGE_CHECK_SWITCHED_OFF,
+          at,
+        }),
+      );
+      const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+      // only a card still waiting for its check lands; one that left (moved, cancelled) is just withdrawn
+      if (!card || card.finalize_state !== 'checking') continue;
+      const req = (e.request ?? {}) as Partial<LandingRequest>;
+      sent.push(await queueExecute(tx, card, e.action as CompletionAction, { expectedSha: e.card_sha }));
+      events.push(
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'FinalizeRequested',
+            payload: {
+              cardId: card.id,
+              action: e.action,
+              requestedBy: req.requestedBy ?? 'system',
+              ...(req.waiver ? { withoutApproval: true, waiver: req.waiver } : {}),
+            },
+          },
+          actor: req.actor ?? SYSTEM_ACTOR,
+          scope: projectScope(card.org_id, card.project_id),
+        } as AppendInput,
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          'The merge check was switched off by the project owner; landing without it. The unit suites run after the merge.',
+        ),
+      );
+    }
+    if (events.length) await ctx.store.append(events, { tx });
+  }
+  return sent;
+}
+
+/** The record of a job dropped before its result: its late result is ignored (the batch is no longer running). */
+function cancelledJob(lane: Lane, batch: Row, reason: string, at: string): AppendInput {
+  return event(lane, 'MergeCheckBatchFinished', {
+    batchId: batch.id,
+    projectId: lane.projectId,
+    status: 'cancelled',
+    verdict: 'cancelled',
+    baseSha: batch.base_sha ?? null,
+    baseTree: null,
+    tested: null,
+    suites: [],
+    reason,
+    reasonKind: 'cancelled',
+    attempts: 0,
+    durationMs: 0,
+    baseResults: [],
+    at,
+  });
+}
+
 /**
  * The next job of a lane with no job running: a green batch lands, else the next batch of queued entries is tested.
  * Entries whose home workstation cannot run the check (offline, capability withdrawn) are held with their places, and
@@ -474,10 +576,22 @@ async function nextLaneJob(
     ctx.clock.now(),
   );
   if (left.events.length) await ctx.store.append(left.events, { tx });
+  // a card whose order holds it (a dependency opened again) leaves the queue before it is tested for nothing
+  const held = await heldEntries(
+    tx,
+    open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id)),
+  );
+  if (held.length) await ctx.store.append(sendBackEvents(lane, held, null, ctx.clock.now()), { tx });
   // a card whose workstation was removed (or stopped serving the org) was rehomed: its branch is gone with it
   const rehomed = await rehomedEntries(
     tx,
-    open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id)),
+    open.filter(
+      (e) =>
+        e.status === 'queued' &&
+        !untestable.includes(e) &&
+        !left.ids.has(e.id) &&
+        !held.some((d) => d.e === e),
+    ),
   );
   if (rehomed.length)
     await ctx.store.append(
@@ -494,7 +608,12 @@ async function nextLaneJob(
     );
   const gone = new Set(rehomed.map((e) => e.id as string));
   const queued = open.filter(
-    (e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id) && !gone.has(e.id),
+    (e) =>
+      e.status === 'queued' &&
+      !untestable.includes(e) &&
+      !left.ids.has(e.id) &&
+      !gone.has(e.id) &&
+      !held.some((d) => d.e === e),
   );
   const state = await laneBlockage(open, queued, available);
   await tellBlocked(ctx, tx, lane, state);
@@ -705,12 +824,20 @@ async function dispatchBatchEvents(tx: Tx, lane: Lane, b: BatchJob, now: Date): 
           baseSha: b.baseCommit,
           deadlineAt: deadlineAt.toISOString(),
           at: now.toISOString(),
+          suiteKeys: wholeSuiteKeys(b.tests),
         },
       },
       actor: SYSTEM_ACTOR,
       scope: projectScope(lane.orgId, lane.projectId),
     },
   ];
+}
+
+/** lower(name) -> unitSuiteKey of every test a job runs whole (a confirm job's named files are not listed). */
+export function wholeSuiteKeys(tests: readonly MergeCheckTest[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const t of tests) if (!t.files) out[t.suite.name.trim().toLowerCase()] = unitSuiteKey(t.suite);
+  return out;
 }
 
 /** A lane whose arming job did not run waits this long before the next card tries again. */
@@ -1025,12 +1152,19 @@ async function onBatchResult(
       if (!result.tested) break;
       for (const f of step.baseFailing)
         toJudge.push(() => reportBaseFailure(ctx, lane, batch, baseTree, f, open[0]));
+      // the batch is finished whatever happens to its landing: a green result is never tested again
       await ctx.store.append(events, { tx });
-      const ws = await dispatchLanding(ctx, tx, lane, batch, open, result.tested, {
-        baseFailing: step.baseFailing,
-        flaky: step.flaky,
-      });
-      return ws;
+      const covered = await landingCoverage(tx, batch, result, open, step.flaky);
+      return dispatchLanding(
+        ctx,
+        tx,
+        lane,
+        batch,
+        open,
+        result.tested,
+        { baseFailing: step.baseFailing, flaky: step.flaky },
+        covered,
+      );
     }
     case 'baseline': {
       // the failing tests are not known on this base yet: run the working branch alone first, then test again
@@ -1504,7 +1638,48 @@ async function conflictEvents(tx: Tx, e: Row, files: string[]): Promise<AppendIn
 
 // ------------------------------------------------------------------------------------------------ landing
 
-/** A green batch lands as one chain: exactly the tested commits on exactly the tested base, checked against the tree. */
+/**
+ * The unit suites a green landing covered. A cards job ran every suite whole on this tested tree; a confirm job ran only
+ * failing files, so the whole-suite results come from the cards job that ran the same entry on the same tree.
+ */
+async function landingCoverage(
+  tx: Tx,
+  batch: Row,
+  result: RunResult,
+  open: Row[],
+  flaky: SuiteFailing[],
+): Promise<CoveredSuite[]> {
+  if (batch.kind === 'cards') return coveredSuites(result.suites, batch.suite_keys, flaky);
+  const first = open[0];
+  const tree = result.tested?.tree;
+  if (batch.kind !== 'confirm' || !first || !tree) return [];
+  const whole = await one(
+    tx,
+    `SELECT suites, suite_keys FROM merge_check_batches
+      WHERE kind='cards' AND status='done' AND $1 = ANY(entry_ids) AND tested->>'tree' = $2
+      ORDER BY finished_at DESC NULLS LAST LIMIT 1`,
+    [first.id, tree],
+  );
+  return whole ? coveredSuites((whole.suites ?? []) as RunResult['suites'], whole.suite_keys, flaky) : [];
+}
+
+/** An entry of a green batch that cannot land: its order holds it, or preparing its landing failed. */
+interface Dropped {
+  e: Row;
+  card: Row | null;
+  why: string;
+  kind: 'held' | 'error';
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * A green batch lands as one chain: exactly the tested commits on exactly the tested base, checked against the tree.
+ * Each card is prepared under its own savepoint and passes the order gate of every landing path first. When one card
+ * cannot land (a dependency opened again, an error), nothing of the result lands: that card leaves the queue with the
+ * reason and the others are tested again without it, because they were never tested without it. The result is written
+ * once either way, so the batch is never tested again for it.
+ */
 async function dispatchLanding(
   ctx: Ctx,
   tx: Tx,
@@ -1513,19 +1688,98 @@ async function dispatchLanding(
   open: Row[],
   tested: NonNullable<RunResult['tested']>,
   reported: { baseFailing: SuiteFailing[]; flaky: SuiteFailing[] },
-): Promise<string> {
-  const landingId = randomUUID();
+  covered: CoveredSuite[] = [],
+): Promise<string | null | 'advance'> {
+  await exec(tx, 'SAVEPOINT merge_check_landing');
   const cards: MergeCheckLandPayload['cards'] = [];
-  const events: AppendInput[] = [];
-  for (const e of open) {
-    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id])) as Row;
-    const req = (e.request ?? {}) as Partial<LandingRequest>;
-    const sha = tested.merges.find((m) => m.ref === e.card_ref)?.commit ?? e.card_sha;
-    cards.push({
-      finalize: await finalizePayload(tx, card, e.action as CompletionAction, { expectedSha: e.card_sha }),
-      sha,
-    });
-    events.push(
+  const dropped: Dropped[] = [];
+  for (const [i, e] of open.entries()) {
+    const sp = `merge_check_entry_${i}`;
+    await exec(tx, `SAVEPOINT ${sp}`);
+    try {
+      const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+      if (!card) throw new Error('the card no longer exists');
+      // the one order gate of every landing path (a dependency may have opened again while the card was tested)
+      const held = await orderGateRefusal(tx, card);
+      if (held) {
+        await exec(tx, `ROLLBACK TO SAVEPOINT ${sp}`);
+        dropped.push({ e, card, why: held.message, kind: 'held' });
+        continue;
+      }
+      cards.push(await landingCard(ctx, tx, lane, card, e, tested, reported));
+      await exec(tx, `RELEASE SAVEPOINT ${sp}`);
+    } catch (err) {
+      await exec(tx, `ROLLBACK TO SAVEPOINT ${sp}`);
+      ctx.log.error({ err, cardRef: e.card_ref, batchId: batch.id }, 'merge-check entry could not be landed');
+      const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+      dropped.push({ e, card: card ?? null, why: errorText(err), kind: 'error' });
+    }
+  }
+  if (dropped.length) {
+    // nothing lands from this result: undo the landing requests of the cards that were ready
+    await exec(tx, 'ROLLBACK TO SAVEPOINT merge_check_landing');
+    await ctx.store.append(sendBackEvents(lane, dropped, open, ctx.clock.now()), { tx });
+    await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
+    return 'advance';
+  }
+  try {
+    const landingId = randomUUID();
+    const payload: MergeCheckLandPayload = { landingId, baseSha: tested.base, tree: tested.tree, cards };
+    const commandId = await enqueueRunnerCommand(
+      tx,
+      batch.workstation_id,
+      'mergecheck.land',
+      payload as unknown as Record<string, unknown>,
+    );
+    await ctx.store.append(
+      [
+        event(lane, 'MergeCheckLandingRequested', {
+          landingId,
+          projectId: lane.projectId,
+          batchId: batch.id,
+          entryIds: open.map((e) => e.id),
+          workstationId: batch.workstation_id,
+          commandId,
+          baseSha: tested.base,
+          tree: tested.tree,
+          result: { baseFailing: reported.baseFailing, flaky: reported.flaky },
+          at: ctx.clock.now().toISOString(),
+          coveredSuites: covered,
+        }),
+      ],
+      { tx },
+    );
+  } catch (err) {
+    // no single card is at fault: the whole batch waits in the queue again, and a landing that keeps failing pauses
+    await exec(tx, 'ROLLBACK TO SAVEPOINT merge_check_landing');
+    ctx.log.error(
+      { err, batchId: batch.id, cardRefs: open.map((e) => e.card_ref) },
+      'merge-check landing could not be requested',
+    );
+    const out = await landingNotRequestedEvents(tx, lane, open, errorText(err));
+    await ctx.store.append(out.events, { tx });
+    await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
+    return out.paused ? null : 'advance';
+  }
+  await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
+  return batch.workstation_id;
+}
+
+/** One card of a landing chain: what the runner needs, and the card's landing request (appended here). */
+async function landingCard(
+  ctx: Ctx,
+  tx: Tx,
+  lane: Lane,
+  card: Row,
+  e: Row,
+  tested: NonNullable<RunResult['tested']>,
+  reported: { baseFailing: SuiteFailing[]; flaky: SuiteFailing[] },
+): Promise<MergeCheckLandPayload['cards'][number]> {
+  const req = (e.request ?? {}) as Partial<LandingRequest>;
+  const sha = tested.merges.find((m) => m.ref === e.card_ref)?.commit ?? e.card_sha;
+  const finalize = await finalizePayload(tx, card, e.action as CompletionAction, { expectedSha: e.card_sha });
+  await ctx.store.append(
+    [
       {
         streamId: streamId.card(card.id),
         event: {
@@ -1550,34 +1804,120 @@ async function dispatchLanding(
             : ''
         }${reported.flaky.length ? ` Flaky (failed once, passed on a second run): ${reported.flaky.map((f) => f.suite).join(', ')}.` : ''}`,
       ),
-    );
-  }
-  const payload: MergeCheckLandPayload = { landingId, baseSha: tested.base, tree: tested.tree, cards };
-  const commandId = await enqueueRunnerCommand(
-    tx,
-    batch.workstation_id,
-    'mergecheck.land',
-    payload as unknown as Record<string, unknown>,
-  );
-  await ctx.store.append(
-    [
-      event(lane, 'MergeCheckLandingRequested', {
-        landingId,
-        projectId: lane.projectId,
-        batchId: batch.id,
-        entryIds: open.map((e) => e.id),
-        workstationId: batch.workstation_id,
-        commandId,
-        baseSha: tested.base,
-        tree: tested.tree,
-        result: { baseFailing: reported.baseFailing, flaky: reported.flaky },
-        at: ctx.clock.now().toISOString(),
-      }),
-      ...events,
     ],
     { tx },
   );
-  return batch.workstation_id;
+  return { finalize, sha };
+}
+
+/**
+ * The cards of a green batch that cannot land leave the queue and stay in Finalize with the reason (the order-held
+ * refusal of every landing path, not a rework round); the other cards of the batch wait in the queue again with their
+ * places. `batch` is null for queued cards that leave before they are tested.
+ */
+function sendBackEvents(lane: Lane, dropped: Dropped[], batch: Row[] | null, now: Date): AppendInput[] {
+  const at = now.toISOString();
+  const out: AppendInput[] = [];
+  const others = batch ? 'the other cards of its batch are tested again without it.' : 'it was not tested.';
+  for (const d of dropped) {
+    const ref = String(d.card?.ref ?? d.e.card_ref);
+    out.push(
+      event(lane, 'MergeCheckEntryWithdrawn', {
+        entryId: d.e.id,
+        projectId: lane.projectId,
+        reason: (d.kind === 'held'
+          ? `a dependency is not ready: ${d.why}`
+          : `the landing could not be prepared: ${d.why}`
+        ).slice(0, 500),
+        at,
+      }),
+    );
+    if (!d.card) continue;
+    const scope = projectScope(d.card.org_id, d.card.project_id);
+    const action = d.e.action as CompletionAction;
+    if (d.kind === 'held')
+      out.push(
+        ...orderHeldEvents(
+          d.card,
+          action,
+          d.why,
+          null,
+          SYSTEM_ACTOR,
+          scope,
+          `${ref} left the merge check of ${lane.branch}; ${others}`,
+        ),
+      );
+    else {
+      const why = `the merge check could not prepare ${ref} for landing (${d.why.slice(0, 1000)})`;
+      out.push(
+        {
+          streamId: streamId.card(d.card.id),
+          event: {
+            type: 'FinalizeFailed',
+            payload: { cardId: d.card.id, action, error: `${why}. Nothing was merged.`, conflictedFiles: [] },
+          },
+          actor: SYSTEM_ACTOR,
+          scope,
+        },
+        cardMessage(
+          d.card,
+          { kind: 'system' },
+          'system',
+          `Not merged: ${why}. Nothing was merged; ${others}`,
+        ),
+      );
+    }
+  }
+  const gone = new Set(dropped.map((d) => d.e.id));
+  for (const e of batch ?? [])
+    if (!gone.has(e.id))
+      out.push(
+        event(lane, 'MergeCheckEntryRequeued', {
+          entryId: e.id,
+          projectId: lane.projectId,
+          reason: 'batch_discarded',
+          batchCap: e.batch_cap ?? null,
+          attempts: Number(e.attempts ?? 0),
+          note: 'another card of the batch left the merge check before landing',
+        }),
+      );
+  return out;
+}
+
+/** Queued entries whose card the order gate holds now (the gate of every landing path; its rules live there). */
+async function heldEntries(tx: Tx, entries: Row[]): Promise<Dropped[]> {
+  const out: Dropped[] = [];
+  for (const e of entries) {
+    const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id]);
+    if (!card) continue;
+    const held = await orderGateRefusal(tx, card);
+    if (held) out.push({ e, card, why: held.message, kind: 'held' });
+  }
+  return out;
+}
+
+/** The landing of a green batch could not be requested: every card waits again, counted as a run that did not happen. */
+async function landingNotRequestedEvents(
+  tx: Tx,
+  lane: Lane,
+  open: Row[],
+  why: string,
+): Promise<{ events: AppendInput[]; paused: boolean }> {
+  const note = `the landing could not be requested: ${why}`.slice(0, 500);
+  const attempts = Math.max(0, ...open.map((e) => Number(e.attempts ?? 0))) + 1;
+  const events = open.map((e) =>
+    event(lane, 'MergeCheckEntryRequeued', {
+      entryId: e.id,
+      projectId: lane.projectId,
+      reason: 'not_run',
+      batchCap: e.batch_cap ?? null,
+      attempts: Number(e.attempts ?? 0) + 1,
+      note,
+    }),
+  );
+  const paused = attempts >= MERGE_CHECK_NOT_RUN_MAX;
+  if (paused) events.push(...(await pauseLaneEvents(tx, lane, 'not_run', note)));
+  return { events, paused };
 }
 
 /** `mergecheck.land` answered: each landed card is finalized as today; a moved base or another tree tests again. */
@@ -1634,6 +1974,7 @@ export async function applyMergeCheckLandResult(
   }
   // per card, exactly the existing finalize result path (CardFinalized, worktree, post-merge queueing)
   let stopped = false;
+  const landed: Array<{ cardId: string; commit: string | null }> = [];
   for (const e of entries) {
     const r = res.cards.find((c) => c.cardId === e.card_id);
     if (stopped || !r) {
@@ -1676,8 +2017,63 @@ export async function applyMergeCheckLandResult(
       ),
     );
     if (!r.ok) stopped = true;
+    else landed.push({ cardId: e.card_id, commit: r.mergeCommit ?? null });
   }
+  await judgeCoveredGreen(ctx, lane, workstationId, first, landed);
   await advanceLanes(ctx);
+}
+
+/**
+ * The suites the landing covered and that passed do not run after the merge: judged green here, so a failing post-merge
+ * bug card of such a suite still hears that it is green again. Outside the landing transactions; a failure is logged.
+ */
+async function judgeCoveredGreen(
+  ctx: Ctx,
+  lane: Lane,
+  workstationId: string,
+  entry: Row,
+  landed: Array<{ cardId: string; commit: string | null }>,
+): Promise<void> {
+  const last = landed.at(-1);
+  if (!last) return;
+  const passed = ((entry.covered_suites ?? []) as CoveredSuite[]).filter((c) => c.passed);
+  if (passed.length === 0) return;
+  const repo = await one(ctx.pool, 'SELECT name FROM project_repos WHERE id=$1', [lane.repoId]);
+  for (const c of passed) {
+    try {
+      await judgeSuite(
+        ctx,
+        {
+          runId: (entry.batch_id as string | null) ?? (entry.landing_id as string),
+          orgId: lane.orgId,
+          projectId: lane.projectId,
+          repoId: lane.repoId,
+          repoName: repo?.name ?? '',
+          branch: lane.branch,
+          commit: last.commit,
+          cardId: last.cardId,
+          cardIds: landed.map((l) => l.cardId),
+          workstationId,
+          workstationName: null,
+          runError: null,
+          suites: [],
+          images: [],
+        },
+        {
+          name: c.name,
+          outcome: 'passed',
+          failing: [],
+          reason: null,
+          environment: null,
+          outputTail: null,
+          cmd: null,
+          cwd: null,
+        },
+      );
+    } catch (err) {
+      ctx.log.warn({ err, suite: c.name }, 'merge-check green suite not judged');
+    }
+  }
 }
 
 /** An answered landing still not applied after this long was interrupted on the server and is asked again. */

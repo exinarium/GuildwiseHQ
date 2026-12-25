@@ -1473,6 +1473,7 @@ export class RunnerHandlers {
         msg.build?.stamp ?? null,
       ],
     );
+    conn.seenWrittenAt = now.getTime();
     // The workstation sealing key (still named sudoKey): secrets are encrypted with it; the private half stays on the runner.
     conn.setupCapable = !!msg.sudoKey;
     if (msg.sudoKey)
@@ -1662,7 +1663,7 @@ export class RunnerHandlers {
     // Session turns the runner no longer holds go back to the queue; queued ones go out.
     await ctx.services.sessions.onReconnect(conn.workstationId, conn.helloChatIds ?? [], helloAt);
     await announceRestart(ctx, conn.workstationId);
-    await ctx.services.chat.onReconnect(conn.workstationId);
+    await ctx.services.chat.onReconnect(conn.workstationId, conn.helloChatIds ?? []);
     // The owner's first workstation holds the automatic local vaults of the projects that have none (graphs design 3).
     await ensureProjectVaultsForWorkstation(ctx, conn.workstationId);
     await queueVaultConfigure(ctx, ctx.pool, conn.workstationId);
@@ -1825,6 +1826,7 @@ export class RunnerHandlers {
     recordEnforcedLimit(conn, msg.load, now);
     recordReportedShifts(conn, msg.activeShifts, msg.load, now, (s) => UUID_RE.test(s));
     await exec(ctx.pool, 'UPDATE workstations SET last_seen_at=$2 WHERE id=$1', [conn.workstationId, now]);
+    conn.seenWrittenAt = now.getTime();
     if (msg.activeShifts.length) {
       await exec(
         ctx.pool,
@@ -2211,6 +2213,9 @@ export class RunnerHandlers {
       this.send(conn, 'rpc.response', { rpcId: msg.rpcId, ok, result, error });
     };
     try {
+      // A chat turn that changes something is marked before the change runs (it is then never retried automatically);
+      // a failed mark fails the request, so nothing happens without it.
+      await ctx.services.chat.noteRpc(msg.shiftId, msg.method, msg.params);
       // A consult shift is read-only: only its allowlist is answered, before every other branch (delegation included).
       const consultShift = await one(
         ctx.pool,

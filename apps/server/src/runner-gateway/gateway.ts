@@ -24,7 +24,7 @@ import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
-import { one, rows } from '../db/sql.ts';
+import { exec, one, rows } from '../db/sql.ts';
 import { queueCiRecheck, queueMergeTrigger } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { releaseDelegatesOf } from '../sessions/delegate.ts';
@@ -36,6 +36,8 @@ import { platformShiftCap } from './shift-limit.ts';
 import { checkHelloRelease } from './signed-sweep.ts';
 
 const PING_MS = 15_000;
+/** A sign of life refreshes `workstations.last_seen_at` at most this often (heartbeats, every 15 s, do it themselves). */
+const ALIVE_WRITE_MS = 20_000;
 
 type StopReason = ServerToRunnerOf<'shift.stop'>['reason'];
 
@@ -99,6 +101,8 @@ export class RunnerGateway {
       // A relayed request waits for its answer with a deadline of seconds: `relay.response` must not sit behind slower
       // frames of the in-order chain, so it is handled at once.
       const live = conn as RunnerConn | null;
+      // First, before any fast path returns: a frame read from the socket is a sign of life, even while it waits in the chain.
+      if (live) this.noteAlive(live);
       if (live && this.relayAnswer(live, data.toString())) return;
       if (live && this.probeAnswer(live, data.toString())) return;
       if (live && this.ciReadAnswer(live, data.toString())) return;
@@ -184,12 +188,35 @@ export class RunnerGateway {
       });
     });
     socket.on('error', (err) => ctx.log.debug({ err }, 'runner socket error'));
+    // A pong answers our ping (every 15 s): the socket and the runner's loop are alive, exactly like a frame.
+    socket.on('pong', () => {
+      const c = conn as RunnerConn | null;
+      if (c) this.noteAlive(c);
+    });
 
     ping = setInterval(() => {
       if (socket.readyState === 1) socket.ping();
     }, PING_MS);
     ping.unref();
     this.pings.add(ping);
+  }
+
+  /**
+   * A frame or a pong arrived from the runner: it is alive now (the reaper reads `aliveAt`). It also keeps
+   * `last_seen_at` fresh for the "online" views when no heartbeat wrote it lately: at most once per ALIVE_WRITE_MS.
+   * Only a runner that said `hello` (its release proven) counts: an unproven or superseded socket keeps nothing alive.
+   */
+  private noteAlive(conn: RunnerConn): void {
+    if (!conn.helloAt) return;
+    const now = this.ctx.clock.now().getTime();
+    conn.aliveAt = now;
+    if (now - (conn.seenWrittenAt ?? 0) < ALIVE_WRITE_MS) return;
+    conn.seenWrittenAt = now;
+    // GREATEST: a write that races the heartbeat's own never moves the column backwards.
+    exec(this.ctx.pool, 'UPDATE workstations SET last_seen_at=GREATEST(last_seen_at, $2) WHERE id=$1', [
+      conn.workstationId,
+      new Date(now),
+    ]).catch((err) => this.ctx.log.debug({ err }, 'could not refresh last_seen_at'));
   }
 
   /** The fast path of `relay.response`. True when the frame was one (valid or not) and needs no further handling. */
