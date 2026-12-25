@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY, streamId } from '@aom/shared';
+import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY, streamId, unitSuiteKey } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ACTIONS } from '../src/ceo/actions.ts';
 import {
@@ -1138,6 +1138,168 @@ describe('merge check queue: a card of a green batch that cannot land', () => {
     await serve(svc);
     expect(svc.jobs.map((j) => j.refs)).toEqual([[a.ref]]);
     expect(landedRefs(svc)).toEqual([a.ref]);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ what a landing covered
+
+const server = suites[0] as (typeof suites)[number];
+const web = { ...server, name: 'web', cwd: 'apps/web' };
+const coveredSuiteResult = (name: string, failing: string[] = []) => ({
+  ...result('', [], failing).suites[0],
+  name,
+});
+
+/** A failing post-merge bug card of one suite, as an earlier run after a merge left it. */
+async function failingBug(suite: string): Promise<string> {
+  const card = await w.card({ title: `Bug of ${suite}` });
+  await q(
+    `INSERT INTO post_merge_suite_bugs (card_id, project_id, repo_id, suite, suite_key, state, created_at, updated_at)
+     VALUES ($1,$2,$3,$4,lower($4),'failing',now(),now())`,
+    [card.id, w.projectId, w.repoId, suite],
+  );
+  return card.id;
+}
+const bugState = async (cardId: string) =>
+  (await q('SELECT state FROM post_merge_suite_bugs WHERE card_id=$1', [cardId]))[0]?.state;
+
+describe('merge check queue: the suites a landing covered', () => {
+  beforeEach(async () => {
+    await q('DELETE FROM post_merge_suite_bugs');
+    await q(
+      `UPDATE projects SET integration_tests = jsonb_set(integration_tests, '{suites}', $2::jsonb) WHERE id=$1`,
+      [w.projectId, JSON.stringify([server, web].map((s) => ({ ...s, repoId: w.repoId })))],
+    );
+  });
+
+  it('a green cards batch records every suite it ran whole; passed covered suites are judged green only after landing', async () => {
+    await armLane();
+    const { card, from } = await finalize('Covered by a cards batch');
+    const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    const [batch] = await q(`SELECT suite_keys FROM merge_check_batches WHERE kind='cards'`);
+    expect(batch.suite_keys).toEqual({ server: unitSuiteKey(server), web: unitSuiteKey(web) });
+
+    const serverBug = await failingBug('server');
+    const otherBug = await failingBug('docs');
+    await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
+      ...result(run.payload.job.jobId, [{ ref: card.ref, commit: run.payload.job.merges[0].commit }]),
+      suites: [coveredSuiteResult('server'), coveredSuiteResult('web')],
+    });
+    const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
+    const [landing] = await q('SELECT status, covered_suites FROM merge_check_entries WHERE card_id=$1', [
+      card.id,
+    ]);
+    expect(landing.status).toBe('landing');
+    expect(landing.covered_suites).toEqual([
+      { name: 'server', key: unitSuiteKey(server), passed: true },
+      { name: 'web', key: unitSuiteKey(web), passed: true },
+    ]);
+    // not landed yet: nothing is judged green
+    expect(await bugState(serverBug)).toBe('failing');
+
+    await applyMergeCheckLandResult(ctx(), w.workstationId, land.commandId, land.payload, true, {
+      landingId: land.payload.landingId,
+      cards: [{ cardId: card.id, ok: true, action: 'merge', mergeCommit: 'a1b2c3d4e5' }],
+    });
+    expect(await bugState(serverBug)).toBe('green');
+    // a suite the merge check did not run is not judged
+    expect(await bugState(otherBug)).toBe('failing');
+  });
+
+  it('a card that could not land judges no suite green', async () => {
+    await armLane();
+    const { card, from } = await finalize('Covered, but not landed');
+    const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    const serverBug = await failingBug('server');
+    await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
+      ...result(run.payload.job.jobId, [{ ref: card.ref, commit: run.payload.job.merges[0].commit }]),
+      suites: [coveredSuiteResult('server'), coveredSuiteResult('web')],
+    });
+    const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
+    await applyMergeCheckLandResult(ctx(), w.workstationId, land.commandId, land.payload, true, {
+      landingId: land.payload.landingId,
+      cards: [{ cardId: card.id, ok: false, action: 'merge', error: 'merge failed' }],
+    });
+    expect(await bugState(serverBug)).toBe('failing');
+  });
+
+  it('a confirm landing takes the whole suites from the cards job on the same tree; the flaky suite is not covered', async () => {
+    const branch = await armLane();
+    await q(
+      `INSERT INTO merge_check_base_results (project_id, repo_id, branch, base_tree, suite_key, failing, source_batch_id)
+       VALUES ($1,$2,$3,$4,'other','[]',gen_random_uuid())`,
+      [w.projectId, w.repoId, branch, 'e'.repeat(40)],
+    );
+    const { card, from } = await finalize('Covered by a confirm batch');
+    const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    const mine = [{ ref: card.ref, commit: run.payload.job.merges[0].commit }];
+    await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
+      ...result(run.payload.job.jobId, mine, ['apps/server/test/x.test.ts']),
+      suites: [coveredSuiteResult('server', ['apps/server/test/x.test.ts']), coveredSuiteResult('web')],
+    });
+    const confirm = (await r.waitFor(
+      'command',
+      (f) => f.command === 'mergecheck.run' && f.commandId !== run.commandId,
+      5000,
+      from,
+    )) as any;
+    expect(confirm.payload.job.tests.map((t: any) => t.suite.name)).toEqual(['server']);
+    const [confirmBatch] = await q(`SELECT suite_keys FROM merge_check_batches WHERE kind='confirm'`);
+    expect(confirmBatch.suite_keys ?? {}).toEqual({});
+
+    const serverBug = await failingBug('server');
+    const webBug = await failingBug('web');
+    // the failing file passes on the second run: green, server flaky
+    await applyMergeCheckResult(ctx(), w.workstationId, confirm.commandId, confirm.payload, true, {
+      ...result(confirm.payload.job.jobId, mine),
+      suites: [coveredSuiteResult('server')],
+    });
+    const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
+    const [landing] = await q('SELECT status, covered_suites FROM merge_check_entries WHERE card_id=$1', [
+      card.id,
+    ]);
+    expect(landing.status).toBe('landing');
+    expect(landing.covered_suites).toEqual([{ name: 'web', key: unitSuiteKey(web), passed: true }]);
+    expect(await bugState(webBug)).toBe('failing');
+
+    await applyMergeCheckLandResult(ctx(), w.workstationId, land.commandId, land.payload, true, {
+      landingId: land.payload.landingId,
+      cards: [{ cardId: card.id, ok: true, action: 'merge', mergeCommit: 'a1b2c3d4e5' }],
+    });
+    expect(await bugState(webBug)).toBe('green');
+    // flaky: it runs again after the merge, so it is not judged here
+    expect(await bugState(serverBug)).toBe('failing');
+  });
+
+  it('a confirm landing on another tree than the cards job covers nothing', async () => {
+    const branch = await armLane();
+    await q(
+      `INSERT INTO merge_check_base_results (project_id, repo_id, branch, base_tree, suite_key, failing, source_batch_id)
+       VALUES ($1,$2,$3,$4,'other','[]',gen_random_uuid())`,
+      [w.projectId, w.repoId, branch, 'e'.repeat(40)],
+    );
+    const { card, from } = await finalize('Confirm on another tree');
+    const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+    const mine = [{ ref: card.ref, commit: run.payload.job.merges[0].commit }];
+    await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
+      ...result(run.payload.job.jobId, mine, ['apps/server/test/x.test.ts']),
+      suites: [coveredSuiteResult('server', ['apps/server/test/x.test.ts']), coveredSuiteResult('web')],
+    });
+    const confirm = (await r.waitFor(
+      'command',
+      (f) => f.command === 'mergecheck.run' && f.commandId !== run.commandId,
+      5000,
+      from,
+    )) as any;
+    const other = result(confirm.payload.job.jobId, mine);
+    await applyMergeCheckResult(ctx(), w.workstationId, confirm.commandId, confirm.payload, true, {
+      ...other,
+      tested: { ...other.tested, tree: '9'.repeat(40) },
+      suites: [coveredSuiteResult('server')],
+    });
+    await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from);
+    const [landing] = await q('SELECT covered_suites FROM merge_check_entries WHERE card_id=$1', [card.id]);
+    expect(landing.covered_suites ?? []).toEqual([]);
   });
 });
 
