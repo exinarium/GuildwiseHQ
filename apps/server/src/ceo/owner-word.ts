@@ -12,6 +12,7 @@ import {
   ownerWordItemLink,
   ownerWordPasskeyText,
   type PastedRange,
+  resendOfData,
   viaAdaLine,
   viaAdaMessageLink,
   wordsInOwnText,
@@ -194,11 +195,12 @@ export async function carryOutOwnerWord(
     Array.isArray(data.pasted) ? data.pasted : [],
   );
   if (!verbatim) return refuse({ code: 'words_not_owners' }, { ownerUserId: ownerId });
-  // Idempotency: the same message decides an item once.
+  // Idempotency: the same message, and the message it sends again, decide an item once.
+  const resentFrom = resendOfData(data);
   const done = await one(
     ctx.pool,
-    `SELECT id FROM owner_word_decisions WHERE message_id=$1 AND desk_item_id=$2 AND outcome='decided'`,
-    [req.message, req.item],
+    `SELECT id FROM owner_word_decisions WHERE message_id = ANY($1::uuid[]) AND desk_item_id=$2 AND outcome='decided'`,
+    [resentFrom ? [req.message, resentFrom] : [req.message], req.item],
   );
   if (done) return { status: 'duplicate', decisionId: done.id, message: 'already decided on this message' };
   // 5. The item was listed in this conversation before the message, and the words name it.

@@ -48,7 +48,8 @@ export const BrowserChatSendSchema = z.object({
   resendOf: z.uuid().optional(),
   /**
    * The ranges of `body` the composer marked as pasted. They only narrow what counts as the owner's own words (Ada's
-   * owner's-word path ignores them), so trusting the client here is safe.
+   * owner's-word path ignores them), so trusting the client here is safe. On a re-send (`resendOf`) the server copies
+   * the original's marks; these ranges can only add to them.
    */
   pasted: z
     .array(z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() }))

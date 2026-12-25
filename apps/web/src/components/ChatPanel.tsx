@@ -18,10 +18,10 @@ import {
 } from './ceo/CeoChatExtras.tsx';
 import { ModelChip } from './ceo/ModelChip.tsx';
 import { useCeoName } from './ceo/useCeoName.ts';
-import { Composer, pastedRangesOf } from './chat/Composer.tsx';
+import { Composer } from './chat/Composer.tsx';
 import { KeyChatBanner, keyFailedMessageIds } from './chat/KeyChatBanner.tsx';
 import { MessageList, type StreamTurn } from './chat/MessageList.tsx';
-import { useDraft } from './chat/useDraft.ts';
+import { type PasteMarks, useDraft } from './chat/useDraft.ts';
 import { useOlderMessages } from './chat/useOlderMessages.ts';
 import { Callout, ErrorBox, Spinner } from './ui.tsx';
 
@@ -68,13 +68,14 @@ export function ChatPanel({
   const ceoName = useCeoName(retiredDevops || retiredBaReports);
   const messages = useThreadMessages(threadId);
   const qc = useQueryClient();
-  const [draft, setDraft] = useDraft(threadId, initialDraft);
+  const [draft, setDraft, marks] = useDraft(threadId, initialDraft);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   /** null = idle; otherwise the turn being answered (no segments yet = waiting for the first token). */
   const [stream, setStream] = useState<Stream | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** Texts pasted into the box since the last send: sent as paste ranges, never the owner's own words. */
-  const pasted = useRef<string[]>([]);
-  const [pending, setPending] = useState<{ id: string; body: string } | null>(null);
+  /** The message being answered, with its paste marks (put back with the text if it was not delivered). */
+  const [pending, setPending] = useState<{ id: string; body: string; marks?: PasteMarks } | null>(null);
   /** The reply was cut off and the same message is being answered again. */
   const [retrying, setRetrying] = useState(false);
   /** The CEO chat: a model chosen for the next message only. */
@@ -150,11 +151,14 @@ export function ChatPanel({
         setError(ev.reason);
         if (lost && ev.reason !== 'cancelled') {
           setPending(null);
-          setDraft((d) => d || lost.body);
+          if (!draftRef.current) {
+            setDraft(lost.body);
+            if (lost.marks) marks.restore(lost.marks);
+          }
         }
       }
     });
-  }, [threadId, qc, setDraft]);
+  }, [threadId, qc, setDraft, marks]);
 
   const initialSent = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, on open
@@ -188,7 +192,8 @@ export function ChatPanel({
     const id = newId();
     const sock = getSocket();
     setError(null);
-    const ranges = text === undefined ? pastedRangesOf(body, pasted.current) : [];
+    const ranges = text === undefined ? marks.rangesFor(body) : [];
+    const sentMarks = text === undefined ? marks.snapshot() : undefined;
     const model = messageModel ? { choice: messageModel, scope: 'message' as const } : undefined;
     const sent =
       ranges.length || opts.resendOf
@@ -200,9 +205,8 @@ export function ChatPanel({
       setError('The live connection is down. Reload the page and try again.');
       return;
     }
-    if (text === undefined) pasted.current = [];
     setMessageModel(null);
-    setPending({ id, body });
+    setPending({ id, body, ...(sentMarks ? { marks: sentMarks } : {}) });
     setStream({ segments: [], startedAt: Date.now() });
     if (text === undefined) setDraft('');
   };
@@ -312,9 +316,7 @@ export function ChatPanel({
           <Composer
             value={draft}
             onChange={setDraft}
-            onPaste={(t) => {
-              pasted.current = [...pasted.current, t].slice(-50);
-            }}
+            onPaste={marks.add}
             onSend={() => send()}
             onStop={() => getSocket()?.cancelChat(threadId)}
             busy={busy}
