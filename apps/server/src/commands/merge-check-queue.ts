@@ -23,6 +23,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
+import { anyItemForSubject, openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
 import {
   applyFinalizeResult,
   finalizePayload,
@@ -41,6 +42,7 @@ import {
   failingTests,
   judgeBatch,
   type LandingRoute,
+  type LaneStep,
   landingRoute,
   laneCap,
   laneStep,
@@ -66,6 +68,13 @@ export const MERGE_CHECK_QUEUE_MS = 60 * 60_000;
 export const MERGE_CHECK_JOB_LIMIT_MS = 120 * 60_000;
 /** Slack on top of the job limit before the server gives up on a started job. */
 export const MERGE_CHECK_SLACK_MS = 10 * 60_000;
+/**
+ * A workstation not connected and not seen for this long cannot run or land a merge check (a runner restart is
+ * shorter); an undelivered command expires after the same time.
+ */
+export const MERGE_CHECK_WORKSTATION_GRACE_MS = MERGE_CHECK_DELIVERY_MS;
+/** An open entry with no progress of its own or of its lane for this long is reported once on the Desk (the backstop). */
+export const MERGE_CHECK_STALL_MS = 2 * 60 * 60_000;
 
 export interface Lane {
   orgId: string;
@@ -92,6 +101,38 @@ async function hasCapability(db: Queryable, workstationId: string, capability: s
     `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
     [workstationId, capability],
   ));
+}
+
+/** The workstation can run and land a merge check now: active, both capabilities, connected or seen within the grace. */
+async function workstationAvailable(db: Queryable, workstationId: string, now: Date): Promise<boolean> {
+  return !!(await one(
+    db,
+    `SELECT 1 FROM workstations w JOIN workstation_capabilities c ON c.workstation_id = w.id
+      WHERE w.id=$1 AND w.status='active' AND $2 = ANY(c.capabilities) AND $3 = ANY(c.capabilities)
+        AND (w.connected OR w.last_seen_at > $4)`,
+    [
+      workstationId,
+      MERGE_CHECK_CAPABILITY,
+      MERGE_CHECK_LAND_CAPABILITY,
+      new Date(now.getTime() - MERGE_CHECK_WORKSTATION_GRACE_MS).toISOString(),
+    ],
+  ));
+}
+
+type Availability = (workstationId: string | null | undefined) => Promise<boolean>;
+
+/** `workstationAvailable`, asked once per workstation (a lane's entries live on a few workstations at most). */
+function availability(db: Queryable, now: Date): Availability {
+  const known = new Map<string, Promise<boolean>>();
+  return (ws) => {
+    if (!ws) return Promise.resolve(false);
+    let p = known.get(ws);
+    if (!p) {
+      p = workstationAvailable(db, ws, now);
+      known.set(ws, p);
+    }
+    return p;
+  };
 }
 
 /** The working branch a card lands on. */
@@ -245,13 +286,17 @@ export async function advanceLane(ctx: Ctx, tx: Tx, lane: Lane): Promise<string[
     key,
   );
   const sent: string[] = [];
+  const available = availability(tx, ctx.clock.now());
   if (running) {
-    // a job keeps running unless a card of it left the merge check: then the service drops it and the lane goes on
-    const cancelledAt = await cancelLeftJob(ctx, tx, lane, running);
+    // a job keeps running unless its workstation went away or a card of it left the merge check: then the service
+    // drops it and the lane goes on
+    const cancelledAt = (await available(running.workstation_id))
+      ? await cancelLeftJob(ctx, tx, lane, running)
+      : await endLostJob(ctx, tx, lane, running);
     if (!cancelledAt) return [];
     sent.push(cancelledAt);
   }
-  const next = await nextLaneJob(ctx, tx, lane, key);
+  const next = await nextLaneJob(ctx, tx, lane, key, available);
   if (next) sent.push(next);
   return sent;
 }
@@ -299,6 +344,84 @@ async function cancelLeftJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<
     new Date(ctx.clock.now().getTime() + MERGE_CHECK_DELIVERY_MS),
   );
   return batch.workstation_id as string;
+}
+
+/**
+ * A job running on a workstation that went offline or stopped offering the merge check ends now (not at its deadline):
+ * it did not run, its entries go back with their places and their tries (not a fault of the service), and the service
+ * is told to drop it when it comes back. Its late answer is ignored. Returns the workstation to tell.
+ */
+async function endLostJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<string> {
+  const ws = await one(tx, 'SELECT name FROM workstations WHERE id=$1', [batch.workstation_id]);
+  const reason = `${ws?.name ?? 'the workstation'} went offline or stopped offering the merge check (${MERGE_CHECK_CAPABILITY})`;
+  const entries = (batch.entry_ids as string[]).length
+    ? await rows(
+        tx,
+        `SELECT * FROM merge_check_entries WHERE id = ANY($1::uuid[]) AND status='testing' ORDER BY position`,
+        [batch.entry_ids],
+      )
+    : [];
+  const events: AppendInput[] = [
+    event(lane, 'MergeCheckBatchFinished', {
+      batchId: batch.id,
+      projectId: lane.projectId,
+      status: 'not_run',
+      verdict: 'not_run',
+      baseSha: batch.base_sha ?? null,
+      baseTree: null,
+      tested: null,
+      suites: [],
+      reason: reason.slice(0, 500),
+      reasonKind: 'unavailable',
+      attempts: 0,
+      durationMs: 0,
+      baseResults: [],
+      at: ctx.clock.now().toISOString(),
+    }),
+    ...entries.map((e) =>
+      event(lane, 'MergeCheckEntryRequeued', {
+        entryId: e.id,
+        projectId: lane.projectId,
+        reason: 'workstation_lost',
+        batchCap: e.batch_cap ?? null,
+        attempts: Number(e.attempts ?? 0),
+        note: reason.slice(0, 500),
+      }),
+    ),
+  ];
+  await ctx.store.append(events, { tx });
+  await enqueueRunnerCommand(
+    tx,
+    batch.workstation_id,
+    'mergecheck.cancel',
+    { jobId: batch.id },
+    new Date(ctx.clock.now().getTime() + MERGE_CHECK_DELIVERY_MS),
+  );
+  return batch.workstation_id as string;
+}
+
+/** Where a lane stands with its workstations: the entries no workstation can move, and whether anything can move. */
+interface LaneBlockage {
+  /** Queued entries whose home workstation is available, in order. */
+  ready: Row[];
+  /** Queued entries held for their workstation, and landings on a workstation that is not available. */
+  blocked: Row[];
+  /** Something can still move: a landing on an available workstation, or (with no landing) a ready entry. */
+  canMove: boolean;
+}
+
+async function laneBlockage(open: Row[], queued: Row[], available: Availability): Promise<LaneBlockage> {
+  const ready: Row[] = [];
+  const blocked: Row[] = [];
+  for (const e of queued) ((await available(e.workstation_id)) ? ready : blocked).push(e);
+  const landing = open.filter((e) => e.status === 'landing');
+  let landingMoves = true;
+  for (const e of landing)
+    if (!(await available(e.workstation_id))) {
+      blocked.push(e);
+      landingMoves = false;
+    }
+  return { ready, blocked, canMove: landing.length ? landingMoves : ready.length > 0 };
 }
 
 /** Why cards left the queue when the project owner switched the merge check off. */
@@ -474,19 +597,42 @@ function cancelledJob(lane: Lane, batch: Row, reason: string, at: string): Appen
   });
 }
 
-/** The next job of a lane with no job running: a green batch lands, else the next batch of queued entries is tested. */
-async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise<string | null> {
+/**
+ * The next job of a lane with no job running: a green batch lands, else the next batch of queued entries is tested.
+ * Entries whose home workstation cannot run the check (offline, capability withdrawn) are held with their places, and
+ * the lane goes on around them: a later card of another workstation may be tested and land first. That is safe, since
+ * every batch is tested on the newest working branch and lands only on exactly the tested base (fast-forward); it only
+ * bends the first-come order past a workstation that cannot run. The held cards get one Desk item; when nothing can
+ * move the lane pauses, and the sweep resumes it once the workstation is back.
+ */
+async function nextLaneJob(
+  ctx: Ctx,
+  tx: Tx,
+  lane: Lane,
+  key: string[],
+  available: Availability,
+): Promise<string | null> {
   const open = await rows(
     tx,
     `SELECT * FROM merge_check_entries WHERE project_id=$1 AND repo_id=$2 AND branch=$3
         AND status IN ('queued','testing','green','landing') ORDER BY position`,
     key,
   );
-  if (open.some((e) => e.status === 'landing')) return null;
   // the service merges a card by its full commit id: an entry without one cannot be tested, so it never lands
   const untestable = open.filter((e) => e.status === 'queued' && !FULL_SHA.test(String(e.card_sha ?? '')));
   if (untestable.length)
-    await ctx.store.append(await untestableEvents(tx, lane, untestable, ctx.clock.now()), { tx });
+    await ctx.store.append(
+      await untestableEvents(
+        tx,
+        lane,
+        untestable,
+        ctx.clock.now(),
+        'the card head is not a full commit id',
+        (card, e) =>
+          `the merge check cannot test ${card.ref}: its head (${String(e.card_sha ?? '').slice(0, 64) || 'none'}) is not a full commit id. Nothing was merged.`,
+      ),
+      { tx },
+    );
   // a card moved out of the merge check (back to Build, blocked, by hand) leaves the queue before it is tested
   const left = await movedAwayEvents(
     tx,
@@ -501,17 +647,45 @@ async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise
     open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id)),
   );
   if (held.length) await ctx.store.append(sendBackEvents(lane, held, null, ctx.clock.now()), { tx });
+  // a card whose workstation was removed (or stopped serving the org) was rehomed: its branch is gone with it
+  const rehomed = await rehomedEntries(
+    tx,
+    open.filter(
+      (e) =>
+        e.status === 'queued' &&
+        !untestable.includes(e) &&
+        !left.ids.has(e.id) &&
+        !held.some((d) => d.e === e),
+    ),
+  );
+  if (rehomed.length)
+    await ctx.store.append(
+      await untestableEvents(
+        tx,
+        lane,
+        rehomed,
+        ctx.clock.now(),
+        "the card's workstation was removed: its branch is gone",
+        (card, e) =>
+          `the merge check cannot test ${card.ref}: its branch was on ${e.ws_name ?? 'its workstation'}, which was removed or no longer serves the organization. Nothing was merged.`,
+      ),
+      { tx },
+    );
+  const gone = new Set(rehomed.map((e) => e.id as string));
   const queued = open.filter(
     (e) =>
-      e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id) && !held.some((d) => d.e === e),
+      e.status === 'queued' &&
+      !untestable.includes(e) &&
+      !left.ids.has(e.id) &&
+      !gone.has(e.id) &&
+      !held.some((d) => d.e === e),
   );
-  const first = queued[0];
-  if (!first) return null;
-  if (
-    !(await hasCapability(tx, first.workstation_id, MERGE_CHECK_CAPABILITY)) ||
-    !(await hasCapability(tx, first.workstation_id, MERGE_CHECK_LAND_CAPABILITY))
-  )
-    return null; // nothing lands untested: the entry waits for its workstation's service
+  const state = await laneBlockage(open, queued, available);
+  await tellBlocked(ctx, tx, lane, state);
+  if (open.some((e) => e.status === 'landing')) return null;
+  const ready = state.ready;
+  const first = ready[0];
+  if (!first) return null; // nothing lands untested: held entries wait for their workstation's service
   const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [lane.projectId]);
   const suites = suitesOf(project, lane.repoId);
   if (suites.length === 0) return null;
@@ -526,7 +700,7 @@ async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise
     suites.reduce((n, s) => n + s.timeoutMin * 60_000, 0),
   );
   const batch = nextBatch(
-    queued.map((e) => ({
+    ready.map((e) => ({
       id: e.id,
       position: Number(e.position),
       workstationId: e.workstation_id,
@@ -534,7 +708,7 @@ async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise
     })),
     cap,
   );
-  const entries = batch.map((b) => queued.find((e) => e.id === b.id) as Row);
+  const entries = batch.map((b) => ready.find((e) => e.id === b.id) as Row);
   return dispatchBatch(ctx, tx, lane, {
     kind: 'cards',
     entries,
@@ -581,8 +755,35 @@ async function movedAwayEvents(
   return { ids, events };
 }
 
-/** Entries whose head is not a full commit id leave the queue; the card stays in Finalize with the reason. */
-async function untestableEvents(tx: Tx, lane: Lane, entries: Row[], now: Date): Promise<AppendInput[]> {
+/** Queued entries whose card is no longer homed on the entry's workstation (`CardRehomed` cleared it). */
+async function rehomedEntries(tx: Tx, entries: Row[]): Promise<Row[]> {
+  if (!entries.length) return [];
+  const cards = await rows(
+    tx,
+    `SELECT c.id, c.home_workstation_id FROM cards c WHERE c.id = ANY($1::uuid[])`,
+    [entries.map((e) => e.card_id)],
+  );
+  const out: Row[] = [];
+  for (const e of entries) {
+    const c = cards.find((x) => x.id === e.card_id);
+    if (!c || c.home_workstation_id === e.workstation_id) continue;
+    const ws = await one(tx, 'SELECT name FROM workstations WHERE id=$1', [e.workstation_id]);
+    out.push({ ...e, ws_name: ws?.name ?? null });
+  }
+  return out;
+}
+
+/**
+ * Entries that can never be tested leave the queue (with `why`); the card stays in Finalize with `error` as the reason.
+ */
+async function untestableEvents(
+  tx: Tx,
+  lane: Lane,
+  entries: Row[],
+  now: Date,
+  why: string,
+  error: (card: Row, entry: Row) => string,
+): Promise<AppendInput[]> {
   const out: AppendInput[] = [];
   const at = now.toISOString();
   for (const e of entries) {
@@ -591,7 +792,7 @@ async function untestableEvents(tx: Tx, lane: Lane, entries: Row[], now: Date): 
       event(lane, 'MergeCheckEntryWithdrawn', {
         entryId: e.id,
         projectId: lane.projectId,
-        reason: 'the card head is not a full commit id',
+        reason: why,
         at,
       }),
       {
@@ -601,7 +802,7 @@ async function untestableEvents(tx: Tx, lane: Lane, entries: Row[], now: Date): 
           payload: {
             cardId: card.id,
             action: e.action,
-            error: `the merge check cannot test ${card.ref}: its head (${String(e.card_sha ?? '').slice(0, 64) || 'none'}) is not a full commit id. Nothing was merged.`,
+            error: error(card, e),
             conflictedFiles: [],
           },
         },
@@ -958,13 +1159,7 @@ async function onBatchResult(
             ? 'the merge-check limit is too small for these suites; not a fault of the card'
             : `the merge check of the working branch alone did not run ${notRunInARow} times: ${notRunReason(result)}`;
         events.push(
-          event(lane, 'MergeCheckLanePaused', {
-            projectId: lane.projectId,
-            repoId: lane.repoId,
-            branch: lane.branch,
-            reason: note.slice(0, 500),
-          }),
-          ...pausedDeskItem(lane, note),
+          ...(await pauseLaneEvents(tx, lane, judged.verdict === 'limit' ? 'limit' : 'not_run', note)),
         );
         await ctx.store.append(events, { tx });
         return null;
@@ -995,6 +1190,31 @@ async function onBatchResult(
       attempts: attempts ?? Number(e.attempts ?? 0),
       note: note ? note.slice(0, 500) : null,
     });
+  /** Every open entry back to the queue; a not_run round counts one try and pauses the lane at the not_run limit. */
+  const requeueAll = async (s: Extract<LaneStep, { kind: 'requeue' }>, note: string): Promise<boolean> => {
+    for (const e of open)
+      events.push(
+        requeue(
+          e,
+          s.reason,
+          note,
+          e.batch_cap ?? null,
+          Number(e.attempts ?? 0) + (s.reason === 'not_run' ? 1 : 0),
+        ),
+      );
+    if (s.pause) events.push(...(await pauseLaneEvents(tx, lane, s.reason, note)));
+    return s.pause;
+  };
+  /** A round that cannot go on counts like a job that did not run (the same limit, the same pause). */
+  const notRun = () =>
+    laneStep(ctxBatch, { ...judged, verdict: 'not_run' }) as Extract<LaneStep, { kind: 'requeue' }>;
+  const testsFor = (failing: SuiteFailing[]) => {
+    const suites = suitesOf(project, lane.repoId);
+    return failingTests(failing, (name) =>
+      suites.find((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase()),
+    );
+  };
+  const suiteNames = (failing: SuiteFailing[]) => failing.map((f) => f.suite).join(', ') || 'none';
   let next: string | null | 'advance' = 'advance';
   switch (step.kind) {
     case 'land': {
@@ -1017,17 +1237,21 @@ async function onBatchResult(
     }
     case 'baseline': {
       // the failing tests are not known on this base yet: run the working branch alone first, then test again
+      const tests = testsFor(step.failing);
+      if (tests.length === 0) {
+        // no confirmed suite of that name (renamed or removed?): without a baseline the lane would go round for good
+        const paused = await requeueAll(
+          notRun(),
+          `cannot check the working branch alone: no confirmed suite named ${suiteNames(step.failing)} (renamed or removed?)`,
+        );
+        next = paused ? null : 'advance';
+        break;
+      }
       for (const e of open)
         events.push(
           requeue(e, 'batch_discarded', 'checking the working branch alone first', e.batch_cap ?? null),
         );
       await ctx.store.append(events, { tx });
-      const project2 = await one(tx, 'SELECT * FROM projects WHERE id=$1', [lane.projectId]);
-      const suites = suitesOf(project2, lane.repoId);
-      const tests = failingTests(step.failing, (name) =>
-        suites.find((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase()),
-      );
-      if (tests.length === 0) return 'advance';
       return dispatchBatch(ctx, tx, lane, {
         kind: 'base',
         entries: [],
@@ -1038,19 +1262,21 @@ async function onBatchResult(
     }
     case 'confirm': {
       const e = open[0] as Row;
+      const tests = testsFor(step.failing);
+      if (tests.length === 0 || !result.tested) {
+        // nothing to confirm with (renamed or removed suite): never left in testing, counted like a job that did not run
+        const paused = await requeueAll(
+          notRun(),
+          `the confirm run found no confirmed suite named ${suiteNames(step.failing)} (renamed or removed?)`,
+        );
+        next = paused ? null : 'advance';
+        break;
+      }
       await ctx.store.append(events, { tx });
       await exec(tx, `UPDATE merge_check_entries SET result=$2::jsonb WHERE id=$1`, [
         e.id,
         JSON.stringify({ firstFailing: step.failing }),
       ]);
-      const suites = suitesOf(project, lane.repoId);
-      const tests = failingTests(step.failing, (name) =>
-        suites.find((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase()),
-      );
-      if (tests.length === 0 || !result.tested) {
-        events.length = 0;
-        break;
-      }
       return dispatchBatch(ctx, tx, lane, {
         kind: 'confirm',
         entries: [e],
@@ -1095,28 +1321,7 @@ async function onBatchResult(
         step.reason === 'limit'
           ? 'the merge-check limit is too small for these suites; not a fault of the card'
           : `the merge check did not run: ${notRunReason(result)}`;
-      for (const e of open)
-        events.push(
-          requeue(
-            e,
-            step.reason,
-            note,
-            e.batch_cap ?? null,
-            Number(e.attempts ?? 0) + (step.reason === 'not_run' ? 1 : 0),
-          ),
-        );
-      if (step.pause) {
-        events.push(
-          event(lane, 'MergeCheckLanePaused', {
-            projectId: lane.projectId,
-            repoId: lane.repoId,
-            branch: lane.branch,
-            reason: note.slice(0, 500),
-          }),
-          ...pausedDeskItem(lane, note),
-        );
-        next = null;
-      }
+      if (await requeueAll(step, note)) next = null;
       break;
     }
   }
@@ -1155,9 +1360,10 @@ export async function laneResumedEvents(tx: Tx, item: Row): Promise<AppendInput[
   ];
 }
 
-/** The status of a lane's newest pause item (null: the lane has none). */
-const LATEST_PAUSE_ITEM = `(SELECT d.status FROM desk_items d
-   WHERE d.subject_key = 'merge_check_paused:' || l.project_id || ':' || l.repo_id || ':' || l.branch
+/** The status of a lane's newest pause item (null: the lane has none). `org` is the SQL of the lane's org id. */
+const latestPauseItem = (org: string) => `(SELECT d.status FROM desk_items d
+   WHERE d.org_id = ${org}
+     AND d.subject_key = 'merge_check_paused:' || l.project_id || ':' || l.repo_id || ':' || l.branch
    ORDER BY d.created_at DESC LIMIT 1)`;
 
 /**
@@ -1168,7 +1374,7 @@ async function resumeOrphanedPauses(ctx: Ctx): Promise<void> {
   const paused = await rows(
     ctx.pool,
     `SELECT l.project_id, l.repo_id, l.branch, p.org_id FROM merge_check_lanes l JOIN projects p ON p.id = l.project_id
-      WHERE l.paused AND ${LATEST_PAUSE_ITEM} <> 'open'`,
+      WHERE l.paused AND ${latestPauseItem('p.org_id')} <> 'open'`,
   );
   for (const p of paused) {
     const lane: Lane = { orgId: p.org_id, projectId: p.project_id, repoId: p.repo_id, branch: p.branch };
@@ -1176,43 +1382,133 @@ async function resumeOrphanedPauses(ctx: Ctx): Promise<void> {
       await lockLane(tx, lane.repoId, lane.branch);
       const cur = await one(
         tx,
-        `SELECT l.paused, ${LATEST_PAUSE_ITEM} AS item FROM merge_check_lanes l
+        `SELECT l.paused, ${latestPauseItem('$4::uuid')} AS item FROM merge_check_lanes l
           WHERE l.project_id=$1 AND l.repo_id=$2 AND l.branch=$3`,
-        [lane.projectId, lane.repoId, lane.branch],
+        [lane.projectId, lane.repoId, lane.branch, lane.orgId],
       );
       if (cur?.paused && cur.item && cur.item !== 'open') await ctx.store.append([laneResumed(lane)], { tx });
     });
   }
 }
 
-/** One Desk item per lane when the lane pauses (DevOps fixes the service or raises the limit; the answer resumes it). */
-function pausedDeskItem(lane: Lane, why: string): AppendInput[] {
-  const deskItemId = randomUUID();
+export type PauseCause = 'not_run' | 'limit' | 'no_workstation';
+
+const MAX_LISTED_CARDS = 20;
+
+/** The lane's pause events: `MergeCheckLanePaused` with its cause, and its one Desk item. */
+async function pauseLaneEvents(
+  tx: Tx,
+  lane: Lane,
+  cause: PauseCause,
+  note: string,
+  body?: string,
+): Promise<AppendInput[]> {
   return [
-    {
-      streamId: streamId.desk(deskItemId),
-      event: {
-        type: 'DeskItemCreated',
-        payload: {
-          deskItemId,
-          kind: 'escalation',
-          subkind: MERGE_CHECK_PAUSED_SUBKIND,
-          subjectKey: pausedSubjectKey(lane),
-          title: `The merge check of ${lane.branch} is paused`,
-          body: `${why}. The waiting cards stay in the queue; nothing lands untested. Fix the merge-check service on the workstation (or raise its limit), then resume.`,
-          options: [{ id: 'fixed', label: 'It is fixed: test again' }],
-          blocking: false,
-          pinned: false,
-          projectId: lane.projectId,
-          affectedCardIds: [],
-          askedBy: { kind: 'system' },
-          data: { mergeCheck: { repoId: lane.repoId, branch: lane.branch } },
-        },
-      } as AppendInput['event'],
-      actor: SYSTEM_ACTOR,
-      scope: projectScope(lane.orgId, lane.projectId),
-    },
+    event(lane, 'MergeCheckLanePaused', {
+      projectId: lane.projectId,
+      repoId: lane.repoId,
+      branch: lane.branch,
+      reason: note.slice(0, 500),
+      cause,
+    }),
+    ...(await ensurePauseItem(tx, lane, cause, body ?? pausedBody(note))),
   ];
+}
+
+const pausedBody = (why: string) =>
+  `${why}. The waiting cards stay in the queue; nothing lands untested. Fix the merge-check service on the workstation (or raise its limit), then resume.`;
+
+/**
+ * One open Desk item per lane (DevOps fixes the service or raises the limit; the answer resumes it). An open item with
+ * the same cause stays as it is (no repeat on every sweep); one with another cause is replaced by an up-to-date one.
+ */
+async function ensurePauseItem(tx: Tx, lane: Lane, cause: PauseCause, body: string): Promise<AppendInput[]> {
+  const subjectKey = pausedSubjectKey(lane);
+  const open = await openPauseItem(tx, lane);
+  const out: AppendInput[] = [];
+  if (open) {
+    if (open.cause === cause) return [];
+    out.push(resolveItem(lane, open.id, 'Replaced by an up-to-date notice.'));
+  }
+  const deskItemId = randomUUID();
+  out.push({
+    streamId: streamId.desk(deskItemId),
+    event: {
+      type: 'DeskItemCreated',
+      payload: {
+        deskItemId,
+        kind: 'escalation',
+        subkind: MERGE_CHECK_PAUSED_SUBKIND,
+        subjectKey,
+        title:
+          cause === 'no_workstation'
+            ? `The merge check of ${lane.branch} waits for a workstation`
+            : `The merge check of ${lane.branch} is paused`,
+        body,
+        options: [{ id: 'fixed', label: 'It is fixed: test again' }],
+        blocking: false,
+        pinned: false,
+        projectId: lane.projectId,
+        affectedCardIds: [],
+        askedBy: { kind: 'system' },
+        data: { mergeCheck: { repoId: lane.repoId, branch: lane.branch, cause } },
+      },
+    } as AppendInput['event'],
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(lane.orgId, lane.projectId),
+  });
+  return out;
+}
+
+/** The lane's open pause item and its cause (null: an item written before causes were recorded). */
+async function openPauseItem(
+  tx: Queryable,
+  lane: Lane,
+): Promise<{ id: string; cause: string | null } | null> {
+  const open = await openItemForSubject(tx, lane.orgId, pausedSubjectKey(lane));
+  if (!open) return null;
+  const item = await one(tx, 'SELECT data FROM desk_items WHERE id=$1', [open.id]);
+  return { id: open.id, cause: (item?.data?.mergeCheck?.cause as string | undefined) ?? null };
+}
+
+const resolveItem = (lane: Lane, deskItemId: string, note: string): AppendInput => ({
+  streamId: streamId.desk(deskItemId),
+  event: {
+    type: 'DeskItemResolved',
+    payload: { deskItemId, resolution: 'acknowledged', note, by: { kind: 'system' } },
+  },
+  actor: SYSTEM_ACTOR,
+  scope: projectScope(lane.orgId, lane.projectId),
+});
+
+const WORKSTATION_BACK_NOTE =
+  'The workstation offers the merge check again; the waiting cards are tested now.';
+
+/**
+ * Held cards are told on the Desk (one item per lane, cause no_workstation); when nothing in the lane can move the lane
+ * pauses too. Once nothing is held any more, the item is resolved.
+ */
+async function tellBlocked(ctx: Ctx, tx: Tx, lane: Lane, state: LaneBlockage): Promise<void> {
+  if (state.blocked.length === 0) {
+    const open = await openPauseItem(tx, lane);
+    if (open?.cause === 'no_workstation')
+      await ctx.store.append([resolveItem(lane, open.id, WORKSTATION_BACK_NOTE)], { tx });
+    return;
+  }
+  const wsIds = [...new Set(state.blocked.map((e) => e.workstation_id as string))];
+  const wss = await rows(tx, 'SELECT id, name FROM workstations WHERE id = ANY($1::uuid[])', [wsIds]);
+  const names = wsIds.map((id) => wss.find((w) => w.id === id)?.name ?? 'a removed workstation').join(', ');
+  const refs = state.blocked.map((e) => e.card_ref as string);
+  const listed =
+    refs.slice(0, MAX_LISTED_CARDS).join(', ') +
+    (refs.length > MAX_LISTED_CARDS ? ` and ${refs.length - MAX_LISTED_CARDS} more` : '');
+  const repo = await one(tx, 'SELECT name FROM project_repos WHERE id=$1', [lane.repoId]);
+  const note = `${names} is offline or no longer offers the merge check (${MERGE_CHECK_CAPABILITY}); waiting: ${listed}`;
+  const body = `The merge check queue of ${repo?.name ?? 'the repository'} on ${lane.branch} cannot go on with ${listed}: ${names} is offline or no longer offers the merge check (${MERGE_CHECK_CAPABILITY}). A card branch is only on its home workstation, so no other workstation can test these cards. Nothing lands untested. When ${names} is back with the merge-check service, the lane goes on by itself and this item closes.`;
+  const events = state.canMove
+    ? await ensurePauseItem(tx, lane, 'no_workstation', body)
+    : await pauseLaneEvents(tx, lane, 'no_workstation', note, body);
+  if (events.length) await ctx.store.append(events, { tx });
 }
 
 /** A failure on the base: one fix card per suite (the post-merge bug-card rule), once per base tree. */
@@ -1529,7 +1825,7 @@ async function dispatchLanding(
       { err, batchId: batch.id, cardRefs: open.map((e) => e.card_ref) },
       'merge-check landing could not be requested',
     );
-    const out = landingNotRequestedEvents(lane, open, errorText(err));
+    const out = await landingNotRequestedEvents(tx, lane, open, errorText(err));
     await ctx.store.append(out.events, { tx });
     await exec(tx, 'RELEASE SAVEPOINT merge_check_landing');
     return out.paused ? null : 'advance';
@@ -1670,11 +1966,12 @@ async function heldEntries(tx: Tx, entries: Row[]): Promise<Dropped[]> {
 }
 
 /** The landing of a green batch could not be requested: every card waits again, counted as a run that did not happen. */
-function landingNotRequestedEvents(
+async function landingNotRequestedEvents(
+  tx: Tx,
   lane: Lane,
   open: Row[],
   why: string,
-): { events: AppendInput[]; paused: boolean } {
+): Promise<{ events: AppendInput[]; paused: boolean }> {
   const note = `the landing could not be requested: ${why}`.slice(0, 500);
   const attempts = Math.max(0, ...open.map((e) => Number(e.attempts ?? 0))) + 1;
   const events = open.map((e) =>
@@ -1688,16 +1985,7 @@ function landingNotRequestedEvents(
     }),
   );
   const paused = attempts >= MERGE_CHECK_NOT_RUN_MAX;
-  if (paused)
-    events.push(
-      event(lane, 'MergeCheckLanePaused', {
-        projectId: lane.projectId,
-        repoId: lane.repoId,
-        branch: lane.branch,
-        reason: note,
-      }),
-      ...pausedDeskItem(lane, note),
-    );
+  if (paused) events.push(...(await pauseLaneEvents(tx, lane, 'not_run', note)));
   return { events, paused };
 }
 
@@ -1894,15 +2182,22 @@ export async function applyMergeCheckProgress(
 // ------------------------------------------------------------------------------------------------ sweep
 
 /**
- * Restart and stuck jobs: a running batch past its deadline did not run (its entries go back with their places); a
- * landing whose command failed or expired, or whose answer was not applied, is sent again with the same payload. Then
- * every lane advances.
+ * Restart and stuck jobs: a running batch past its deadline, or whose job was never picked up, did not run (its entries
+ * go back with their places); a landing whose command failed or expired, or whose answer was not applied, is sent again
+ * with the same payload. A lane paused for want of a workstation goes on when one is back. Then every lane advances,
+ * and an entry that made no progress for a long time is reported once, whatever the cause.
  */
 export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
   const now = ctx.clock.now();
+  // A job counts as never picked up only when its command was never handed out (no sent_at): a reconnect puts a sent
+  // command back to pending with its old expiry while the runner keeps the job running, and that job is still in progress.
   const stale = await rows(
     ctx.pool,
-    `SELECT b.id, b.command_id FROM merge_check_batches b WHERE b.status='running' AND b.deadline_at < $1`,
+    `SELECT b.id, b.command_id, b.deadline_at < $1 AS late FROM merge_check_batches b
+      WHERE b.status='running'
+        AND (b.deadline_at < $1
+             OR EXISTS (SELECT 1 FROM runner_commands c WHERE c.id = b.command_id AND c.status='pending'
+                         AND c.sent_at IS NULL AND c.expires_at < $1))`,
     [now.toISOString()],
   );
   for (const b of stale) {
@@ -1914,7 +2209,7 @@ export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
       cmd?.payload ?? { job: { jobId: b.id } },
       false,
       null,
-      'the merge check passed its deadline',
+      b.late ? 'the merge check passed its deadline' : 'the workstation did not pick up the merge check job',
     );
   }
   const landings = await rows(
@@ -1938,5 +2233,137 @@ export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
   }
   deliver(ctx, sent);
   await resumeOrphanedPauses(ctx);
+  await resumeReturnedLanes(ctx);
   await advanceLanes(ctx);
+  await reportStalledEntries(ctx);
+}
+
+/**
+ * A lane paused because no workstation could run its waiting cards goes on by itself, without the owner, once one of
+ * them is back (or none is held any more); its Desk item is resolved.
+ */
+async function resumeReturnedLanes(ctx: Ctx): Promise<void> {
+  const paused = await rows(
+    ctx.pool,
+    `SELECT l.project_id, l.repo_id, l.branch, p.org_id FROM merge_check_lanes l JOIN projects p ON p.id = l.project_id
+      WHERE l.paused AND l.pause_cause = 'no_workstation'`,
+  );
+  for (const p of paused) {
+    const lane: Lane = { orgId: p.org_id, projectId: p.project_id, repoId: p.repo_id, branch: p.branch };
+    try {
+      await withAppendTx(ctx.pool, async (tx) => {
+        await lockLane(tx, lane.repoId, lane.branch);
+        const cur = await one(
+          tx,
+          'SELECT paused, pause_cause FROM merge_check_lanes WHERE project_id=$1 AND repo_id=$2 AND branch=$3',
+          [lane.projectId, lane.repoId, lane.branch],
+        );
+        if (!cur?.paused || cur.pause_cause !== 'no_workstation') return;
+        const open = await rows(
+          tx,
+          `SELECT * FROM merge_check_entries WHERE project_id=$1 AND repo_id=$2 AND branch=$3
+              AND status IN ('queued','testing','green','landing') ORDER BY position`,
+          [lane.projectId, lane.repoId, lane.branch],
+        );
+        const state = await laneBlockage(
+          open,
+          open.filter((e) => e.status === 'queued'),
+          availability(tx, ctx.clock.now()),
+        );
+        if (state.blocked.length && !state.canMove) return;
+        const item = await openPauseItem(tx, lane);
+        await ctx.store.append(
+          [laneResumed(lane), ...(item ? [resolveItem(lane, item.id, WORKSTATION_BACK_NOTE)] : [])],
+          { tx },
+        );
+      });
+    } catch (err) {
+      ctx.log.warn({ err, lane }, 'merge-check lane not resumed');
+    }
+  }
+}
+
+export const MERGE_CHECK_STALLED_SUBKIND = 'merge_check_stalled';
+
+const stalledSubjectKey = (entryId: string) => `merge_check_stalled:${entryId}`;
+
+/**
+ * The backstop: an open entry whose lane made no progress for `MERGE_CHECK_STALL_MS` is reported once on the Desk,
+ * whatever the cause (a paused lane has its own item; a job inside its deadline is progress). Reported again only after
+ * it moved and stalled again; the item closes once the entry moves or leaves the queue. Only Desk events are written.
+ */
+async function reportStalledEntries(ctx: Ctx): Promise<void> {
+  const now = ctx.clock.now();
+  const stalled = await rows(
+    ctx.pool,
+    `SELECT e.*, p.org_id AS project_org_id FROM merge_check_entries e JOIN projects p ON p.id = e.project_id
+      WHERE e.status IN ('queued','testing','green','landing')
+        AND NOT EXISTS (SELECT 1 FROM merge_check_lanes l
+                         WHERE l.project_id=e.project_id AND l.repo_id=e.repo_id AND l.branch=e.branch AND l.paused)
+        AND NOT EXISTS (SELECT 1 FROM merge_check_batches b
+                         WHERE b.project_id=e.project_id AND b.repo_id=e.repo_id AND b.branch=e.branch
+                           AND b.status='running' AND b.deadline_at > $1)
+        AND (SELECT max(x.progress_at) FROM merge_check_entries x
+              WHERE x.project_id=e.project_id AND x.repo_id=e.repo_id AND x.branch=e.branch) < $2
+      ORDER BY e.position`,
+    [now.toISOString(), new Date(now.getTime() - MERGE_CHECK_STALL_MS).toISOString()],
+  );
+  const hours = Math.round(MERGE_CHECK_STALL_MS / 3_600_000);
+  for (const e of stalled) {
+    const lane = laneOfRow({ ...e, org_id: e.project_org_id });
+    try {
+      await withAppendTx(ctx.pool, async (tx) => {
+        const subjectKey = stalledSubjectKey(e.id);
+        const last = await anyItemForSubject(tx, lane.orgId, subjectKey);
+        if (last && (last.status === 'open' || new Date(e.progress_at) <= new Date(last.created_at))) return;
+        const ws = await one(tx, 'SELECT name FROM workstations WHERE id=$1', [e.workstation_id]);
+        await raiseOrCoalesce(
+          ctx,
+          {
+            subjectKey,
+            orgId: lane.orgId,
+            kind: 'alert',
+            subkind: MERGE_CHECK_STALLED_SUBKIND,
+            title: `${e.card_ref} has made no merge-check progress for ${hours} hours`,
+            body: `${e.card_ref} waits in the merge check queue of ${lane.branch} (status ${e.status}) and nothing in its lane moved for ${hours} hours.${e.note ? ` Last note: ${e.note}.` : ''} Home workstation: ${ws?.name ?? 'unknown'}. Nothing lands untested; this item closes by itself once the entry moves.`,
+            projectId: lane.projectId,
+            cardId: e.card_id,
+            data: { mergeCheck: { repoId: lane.repoId, branch: lane.branch, entryId: e.id } },
+            actor: SYSTEM_ACTOR,
+            scope: projectScope(lane.orgId, lane.projectId),
+          },
+          { tx },
+        );
+      });
+    } catch (err) {
+      ctx.log.warn({ err, entryId: e.id }, 'merge-check stall not reported');
+    }
+  }
+  // an entry that moved again or left the queue: its stall item closes
+  const moved = await rows(
+    ctx.pool,
+    `SELECT d.id, d.org_id, d.project_id FROM desk_items d
+      WHERE d.subkind=$1 AND d.status='open'
+        AND NOT EXISTS (SELECT 1 FROM merge_check_entries e
+                         WHERE d.subject_key = 'merge_check_stalled:' || e.id
+                           AND e.status IN ('queued','testing','green','landing') AND e.progress_at <= d.created_at)`,
+    [MERGE_CHECK_STALLED_SUBKIND],
+  );
+  if (moved.length)
+    await ctx.store.append(
+      moved.map((d) => ({
+        streamId: streamId.desk(d.id),
+        event: {
+          type: 'DeskItemResolved',
+          payload: {
+            deskItemId: d.id,
+            resolution: 'acknowledged',
+            note: 'The merge check of this card moved again.',
+            by: { kind: 'system' },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: projectScope(d.org_id, d.project_id),
+      })) as AppendInput[],
+    );
 }

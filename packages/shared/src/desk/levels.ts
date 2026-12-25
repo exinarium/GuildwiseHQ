@@ -163,6 +163,7 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   ledger_conflict: 'notice',
   order_escalation: 'notice',
   video_thumbnail_unverified: 'notice', // THUMBNAIL_NOTICE_SUBKIND (server)
+  merge_check_stalled: 'notice', // MERGE_CHECK_STALLED_SUBKIND (server)
   [PHASE_DESK_SUBKIND.done]: 'notice',
   [PHASE_DESK_SUBKIND.results]: 'notice',
   [REPORT_DESK_SUBKIND.baReport]: 'notice',
