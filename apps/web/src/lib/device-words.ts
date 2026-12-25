@@ -84,4 +84,42 @@ export const DEVICE_WORDS = {
   passkeyCancelled: 'The passkey prompt was cancelled or timed out.',
   signInPasskey: 'Sign in with a passkey',
   codeLabel: 'Code to scan with your phone',
+
+  // Apple Watch answers (a Shortcut with a key per watch).
+  watch: {
+    title: 'Apple Watch answers',
+    sub: 'Answer routine decisions on your Apple Watch with the Guildwise Shortcut. Anything that needs your passkey stays on your phone.',
+    add: 'Add Apple Watch answers',
+    onIphone: 'Do this on your iPhone',
+    onIphoneHint: 'Adding the watch needs a passkey. Add your phone first, then open this page on it.',
+    sheetTitle: 'Add Apple Watch answers',
+    label: 'Name of the watch',
+    defaultLabel: (firstName: string) => `${firstName}'s Apple Watch`,
+    confirm: "Confirm it's you",
+    secretTitle: 'Your watch key',
+    secretHint: 'Shown once. Paste it into the Shortcut when it asks for the watch key.',
+    copy: 'Copy watch key',
+    copied: 'Copied. The key leaves the clipboard and this page in 60 seconds.',
+    clipboardWarning:
+      'Universal Clipboard may share it with your other Apple devices signed in to the same Apple account.',
+    install: 'Install the Guildwise Shortcut',
+    waiting: 'Waiting for your watch… Run the Shortcut once on your watch.',
+    connected: (label: string) => `${label} is connected · routine decisions only`,
+    advice:
+      'Keep a passcode and wrist detection on. A watch must be personal: anyone wearing it can answer routine decisions.',
+    row: (label: string) => `${label} · Shortcut · routine decisions only`,
+    rowNothing: (label: string) => `${label} · Shortcut · Nothing: just tell me`,
+    lastUsed: (date: string) => `last used ${date}`,
+    neverUsed: 'not used yet',
+    ends: (date: string) => `ends ${date}`,
+    ended: 'Ended: renew it to answer from your watch again.',
+    renew: 'Renew',
+    renewed: (date: string) => `Renewed: it now ends ${date}.`,
+    remove: 'Remove',
+    removeTitle: 'Remove this watch?',
+    removeBody:
+      'The watch key stops at once. Answers it gave in the last 30 seconds are not sent. You can add the watch again later.',
+    removed: 'Watch removed',
+    done: 'Done',
+  },
 } as const;
