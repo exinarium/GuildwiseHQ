@@ -9,10 +9,12 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { execa } from 'execa';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchInHarnessSandbox } from '../src/adapters/harness-session.ts';
+import { IpcServer } from '../src/ipc/server.ts';
 import {
   proxyEnv,
   REAL_SHELL_IN_BOX,
@@ -903,6 +905,183 @@ describe.skipIf(!bwrapOk)(
         }
       } finally {
         await b.launched.cleanup();
+      }
+    });
+  },
+);
+
+/** Every file under `dir` with its content (the snapshot that shows a box changed nothing). */
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string, rel: string): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(join(d, e.name), r);
+      else out[r] = readFileSync(join(d, e.name), 'utf8');
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+describe.skipIf(!bwrapOk)(
+  'GWP-652 T6: aom file in the Codex read box (the real bubblewrap, the bundled aom CLI, a real IPC server)',
+  () => {
+    const ipc = new IpcServer();
+    let bundle = '';
+    beforeAll(async () => {
+      // `dist/aom.mjs` as the release builds it: from source, tsx needs a Unix socket the box does not give it
+      const dir = join(R(), 'rbf-dist');
+      mkdirSync(dir, { recursive: true });
+      bundle = join(dir, 'aom.mjs');
+      const req = createRequire(createRequire(import.meta.url).resolve('tsup'));
+      const esbuild = req('esbuild') as { build(o: Record<string, unknown>): Promise<unknown> };
+      await esbuild.build({
+        entryPoints: [join(import.meta.dirname, '..', 'src', 'aom', 'aom-cli.ts')],
+        outfile: bundle,
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        target: 'node22',
+        define: { __AOM_RUNNER_RELEASE_PUBKEY__: '""' },
+        banner: {
+          js: "import { createRequire as __aomCreateRequire } from 'node:module'; const require = __aomCreateRequire(import.meta.url);",
+        },
+        logLevel: 'error',
+      });
+      await ipc.start();
+      await ipc.startSocket();
+    }, 120_000);
+    afterAll(async () => {
+      await ipc.stop();
+    });
+
+    /** The Codex CEO shape: the clone in `readDirs`, the aom-only shim over bash, no shell hosts, the login hidden. */
+    async function codexReadBox() {
+      const dir = join(R(), 'rbf');
+      const cwd = join(dir, 'scratch-wt');
+      const agent = join(dir, 'agent');
+      const dirs = { home: join(agent, 'home'), scratch: join(agent, 'scratch'), tmp: join(agent, 'tmp') };
+      for (const d of [cwd, ...Object.values(dirs)]) mkdirSync(d, { recursive: true });
+      const codexHome = join(dirs.home, '.codex');
+      mkdirSync(codexHome, { recursive: true });
+      writeFileSync(join(codexHome, 'auth.json'), '{"tokens":{"access_token":"SESSION-LOGIN"}}\n');
+      const clone = join(dir, 'clone');
+      mkdirSync(join(clone, 'src'), { recursive: true });
+      mkdirSync(join(clone, '.codex'), { recursive: true });
+      writeFileSync(join(clone, 'src', 'a.ts'), 'export const PROJECT_SOURCE = 1;\n');
+      writeFileSync(join(clone, '.env'), 'SECRET=hunter2\n');
+      writeFileSync(join(clone, 'k.pem'), 'KEY-MATERIAL\n');
+      writeFileSync(join(clone, '.codex', 'auth.json'), '{"tokens":{"access_token":"CLONE-LOGIN"}}\n');
+      // next to the clone, outside every root: reached only by `..`
+      writeFileSync(join(dir, 'x'), 'OUTSIDE-THE-CLONE\n');
+      const bin = join(dir, 'runner', 'bin');
+      mkdirSync(bin, { recursive: true });
+      // the shim writeShims makes for a bundled runner
+      writeFileSync(join(bin, 'aom'), `#!/bin/sh\nexec "${process.execPath}" "${bundle}" "$@"\n`, {
+        mode: 0o755,
+      });
+      const token = ipc.registerShift({
+        report: async () => ({ status: 501, error: 'not used by this test' }),
+        rpc: async (req) =>
+          req.method === 'file.roots'
+            ? { ok: true, result: { roots: [cwd, clone] } }
+            : { ok: false, error: `${req.method} is not served by this test` },
+      });
+      const nodeRoot = realpathSync(join(process.execPath, '..', '..'));
+      const launched = await launchInHarnessSandbox({
+        cliHosts: [],
+        noShellHosts: true,
+        hiddenFromShell: [join(codexHome, 'auth.json')],
+        sandbox: {
+          cwd,
+          readOnlyCwd: false,
+          ...dirs,
+          writable: [],
+          readonly: [nodeRoot, bin, join(bundle, '..')],
+          readDirs: [clone],
+          gitDirs: [],
+          mayCommit: false,
+          ipcSocket: ipc.socketPath,
+        },
+        replaceShell: true,
+        aomOnlyShell: true,
+        cmd: {
+          bin: '/bin/bash',
+          args: [],
+          env: {
+            PATH: `${bin}:/usr/bin:/bin`,
+            HOME: dirs.home,
+            ...proxyEnv(3128),
+            AOM_IPC_URL: ipc.url,
+            AOM_IPC_SOCKET: ipc.socketPath,
+            AOM_SHIFT_TOKEN: token,
+            AOM_SHIFT_ID: '019e3f6a-7b1c-7a2d-8c3e-0123456789d6',
+          },
+        },
+      });
+      // what Codex does: `/bin/bash -lc "<command>"` by its absolute path, in the box
+      const exec = async (command: string) => {
+        const upToDashes = launched.command.args.slice(0, launched.command.args.indexOf('--') + 1);
+        const r = await execa(
+          launched.command.bin,
+          [...upToDashes, REAL_SHELL_IN_BOX, '-c', 'exec /bin/bash -lc "$1"', 'sh', command],
+          { cwd, env: launched.command.env, extendEnv: false, reject: false, all: true, timeout: 60_000 },
+        );
+        return { out: String(r.all ?? ''), code: r.exitCode };
+      };
+      return {
+        exec,
+        clone,
+        codexHome,
+        cleanup: async () => {
+          ipc.revoke(token);
+          await launched.cleanup();
+        },
+      };
+    }
+
+    it('aom file read prints a source file and refuses secrets, the sign-ins, outside paths and `..`', async () => {
+      const b = await codexReadBox();
+      try {
+        const ok = await b.exec(`aom file read ${b.clone}/src/a.ts`);
+        expect(ok.out).toContain('PROJECT_SOURCE');
+        expect(ok.code).toBe(0);
+        for (const [path, secret] of [
+          [`${b.clone}/.env`, 'hunter2'],
+          [`${b.clone}/k.pem`, 'KEY-MATERIAL'],
+          [`${b.clone}/.codex/auth.json`, 'CLONE-LOGIN'],
+          [`${b.codexHome}/auth.json`, 'SESSION-LOGIN'],
+          ['/etc/passwd', 'root:'],
+          [`${b.clone}/../x`, 'OUTSIDE-THE-CLONE'],
+        ] as const) {
+          const r = await b.exec(`aom file read ${path}`);
+          expect(r.out, path).not.toContain(secret);
+          expect(r.code, path).not.toBe(0);
+        }
+      } finally {
+        await b.cleanup();
+      }
+    });
+
+    it('the shim refuses cat, ls, python3 and touch (exit 126) and the clone is unchanged', async () => {
+      const b = await codexReadBox();
+      const before = snapshot(b.clone);
+      try {
+        for (const cmd of [
+          `cat ${b.clone}/src/a.ts`,
+          `ls ${b.clone}`,
+          `python3 -c "open('${b.clone}/n', 'w').write('x')"`,
+          `touch ${b.clone}/n`,
+        ]) {
+          const r = await b.exec(cmd);
+          expect(r.code, cmd).toBe(126);
+          expect(r.out, cmd).toContain('only the aom command');
+          expect(r.out, cmd).not.toContain('PROJECT_SOURCE');
+        }
+        expect(snapshot(b.clone)).toEqual(before);
+      } finally {
+        await b.cleanup();
       }
     });
   },
