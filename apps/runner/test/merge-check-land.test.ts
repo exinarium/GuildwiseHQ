@@ -166,6 +166,47 @@ describe('landChain (mergecheck.land)', () => {
     expect(originMain(repo)).toBe(base);
   });
 
+  it('stops at a card whose branch carries a cancelled card commit; nothing is pushed', async () => {
+    const repo = makeRepo();
+    const a = await card(repo, 1);
+    const b = await card(repo, 2);
+    const base = originMain(repo);
+    const tree = testedTree(repo, base, [a.sha, b.sha]);
+    const carrying: ChainCard = {
+      ...b,
+      input: { ...b.input, payload: { ...b.input.payload, excludedCommits: [{ sha: b.sha, ref: 'TOY-9' }] } },
+    };
+    const r = await landChain({ baseSha: base, tree, cards: [a, carrying] });
+    expect(r.firstIndex).toBe(1);
+    expect(r.cards).toHaveLength(1);
+    expect(r.cards[0]?.ok).toBe(false);
+    expect(r.cards[0]?.error).toMatch(/carries commit .* of cancelled TOY-9/);
+    expect(originMain(repo)).toBe(base);
+  });
+
+  it('stops at a card still built on another card branch; nothing is pushed', async () => {
+    const repo = makeRepo();
+    const a = await card(repo, 1);
+    const b = await card(repo, 2);
+    const base = originMain(repo);
+    const tree = testedTree(repo, base, [a.sha, b.sha]);
+    const stacked: ChainCard = {
+      ...b,
+      input: {
+        ...b.input,
+        payload: {
+          ...b.input.payload,
+          stack: { baseCardRef: 'TOY-1', baseSha: a.sha },
+        },
+      },
+    };
+    const r = await landChain({ baseSha: base, tree, cards: [a, stacked] });
+    expect(r.firstIndex).toBe(1);
+    expect(r.cards[0]?.ok).toBe(false);
+    expect(r.cards[0]?.error).toMatch(/is built on TOY-1's branch/);
+    expect(originMain(repo)).toBe(base);
+  });
+
   it('refuses a chain that mixes working branches', async () => {
     const repo = makeRepo();
     const a = await card(repo, 1);
