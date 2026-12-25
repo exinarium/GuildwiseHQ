@@ -70,10 +70,10 @@ export const devopsProjectors: Record<string, Projector> = {
     if (a) {
       await exec(
         tx,
-        `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at)
-         VALUES ($1,$2,$3,$4,NULL,'devops',NULL,'starting',$5,$6,false,$7)
+        `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at, reserved)
+         VALUES ($1,$2,$3,$4,NULL,'devops',NULL,'starting',$5,$6,false,$7,$8)
          ON CONFLICT (id) DO NOTHING`,
-        [p.shiftId, a.org_id, p.agentId, p.workstationId, a.runtime, a.model, e.createdAt],
+        [p.shiftId, a.org_id, p.agentId, p.workstationId, a.runtime, a.model, e.createdAt, p.reserved === true],
       );
     }
     await exec(tx, `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3 WHERE id=$1`, [
