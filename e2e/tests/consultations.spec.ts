@@ -348,9 +348,15 @@ test('an agent limited to project A cannot be consulted about project B; an agen
   ).toMatchObject({ status: 400, code: 'question_required' });
 });
 
-test('a group an agent asked for stays pending: no shift starts, no desk item is made, and the deadline is 15 minutes out', async () => {
-  const desk = async () => (await q<any>('SELECT count(*)::int AS n FROM desk_items WHERE org_id=$1', [orgId]))[0].n;
-  const deskBefore = await desk();
+test('a group an agent asked for, with no active Ada, falls back to the first colleague named: one two-party consultation, group_not_approved, no desk item', async () => {
+  // the runner's own first-time alerts are not part of the flow
+  const deskRows = async () =>
+    q<any>(
+      `SELECT id, kind, subkind, title FROM desk_items
+        WHERE org_id=$1 AND subkind <> 'workstation_local_step' ORDER BY created_at`,
+      [orgId],
+    );
+  const before = await deskRows();
   const opened = openConsultation({
     orgId,
     askerKind: 'agent',
@@ -367,17 +373,29 @@ test('a group an agent asked for stays pending: no shift starts, no desk item is
     `SELECT status, approval_status, kind, approval_deadline_at - opened_at AS wait FROM consultations WHERE id=$1`,
     [id],
   );
-  expect(c).toMatchObject({ status: 'open', approval_status: 'pending', kind: 'group' });
-  // give the running dispatcher a few ticks: while pending it starts no consult shift and no turn
-  await new Promise((r) => setTimeout(r, 8_000));
-  expect(await q('SELECT id FROM shifts WHERE consultation_id=$1', [id])).toEqual([]);
+  expect(c).toMatchObject({ approval_status: expect.stringMatching(/pending|fallback/), kind: 'group' });
+  // this organization has no active Ada: the running server's sweep falls the group back to the first colleague named
+  const fell = await waitFor(
+    'the group falls back',
+    async () =>
+      (await q<any>('SELECT status, approval_status, end_reason FROM consultations WHERE id=$1', [id]))[0],
+    (r) => r?.approval_status === 'fallback',
+    60_000,
+  );
+  expect(fell).toMatchObject({ status: 'ended', end_reason: 'group_not_approved' });
+  const fallbacks = await q<any>(
+    `SELECT f.kind, f.asker_agent_id, (SELECT array_agg(agent_id) FROM consultation_answerers WHERE consultation_id=f.id) AS answerers
+       FROM consultations f WHERE f.fallback_of=$1`,
+    [id],
+  );
+  expect(fallbacks).toHaveLength(1);
+  expect(fallbacks[0]).toMatchObject({ asker_agent_id: builderId, answerers: [architectId] });
+  expect(fallbacks[0].kind).not.toBe('group');
+  // the group itself ran no turn, and nothing reached the desk or the owner
   expect(
     await q(`SELECT id FROM consultation_turns WHERE consultation_id=$1 AND kind<>'question'`, [id]),
   ).toEqual([]);
-  expect(await desk()).toBe(deskBefore);
-  expect(
-    (await q<any>('SELECT status, approval_status FROM consultations WHERE id=$1', [id]))[0],
-  ).toMatchObject({ status: 'open', approval_status: 'pending' });
+  expect(await deskRows()).toEqual(before);
 });
 
 test('the open limit of the organization holds: past maxOpenPerOrg a new consultation is refused', async () => {
