@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
@@ -97,6 +98,19 @@ const advanceClock = async (advanceMs: number) => {
   expect(res.ok).toBeTruthy();
 };
 
+/** True while a shift of the card is still held by the runner (a persisted shift file names the card's worktree). */
+const runnerHolds = (ref: string) => {
+  const dir = `${HOME}/active-shifts`;
+  if (!existsSync(dir)) return false;
+  return readdirSync(dir).some((f) => readFileSync(`${dir}/${f}`, 'utf8').includes(`/${ref}"`));
+};
+const waitRunnerFree = (ref: string) =>
+  waitFor(
+    `the runner no longer holds a shift of ${ref}`,
+    async () => runnerHolds(ref),
+    (held) => !held,
+  );
+
 const git = (dir: string, ...args: string[]) =>
   execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
 const isAncestor = (dir: string, a: string, b: string) =>
@@ -159,25 +173,23 @@ async function stackedPair(title: string, bMock?: Record<string, string[]>) {
 }
 
 /** The open decision of B, answered "rebuild". */
-async function chooseRebuild(
-  A: { ref: string; id: string },
-  B: { ref: string; id: string },
-  builtOn: string,
-) {
+async function chooseRebuild(B: { ref: string; id: string }, builtOn: string) {
   const open = await waitFor(
     `${B.ref} has an open decision`,
     () => decisionsOf(B.id),
     (d) => d.length === 1 && d[0]?.state === 'open',
   );
   expect(open[0]?.built_on_sha).toBe(builtOn);
-  const w = await waitFor(
-    `${B.ref} waits for the decision`,
-    () => waitOf(B.ref),
-    (x) => x?.on.some((l) => l.awaited === 'decision') === true,
+  // a claimed card shows no wait line, so the desk item comes from the database
+  const item = await waitFor(
+    `${B.ref} has its desk item`,
+    () =>
+      q<{ id: string }>(`SELECT id FROM desk_items WHERE subkind='dependency_cancelled' AND card_id=$1`, [
+        B.id,
+      ]),
+    (r) => r.length === 1,
   );
-  const line = w!.on.find((l) => l.awaited === 'decision')!;
-  expect(line.ref).toBe(A.ref);
-  await answerRebuild(line.deskItemId!);
+  await answerRebuild(item[0]!.id);
 }
 
 test.beforeAll(async () => {
@@ -247,6 +259,8 @@ test('A is cancelled and rebuild is chosen: the branch of B is rebuilt without t
     (c) => c?.stage === 'test' && c.status === 'queued',
   );
   const wt = stacked.worktree_path!;
+  // B's review shift is over on the runner too, so the rebuild is not answered as busy
+  await waitRunnerFree(B.ref);
   const aCommits = commitsOf(wt, stacked.stack_base_sha!, A.ref);
   expect(aCommits, "A's commits on B's branch").toContain(stacked.stack_base_sha);
   const oldHead = stacked.head_sha!;
@@ -260,7 +274,7 @@ test('A is cancelled and rebuild is chosen: the branch of B is rebuilt without t
 
   const cancel = await api.post(`/api/cards/${A.ref}/cancel`, { data: { reason: 'No longer needed' } });
   expect(cancel.status(), await cancel.text()).toBe(200);
-  await chooseRebuild(A, B, stacked.stack_base_sha!);
+  await chooseRebuild(B, stacked.stack_base_sha!);
 
   const done = await waitFor(
     `${B.ref} rebuilt`,
@@ -404,7 +418,7 @@ test('the runner answers busy: not asked again at once; the next retry pass asks
 
   const cancel = await api.post(`/api/cards/${A.ref}/cancel`, { data: { reason: 'No longer needed' } });
   expect(cancel.status(), await cancel.text()).toBe(200);
-  await chooseRebuild(A, B, inReview.stack_base_sha!);
+  await chooseRebuild(B, inReview.stack_base_sha!);
 
   // the runner answered, and the answer was busy: the request stays pending, nothing was rebuilt
   const cmds = await waitFor(
