@@ -44,6 +44,8 @@ export const BrowserChatSendSchema = z.object({
   /** The CEO chat's model switch: this choice applies to this message, or (modelScope 'thread') to the whole conversation. */
   model: ModelChoiceSchema.optional(),
   modelScope: z.enum(['message', 'thread']).optional(),
+  /** "Send again" on a message that was not answered: the id of that message (same thread, same author). */
+  resendOf: z.uuid().optional(),
 });
 export const BrowserChatCancelSchema = z.object({ type: z.literal('chat.cancel'), threadId: z.uuid() });
 export const BrowserShiftWatchSchema = z.object({ type: z.literal('shift.watch'), shiftId: z.uuid() });
@@ -115,7 +117,16 @@ export const BrowserChatErrorSchema = z.object({
   type: z.literal('chat.error'),
   threadId: z.uuid(),
   reason: z.string(),
+  /** The turn ended without an answer and is not retried: the thread holds the notice under the message. */
+  notAnswered: z.boolean().optional(),
+  /** The owner's message that was not answered. */
+  messageId: z.uuid().optional(),
   ...SessionTurnTag,
+});
+/** The reply was cut off before anything was done: the same message is being answered again (once). */
+export const BrowserChatRetryingSchema = z.object({
+  type: z.literal('chat.retrying'),
+  threadId: z.uuid(),
 });
 /** A session turn changed state (queued, started, requeued, failed): the session page refreshes its turn list. */
 export const BrowserSessionTurnSchema = z.object({
@@ -157,6 +168,7 @@ export const ServerToBrowserSchema = z.discriminatedUnion('type', [
   BrowserChatDoneSchema,
   BrowserChatQueuedSchema,
   BrowserChatErrorSchema,
+  BrowserChatRetryingSchema,
   BrowserSessionTurnSchema,
   BrowserDiscoveryUpdatedSchema,
   PresenceSchema,
