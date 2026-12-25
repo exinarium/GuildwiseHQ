@@ -674,7 +674,12 @@ test('a test that also fails on the working branch without the card: the card la
   expect(dLast.tested.base).toBe(moved);
   expect(git(paths.origin, 'rev-parse', 'main^{tree}').trim()).toBe(dLast.tested.tree);
   // the entry is marked landed right after the card's own finalize result is applied
-  await waitFor('the entry of d is landed', () => entries(d.id), (r) => r[0]?.status === 'landed', 30_000);
+  await waitFor(
+    'the entry of d is landed',
+    () => entries(d.id),
+    (r) => r[0]?.status === 'landed',
+    30_000,
+  );
   const dThread = await waitFor(
     'the not-its-fault note on the first card',
     () => thread(d.id),
@@ -705,7 +710,12 @@ test('a test that also fails on the working branch without the card: the card la
   await waitCard(e.ref, 'done', (x) => x?.status === 'done', 180_000);
   expect(onOrigin(e.ref)).toBe(true);
   // the entry is marked landed right after the card's own finalize result is applied
-  await waitFor('the entry of e is landed', () => entries(e.id), (r) => r[0]?.status === 'landed', 30_000);
+  await waitFor(
+    'the entry of e is landed',
+    () => entries(e.id),
+    (r) => r[0]?.status === 'landed',
+    30_000,
+  );
   await waitFor(
     'the not-its-fault note on the second card',
     () => thread(e.id),
