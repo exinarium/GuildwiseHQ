@@ -50,6 +50,7 @@ import {
   prepRunEnded,
   storedChangelogResult,
 } from './docs-prep-changelog.ts';
+import { type PhaseTasksOutcome, phaseTasksFinisher } from './docs-prep-finishers.ts';
 
 /**
  * Release prep tasks (design GWP-92 5.4/5.7, GWP-134): work inside a prep step that an agent does in a `release_prep`
@@ -154,24 +155,7 @@ export async function phaseTasks(
   );
 }
 
-/** What finishing the last task of a phase writes on its row; the step module decides (videos: the authored slugs). */
-export type PhaseTasksOutcome = {
-  state: 'passed' | 'failed';
-  error?: string;
-  report?: Record<string, unknown>;
-};
-export type PhaseTasksFinisher = (
-  tx: Queryable,
-  run: Row,
-  repoId: string,
-  tasks: Row[],
-) => Promise<PhaseTasksOutcome>;
-
-const finishers = new Map<string, PhaseTasksFinisher>();
-/** Registered by the step modules (`videos/author`). */
-export function registerPhaseTasksFinisher(key: string, f: PhaseTasksFinisher): void {
-  finishers.set(key, f);
-}
+export type { PhaseTasksFinisher, PhaseTasksOutcome } from './docs-prep-finishers.ts';
 
 /** The phase's row finishes once none of its tasks is open; then the run goes on. */
 async function afterTaskFinished(ctx: Ctx, tx: Tx, task: Row): Promise<void> {
@@ -185,7 +169,7 @@ async function afterTaskFinished(ctx: Ctx, tx: Tx, task: Row): Promise<void> {
     [task.run_id, task.repo_id, task.step, task.phase],
   );
   if (row?.state !== 'running') return;
-  const finisher = finishers.get(`${task.step}/${task.phase}`);
+  const finisher = phaseTasksFinisher(`${task.step}/${task.phase}`);
   const out: PhaseTasksOutcome = finisher
     ? await finisher(tx, run, task.repo_id, round)
     : round.every((t) => t.status === 'done')
