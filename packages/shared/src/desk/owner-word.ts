@@ -63,6 +63,8 @@ export interface OwnerWordGateFacts {
   resolution: string;
   /** For a `ceo_recommendation`: the reserved key of its stored action (server row). */
   reservedKey?: OwnerReservedKey | null | undefined;
+  /** D1 as the server reads it; defaults to `OWNER_WORD_MAY_APPROVE_BOUND_MERGES`. */
+  mayApproveBoundMerges?: boolean | undefined;
 }
 
 export type OwnerWordGate =
@@ -118,7 +120,9 @@ export function ownerWordGate(f: OwnerWordGateFacts): OwnerWordGate {
       if (!PASSKEY_BOUND_SUBKINDS.has(subkind)) return { ok: true };
       // A "no" on a bound merge changes no code; a "yes" is D1.
       if (f.resolution !== 'approved') return { ok: true };
-      return OWNER_WORD_MAY_APPROVE_BOUND_MERGES ? { ok: true, boundMerge: true } : refuse('merge_passkey');
+      return (f.mayApproveBoundMerges ?? OWNER_WORD_MAY_APPROVE_BOUND_MERGES)
+        ? { ok: true, boundMerge: true }
+        : refuse('merge_passkey');
     case 'release':
       // A test release the floor leaves open: this path stays stricter (owner's point a).
       return refuse('production_release');

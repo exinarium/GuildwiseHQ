@@ -570,6 +570,12 @@ async function closeLockedItemIn(
   const passkeyApproval =
     item.subkind !== 'approval_step' && !ownerWordBound && requiresPasskey(item, resolution);
   if (passkeyApproval) await assertBoundVersion(tx, item, opts.proof, release);
+  // The commit Ada showed must still be the card's head, checked under the card's lock as the passkey's version is.
+  if (ownerWordBound) {
+    const head = await one(tx, 'SELECT head_sha FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
+    if (!head?.head_sha || head.head_sha !== opts.ownerWordBoundSha)
+      throw conflict('stale', 'the code changed after it was shown: show it again');
+  }
   // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
   if (item.subkind === 'ceo_recommendation') {
     if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')

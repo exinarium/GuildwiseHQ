@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   anchorOk,
   choiceInWords,
+  OWNER_WORD_MAY_APPROVE_BOUND_MERGES,
   OWNER_WORD_REFUSAL_TEXT,
   type OwnerWordCategory,
   type OwnerWordChoice,
@@ -258,6 +259,7 @@ export async function carryOutOwnerWord(
     data: item.data,
     dismissOnlyCloses: dismissOnlyCloses(item),
     resolution,
+    mayApproveBoundMerges: OWNER_WORD_MAY_APPROVE_BOUND_MERGES,
   });
   if (!gate.ok)
     return refuse(
@@ -394,6 +396,12 @@ export async function carryOutOwnerWord(
 
 /** The resolution a choice makes on this item. */
 function resolutionOf(item: Row, choice: OwnerWordChoice): string {
+  // An approval step is asked as a question with Approve / Send back; it is decided on its card, never answered.
+  if (item.subkind === 'approval_step') {
+    if (choice === 'approve' || choice === 'option:approve') return 'approved';
+    if (choice === 'reject' || choice === 'option:send_back') return 'rejected';
+    return 'dismissed';
+  }
   const isQuestion = item.kind === 'question' || item.kind === 'escalation';
   if (isQuestion) return choice === 'dismiss' ? 'dismissed' : 'answered';
   if (choice === 'approve' || choice.startsWith('option:') || choice === 'answer') return 'approved';

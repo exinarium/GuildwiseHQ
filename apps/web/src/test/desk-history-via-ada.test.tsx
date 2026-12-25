@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UserBubble } from '../components/chat/AgentTurn.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { DeskHistory } from '../pages/desk/DeskHistory.tsx';
 
@@ -65,5 +66,16 @@ describe("Desk history: a decision Ada carried out on the owner's word", () => {
     expect(
       within(screen.getByTestId(`desk-history-${U(2)}`)).queryByTestId('desk-history-via-ada'),
     ).toBeNull();
+  });
+});
+
+describe("the owner's message in the conversation", () => {
+  it('is the target of the link: #message-<id>', () => {
+    const { container } = render(
+      <ul>
+        <UserBubble body="Postgres please" anchorId={U(5)} />
+      </ul>,
+    );
+    expect(container.querySelector(`#message-${U(5)}`)?.textContent).toContain('Postgres please');
   });
 });
