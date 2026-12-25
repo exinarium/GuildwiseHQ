@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY } from '@aom/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ACTIONS } from '../src/ceo/actions.ts';
 import {
   advanceLanes,
@@ -566,6 +566,82 @@ describe('merge check queue', () => {
       card.id,
     ]);
     expect(msgs.map((m) => m.body).join('\n')).toMatch(/x\.test\.ts[\s\S]*full log: expected 1 to be 2/);
+  });
+
+  describe('on a server clock ahead of wall time (the test clock moved forward)', () => {
+    const AHEAD_MS = 10 * 3600_000;
+    beforeEach(() => ctx().clock.setOffset(AHEAD_MS));
+    afterEach(() => ctx().clock.setOffset(0));
+    /** A stamp written from the server clock: at or after the moment the clock was read before the action. */
+    const onServerClock = (stamp: Date | string, before: Date) =>
+      expect(new Date(stamp).getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
+
+    it('the arming job is timed on the server clock: the sweep does not end it before it is sent', async () => {
+      const before = ctx().clock.now();
+      const { from } = await finalize('Arming on the server clock');
+      const base = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+      const [batch] = await q(`SELECT kind, status, requested_at, deadline_at FROM merge_check_batches`);
+      expect(batch).toMatchObject({ kind: 'base', status: 'running' });
+      onServerClock(batch.requested_at, before);
+      expect(new Date(batch.deadline_at).getTime()).toBeGreaterThan(before.getTime());
+
+      await sweepMergeCheck(ctx());
+      expect((await q(`SELECT status FROM merge_check_batches`))[0].status).toBe('running');
+      const [cmd] = await q(`SELECT status, last_error FROM runner_commands WHERE id=$1`, [base.commandId]);
+      expect(cmd.last_error).toBeNull();
+      expect(cmd.status).not.toBe('failed');
+
+      // green: the lane arms as it does at wall time
+      await applyMergeCheckResult(
+        ctx(),
+        w.workstationId,
+        base.commandId,
+        base.payload,
+        true,
+        result(base.payload.job.jobId, []),
+      );
+      expect((await q('SELECT armed FROM merge_check_lanes'))[0].armed).toBe(true);
+    });
+
+    it('a queued card and the red verdict that sends it back are stamped on the server clock', async () => {
+      await armLane();
+      await q(
+        `INSERT INTO merge_check_base_results (project_id, repo_id, branch, base_tree, suite_key, failing, source_batch_id)
+         SELECT $1,$2,branch,$3,'other','[]',gen_random_uuid() FROM merge_check_lanes`,
+        [w.projectId, w.repoId, 'e'.repeat(40)],
+      );
+      const before = ctx().clock.now();
+      const { card, from } = await finalize('Red on the server clock');
+      const [queued] = await q('SELECT queued_at FROM merge_check_entries WHERE card_id=$1', [card.id]);
+      onServerClock(queued.queued_at, before);
+      const run = (await r.waitFor('command', (f) => f.command === 'mergecheck.run', 5000, from)) as any;
+      const mine = [{ ref: card.ref, commit: run.payload.job.merges[0].commit }];
+      await sweepMergeCheck(ctx());
+      expect((await q(`SELECT status FROM merge_check_batches`))[0].status).toBe('running');
+      await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
+        ...result(run.payload.job.jobId, mine, ['apps/server/test/x.test.ts']),
+      });
+      const confirm = (await r.waitFor(
+        'command',
+        (f) => f.command === 'mergecheck.run' && f.commandId !== run.commandId,
+        5000,
+        from,
+      )) as any;
+      await applyMergeCheckResult(
+        ctx(),
+        w.workstationId,
+        confirm.commandId,
+        confirm.payload,
+        true,
+        result(confirm.payload.job.jobId, mine, ['apps/server/test/x.test.ts']),
+      );
+      expect((await cardRow(card.id)).stage).toBe('build');
+      const [failed] = await q(
+        `SELECT payload FROM events WHERE type='MergeCheckFailed' AND payload->>'cardId'=$1`,
+        [card.id],
+      );
+      onServerClock(failed.payload.at, before);
+    });
   });
 
   it('(g) a batch past its deadline goes back to the queue and is sent again; a late answer is ignored', async () => {

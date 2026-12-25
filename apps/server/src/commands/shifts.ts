@@ -1092,6 +1092,7 @@ export async function applyShiftReport(
         action: payloadData.action,
         note: report.note,
         checklist: RequirementChecklistSchema.safeParse(payloadData.checklist).data,
+        now: ctx.clock.now(),
       });
       if (!fin.ok) return { accepted: false, error: fin.error };
       mains = fin.events;

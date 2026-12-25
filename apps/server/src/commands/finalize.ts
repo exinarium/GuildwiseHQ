@@ -610,7 +610,7 @@ export async function finalizeTail(
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; by: string },
   text: (waiver: 'large' | 'high_risk' | 'involvement' | null) => string,
-  opts: { expectedSha?: string | undefined } = {},
+  opts: { expectedSha?: string | undefined; now: Date },
 ): Promise<{
   state: 'awaiting_approval' | 'running' | 'checking';
   deskItemId: string | null;
@@ -649,17 +649,17 @@ export async function finalizeTail(
             text: text(waiver),
             expectedSha: opts.expectedSha,
           },
-          new Date(),
+          opts.now,
         )),
         ...involvement,
       ],
     };
-  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, opts);
+  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, {
+    expectedSha: opts.expectedSha,
+  });
   const routeNote = route.mode === 'direct' ? route.note : null;
   // the lane's first job on the working branch alone goes to the same workstation; once green, cards wait for the check
-  const arming = route.arm
-    ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, new Date())
-    : [];
+  const arming = route.arm ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, opts.now) : [];
   return {
     state: 'running',
     deskItemId: null,
@@ -822,7 +822,7 @@ export async function requestFinalize(
       { requestedBy: user.id, actor: userActor(user.id), by: user.displayName },
       (waiver) =>
         `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
-      { expectedSha: check.expectedSha },
+      { expectedSha: check.expectedSha, now: ctx.clock.now() },
     );
     events.push(...tail.events);
     await ctx.store.append(events, { tx });
@@ -1176,7 +1176,7 @@ export async function resolveRequirementGapIn(
     action,
     { requestedBy: user.id, actor: userActor(user.id), by: who },
     (waiver) => `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
-    { expectedSha: check.expectedSha },
+    { expectedSha: check.expectedSha, now: ctx.clock.now() },
   );
   await ctx.store.append([...events, ...tail.events], { tx });
   return tail.workstationId ?? null;

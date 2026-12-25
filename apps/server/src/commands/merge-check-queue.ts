@@ -260,9 +260,10 @@ async function cancelLeftJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<
         [batch.entry_ids],
       )
     : [];
-  const left = await movedAwayEvents(tx, lane, entries);
+  const now = ctx.clock.now();
+  const left = await movedAwayEvents(tx, lane, entries, now);
   if (left.events.length === 0) return null;
-  const at = ctx.clock.now().toISOString();
+  const at = now.toISOString();
   const events: AppendInput[] = [
     event(lane, 'MergeCheckBatchFinished', {
       batchId: batch.id,
@@ -316,12 +317,14 @@ async function nextLaneJob(ctx: Ctx, tx: Tx, lane: Lane, key: string[]): Promise
   if (open.some((e) => e.status === 'landing')) return null;
   // the service merges a card by its full commit id: an entry without one cannot be tested, so it never lands
   const untestable = open.filter((e) => e.status === 'queued' && !FULL_SHA.test(String(e.card_sha ?? '')));
-  if (untestable.length) await ctx.store.append(await untestableEvents(tx, lane, untestable), { tx });
+  if (untestable.length)
+    await ctx.store.append(await untestableEvents(tx, lane, untestable, ctx.clock.now()), { tx });
   // a card moved out of the merge check (back to Build, blocked, by hand) leaves the queue before it is tested
   const left = await movedAwayEvents(
     tx,
     lane,
     open.filter((e) => e.status === 'queued' && !untestable.includes(e)),
+    ctx.clock.now(),
   );
   if (left.events.length) await ctx.store.append(left.events, { tx });
   const queued = open.filter((e) => e.status === 'queued' && !untestable.includes(e) && !left.ids.has(e.id));
@@ -371,6 +374,7 @@ async function movedAwayEvents(
   tx: Tx,
   lane: Lane,
   entries: Row[],
+  now: Date,
 ): Promise<{ ids: Set<string>; events: AppendInput[] }> {
   const ids = new Set<string>();
   const events: AppendInput[] = [];
@@ -384,7 +388,7 @@ async function movedAwayEvents(
       )
     ).map((r) => r.id),
   );
-  const at = new Date().toISOString();
+  const at = now.toISOString();
   for (const e of entries) {
     if (checking.has(e.card_id)) continue;
     ids.add(e.id);
@@ -401,9 +405,9 @@ async function movedAwayEvents(
 }
 
 /** Entries whose head is not a full commit id leave the queue; the card stays in Finalize with the reason. */
-async function untestableEvents(tx: Tx, lane: Lane, entries: Row[]): Promise<AppendInput[]> {
+async function untestableEvents(tx: Tx, lane: Lane, entries: Row[], now: Date): Promise<AppendInput[]> {
   const out: AppendInput[] = [];
-  const at = new Date().toISOString();
+  const at = now.toISOString();
   for (const e of entries) {
     const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id])) as Row;
     out.push(
@@ -867,7 +871,9 @@ async function onBatchResult(
       break;
     case 'fail': {
       const e = open.find((x) => x.id === step.entryId) as Row;
-      events.push(...(await failedEvents(tx, lane, batch, e, step.failing, step.baseFailing, result, open)));
+      events.push(
+        ...(await failedEvents(tx, lane, batch, e, step.failing, step.baseFailing, result, open, at)),
+      );
       break;
     }
     case 'conflict': {
@@ -1096,6 +1102,7 @@ async function failedEvents(
   baseFailing: SuiteFailing[],
   result: RunResult,
   open: Row[],
+  at: string,
 ): Promise<AppendInput[]> {
   const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [e.card_id])) as Row;
   const note = reworkNote(
@@ -1123,7 +1130,7 @@ async function failedEvents(
             .slice(0, 20)
             .map((f) => ({ suite: f.suite.slice(0, 60), failing: f.failing.slice(0, 60) })),
           reworkNote: note.slice(0, 20000),
-          at: new Date().toISOString(),
+          at,
         },
       },
       actor: SYSTEM_ACTOR,
