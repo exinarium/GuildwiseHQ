@@ -13,6 +13,7 @@ import {
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { E2E_DIR, IN_AGENT_SESSION, paths, ROOT } from './env.ts';
+import { withWaitBudget } from './wait-budget.ts';
 
 /**
  * Runner processes started by the tests (pair + start). The default runner (`paths.runnerData`) is the one the M1
@@ -234,12 +235,14 @@ export async function runnerConnected(api: ApiGet): Promise<boolean> {
  */
 export async function stopRunnerAndWait(api: ApiGet, timeoutMs = 30_000): Promise<void> {
   killRunner('SIGTERM');
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!(await runnerConnected(api))) return;
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error('timed out waiting for the runner to disconnect');
+  await withWaitBudget(timeoutMs, async () => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!(await runnerConnected(api))) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error('timed out waiting for the runner to disconnect');
+  });
 }
 
 /** Global teardown: every runner any spec started. */

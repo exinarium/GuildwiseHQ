@@ -3,6 +3,7 @@ import { type APIRequestContext, expect, test } from '@playwright/test';
 import { q, waitFor } from '../../support/db.ts';
 import { E2E_DIR } from '../../support/env.ts';
 import { stepUp } from '../../support/step-up.ts';
+import { withWaitBudget } from '../../support/wait-budget.ts';
 import { makeRemote, type Remote } from '../fixtures/remotes.ts';
 import { ApprovalsPage, type PageState } from '../support/approvals-page.ts';
 import {
@@ -272,13 +273,15 @@ test('[B1] with the box available an install request asks ONCE to leave the box;
   // Install on from this machine's own page (with the passkey touch): the request goes back in the queue by itself (a yes for
   // the changed job is asked for if the runner needs one)
   expect((await page.changeWithPasskey({ action: 'devops.install', on: true })).status).toBe(200);
-  const deadline = Date.now() + 120_000;
   let status = '';
-  while (Date.now() < deadline) {
-    status = (await devopsRequestRow(req))?.status ?? '';
-    if (TERMINAL(status)) break;
-    for (const w of await waitingFor((w) => w.kind !== 'vault.configure')) await page.approve(w.id);
-    await new Promise((r) => setTimeout(r, 400));
-  }
+  await withWaitBudget(120_000, async () => {
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      status = (await devopsRequestRow(req))?.status ?? '';
+      if (TERMINAL(status)) break;
+      for (const w of await waitingFor((w) => w.kind !== 'vault.configure')) await page.approve(w.id);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  });
   expect(status).toBe('done');
 });
