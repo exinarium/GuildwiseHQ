@@ -75,7 +75,7 @@ const itemFor = async (cardId: string) =>
       cardId,
       DEPENDENCY_CANCELLED_SUBKIND,
     ])
-  )[0];
+  )[0]!;
 
 const answer = (itemId: string, optionId: string, text = 'decided') =>
   answerDeskItem(ctx(), { ...owner(), email: 'o@x' } as never, itemId, {
@@ -202,7 +202,7 @@ describe('the options', () => {
     const { a, b2 } = await world();
     await cancel(a.id);
     await answer((await itemFor(b2.id)).id, 'rebuild');
-    const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0];
+    const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0]!;
     expect(cmd?.payload).toMatchObject({ cardId: b2.id, withoutSha: SHA_A, from: SHA_A });
     expect(await q('SELECT 1 FROM card_dependencies WHERE card_id=$1', [b2.id])).toHaveLength(0);
     // still held while the rebuild is pending, and the merge refuses
@@ -233,7 +233,7 @@ describe('the options', () => {
     const { a, b2 } = await world();
     await cancel(a.id);
     await answer((await itemFor(b2.id)).id, 'rebuild');
-    const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0];
+    const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0]!;
     await applyRebuildResult(ctx(), cmd.payload, true, { ok: false, error: 'git broke' });
     expect(
       (await q('SELECT rebuild_state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.rebuild_state,
