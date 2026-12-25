@@ -1,12 +1,19 @@
 import { DEPENDENCY_CANCELLED_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cancelCardIn } from '../src/commands/cards.ts';
-import { adaDecisionRefusal, applyRebuildResult } from '../src/commands/dependency-decisions.ts';
+import { cancelCardIn, patchCard, reopenCard } from '../src/commands/cards.ts';
+import {
+  adaDecisionRefusal,
+  applyRebuildResult,
+  dependencyCancelledAnswered,
+  excludedCommits,
+  rebuildRetryPass,
+} from '../src/commands/dependency-decisions.ts';
 import { answerDeskItem } from '../src/commands/desk.ts';
-import { orderGateRefusal } from '../src/commands/finalize.ts';
+import { orderGateRefusal, queueExecute } from '../src/commands/finalize.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { agentView, isCandidate } from '../src/dispatcher/candidates.ts';
 import { cardWorkability } from '../src/queries/workability.ts';
+import { toPublicCard } from '../src/routes/public-api/project-dto.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, markOnline, type World } from './helpers/world.ts';
 
@@ -289,5 +296,136 @@ describe("Ada's limits", () => {
         '',
       ),
     ).toBeNull();
+  });
+});
+
+describe('when the decision is no longer needed, or the runner does not answer', () => {
+  const user = () => ({ ...owner(), email: 'o@x' }) as never;
+
+  it('reopening the cancelled card closes the open decisions and their questions; the cards wait for it again', async () => {
+    await reset();
+    const { a, b1 } = await world();
+    await cancel(a.id);
+    await reopenCard(ctx(), user(), a.id, 'build', 'needed after all');
+    expect((await q('SELECT DISTINCT state FROM dependency_decisions WHERE card_id=$1', [b1.id])).map((r) => r.state)).toEqual([
+      'superseded',
+    ]);
+    expect((await itemFor(b1.id)).status).not.toBe('open');
+    const wk = (await cardWorkability(ctx(), [await cardRow(b1.id)])).get(b1.id);
+    expect(wk?.dependencyWait?.on).toEqual([expect.objectContaining({ ref: a.ref, awaited: 'landed' })]);
+  });
+
+  it('removing the cancelled card from the dependencies closes the decision; a card carrying its commit keeps it', async () => {
+    await reset();
+    const { a, b1, b2 } = await world();
+    await cancel(a.id);
+    await patchCard(ctx(), user(), b1.id, { dependencies: [] } as never);
+    await patchCard(ctx(), user(), b2.id, { dependencies: [] } as never);
+    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b1.id]))[0]?.state).toBe('superseded');
+    expect((await itemFor(b1.id)).status).not.toBe('open');
+    expect(await orderGateRefusal(ctx().pool, await cardRow(b1.id))).toBeNull();
+    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.state).toBe('open');
+    expect((await orderGateRefusal(ctx().pool, await cardRow(b2.id)))?.code).toBe('dependency_decision_open');
+  });
+
+  it('drop is refused for a card whose branch carries the cancelled commit; the question stays open', async () => {
+    await reset();
+    const { a, b2 } = await world();
+    await cancel(a.id);
+    // not offered on the desk, and refused by the option handler itself
+    const item = await itemFor(b2.id);
+    await expect(answer(item.id, 'drop')).rejects.toThrow(/not one of the item options/);
+    await expect(
+      withAppendTx(ctx().pool, (tx) =>
+        dependencyCancelledAnswered(ctx(), tx, item, 'drop', '', {} as never, { cancel: async () => {} }),
+      ),
+    ).rejects.toThrow(/carries/);
+    expect((await q('SELECT state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.state).toBe('open');
+  });
+
+  it('a rebuild the runner has not answered in 30 minutes is asked again', async () => {
+    await reset();
+    const { a, b2 } = await world();
+    await cancel(a.id);
+    await answer((await itemFor(b2.id)).id, 'rebuild');
+    expect(await rebuildRetryPass(ctx())).toBe(0);
+    await q(
+      `UPDATE dependency_decisions SET rebuild_requested_at = now() - interval '31 minutes' WHERE card_id=$1`,
+      [b2.id],
+    );
+    expect(await rebuildRetryPass(ctx())).toBe(1);
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).toHaveLength(2);
+    expect(await rebuildRetryPass(ctx())).toBe(0);
+  });
+
+  it("the cancelled card's commit is sent to the runner as excluded when the card is finalized", async () => {
+    await reset();
+    const { a, b2 } = await world();
+    await cancel(a.id);
+    await q(`UPDATE dependency_decisions SET state='decided', choice='rebuild', rebuild_state='done' WHERE card_id=$1`, [
+      b2.id,
+    ]);
+    await q(`UPDATE cards SET stack_base_card_id=NULL, stack_base_sha=NULL, stack_chain='{}' WHERE id=$1`, [b2.id]);
+    expect(await excludedCommits(ctx().pool, b2.id)).toEqual([{ sha: SHA_A, ref: a.ref }]);
+    await withAppendTx(ctx().pool, async (tx) => {
+      await queueExecute(tx, await cardRow(b2.id), 'merge' as never);
+    });
+    const cmd = (await q(`SELECT payload FROM runner_commands WHERE type='finalize.execute'`))[0]!;
+    expect(cmd.payload.excludedCommits).toEqual([{ sha: SHA_A, ref: a.ref }]);
+  });
+
+  it('the public card API carries on what the card waits and since when, and null when it does not wait', async () => {
+    await reset();
+    const { a, b1 } = await world();
+    const before = await toPublicCard(ctx(), w.owner.id, b1.id);
+    expect(before.waiting?.on).toEqual([expect.objectContaining({ ref: a.ref, awaited: 'landed', kind: 'code' })]);
+    await cancel(a.id);
+    const waiting = (await toPublicCard(ctx(), w.owner.id, b1.id)).waiting;
+    expect(waiting?.on).toEqual([
+      expect.objectContaining({ ref: a.ref, title: a.title, awaited: 'decision', deskItemId: (await itemFor(b1.id)).id }),
+    ]);
+    expect(Date.parse(waiting?.since ?? '')).not.toBeNaN();
+    await answer((await itemFor(b1.id)).id, 'drop');
+    expect((await toPublicCard(ctx(), w.owner.id, b1.id)).waiting).toBeNull();
+  });
+});
+
+describe('the board says a card waits exactly when the dispatcher holds it', () => {
+  it('across the dependency states (open, cancelled with a decision, decided, landed; needs the code or only the order)', async () => {
+    const states: { name: string; kind: 'code' | 'order'; setup: (a: string, b: string) => Promise<void> }[] = [
+      { name: 'open, needs the code', kind: 'code', setup: async () => {} },
+      { name: 'open, only the order', kind: 'order', setup: async () => {} },
+      {
+        name: 'cancelled, decision open',
+        kind: 'code',
+        setup: async (a) => {
+          await cancel(a);
+        },
+      },
+      {
+        name: 'cancelled, dropped',
+        kind: 'code',
+        setup: async (a, b) => {
+          await cancel(a);
+          await answer((await itemFor(b)).id, 'drop');
+        },
+      },
+      {
+        name: 'landed',
+        kind: 'code',
+        setup: async (a) => {
+          await q(`UPDATE cards SET status='done', stage='done', merged_into_working_at=now() WHERE id=$1`, [a]);
+        },
+      },
+    ];
+    for (const s of states) {
+      await reset();
+      const { t, a, b1 } = await world();
+      await q('UPDATE card_dependencies SET kind=$2 WHERE card_id=$1', [b1.id, s.kind]);
+      await s.setup(a.id, b1.id);
+      const held = !(await isCandidate(ctx().pool, await viewOf(t.builder.id), b1.id));
+      const wait = (await cardWorkability(ctx(), [await cardRow(b1.id)])).get(b1.id)?.dependencyWait;
+      expect({ state: s.name, waits: !!wait?.on.length }).toEqual({ state: s.name, waits: held });
+    }
   });
 });

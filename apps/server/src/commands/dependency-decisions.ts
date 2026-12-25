@@ -449,6 +449,65 @@ export async function dependencyCancelledAnswered(
   if (direct && choice !== 'drop' && deps.rebuild) await deps.rebuild(b, decision);
 }
 
+/**
+ * The open decisions that no longer need taking, closed with their desk question and a note on the card thread:
+ * `reopened`: the cancelled card was reopened (every dependent card waits for it again as before);
+ * `edited`: the dependent card's dependencies no longer name the cancelled card (`keep`: the ones it still names). A
+ * card whose branch carries the cancelled card's commit keeps its decision on an edit: its branch still has to be rebuilt.
+ */
+export async function supersedeDecisionEvents(
+  db: Queryable,
+  which: { cancelledCardId: string } | { cardId: string; keep: readonly string[] },
+  reason: 'reopened' | 'edited',
+  actor: AppendInput['actor'],
+  by: DeskActor,
+): Promise<AppendInput[]> {
+  const open =
+    'cancelledCardId' in which
+      ? await rows(
+          db,
+          `SELECT x.*, a.ref AS a_ref FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
+            WHERE x.cancelled_card_id = $1 AND x.state = 'open'`,
+          [which.cancelledCardId],
+        )
+      : await rows(
+          db,
+          `SELECT x.*, a.ref AS a_ref FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
+            WHERE x.card_id = $1 AND x.state = 'open' AND x.built_on_sha IS NULL
+              AND NOT (x.cancelled_card_id = ANY ($2::uuid[]))`,
+          [which.cardId, which.keep],
+        );
+  const out: AppendInput[] = [];
+  for (const x of open) {
+    const b = await one(db, 'SELECT * FROM cards WHERE id=$1', [x.card_id]);
+    if (!b) continue;
+    const scope = projectScope(b.org_id, b.project_id);
+    const why =
+      reason === 'reopened'
+        ? `${x.a_ref} was reopened: ${b.ref} waits for it as before`
+        : `${x.a_ref} was removed from ${b.ref}'s dependencies`;
+    out.push(
+      {
+        streamId: streamId.card(b.id),
+        event: { type: 'DependencyDecisionSuperseded', payload: { decisionId: x.id, cardId: b.id, reason } },
+        actor,
+        scope,
+      },
+      {
+        streamId: streamId.desk(x.id),
+        event: {
+          type: 'DeskItemResolved',
+          payload: { deskItemId: x.id, resolution: 'dismissed', note: `No decision needed: ${why}.`, by },
+        },
+        actor,
+        scope,
+      },
+      cardMessage(b, { kind: 'system' }, 'system', `The decision on cancelled ${x.a_ref} is no longer needed: ${why}.`),
+    );
+  }
+  return out;
+}
+
 /** The commits that may never land through card `cardId` (a cancelled card's commit its branch carried). */
 export async function excludedCommits(
   db: Queryable,
@@ -512,6 +571,42 @@ export async function requestBranchRebuild(
   );
   await enqueueRunnerCommand(tx, b.home_workstation_id, 'card.rebuild', payload as never);
   return true;
+}
+
+/** A rebuild the runner has not answered within this time is asked again (an offline runner, a lost answer). */
+export const REBUILD_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * Rebuilds asked more than REBUILD_TIMEOUT_MS ago and still unanswered are asked again (the card stays held meanwhile).
+ * Run by the dispatcher next to the build-ahead stack pass. Returns how many were asked again.
+ */
+export async function rebuildRetryPass(ctx: Ctx): Promise<number> {
+  const stale = new Date(ctx.clock.now().getTime() - REBUILD_TIMEOUT_MS);
+  const due = await rows<{ id: string }>(
+    ctx.pool,
+    `SELECT x.id FROM dependency_decisions x JOIN cards b ON b.id = x.card_id
+      WHERE x.rebuild_state = 'pending' AND x.rebuild_requested_at < $1
+        AND b.status NOT IN ('done','cancelled') AND b.claim_id IS NULL
+      ORDER BY x.rebuild_requested_at LIMIT 20`,
+    [stale],
+  );
+  let asked = 0;
+  for (const { id } of due) {
+    const again = await withAppendTx(ctx.pool, async (tx) => {
+      const decision = await one(
+        tx,
+        `SELECT * FROM dependency_decisions WHERE id=$1 AND rebuild_state='pending' AND rebuild_requested_at < $2
+           FOR UPDATE SKIP LOCKED`,
+        [id, stale],
+      );
+      if (!decision) return false;
+      const b = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [decision.card_id]);
+      if (!b) return false;
+      return requestBranchRebuild(ctx, tx, b, decision, SYSTEM_ACTOR);
+    });
+    if (again) asked++;
+  }
+  return asked;
 }
 
 /**

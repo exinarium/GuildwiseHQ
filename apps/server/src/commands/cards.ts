@@ -41,7 +41,7 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { assertOrder, currentPrerequisites, orderAuthor, orderNotes } from './card-order.ts';
 import { needsRepoScoping, singleRepoDefault } from './card-repo.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
-import { dependentsDecisionEvents } from './dependency-decisions.ts';
+import { dependentsDecisionEvents, supersedeDecisionEvents } from './dependency-decisions.ts';
 import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { integrationTestsDefault, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
 import { openLoopAlerts } from './loop-breaker.ts';
@@ -647,6 +647,16 @@ export async function patchCardIn(
         scope: projectScope(card.org_id, card.project_id),
       },
       ...orderThread,
+      // A cancelled card removed from the dependencies: its open decision is no longer needed.
+      ...(changes.dependencies
+        ? await supersedeDecisionEvents(
+            tx,
+            { cardId: card.id, keep: changes.dependencies },
+            'edited',
+            acting.actor ?? userActor(user.id),
+            { kind: 'user', userId: user.id },
+          )
+        : []),
     ],
     { tx },
   );
@@ -1034,6 +1044,14 @@ export async function reopenCard(
           ),
         );
     }
+    // A reopened cancelled card: the decisions its dependent cards waited for are no longer needed.
+    if (card.status === 'cancelled')
+      events.push(
+        ...(await supersedeDecisionEvents(tx, { cancelledCardId: card.id }, 'reopened', userActor(user.id), {
+          kind: 'user',
+          userId: user.id,
+        })),
+      );
     // A published research note is superseded by the reopen (the projector marks it); the manager is told what stays.
     const published = await one(
       tx,
