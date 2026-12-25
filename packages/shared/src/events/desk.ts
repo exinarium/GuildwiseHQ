@@ -18,6 +18,15 @@ export const OwnerWordMark = z.object({
 });
 export type OwnerWordMark = z.infer<typeof OwnerWordMark>;
 
+/** Decided by the owner from their Apple Watch (a direct answer, not the owner's word): the key, the prompt, the words. */
+export const WatchAnswerMark = z.object({
+  deviceKeyId: Id,
+  deviceLabel: z.string().max(80),
+  promptId: Id,
+  words: z.string().max(500),
+});
+export type WatchAnswerMark = z.infer<typeof WatchAnswerMark>;
+
 export const DeskItemKind = z.enum(['question', 'approval', 'escalation', 'alert', 'rating', 'tool']);
 export type DeskItemKind = z.infer<typeof DeskItemKind>;
 
@@ -139,6 +148,8 @@ export const deskEvents = [
         device: DeskDecisionDevice.optional(),
         /** Additive: answered on the owner's word, carried out by Ada. */
         ownerWord: OwnerWordMark.optional(),
+        /** Additive: answered by the owner from their watch. */
+        watch: WatchAnswerMark.optional(),
       })
       // The manager's answers always carry their ledger entry id (an agent's in the chain may predate it).
       .refine((p) => p.answeredBy.kind !== 'user' || p.ledgerEntryId !== undefined, {
@@ -220,6 +231,8 @@ export const deskEvents = [
       outside: OutsideMark.optional(),
       /** Additive: decided on the owner's word, carried out by Ada. */
       ownerWord: OwnerWordMark.optional(),
+      /** Additive: decided by the owner from their watch. */
+      watch: WatchAnswerMark.optional(),
     }),
   ),
   /** A dismissed-as-read item put back on the Desk (Restore, Undo). */

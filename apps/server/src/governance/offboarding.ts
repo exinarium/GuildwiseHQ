@@ -6,6 +6,7 @@ import { queueClear } from '../commands/org-provider-keys.ts';
 import { unlinkWorkstationIn } from '../commands/workstations.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 
@@ -287,6 +288,8 @@ export async function runOffboardingIn(
       WHERE user_id=$1 AND org_id=$2 AND state='pending'`,
     [userId, orgId],
   );
+  // The person's watch answer key for this organization ends (every time, not only for the last organization).
+  await revokeWatchKeysOf(tx, userId, { orgId }, 'offboarded');
   const signOut = last;
   if (signOut) await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
   if (last) {

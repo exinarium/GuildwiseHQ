@@ -13,6 +13,7 @@ import {
   type MarkDeskItemsReadResponse,
   type OutsideMark,
   type OwnerWordMark,
+  type WatchAnswerMark,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
   RECOMMENDABLE_CHOICES,
@@ -233,6 +234,7 @@ export async function answerDeskItem(
             unblockedCardIds: req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
             ...(req.keepBlockedUntil ? { keepBlockedUntil: req.keepBlockedUntil } : {}),
             ...(hooks.ownerWord ? { ownerWord: hooks.ownerWord } : {}),
+            ...(hooks.watch ? { watch: hooks.watch } : {}),
           },
         },
         actor: userActor(user.id),
@@ -407,6 +409,7 @@ export async function resolveDeskItem(
     outside: hooks.outside,
     ownerWord: hooks.ownerWord,
     ownerWordBoundSha: hooks.ownerWordBoundSha,
+    watch: hooks.watch,
     note: req.note,
     editedBody: req.editedBody,
     onDuplicate: req.onDuplicate,
@@ -468,6 +471,8 @@ interface CloseOptions {
   outside?: DeskTxHooks['outside'];
   ownerWord?: DeskTxHooks['ownerWord'];
   ownerWordBoundSha?: DeskTxHooks['ownerWordBoundSha'];
+  /** Decided by the owner from their watch: the closing event carries the mark (it never stands in for a passkey). */
+  watch?: DeskTxHooks['watch'];
   /** Finish anyway on a requirement gap: the key of the missing list the person decided on. */
   gapListKey?: string | undefined;
 }
@@ -493,6 +498,8 @@ export interface DeskTxHooks {
    * checked the target is the working branch). Stands in for the passkey on this path only.
    */
   ownerWordBoundSha?: string | undefined;
+  /** Answered by the owner from their watch (a direct answer): the event carries the mark. Never relaxes a passkey check. */
+  watch?: WatchAnswerMark | undefined;
 }
 
 async function closeItem(
@@ -832,6 +839,7 @@ async function closeLockedItemIn(
               ...(after.devopsAlways ? { scope: 'always' as const } : {}),
               ...(opts.outside ? { outside: opts.outside } : {}),
               ...(opts.ownerWord ? { ownerWord: opts.ownerWord } : {}),
+              ...(opts.watch ? { watch: opts.watch } : {}),
             },
           },
           actor: userActor(user.id),

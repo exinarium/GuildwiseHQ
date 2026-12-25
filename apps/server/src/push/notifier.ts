@@ -284,6 +284,27 @@ interface ApprovalRequest {
 }
 
 /** The push of a card approval to its approver, with the CEO's advice once recorded on its desk item. */
+/**
+ * The words input of a card approval push (the design gate included): the same input the watch shows for that approval.
+ * `d` is the approval's Desk item (its advice, its adviser and its stage), when there is one.
+ */
+export function approvalPushInput(
+  card: { ref: string; title: string },
+  stageId: string | null,
+  d: Row | null | undefined,
+): DeskPushInput {
+  return {
+    kind: 'approval',
+    subkind: 'approval_step',
+    title: card.title,
+    cardRef: card.ref,
+    cardTitle: card.title,
+    stageId: stageId ?? (d?.data as { stageId?: string } | null)?.stageId ?? null,
+    advice: (d?.ceo_recommendation as DeskPushInput['advice']) ?? null,
+    adviserName: (d?.ceo_name as string | null) ?? null,
+  };
+}
+
 async function pushApproval(ctx: Ctx, p: ApprovalRequest, actorUserId: string | null): Promise<void> {
   const c = await one(ctx.pool, 'SELECT ref, title, org_id FROM cards WHERE id=$1', [p.cardId]);
   if (!c) return;
@@ -294,16 +315,7 @@ async function pushApproval(ctx: Ctx, p: ApprovalRequest, actorUserId: string | 
         [p.deskItemId],
       )
     : null;
-  const words = deskPushText({
-    kind: 'approval',
-    subkind: 'approval_step',
-    title: c.title,
-    cardRef: c.ref,
-    cardTitle: c.title,
-    stageId: p.stageId ?? (d?.data as { stageId?: string } | null)?.stageId ?? null,
-    advice: (d?.ceo_recommendation as DeskPushInput['advice']) ?? null,
-    adviserName: (d?.ceo_name as string | null) ?? null,
-  });
+  const words = deskPushText(approvalPushInput(c as { ref: string; title: string }, p.stageId ?? null, d));
   await notifyUsers(ctx, [p.approverUserId], {
     category: 'owner_approvals',
     subject: `approval:${p.cardId}`,

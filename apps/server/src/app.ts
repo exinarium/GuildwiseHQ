@@ -164,6 +164,7 @@ import { guardApiV1Writes } from './routes/public-api-guard.ts';
 import { publicApiRunRoutes } from './routes/public-api-runs.ts';
 import { publicFormAdminRoutes } from './routes/public-forms-admin.ts';
 import { pushRoutes } from './routes/push.ts';
+import { watchRoutes } from './routes/watch.ts';
 import { qaRoutes } from './routes/qa.ts';
 import { relayIntegrationRoutes } from './routes/relay-integrations.ts';
 import { releaseDocsPrepRoutes } from './routes/release-docs-prep.ts';
@@ -754,6 +755,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
   await app.register(deviceRoutes(ctx));
+  await app.register(watchRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));

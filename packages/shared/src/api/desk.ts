@@ -540,6 +540,14 @@ export const viaAdaMessageLink = (v: Pick<DeskViaAda, 'threadId' | 'messageId'>)
 export const viaAdaLine = (ownerName: string, words: string): string =>
   `Decided by ${ownerName} via Ada: "${words}"`;
 
+/** The trace of a decision the owner gave from their Apple Watch: the words, the prompt it answered, the watch. */
+export const DeskViaWatchSchema = z.object({
+  words: z.string(),
+  promptId: z.uuid(),
+  deviceLabel: z.string(),
+});
+export type DeskViaWatch = z.infer<typeof DeskViaWatchSchema>;
+
 /** One line of "What you decided": a closed item the caller could act on, newest first. */
 export const DeskHistoryEntrySchema = z.object({
   id: z.uuid(),
@@ -571,6 +579,8 @@ export const DeskHistoryEntrySchema = z.object({
   restorable: z.boolean(),
   /** Decided on the owner's word, carried out by Ada: the owner's words and the message they came from. */
   viaAda: DeskViaAdaSchema.nullable().optional(),
+  /** Decided by the owner from their watch: the words, the prompt and the watch. */
+  viaWatch: DeskViaWatchSchema.nullable().optional(),
 });
 export type DeskHistoryEntry = z.infer<typeof DeskHistoryEntrySchema>;
 

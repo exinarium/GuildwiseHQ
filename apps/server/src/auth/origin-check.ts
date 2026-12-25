@@ -10,6 +10,8 @@ const EXEMPT_PREFIXES = [
   '/api/test/',
   // The agent API is authenticated by a Bearer key only and ignores session cookies, so there is nothing to forge.
   '/api/v1/',
+  // Bearer device key only, no cookie: the Apple Watch Shortcut's answers.
+  '/api/watch/v1/',
   // The mail provider's inbound webhook: no cookie, no Origin; the shared secret is the credential.
   '/api/inbound/mail/',
   // Incoming webhooks of automations (#14): no cookie, no Origin; the secret is the credential.

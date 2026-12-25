@@ -22,6 +22,7 @@ import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { completeCommand, enqueueRunnerCommand, failCommandFinal } from '../runner-gateway/commands-queue.ts';
@@ -331,6 +332,14 @@ export async function removePasskey(
       passkeyId,
       credentialId: p.credential_id,
     });
+    // A watch key issued with this approval passkey ends with it.
+    await revokeWatchKeysOf(
+      tx,
+      user.id,
+      { passkeyId, passkeyKind: 'approval' },
+      'passkey_removed',
+      ctx.clock.now(),
+    );
   });
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }

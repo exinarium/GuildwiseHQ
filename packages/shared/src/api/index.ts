@@ -66,5 +66,6 @@ export * from './threads.ts';
 export * from './tools.ts';
 export * from './value.ts';
 export * from './vaults.ts';
+export * from './watch.ts';
 export * from './workstation-holds.ts';
 export * from './workstations.ts';

@@ -58,8 +58,11 @@ export const governanceEvents = [
       /** The signed-in person who opened the link, when that was somebody else. */
       attemptedBy: Id.optional(),
       /** Where it was taken: the confirm page (absent on older events) or the notification button itself. */
-      channel: z.enum(['confirm_page', 'notification']).optional(),
-      /** The push subscription (device) that tapped, when known. */
+      channel: z.enum(['confirm_page', 'notification', 'watch']).optional(),
+      /** A watch answer: the prompt it answered and the words (verbatim, or `[tapped] <label>`). */
+      promptId: Id.optional(),
+      words: z.string().max(500).optional(),
+      /** The push subscription (device) that tapped, when known; for a watch answer, the watch key. */
       deviceId: Id.optional(),
       deviceLabel: z.string().max(80).optional(),
       /** The held answer (desk_pending_answers) this event is about. */
@@ -87,6 +90,42 @@ export const governanceEvents = [
       challengeId: Id.optional(),
       passkeyId: Id.optional(),
       workstationId: Id.optional(),
+    }),
+  ),
+  /** An Apple Watch answer key was issued with a passkey (the key itself is never in an event). Stream `user-<id>`. */
+  defineEvent(
+    'WatchKeyIssued',
+    z.object({
+      userId: Id,
+      orgId: Id,
+      keyId: Id,
+      label: z.string().max(80),
+      passkeyId: Id,
+      passkeyKind: z.enum(['sign_in', 'approval']),
+    }),
+  ),
+  /** A watch key was renewed with a passkey for another 30 days. */
+  defineEvent(
+    'WatchKeyRenewed',
+    z.object({ userId: Id, orgId: Id, keyId: Id, passkeyId: Id, expiresAt: z.iso.datetime() }),
+  ),
+  /** A watch key stopped working: removed by the person, replaced, expired, the alarm, or an account lock-down. */
+  defineEvent(
+    'WatchKeyRevoked',
+    z.object({
+      userId: Id,
+      orgId: Id,
+      keyId: Id,
+      reason: z.enum([
+        'owner',
+        'replaced',
+        'expired',
+        'alarm',
+        'passkey_removed',
+        'offboarded',
+        'account_locked',
+      ]),
+      why: z.string().max(200).optional(),
     }),
   ),
   /** A member was taken out of the organization and the offboarding checklist ran. */

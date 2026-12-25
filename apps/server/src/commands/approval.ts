@@ -19,6 +19,7 @@ import {
   OWNER_APPROVAL_REASON_TEXT,
   type OwnerApprovalReason,
   type OwnerWordMark,
+  type WatchAnswerMark,
   pathListText,
   resolveOutcome,
   type Stage,
@@ -356,7 +357,12 @@ export interface OwnerWordStepVia {
   withinTx?: ((tx: Tx) => Promise<void>) | undefined;
 }
 /** Who decides a step besides the approver themselves: Ada on her own (involvement), or Ada on the owner's word. */
-type StepVia = { agentId: string } | OwnerWordStepVia;
+/** The owner's own decision from their watch: the mark and the delivery's own record, in the same transaction. */
+export interface WatchStepVia {
+  watch: WatchAnswerMark;
+  withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+}
+type StepVia = { agentId: string } | OwnerWordStepVia | WatchStepVia;
 
 function resolveDeskEvent(
   card: Row,
@@ -365,6 +371,7 @@ function resolveDeskEvent(
   resolution: 'approved' | 'rejected',
   text: string,
   ownerWord?: OwnerWordMark,
+  watch?: WatchAnswerMark,
 ): AppendInput[] {
   if (!ap.deskItemId) return [];
   return [
@@ -378,6 +385,7 @@ function resolveDeskEvent(
           note: text,
           by: { kind: 'user', userId: by },
           ...(ownerWord ? { ownerWord } : {}),
+          ...(watch ? { watch } : {}),
         },
       },
       actor: userActor(by),
@@ -399,6 +407,7 @@ async function decide(
   let recommended: Row | undefined;
   const agentVia = via && 'agentId' in via ? via : undefined;
   const ownerWord = via && 'ownerWord' in via ? via : undefined;
+  const watchVia = via && 'watch' in via ? via : undefined;
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
     const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef, !!agentVia);
     const actor = agentVia ? agentActor(agentVia.agentId) : userActor(user.id);
@@ -519,6 +528,7 @@ async function decide(
               kind === 'approved' ? 'approved' : 'rejected',
               text || (kind === 'approved' ? 'Approved' : 'Sent back'),
               ownerWord?.ownerWord,
+              watchVia?.watch,
             )
           : []),
         ...(kind === 'sent_back' && text
@@ -547,6 +557,7 @@ async function decide(
       { tx },
     );
     if (ownerWord?.withinTx) await ownerWord.withinTx(tx);
+    if (watchVia?.withinTx) await watchVia.withinTx(tx);
     return undefined;
   });
   if (!stale && recommended)
@@ -591,6 +602,21 @@ export async function decideStepOnOwnersWord(
   via: OwnerWordStepVia,
 ): Promise<'stale' | undefined> {
   return decide(ctx, owner, idOrRef, kind, note, viewedSha, undefined, via);
+}
+
+/**
+ * The owner's decision at a design approval step, given from their watch (a direct answer): the owner's own path
+ * (approver check, the passkey check of a passkey-level step stays), with the watch mark on the closing event.
+ */
+export async function decideStepFromWatch(
+  ctx: Ctx,
+  owner: AuthSession['user'],
+  idOrRef: string,
+  kind: 'approved' | 'sent_back',
+  note: string,
+  via: WatchStepVia,
+): Promise<'stale' | undefined> {
+  return decide(ctx, owner, idOrRef, kind, note, undefined, undefined, via);
 }
 
 export async function approveStep(

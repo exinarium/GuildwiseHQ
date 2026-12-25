@@ -33,7 +33,7 @@ import type { CeoCall } from './gateway.ts';
 import { carryOutOwnerWord, ownerTurnOf, PRESENTATION_MAX_AGE_MS, recordPresentation } from './owner-word.ts';
 
 /** Items Ada reports elsewhere (her own permission asks, notices, reports, digests), never in "what needs me?". */
-const NOT_LISTED = ['ceo_permission', 'ceo_notice', 'ceo_report', 'digest'];
+export const NOT_LISTED = ['ceo_permission', 'ceo_notice', 'ceo_report', 'digest'];
 
 export interface DeskChatRequest {
   sub: 'waiting' | 'decide' | 'clarify' | 'leave';
