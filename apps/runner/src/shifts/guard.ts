@@ -1087,7 +1087,9 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
     const sha = input.baseFromOrigin
       ? input.baseSha
       : (stackTarget ??
-        (clone && input.baseBranch ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined) : undefined));
+        (clone && input.baseBranch
+          ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined)
+          : undefined));
     const touched = await netChangedFromBase(
       input.worktree,
       { sha, branch: input.baseBranch, local },

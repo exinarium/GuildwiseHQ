@@ -20,6 +20,8 @@ describe('worktree stack spec', () => {
 
   it('the protocol accepts only a full commit id', () => {
     expect(WorktreeSpecSchema.shape.stack.safeParse({ ...STACK, mergeOnto: 'working' }).success).toBe(false);
-    expect(WorktreeSpecSchema.shape.stack.safeParse({ ...STACK, mergeOnto: 'b'.repeat(12) }).success).toBe(false);
+    expect(WorktreeSpecSchema.shape.stack.safeParse({ ...STACK, mergeOnto: 'b'.repeat(12) }).success).toBe(
+      false,
+    );
   });
 });

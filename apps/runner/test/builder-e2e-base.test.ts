@@ -201,7 +201,8 @@ describe('builder_edited_e2e in the conflict build of a stacked card', () => {
       });
     return { repo, path, aPath, next, merge, guard };
   }
-  const e2eViolation = (v: Awaited<ReturnType<typeof runGuard>>) => v.find((x) => x.rule === 'builder_edited_e2e');
+  const e2eViolation = (v: Awaited<ReturnType<typeof runGuard>>) =>
+    v.find((x) => x.rule === 'builder_edited_e2e');
 
   it("merging the base card's recorded head with its tester's specs passes", async () => {
     const t = await stackedConflictBuild();
