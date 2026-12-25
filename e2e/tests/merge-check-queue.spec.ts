@@ -319,6 +319,16 @@ const onOrigin = (ref: string): boolean => {
   }
 };
 
+/** Whether commit `sha` is on origin's main (false also when origin does not have the commit at all). */
+const onOriginMain = (sha: string): boolean => {
+  try {
+    git(paths.origin, 'merge-base', '--is-ancestor', sha, 'main');
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 async function createCard(title: string) {
   const res = await api.post('/api/cards', {
     data: {
@@ -371,9 +381,16 @@ async function pressFinalize(ref: string): Promise<void> {
 
 // ------------------------------------------------------------------------------------------------------------- tests
 
-type Cards = { arming: string; waiting: string; red: string; baseOne: string; baseTwo: string };
-const refs: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '' };
-const ids: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '' };
+type Cards = {
+  arming: string;
+  waiting: string;
+  red: string;
+  baseOne: string;
+  baseTwo: string;
+  carrier: string;
+};
+const refs: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '', carrier: '' };
+const ids: Cards = { arming: '', waiting: '', red: '', baseOne: '', baseTwo: '', carrier: '' };
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
@@ -446,25 +463,28 @@ test('setup: the merge-check service socket, a paired mock runner that announces
   }
 });
 
-test('five merge cards reach Finalize; the project gets one confirmed unit suite', async () => {
-  test.setTimeout(600_000);
+test('six merge cards reach Finalize; the project gets one confirmed unit suite', async () => {
+  test.setTimeout(720_000);
   const a = await createCard('Arming card');
   const b = await createCard('Waiting card');
   const c = await createCard('Red card');
   const d = await createCard('Base failure card one');
   const e = await createCard('Base failure card two');
+  const f = await createCard('Card carrying a cancelled commit');
   refs.arming = a.ref;
   refs.waiting = b.ref;
   refs.red = c.ref;
   refs.baseOne = d.ref;
   refs.baseTwo = e.ref;
+  refs.carrier = f.ref;
   ids.arming = a.id;
   ids.waiting = b.id;
   ids.red = c.id;
   ids.baseOne = d.id;
   ids.baseTwo = e.id;
+  ids.carrier = f.id;
   // all built before the suite is confirmed: a confirmed suite adds handoff checks the toy repo cannot run
-  for (const ref of [a.ref, b.ref, c.ref, d.ref, e.ref]) await atFinalize(ref);
+  for (const ref of [a.ref, b.ref, c.ref, d.ref, e.ref, f.ref]) await atFinalize(ref);
   // one confirmed unit suite of the toy repo: what the merge check runs (set once the cards are built)
   const url = `/api/projects/${projectId}/integration-tests`;
   const settings = (await (await api.get(url)).json()).settings as Record<string, unknown>;
@@ -710,4 +730,76 @@ test('a test that also fails on the working branch without the card: the card la
   expect((await batches()).filter((b) => b.status === 'done' && !b.base_tree)).toEqual([]);
   expect(await lane()).toMatchObject({ paused: false });
   service.byDefault = 'pass';
+});
+
+test('a card whose branch carries a cancelled card commit is tested, then refused at the landing: nothing is pushed and the entry is withdrawn', async () => {
+  const x = { ref: refs.carrier, id: ids.carrier };
+  expect((await card(x.ref))?.stage).toBe('finalize');
+  // the red card is cancelled; the carrier's branch is recorded as built on a commit of it. In this classic workflow no
+  // card is built ahead on another card's branch, so the record is the exclusion-only row the cancel writes for such a
+  // branch (state 'superseded': it does not hold the card, it only names the commit that may never land through it).
+  const cancel = await api.post(`/api/cards/${refs.red}/cancel`, { data: { reason: 'No longer needed' } });
+  expect(cancel.status(), await cancel.text()).toBe(200);
+  expect((await card(refs.red))?.status).toBe('cancelled');
+  const branch = (await q<{ branch_name: string }>('SELECT branch_name FROM cards WHERE id=$1', [x.id]))[0]
+    ?.branch_name as string;
+  expect(branch).toBeTruthy();
+  const own = git(paths.toyClone, 'rev-list', '--reverse', branch, '--not', '--remotes')
+    .trim()
+    .split('\n')
+    .filter(Boolean);
+  const carried = own[0] ?? git(paths.toyClone, 'rev-parse', branch).trim();
+  await q(
+    `INSERT INTO dependency_decisions (id, org_id, project_id, card_id, cancelled_card_id, dep_kind, built_on_sha, state,
+       opened_at, decided_at)
+     SELECT gen_random_uuid(), c.org_id, c.project_id, c.id, $2, 'code', $3, 'superseded', now(), now()
+       FROM cards c WHERE c.id=$1`,
+    [x.id, ids.red, carried],
+  );
+
+  service.byRef.set(x.ref, 'pass');
+  const before = originMain();
+  const deskBefore = await q<{ id: string }>(
+    `SELECT id FROM desk_items WHERE card_id=$1 AND subkind='finalize_failed'`,
+    [x.id],
+  );
+  expect(deskBefore).toEqual([]);
+  await pressFinalize(x.ref);
+  // the check itself runs (green); the landing then refuses the card before anything is pushed
+  await waitJob('the job of the carrier card', (j) => j.merges.some((m) => m.ref === x.ref));
+  const withdrawn = await waitFor(
+    'the carrier entry withdrawn',
+    () => entries(x.id),
+    (e) => e.some((r) => r.status === 'withdrawn'),
+    120_000,
+  );
+  expect(withdrawn.map((r) => r.status)).not.toContain('landed');
+  expect(originMain()).toBe(before);
+  expect(onOrigin(x.ref)).toBe(false);
+  expect(onOriginMain(`${before}^`)).toBe(true);
+  expect(onOriginMain(carried)).toBe(false);
+  expect((await card(x.ref))?.status).not.toBe('done');
+  // the reason is on the card and on the Desk, naming the commit and the cancelled card
+  const reason = `carries commit ${carried.slice(0, 12)} of cancelled ${refs.red}`;
+  await waitFor(
+    'the refusal on the card',
+    () => thread(x.id),
+    (t) => t.some((b) => b.includes(reason)),
+    30_000,
+  );
+  const desk = await waitFor(
+    'one finalize-failed Desk item',
+    () =>
+      q<{ title: string; body: string }>(
+        `SELECT title, body FROM desk_items WHERE card_id=$1 AND subkind='finalize_failed'`,
+        [x.id],
+      ),
+    (xs) => xs.length >= 1,
+    30_000,
+  );
+  expect(desk).toHaveLength(1);
+  expect(desk[0]?.body).toContain(reason);
+  // the lane is not held by the refused card
+  expect(await lane()).toMatchObject({ paused: false });
+  expect(originMain()).toBe(before);
 });
