@@ -326,10 +326,12 @@ test('AC2: the BA proposes a phase with two cards in an intake; the manager conf
 let merges: { ref: string; commit: string }[] = [];
 
 test('AC3: both cards finish and the BA reports the phase with the merge commits', async () => {
-  // PHS-1 and PHS-2 are built, reviewed, tested and merged by the mock agents. The wait stays inside the 120 s test
-  // budget so a slow merge fails here with its own message instead of as a timeout in the dialog steps.
+  // PHS-1 and PHS-2 are built, reviewed, tested and merged by the mock agents; on a loaded machine that takes minutes.
+  // This test has its own budget, a little above the wait, so a slow merge fails here with its own message and never
+  // eats the budget of the dialog steps in the next test.
+  test.setTimeout(250_000);
   const started = Date.now();
-  await phaseWhen('PHS-P1', 'waiting for approval', (x) => x?.status === 'awaiting_approval', 110_000);
+  await phaseWhen('PHS-P1', 'waiting for approval', (x) => x?.status === 'awaiting_approval', 240_000);
   test.info().annotations.push({ type: 'phase-wait-ms', description: String(Date.now() - started) });
   merges = await q<{ ref: string; commit: string }>(
     `SELECT c.ref, c.finalize_result->>'mergeCommit' AS commit FROM cards c JOIN phases p ON p.id = c.phase_id WHERE p.ref='PHS-P1' ORDER BY c.number`,
