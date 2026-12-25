@@ -1029,6 +1029,12 @@ export async function endTestEnvironmentIn(
 
 // ---------------------------------------------------------------------- rejected: environment not ready
 
+/** What a run problem appends, and the workstations it queued runner commands for (deliver after the commit). */
+export interface RunProblemResult {
+  events: AppendInput[];
+  workstationIds: string[];
+}
+
 /**
  * A tester shift found no healthy environment (`environment_not_ready` with a run problem): the environment is over, and
  * the DevOps engineer is asked to get the project running (a new environment with a forced request); the card is parked
@@ -1039,7 +1045,9 @@ export async function runProblemEvents(
   tx: Tx,
   card: Row,
   env: NonNullable<RunnerToServerOf<'shift.rejected'>['environment']>,
-): Promise<AppendInput[]> {
+): Promise<RunProblemResult> {
+  const wss = new Set<string>();
+  const out = (events: AppendInput[]): RunProblemResult => ({ events, workstationIds: [...wss] });
   const problem = env.problem as TestEnvProblem;
   const detail = env.detail ?? '';
   // A deployed target that does not answer is nobody's to start: the owner fixes it, then resolves the item.
@@ -1047,11 +1055,13 @@ export async function runProblemEvents(
     await one(tx, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]),
   );
   if (problem === 'target_unreachable' || settings.mode === 'remote')
-    return testEnvironmentHardStop(
-      card,
-      problem,
-      detail,
-      'Check that the deployed target answers from the workstation of the tester, then resolve this item and the card returns to the Test queue.',
+    return out(
+      testEnvironmentHardStop(
+        card,
+        problem,
+        detail,
+        'Check that the deployed target answers from the workstation of the tester, then resolve this item and the card returns to the Test queue.',
+      ),
     );
   // The environment the runner could not use is over.
   const stale = await rows(
@@ -1061,14 +1071,17 @@ export async function runProblemEvents(
   );
   for (const e of stale) {
     await exec(tx, 'UPDATE run_environments SET failure_handled=true WHERE id=$1', [e.id]);
-    if (!e.stop_requested_at) await requestStopIn(ctx, tx, e, null, 'not_ready');
+    if (!e.stop_requested_at && (await requestStopIn(ctx, tx, e, null, 'not_ready')))
+      wss.add(e.workstation_id as string);
   }
   if (Number(card.env_parks) >= MAX_ENV_ATTEMPTS)
-    return testEnvironmentHardStop(
-      card,
-      problem,
-      detail,
-      'The DevOps engineer already tried to make the project run twice.',
+    return out(
+      testEnvironmentHardStop(
+        card,
+        problem,
+        detail,
+        'The DevOps engineer already tried to make the project run twice.',
+      ),
     );
   const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
   const stageRole = await one(
@@ -1094,25 +1107,28 @@ export async function runProblemEvents(
   );
   // A full workstation is no fault: the card goes back to the queue and the Test deploy pass starts it when a slot is free.
   if ('skip' in started && started.code === ENV_LIMIT_CODE)
-    return [
+    return out([
       cardMessage(
         card,
         { kind: 'system' },
         'system',
         `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The workstation runs its limit of test environments; ${card.ref} waits for a free one.`,
       ),
-    ];
+    ]);
   if ('skip' in started || !started.requestId)
-    return testEnvironmentHardStop(
-      card,
-      problem,
-      detail,
-      'skip' in started
-        ? `It could not be started again: ${started.skip}.`
-        : 'The DevOps engineer could not be asked.',
+    return out(
+      testEnvironmentHardStop(
+        card,
+        problem,
+        detail,
+        'skip' in started
+          ? `It could not be started again: ${started.skip}.`
+          : 'The DevOps engineer could not be asked.',
+      ),
     );
-  deliver(ctx, [started.wsId]);
-  return [
+  // the stop and the new start go out after the commit: the handler delivers to these workstations
+  wss.add(started.wsId);
+  return out([
     {
       streamId: streamId.card(card.id),
       event: {
@@ -1129,7 +1145,7 @@ export async function runProblemEvents(
       `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The DevOps engineer was asked to get the project running; ${card.ref} is parked until the request completes.`,
       { requestId: started.requestId, problem },
     ),
-  ];
+  ]);
 }
 
 // ----------------------------------------------------------------------------------- suite results
