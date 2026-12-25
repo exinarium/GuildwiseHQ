@@ -4844,7 +4844,8 @@ function commandValueRefusal(what: string, text: string, c: Ctx): GuardVerdict |
 }
 
 /** GWP-692: ssh options that run a local command (`-o ProxyCommand=...`). */
-const SSH_RUNS = /ProxyCommand|LocalCommand|KnownHostsCommand|PKCS11Provider|SecurityKeyProvider|Match\s+exec/i;
+const SSH_RUNS =
+  /ProxyCommand|LocalCommand|KnownHostsCommand|PKCS11Provider|SecurityKeyProvider|Match\s+exec/i;
 
 /**
  * GWP-692: `GIT_SSH_COMMAND="ssh -i key"`, `core.sshCommand=ssh`: plain ssh (git adds the remote and the remote command
@@ -4852,7 +4853,11 @@ const SSH_RUNS = /ProxyCommand|LocalCommand|KnownHostsCommand|PKCS11Provider|Sec
  */
 function plainSsh(text: string): boolean {
   if (/[;&|`<>\n]|\$\(/.test(text) || SSH_RUNS.test(text)) return false;
-  const first = text.trim().split(/\s+/)[0]?.replace(/^['"]|['"]$/g, '') ?? '';
+  const first =
+    text
+      .trim()
+      .split(/\s+/)[0]
+      ?.replace(/^['"]|['"]$/g, '') ?? '';
   return baseName(first) === 'ssh';
 }
 
@@ -4860,7 +4865,8 @@ function plainSsh(text: string): boolean {
 const COMMAND_VARS =
   /^(PAGER|MANPAGER|SYSTEMD_PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|LESSOPEN|LESSCLOSE|GIT_SSH_COMMAND|GIT_SSH)$/;
 /** GWP-692: variables that point git at programs or settings the guard cannot read on this line. */
-const GIT_LOAD_VARS = /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)$/;
+const GIT_LOAD_VARS =
+  /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)$/;
 
 /**
  * GWP-692 (7.2): `PAGER='ssh h' git log`, `export GIT_SSH_COMMAND='ssh h ls'`: the value of a command-valued variable is
@@ -4930,9 +4936,14 @@ function gitKeyRefusal(rawKey: string, value: string, c: Ctx): GuardVerdict | nu
   const key = rawKey.toLowerCase();
   const what = `The git setting \`${rawKey.slice(0, 80)}\``;
   if (key === 'protocol.ext.allow' || key === 'protocol.allow')
-    return /^(never|user)$/.test(value) ? null : wrapperRefused(`git ${rawKey}`, 'it lets git run ext:: urls as commands');
+    return /^(never|user)$/.test(value)
+      ? null
+      : wrapperRefused(`git ${rawKey}`, 'it lets git run ext:: urls as commands');
   // `url.<base>.insteadOf <prefix>`: a url starting with <prefix> becomes <base>
-  if (key.startsWith('url.ext::') || (/^url\..+\.(insteadof|pushinsteadof)$/.test(key) && /^ext::/i.test(value)))
+  if (
+    key.startsWith('url.ext::') ||
+    (/^url\..+\.(insteadof|pushinsteadof)$/.test(key) && /^ext::/i.test(value))
+  )
     return wrapperRefused('git url.ext::', 'it turns a url into an ext:: command');
   if (/^url\..+\.(insteadof|pushinsteadof)$/.test(key)) return null;
   if (GIT_LOAD_KEYS.test(key)) {
@@ -4997,7 +5008,8 @@ const GIT_JOINED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
   grep: ['-O', '--open-files-in-pager'],
 };
 /** git's own options that take the next word as their value. */
-const GIT_GLOBAL_VALUES = /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)$/;
+const GIT_GLOBAL_VALUES =
+  /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)$/;
 
 /**
  * GWP-692 (7.4): the places where git itself starts a command: command-valued `-c` and `git config` settings, aliases
@@ -5017,10 +5029,19 @@ function gitRuns(words: readonly string[], c: Ctx): GuardVerdict | null {
       const pair = w === '--config-env' ? next : w.slice('--config-env='.length);
       const key = pair.slice(0, Math.max(0, pair.indexOf('=')));
       // the value is in a variable: refused when any value could start a command
-      if (['x', 'sudo ls; ssh h', '!ssh h ls', 'ext::ssh h ls'].some((v) => gitKeyRefusal(key, v, c) !== null))
-        return wrapperRefused(`git --config-env=${key.slice(0, 80)}`, 'the value of the setting cannot be read on this line');
+      if (
+        ['x', 'sudo ls; ssh h', '!ssh h ls', 'ext::ssh h ls'].some((v) => gitKeyRefusal(key, v, c) !== null)
+      )
+        return wrapperRefused(
+          `git --config-env=${key.slice(0, 80)}`,
+          'the value of the setting cannot be read on this line',
+        );
     } else if (w.startsWith('--exec-path=') && w.length > '--exec-path='.length)
-      return loadsCode('`git --exec-path`', 'makes git run its helper programs from the folder it names', 'Run git without it.');
+      return loadsCode(
+        '`git --exec-path`',
+        'makes git run its helper programs from the folder it names',
+        'Run git without it.',
+      );
     if (GIT_GLOBAL_VALUES.test(w)) i++;
   }
   const sub = words[i];
@@ -5029,7 +5050,14 @@ function gitRuns(words: readonly string[], c: Ctx): GuardVerdict | null {
   // `ext::` urls run the text after `ext::` as a command (`%S`, `%s` stand for git's own words)
   for (const a of args) {
     if (/^ext::/i.test(a)) {
-      const r = commandValueRefusal('An `ext::` url', a.slice(5).replace(/%[sSG]/g, 'x').replace(/% /g, ' '), c);
+      const r = commandValueRefusal(
+        'An `ext::` url',
+        a
+          .slice(5)
+          .replace(/%[sSG]/g, 'x')
+          .replace(/% /g, ' '),
+        c,
+      );
       if (r) return r;
     }
   }
@@ -5043,7 +5071,11 @@ function gitRuns(words: readonly string[], c: Ctx): GuardVerdict | null {
         if (r) return r;
       }
       if (/^--template(=.+)?$/.test(a) && (a !== '--template' || args[j + 1] !== undefined))
-        return loadsCode('`git --template`', 'copies hooks into the new repository, which git runs later', 'Run it without --template.');
+        return loadsCode(
+          '`git --template`',
+          'copies hooks into the new repository, which git runs later',
+          'Run it without --template.',
+        );
     }
   }
   if (sub === 'config') {
@@ -5053,7 +5085,11 @@ function gitRuns(words: readonly string[], c: Ctx): GuardVerdict | null {
     for (; j < args.length; j++) {
       const a = args[j] as string;
       if (!a.startsWith('-')) break;
-      if (/^(--get|--get-all|--get-regexp|--get-urlmatch|--get-color|--get-colorbool|-l|--list|--unset|--unset-all|--remove-section|--rename-section|-e|--edit|--show-origin|--show-scope|-z|--null|--name-only)$/.test(a))
+      if (
+        /^(--get|--get-all|--get-regexp|--get-urlmatch|--get-color|--get-colorbool|-l|--list|--unset|--unset-all|--remove-section|--rename-section|-e|--edit|--show-origin|--show-scope|-z|--null|--name-only)$/.test(
+          a,
+        )
+      )
         read = true;
       if (valued.test(a)) j++;
     }
@@ -5088,7 +5124,8 @@ function gitRuns(words: readonly string[], c: Ctx): GuardVerdict | null {
       let value: string | undefined;
       if (a.startsWith(`${opt}=`) && opt.startsWith('--')) value = a.slice(opt.length + 1);
       else if (a === opt && spaced.includes(opt)) value = args[j + 1];
-      else if (!opt.startsWith('--') && a.startsWith(opt) && a.length > opt.length) value = a.slice(opt.length);
+      else if (!opt.startsWith('--') && a.startsWith(opt) && a.length > opt.length)
+        value = a.slice(opt.length);
       if (value === undefined || value === '') continue;
       const r = commandValueRefusal(`\`git ${sub} ${opt}\``, value, c);
       if (r) return r;

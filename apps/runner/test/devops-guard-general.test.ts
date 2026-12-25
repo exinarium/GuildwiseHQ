@@ -411,7 +411,7 @@ describe('GWP-692 R2/AC6: the places where git starts a command (design 7.4)', (
 
   it.each([
     'git commit -m "ssh host"',
-    "git commit -m 'run bash -c \"sudo ls\" on the box'",
+    'git commit -m \'run bash -c "sudo ls" on the box\'',
     "git log --grep 'sudo ls'",
     "git grep 'ssh h'",
     'git grep -O x',
@@ -426,7 +426,7 @@ describe('GWP-692 R2/AC6: the places where git starts a command (design 7.4)', (
     'git -c credential.helper=store fetch',
     'git -c user.email=a@b.c -c user.name=t commit -m "ssh fix"',
     'git -c protocol.ext.allow=never fetch',
-    "git -c url.git@github.com:.insteadOf=https://github.com/ fetch",
+    'git -c url.git@github.com:.insteadOf=https://github.com/ fetch',
     'git config user.name t',
     'git config --get core.sshCommand',
     'git config --unset core.pager',
@@ -485,7 +485,11 @@ describe('GWP-692 7.2: variables whose value a program runs as a command', () =>
   });
 
   it('git settings set for the whole shell are refused', () => {
-    for (const line of ['export GIT_CONFIG_COUNT=1', 'export GIT_EXEC_PATH=/tmp/x', 'declare -x GIT_CONFIG_PARAMETERS=x'])
+    for (const line of [
+      'export GIT_CONFIG_COUNT=1',
+      'export GIT_EXEC_PATH=/tmp/x',
+      'declare -x GIT_CONFIG_PARAMETERS=x',
+    ])
       expect(judge(line).decision, line).toBe('refused');
   });
 

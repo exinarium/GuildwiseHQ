@@ -740,8 +740,17 @@ plan. There are no E2E spec changes.
   `systemctl --user`, `loginctl enable-linger`), R5 (`${X@P}`, fed input to `script -c`, `screen`, `tmux attach`).
 - `mkdir` of a start-up folder is left to the folder rules (gate-fixes-5 pins `path_denied` for it); writing a file
   there is `runs_later`.
-- Not built in this change: git's own exec places (7.4) and the command-valued variables (`PAGER`, `GIT_SSH_COMMAND`,
-  … in 7.2). They are listed as a gap on the limits page.
+- git's own exec places (7.4, `gitRuns`): `-c`/`--config-env`/`git config` keys (the 7.4 list plus `core.gitProxy`,
+  `difftool.*.cmd`, `sendemail.*`, `web.browser`; `include.path`, `includeIf.*.path`, `core.hooksPath` other than
+  `/dev/null` and `init.templateDir` are `loads_code`), `--exec-path=`, `clone`/`init` `-c`/`--config`/`--template`,
+  `rebase -x`, `bisect run`, `submodule foreach`, `difftool -x`, `filter-branch` filters, `--upload-pack`/`--receive-pack`,
+  `grep -O`, `ext::` urls. The key in `url.<base>.insteadOf` is the base, so a base starting with `ext::` is refused.
+- Command-valued variables (7.2, `commandVarRefusal`) as prefix, `env`, `export`/`declare`/`typeset`/`local`/`readonly`;
+  plain ssh (no `ProxyCommand`/`LocalCommand`-style options, no shell syntax) stays allowed for `GIT_SSH_COMMAND`,
+  `GIT_SSH` and `core.sshCommand`. A value only known when the line runs is refused. `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_EXEC_PATH` and `GIT_TEMPLATE_DIR` are `loads_code` in front of git and
+  when exported (checked after the clone-grant rule, so `devops-clone-grant` keeps `path_denied`).
+- Settings already in a git config file are not read; that gap is on the limits page.
 - No existing test expectation changed.
 
 ## Appendix A: draft of `docs/security/devops-guard-limits.md` (R6)
