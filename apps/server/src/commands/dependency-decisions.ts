@@ -731,12 +731,16 @@ export async function requestBranchRebuild(
   return true;
 }
 
-/** A rebuild the runner has not answered within this time is asked again (an offline runner, a lost answer). */
+/**
+ * A rebuild still pending this long after it was asked is asked again: an offline runner, a lost answer, or a busy
+ * answer while a shift worked in the card's worktree.
+ */
 export const REBUILD_TIMEOUT_MS = 30 * 60_000;
 
 /**
- * Rebuilds asked more than REBUILD_TIMEOUT_MS ago and still unanswered are asked again (the card stays held meanwhile).
- * Run by the dispatcher next to the build-ahead stack pass. Returns how many were asked again.
+ * Rebuilds asked more than REBUILD_TIMEOUT_MS ago and still pending (unanswered, or answered busy) are asked again once
+ * the card is not claimed (the card stays held meanwhile). Run by the dispatcher next to the build-ahead stack pass.
+ * Returns how many were asked again.
  */
 export async function rebuildRetryPass(ctx: Ctx): Promise<number> {
   const stale = new Date(ctx.clock.now().getTime() - REBUILD_TIMEOUT_MS);
@@ -770,8 +774,10 @@ export async function rebuildRetryPass(ctx: Ctx): Promise<number> {
 /**
  * `command.result` of `card.rebuild`. `rebased`/`reset`: `CardBranchRebuilt`, then GWP-612's `CardRestacked` onto the
  * working branch (no longer stacked, back to Build for its checks, review and test). A reset lists the card's own commits
- * to redo. Busy: asked again. An error: `failed`; the card stays held and the item is reopened for the owner. An answer
- * for an older request (the card's base sha moved since) is ignored.
+ * to redo. Busy (a shift works in the card's worktree): the request stays pending and is not sent again here;
+ * rebuildRetryPass asks again once REBUILD_TIMEOUT_MS has passed since the request and the card is not claimed. An error:
+ * `failed`; the card stays held and the item is reopened for the owner. An answer for an older request (the card's base
+ * sha moved since) is ignored.
  */
 export async function applyRebuildResult(
   ctx: Ctx,
@@ -794,8 +800,9 @@ export async function applyRebuildResult(
     const scope = projectScope(card.org_id, card.project_id);
     const r = result.success ? result.data : null;
     if (r && !r.ok && 'busy' in r) {
-      // the runner works in the worktree now: the request stays pending and rebuildRetryPass asks again once the
-      // card's shift has ended, rather than sending it again on every delivery while the shift runs
+      // the runner works in the worktree now: the request stays pending; rebuildRetryPass asks again once
+      // REBUILD_TIMEOUT_MS has passed since the request and the card's shift has ended (not claimed), rather than
+      // sending it again on every delivery while the shift runs
       return;
     }
     if (!ok || !r || !r.ok) {
