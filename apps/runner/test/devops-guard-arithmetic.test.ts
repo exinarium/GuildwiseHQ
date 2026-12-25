@@ -68,6 +68,13 @@ const REFUSED: string[] = [
   'echo ${a[GIT_CONFIG_\\\nCOUNT=0]}',
   'echo $[GIT_CONFIG_\\\nCOUNT=0]',
   '(( GIT_CONFIG_COUNT\\\n=0 ))',
+  // a command substitution with a quoted or escaped paren in front of the target
+  "(( x + $(: '(') GIT_CONFIG_COUNT++ ))",
+  'echo $(( 1 + $(: \\() GIT_CONFIG_COUNT-- ))',
+  "for (( i=0; i<1; $(: '(') GIT_CONFIG_COUNT++ )); do :; done",
+  "(( x + `: '('` GIT_CONFIG_COUNT++ ))",
+  'echo $(( 1 + `echo \\`` GIT_CONFIG_COUNT-- ))',
+  "(( x + $(: ')') GIT_CONFIG_COUNT=0 ))",
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
