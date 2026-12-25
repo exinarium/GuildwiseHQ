@@ -272,6 +272,7 @@ async function envFullFor(
   const live = Number(liveRow?.n);
   const fullAt = caps.envFullAt ? new Date(caps.envFullAt) : null;
   const runnerFull =
+    !ownStopsFree &&
     !!fullAt &&
     fullAt.getTime() > now.getTime() - ENV_FULL_HOLD_MS &&
     !(await one(
@@ -286,9 +287,9 @@ async function envFullFor(
     `SELECT count(*)::int AS n FROM test_env_waits w JOIN cards c ON c.id = w.card_id
         JOIN projects p ON p.id = c.project_id
       WHERE w.workstation_id=$1 AND w.card_id <> $2 AND w.env_id IS NULL AND c.status='queued' AND c.claim_id IS NULL
-        AND ${WAITER_STILL_DUE}
+        AND ${WAITER_STILL_DUE} AND NOT $4::boolean
         AND (w.since, w.card_id) < (COALESCE((SELECT since FROM test_env_waits WHERE card_id=$2), $3), $2)`,
-    [workstationId, card.id, now],
+    [workstationId, card.id, now, ownStopsFree],
   );
   // The runner said it was full: it counts more than this server does, so the card is shown as waiting at the limit.
   return {
@@ -1078,6 +1079,16 @@ export async function runProblemEvents(
       ...(stageRole?.env_strict ? { noRebase: true } : {}),
     },
   );
+  // A full workstation is no fault: the card goes back to the queue and the Test deploy pass starts it when a slot is free.
+  if ('skip' in started && started.code === ENV_LIMIT_CODE)
+    return [
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The workstation runs its limit of test environments; ${card.ref} waits for a free one.`,
+      ),
+    ];
   if ('skip' in started || !started.requestId)
     return testEnvironmentHardStop(
       card,

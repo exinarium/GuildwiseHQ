@@ -367,6 +367,46 @@ describe('a wait that no pass reaches, and a tester that finds the environment b
   });
 });
 
+describe('a tester that finds the environment broken on a full workstation', () => {
+  const rejectRunFailed = async (cardId: string) => {
+    const env = await envOf(cardId);
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: SHA1 }] });
+    await pass();
+    await until(async () => (await cardRow(cardId)).stage === 'test', 5000, 'in Test');
+    const start = await p.next('Tess');
+    await p.startShift(r, start, SHA1);
+    r.rejected(start.shiftId, 'environment_not_ready', {
+      detail: 'gone',
+      environment: { problem: 'run_failed', detail: 'gone' },
+    });
+    await until(
+      async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'ended']))[0],
+      5000,
+      'shift ended',
+    );
+  };
+
+  it('with another card already waiting: no Desk item', async () => {
+    await setMax(1);
+    const a = await cardInTestDeploy();
+    await pass();
+    const b = await cardInTestDeploy();
+    await pass();
+    expect(await waitRow(b.id)).toBeTruthy();
+    await rejectRunFailed(a.id);
+    expect(await desk(a.id)).toHaveLength(0);
+  });
+
+  it('with the runner recently full and nobody waiting: no Desk item', async () => {
+    await setMax(1);
+    const a = await cardInTestDeploy();
+    await pass();
+    await q('UPDATE workstation_capabilities SET env_full_at=$1', [w.t.clock.now()]);
+    await rejectRunFailed(a.id);
+    expect(await desk(a.id)).toHaveLength(0);
+  });
+});
+
 describe('a long wait is reported to Ada once', () => {
   it('one signal per wait, none more on later passes or after a restart, a new one for a new wait', async () => {
     await setMax(1);
