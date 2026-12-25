@@ -75,6 +75,14 @@ const REFUSED: string[] = [
   "(( x + `: '('` GIT_CONFIG_COUNT++ ))",
   'echo $(( 1 + `echo \\`` GIT_CONFIG_COUNT-- ))',
   "(( x + $(: ')') GIT_CONFIG_COUNT=0 ))",
+  // a quote inside a comment of a command substitution, and a substitution glued to a name
+  "echo $(( x + $(: #'\n) + GIT_CONFIG_COUNT++ + $(: ')' ) 0 ))",
+  "(( x + $(: #'\n) + GIT_CONFIG_COUNT++ + $(: ')' ) 0 ))",
+  'declare -i n; n=$(:)GIT_CONFIG_COUNT=0',
+  'y=$(:)GIT_CONFIG_COUNT=0; echo $((y))',
+  'y=`:`GIT_CONFIG_COUNT=0; echo $((y))',
+  '(( GIT$(:)_CONFIG_COUNT++ ))',
+  'echo $(( GIT_CONFIG`:`_COUNT=0 ))',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */

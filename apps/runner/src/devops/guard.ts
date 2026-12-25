@@ -5468,48 +5468,17 @@ const ARITH_WRITE = /^(?:\+\+|--|<<=|>>=|\*\*=|[-+*/%&^|]?=(?!=))/;
 const arithProtected = (name: string): boolean => GIT_LOAD_VARS.test(name);
 
 /**
- * GWP-723: `$(cmd)` (not `$((`) and backtick runs replaced by `$_`, their ends found on the text before its quotes and
- * backslashes are removed (`$(: '(')`, `` `echo \`` ``). A run without an end is left as it is, so it is read as text.
- */
-function hideSubstitutions(s: string): string {
-  let out = '';
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i] as string;
-    let end = -1;
-    if (ch === '\\') {
-      out += s.slice(i, i + 2);
-      i++;
-      continue;
-    }
-    if (ch === '$' && s[i + 1] === '(' && s[i + 2] !== '(') end = matchClose(s, i + 1, '(', ')');
-    else if (ch === '`') {
-      for (let j = i + 1; j < s.length; j++) {
-        if (s[j] === '\\') j++;
-        else if (s[j] === '`') {
-          end = j;
-          break;
-        }
-      }
-    }
-    if (end > i && end < s.length) {
-      out += '$_';
-      i = end;
-    } else out += ch;
-  }
-  return out;
-}
-
-/**
  * GWP-723: the first protected variable (`arithProtected`) an arithmetic expression assigns, increments or decrements;
- * '$' when the target is an expansion (`$N=0`, `${N}++`: the guard cannot tell which variable it is); null when it writes
- * none of them. Reads and comparisons never match, and names match whole. Fails closed: an unbalanced `[` after a target
- * counts as a write. With `expansions` false (a value that is only maybe arithmetic, such as `ARGS="$ARGS --x"`), an
- * expansion is skipped whole and never counts as a target: only a named protected target does.
+ * '$' when the target is an expansion (`$N=0`, `${N}++`, `GIT$(:)_CONFIG_COUNT++`: the guard cannot tell which variable
+ * it is); null when it writes none of them. Reads and comparisons never match, and names match whole. Fails closed: the
+ * text of every command substitution and backtick run is walked as well (whatever its quotes and comments, its output
+ * may be the expression), and an unbalanced `[` after a target counts as a write. With `expansions` false (a value that
+ * is only maybe arithmetic, such as `ARGS="$ARGS --x"`), `$NAME` and `${ }` are skipped and never count as a target:
+ * only a named protected target does.
  */
 function arithWrite(expr: string, expansions = true): string | null {
-  // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted.
-  // Command substitutions are judged as their own lines: each one whose end is found on the quoted text becomes `$_`.
-  const t = hideSubstitutions(expr.replace(/\\\n/g, '')).replace(/["'\\]/g, '');
+  // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted
+  const t = expr.replace(/\\\n/g, '').replace(/["'\\]/g, '');
   /** The write operator after a target that ends before `from`, through an optional subscript. */
   const writeAfter = (from: number): boolean => {
     let p = from;
@@ -5532,17 +5501,24 @@ function arithWrite(expr: string, expansions = true): string | null {
   for (let i = 0; i < t.length; i++) {
     const ch = t[i] as string;
     if (ch === '$' || ch === '`') {
-      // an expansion as the target: `$N`, `${N}`, `$_` (a hidden substitution), `$(( ))`. The inside of `${ }` and of
-      // `$(( ))` is walked on; so is a `$(` or backtick that `hideSubstitutions` found no end for (fail closed).
+      // an expansion as the target: `$N`, `${N}`, `$(cmd)`, a backtick run, `$(( ))`. Its inside is walked on.
       let end: number;
       const nx = t[i + 1] ?? '';
       if (ch === '`') end = t.indexOf('`', i + 1);
-      else if (nx === '{') end = matchClose(t, i + 1, '{', '}');
+      // a value skips `${ }` only up to its first `}`: never past the end bash finds
+      else if (nx === '{') end = expansions ? matchClose(t, i + 1, '{', '}') : t.indexOf('}', i + 2);
       else if (nx === '(') end = matchClose(t, i + 1, '(', ')');
       else end = i + (/^(?:[A-Za-z_]\w*|\d|[@*#?$!-])/.exec(t.slice(i + 1))?.[0].length ?? 0);
-      if (end < 0 || end >= t.length) end = t.length - 1;
-      if (expansions && (writeBefore(i) || writeAfter(end + 1))) return '$';
-      if (!expansions && ch === '$' && nx !== '(') i = end;
+      const found = end >= i && end < t.length;
+      if (!found) end = t.length - 1;
+      if (expansions) {
+        // name characters glued to the expansion belong to the target: `GIT$(:)_CONFIG_COUNT++`, `${P}_COUNT=0`
+        let head = i;
+        while (head > 0 && /\w/.test(t[head - 1] as string)) head--;
+        let tail = end;
+        while (/\w/.test(t[tail + 1] ?? '')) tail++;
+        if (writeBefore(head) || writeAfter(tail + 1)) return '$';
+      } else if (found && ch === '$' && nx !== '(') i = end;
       continue;
     }
     if (!/[A-Za-z_]/.test(ch) || /[\w$]/.test(t[i - 1] ?? '')) continue;
