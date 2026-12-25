@@ -19,6 +19,8 @@ export interface ActionEnv {
   evidence: string[];
   /** The confidence the call carried (set by the engine before `prepare`). */
   confidence?: number | undefined;
+  /** The reason the call carried (set by the engine before `prepare`); `consult-refuse` passes it to the asker. */
+  reason?: string | undefined;
   /** The wake batch or chat thread the action belongs to. */
   batchId?: string | undefined;
   chatThreadId?: string | undefined;

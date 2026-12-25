@@ -21,6 +21,8 @@ import {
   type E2eChangeClaim,
   formatCommandLine,
   formatLedgerMatches,
+  type GroupApprovalState,
+  groupApprovalLines,
   IPC_REPORT_PATH,
   IPC_RPC_PATH,
   IPC_SESSION_PATH,
@@ -539,6 +541,10 @@ interface ConsultShowWire {
   rounds_used?: number;
   max_rounds?: number;
   deadline_at?: string;
+  /** GWP-644: a group an agent asked for: its approval and, when it fell back, the consultation that replaced it. */
+  approval_status?: string | null;
+  approval?: GroupApprovalState | null;
+  fallbackId?: string;
   /** An agreed file order: whether it was applied, and why not. */
   order_applied?: { applied: boolean; reason?: string } | null;
   turns?: ConsultTurnWire[];
@@ -574,6 +580,8 @@ export function renderConsultShow(s: ConsultShowWire): string {
     ...(s.order_applied?.applied ? ['Order: applied'] : []),
   ];
   const blocks = [fields.join('\n')];
+  if (s.approval)
+    blocks.push(`Group approval: ${s.approval.status}\n${groupApprovalLines(s.approval).join('\n')}`);
   if (s.end_detail) blocks.push(renderOrgText('End detail', s.end_detail));
   if (s.order_applied && !s.order_applied.applied)
     blocks.push(renderOrgText('Order not applied', s.order_applied.reason ?? 'no reason recorded'));
@@ -596,7 +604,7 @@ export async function consultWait(
   asked: { consultationId?: string },
   minutes: number,
 ): Promise<number> {
-  const id = asked.consultationId;
+  let id = asked.consultationId;
   if (!id) {
     ctx.io.out(`${JSON.stringify(asked, null, 2)}\n`);
     return 0;
@@ -605,8 +613,29 @@ export async function consultWait(
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = ctx.now ?? Date.now;
   const started = now();
+  let followed = false;
+  let toldPending = false;
   for (;;) {
     const s = (await rpc(ctx, 'consult.show', { id })) as ConsultShowWire;
+    // GWP-644: a group that was not approved: follow the two-party consultation that replaced it, once.
+    if (s.status === 'ended' && s.fallbackId && !followed) {
+      ctx.io.out(
+        `Consultation ${id}: the group was not approved (group_not_approved); the first colleague is asked alone in consultation ${s.fallbackId}.\n`,
+      );
+      id = s.fallbackId;
+      followed = true;
+      continue;
+    }
+    if (s.status === 'ended' && s.end_reason === 'group_refused') {
+      ctx.io.out(
+        `${renderOrgText('Ada refused the group', s.approval?.reason ?? s.end_detail ?? 'no reason given')}\nNo colleague was asked. Continue with your work.\n`,
+      );
+      return 0;
+    }
+    if (s.approval_status === 'pending' && !toldPending) {
+      ctx.io.out(`Consultation ${id}: waiting for Ada's approval of the group.\n`);
+      toldPending = true;
+    }
     if (s.status === 'ended') {
       const last = [...(s.turns ?? [])].reverse().find((t) => t.role === 'answerer');
       const text = last ? renderConsultTurn(last.parts, 'Answer') : '';
@@ -3124,7 +3153,7 @@ const VERBS: Record<string, Verb> = {
   consult: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] [--share] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--force] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
+      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] [--share] | ask --question "<question>" [--agent <name> | --with <name> [--with <name>]...] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--force] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
     const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree'> = {
       answer: 'answer',
       decide: 'decision',
@@ -3156,11 +3185,23 @@ const VERBS: Record<string, Verb> = {
     }
     if (sub === 'ask') {
       const agent = one(p, 'agent');
+      // GWP-644: `--with` is repeatable: two or more ask Ada for a group; one is today's `--agent`.
+      const withNames = [
+        ...new Set(
+          many(p, 'with')
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      ];
       const question = textFlag(ctx, p, 'question', true) as string;
       if (!question.trim()) throw new UsageError(usage);
+      if (agent && withNames.length > 0)
+        throw new UsageError('name the colleagues with --with or one with --agent, not both');
       const proposeOrder = consultOrderOf(p, 'propose-order', usage);
       const params: Record<string, unknown> = { question: question.trim() };
       if (agent) params.agent = agent;
+      else if (withNames.length === 1) params.agent = withNames[0];
+      else if (withNames.length > 1) params.with = withNames;
       for (const [flag, key] of [
         ['about-card', 'aboutCard'],
         ['about-branch', 'aboutBranch'],
