@@ -18,6 +18,7 @@ import {
   isProjectOwner,
   OWNER_APPROVAL_REASON_TEXT,
   type OwnerApprovalReason,
+  type OwnerWordMark,
   pathListText,
   resolveOutcome,
   type Stage,
@@ -348,12 +349,22 @@ async function lockApprovalCard(
   return { card, ap, stage, def: wf };
 }
 
+/** The owner's word at an approval step: the mark, the commit Ada showed (D1) and the record written in the same transaction. */
+export interface OwnerWordStepVia {
+  ownerWord: OwnerWordMark;
+  boundSha?: string | undefined;
+  withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+}
+/** Who decides a step besides the approver themselves: Ada on her own (involvement), or Ada on the owner's word. */
+type StepVia = { agentId: string } | OwnerWordStepVia;
+
 function resolveDeskEvent(
   card: Row,
   ap: ApprovalDoc,
   by: string,
   resolution: 'approved' | 'rejected',
   text: string,
+  ownerWord?: OwnerWordMark,
 ): AppendInput[] {
   if (!ap.deskItemId) return [];
   return [
@@ -366,6 +377,7 @@ function resolveDeskEvent(
           resolution,
           note: text,
           by: { kind: 'user', userId: by },
+          ...(ownerWord ? { ownerWord } : {}),
         },
       },
       actor: userActor(by),
@@ -382,12 +394,14 @@ async function decide(
   text: string | undefined,
   viewedSha?: string,
   proof?: PasskeyProof,
-  via?: { agentId: string },
+  via?: StepVia,
 ): Promise<'stale' | undefined> {
   let recommended: Row | undefined;
+  const agentVia = via && 'agentId' in via ? via : undefined;
+  const ownerWord = via && 'ownerWord' in via ? via : undefined;
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
-    const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef, !!via);
-    const actor = via ? agentActor(via.agentId) : userActor(user.id);
+    const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef, !!agentVia);
+    const actor = agentVia ? agentActor(agentVia.agentId) : userActor(user.id);
     // lean team: the review is for one commit; when the code moved since, the owner's approval cannot stand in for it.
     const verdict = kind === 'approved' ? verdictLapse(card) : null;
     if (verdict?.verdict === 'review') {
@@ -435,7 +449,15 @@ async function decide(
       kind === 'approved' && ap.deskItemId
         ? await one(tx, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])
         : undefined;
-    const passkeyApproval = !via && !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
+    // Only Ada's own path skips the passkey; the owner's word stands in for it only when bound to the commit that was
+    // shown (owner's decision D1), checked here against the card's head under the lock.
+    const boundOwnerWord =
+      !!ownerWord?.boundSha &&
+      !!card.head_sha &&
+      ownerWord.boundSha === card.head_sha &&
+      viewedSha === card.head_sha;
+    const passkeyApproval =
+      !agentVia && !boundOwnerWord && !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
     if (passkeyApproval) await assertBoundVersion(tx, passkeyItem as Row, proof);
     const outcomeId = kind === 'approved' ? 'approve' : 'send_back';
     let toStage: string;
@@ -468,7 +490,7 @@ async function decide(
               toStage,
               ...(ap.deskItemId ? { deskItemId: ap.deskItemId } : {}),
               ...(kind === 'approved' && ap.sha ? { sha: ap.sha } : {}),
-              ...(via ? { byAgentId: via.agentId, involvement: true as const } : {}),
+              ...(agentVia ? { byAgentId: agentVia.agentId, involvement: true as const } : {}),
             },
           },
           actor,
@@ -496,6 +518,7 @@ async function decide(
               user.id,
               kind === 'approved' ? 'approved' : 'rejected',
               text || (kind === 'approved' ? 'Approved' : 'Sent back'),
+              ownerWord?.ownerWord,
             )
           : []),
         ...(kind === 'sent_back' && text
@@ -523,6 +546,7 @@ async function decide(
       ],
       { tx },
     );
+    if (ownerWord?.withinTx) await ownerWord.withinTx(tx);
     return undefined;
   });
   if (!stale && recommended)
@@ -550,6 +574,23 @@ export async function decideStepForCeo(
   agentId: string,
 ): Promise<'stale' | undefined> {
   return decide(ctx, owner, idOrRef, kind, note, undefined, undefined, { agentId });
+}
+
+/**
+ * The owner's decision at an approval step, carried out by Ada on the owner's verified word (GWP-606): the owner's own
+ * path (approver check, the commit shown), never a passkey proof. A passkey-level step passes only when `boundSha` is
+ * the commit Ada showed and the card is still at it.
+ */
+export async function decideStepOnOwnersWord(
+  ctx: Ctx,
+  owner: AuthSession['user'],
+  idOrRef: string,
+  kind: 'approved' | 'sent_back',
+  note: string | undefined,
+  viewedSha: string | undefined,
+  via: OwnerWordStepVia,
+): Promise<'stale' | undefined> {
+  return decide(ctx, owner, idOrRef, kind, note, viewedSha, undefined, via);
 }
 
 export async function approveStep(

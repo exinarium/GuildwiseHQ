@@ -123,6 +123,7 @@ export function UserBubble({
   failed,
   notAnswered,
   testId = 'chat-message',
+  anchorId,
 }: {
   body: string;
   at?: string;
@@ -138,9 +139,12 @@ export function UserBubble({
     disabled?: boolean | undefined;
   };
   testId?: string;
+  /** The message id: the element is `#message-<id>`, the target of a decision's link to the owner's words. */
+  anchorId?: string;
 }) {
   return (
     <li
+      {...(anchorId ? { id: `message-${anchorId}` } : {})}
       data-testid={testId}
       data-author-kind="user"
       {...(failed ? { 'data-failed': 'true' } : {})}

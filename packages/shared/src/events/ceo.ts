@@ -530,6 +530,8 @@ export const ceoEvents = [
       orderVersionHash: z.string().length(64).optional(),
       /** The automatic retry of this turn, which ended without an answer (same message, the same place in the queue). */
       retryOf: Id.optional(),
+      /** Additive: the owner typed it in a signed-in browser session (only the chat relay sets it). */
+      source: z.literal('web_session').optional(),
     }),
   ),
   defineEvent(

@@ -4,6 +4,7 @@ import {
   type ConsultationSearchQuery,
   type ConsultationSummaryDto,
   clipLine,
+  type GroupApprovalState,
   mapPartText,
   redactSecretShapes,
 } from '@aom/shared';
@@ -229,6 +230,24 @@ export async function searchConsultations(
   return { rows: page.data.map(toSummary), next: page.nextCursor };
 }
 
+/** The approval of a group an agent asked for, with Ada's texts redacted like every other text; null otherwise. */
+function approvalOf(v: unknown): GroupApprovalState | null {
+  if (!v || typeof v !== 'object') return null;
+  const a = v as GroupApprovalState;
+  return {
+    ...a,
+    ...(a.reason != null ? { reason: redactSecretShapes(a.reason) } : {}),
+    ...(a.fallback
+      ? {
+          fallback: {
+            ...a.fallback,
+            ...(a.fallback.refused != null ? { refused: redactSecretShapes(a.fallback.refused) } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 /** One consultation with its full text, or undefined when it does not exist or the reader may not read it. */
 export async function getConsultation(
   db: Queryable,
@@ -239,7 +258,7 @@ export async function getConsultation(
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return undefined;
   const r = await one(
     db,
-    `SELECT ${SUMMARY_COLS('c')} FROM consultations c WHERE c.id = $1::uuid AND ${mayReadSql(reader, 'c', '$2')}`,
+    `SELECT ${SUMMARY_COLS('c')}, c.approval, c.fallback_of FROM consultations c WHERE c.id = $1::uuid AND ${mayReadSql(reader, 'c', '$2')}`,
     [id, readerId(reader)],
   );
   if (!r) return undefined;
@@ -268,6 +287,8 @@ export async function getConsultation(
   const out = outcomeTextOf(r);
   return {
     ...summary,
+    approval: approvalOf(r.approval),
+    fallbackOf: (r.fallback_of as string | null) ?? null,
     questionParts: redactParts(partsOf(r.question)),
     limits: {
       maxRounds: Number(r.max_rounds),

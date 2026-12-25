@@ -12,6 +12,7 @@ import {
   isPhaseDeskSubkind,
   type MarkDeskItemsReadResponse,
   type OutsideMark,
+  type OwnerWordMark,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
   RECOMMENDABLE_CHOICES,
@@ -231,6 +232,7 @@ export async function answerDeskItem(
             ledgerEntryId: entryId,
             unblockedCardIds: req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
             ...(req.keepBlockedUntil ? { keepBlockedUntil: req.keepBlockedUntil } : {}),
+            ...(hooks.ownerWord ? { ownerWord: hooks.ownerWord } : {}),
           },
         },
         actor: userActor(user.id),
@@ -403,6 +405,8 @@ export async function resolveDeskItem(
     proof,
     withinTx: hooks.withinTx,
     outside: hooks.outside,
+    ownerWord: hooks.ownerWord,
+    ownerWordBoundSha: hooks.ownerWordBoundSha,
     note: req.note,
     editedBody: req.editedBody,
     onDuplicate: req.onDuplicate,
@@ -420,7 +424,12 @@ export async function dismissDeskItem(
   note?: string,
   hooks: DeskTxHooks = {},
 ): Promise<void> {
-  await closeItem(ctx, user, id, 'dismissed', { note, withinTx: hooks.withinTx, outside: hooks.outside });
+  await closeItem(ctx, user, id, 'dismissed', {
+    note,
+    withinTx: hooks.withinTx,
+    outside: hooks.outside,
+    ownerWord: hooks.ownerWord,
+  });
 }
 
 /** What a close leaves to do after its transaction commits. */
@@ -457,6 +466,8 @@ interface CloseOptions {
   withinTx?: DeskTxHooks['withinTx'];
   /** Closed through a public API key: the closing event carries the mark. */
   outside?: DeskTxHooks['outside'];
+  ownerWord?: DeskTxHooks['ownerWord'];
+  ownerWordBoundSha?: DeskTxHooks['ownerWordBoundSha'];
   /** Finish anyway on a requirement gap: the key of the missing list the person decided on. */
   gapListKey?: string | undefined;
 }
@@ -475,6 +486,13 @@ export interface DeskTxHooks {
   withinTx?: ((tx: Tx) => Promise<void>) | undefined;
   /** Set when a public API key acts: the ledger entry, the thread answer and the closing event carry it as outside content. */
   outside?: OutsideMark | undefined;
+  /** Decided on the owner's verified word, carried out by Ada (GWP-606): the closing event carries the mark. */
+  ownerWord?: OwnerWordMark | undefined;
+  /**
+   * Owner's decision D1: a passkey-bound merge approved on the owner's word, bound to the commit Ada showed (the server
+   * checked the target is the working branch). Stands in for the passkey on this path only.
+   */
+  ownerWordBoundSha?: string | undefined;
 }
 
 async function closeItem(
@@ -543,8 +561,21 @@ async function closeLockedItemIn(
   if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can do this');
   // A merge or a release that needs a passkey: approved only with the proof, and only at the version it was signed for
   // (checked here, under the item's lock, so a push cannot slip in between). An approval step is decided on its card.
-  const passkeyApproval = item.subkind !== 'approval_step' && requiresPasskey(item, resolution);
+  // The owner's word (D1) stands in only for a large merge, bound to the commit Ada showed (expectedSha below).
+  const ownerWordBound =
+    !!opts.ownerWord &&
+    !!opts.ownerWordBoundSha &&
+    item.subkind === 'large_merge' &&
+    resolution === 'approved';
+  const passkeyApproval =
+    item.subkind !== 'approval_step' && !ownerWordBound && requiresPasskey(item, resolution);
   if (passkeyApproval) await assertBoundVersion(tx, item, opts.proof, release);
+  // The commit Ada showed must still be the card's head, checked under the card's lock as the passkey's version is.
+  if (ownerWordBound) {
+    const head = await one(tx, 'SELECT head_sha FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
+    if (!head?.head_sha || head.head_sha !== opts.ownerWordBoundSha)
+      throw conflict('stale', 'the code changed after it was shown: show it again');
+  }
   // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
   if (item.subkind === 'ceo_recommendation') {
     if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')
@@ -622,8 +653,9 @@ async function closeLockedItemIn(
       throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
     after.workstationToDeliver =
       (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note, {
-        expectedSha:
-          passkeyApproval && typeof opts.proof?.versionInput.headSha === 'string'
+        expectedSha: ownerWordBound
+          ? opts.ownerWordBoundSha
+          : passkeyApproval && typeof opts.proof?.versionInput.headSha === 'string'
             ? opts.proof.versionInput.headSha
             : undefined,
       })) ?? undefined;
@@ -799,6 +831,7 @@ async function closeLockedItemIn(
               ...(opts.read ? { read: true as const } : {}),
               ...(after.devopsAlways ? { scope: 'always' as const } : {}),
               ...(opts.outside ? { outside: opts.outside } : {}),
+              ...(opts.ownerWord ? { ownerWord: opts.ownerWord } : {}),
             },
           },
           actor: userActor(user.id),

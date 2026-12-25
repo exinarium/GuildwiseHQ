@@ -102,6 +102,18 @@ function segmentData(msg: RunnerToServerOf<'chat.done'>): { segments?: ChatSegme
 
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
+/** `data.pasted` of the owner's message: the composer's paste ranges, clipped to the body (absent when none). */
+export function pastedRanges(
+  pasted: ReadonlyArray<{ start: number; end: number }> | undefined,
+  length: number,
+): { pasted?: Array<{ start: number; end: number }> } {
+  const ranges = (pasted ?? [])
+    .map((r) => ({ start: Math.min(r.start, length), end: Math.min(r.end, length) }))
+    .filter((r) => r.end > r.start)
+    .slice(0, 50);
+  return ranges.length ? { pasted: ranges } : {};
+}
+
 interface Inflight {
   chatId: string;
   threadId: string;
@@ -203,6 +215,7 @@ export class ChatRelay {
       model?: ModelChoice | undefined;
       modelScope?: 'message' | 'thread' | undefined;
       resendOf?: string | undefined;
+      pasted?: Array<{ start: number; end: number }> | undefined;
     },
   ): Promise<void> {
     const { ctx } = this;
@@ -573,6 +586,7 @@ export class ChatRelay {
       model?: ModelChoice | undefined;
       modelScope?: 'message' | 'thread' | undefined;
       resendOf?: string | undefined;
+      pasted?: Array<{ start: number; end: number }> | undefined;
     },
   ): Promise<void> {
     const { ctx } = this;
@@ -644,6 +658,7 @@ export class ChatRelay {
               ...(queued ? { queued: true } : {}),
               ...(resolved.source === 'message' ? { model: resolved.choice } : {}),
               ...(msg.resendOf ? { resendOf: msg.resendOf } : {}),
+              ...pastedRanges(msg.pasted, msg.body.length),
             },
           },
         },
@@ -663,6 +678,8 @@ export class ChatRelay {
             model: resolved.choice,
             workstationId: row.workstation_id,
             queued,
+            // Only this path (the signed-in owner's browser session) marks a turn as typed by the owner.
+            source: 'web_session',
           },
         },
         actor: userActor(userId),

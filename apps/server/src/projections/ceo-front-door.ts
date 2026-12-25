@@ -12,9 +12,9 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO ceo_turns (id, org_id, thread_id, message_id, mode, status, queued, model, workstation_id,
-         order_entry_id, order_version_hash, queued_at, retry_of)
+         order_entry_id, order_version_hash, queued_at, retry_of, source)
        VALUES ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb,$8,$9,$10,
-               COALESCE((SELECT queued_at FROM ceo_turns WHERE id = $12::uuid), $11), $12::uuid)
+               COALESCE((SELECT queued_at FROM ceo_turns WHERE id = $12::uuid), $11), $12::uuid, $13)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.turnId,
@@ -29,6 +29,7 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         p.orderVersionHash ?? null,
         e.createdAt,
         p.retryOf ?? null,
+        p.source ?? null,
       ],
     );
     // the failed turn knows its retry (one retry per owner message)

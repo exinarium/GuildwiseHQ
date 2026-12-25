@@ -18,7 +18,7 @@ import {
 } from './ceo/CeoChatExtras.tsx';
 import { ModelChip } from './ceo/ModelChip.tsx';
 import { useCeoName } from './ceo/useCeoName.ts';
-import { Composer } from './chat/Composer.tsx';
+import { Composer, pastedRangesOf } from './chat/Composer.tsx';
 import { KeyChatBanner, keyFailedMessageIds } from './chat/KeyChatBanner.tsx';
 import { MessageList, type StreamTurn } from './chat/MessageList.tsx';
 import { useDraft } from './chat/useDraft.ts';
@@ -72,6 +72,8 @@ export function ChatPanel({
   /** null = idle; otherwise the turn being answered (no segments yet = waiting for the first token). */
   const [stream, setStream] = useState<Stream | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Texts pasted into the box since the last send: sent as paste ranges, never the owner's own words. */
+  const pasted = useRef<string[]>([]);
   const [pending, setPending] = useState<{ id: string; body: string } | null>(null);
   /** The reply was cut off and the same message is being answered again. */
   const [retrying, setRetrying] = useState(false);
@@ -186,17 +188,19 @@ export function ChatPanel({
     const id = newId();
     const sock = getSocket();
     setError(null);
-    const sent = messageModel
-      ? opts.resendOf
-        ? sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' }, opts.resendOf)
-        : sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' })
-      : opts.resendOf
-        ? sock?.sendChat(threadId, body, id, undefined, opts.resendOf)
+    const ranges = text === undefined ? pastedRangesOf(body, pasted.current) : [];
+    const model = messageModel ? { choice: messageModel, scope: 'message' as const } : undefined;
+    const sent =
+      ranges.length || opts.resendOf
+        ? sock?.sendChat(threadId, body, id, model, opts.resendOf, ranges.length ? ranges : undefined)
+        : model
+          ? sock?.sendChat(threadId, body, id, model)
         : sock?.sendChat(threadId, body, id);
     if (!sent) {
       setError('The live connection is down. Reload the page and try again.');
       return;
     }
+    if (text === undefined) pasted.current = [];
     setMessageModel(null);
     setPending({ id, body });
     setStream({ segments: [], startedAt: Date.now() });
@@ -308,6 +312,9 @@ export function ChatPanel({
           <Composer
             value={draft}
             onChange={setDraft}
+            onPaste={(t) => {
+              pasted.current = [...pasted.current, t].slice(-50);
+            }}
             onSend={() => send()}
             onStop={() => getSocket()?.cancelChat(threadId)}
             busy={busy}

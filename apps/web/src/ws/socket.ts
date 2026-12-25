@@ -296,6 +296,7 @@ export class LiveSocket {
     model?: { choice: ModelChoice; scope: 'message' | 'thread' },
     /** "Send again": the id of the message that was not answered. */
     resendOf?: string,
+    pasted?: Array<{ start: number; end: number }>,
   ): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN && !this.mocked) return false;
     this.send({
@@ -305,6 +306,7 @@ export class LiveSocket {
       clientMsgId,
       ...(model ? { model: model.choice, modelScope: model.scope } : {}),
       ...(resendOf ? { resendOf } : {}),
+      ...(pasted?.length ? { pasted } : {}),
     });
     return true;
   }

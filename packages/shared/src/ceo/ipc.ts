@@ -5,6 +5,7 @@ import { GapFinishSchema } from '../cards/requirement-checklist.ts';
 import { DOCUMENT_MAX_TAGS } from '../documents/index.ts';
 import { DELEGATION_ROUTES } from './delegation.ts';
 import { DIAGNOSTICS_DEFAULT_LINES, DIAGNOSTICS_MAX_LINES } from './diagnostics.ts';
+import type { OwnerWordChoice } from './owner-word.ts';
 
 /**
  * `aom ceo ...` over the runner IPC (docs/design/ceo-agent-v2.md section 4): one rpc method `ceo` with an `op`. The runner
@@ -96,6 +97,10 @@ export const CEO_ACTIONS = [
   'consult-reply',
   /** `aom ceo act consult-close --id <consultation id> --outcome answer|decision|no_answer --text "..."`: close a group consultation you opened with one outcome. */
   'consult-close',
+  /** `aom ceo act consult-approve --id <consultation id>`: let a group an agent asked for start (it grants no right, budget or permission). */
+  'consult-approve',
+  /** `aom ceo act consult-refuse --id <consultation id> --reason "<why>"`: refuse a group an agent asked for; the asker gets the reason. */
+  'consult-refuse',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;
@@ -242,6 +247,26 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
     ...Reasoned,
     dryRun: z.boolean().default(false),
   }),
+  /**
+   * `aom ceo owner-word`: carry out a Desk decision on the owner's word. The server checks that `message` is the owner's
+   * own message this turn answers, that `words` are in the owner's own text, that the item was listed in this
+   * conversation and that the words say the choice; passkey-only items are refused.
+   */
+  z.object({
+    op: z.literal('owner_word'),
+    message: z.uuid().optional(),
+    item: z.uuid(),
+    choice: z
+      .string()
+      .regex(/^(approve|reject|dismiss|acknowledge|answer|option:.{1,100})$/)
+      .transform((s) => s as OwnerWordChoice),
+    words: z.string().max(500),
+    /** The answer to file for a question ('answer'); the owner's words are kept next to it. */
+    text: z.string().max(20000).optional(),
+    note: z.string().max(2000).optional(),
+  }),
+  /** `aom ceo desk present`: list Desk items for the owner in this conversation (numbered, with their choices). */
+  z.object({ op: z.literal('desk_present'), items: z.array(z.uuid()).min(1).max(20) }),
   /** The CEO's turn in the discussion after the owner corrected one of its decisions (`aom ceo review-reply`). */
   z.object({
     op: z.literal('review_reply'),

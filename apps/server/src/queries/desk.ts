@@ -985,6 +985,21 @@ export async function listDeskHistory(
       : []
     ).map((u) => [u.id as string, u]),
   );
+  // Decided on the owner's word: the words and the message they came from (GWP-606).
+  const viaAda = new Map(
+    (kept.length
+      ? await rows(
+          db,
+          `SELECT desk_item_id, words, thread_id, message_id FROM owner_word_decisions
+            WHERE desk_item_id = ANY($1::uuid[]) AND outcome='decided'`,
+          [kept.map((r) => r.id)],
+        )
+      : []
+    ).map((d) => [
+      d.desk_item_id as string,
+      { words: d.words as string, threadId: d.thread_id as string, messageId: d.message_id as string },
+    ]),
+  );
   const entries: DeskHistoryEntry[] = kept.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -1005,6 +1020,7 @@ export async function listDeskHistory(
     decidedAt: iso(r.answered_at) as string,
     device: r.decided_device ?? null,
     restorable: r.status === 'dismissed' && !!r.read_dismissed_at,
+    viaAda: viaAda.get(r.id) ?? null,
   }));
   return { entries, nextCursor: more && cursor ? encodeHistoryCursor(cursor.at, cursor.id) : null };
 }

@@ -46,6 +46,14 @@ export const BrowserChatSendSchema = z.object({
   modelScope: z.enum(['message', 'thread']).optional(),
   /** "Send again" on a message that was not answered: the id of that message (same thread, same author). */
   resendOf: z.uuid().optional(),
+  /**
+   * The ranges of `body` the composer marked as pasted. They only narrow what counts as the owner's own words (Ada's
+   * owner's-word path ignores them), so trusting the client here is safe.
+   */
+  pasted: z
+    .array(z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() }))
+    .max(50)
+    .optional(),
 });
 export const BrowserChatCancelSchema = z.object({ type: z.literal('chat.cancel'), threadId: z.uuid() });
 export const BrowserShiftWatchSchema = z.object({ type: z.literal('shift.watch'), shiftId: z.uuid() });
