@@ -953,7 +953,7 @@ describe('merge check queue: a card that left the merge check', () => {
 
 const server = suites[0] as (typeof suites)[number];
 const web = { ...server, name: 'web', cwd: 'apps/web' };
-const suiteResult = (name: string, failing: string[] = []) => ({
+const coveredSuiteResult = (name: string, failing: string[] = []) => ({
   ...result('', [], failing).suites[0],
   name,
 });
@@ -991,7 +991,7 @@ describe('merge check queue: the suites a landing covered', () => {
     const otherBug = await failingBug('docs');
     await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
       ...result(run.payload.job.jobId, [{ ref: card.ref, commit: run.payload.job.merges[0].commit }]),
-      suites: [suiteResult('server'), suiteResult('web')],
+      suites: [coveredSuiteResult('server'), coveredSuiteResult('web')],
     });
     const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
     const [landing] = await q('SELECT status, covered_suites FROM merge_check_entries WHERE card_id=$1', [
@@ -1021,7 +1021,7 @@ describe('merge check queue: the suites a landing covered', () => {
     const serverBug = await failingBug('server');
     await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
       ...result(run.payload.job.jobId, [{ ref: card.ref, commit: run.payload.job.merges[0].commit }]),
-      suites: [suiteResult('server'), suiteResult('web')],
+      suites: [coveredSuiteResult('server'), coveredSuiteResult('web')],
     });
     const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
     await applyMergeCheckLandResult(ctx(), w.workstationId, land.commandId, land.payload, true, {
@@ -1043,7 +1043,7 @@ describe('merge check queue: the suites a landing covered', () => {
     const mine = [{ ref: card.ref, commit: run.payload.job.merges[0].commit }];
     await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
       ...result(run.payload.job.jobId, mine, ['apps/server/test/x.test.ts']),
-      suites: [suiteResult('server', ['apps/server/test/x.test.ts']), suiteResult('web')],
+      suites: [coveredSuiteResult('server', ['apps/server/test/x.test.ts']), coveredSuiteResult('web')],
     });
     const confirm = (await r.waitFor(
       'command',
@@ -1060,7 +1060,7 @@ describe('merge check queue: the suites a landing covered', () => {
     // the failing file passes on the second run: green, server flaky
     await applyMergeCheckResult(ctx(), w.workstationId, confirm.commandId, confirm.payload, true, {
       ...result(confirm.payload.job.jobId, mine),
-      suites: [suiteResult('server')],
+      suites: [coveredSuiteResult('server')],
     });
     const land = (await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from)) as any;
     const [landing] = await q('SELECT status, covered_suites FROM merge_check_entries WHERE card_id=$1', [
@@ -1091,7 +1091,7 @@ describe('merge check queue: the suites a landing covered', () => {
     const mine = [{ ref: card.ref, commit: run.payload.job.merges[0].commit }];
     await applyMergeCheckResult(ctx(), w.workstationId, run.commandId, run.payload, true, {
       ...result(run.payload.job.jobId, mine, ['apps/server/test/x.test.ts']),
-      suites: [suiteResult('server', ['apps/server/test/x.test.ts']), suiteResult('web')],
+      suites: [coveredSuiteResult('server', ['apps/server/test/x.test.ts']), coveredSuiteResult('web')],
     });
     const confirm = (await r.waitFor(
       'command',
@@ -1103,7 +1103,7 @@ describe('merge check queue: the suites a landing covered', () => {
     await applyMergeCheckResult(ctx(), w.workstationId, confirm.commandId, confirm.payload, true, {
       ...other,
       tested: { ...other.tested, tree: '9'.repeat(40) },
-      suites: [suiteResult('server')],
+      suites: [coveredSuiteResult('server')],
     });
     await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from);
     const [landing] = await q('SELECT covered_suites FROM merge_check_entries WHERE card_id=$1', [card.id]);
