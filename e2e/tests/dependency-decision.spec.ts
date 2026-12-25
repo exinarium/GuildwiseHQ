@@ -33,7 +33,7 @@ interface CardRow {
   status: string;
 }
 const card = async (ref: string) =>
-  (await q<CardRow>('SELECT id, ref, stage, status FROM cards WHERE ref=$1', [ref]))[0];
+  (await q<CardRow>('SELECT id, ref, stage, status FROM cards WHERE ref=$1', [ref]))[0] as CardRow;
 
 async function createCard(
   title: string,
