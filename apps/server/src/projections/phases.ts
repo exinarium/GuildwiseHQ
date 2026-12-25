@@ -576,12 +576,7 @@ export const phaseProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE ba_tasks SET status=$2, note=COALESCE($3, note), updated_at=$4, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
-      [
-        p.taskId,
-        p.status,
-        p.note ?? null,
-        e.createdAt,
-      ],
+      [p.taskId, p.status, p.note ?? null, e.createdAt],
     );
     // Batch intake: a task the server gave up on (no BA, failed attempts) fails its item; the owner can retry.
     if (p.status === 'fallback' || p.status === 'failed')

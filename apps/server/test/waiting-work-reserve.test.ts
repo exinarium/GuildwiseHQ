@@ -223,7 +223,9 @@ describe('a reserved shift for overdue waiting work', () => {
     await baTask('Draft', 1 * MIN);
     await endShift(busy[0]!);
     const before = await running();
-    expect(newOf(before, await step(2))).toEqual([expect.objectContaining({ kind: 'card', reserved: false })]);
+    expect(newOf(before, await step(2))).toEqual([
+      expect.objectContaining({ kind: 'card', reserved: false }),
+    ]);
   });
 
   it('AC6/AC7: ten BA tasks and ten cards both keep moving, never more than one reserved shift, never over the limit', async () => {

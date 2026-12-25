@@ -9,9 +9,9 @@ import { ageLabel } from '../lib/time.ts';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { BackoffBadge } from './BackoffBadge.tsx';
 import {
+  BaWaitNotice,
   BlockedReasonNotice,
   BudgetNotice,
-  BaWaitNotice,
   GroupReservationNotice,
   HygieneNotice,
   WaitingOnYouNotice,

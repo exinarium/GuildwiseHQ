@@ -7,8 +7,8 @@ import { DEFAULT_PRIORITY, priorityLabel, priorityLevel } from '../lib/priority.
 import { stageStyle } from '../lib/stages.ts';
 import { ageLabel } from '../lib/time.ts';
 import {
-  BlockedReasonNotice,
   BaWaitNotice,
+  BlockedReasonNotice,
   GroupReservationNotice,
   WaitingOnYouNotice,
   waitingIdsOf,

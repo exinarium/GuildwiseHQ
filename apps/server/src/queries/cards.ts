@@ -1,13 +1,13 @@
 import {
   type ArchiveQuery,
   type ArchiveResponse,
+  type BaWait,
   type BlockedReason,
   type BoardResponse,
   boardColumnsWith,
   CARD_ARCHIVE_AFTER_HOURS,
   type CardBudget,
   type CardDetailResponse,
-  type BaWait,
   type CardDto,
   type CardHygiene,
   type CardSearchResponse,
@@ -570,7 +570,10 @@ export async function boardNotices(
     if (b.state === 'warning' || b.state === 'paused' || b.state === 'overridden')
       budget = { state: b.state, percent, resetsAt: b.resetsAt, canEdit: b.canEdit };
   }
-  const baWait = await baWaits(ctx, cards.map((c) => c.id as string));
+  const baWait = await baWaits(
+    ctx,
+    cards.map((c) => c.id as string),
+  );
   return { blocked, reserved, baWait, hygiene, budget };
 }
 
