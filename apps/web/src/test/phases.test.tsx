@@ -67,11 +67,14 @@ const bodyOf = (method: string, urlPart: string) => {
 
 function renderWith(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
+  const wrap = (node: React.ReactNode) => (
     <QueryClientProvider client={qc}>
-      <MemoryRouter>{ui}</MemoryRouter>
-    </QueryClientProvider>,
+      <MemoryRouter>{node}</MemoryRouter>
+    </QueryClientProvider>
   );
+  const result = render(wrap(ui));
+  // a rerender keeps the same query client, like a refreshed prop in the running app
+  return { ...result, rerender: (next: React.ReactNode) => result.rerender(wrap(next)) };
 }
 
 function Harness({
@@ -551,6 +554,61 @@ describe('PhaseDeskItem', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('edit-followups-dialog')).not.toBeInTheDocument());
     expect(screen.getByTestId('phase-approve')).toBeEnabled();
+  });
+
+  it('keeps a new custom item and its text when the desk refreshes while the dialog is open; save sends the edited list', async () => {
+    const user = userEvent.setup();
+    const { rerender } = setup(deskItem({}));
+    await user.click(screen.getByTestId('phase-edit-followups'));
+    let dialog = await screen.findByTestId('edit-followups-dialog');
+    expect(within(dialog).getByTestId('followup-2')).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('followup-3')).not.toBeInTheDocument();
+    await user.click(within(dialog).getByTestId('add-custom'));
+    await user.type(within(dialog).getByLabelText('Instruction'), '[[ba] Write the release notes'); // [[ types a literal [
+
+    // a background refresh: a new item whose server list lacks the new item (and has lost one)
+    const first = block().followups[0]!;
+    rerender(<PhaseDeskItem item={deskItem({ phase: block({ followups: [first] }) })} />);
+
+    dialog = screen.getByTestId('edit-followups-dialog');
+    expect(within(dialog).getByTestId('followup-3')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Instruction')).toHaveValue('[ba] Write the release notes');
+    // the item behind the dialog shows the refreshed server list
+    expect(screen.getAllByTestId('followup-2')).toHaveLength(1);
+
+    await user.click(within(dialog).getByTestId('save-followups'));
+    await waitFor(() => expect(calls()).toContain(`PUT /api/phases/${U(60)}/followups`));
+    const sent = bodyOf('PUT', '/followups').followups;
+    expect(sent).toHaveLength(3);
+    expect(sent[0]).toMatchObject({ id: U(20), kind: 'deploy' });
+    expect(sent[1]).toMatchObject({ id: U(21), kind: 'regression' });
+    expect(sent[2]).toMatchObject({ kind: 'custom', instruction: '[ba] Write the release notes' });
+    await waitFor(() => expect(screen.queryByTestId('edit-followups-dialog')).not.toBeInTheDocument());
+  });
+
+  it('cancel discards a new custom item across a refresh and sends nothing', async () => {
+    const user = userEvent.setup();
+    const { rerender } = setup(deskItem({}));
+    await user.click(screen.getByTestId('phase-edit-followups'));
+    let dialog = await screen.findByTestId('edit-followups-dialog');
+    await user.click(within(dialog).getByTestId('add-custom'));
+    await user.type(within(dialog).getByLabelText('Instruction'), 'Tell the team');
+    rerender(<PhaseDeskItem item={deskItem({})} />);
+    expect(within(screen.getByTestId('edit-followups-dialog')).getByLabelText('Instruction')).toHaveValue(
+      'Tell the team',
+    );
+
+    await user.click(
+      within(screen.getByTestId('edit-followups-dialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('edit-followups-dialog')).not.toBeInTheDocument());
+    await user.click(screen.getByTestId('phase-edit-followups'));
+    dialog = await screen.findByTestId('edit-followups-dialog');
+    expect(within(dialog).getByTestId('followup-2')).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('followup-3')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Instruction')).not.toBeInTheDocument();
+    expect(within(dialog).getByTestId('save-followups')).toBeDisabled();
+    expect(calls().filter((c) => c.startsWith('PUT '))).toEqual([]);
   });
 
   it('a phase done with no follow-ups is an acknowledgement; a frozen phase cannot be edited', async () => {
