@@ -1000,6 +1000,29 @@ export async function listDeskHistory(
       { words: d.words as string, threadId: d.thread_id as string, messageId: d.message_id as string },
     ]),
   );
+  // Decided by the owner from their watch: the delivered watch answer, its prompt and the watch.
+  const viaWatch = new Map(
+    (kept.length
+      ? await rows(
+          db,
+          `SELECT DISTINCT ON (p.desk_item_id) p.desk_item_id, p.words, p.answer_label, p.prompt_id, k.label
+             FROM desk_pending_answers p
+             JOIN watch_prompts w ON w.id = p.prompt_id
+             JOIN device_keys k ON k.id = p.device_key_id
+            WHERE p.desk_item_id = ANY($1::uuid[]) AND p.state='delivered' AND p.device_key_id IS NOT NULL
+            ORDER BY p.desk_item_id, p.created_at DESC`,
+          [kept.map((r) => r.id)],
+        )
+      : []
+    ).map((d) => [
+      d.desk_item_id as string,
+      {
+        words: (d.words as string | null) ?? `[tapped] ${d.answer_label as string}`,
+        promptId: d.prompt_id as string,
+        deviceLabel: d.label as string,
+      },
+    ]),
+  );
   const entries: DeskHistoryEntry[] = kept.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -1021,6 +1044,7 @@ export async function listDeskHistory(
     device: r.decided_device ?? null,
     restorable: r.status === 'dismissed' && !!r.read_dismissed_at,
     viaAda: viaAda.get(r.id) ?? null,
+    viaWatch: viaWatch.get(r.id) ?? null,
   }));
   return { entries, nextCursor: more && cursor ? encodeHistoryCursor(cursor.at, cursor.id) : null };
 }

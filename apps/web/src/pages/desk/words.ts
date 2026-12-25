@@ -27,6 +27,8 @@ export const DESK_WORDS = {
   /** The decision via Ada: who decided when the name is not known, and the link to the owner's message. */
   ownerFallback: 'the owner',
   viaAdaMessage: 'Open the message',
+  /** The decision from the owner's watch: the watch it came from. */
+  fromWatch: (deviceLabel: string): string => `on ${deviceLabel}`,
 } as const;
 
 /** Not drawn: pending owner confirmation. An answered question shows its answer instead. */

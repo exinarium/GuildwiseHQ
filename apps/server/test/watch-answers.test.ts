@@ -233,6 +233,16 @@ describe('routine answers (tests 2, 8, 16)', () => {
       [id],
     );
     expect(audit.some((a) => a.payload.channel === 'watch')).toBe(true);
+    // "What you decided" shows it came from the watch, with the words and the watch
+    const history = await t.req('GET', '/api/desk/history', { cookie: owner.cookie });
+    expect(history.status).toBe(200);
+    const entry = history.body.entries.find((e: { id: string }) => e.id === id);
+    expect(entry?.viaWatch).toEqual({
+      words: 'SQLite please',
+      promptId: n.prompt.promptId,
+      deviceLabel: 'Test Watch',
+    });
+    expect(entry?.viaAda ?? null).toBeNull();
   });
 
   it('the prompt carries the push it matches, with the same words as the notification', async () => {

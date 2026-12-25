@@ -71,10 +71,10 @@ function safeUrl(raw) {
  * Where each kind of button may point: answers only to a confirm link, Review / Not now only to the Desk, and the
  * buttons of a test notification only to the devices page.
  */
-const MODES = ['confirm', 'direct', 'review', 'not_now', 'test'];
+const MODES = ['confirm', 'direct', 'review', 'not_now', 'test', 'undo'];
 function allowed(url, mode) {
   if (mode === 'test') return url === '/settings/devices';
-  if (mode === 'review' || mode === 'not_now') return url.indexOf('/desk') === 0;
+  if (mode === 'review' || mode === 'not_now' || mode === 'undo') return url.indexOf('/desk') === 0;
   return url.indexOf('/m/desk/') === 0;
 }
 
@@ -135,6 +135,12 @@ function notificationOf(data) {
       original: { title: data.title || 'Guildwise', body: data.body || '', tag: data.tag || undefined, url },
     },
   };
+  // An answer given from the watch: its Undo button undoes the held answer (absent on every other push).
+  if (typeof data.undoToken === 'string') {
+    options.data.undoToken = data.undoToken;
+    if (typeof data.undoUntil === 'string') options.data.undoUntil = data.undoUntil;
+    if (typeof data.who === 'string') options.data.who = data.who;
+  }
   const buttons = shownButtons(actions);
   if (buttons.length) options.actions = buttons;
   return options;

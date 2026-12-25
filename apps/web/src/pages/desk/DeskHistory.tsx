@@ -1,4 +1,10 @@
-import { type DeskHistoryEntry, deskDeviceLabel, viaAdaLine, viaAdaMessageLink } from '@aom/shared';
+import {
+  type DeskHistoryEntry,
+  deskDeviceLabel,
+  viaAdaLine,
+  viaAdaMessageLink,
+  WATCH_WORDS,
+} from '@aom/shared';
 import { Check, X } from 'lucide-react';
 import { Link } from 'react-router';
 import { useDeskHistory } from '../../api/queries/desk.ts';
@@ -48,6 +54,12 @@ function HistoryEntry({ entry: e }: { entry: DeskHistoryEntry }) {
                 <Link className="underline" to={viaAdaMessageLink(e.viaAda)}>
                   {DESK_WORDS.viaAdaMessage}
                 </Link>
+              </p>
+            )}
+            {e.viaWatch && (
+              <p className="mt-1 text-sm text-muted" data-testid="desk-history-via-watch">
+                {WATCH_WORDS.fromWatchLine(e.decidedBy.name ?? DESK_WORDS.ownerFallback, e.viaWatch.words)}{' '}
+                {DESK_WORDS.fromWatch(e.viaWatch.deviceLabel)}
               </p>
             )}
             {e.restorable && <RestoreButton item={e} />}
