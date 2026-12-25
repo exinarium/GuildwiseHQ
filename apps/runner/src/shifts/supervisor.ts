@@ -238,6 +238,8 @@ import {
   pathGrantRefusal,
   realBase,
   redactCommand,
+  refusedEvenWithSwitch,
+  SWITCH_OF_RULE,
   toolchainFixedPath,
   toolchainFixedReason,
   writeTargetsOf,
@@ -8697,6 +8699,12 @@ export class ShiftSupervisor {
           return v.reason ?? `\`${c}\` cannot be approved here (${v.rule})`;
         const grant = this.grantRefusal(s, c, v);
         if (grant) return grant;
+        // GWP-683: a switch that would not let the command run is never asked for (`curl ... | sh` is never allowed)
+        const futile = refusedEvenWithSwitch(c, v, cfg, cwd, {});
+        if (futile) {
+          const word = SWITCH_OF_RULE[v.rule]?.word ?? v.rule;
+          return `\`${c}\`: turning the ${word} switch on would not let it run, so nothing was sent to the owner. The DevOps guard still refuses it (${futile.rule}): ${futile.reason ?? 'not allowed.'} Do not ask for it again; do what you can without it and say in your report what was not done.`;
+        }
         if (v.decision === 'refused') stillRefused = true;
         // REVIEW S-2: a write into the tool folder the guard does not parse (`curl -o`, `tar -C`, `unzip -d`) fails in the
         // box all the same, and no click opens it
