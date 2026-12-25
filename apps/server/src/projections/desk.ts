@@ -340,11 +340,11 @@ export const deskProjectors: Record<string, Projector> = {
       [p.deskItemId],
     );
     if (!dup) return;
-    await exec(tx, `UPDATE desk_items SET status='superseded', merged_into=$3, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`, [
-      p.deskItemId,
-      e.createdAt,
-      p.intoDeskItemId,
-    ]);
+    await exec(
+      tx,
+      `UPDATE desk_items SET status='superseded', merged_into=$3, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.deskItemId, e.createdAt, p.intoDeskItemId],
+    );
     await exec(
       tx,
       `UPDATE desk_items SET blocking = blocking OR $3, pinned = pinned OR $4, updated_at=$5,

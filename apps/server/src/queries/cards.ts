@@ -534,7 +534,10 @@ export async function boardNotices(
           title: h.title,
           others: 0,
           // The question is with an agent whose workstation is at its shift limit.
-          ...(h.status === 'open' && h.routed_to === 'agent' && h.wait_reason === 'shift_limit' && h.wait_since
+          ...(h.status === 'open' &&
+          h.routed_to === 'agent' &&
+          h.wait_reason === 'shift_limit' &&
+          h.wait_since
             ? { wait: { reason: 'shift_limit' as const, since: new Date(h.wait_since).toISOString() } }
             : {}),
         });

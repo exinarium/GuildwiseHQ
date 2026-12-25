@@ -110,7 +110,8 @@ export async function questionPass(
       continue;
     }
     const full = workstationFull(r.ws_id);
-    if (!reachable || busy.has(r.routed_agent_id) || skipAgent(r.routed_agent_id) || (full && !normal)) continue;
+    if (!reachable || busy.has(r.routed_agent_id) || skipAgent(r.routed_agent_id) || (full && !normal))
+      continue;
     const ident = {
       runtime: agent.runtime,
       model: agent.model,

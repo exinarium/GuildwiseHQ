@@ -85,11 +85,11 @@ export const devopsProjectors: Record<string, Projector> = {
         ],
       );
     }
-    await exec(tx, `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3, wait_reason=NULL, wait_since=NULL WHERE id=$1`, [
-      p.requestId,
-      p.shiftId,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.requestId, p.shiftId, e.createdAt],
+    );
   },
   EnvironmentChanged: async (tx, e) => {
     const p = (e.event as EventOf<'EnvironmentChanged'>).payload;
@@ -214,10 +214,11 @@ export const devopsProjectors: Record<string, Projector> = {
   },
   DevOpsRequestRequeued: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRequeued'>).payload;
-    await exec(tx, `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`, [
-      p.requestId,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.requestId, e.createdAt],
+    );
   },
   // Why a queued request waits, and since when (kept while the reason stays the same). Only these two columns: the
   // queue order and the overdue clocks read created_at/updated_at.
