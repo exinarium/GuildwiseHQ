@@ -62,7 +62,32 @@ export const ConsultationSearchResponseSchema = z.object({
 });
 export type ConsultationSearchResponse = z.infer<typeof ConsultationSearchResponseSchema>;
 
+/** The approval of a group an agent asked for (the shape of `GroupApprovalState` in group.ts). */
+export const GroupApprovalStateSchema = z.object({
+  status: z.enum(['pending', 'approved', 'refused', 'fallback']),
+  requestedAt: z.string(),
+  deadlineAt: z.string(),
+  decidedAt: z.string().optional(),
+  by: z.string().optional(),
+  reason: z.string().optional(),
+  fallback: z
+    .object({
+      reason: z.literal('group_not_approved'),
+      why: z.enum(['timeout', 'no_ada']),
+      consultationId: z.string().nullable(),
+      refused: z.string().optional(),
+    })
+    .optional(),
+  ignored: z
+    .array(z.object({ by: z.string(), at: z.string(), attempted: z.enum(['approve', 'refuse']) }))
+    .optional(),
+});
+
 export const ConsultationDetailDtoSchema = ConsultationSummaryDtoSchema.extend({
+  /** A group an agent asked for: its approval by Ada (null for every other consultation). */
+  approval: GroupApprovalStateSchema.nullable().optional(),
+  /** The group this two-party consultation replaced when the group was not approved. */
+  fallbackOf: z.string().nullable().optional(),
   questionParts: z.array(ConsultationPart),
   limits: z.object({
     maxRounds: z.number().int(),

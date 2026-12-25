@@ -48,7 +48,14 @@ const shared = {
 export default defineConfig([
   {
     ...shared,
-    entry: { 'aom-runner': 'src/cli.ts', 'mock-agent': 'src/adapters/mock-agent.ts' },
+    // graph-worker: the child process a code graph index or update runs in (src/graph/job.ts); next to the grammars.
+    // graph-index-worker: the worker thread that holds one project's query index (src/graph/index-host.ts).
+    entry: {
+      'aom-runner': 'src/cli.ts',
+      'mock-agent': 'src/adapters/mock-agent.ts',
+      'graph-worker': 'src/graph/worker.ts',
+      'graph-index-worker': 'src/graph/index-worker.ts',
+    },
     // the runner inlines src/aom/aom-cli.ts (the direct-model `aom` tool): its entry block must never run here
     define: { ...shared.define, __AOM_CLI_ENTRY__: 'false' },
     clean: true,

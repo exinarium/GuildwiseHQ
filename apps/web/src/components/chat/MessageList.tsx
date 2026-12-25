@@ -139,6 +139,7 @@ export function MessageList({
               m.authorKind === 'user' ? (
                 <UserBubble
                   key={m.id}
+                  anchorId={m.id}
                   body={m.body}
                   at={m.createdAt}
                   queued={m.data.queued === true}

@@ -36,6 +36,7 @@ import {
   resolveRequirementGapIn,
 } from '../commands/finalize.ts';
 import { consultationLedgerCheck } from '../consultations/dedup.ts';
+import { decideGroup } from '../consultations/group-approval.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentByName, cardOf, ceoBy, itemScope, refuse, truncate } from './actions.ts';
@@ -307,6 +308,76 @@ const consultClose: ActionDef<ConsultCloseP> = {
   },
 };
 
+const ConsultDecideP = z.object({ id: z.uuid() }).strict();
+type ConsultDecideP = z.infer<typeof ConsultDecideP>;
+
+/**
+ * Ada approves or refuses a group an agent asked for (docs/investigations/GWP-644-*.md 4.6). Only the first decision
+ * counts: a late one (after the fallback or an earlier decision) is logged on the consultation and answered with
+ * "already decided" as a result, not a refusal, so that log commits. Approval lets the group talk; it grants no right,
+ * budget or permission, and every participant's consultation allowance is checked again.
+ */
+const consultDecide = (kind: 'approve' | 'refuse'): ActionDef<ConsultDecideP> => ({
+  cls: 'consult.agent',
+  schema: ConsultDecideP,
+  undoable: false,
+  describe: (_p, pr) => `${kind === 'approve' ? 'Approve' : 'Refuse'} ${pr.subjectLabel}`,
+  async prepare(env, p) {
+    const c = await one(env.ctx.pool, 'SELECT * FROM consultations WHERE id=$1 AND org_id=$2', [
+      p.id,
+      env.orgId,
+    ]);
+    if (!c) return refuse(`consultation ${p.id} not found`);
+    const base = {
+      subjectKind: 'consultation',
+      subjectId: c.id as string,
+      subjectLabel: 'the group an agent asked for',
+      boundedBySubject: true,
+    };
+    if (!c.approval_status || c.asker_kind !== 'agent')
+      return { ...base, refuse: 'only a group an agent asked for waits for your approval' };
+    if (kind === 'refuse' && !(env.reason ?? '').trim())
+      return { ...base, refuse: 'give the reason the asker gets (--reason "...")' };
+    return { ...base, data: {} };
+  },
+  async execute(env, _p, pr) {
+    const id = pr.subjectId;
+    const r = await withAppendTx(env.ctx.pool, (tx) =>
+      decideGroup(
+        env.ctx,
+        tx,
+        id,
+        kind === 'approve'
+          ? { kind, by: env.agentId }
+          : { kind, by: env.agentId, reason: (env.reason ?? '').trim() },
+      ),
+    );
+    if (!r.applied) {
+      if (r.problem)
+        return {
+          message: `Not ${kind === 'approve' ? 'approved' : 'refused'}: ${r.problem}. The group still waits; refuse it, or it falls back to the first colleague.`,
+          result: { consultationId: id, applied: false, problem: r.problem },
+        };
+      const as =
+        r.decidedAs === 'fallback'
+          ? 'it already fell back to the first colleague'
+          : `it was already ${r.decidedAs}`;
+      return {
+        message: `Consultation ${id} was already decided (${as}); nothing changed.`,
+        result: { consultationId: id, applied: false, alreadyDecided: true, decidedAs: r.decidedAs },
+      };
+    }
+    env.ctx.services.dispatcher.trigger();
+    return {
+      message:
+        kind === 'approve'
+          ? 'Approved: the group starts and ends with one outcome within its limits. This grants no right, budget or permission.'
+          : 'Refused: the consultation ended and the asker gets your reason.',
+      result: { consultationId: id, applied: true, status: r.status },
+    };
+  },
+});
+
 /**
  * Ada decides a requirement gap (GWP-114's "Finish anyway, or keep it open?") when the owner's switch "Finish without a
  * requirement" is hers (owner's Card 71, point 4). She may finish only a gap that needs a real device or whose check runs
@@ -455,5 +526,7 @@ export const ACTIONS14: Partial<Record<CeoActionName, ActionDef>> = {
   consult,
   'consult-reply': consultReply,
   'consult-close': consultClose,
+  'consult-approve': consultDecide('approve'),
+  'consult-refuse': consultDecide('refuse'),
   'finish-with-gap': finishWithGap,
 };

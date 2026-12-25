@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DESK_SUBKIND_DEFINITION } from '../api/org.ts';
+import { DEPENDENCY_CANCELLED_SUBKIND } from '../cards/dependency-wait.ts';
 import { NEEDS_SPLIT_DESK_SUBKIND, NEEDS_SPLIT_QUESTION_SUBKIND } from '../cards/needs-split.ts';
 import { CEO_DECISION_SUBKIND } from '../ceo/policy.ts';
 import { TOPICS_DESK_SUBKIND } from '../ceo/topics.ts';
@@ -119,6 +120,8 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [DESK_SUBKIND.loopParked]: 'question',
   [DESK_SUBKIND.testerLoop]: 'question',
   [DESK_SUBKIND.stopLoss]: 'question',
+  // a cancelled dependency: drop it, rebuild the card's own branch, wait for a replacement or cancel the card
+  [DEPENDENCY_CANCELLED_SUBKIND]: 'question',
   [OWNER_PENDING_REMINDER_SUBKIND]: 'question',
   [DESK_SUBKIND.journeyWaitEscalated]: 'question',
   handoff_needs_ba: 'question',

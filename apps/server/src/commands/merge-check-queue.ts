@@ -37,6 +37,7 @@ import {
   laneStep,
   MERGE_CHECK_NOT_RUN_MAX,
   nextBatch,
+  notRunReason,
   type SuiteFailing,
 } from './merge-check-verdict.ts';
 import { judgeSuite } from './post-merge-bugs.ts';
@@ -767,7 +768,7 @@ async function onBatchResult(
         const note =
           judged.verdict === 'limit'
             ? 'the merge-check limit is too small for these suites; not a fault of the card'
-            : `the merge check of the working branch alone did not run ${notRunInARow} times: ${result.reason ?? 'no reason given'}`;
+            : `the merge check of the working branch alone did not run ${notRunInARow} times: ${notRunReason(result)}`;
         events.push(
           event(lane, 'MergeCheckLanePaused', {
             projectId: lane.projectId,
@@ -898,7 +899,7 @@ async function onBatchResult(
       const note =
         step.reason === 'limit'
           ? 'the merge-check limit is too small for these suites; not a fault of the card'
-          : `the merge check did not run: ${result.reason ?? 'no reason given'}`;
+          : `the merge check did not run: ${notRunReason(result)}`;
       for (const e of open)
         events.push(
           requeue(

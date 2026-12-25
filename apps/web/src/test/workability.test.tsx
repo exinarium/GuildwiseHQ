@@ -86,6 +86,25 @@ describe('workability warning', () => {
     expect(screen.queryByTestId('workability-hire')).toBeNull();
   });
 
+  it('a card that waits for a free test environment says so on the board', () => {
+    renderTile({
+      ok: false,
+      level: 'waiting',
+      reason:
+        'Waits for a free test environment: Ken-PC runs 1 of 1 (TOY-7). It starts by itself when one stops.',
+      envWait: {
+        since: new Date().toISOString(),
+        workstation: 'Ken-PC',
+        live: 1,
+        limit: 1,
+        holders: ['TOY-7'],
+      },
+    });
+    const warn = screen.getByTestId('workability-warning');
+    expect(warn).toHaveAttribute('data-level', 'waiting');
+    expect(warn).toHaveTextContent('Waits for a free test environment');
+  });
+
   it('the banner is not nested inside the tile link (no interactive content inside a link)', () => {
     renderTile(blocked);
     expect(screen.getByTestId('card-tile-TOY-1').contains(screen.getByTestId('workability-warning'))).toBe(

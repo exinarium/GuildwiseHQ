@@ -514,7 +514,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
     db,
     `SELECT s.id, s.kind, s.fingerprint, s.urgency, s.subject, s.evidence, s.first_seen_at, c.stage AS card_stage
        FROM ba_signals s LEFT JOIN cards c ON c.id::text = s.subject->>'cardId'
-      WHERE s.org_id=$1 AND s.status <> 'resolved' AND s.kind IN ('blocked','loop','unclaimed')
+      WHERE s.org_id=$1 AND s.status <> 'resolved' AND s.kind IN ('blocked','loop','unclaimed','env_wait')
       ORDER BY s.first_seen_at, s.id`,
     [orgId],
   )) {

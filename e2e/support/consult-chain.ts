@@ -20,10 +20,11 @@ import { loadConfig } from '../../apps/server/src/config.ts';
 import { one } from '../../apps/server/src/db/sql.ts';
 import { withAppendTx } from '../../apps/server/src/db/tx.ts';
 import { consultAskRpc } from '../../apps/server/src/runner-gateway/consult-rpc.ts';
+import { serverClock } from './server-clock.ts';
 
 const op = process.argv[2] ?? '';
 const input = JSON.parse(process.argv[3] ?? '{}');
-const app = await createApp(loadConfig(), { background: false });
+const app = await createApp(loadConfig(), { background: false, clock: await serverClock() });
 const pool = app.ctx.pool;
 
 /**
@@ -34,9 +35,9 @@ async function holdCard(shiftId: string): Promise<void> {
   await pool.query(`UPDATE shifts SET status='running', ended_at=NULL WHERE id=$1`, [shiftId]);
   await pool.query(
     `UPDATE cards c SET claim_id=$2, claimed_by_agent_id=s.agent_id, claim_workstation_id=s.workstation_id,
-            claim_shift_id=s.id, claimed_at=now(), lease_expires_at=now() + interval '2 hours', status='claimed'
+            claim_shift_id=s.id, claimed_at=$3, lease_expires_at=$3::timestamptz + interval '2 hours', status='claimed'
        FROM shifts s WHERE s.id=$1 AND c.id = s.card_id`,
-    [shiftId, randomUUID()],
+    [shiftId, randomUUID(), app.ctx.clock.now()],
   );
 }
 
@@ -46,8 +47,8 @@ async function run(): Promise<unknown> {
     const id = randomUUID();
     await pool.query(
       `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, started_at)
-       VALUES ($1,$2,$3,$4,$5,'card','build','running','mock','mock',now())`,
-      [id, input.orgId, input.agentId, agent?.workstation_id, input.cardId],
+       VALUES ($1,$2,$3,$4,$5,'card','build','running','mock','mock',$6)`,
+      [id, input.orgId, input.agentId, agent?.workstation_id, input.cardId, app.ctx.clock.now()],
     );
     await holdCard(id);
     return { shiftId: id };
@@ -95,8 +96,8 @@ async function run(): Promise<unknown> {
     const id = randomUUID();
     await pool.query(
       `INSERT INTO shifts (id, org_id, agent_id, workstation_id, kind, status, runtime, model, started_at, consultation_id)
-       VALUES ($1,$2,$3,$4,'consult','running','mock','mock',now(),$5)`,
-      [id, agent?.org_id, input.agentId, agent?.workstation_id, input.consultationId],
+       VALUES ($1,$2,$3,$4,'consult','running','mock','mock',$6,$5)`,
+      [id, agent?.org_id, input.agentId, agent?.workstation_id, input.consultationId, app.ctx.clock.now()],
     );
     await withAppendTx(pool, (tx) =>
       markConsultationDispatched(app.ctx, tx, input.consultationId, id, input.agentId),

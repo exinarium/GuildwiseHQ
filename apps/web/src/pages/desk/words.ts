@@ -24,6 +24,9 @@ export const DESK_WORDS = {
   next: 'Next',
   showMore: 'Show more',
   systemAsker: 'Guildwise',
+  /** The decision via Ada: who decided when the name is not known, and the link to the owner's message. */
+  ownerFallback: 'the owner',
+  viaAdaMessage: 'Open the message',
 } as const;
 
 /** Not drawn: pending owner confirmation. An answered question shows its answer instead. */

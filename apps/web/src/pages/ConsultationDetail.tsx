@@ -1,4 +1,10 @@
-import type { ConsultationPart } from '@aom/shared';
+import {
+  type ConsultationDetailDto,
+  type ConsultationPart,
+  type GroupApprovalState,
+  type GroupApprovalStatus,
+  groupApprovalLines,
+} from '@aom/shared';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
 import { useConsultation, useShareConsultation } from '../api/queries/consultations.ts';
@@ -21,6 +27,59 @@ function Parts({ parts }: { parts: ConsultationPart[] }) {
           <p className="whitespace-pre-wrap text-sm">{p.text}</p>
         </div>
       ))}
+    </div>
+  );
+}
+
+const APPROVAL_BADGE: Record<
+  GroupApprovalStatus,
+  { label: string; tone: 'amber' | 'green' | 'red' | 'neutral' }
+> = {
+  pending: { label: 'Waiting for Ada', tone: 'amber' },
+  approved: { label: 'Approved', tone: 'green' },
+  refused: { label: 'Refused', tone: 'red' },
+  fallback: { label: 'Not approved', tone: 'neutral' },
+};
+
+/**
+ * The approval of a group an agent asked for: a badge with its state, a link to the consultation that replaced it when
+ * it was not approved, and one line per step (asked, decided, fallen back, late decisions ignored).
+ */
+function GroupApproval({ d }: { d: ConsultationDetailDto }) {
+  const a = d.approval;
+  if (!a) return null;
+  const badge = APPROVAL_BADGE[a.status];
+  const people = new Map([[d.asker.id, d.asker.name], ...d.answerers.map((p) => [p.id, p.name] as const)]);
+  const nameOf = (id: string) => (id === 'system' ? 'the system' : (people.get(id) ?? 'Ada'));
+  const shown: GroupApprovalState = {
+    ...a,
+    deadlineAt: formatDateTime(a.deadlineAt),
+    ...(a.decidedAt ? { decidedAt: formatDateTime(a.decidedAt) } : {}),
+    ...(a.ignored ? { ignored: a.ignored.map((i) => ({ ...i, at: formatDateTime(i.at) })) } : {}),
+  };
+  const fallbackId = a.fallback?.consultationId;
+  return (
+    <div className="flex flex-col gap-1" data-testid="consultation-approval">
+      <div className="flex items-center gap-2">
+        <Badge tone={badge.tone}>{badge.label}</Badge>
+        {fallbackId && (
+          <Link
+            to={`/consultations/${fallbackId}`}
+            className="text-xs text-brand-text hover:underline"
+            data-testid="consultation-fallback-link"
+          >
+            Asked the first colleague alone
+          </Link>
+        )}
+      </div>
+      <ol className="flex flex-col gap-0.5 text-xs text-muted">
+        {groupApprovalLines(shown, nameOf).map((line, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the steps are in the order they happened
+          <li key={i} data-testid="consultation-approval-step">
+            {line}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -82,6 +141,19 @@ export function ConsultationDetail() {
                 : ` (not applied${d.order.reason ? `: ${d.order.reason}` : ''})`}
             </p>
           )}
+          {d.fallbackOf && (
+            <p className="text-xs">
+              Asked alone because the group was not approved:{' '}
+              <Link
+                to={`/consultations/${d.fallbackOf}`}
+                className="text-brand-text hover:underline"
+                data-testid="consultation-fallback-of"
+              >
+                the group request
+              </Link>
+            </p>
+          )}
+          <GroupApproval d={d} />
         </div>
       </Panel>
       <Panel title="Outcome">
@@ -99,7 +171,11 @@ export function ConsultationDetail() {
               <Parts parts={d.outcomeDetail.parts} />
             </>
           ) : (
-            <p className="text-sm text-muted">Still open.</p>
+            <p className="text-sm text-muted">
+              {d.approval?.status === 'pending'
+                ? "Waiting for Ada's approval; no turn has started."
+                : 'Still open.'}
+            </p>
           )}
           {d.ledger.map((l) => (
             <Link

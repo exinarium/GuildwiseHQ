@@ -270,6 +270,13 @@ MCP server: not in v1. Agents already talk through `aom` with a per-shift token 
 13.4). An MCP server would be a second, separately scoped surface. Revisit when a full-power CEO session needs it
 (ceo-front-door F4).
 
+Where the query index lives (GWP-686): each loaded project graph has its `GraphIndex` in a worker thread of its own
+(`src/graph/index-worker.ts`); the runner's main thread only sends a verb and receives the answer string, so reading the
+shards and building the index never stops it. After an update a new worker loads the new graph while the old one keeps
+answering (stale-while-reload); then the runner switches to the new worker and terminates the old one. At most two indexes
+per project graph exist at any moment, a newer update supersedes a load still running, and a load that fails keeps the last
+good index (`docs/investigations/GWP-686-runner-the-first-aom-graph-query-after-a-graph-upd.md`).
+
 ---
 
 ## 8. The organization graph

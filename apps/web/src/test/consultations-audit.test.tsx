@@ -114,6 +114,127 @@ describe('consultations in the audit log', () => {
     expect(screen.queryByRole('button', { name: /delete|edit/i })).toBeNull();
   });
 
+  const GROUP = {
+    ...DETAIL,
+    kind: 'group',
+    order: null,
+    routing: [],
+    ledger: [],
+    canShare: false,
+    answerers: [
+      { id: 'a2', name: 'Kim', role: 'builder' },
+      { id: 'a3', name: 'Ivan', role: 'architect' },
+    ],
+    fallbackOf: null,
+  };
+  const FALLBACK_ID = '33333333-3333-4333-8333-333333333333';
+
+  it('shows a group waiting for Ada as waiting, not as running', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json(200, {
+          ...GROUP,
+          status: 'open',
+          endedAt: null,
+          outcome: null,
+          outcomeDetail: null,
+          turns: [],
+          approval: {
+            status: 'pending',
+            requestedAt: '2026-12-24T10:00:00.000Z',
+            deadlineAt: '2026-12-24T10:15:00.000Z',
+          },
+        }),
+      ),
+    );
+    wrap(<ConsultationDetail />, `/consultations/${ID}`);
+    const box = await screen.findByTestId('consultation-approval');
+    expect(box.textContent).toContain('Waiting for Ada');
+    expect(screen.getAllByTestId('consultation-approval-step')[0]!.textContent).toContain(
+      "waiting for Ada's approval",
+    );
+    expect(screen.getByTestId('consultation-outcome').textContent).toContain("Waiting for Ada's approval");
+    expect(screen.getByTestId('consultation-outcome').textContent).not.toContain('Still open.');
+    expect(screen.queryByTestId('consultation-fallback-link')).toBeNull();
+  });
+
+  it('shows a group that fell back with a link to the colleague asked alone, and an ignored late decision', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json(200, {
+          ...GROUP,
+          outcome: { kind: 'no_answer', reason: 'group_not_approved', summary: 'Group not approved' },
+          outcomeDetail: { kind: 'no_answer', reason: 'group_not_approved', detail: null, parts: [] },
+          turns: [],
+          approval: {
+            status: 'fallback',
+            requestedAt: '2026-12-24T10:00:00.000Z',
+            deadlineAt: '2026-12-24T10:15:00.000Z',
+            decidedAt: '2026-12-24T10:15:01.000Z',
+            by: 'system',
+            fallback: { reason: 'group_not_approved', why: 'timeout', consultationId: FALLBACK_ID },
+            ignored: [{ by: 'ada-1', at: '2026-12-24T10:20:00.000Z', attempted: 'approve' }],
+          },
+        }),
+      ),
+    );
+    wrap(<ConsultationDetail />, `/consultations/${ID}`);
+    const box = await screen.findByTestId('consultation-approval');
+    expect(box.textContent).toContain('Not approved');
+    expect(screen.getByTestId('consultation-fallback-link').getAttribute('href')).toBe(
+      `/consultations/${FALLBACK_ID}`,
+    );
+    const steps = screen.getAllByTestId('consultation-approval-step').map((s) => s.textContent);
+    expect(steps).toHaveLength(3);
+    expect(steps[1]).toContain('Ada did not decide in time');
+    expect(steps[2]).toContain('A late approve by Ada');
+    expect(steps[2]).toContain('ignored');
+  });
+
+  it('shows the approved and refused states, and links a fallback consultation back to its group', async () => {
+    const approval = {
+      requestedAt: '2026-12-24T10:00:00.000Z',
+      deadlineAt: '2026-12-24T10:15:00.000Z',
+      decidedAt: '2026-12-24T10:05:00.000Z',
+      by: 'ada-1',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(200, { ...GROUP, approval: { ...approval, status: 'approved' } })),
+    );
+    const first = wrap(<ConsultationDetail />, `/consultations/${ID}`);
+    expect((await screen.findByTestId('consultation-approval')).textContent).toContain('Approved');
+    expect(screen.getAllByTestId('consultation-approval-step')[1]!.textContent).toContain(
+      'Ada approved the group',
+    );
+    first.unmount();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json(200, { ...GROUP, approval: { ...approval, status: 'refused', reason: 'Ask Kim alone' } }),
+      ),
+    );
+    const second = wrap(<ConsultationDetail />, `/consultations/${ID}`);
+    expect((await screen.findByTestId('consultation-approval')).textContent).toContain('Refused');
+    expect(screen.getAllByTestId('consultation-approval-step')[1]!.textContent).toContain(
+      'Ada refused the group: Ask Kim alone',
+    );
+    second.unmount();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(200, { ...DETAIL, approval: null, fallbackOf: FALLBACK_ID })),
+    );
+    wrap(<ConsultationDetail />, `/consultations/${ID}`);
+    expect((await screen.findByTestId('consultation-fallback-of')).getAttribute('href')).toBe(
+      `/consultations/${FALLBACK_ID}`,
+    );
+    expect(screen.queryByTestId('consultation-approval')).toBeNull();
+  });
+
   it('shows the not-found state to someone who may not read it', async () => {
     vi.stubGlobal(
       'fetch',

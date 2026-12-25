@@ -1,10 +1,12 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { GraphOrgPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { GraphLoadError, type IndexLoader, inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
 import { readOrgGraph } from '../src/graph/org.ts';
 import { GraphService } from '../src/graph/service.ts';
+import { manifestPath } from '../src/graph/store.ts';
 import { makeGraphRepo } from './graph-fixtures.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -40,7 +42,7 @@ const siteFiles = {
   'docs/README.md': '# Docs\n',
 };
 
-async function world() {
+async function world(indexLoader: IndexLoader = inProcessIndexLoader) {
   const out = tmp('aom-org-graph-');
   const vaultDirs: Record<string, string> = {};
   const vaultDir = (id: string) => (vaultDirs[id] ??= join(out, 'vaults', id));
@@ -54,6 +56,7 @@ async function world() {
     } as never,
     findRepo: async () => undefined,
     version: 't',
+    indexLoader,
   });
   const graph = async (projectId: string, files: Record<string, string>, repoKey: string) => {
     const fx = makeGraphRepo(files);
@@ -84,8 +87,116 @@ async function world() {
     assertions: [],
     ...over,
   });
-  return { svc, out, orgDir: vaultDir(ORG_VAULT), payload };
+  return { svc, out, orgDir: vaultDir(ORG_VAULT), payload, graph, vaultDir };
 }
+
+/** A loader that holds every load while `held` is set, until the test releases it; an aborted load rejects. */
+function holdingLoader() {
+  const state = { held: false, calls: 0, aborted: 0, waiting: [] as Array<() => void> };
+  const loader: IndexLoader = (graphDir, cacheDir, opts) => {
+    state.calls++;
+    if (!state.held) return inProcessIndexLoader(graphDir, cacheDir, opts);
+    return new Promise((resolve, reject) => {
+      opts.signal.addEventListener(
+        'abort',
+        () => {
+          state.aborted++;
+          reject(new GraphLoadError('the load was superseded'));
+        },
+        { once: true },
+      );
+      state.waiting.push(() => {
+        if (!opts.signal.aborted) resolve(inProcessIndexLoader(graphDir, cacheDir, opts));
+      });
+    });
+  };
+  const release = () => {
+    for (const r of state.waiting.splice(0)) r();
+  };
+  return { loader, state, release };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 20));
+
+/** The shop project before it declared the billing client: no link to billing. */
+const shopV1 = {
+  ...shopFiles,
+  'apps/web/package.json': JSON.stringify({ name: '@acme/shop-web', dependencies: { react: '18.0.0' } }),
+};
+
+describe('the organization graph after a project graph update', () => {
+  /** Shop's graph rewritten to `files`, with a manifest key of its own, as a graph update job leaves it. */
+  async function rewriteShop(
+    w: Awaited<ReturnType<typeof world>>,
+    files: Record<string, string>,
+    sec: number,
+  ) {
+    const s = await w.graph(P_SHOP, files, 'aaaaaaaaaaaa');
+    const dir = w.svc.graphDir(w.vaultDir(s.vaultId), s.folder);
+    const t = new Date(Date.UTC(2026, 11, 25, 9, 0, sec));
+    utimesSync(manifestPath(dir), t, t);
+    return dir;
+  }
+  const depLink = (orgDir: string) =>
+    readOrgGraph(orgDir)?.derived.find(
+      (d) => d.kind === 'depends_on' && d.from === P_SHOP && d.to === P_BILL,
+    );
+
+  it('is built from the new graph, not the index loaded before the update, while that reload is still running', async () => {
+    const hl = holdingLoader();
+    const w = await world(hl.loader);
+    await rewriteShop(w, shopV1, 1);
+    await w.svc.buildOrg(w.payload());
+    expect(depLink(w.orgDir)).toBeUndefined();
+
+    // the update job wrote v2 and started the reload (refresh), which is still loading when graph.org arrives
+    hl.state.held = true;
+    const dir = await rewriteShop(w, shopFiles, 2);
+    w.svc.refresh(dir);
+    const built = w.svc.buildOrg(w.payload());
+    await flush();
+    expect(hl.state.waiting).toHaveLength(1);
+    hl.release();
+    expect(await built).toMatchObject({ ok: true, withGraph: 4 });
+    expect(depLink(w.orgDir)).toMatchObject({ conf: 'EXTRACTED' });
+    await w.svc.stop();
+  });
+
+  it('a reload superseded by a newer update while the build waits is followed to the newer one; the project keeps its graph', async () => {
+    const hl = holdingLoader();
+    const w = await world(hl.loader);
+    await rewriteShop(w, shopV1, 1);
+    await w.svc.buildOrg(w.payload());
+
+    hl.state.held = true;
+    const dir = await rewriteShop(w, shopV1, 2);
+    w.svc.refresh(dir);
+    const built = w.svc.buildOrg(w.payload());
+    await flush();
+    await rewriteShop(w, shopFiles, 3);
+    w.svc.refresh(dir); // supersedes the held load the build waits for
+    await flush();
+    expect(hl.state.aborted).toBe(1);
+    hl.release();
+    expect(await built).toMatchObject({ ok: true, withGraph: 4 });
+    expect(depLink(w.orgDir)).toMatchObject({ conf: 'EXTRACTED' });
+    await w.svc.stop();
+  });
+
+  it('a reload that fails keeps the last good graph in the organization graph', async () => {
+    const hl = holdingLoader();
+    const w = await world(hl.loader);
+    await rewriteShop(w, shopFiles, 1);
+    await w.svc.buildOrg(w.payload());
+    expect(depLink(w.orgDir)).toBeDefined();
+
+    const dir = await rewriteShop(w, shopV1, 2);
+    writeFileSync(manifestPath(dir), '{ not json');
+    expect(await w.svc.buildOrg(w.payload())).toMatchObject({ ok: true, withGraph: 4 });
+    expect(depLink(w.orgDir)).toBeDefined();
+    await w.svc.stop();
+  });
+});
 
 function tree(dir: string, rel = ''): Record<string, string> {
   const o: Record<string, string> = {};

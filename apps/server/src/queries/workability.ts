@@ -108,6 +108,31 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   ))
     tops.set(t.card_id, { id: t.id, chain: t.stack_chain ?? [], passedReview: !!t.passed, home: !!t.home });
 
+  // Cards that wait for a free test environment on their workstation (the limit is reached; test-environments.ts).
+  const envWaits = new Map<string, Row>();
+  for (const w of await rows(
+    ctx.pool,
+    `SELECT w.card_id, w.since, w.live, w.env_limit, ws.name AS ws_name, w.workstation_id
+       FROM test_env_waits w JOIN workstations ws ON ws.id = w.workstation_id
+      WHERE w.card_id = ANY($1::uuid[]) AND w.env_id IS NULL`,
+    [open.map((c) => c.id)],
+  ))
+    envWaits.set(w.card_id, w);
+  const holderNames = new Map<string, string[]>();
+  for (const wsId of new Set([...envWaits.values()].map((w) => w.workstation_id as string)))
+    holderNames.set(
+      wsId,
+      (
+        await rows(
+          ctx.pool,
+          `SELECT c.ref, p.key FROM run_environments e LEFT JOIN cards c ON c.id = e.card_id
+             JOIN projects p ON p.id = e.project_id
+            WHERE e.workstation_id=$1 AND e.state NOT IN ('stopped','failed') ORDER BY e.created_at`,
+          [wsId],
+        )
+      ).map((h) => (h.ref ? String(h.ref) : `a manual run of ${h.key}`)),
+    );
+
   const roleNames = new Map<string, string>();
   const roleName = async (orgId: string, key: string): Promise<string> => {
     const k = `${orgId}/${key}`;
@@ -116,6 +141,23 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   };
 
   for (const c of open) {
+    const envWait = envWaits.get(c.id);
+    if (envWait) {
+      const holders = holderNames.get(envWait.workstation_id) ?? [];
+      out.set(c.id, {
+        ok: false,
+        level: 'waiting',
+        reason: `Waits for a free test environment: ${envWait.ws_name} runs ${envWait.live} of ${envWait.env_limit}${holders.length ? ` (${nameList(holders)})` : ''}. It starts by itself when one stops.`,
+        envWait: {
+          since: new Date(envWait.since).toISOString(),
+          workstation: envWait.ws_name,
+          live: Number(envWait.live),
+          limit: Number(envWait.env_limit),
+          holders,
+        },
+      });
+      continue;
+    }
     const wf = await loadWorkflowById(ctx.pool, c.workflow_version_id);
     const stage = wf ? getStage(wf.definition, c.stage) : undefined;
     if (!stage || stage.kind !== 'agent' || !stage.claimRole) continue; // a manual or terminal stage: nobody claims it
