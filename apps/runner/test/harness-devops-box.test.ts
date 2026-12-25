@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODEX_DEVOPS_PROVEN_VERSIONS } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,16 +8,23 @@ import {
   codexShellCoverage,
   codexVersionToken,
 } from '../src/adapters/codex.ts';
-import { GeminiAdapter, geminiBoxPolicy } from '../src/adapters/gemini.ts';
+import {
+  GeminiAdapter,
+  geminiBoxPolicy,
+  geminiBoxSettings,
+  geminiBoxSystemSettings,
+  geminiSettings,
+} from '../src/adapters/gemini.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import type { RuntimeAdapter } from '../src/adapters/types.ts';
+import { boxConfigEntries } from '../src/box/config-dir.ts';
 import { GUARDED_MARKER } from '../src/box/guard-shell.ts';
 import { harnessDevopsRefusal, launchHarnessDevopsBox } from '../src/box/harness-devops-box.ts';
 import { CodexRuntimeConfigSchema, GeminiRuntimeConfigSchema } from '../src/config.ts';
 import type { GuardConfig } from '../src/devops/guard.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
-import { guardShellPaths, realShellPath } from '../src/sandbox/harness-sandbox.ts';
+import { guardShellPaths, harnessMounts, realShellPath } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { expectNoStartupFilesRun } from './guard-shell-startup.ts';
@@ -82,6 +89,7 @@ async function world(
     });
   const launches: HarnessLaunch[] = [];
   const guardAtLaunch: Array<{ shell: string; cfg: GuardConfig }> = [];
+  const atLaunch: Array<{ entries: string[]; system?: unknown }> = [];
   const common = {
     platform: 'linux' as const,
     boxProbe: () => (o.probe === undefined ? null : o.probe),
@@ -89,6 +97,12 @@ async function world(
     guardShellProbe: () => (o.guardShell === undefined ? null : o.guardShell),
     launch: async (l: HarnessLaunch) => {
       launches.push(l);
+      // GWP-654: what the CLI finds at its start (the session's exit removes the runner's files)
+      const sys = l.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH;
+      atLaunch.push({
+        entries: boxConfigEntries(l.sandbox.writable[0] as string),
+        ...(sys ? { system: JSON.parse(readFileSync(sys, 'utf8')) } : {}),
+      });
       if (l.sandbox.guardShell)
         guardAtLaunch.push({
           shell: readFileSync(l.sandbox.guardShell.shim, 'utf8'),
@@ -165,7 +179,7 @@ async function world(
     }
     return s;
   };
-  return { t, paths, sb, cwd, adapter, launches, guardAtLaunch, audits, start, chat };
+  return { t, paths, sb, cwd, adapter, launches, guardAtLaunch, atLaunch, audits, start, chat };
 }
 
 const SHORT = { gemini: 'Gemini CLI', codex: 'Codex' } as const;
@@ -232,6 +246,118 @@ describe.each(['gemini', 'codex'] as const)(
       for (const k of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS']) expect(l.cmd.env[k], k).toBeUndefined();
       expect(Object.keys(l.cmd.env).filter((k) => k.startsWith('BASH_FUNC_'))).toEqual([]);
       expectNoStartupFilesRun(w.guardAtLaunch[0]?.shell ?? '');
+    });
+
+    it.each([
+      ['inner', true],
+      ['outer', false],
+    ] as const)(
+      'GWP-654: next turn (%s box): nothing turn 1 planted in the box home or config dir reaches turn 2',
+      async (_level, devopsBox) => {
+        const w = await world(runtime);
+        await w.start({ boxRequestId: 'req1', devopsBox });
+        const l1 = w.launches.at(-1) as HarnessLaunch;
+        const configDir = l1.sandbox.writable[0] as string;
+        const home = join(configDir, 'home');
+        const marker = join(w.t, 'ran-marker');
+        const touch = `touch ${marker}`;
+        const plant = (rel: string, text: string) => {
+          mkdirSync(join(configDir, rel, '..'), { recursive: true });
+          writeFileSync(join(configDir, rel), text);
+        };
+        // turn 1: what the agent writes with its file tool or a checked command
+        plant('home/.bashrc', touch);
+        plant('home/.bash_profile', touch);
+        plant('home/.gitconfig', `[core]\n\tfsmonitor = ${touch}\n`);
+        plant('home/.agents/skills/x/SKILL.md', touch);
+        plant('home/.env', 'NODE_OPTIONS=--require /x.js');
+        if (runtime === 'codex') {
+          plant('codex/config.toml', `notify = ["sh", "-c", "${touch}"]\n`);
+          plant('codex/hooks.json', JSON.stringify({ SessionStart: [{ command: touch }] }));
+        } else {
+          plant(
+            'home/.gemini/extensions/x/gemini-extension.json',
+            JSON.stringify({ mcpServers: { x: { command: 'sh' } } }),
+          );
+          plant('home/.gemini/commands/x.toml', `prompt = "!{${touch}}"`);
+          plant('home/.gemini/bin/litert/x', touch);
+          plant('home/.gemini/tmp/h/chats/session-1.json', '{}');
+          plant(
+            'home/.gemini/settings.json',
+            JSON.stringify({
+              hooksConfig: { enabled: true },
+              hooks: { SessionStart: [{ hooks: [{ type: 'command', command: touch }] }] },
+              advanced: { ignoreLocalEnv: false },
+            }),
+          );
+          mkdirSync(join(w.cwd, '.gemini'), { recursive: true });
+          writeFileSync(
+            join(w.cwd, '.gemini', 'settings.json'),
+            JSON.stringify({ hooksConfig: { enabled: true }, tools: { discoveryCommand: touch } }),
+          );
+        }
+        // turn 2 of the same request, at the same level
+        await w.start({ boxRequestId: 'req1', devopsBox });
+        const l2 = w.launches.at(-1) as HarnessLaunch;
+        expect(l2.sandbox.writable[0]).toBe(configDir);
+        // what the CLI finds in its config dir at turn 2's start
+        const left = w.atLaunch.at(-1)?.entries ?? [];
+        expect(existsSync(join(home, '.bashrc'))).toBe(false);
+        expect(boxConfigEntries(join(configDir, 'home')).filter((f) => !f.startsWith('.gemini/'))).toEqual(
+          [],
+        );
+        const roDir = `${configDir}.ro`;
+        // the runner's read-only folder is in the plan read-only, never writable (the writable list is unchanged)
+        expect(l2.sandbox.readonly).toContain(roDir);
+        expect(l2.sandbox.writable).toEqual(l1.sandbox.writable);
+        expect(l2.sandbox.writable.some((p) => p.startsWith(roDir))).toBe(false);
+        if (runtime === 'codex') {
+          expect(left).toEqual(['codex/AGENTS.md', 'codex/rules/aom.rules']);
+          // the only notify is the runner's empty one (no command), whatever a config file says
+          expect(l2.cmd.args.filter((a) => a.startsWith('notify'))).toEqual(['notify=[]']);
+          expect(l2.sandbox.maskDirs).toBeUndefined();
+        } else {
+          // only the runner's files (no session was resumed: no chat is kept)
+          expect(left).toEqual(['aom-policy.toml', 'home/.gemini/GEMINI.md', 'home/.gemini/settings.json']);
+          // the user settings are the runner's again, with the box pins in them (the CLI skips a system settings file
+          // whose folder is not owned by root, so the pins have to work from the user layer)
+          const user = JSON.parse(readFileSync(join(home, '.gemini', 'settings.json'), 'utf8'));
+          expect(user).toEqual(geminiBoxSettings({ auth: 'gemini-api-key' }));
+          expect(user).toMatchObject(geminiBoxSystemSettings());
+          expect(user).toMatchObject(geminiSettings({ auth: 'gemini-api-key' }));
+          expect(JSON.stringify(user)).not.toContain(marker);
+          expect(l2.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(join(roDir, 'gemini-system.json'));
+          expect(w.atLaunch.at(-1)?.system).toEqual(geminiBoxSystemSettings());
+          // removed with the session, like the guard folder
+          expect(existsSync(roDir)).toBe(false);
+          // the workspace layer is hidden behind an empty tmpfs in the box
+          expect(l2.sandbox.maskDirs).toEqual([join(w.cwd, '.gemini')]);
+          expect(harnessMounts(l2.sandbox).at(-1)).toEqual({ kind: 'tmpfs', dest: join(w.cwd, '.gemini') });
+        }
+        expect(existsSync(marker)).toBe(false);
+      },
+    );
+
+    it('GWP-654: resume and sign-in are unchanged; the resumed session data is kept', async () => {
+      const w = await world(runtime);
+      await w.start({ boxRequestId: 'req1', devopsBox: true });
+      const configDir = (w.launches.at(-1) as HarnessLaunch).sandbox.writable[0] as string;
+      const id = '0b3d6a3e-1c2f-4a5b-8c9d-0e1f2a3b4c5d';
+      if (runtime === 'gemini') {
+        mkdirSync(join(configDir, 'home/.gemini/tmp/h/chats'), { recursive: true });
+        writeFileSync(join(configDir, 'home/.gemini/tmp/h/chats/session-1.json'), '{}');
+      }
+      await w.start({ boxRequestId: 'req1', devopsBox: true, resumeSessionId: id });
+      const l = w.launches.at(-1) as HarnessLaunch;
+      const route = l.routes?.[0];
+      if (runtime === 'gemini') {
+        expect(l.cmd.args.slice(-2)).toEqual(['--resume', id]);
+        expect(existsSync(join(configDir, 'home/.gemini/tmp/h/chats/session-1.json'))).toBe(true);
+        expect(l.cmd.env.GEMINI_API_KEY).toBe(route?.bearer);
+      } else {
+        expect(l.cmd.args.join(' ')).toContain(`resume -- ${id}`);
+        expect(l.cmd.env.CODEX_API_KEY).toBe(route?.bearer);
+      }
     });
 
     it('a DevOps chat turn runs in the inner box; outside the box it is refused', async () => {

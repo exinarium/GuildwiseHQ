@@ -102,7 +102,8 @@ test('data is scoped: another organization sees none of this organization’s pr
   const ctx = await browser.newContext({ storageState: await other.storageState() });
   const p = await ctx.newPage();
   await p.goto('/');
-  await expect(p.getByTestId('home')).toBeVisible();
-  await expect(p.getByTestId('home')).not.toContainText('Home first');
+  // An organization with no project lands on the setup hub; one with projects lands on Home.
+  await expect(p.getByTestId('home').or(p.getByTestId('hub-step-computer'))).toBeVisible();
+  await expect(p.locator('body')).not.toContainText('Home first');
   await ctx.close();
 });
