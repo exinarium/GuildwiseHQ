@@ -563,7 +563,10 @@ async function closeLockedItemIn(
   // (checked here, under the item's lock, so a push cannot slip in between). An approval step is decided on its card.
   // The owner's word (D1) stands in only for a large merge, bound to the commit Ada showed (expectedSha below).
   const ownerWordBound =
-    !!opts.ownerWord && !!opts.ownerWordBoundSha && item.subkind === 'large_merge' && resolution === 'approved';
+    !!opts.ownerWord &&
+    !!opts.ownerWordBoundSha &&
+    item.subkind === 'large_merge' &&
+    resolution === 'approved';
   const passkeyApproval =
     item.subkind !== 'approval_step' && !ownerWordBound && requiresPasskey(item, resolution);
   if (passkeyApproval) await assertBoundVersion(tx, item, opts.proof, release);

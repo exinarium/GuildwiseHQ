@@ -173,7 +173,13 @@ const hasMarker = (words: string, markers: readonly string[]) =>
   markers.some((m) => new RegExp(`(^|[^\\w'’])${escapeRe(m)}(?![\\w'’])`, 'i').test(words));
 
 /** The choice Ada carries out: approve, reject (keep open, send back), dismiss, acknowledge, an option or a free answer. */
-export type OwnerWordChoice = 'approve' | 'reject' | 'dismiss' | 'acknowledge' | 'answer' | `option:${string}`;
+export type OwnerWordChoice =
+  | 'approve'
+  | 'reject'
+  | 'dismiss'
+  | 'acknowledge'
+  | 'answer'
+  | `option:${string}`;
 
 export type ChoiceVerdict = { ok: true } | { ok: false; code: 'choice_not_in_words' | 'ambiguous' };
 
@@ -237,8 +243,7 @@ export const OWNER_WORD_REFUSAL_TEXT: Record<OwnerWordRefusal, string> = {
   not_owner: 'the message was not written by the owner',
   api_message: 'a message sent with an API key or through the API is never the owner’s word',
   agent_message: 'a message by an agent is never the owner’s word',
-  words_not_owners:
-    "these words are not the owner's own (quoted, pasted, forwarded or not in the message)",
+  words_not_owners: "these words are not the owner's own (quoted, pasted, forwarded or not in the message)",
   not_in_conversation: 'this item was not listed for the owner in this conversation before the message',
   item_not_named: 'you listed several items: the owner must name this one (its number, card or "all")',
   choice_not_in_words: 'the words do not say this choice: ask the owner once',

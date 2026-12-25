@@ -452,7 +452,10 @@ async function decide(
     // Only Ada's own path skips the passkey; the owner's word stands in for it only when bound to the commit that was
     // shown (owner's decision D1), checked here against the card's head under the lock.
     const boundOwnerWord =
-      !!ownerWord?.boundSha && !!card.head_sha && ownerWord.boundSha === card.head_sha && viewedSha === card.head_sha;
+      !!ownerWord?.boundSha &&
+      !!card.head_sha &&
+      ownerWord.boundSha === card.head_sha &&
+      viewedSha === card.head_sha;
     const passkeyApproval =
       !agentVia && !boundOwnerWord && !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
     if (passkeyApproval) await assertBoundVersion(tx, passkeyItem as Row, proof);

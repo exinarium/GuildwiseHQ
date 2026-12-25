@@ -53,7 +53,8 @@ function ownerTurnOf(call: CeoCall): Row | null {
   const { turn, origin } = call;
   if (call.kind !== 'owner' || !turn) return null;
   if (turn.mode !== 'owner' || turn.status !== 'running') return null;
-  if (origin.fromKey || origin.untrusted || origin.order || origin.acceptedFrom || origin.keyChatOnly) return null;
+  if (origin.fromKey || origin.untrusted || origin.order || origin.acceptedFrom || origin.keyChatOnly)
+    return null;
   return turn;
 }
 
@@ -118,7 +119,11 @@ interface Refusal {
  * `aom ceo owner-word`: Ada carries out one Desk decision on the owner's word. Every check reads the server's own rows;
  * nothing Ada says about who spoke counts. A refusal is logged and leaves the item waiting.
  */
-export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordRequest): Promise<OwnerWordResult> {
+export async function carryOutOwnerWord(
+  ctx: Ctx,
+  call: CeoCall,
+  req: OwnerWordRequest,
+): Promise<OwnerWordResult> {
   const link = ownerWordItemLink(req.item);
   const refuse = async (r: Refusal, extra: Partial<RecordRow> = {}): Promise<OwnerWordResult> => {
     const message = r.message ?? OWNER_WORD_REFUSAL_TEXT[r.code as OwnerWordRefusal] ?? r.code;
@@ -180,7 +185,11 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
   if (msg.thread_kind !== 'chat' || msg.agent_id !== call.ceo.agentId || msg.deleted_at)
     return refuse({ code: 'unknown_message' });
   // 4. The owner's own words: not quoted, pasted or forwarded.
-  const verbatim = wordsInOwnText(msg.body as string, req.words, Array.isArray(data.pasted) ? data.pasted : []);
+  const verbatim = wordsInOwnText(
+    msg.body as string,
+    req.words,
+    Array.isArray(data.pasted) ? data.pasted : [],
+  );
   if (!verbatim) return refuse({ code: 'words_not_owners' }, { ownerUserId: ownerId });
   // Idempotency: the same message decides an item once.
   const done = await one(
@@ -212,7 +221,8 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
         ],
       )
     : undefined;
-  if (!item || item.status !== 'open' || !shown) return refuse({ code: 'not_in_conversation' }, { ownerUserId: ownerId });
+  if (!item || item.status !== 'open' || !shown)
+    return refuse({ code: 'not_in_conversation' }, { ownerUserId: ownerId });
   const latest = await one(
     ctx.pool,
     `SELECT turn_id, presented_at FROM ada_desk_presentations
@@ -226,10 +236,13 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
   const options = (item.options ?? []) as Array<{ id: string; label: string; kind?: string }>;
   const optionId = req.choice.startsWith('option:') ? req.choice.slice('option:'.length) : undefined;
   const option = optionId ? options.find((o) => o.id === optionId) : undefined;
-  if (optionId && !option) return refuse({ code: 'choice_not_in_words', message: 'not an option of this item' });
+  if (optionId && !option)
+    return refuse({ code: 'choice_not_in_words', message: 'not an option of this item' });
   const said = choiceInWords(verbatim, req.choice, {
     ...(option ? { option } : {}),
-    approve: options.filter((o) => /approve|accept|yes|finish|merge|do it/i.test(o.label)).map((o) => o.label),
+    approve: options
+      .filter((o) => /approve|accept|yes|finish|merge|do it/i.test(o.label))
+      .map((o) => o.label),
     reject: options.filter((o) => /reject|not now|keep|send back|no\b/i.test(o.label)).map((o) => o.label),
   });
   if (!said.ok) return refuse({ code: said.code }, { ownerUserId: ownerId });
@@ -246,7 +259,11 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
   });
   if (!gate.ok)
     return refuse(
-      { code: 'needs_passkey', category: gate.category, message: ownerWordPasskeyText(item.title, gate.category, item.id) },
+      {
+        code: 'needs_passkey',
+        category: gate.category,
+        message: ownerWordPasskeyText(item.title, gate.category, item.id),
+      },
       { ownerUserId: ownerId },
     );
   let boundSha: string | undefined;
@@ -311,7 +328,10 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
               { kind: 'agent', agentId: call.agent.id },
               'answer',
               `${decidedByLine(owner.displayName, mark.words)} (${choiceWords(choice)})`,
-              { deskItemId: item.id, ownerWord: { decisionId, threadId: mark.threadId, messageId: mark.messageId } },
+              {
+                deskItemId: item.id,
+                ownerWord: { decisionId, threadId: mark.threadId, messageId: mark.messageId },
+              },
             ),
           ],
           { tx },
@@ -332,7 +352,10 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
         { ownerWord: mark, boundSha, withinTx },
       );
       if (stale)
-        return refuse({ code: 'command:stale', message: 'the code changed after you showed it: show it again' });
+        return refuse({
+          code: 'command:stale',
+          message: 'the code changed after you showed it: show it again',
+        });
     } else if (resolution === 'answered') {
       await answerDeskItem(
         ctx,
@@ -353,7 +376,10 @@ export async function carryOutOwnerWord(ctx: Ctx, call: CeoCall, req: OwnerWordR
         ctx,
         owner,
         item.id,
-        { resolution: resolution as 'approved' | 'rejected' | 'acknowledged', ...(req.note ? { note: req.note } : {}) },
+        {
+          resolution: resolution as 'approved' | 'rejected' | 'acknowledged',
+          ...(req.note ? { note: req.note } : {}),
+        },
         { ownerWord: mark, withinTx, ownerWordBoundSha: boundSha },
       );
     }
@@ -380,7 +406,9 @@ function resolutionOf(item: Row, choice: OwnerWordChoice): string {
  */
 async function boundMergeSha(db: Queryable, item: Row, shownSha: string | null): Promise<string | null> {
   if (!item.card_id || !shownSha) return null;
-  const card = await one(db, 'SELECT project_id, base_branch, head_sha FROM cards WHERE id=$1', [item.card_id]);
+  const card = await one(db, 'SELECT project_id, base_branch, head_sha FROM cards WHERE id=$1', [
+    item.card_id,
+  ]);
   if (!card?.base_branch || card.head_sha !== shownSha) return null;
   const repo = await one(
     db,

@@ -1,4 +1,4 @@
-import { type OwnerOnly, OWNER_ONLY_LABEL, ownerOnlyOf } from '../ceo/owner-only.ts';
+import { OWNER_ONLY_LABEL, type OwnerOnly, ownerOnlyOf } from '../ceo/owner-only.ts';
 import type { OwnerReservedKey } from '../ceo/policy.ts';
 import { deskLevelOf } from './levels.ts';
 import { PASSKEY_BOUND_SUBKINDS } from './passkey-approval.ts';
@@ -21,7 +21,9 @@ export const OWNER_WORD_CATEGORY_LABEL: Record<Exclude<OwnerWordCategory, OwnerO
 };
 
 export const ownerWordCategoryLabel = (c: OwnerWordCategory): string =>
-  c in OWNER_ONLY_LABEL ? OWNER_ONLY_LABEL[c as OwnerOnly] : OWNER_WORD_CATEGORY_LABEL[c as Exclude<OwnerWordCategory, OwnerOnly>];
+  c in OWNER_ONLY_LABEL
+    ? OWNER_ONLY_LABEL[c as OwnerOnly]
+    : OWNER_WORD_CATEGORY_LABEL[c as Exclude<OwnerWordCategory, OwnerOnly>];
 
 /** Desk sub-kinds that are about who is on the team (making a role available is hiring). */
 export const OWNER_WORD_MEMBER_SUBKINDS: ReadonlySet<string> = new Set(['definition', 'suspicious_role']);
@@ -67,7 +69,11 @@ export type OwnerWordGate =
   | { ok: true; boundMerge?: true }
   | { ok: false; category: OwnerWordCategory; code: 'needs_passkey' };
 
-const refuse = (category: OwnerWordCategory): OwnerWordGate => ({ ok: false, category, code: 'needs_passkey' });
+const refuse = (category: OwnerWordCategory): OwnerWordGate => ({
+  ok: false,
+  category,
+  code: 'needs_passkey',
+});
 
 /**
  * Whether the owner's word may decide this item, yes or no. Pure; fed from the server's own rows. Rule 1 is the shared
@@ -87,7 +93,8 @@ export function ownerWordGate(f: OwnerWordGateFacts): OwnerWordGate {
   if (floor) return refuse(floor);
   // Rule 2: what the floor leaves open.
   const subkind = f.subkind ?? '';
-  if (isRecommendation) return OWNER_WORD_RECOMMENDATION_CLASSES.has(cls) ? { ok: true } : refuse('access_rights');
+  if (isRecommendation)
+    return OWNER_WORD_RECOMMENDATION_CLASSES.has(cls) ? { ok: true } : refuse('access_rights');
   if (subkind === CEO_DECISION)
     return f.resolution === 'acknowledged' || f.resolution === 'dismissed' ? { ok: true } : refuse('unknown');
   if (OWNER_WORD_MEMBER_SUBKINDS.has(subkind)) return refuse('members');
