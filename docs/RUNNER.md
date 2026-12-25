@@ -340,6 +340,11 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
 - **Who decides:** the server sets `ceoMode` (`owner` or `order`) on `chat.start`. The runner honours it only for the CEO agent, only
   with the opt-in, and (order turns) only when the order carries the Owner's mark and its text hashes to `versionHash`. Shifts
   (wakes) never get this profile, whatever their payload says.
+- **Profile report (GWP-729):** for every CEO owner turn the runner sends `chat.profile {chatId, threadId, profile:
+  full|restricted}` once it has chosen the profile and before the turn's first tool can run (best effort, never awaited,
+  only to a server that announced `chat-profile:1`). A web turn without a local action runs restricted and says so; the
+  server can then retry it once after a dropped connection (docs/design/ceo-front-door.md section 5, "Cut-off turns"). A
+  turn reported `full`, or with no report in time, is never retried automatically.
 - **The profile:** `claude -p ... --setting-sources user,project,local --permission-mode auto --permission-prompt-tool
   mcp__aom_permission__ask --allowedTools "Bash(aom:*)" --append-system-prompt-file <turn>/ceo-brief.md --settings <turn>/floor.json`.
   Your real `~/.claude`, your home directory and no Guildwise sandbox. The working directory is fixed per conversation

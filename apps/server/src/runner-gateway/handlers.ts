@@ -1,6 +1,7 @@
 import {
   CAPABILITY_REGISTRY_FEATURE,
   CHAT_ACTIVITY_FEATURE,
+  CHAT_PROFILE_FEATURE,
   DELEGATE_GRANTS_FEATURE,
   DEVOPS_PARK_FEATURE,
   DEVOPS_STATE_CAPABILITY,
@@ -576,6 +577,11 @@ export class RunnerHandlers {
       case 'chat.activity':
         if (this.ctx.services.sessions.onActivity(conn.workstationId, msg)) return;
         return this.ctx.services.chat.onActivity(conn.workstationId, msg);
+      case 'chat.profile':
+        // best effort: a report that cannot be stored leaves the turn's profile unknown
+        return this.ctx.services.chat
+          .onProfile(conn.workstationId, msg)
+          .catch((err) => this.ctx.log.warn({ err }, 'chat.profile failed'));
       case 'chat.done':
       case 'chat.error': {
         const chat = this.ctx.services.chat;
@@ -1590,6 +1596,7 @@ export class RunnerHandlers {
       runnerPin: await pinForWelcome(ctx.pool, conn.workstationId),
       features: [
         CHAT_ACTIVITY_FEATURE,
+        CHAT_PROFILE_FEATURE,
         DEVOPS_PARK_FEATURE,
         SAFETY_STATE_FEATURE,
         INVOLVEMENT_CHOICE_FEATURE,

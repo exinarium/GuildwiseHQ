@@ -11,6 +11,11 @@ export const CEO_TURN_MODES = ['owner', 'order'] as const;
 export const CeoTurnMode = z.enum(CEO_TURN_MODES);
 export type CeoTurnMode = z.infer<typeof CeoTurnMode>;
 
+export const CEO_TURN_PROFILES = ['full', 'restricted'] as const;
+/** The profile the runner really runs a CEO owner turn in (GWP-729): full power (local tools) or restricted. */
+export const CeoTurnProfile = z.enum(CEO_TURN_PROFILES);
+export type CeoTurnProfile = z.infer<typeof CeoTurnProfile>;
+
 export const CEO_TURN_STATUSES = ['queued', 'running', 'done', 'failed', 'dropped'] as const;
 export const CeoTurnStatus = z.enum(CEO_TURN_STATUSES);
 export type CeoTurnStatus = z.infer<typeof CeoTurnStatus>;

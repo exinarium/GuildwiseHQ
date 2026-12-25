@@ -51,6 +51,15 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
       e.createdAt,
     ]);
   },
+  // write-once, and only while the turn runs: a late report cannot make a finished turn look restricted
+  CeoTurnProfileReported: async (tx, e) => {
+    const p = ev<'CeoTurnProfileReported'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ceo_turns SET reported_profile=$2 WHERE id=$1 AND status='running' AND reported_profile IS NULL`,
+      [p.turnId, p.profile],
+    );
+  },
   CeoTurnFinished: async (tx, e) => {
     const p = ev<'CeoTurnFinished'>(e).payload;
     await exec(

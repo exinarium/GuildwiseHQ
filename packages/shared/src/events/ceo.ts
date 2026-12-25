@@ -4,7 +4,13 @@ import { DELEGATION_ROUTES, DELEGATION_STATUS } from '../ceo/delegation.ts';
 import { CeoPolicySchema, OwnerReservedKey } from '../ceo/policy.ts';
 import { FixCardSchema } from '../ceo/review.ts';
 import { CeoSettingsSchema, CeoTrainingSchema, NotifyKind, RecommendationResponse } from '../ceo/settings.ts';
-import { CeoPermissionDecision, CeoTurnMode, RepeatSuggestion, ToolCountsSchema } from '../ceo/turns.ts';
+import {
+  CeoPermissionDecision,
+  CeoTurnMode,
+  CeoTurnProfile,
+  RepeatSuggestion,
+  ToolCountsSchema,
+} from '../ceo/turns.ts';
 import { ModelChoiceSchema } from '../models/choices.ts';
 import { defineEvent, Id, IsoDate } from './define.ts';
 
@@ -551,6 +557,8 @@ export const ceoEvents = [
     'CeoTurnActed',
     z.object({ turnId: Id, orgId: Id, via: z.enum(['rpc']), method: z.string().max(80) }),
   ),
+  /** The runner reported, in time, the profile it runs this owner turn in (GWP-729). Written once per turn. */
+  defineEvent('CeoTurnProfileReported', z.object({ turnId: Id, orgId: Id, profile: CeoTurnProfile })),
   defineEvent(
     'CeoTurnFinished',
     z.object({

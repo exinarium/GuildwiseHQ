@@ -1740,6 +1740,7 @@ Runner → server:
 | `rpc.request` | `{rpcId, shiftId, method:'card.get'|'ledger.search'|'thread.post'|'thread.read'|'devops.request', params}` | reply `rpc.response` |
 | `chat.delta` | `{chatId, threadId, text}` | no |
 | `chat.activity` | `{chatId, threadId, seq, segment: ChatSegment, replace?}` (only to a server that announced `chat-activity:1`) | no |
+| `chat.profile` | `{chatId, threadId, profile: full\|restricted}` (CEO owner turns, only to a server that announced `chat-profile:1`) | no |
 | `chat.done` | `{chatId, threadId, messageText, usage, segments?: ChatSegment[]}` | yes |
 | `chat.error` | `{chatId, threadId, error}` | yes |
 | `worktrees.query` | `{queryId, paths: string[]}`: the card worktrees the runner found under `worktrees/`; which are still in use? (stale-worktree sweep) | no; reply `worktrees.live` |

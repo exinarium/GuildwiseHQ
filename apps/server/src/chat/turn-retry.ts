@@ -27,7 +27,35 @@ export function cutOffDecision(f: CutOffFacts): CutOffDecision {
   return 'retry';
 }
 
-/** Requests that only read. Anything else, also a method this list does not know, changes state. */
+/** What the server knows when a runner reports the profile of a turn (GWP-729). */
+export interface ProfileReportFacts {
+  /** A CEO owner turn of the reporting workstation, still running in this process. */
+  ownerTurn: boolean;
+  /** A profile was already accepted for this turn (a report counts once). */
+  reported: boolean;
+  /** A tool segment or a request of this turn was already seen. */
+  toolSeen: boolean;
+  acted: boolean;
+  /** Watched since its start: no connection gap, not rebuilt after a server restart. */
+  observedAll: boolean;
+}
+
+/** A report counts only when it is the first, in time (before any tool of the turn) and the turn was watched whole so far. */
+export function profileReportCounts(f: ProfileReportFacts): boolean {
+  return f.ownerTurn && !f.reported && !f.toolSeen && !f.acted && f.observedAll;
+}
+
+/** May the turn change the machine with local tools? An accepted report wins; else the view at start; unknown: true. */
+export function localToolsOf(
+  reported: 'full' | 'restricted' | null | undefined,
+  atStart: boolean | null | undefined,
+): boolean {
+  if (reported === 'restricted') return false;
+  if (reported === 'full') return true;
+  return atStart ?? true;
+}
+
+/** Requests that only read.Anything else, also a method this list does not know, changes state. */
 const READ_METHODS: ReadonlySet<string> = new Set([
   'card.get',
   'thread.read',

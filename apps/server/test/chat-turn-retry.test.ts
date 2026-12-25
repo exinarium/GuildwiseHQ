@@ -359,3 +359,163 @@ describe("the owner's direct chat cut off without an answer", () => {
     expect(starts('Gone for good?')).toHaveLength(0);
   });
 });
+
+/** GWP-729: the runner reports the profile of an owner turn, so a restricted turn on a full-power workstation can be retried. */
+describe('the profile the runner reports for a CEO turn on a full-power workstation', () => {
+  const profile = (start: any, p: unknown, chatId = start.chatId) =>
+    r?.send('chat.profile', { chatId, threadId: start.threadId, profile: p });
+  const tool = (start: any, name: string) =>
+    r?.send('chat.activity', {
+      chatId: start.chatId,
+      threadId: start.threadId,
+      seq: 0,
+      segment: { type: 'tool', name, status: 'running' },
+    });
+  const begin = async (body: string) => {
+    await connect(FULL_POWER);
+    send(body);
+    const first = (await r?.waitFor('chat.start', (f: any) => f.message === body)) as any;
+    await until(async () => (await turn(first.chatId)).local_tools === true, 5000, 'local tools');
+    return first;
+  };
+  /** The runner drops and comes back; the server remembers its turns (or, with `restart`, forgets them). */
+  const gap = async (restart: boolean) => {
+    await hangUp();
+    if (restart) forget();
+    await connect(FULL_POWER);
+  };
+  const notAnswered = async (first: any, body: string) => {
+    await until(async () => (await turn(first.chatId)).not_answered === true, 5000, 'not answered');
+    await r?.barrier();
+    // the reconnected runner is not asked to run it again
+    expect(starts(body)).toHaveLength(0);
+    expect(after(await messages(), body).map((m) => m.body)).toEqual([body, NOTICE]);
+  };
+  const reported = async (first: any) => {
+    await r?.barrier();
+    return (await turn(first.chatId)).reported_profile;
+  };
+
+  for (const restart of [false, true]) {
+    const how = restart ? 'after the server forgot the turn' : 'with the turn in memory';
+
+    it(`a turn reported restricted is retried once, never twice (${how})`, async () => {
+      const body = `Look at the board ${restart ? 'again' : 'once'}`;
+      const first = await begin(body);
+      profile(first, 'restricted');
+      expect(await reported(first)).toBe('restricted');
+      await gap(restart);
+      const retry = (await r?.waitFor(
+        'chat.start',
+        (f: any) => f.message === body && f.chatId !== first.chatId,
+      )) as any;
+      expect(await turn(retry.chatId)).toMatchObject({ retry_of: first.chatId });
+      // the retry is cut off too: no third try, the owner sees the notice
+      profile(retry, 'restricted');
+      expect(await reported(retry)).toBe('restricted');
+      await gap(restart);
+      await until(async () => (await turn(retry.chatId)).not_answered === true, 5000, 'retry not answered');
+      await r?.barrier();
+      expect(starts(body)).toHaveLength(0);
+      expect(after(await messages(), body).map((m) => m.body)).toEqual([body, NOTICE]);
+      expect(b.of('chat.error').some((m: any) => m.notAnswered && m.threadId === threadId)).toBe(true);
+    });
+
+    it(`a turn reported full is not retried (${how})`, async () => {
+      const body = `Tidy the desktop ${restart ? 'again' : 'once'}`;
+      const first = await begin(body);
+      profile(first, 'full');
+      expect(await reported(first)).toBe('full');
+      await gap(restart);
+      await notAnswered(first, body);
+    });
+
+    it(`a turn with no report is not retried (${how})`, async () => {
+      const body = `Move my files ${restart ? 'again' : 'once'}`;
+      const first = await begin(body);
+      await gap(restart);
+      await notAnswered(first, body);
+      expect((await turn(first.chatId)).reported_profile).toBeNull();
+    });
+  }
+
+  it('a report after a read tool segment is too late: the turn stays unknown and is not retried', async () => {
+    const body = 'Late after a tool';
+    const first = await begin(body);
+    tool(first, 'Read');
+    profile(first, 'restricted');
+    expect(await reported(first)).toBeNull();
+    await gap(false);
+    await notAnswered(first, body);
+  });
+
+  it('a report after a read request is too late', async () => {
+    const body = 'Late after a request';
+    const first = await begin(body);
+    expect((await ceo(r as FakeRunner, first.chatId, { op: 'snapshot' })).ok).toBe(true);
+    profile(first, 'restricted');
+    expect(await reported(first)).toBeNull();
+    await gap(false);
+    await notAnswered(first, body);
+  });
+
+  it('a report after the turn finished, or after a connection gap, is ignored', async () => {
+    const body = 'Late after the end';
+    const first = await begin(body);
+    done(first, 'Done.');
+    await until(async () => (await turn(first.chatId)).status === 'done', 5000, 'done');
+    profile(first, 'restricted');
+    expect(await reported(first)).toBeNull();
+
+    const body2 = 'Late after a gap';
+    const second = await begin(body2);
+    await gap(false);
+    profile(second, 'restricted');
+    expect(await reported(second)).toBeNull();
+    await notAnswered(second, body2);
+  });
+
+  it('a restricted turn that already changed something is not retried', async () => {
+    const body = 'Restricted but acted';
+    const first = await begin(body);
+    profile(first, 'restricted');
+    expect(await reported(first)).toBe('restricted');
+    expect(
+      (await ceo(r as FakeRunner, first.chatId, { op: 'task', sub: 'create', title: 'restricted but acted' }))
+        .ok,
+    ).toBe(true);
+    expect((await turn(first.chatId)).acted_at).toBeTruthy();
+    await gap(false);
+    await notAnswered(first, body);
+    expect(await q(`SELECT 1 FROM ceo_tasks WHERE title='restricted but acted'`)).toHaveLength(1);
+  });
+
+  it('a malformed report, one for an unknown turn and a second report change nothing', async () => {
+    const body = 'Odd reports';
+    const first = await begin(body);
+    profile(first, 'root');
+    profile(first, 'restricted', '00000000-0000-0000-0000-000000000000');
+    expect(await reported(first)).toBeNull();
+    profile(first, 'full');
+    expect(await reported(first)).toBe('full');
+    profile(first, 'restricted');
+    expect(await reported(first)).toBe('full');
+    await gap(false);
+    await notAnswered(first, body);
+  });
+
+  it('without full power a restricted report changes nothing: retried once as before', async () => {
+    const body = 'Restricted workstation';
+    await connect(RESTRICTED);
+    send(body);
+    const first = (await r?.waitFor('chat.start', (f: any) => f.message === body)) as any;
+    profile(first, 'restricted');
+    await hangUp();
+    await connect(RESTRICTED);
+    const retry = (await r?.waitFor(
+      'chat.start',
+      (f: any) => f.message === body && f.chatId !== first.chatId,
+    )) as any;
+    expect(await turn(retry.chatId)).toMatchObject({ retry_of: first.chatId });
+  });
+});
