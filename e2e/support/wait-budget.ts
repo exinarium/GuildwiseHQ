@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { createRequire } from 'node:module';
 
 /** Upper limit for the whole test once waits have extended it. */
 export const TEST_TIMEOUT_CAP_MS = 15 * 60_000;
@@ -20,8 +20,12 @@ export interface WaitBudgetOptions {
   graceMs?: number;
 }
 
+// Playwright is loaded on first use and only inside a Playwright worker, so that bundles of support files (the scripted
+// runner host) never pull it in.
 function runningTest(): TimeoutTarget | undefined {
+  if (process.env.TEST_WORKER_INDEX === undefined) return undefined;
   try {
+    const { test } = createRequire(import.meta.url)('@playwright/test') as typeof import('@playwright/test');
     return test.info();
   } catch {
     return undefined; // global setup, worker fixture, plain script, unit test

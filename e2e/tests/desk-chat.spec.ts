@@ -6,6 +6,7 @@ import { type APIRequestContext, expect, type Page, request, test } from '@playw
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, E2E_DIR, PORT, ROOT, runEmail } from '../support/env.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 // The owner's Desk in Ada's chat: the owner asks "what needs me?", answers several items in one message and Ada carries
 // each out through the owner's-word path, reading back one line per item. The owner types in the real browser chat; a
@@ -82,13 +83,15 @@ class AdaComputer {
   }
 
   async next(match: (f: Frame) => boolean, timeoutMs = 30_000): Promise<Frame> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const f = this.frames.find(match);
-      if (f) return f;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    return withWaitBudget(timeoutMs, async () => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const f = this.frames.find(match);
+        if (f) return f;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    });
   }
 
   /** `aom ceo ...` from the turn `start`: the rpc the real CLI sends through the runner. */
