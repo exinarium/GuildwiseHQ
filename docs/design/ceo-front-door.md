@@ -414,6 +414,15 @@ runs while the owner is not watching must not wait on him; the order's text shou
 5. The server appends the reply, `ShiftEnded` (kind `chat`, with the new optional `mode:'owner'`), and the backstop job
    log (4.2).
 
+**Cut-off turns.** An owner turn (CEO or direct chat) that ends without an answer (the runner reports an error other than
+the owner's Stop, the runner no longer holds it after a reconnect, or a direct chat's workstation is lost) is started again
+once, with the same message, when the server knows it did nothing outside the chat: no state-changing request (marked
+durably by `CeoTurnActed` before the request runs) and, for a turn that may change the machine with local tools, no such
+tool seen on an unbroken, fully reported connection (`chat-activity-tools:1`). Not knowing counts as an action. The CEO
+retry is a new turn (`retry_of`) in the failed turn's place in the queue. Otherwise, or when the retry fails too, a system
+message with `data.notAnswered` marks the owner's message: the chat shows "This message was not answered" with
+"Send again", which sends the same text as a new message (`data.resendOf`).
+
 ### 5.2 Working directory and `--resume`
 
 Claude Code keys sessions by project directory, so `--resume` must run from the same `cwd`. Each CEO thread has a fixed
