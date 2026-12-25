@@ -59,6 +59,7 @@ import { FinalizePanel } from '../components/FinalizePanel.tsx';
 import { InvestigationPanel, MainSyncNote } from '../components/InvestigationPanel.tsx';
 import { CardMailReply } from '../components/MailThreadPanel.tsx';
 import { McpUsagePanel } from '../components/McpUsagePanel.tsx';
+import { MergeCheckPanel, MergeCheckShown } from '../components/MergeCheckPanel.tsx';
 import { NeedsSplitPanel } from '../components/NeedsSplitPanel.tsx';
 import { OutboundHistory } from '../components/OutboundHistory.tsx';
 import { PublicationPanel } from '../components/PublicationPanel.tsx';
@@ -241,7 +242,9 @@ export function CardDetailView({
   const [confirm, setConfirm] = useState<'release' | 'rehome' | null>(null);
   const mobile = useIsMobile();
   const [tab, setTab] = useState<CardTab>('brief');
-  const changeParam = useSearchParams()[0].get('change');
+  const [searchParams] = useSearchParams();
+  const changeParam = searchParams.get('change');
+  const checkParam = searchParams.get('check');
   const [actionsOpen, setActionsOpen] = useState(false);
   const toast = useToast();
   const mockUi = me.data?.features?.mockUi ?? false;
@@ -536,6 +539,9 @@ export function CardDetailView({
       {changeParam && (
         <ShownChange cardId={card.id} change={changeParam} handoffs={handoffs} transitions={transitions} />
       )}
+      {checkParam && (
+        <MergeCheckShown cardId={card.id} checkId={checkParam} checks={data.testing?.mergeChecks} />
+      )}
       <NeedsSplitPanel needsSplit={data.needsSplit} />
       <SplitLinks splitInto={data.splitInto} splitFrom={data.splitFrom} />
       <SubworkflowWaitLine data={data.subworkflows} />
@@ -689,6 +695,7 @@ export function CardDetailView({
                   localCode={localCode}
                 />
               )}
+              {data.testing && <MergeCheckPanel cardId={card.id} checks={data.testing.mergeChecks} />}
               {data.testing && <SuiteResultsPanel cardId={card.id} testing={data.testing} />}
               {data.testing && <AgentTestRuns cardId={card.id} runs={data.testing.agentRuns} />}
               {data.testing && <EvidencePanel testing={data.testing} handoffs={handoffs} />}
