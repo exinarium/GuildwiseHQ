@@ -15,6 +15,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { devopsQueuePosition, devopsQueueText } from '../dispatcher/devops.ts';
+import { freeShiftWaitText } from '../dispatcher/shift-wait.ts';
 import { HttpError } from '../errors.ts';
 import { changeCardOrderIn, changeOrderKindIn, currentOrders, lockCard } from './card-order.ts';
 import { cardSize, cardUsage, stopLossBudget } from './stop-loss.ts';
@@ -115,8 +116,12 @@ export async function cardFactsRpc(
   );
   const blockers = await rows(
     ctx.pool,
-    `SELECT d.id, d.kind, d.subkind, d.title, d.status, d.keep_blocked_until FROM card_blockers b
-       JOIN desk_items d ON d.id = b.desk_item_id WHERE b.card_id=$1 AND (d.status='open' OR d.keep_blocked_until IS NOT NULL)
+    `SELECT d.id, d.kind, d.subkind, d.title, d.status, d.keep_blocked_until, d.routed_to, d.wait_reason, d.wait_since,
+            w.name AS wait_workstation
+       FROM card_blockers b
+       JOIN desk_items d ON d.id = b.desk_item_id
+       LEFT JOIN agents a ON a.id = d.routed_agent_id LEFT JOIN workstations w ON w.id = a.workstation_id
+      WHERE b.card_id=$1 AND (d.status='open' OR d.keep_blocked_until IS NOT NULL)
       ORDER BY d.created_at`,
     [card.id],
   );
@@ -125,7 +130,12 @@ export async function cardFactsRpc(
     : undefined;
   // Why a parked card waits: its request's place in the DevOps queue, or "running now".
   const parkedQueue = parked
-    ? devopsQueueText(await devopsQueuePosition(ctx.pool, card.parked_request_id, { now: ctx.clock.now() }))
+    ? devopsQueueText(
+        await devopsQueuePosition(ctx.pool, card.parked_request_id, {
+          now: ctx.clock.now(),
+          runners: ctx.services.runners,
+        }),
+      )
     : '';
   const usage = await cardUsage(ctx.pool, card.id);
   const budget = await stopLossBudget(ctx.pool, card);
@@ -198,6 +208,16 @@ export async function cardFactsRpc(
         title: b.title,
         status: b.status,
         ...(b.keep_blocked_until ? { keepBlockedUntil: b.keep_blocked_until } : {}),
+        // A question with an agent whose workstation is at its shift limit: why it is not answered yet.
+        ...(b.status === 'open' && b.routed_to === 'agent' && b.wait_reason === 'shift_limit' && b.wait_since
+          ? {
+              waiting: freeShiftWaitText({
+                workstation: String(b.wait_workstation ?? 'unknown'),
+                since: new Date(b.wait_since),
+                now: ctx.clock.now(),
+              }),
+            }
+          : {}),
       })),
       budget: {
         size: cardSize(card),

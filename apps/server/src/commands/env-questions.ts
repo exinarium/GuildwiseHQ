@@ -252,7 +252,7 @@ export async function environmentQuestionAnswered(
           c,
           { kind: 'system' },
           'system',
-          `${who} sent the environment problem to DevOps; ${c.ref} is parked until the request completes.${await devopsQueueSentence(tx, requestId, { asWaited: true, now: ctx.clock.now() })}`,
+          `${who} sent the environment problem to DevOps; ${c.ref} is parked until the request completes.${await devopsQueueSentence(tx, requestId, { asWaited: true, now: ctx.clock.now(), runners: ctx.services.runners })}`,
           { requestId, problem },
         ),
       );

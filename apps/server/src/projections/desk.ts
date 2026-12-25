@@ -257,7 +257,7 @@ export const deskProjectors: Record<string, Projector> = {
     const p = ev<'QuestionEscalated'>(e).payload;
     await exec(
       tx,
-      `UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4,
+      `UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4, wait_reason=NULL, wait_since=NULL,
               data = CASE WHEN $5::jsonb IS NULL THEN data
                           ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('adaMissed', $5::jsonb) END
         WHERE id=$1`,
@@ -276,7 +276,7 @@ export const deskProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status='answered', answer=$2, answer_option=$3, answered_by=$4, answered_at=$5, updated_at=$5,
-              decided_device=$6
+              decided_device=$6, wait_reason=NULL, wait_since=NULL
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -299,7 +299,7 @@ export const deskProjectors: Record<string, Projector> = {
               data = CASE WHEN $8::text IS NULL THEN data
                           ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END,
               read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END,
-              decided_device = $10
+              decided_device = $10, wait_reason=NULL, wait_since=NULL
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -324,7 +324,7 @@ export const deskProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
-              read_dismissed_at=NULL, decided_device=NULL, updated_at=$2
+              read_dismissed_at=NULL, decided_device=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL
         WHERE id=$1 AND status='dismissed' AND read_dismissed_at IS NOT NULL`,
       [p.deskItemId, e.createdAt],
     );
@@ -340,7 +340,7 @@ export const deskProjectors: Record<string, Projector> = {
       [p.deskItemId],
     );
     if (!dup) return;
-    await exec(tx, `UPDATE desk_items SET status='superseded', merged_into=$3, updated_at=$2 WHERE id=$1`, [
+    await exec(tx, `UPDATE desk_items SET status='superseded', merged_into=$3, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`, [
       p.deskItemId,
       e.createdAt,
       p.intoDeskItemId,
@@ -370,7 +370,7 @@ export const deskProjectors: Record<string, Projector> = {
       (await one<{ ref: string }>(tx, 'SELECT ref FROM cards WHERE id=$1', [p.cardId]))?.ref ?? 'The card';
     await exec(
       tx,
-      `UPDATE desk_items SET status='superseded', updated_at=$2, attention_trail = attention_trail || $3::jsonb
+      `UPDATE desk_items SET status='superseded', updated_at=$2, wait_reason=NULL, wait_since=NULL, attention_trail = attention_trail || $3::jsonb
         WHERE card_id=$1 AND status='open' AND kind='question'`,
       [
         p.cardId,

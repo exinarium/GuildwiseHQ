@@ -35,6 +35,13 @@ export const WorkabilitySchema = z.object({
 });
 export type Workability = z.infer<typeof WorkabilitySchema>;
 
+/**
+ * The shared wait shape: why a queued item waits (`shift_limit`: the workstation that would work it is at its shift
+ * limit) and since when. Used for a card's queued BA task and for a question routed to an agent.
+ */
+export const BaWaitSchema = z.object({ reason: z.literal('shift_limit'), since: IsoTime });
+export type BaWait = z.infer<typeof BaWaitSchema>;
+
 /** Why a `blocked` card is blocked: the open desk item holding it (the question or approval waiting on a manager). */
 export const BlockedReasonSchema = z.object({
   deskItemId: z.uuid(),
@@ -42,12 +49,10 @@ export const BlockedReasonSchema = z.object({
   title: z.string(),
   /** More items hold the card when above zero. */
   others: z.number().int().default(0),
+  /** The question is routed to an agent whose workstation is at its shift limit: it waits for a free shift. */
+  wait: BaWaitSchema.optional(),
 });
 export type BlockedReason = z.infer<typeof BlockedReasonSchema>;
-
-/** Why a card's queued BA task waits (`shift_limit`: the workstation of every BA that could work it is full) and since when. */
-export const BaWaitSchema = z.object({ reason: z.literal('shift_limit'), since: IsoTime });
-export type BaWait = z.infer<typeof BaWaitSchema>;
 
 /** A queued build card the group's reservation holds for its builder: who, and what that builder works on. */
 export const GroupReservationSchema = z.object({

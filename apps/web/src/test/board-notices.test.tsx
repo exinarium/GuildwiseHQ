@@ -67,6 +67,27 @@ describe('board card notices', () => {
     expect(screen.getByTestId('blocked-reason-fix').getAttribute('href')).toBe('/desk');
   });
 
+  it('says a blocking question with an agent waits for a free shift, without a desk link', () => {
+    const since = '2026-12-25T14:05:00.000Z';
+    renderTile(
+      tile({
+        status: 'blocked',
+        blocked: true,
+        blockedReason: {
+          deskItemId: PROJECT,
+          kind: 'question',
+          title: 'Which database?',
+          others: 0,
+          wait: { reason: 'shift_limit', since },
+        },
+      }),
+    );
+    expect(screen.getByTestId('blocked-reason-text').textContent).toBe(
+      `Blocked: Which database? (waits for a free shift since ${formatClockTime(since)})`,
+    );
+    expect(screen.queryByTestId('blocked-reason-fix')).toBeNull();
+  });
+
   it('names the builder a group reservation holds the card for, and what that builder works on', () => {
     const reservation = {
       agentId: '0192f3a0-0000-7000-8000-000000000201',

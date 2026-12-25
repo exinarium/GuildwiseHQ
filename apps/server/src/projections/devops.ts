@@ -85,7 +85,7 @@ export const devopsProjectors: Record<string, Projector> = {
         ],
       );
     }
-    await exec(tx, `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3 WHERE id=$1`, [
+    await exec(tx, `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3, wait_reason=NULL, wait_since=NULL WHERE id=$1`, [
       p.requestId,
       p.shiftId,
       e.createdAt,
@@ -104,7 +104,7 @@ export const devopsProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'DevOpsApprovalNeeded'>).payload;
     await exec(
       tx,
-      `UPDATE devops_requests SET status='needs_approval', shift_id=NULL, updated_at=$2,
+      `UPDATE devops_requests SET status='needs_approval', shift_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL,
               approval = $3::jsonb WHERE id=$1`,
       [
         p.requestId,
@@ -161,7 +161,7 @@ export const devopsProjectors: Record<string, Projector> = {
           SET status = CASE WHEN $2 = 'approved' THEN 'queued' ELSE 'failed' END,
               result_summary = CASE WHEN $2 = 'approved' THEN result_summary ELSE 'Approval rejected' || COALESCE(': ' || $4, '') END,
               approval = COALESCE(approval, '{}'::jsonb) || jsonb_build_object('resolution', $2::text, 'note', $4::text),
-              updated_at = $3
+              updated_at = $3, wait_reason = NULL, wait_since = NULL
         WHERE id=$1`,
       [p.requestId, p.resolution, e.createdAt, p.note ?? null],
     );
@@ -214,10 +214,22 @@ export const devopsProjectors: Record<string, Projector> = {
   },
   DevOpsRequestRequeued: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRequeued'>).payload;
-    await exec(tx, `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2 WHERE id=$1`, [
+    await exec(tx, `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`, [
       p.requestId,
       e.createdAt,
     ]);
+  },
+  // Why a queued request waits, and since when (kept while the reason stays the same). Only these two columns: the
+  // queue order and the overdue clocks read created_at/updated_at.
+  DevOpsRequestWaiting: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestWaiting'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests SET wait_reason=$2::text,
+              wait_since = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(wait_since, $3) END
+        WHERE id=$1`,
+      [p.requestId, p.reason, e.createdAt],
+    );
   },
   DevOpsRequestCompleted: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestCompleted'>).payload;
@@ -228,7 +240,7 @@ export const devopsProjectors: Record<string, Projector> = {
     };
     await exec(
       tx,
-      `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4,
+      `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4, wait_reason=NULL, wait_since=NULL,
          context = CASE WHEN $5::jsonb IS NULL THEN context ELSE COALESCE(context, '{}'::jsonb) || $5::jsonb END
        WHERE id=$1`,
       [p.requestId, p.status, p.summary, e.createdAt, Object.keys(add).length ? JSON.stringify(add) : null],
@@ -245,7 +257,7 @@ export const devopsProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE devops_requests
-          SET status='cancelled', shift_id=NULL, result_summary=$2, updated_at=$3, cancelled_at=$3,
+          SET status='cancelled', shift_id=NULL, result_summary=$2, updated_at=$3, cancelled_at=$3, wait_reason=NULL, wait_since=NULL,
               cancelled_by_kind=$4, cancelled_by_id=$5, cancelled_by_name=$6, cancel_source=$7, cancel_reason=$8,
               approval = CASE WHEN approval IS NULL THEN NULL
                               ELSE approval || jsonb_build_object('resolution', 'cancelled') END
@@ -306,6 +318,7 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `UPDATE devops_requests
           SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              wait_reason=NULL, wait_since=NULL,
               cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
               cancel_source=NULL, cancel_reason=NULL,
               context = CASE WHEN context ? 'runtimeRefusal' THEN context - 'runtimeRefusal' ELSE context END
@@ -320,6 +333,7 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `UPDATE devops_requests
           SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              wait_reason=NULL, wait_since=NULL,
               cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
               cancel_source=NULL, cancel_reason=NULL,
               context = (COALESCE(context, '{}'::jsonb) - 'runtimeRefusal')
