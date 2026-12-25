@@ -135,7 +135,10 @@ export type BatchVerdict = 'green' | 'red' | 'unknown_base' | 'conflict' | 'not_
 
 export interface JudgedBatch {
   verdict: BatchVerdict;
-  /** Failures that are the batch's own (red), or not yet known on the base (unknown_base). */
+  /**
+   * Failures that are the batch's own (red), or not yet known on the base (unknown_base). On `not_run` the lists only
+   * show what failed in the suites that ran; nothing acts on them.
+   */
   cardFailing: SuiteFailing[];
   /** Failures that also happen on the base tree without the cards: reported, never held for. */
   baseFailing: SuiteFailing[];
@@ -151,7 +154,8 @@ const WHOLE_SUITE: PostMergeFailingTest = { file: '', name: '' };
  * conflict; a job or suite that ran out of time, or ended on a limit, is never the cards' fault (`limit`); anything else
  * without a verdict did not run. For failed suites, known environment-only failures and failures of the base tree are
  * dropped; red only when a failing test is left. A failing test on a base tree that is not known yet asks for a baseline
- * job first (`unknown_base`). A suite that could not run is never green.
+ * job first (`unknown_base`). A suite that could not run makes the whole job not run, whatever else failed: never green,
+ * red or a baseline, so a part run never confirms, splits, blames or lands a card.
  */
 export function judgeBatch(
   result: MergeCheckResult,
@@ -185,9 +189,20 @@ export function judgeBatch(
     if (onBase.length > 0) out.baseFailing.push({ suite: s.name, failing: onBase });
     if (known.length > 0) out.knownFailing.push({ suite: s.name, failing: known });
   }
-  if (out.cardFailing.length > 0) return { ...out, verdict: baseFailing === null ? 'unknown_base' : 'red' };
+  // a suite that could not run: the job cannot judge the batch, whatever else failed (a part run never blames,
+  // confirms, splits or lands a card); the cards are tested again in full
   if (result.suites.some((s) => s.outcome === 'could_not_run')) return { ...out, verdict: 'not_run' };
+  if (out.cardFailing.length > 0) return { ...out, verdict: baseFailing === null ? 'unknown_base' : 'red' };
   return { ...out, verdict: 'green' };
+}
+
+/** Why a job did not run, for the card note and the Desk item: the job's reason, else the suites that could not run. */
+export function notRunReason(result: MergeCheckResult): string {
+  if (result.reason) return result.reason;
+  const parts = result.suites
+    .filter((s) => s.outcome === 'could_not_run')
+    .map((s) => `suite ${s.name} could not run${s.reason ? `: ${s.reason}` : ''}`);
+  return parts.length > 0 ? parts.join('; ') : 'no reason given';
 }
 
 /** The base results a baseline job gives: per suite key, the tests that failed on the working branch alone. */
