@@ -3,6 +3,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   utimesSync,
@@ -1030,8 +1031,22 @@ describe('the Gemini adapter (fake binary)', () => {
       // the allowed folder exists before the launch (every bind target must)
       expect(existsSync(join(w.cwd, 'docs'))).toBe(true);
       // real bubblewrap (where it runs): in-scope writes succeed, the rest of the worktree and other folders fail
-      if (realBwrap)
-        expectScopedWrites(sb, { allowedFile: 'README.md', blockedFile: 'package.json', outside: binHome() });
+      // the launch shows the session's own settings at the user settings path
+      expect(sb.fileBinds).toHaveLength(1);
+      expect(sb.fileBinds?.[0]?.dest).toMatch(/[/]\.gemini[/]settings\.json$/);
+      if (realBwrap) {
+        // the session's own settings file is removed with the session; the box needs a source that exists at its start
+        const stubDir = mkdtempSync(join(sb.tmp, 'settings-'));
+        const fileBinds = (sb.fileBinds ?? []).map((f, n) => {
+          const src = join(stubDir, `settings-${n}.json`);
+          writeFileSync(src, '{}\n');
+          return { ...f, src };
+        });
+        expectScopedWrites(
+          { ...sb, fileBinds },
+          { allowedFile: 'README.md', blockedFile: 'package.json', outside: binHome() },
+        );
+      }
       // a builder keeps today's launch: no write scope
       await w.start();
       expect((w.launches.at(-1) as HarnessLaunch).sandbox.writeScope).toBeUndefined();
@@ -1832,7 +1847,12 @@ describe('GWP-698: the session settings reach the CLI through its user file (no 
     expect(ea.security.auth.selectedType).toBe('gemini-api-key');
     expect(eb.security.auth.selectedType).toBe('oauth-personal');
     expect(ea.context.fileName[0]).not.toBe(eb.context.fileName[0]);
-    const [ca, cb] = w.fake.calls().slice(-2);
+    // the two sessions run at the same time: find each call by its own prompt, not by the order they arrived in
+    const calls = w.fake.calls();
+    const ca = calls.find((c) => c.stdin.includes('WAIT a'));
+    const cb = calls.find((c) => c.stdin.includes('WAIT b'));
+    expect(ca).toBeDefined();
+    expect(cb).toBeDefined();
     expect(ca.geminiMd).toContain('MARK-A');
     expect(ca.geminiMd).not.toContain('MARK-B');
     expect(cb.geminiMd).toContain('MARK-B');
