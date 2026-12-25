@@ -54,6 +54,9 @@ test('[D1] setup: "Ask me first", a runner whose box can start, the tidy-up rout
     password: OWNER.password,
     name: 'd6-box',
     repoRoot: remote.repoRoot,
+    // [D7] this host's own, empty tool folder: the account's real one may already hold the pinned Chromium, which would leave
+    // the environment plan empty (nothing to approve) and D7 would never be asked
+    extraEnv: { AOM_COMBINED_TOOLCHAINS_ROOT: join(scratch, 'toolchains') },
     policy: {
       devopsRequests: 'ask',
       extra: {
