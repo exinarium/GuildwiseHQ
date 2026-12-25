@@ -30,8 +30,13 @@ export interface ProcessSpec {
   logFile?: string;
   /** Appended to the exit event's error when the process fails (e.g. a parsed API error). */
   exitError?: () => string | undefined;
-  /** Did the process fail because the runtime's login does not work? (Given the stderr tail; asked only on a failure.) */
-  authFailure?: (stderrTail: string) => boolean;
+  /**
+   * GWP-698: a runtime's own reading of a failed exit (its exit code and the stderr tail). When it gives a text, the exit
+   * event's error is that text (and the stderr part it keeps) instead of the raw stderr tail. Asked only on a failure.
+   */
+  failureText?: (code: number | null, stderrTail: string) => { text: string; stderr?: string } | undefined;
+  /** Did the process fail because the runtime's login does not work? (Given the stderr tail and exit code; asked only on a failure.) */
+  authFailure?: (stderrTail: string, code: number | null) => boolean;
   /** Did the process fail because the subscription's usage limit was hit? The reset time when so. (Asked only on a failure.) */
   usageLimit?: (stderrTail: string) => { until: Date; parsed: boolean } | undefined;
   /** Runs once the process is gone, before the exit event is announced (collecting what the session left behind). */
@@ -167,18 +172,20 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
     const failed = code !== 0;
     // No exit code and no signal: the process never ran (execa reports the failed spawn here, it does not throw).
     const startFailed = r.failed && code === null && !r.signal;
+    const known = failed && !startFailed ? spec.failureText?.(code, stderrTail) : undefined;
     const error = failed
       ? [
+          known?.text,
           spec.exitError?.(),
           // not shortMessage: it repeats the whole command line, prompt included
           startFailed ? (r.originalMessage ?? r.message?.split('\n')[0] ?? 'spawn failed') : undefined,
-          stderrTail.trim(),
+          known ? known.stderr?.trim() : stderrTail.trim(),
         ]
           .filter(Boolean)
           .join(' | ')
           .slice(0, 1000) || undefined
       : undefined;
-    const authFailed = failed && !startFailed && spec.authFailure?.(stderrTail) === true;
+    const authFailed = failed && !startFailed && spec.authFailure?.(stderrTail, code) === true;
     const limit = failed && !startFailed && !authFailed ? spec.usageLimit?.(stderrTail) : undefined;
     try {
       await spec.onExit?.({ code, authFailed, ...(limit ? { usageLimit: limit } : {}) });
