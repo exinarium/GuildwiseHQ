@@ -52,6 +52,14 @@ export interface RunnerConn {
   reportedShifts?: string[];
   reportedAt?: Date;
   /**
+   * Last sign of life from this socket after its `hello` (epoch ms of `ctx.clock`; in memory only): any frame read from
+   * it or a WebSocket pong. Set when the frame is read, before its handler runs, so the reaper sees frames still waiting
+   * in the chain.
+   */
+  aliveAt?: number;
+  /** When this connection last wrote `workstations.last_seen_at` (epoch ms; in memory only). */
+  seenWrittenAt?: number;
+  /**
    * The runner just answered `busy` with its capacity (epoch ms; in memory only): the dispatcher treats the workstation
    * as full until a heartbeat shows a free slot, or until this time.
    */

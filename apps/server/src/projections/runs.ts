@@ -99,8 +99,8 @@ export const runProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO post_merge_runs (id, org_id, project_id, repo_id, branch, card_id, card_ids, commit, status,
-          workstation_id, requested_at, event_seq)
-       VALUES ($1,$2,$3,$4,$5,$6,ARRAY[$6]::uuid[],$7,'waiting',$8,$9,$10) ON CONFLICT (id) DO NOTHING`,
+          workstation_id, requested_at, event_seq, skip_suites)
+       VALUES ($1,$2,$3,$4,$5,$6,ARRAY[$6]::uuid[],$7,'waiting',$8,$9,$10,$11::text[]) ON CONFLICT (id) DO NOTHING`,
       [
         p.runId,
         p.orgId,
@@ -112,6 +112,7 @@ export const runProjectors: Record<string, Projector> = {
         p.workstationHint,
         p.requestedAt,
         e.seq.toString(),
+        p.skipSuites ?? null,
       ],
     );
   },
@@ -120,9 +121,9 @@ export const runProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE post_merge_runs SET card_id=$2, commit=$3, workstation_id=COALESCE($4, workstation_id),
-          card_ids=array_append(card_ids, $2::uuid), event_seq=$5
+          card_ids=array_append(card_ids, $2::uuid), event_seq=$5, skip_suites=$6::text[]
         WHERE id=$1 AND status='waiting'`,
-      [p.runId, p.cardId, p.commit, p.workstationHint, e.seq.toString()],
+      [p.runId, p.cardId, p.commit, p.workstationHint, e.seq.toString(), p.skipSuites ?? null],
     );
   },
   PostMergeRunDispatched: async (tx, e) => {

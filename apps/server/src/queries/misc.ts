@@ -149,6 +149,7 @@ export function toProjectDto(p: Row, myRole: 'owner' | 'manager'): ProjectDto {
     reviewSettings: reviewSettingsOf(p),
     fullSuiteAfterFinalize: p.full_suite_after_finalize ?? true,
     postMergeUnits: p.post_merge_units ?? true,
+    mergeCheck: p.merge_check_enabled !== false,
     postMergeKnownFailures: knownFailuresOf(p.post_merge_known_failures),
     regressionLoop: p.regression_loop ?? false,
     regressionScope: regressionScopeOf(p.regression_scope),
