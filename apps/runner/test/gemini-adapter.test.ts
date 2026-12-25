@@ -21,7 +21,11 @@ import {
   geminiHomeOf,
   geminiLoginFreshness,
   geminiPolicy,
+  geminiSessionSettings,
+  geminiSessionUserSettings,
   geminiSettings,
+  geminiStartLock,
+  geminiSystemPoliciesProblem,
   readEncryptedGeminiLogin,
 } from '../src/adapters/gemini.ts';
 import {
@@ -41,6 +45,7 @@ import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
+import { boxedCommand, effectiveSettings } from './helpers/gemini-effective-settings.ts';
 import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
@@ -371,6 +376,14 @@ interface FakeMode {
   waitFile?: string;
 }
 
+/** GWP-698: the session's own settings file a fake call saw (bound over the user file in its box). */
+function ownSettingsOf(call: { env: Record<string, string> }): string {
+  const binds = JSON.parse(call.env.AOM_TEST_FILE_BINDS ?? '[]') as Array<{ src: string; dest: string }>;
+  const own = binds.find((b) => b.dest.endsWith('/.gemini/settings.json'));
+  if (!own) throw new Error('no settings file bound in this box');
+  return own.src;
+}
+
 function fakeGemini(mode: FakeMode = {}) {
   // runner-bare-bin (R3): a fake binary outside the world-writable /tmp
   const dir = binHome();
@@ -390,12 +403,13 @@ let stdin = '';
 process.stdin.on('data', (c) => { stdin += c; });
 process.stdin.on('end', () => {
   const g = path.join(process.env.GEMINI_CLI_HOME || '', '.gemini');
-  // the CLI's layers: system defaults (the session's own file), then the user settings on top
+  // GWP-698: as the real CLI: the user settings as the box shows them (a file bound over the user file); a system defaults or
+  // settings file is skipped (its folder is not owned by root)
+  const binds = JSON.parse(process.env.AOM_TEST_FILE_BINDS || '[]');
+  const view = (p) => (binds.find((b) => b.dest === p) || { src: p }).src;
   const snapshot = () => {
     let skills = []; try { skills = fs.readdirSync(path.join(g, 'skills')).sort(); } catch {}
-    const defaults = JSON.parse(read(process.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH || '') || '{}');
-    const user = JSON.parse(read(path.join(g, 'settings.json')) || '{}');
-    const merged = { ...defaults, ...user };
+    const merged = JSON.parse(read(view(path.join(g, 'settings.json'))) || '{}');
     const names = (merged.context && merged.context.fileName) || ['GEMINI.md'];
     const md = names.map((n) => read(path.join(g, n))).filter((x) => x !== null).join('\\n');
     const pol = argv.indexOf('--admin-policy');
@@ -509,7 +523,7 @@ async function world(
         launch: async (l) => {
           launches.push(l);
           return {
-            command: l.cmd,
+            command: boxedCommand(l),
             proxy: { close: async () => {}, denied: () => [], asked: () => [] },
             cleanup: async () => {},
           };
@@ -532,7 +546,7 @@ async function world(
       launch: async (l) => {
         launches.push(l);
         return {
-          command: l.cmd,
+          command: boxedCommand(l),
           proxy: { close: async () => {}, denied: () => [], asked: () => [] },
           cleanup: async () => {},
         };
@@ -683,7 +697,9 @@ describe('the Gemini adapter (fake binary)', () => {
     await w.start({ readDirs: [vault], scopedVaults });
     const l = w.launches.at(-1) as HarnessLaunch;
     expect(l.sandbox.scopedVaults).toEqual(scopedVaults);
-    const mounts = harnessMounts(l.sandbox);
+    // the session's own settings file (a file bind) is gone once it ended
+    const { fileBinds: _f, ...sandbox } = l.sandbox;
+    const mounts = harnessMounts(sandbox);
     expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, 'projects', 'b') });
     expect(mounts).toContainEqual({ kind: 'tmpfs', dest: join(vault, '.git') });
     expect(mounts.some((m) => m.dest === join(vault, 'projects', 'a'))).toBe(false);
@@ -1210,11 +1226,11 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
     expect(bStart.geminiMd).toContain('Chat B instructions');
     expect(bStart.geminiMd).not.toContain('Shift A');
     expect(bStart.policy).not.toEqual(aStart.policy);
-    expect(bStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH).not.toBe(aStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH);
+    expect(ownSettingsOf(bStart)).not.toBe(ownSettingsOf(aStart));
     // the chat's own files are gone, the shift's are still there
     expect(sessions(w)).toHaveLength(1);
-    expect(existsSync(aStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH)).toBe(true);
-    expect(existsSync(bStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH)).toBe(false);
+    expect(existsSync(ownSettingsOf(aStart))).toBe(true);
+    expect(existsSync(ownSettingsOf(bStart))).toBe(false);
     expect(ownMd(w)).toHaveLength(1);
     expect(existsSync(join(geminiHomeOf(w.sb), '.gemini', 'GEMINI.md'))).toBe(false);
     writeFileSync(release, '');
@@ -1408,7 +1424,7 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
     await w.start({ instructionsMarkdown: 'X' });
     const l = w.launches[0] as HarnessLaunch;
     const c = w.fake.calls()[0];
-    const own = dirname(c.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH);
+    const own = dirname(ownSettingsOf(c));
     expect(l.sandbox.writable).toEqual([geminiHomeOf(w.sb)]);
     expect(l.sandbox.readonly).toContain(own);
     expect(l.sandbox.readonly.some((p) => /GEMINI\.aom-.+\.md$/.test(p))).toBe(true);
@@ -1704,5 +1720,248 @@ describe('GWP-625: the CEO read box on the Gemini CLI', () => {
     expect(w.adapter.ceoReadBoxMissing()).toBeNull();
     (w.adapter as any).host.sandboxProbe = () => ({ ok: false, reason: 'no bwrap' });
     expect(w.adapter.ceoReadBoxMissing()).toMatch(/no bwrap/);
+  });
+});
+
+describe('GWP-698: the session settings reach the CLI through its user file (no system settings layer)', () => {
+  const drain = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<RuntimeEvent[]> => {
+    const out: RuntimeEvent[] = [];
+    for await (const e of s.events()) out.push(e);
+    return out;
+  };
+  const LOGIN = j({ access_token: 'ya29.a', refresh_token: 'r', expiry_date: 1_900_000_000_000 });
+  type Kind = 'work' | 'review' | 'chat';
+  type Auth = 'ownKey' | 'orgKey' | 'login';
+  const run = async (w: Awaited<ReturnType<typeof world>>, kind: Kind, auth: Auth, md: string) => {
+    if (kind === 'chat')
+      return drain(
+        await w.adapter.startChat({
+          chatId: 'chat-1',
+          message: 'hello',
+          instructionsMarkdown: md,
+          cwd: w.cwd,
+          sandbox: w.sb,
+          ...(auth === 'login' ? {} : { orgId: ORG }),
+          agent: w.agent({ roleKey: 'reviewer' }),
+          env: { PATH: '/usr/bin' },
+          readOnly: true,
+        } as never),
+      );
+    return (
+      await w.start({
+        instructionsMarkdown: md,
+        ...(kind === 'review' ? { agent: { roleKey: 'reviewer' } } : {}),
+      })
+    ).ev;
+  };
+  const cases: Array<[Kind, Auth]> = (['work', 'review', 'chat'] as Kind[]).flatMap((k) =>
+    (['ownKey', 'orgKey', 'login'] as Auth[]).map((a): [Kind, Auth] => [k, a]),
+  );
+
+  it.each(cases)(
+    '%s session with %s: the auth type and its own instructions file are in the user layer',
+    async (kind, auth) => {
+      const w = await world({
+        ...(auth === 'login' ? { login: LOGIN } : { key: auth === 'orgKey' ? 'org' : 'own' }),
+        mode: { lines: REAL_LINES },
+      });
+      const ev = await run(w, kind, auth, `# ${kind} ${auth} MARK\n`);
+      expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      const l = w.launches.at(-1) as HarnessLaunch;
+      // modelled on the real CLI: a system defaults or settings file is skipped, only the user file counts
+      const eff = effectiveSettings(l);
+      expect(eff.security?.auth?.selectedType).toBe(auth === 'login' ? 'oauth-personal' : 'gemini-api-key');
+      expect(eff.context?.fileName?.[0]).toMatch(/^GEMINI\.aom-.+\.md$/);
+      expect(eff.context?.fileName).toEqual([eff.context.fileName[0], 'GEMINI.md', 'AGENTS.md']);
+      // no session setting through a system layer, from the session or the runner's own environment
+      for (const k of [
+        'GEMINI_CLI_SYSTEM_DEFAULTS_PATH',
+        'GEMINI_CLI_SYSTEM_SETTINGS_PATH',
+        'GEMINI_CLI_AUTH_OVERRIDE',
+      ])
+        expect(l.cmd.env[k]).toBeUndefined();
+      // the fake CLI (it skips system files too) read the session's instructions through that name
+      const c = w.fake.calls().at(-1);
+      expect(JSON.parse(c.settings).security.auth.selectedType).toBe(eff.security.auth.selectedType);
+      expect(c.geminiMd).toContain(`${kind} ${auth} MARK`);
+      // the own file is a read-only bind over the user file, and nothing of the key or login is in the CLI's env
+      const bind = l.sandbox.fileBinds?.[0];
+      expect(bind?.dest).toBe(join(geminiHomeOf(w.sb), '.gemini', 'settings.json'));
+      expect(l.sandbox.readonly).toContain(dirname(bind?.src ?? ''));
+      expect(JSON.stringify(l.cmd.env)).not.toContain('AIza-secret-key');
+      expect(l.unsetForShell).toContain('GEMINI_API_KEY');
+      expect(l.hiddenFromShell?.some((p) => p.endsWith('oauth_creds.json'))).toBe(true);
+    },
+  );
+
+  it('two sessions of one agent at the same time each get their own auth type and instructions', async () => {
+    const w = await world({ login: LOGIN, key: 'own', mode: { lines: REAL_LINES } });
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const keyAdapter = w.adapterFor('api_key');
+    const loginAdapter = w.adapterFor('login');
+    const base = {
+      cwd: w.cwd,
+      sandbox: w.sb,
+      addDirs: [],
+      env: { PATH: '/usr/bin', HOME: w.sb.home },
+      maxShiftMinutes: 5,
+    };
+    const a = await keyAdapter.start({
+      ...base,
+      shiftId: 'shift-a',
+      prompt: 'WAIT a',
+      instructionsMarkdown: '# MARK-A\n',
+      agent: w.agent(),
+    } as never);
+    const b = await loginAdapter.start({
+      ...base,
+      shiftId: 'shift-b',
+      prompt: 'WAIT b',
+      instructionsMarkdown: '# MARK-B\n',
+      agent: w.agent(),
+    } as never);
+    for (let i = 0; i < 300 && w.fake.calls().length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    const [la, lb] = w.launches.slice(-2) as [HarnessLaunch, HarnessLaunch];
+    const srcA = la.sandbox.fileBinds?.[0]?.src as string;
+    const srcB = lb.sandbox.fileBinds?.[0]?.src as string;
+    expect(srcA).not.toBe(srcB);
+    expect(la.sandbox.fileBinds?.[0]?.dest).toBe(lb.sandbox.fileBinds?.[0]?.dest);
+    const ea = effectiveSettings(la);
+    const eb = effectiveSettings(lb);
+    expect(ea.security.auth.selectedType).toBe('gemini-api-key');
+    expect(eb.security.auth.selectedType).toBe('oauth-personal');
+    expect(ea.context.fileName[0]).not.toBe(eb.context.fileName[0]);
+    const [ca, cb] = w.fake.calls().slice(-2);
+    expect(ca.geminiMd).toContain('MARK-A');
+    expect(ca.geminiMd).not.toContain('MARK-B');
+    expect(cb.geminiMd).toContain('MARK-B');
+    expect(cb.geminiMd).not.toContain('MARK-A');
+    const before = readFileSync(srcA, 'utf8');
+    writeFileSync(release, '');
+    await Promise.all([drain(a), drain(b)]);
+    // each read its own settings until its end
+    const ends = w.fake.ends();
+    expect(ends.find((e) => e.stdin.includes('WAIT a')).settings).toBe(JSON.stringify(JSON.parse(before)));
+    expect(JSON.parse(ends.find((e) => e.stdin.includes('WAIT b')).settings).security.auth.selectedType).toBe(
+      'oauth-personal',
+    );
+  });
+
+  it('the whole user settings equal the merge of the old shared and session layers', () => {
+    const full = geminiSettings({ auth: 'gemini-api-key' });
+    const split = geminiSessionSettings(full, 'GEMINI.aom-x.md');
+    expect(geminiSessionUserSettings(full, 'GEMINI.aom-x.md')).toEqual({ ...split.shared, ...split.session });
+  });
+
+  it('never passes a system settings layer or an auth override from the runner environment; the DevOps box keeps its own', () => {
+    const parent = {
+      PATH: '/usr/bin',
+      GEMINI_CLI_SYSTEM_DEFAULTS_PATH: '/x/d.json',
+      GEMINI_CLI_SYSTEM_SETTINGS_PATH: '/x/s.json',
+      GEMINI_CLI_AUTH_OVERRIDE: 'gateway',
+    };
+    const i = {
+      prompt: 'p',
+      model: 'm',
+      includeDirs: [],
+      policyFile: '/p.toml',
+      sessionEnv: { GEMINI_CLI_SYSTEM_DEFAULTS_PATH: '/y/d.json', GEMINI_CLI_AUTH_OVERRIDE: 'gateway' },
+      ghome: '/g',
+      auth: 'key' as const,
+      bridgePort: 1,
+    };
+    const env = buildGeminiCommand(i, { bin: 'gemini' }, parent).env;
+    expect(env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH).toBeUndefined();
+    expect(env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBeUndefined();
+    expect(env.GEMINI_CLI_AUTH_OVERRIDE).toBeUndefined();
+    const box = buildGeminiCommand(
+      { ...i, systemSettings: '/ro/gemini-system.json' },
+      { bin: 'gemini' },
+      parent,
+    ).env;
+    expect(box.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe('/ro/gemini-system.json');
+  });
+
+  it('exit code 41 names the sign-in as the cause, and a configuration error never marks the login expired', async () => {
+    const w = await world({
+      login: LOGIN,
+      mode: {
+        exit: 41,
+        stderr:
+          "Security Warning: Skipping system defaults file '/a/settings.json': Parent directory /a is not owned by root (uid 0)\nInvalid auth method selected.",
+      },
+    });
+    const { ev } = await w.start();
+    const exit = ev.at(-1) as Extract<RuntimeEvent, { kind: 'exit' }>;
+    expect(exit.code).toBe(41);
+    expect(exit.error).toMatch(/^Gemini sign-in failed \(exit code 41\)/);
+    expect(exit.error).toContain('Google account');
+    expect(exit.error).toContain('gateway');
+    expect(exit.error).not.toContain('Security Warning');
+    expect(exit.authFailed).toBeUndefined();
+  });
+
+  it('exit code 41 for a real token problem still counts as a failed login', async () => {
+    const w = await world({ login: LOGIN, mode: { exit: 41, stderr: 'Failed to login. invalid_grant' } });
+    const { ev } = await w.start();
+    const exit = ev.at(-1) as Extract<RuntimeEvent, { kind: 'exit' }>;
+    expect(exit.error).toMatch(/^Gemini sign-in failed \(exit code 41\).*invalid_grant/);
+    expect(exit.authFailed).toBe(true);
+  });
+
+  it('refuses to start when system policies would make the CLI ignore the role policy', async () => {
+    expect(geminiSystemPoliciesProblem('linux', () => [])).toBeNull();
+    expect(geminiSystemPoliciesProblem('linux', () => ['README'])).toBeNull();
+    expect(
+      geminiSystemPoliciesProblem('linux', () => {
+        throw new Error('ENOENT');
+      }),
+    ).toBeNull();
+    expect(geminiSystemPoliciesProblem('linux', () => ['a.toml', 'b.toml'])).toMatch(
+      /\/etc\/gemini-cli\/policies holds system policies \(2 files\)/,
+    );
+    expect(geminiSystemPoliciesProblem('darwin', () => ['a.toml'])).toContain(
+      '/Library/Application Support/GeminiCli/policies',
+    );
+    const w = await world({ key: 'own', mode: { lines: REAL_LINES } });
+    (w.adapter as any).host.listSystemPolicies = () => ['org.toml'];
+    await expect(w.start()).rejects.toThrow(/would ignore the runner's role policy/);
+    expect(w.fake.calls()).toHaveLength(0);
+  });
+
+  it('macOS: the start lock serialises the starts of one home and is released once', async () => {
+    const order: string[] = [];
+    const r1 = await geminiStartLock('/h1');
+    const second = geminiStartLock('/h1').then((r) => {
+      order.push('second');
+      return r;
+    });
+    const other = await geminiStartLock('/h2');
+    order.push('other');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['other']);
+    r1();
+    r1();
+    (await second)();
+    other();
+    expect(order).toEqual(['other', 'second']);
+    const timed = await geminiStartLock('/h3', 10);
+    const next = await geminiStartLock('/h3');
+    next();
+    timed();
+  });
+
+  it('macOS: the session writes its whole settings into the user file, read-only in the box, and no file bind', async () => {
+    const w = await world({ key: 'own', mode: { lines: REAL_LINES }, platform: 'darwin' });
+    const { ev } = await w.start({ instructionsMarkdown: '# MAC\n' });
+    expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    const l = w.macLaunches.at(-1) as MacScopedLaunch;
+    const userFile = join(geminiHomeOf(w.sb), '.gemini', 'settings.json');
+    expect(l.sandbox.readonly).toContain(userFile);
+    expect(l.sandbox.fileBinds).toBeUndefined();
+    const c = w.fake.calls().at(-1);
+    expect(JSON.parse(c.settings).security.auth.selectedType).toBe('gemini-api-key');
+    expect(c.geminiMd).toContain('MAC');
   });
 });

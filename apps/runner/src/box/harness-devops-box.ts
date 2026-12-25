@@ -188,7 +188,10 @@ export interface HarnessBoxCli {
     input: ShiftStartInput | ChatStartInput,
     chat: boolean,
     ledger: ModelLedger,
-  ): Pick<ProcessSpec, 'parseLine' | 'usage' | 'contextTokens' | 'exitError' | 'authFailure' | 'usageLimit'>;
+  ): Pick<
+    ProcessSpec,
+    'parseLine' | 'usage' | 'contextTokens' | 'exitError' | 'failureText' | 'authFailure' | 'usageLimit'
+  >;
 }
 
 export interface HarnessBoxDeps {

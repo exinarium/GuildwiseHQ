@@ -104,6 +104,12 @@ export interface HarnessSandboxInput {
    * request folder): the CLI sees them empty at its start, and nothing written there reaches the host.
    */
   maskDirs?: string[];
+  /**
+   * GWP-698: a file the runner wrote, shown read-only at another path inside the box (a session's own copy of a CLI's shared
+   * config file). The source must exist; the destination must be a regular file on the host (it is the mount point): nothing
+   * is ever created on the host for it, a missing one refuses the launch.
+   */
+  fileBinds?: Array<{ src: string; dest: string }>;
 }
 
 /** System folders every program needs. Links (merged /usr) are recreated as links, real folders are bound read-only. */
@@ -115,6 +121,15 @@ function exists(p: string): boolean {
   try {
     statSync(p);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A regular file, not a link (a link at a mount point would move the bind elsewhere). */
+function isRegularFile(p: string): boolean {
+  try {
+    return lstatSync(p).isFile();
   } catch {
     return false;
   }
@@ -322,6 +337,13 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
   }
   // GWP-654: after the writable binds (the argv sorts parents first, so the mask always lands over the bound folder)
   for (const dir of i.maskDirs ?? []) mounts.push({ kind: 'tmpfs', dest: dir });
+  // GWP-698: a session's own file over a shared one (longer than the folder bound around it, so bound after it). Fail closed:
+  // a missing source or mount point refuses the box, never an empty file planted on the host or a shared file shown instead
+  for (const f of i.fileBinds ?? []) {
+    if (!isRegularFile(f.src)) throw new Error(`sandbox: the file to bind is missing: ${f.src}`);
+    if (!isRegularFile(f.dest)) throw new Error(`sandbox: the file to bind over is missing: ${f.dest}`);
+    mounts.push({ kind: 'ro-bind', src: f.src, dest: f.dest });
+  }
   // GWP-658: a card shift's vault clone without the other projects' folders and its `.git`. Appended last, and nothing stays
   // bound or masked at or below a hidden path (a scan mask would plant its name in the tmpfs, a bind would re-open it).
   for (const v of i.scopedVaults ?? []) {
