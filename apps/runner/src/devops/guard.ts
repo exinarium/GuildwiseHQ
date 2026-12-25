@@ -20,8 +20,10 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   CARD_BRANCH_PREFIXES,
   DEVOPS_GUARANTEES,
+  DEVOPS_SCAN_COMMANDS,
   type DevopsAuditEntry,
   type DevopsGuarantee,
+  type DevopsScanCommandName,
   isSafeGitRef,
   normalizeRemoteUrl,
   REPAIR_ACTION_NAMES,
@@ -5021,27 +5023,29 @@ function scanFind(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict |
   return null;
 }
 
-const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = [
-  { path: ['setup', 'propose'], spec: { valueLongs: ['area', 'file'], maxPositionals: 0 } },
-  {
-    path: ['deploy', 'probe'],
-    spec: {
-      longs: ['local', 'ssh-hosts'],
-      // `--target <name>` probes that deploy target's OWN host; an arbitrary `--host` (any alias in ~/.ssh/config) is not offered
-      valueLongs: ['target', 'compose-file', 'dir', 'url'],
-      maxPositionals: 0,
-    },
+/**
+ * The flags of each `aom` command a scan may run. Which commands those are is the shared scan list (the scan
+ * instructions offer the same list); `repair` has its own parser below.
+ */
+const SCAN_AOM_FLAGS: Record<Exclude<DevopsScanCommandName, 'repair'>, FlagSpec> = {
+  'setup propose': { valueLongs: ['area', 'file'], maxPositionals: 0 },
+  'deploy probe': {
+    longs: ['local', 'ssh-hosts'],
+    // `--target <name>` probes that deploy target's OWN host; an arbitrary `--host` (any alias in ~/.ssh/config) is not offered
+    valueLongs: ['target', 'compose-file', 'dir', 'url'],
+    maxPositionals: 0,
   },
-  { path: ['deploy', 'status'], spec: { valueLongs: ['project', 'run'], maxPositionals: 0 } },
-  {
-    path: ['devops-done'],
-    spec: {
-      valueLongs: ['summary', 'message', 'note', 'summary-file', 'commands-file', 'command'],
-      maxPositionals: 6,
-    },
+  'deploy status': { valueLongs: ['project', 'run'], maxPositionals: 0 },
+  'devops-done': {
+    valueLongs: ['summary', 'message', 'note', 'summary-file', 'commands-file', 'command'],
+    maxPositionals: 6,
   },
-  { path: ['devops-question'], spec: { valueLongs: ['question', 'message'], maxPositionals: 6 } },
-];
+  'devops-question': { valueLongs: ['question', 'message'], maxPositionals: 6 },
+};
+
+const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = DEVOPS_SCAN_COMMANDS.flatMap((c) =>
+  c.command === 'repair' ? [] : [{ path: c.command.split(' '), spec: SCAN_AOM_FLAGS[c.command] }],
+);
 
 /** `aom repair <action>` flags; a scan may run `aom repair list` and any action only with `--dry-run` (it plans, never acts). */
 const SCAN_REPAIR_SPEC: FlagSpec = {
