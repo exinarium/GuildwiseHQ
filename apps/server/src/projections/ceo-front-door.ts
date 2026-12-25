@@ -12,8 +12,8 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO ceo_turns (id, org_id, thread_id, message_id, mode, status, queued, model, workstation_id,
-         order_entry_id, order_version_hash, queued_at)
-       VALUES ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+         order_entry_id, order_version_hash, queued_at, source)
+       VALUES ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb,$8,$9,$10,$11,$12) ON CONFLICT (id) DO NOTHING`,
       [
         p.turnId,
         p.orgId,
@@ -26,6 +26,7 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         p.orderEntryId ?? null,
         p.orderVersionHash ?? null,
         e.createdAt,
+        p.source ?? null,
       ],
     );
   },

@@ -43,6 +43,7 @@ import { keyBatchChatOnly, OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { addMemory, searchMemories } from './memory.ts';
 import { notifyOwner } from './notify.ts';
 import { orderTurnTerminal } from './order-turns.ts';
+import { carryOutOwnerWord, presentDeskItems } from './owner-word.ts';
 import { currentAuthority } from './orders.ts';
 import { askPermission, pollPermission } from './permissions.ts';
 import { ceoReviewReply } from './review.ts';
@@ -59,6 +60,7 @@ const WRITE_OPS = new Set([
   'notify',
   'task',
   'delegate',
+  'owner_word',
   'memory',
   'review_reply',
   'correction',
@@ -427,6 +429,13 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
         // Who does an owner's request: every route still acts through runAction (policy, limits, audit).
         if (kind === 'order') return [false, undefined, 'an order turn does not delegate owner requests'];
         return [true, await delegate(env, origin, rpc)];
+      case 'owner_word':
+        // The owner's word (GWP-606): every check is on the server's own rows, inside carryOutOwnerWord.
+        return [true, await carryOutOwnerWord(ctx, call, rpc)];
+      case 'desk_present': {
+        const r = await presentDeskItems(ctx, call, rpc.items);
+        return typeof r === 'string' ? [false, undefined, r] : [true, r];
+      }
       case 'file_doc_begin':
         return [true, await ceoFileDocBegin(ctx, shift, orgId, rpc)];
       case 'recommend': {
