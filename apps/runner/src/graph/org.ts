@@ -20,8 +20,28 @@ export interface OrgProject {
   name: string;
   /** Archived or deleted: never routed to. */
   retired: boolean;
-  /** The project's own graph, when this workstation can read it. */
-  graph: LoadedGraph | null;
+  /** The project's own graph (or its `orgSource` slice), when this workstation can read it. */
+  graph: OrgSourceGraph | null;
+}
+
+/** What the organization graph reads of a project graph: its module and package nodes, their links and module groups. */
+export type OrgSourceGraph = Pick<LoadedGraph, 'nodes' | 'edges' | 'communityOf'>;
+
+/**
+ * The slice of a project graph the organization graph needs (module and package nodes, `depends_on` edges from a module to
+ * a package, the groups of modules), small enough to pass between threads. Order is kept, so `modulesOf` and
+ * `deriveLinks` give the same result as on the whole graph.
+ */
+export function orgSource(g: OrgSourceGraph): OrgSourceGraph {
+  const nodes: OrgSourceGraph['nodes'] = new Map();
+  for (const [id, n] of g.nodes) if (n.kind === 'module' || n.kind === 'package') nodes.set(id, n);
+  const edges = g.edges.filter(
+    (e) =>
+      e.kind === 'depends_on' && nodes.get(e.from)?.kind === 'module' && nodes.get(e.to)?.kind === 'package',
+  );
+  const communityOf: OrgSourceGraph['communityOf'] = new Map();
+  for (const [id, c] of g.communityOf) if (nodes.get(id)?.kind === 'module') communityOf.set(id, c);
+  return { nodes, edges, communityOf };
 }
 
 export interface OrgModule {

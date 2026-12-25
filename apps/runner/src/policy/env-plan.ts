@@ -16,6 +16,12 @@ export interface EnvPlanHold {
   actions: HeldAction[];
   /** What runs (or ran) without a yes: clones, ready tools, downloads inside the profile. */
   ranWithout: string[];
+  /**
+   * The plan was made, holds nothing to install and no folder, and setup is done: there is nothing for a yes to approve.
+   * The check then runs at once, exactly as a yes on this hold would run it (no approved action: only what `ranWithout`
+   * lists runs; any new or changed step is refused and held again). False in every other case: the hold stands.
+   */
+  nothingToApprove: boolean;
 }
 
 const STANDARD_DEPS = 'a dependency install: not part of the Standard profile';
@@ -30,6 +36,7 @@ const STANDARD_NO_CHECKSUM = 'not part of the Standard profile';
  *   run, or ran, first) and listed under `ranWithout`;
  * - dependency installs are held, except under Standard for the repositories accepted at setup (`depsAllowed`);
  * - a path is held when `paths` names it (under Standard: only the ones outside the code folder; under Strict: all).
+ * `nothingToApprove` is the one place that decides a plan needs no yes at all (see `EnvPlanHold`).
  */
 export function envPlanHold(
   base: Extract<GateDecision, { action: 'hold' }>,
@@ -54,6 +61,8 @@ export function envPlanHold(
      * installs are left out of this hold. Dependency installs and paths are held exactly as without it.
      */
     toolsByManager?: boolean;
+    /** Setup is still pending on this computer: the hold always stays. Absent: treated as pending (fail closed). */
+    setupPending?: boolean;
   },
 ): EnvPlanHold {
   const actions: HeldAction[] = [];
@@ -118,9 +127,18 @@ export function envPlanHold(
       ),
     );
   lines.push('', base.detail);
+  // the raw plan, not only the held actions: with the tool manager, the download tick or Standard acceptance the held
+  // actions can be empty while something still installs; those keep the hold
+  const nothingToApprove =
+    opts.setupPending === false &&
+    !opts.planError &&
+    plan !== null &&
+    plan.actions.length === 0 &&
+    actions.length === 0;
   return {
     decision: { ...base, summary, detail: lines.join('\n').slice(0, 8000) },
     actions: actions.slice(0, 50),
     ranWithout: ranWithout.slice(0, 20),
+    nothingToApprove,
   };
 }

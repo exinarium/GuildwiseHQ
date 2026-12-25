@@ -8,9 +8,10 @@ import {
   unreportedConsultations,
 } from '../../apps/server/src/ceo/consultation-report.ts';
 import { loadConfig } from '../../apps/server/src/config.ts';
+import { serverClock } from './server-clock.ts';
 
 const input = JSON.parse(process.argv[2] ?? '{}');
-const app = await createApp(loadConfig(), { background: false });
+const app = await createApp(loadConfig(), { background: false, clock: await serverClock() });
 try {
   const { entries, more } = await unreportedConsultations(app.ctx.pool, input.orgId, 100);
   console.log(JSON.stringify({ entries, more, lines: consultationReportLines(entries, more) }));

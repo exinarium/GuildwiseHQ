@@ -2,9 +2,11 @@ import {
   type BaTaskShift,
   type BrokerClone,
   type CeoShift,
+  DEVOPS_SCAN_RPC,
   type DevopsShift,
   dropSections,
   ENVIRONMENT_HELP_SECTION,
+  isDevopsScan,
   type QuestionShift,
   renderBaTaskInstructions,
   renderBaTaskPrompt,
@@ -87,19 +89,14 @@ export function devopsGuardFor(
 
 /** A "Scan with DevOps" request: read-only, at the guard and at the runner's IPC boundary (T3). */
 export const isReadOnlyScan = (msg: ShiftStartMsg): boolean =>
-  msg.kind === 'devops' && !!(msg.devops?.scan || msg.devops?.scanKind);
+  msg.kind === 'devops' && !!msg.devops && isDevopsScan(msg.devops);
 
 /**
- * The runner verbs a read-only scan may call (T3): the same set the guard's `AOM_SPECS` lets its shell run
- * (`aom setup propose`, `aom deploy probe|status`), plus the guard hook's own audit. Anything else (`toolchain.add`,
+ * The runner verbs a read-only scan may call (T3): those of the shared scan list the guard's `AOM_SPECS` lets its shell
+ * run (`aom setup propose`, `aom deploy probe|status`), plus the guard hook's own audit. Anything else (`toolchain.add`,
  * `git.push`, `hygiene.run`, ...) is refused at the supervisor, whatever the shell did to reach it.
  */
-export const SCAN_RPC_ALLOWED: ReadonlySet<string> = new Set([
-  'setup.propose',
-  'deploy.probe',
-  'deploy.status',
-  'devops.audit',
-]);
+export const SCAN_RPC_ALLOWED: ReadonlySet<string> = new Set(DEVOPS_SCAN_RPC);
 
 /** T3: the answer to a verb a read-only scan may not call. */
 export const scanRpcRefusal = (method: string): string =>

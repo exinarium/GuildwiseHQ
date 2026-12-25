@@ -115,6 +115,7 @@ import {
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { lastGood } from '../lib/lastGood.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
@@ -186,6 +187,10 @@ export function Desk() {
   const t = useOrgTerms();
   const me = useMe();
   const open = useDesk({ status: 'open' });
+  // The last good list stays on screen while a refresh fails (with the error above), so the open item, what the
+  // owner typed and an open dialog survive it; it is dropped when the session ended (401).
+  const list = lastGood(open);
+  const hasList = list !== undefined;
   const closed = useDesk({ status: 'closed' });
   const [chatOpen, setChatOpen] = useState(false);
   const [showLedger, setShowLedger] = useState(false);
@@ -198,18 +203,18 @@ export function Desk() {
   const [sort, setSort] = useState<'priority' | 'oldest' | 'newest'>('priority');
 
   // CEO decisions are for review, not decisions waiting on you: they have their own section.
-  const decisions = useMemo(() => (open.data?.items ?? []).filter(isCeoDecision), [open.data]);
+  const decisions = useMemo(() => (list?.items ?? []).filter(isCeoDecision), [list]);
   // `?card=<id>` (from a board card with several items waiting): only the items about that card.
   const cardId = params.get('card');
   const items = useMemo(
     () =>
       sortDeskItems(
-        (open.data?.items ?? []).filter((i) => !isCeoDecision(i) && (!cardId || isAboutCard(i, cardId))),
+        (list?.items ?? []).filter((i) => !isCeoDecision(i) && (!cardId || isAboutCard(i, cardId))),
       ),
-    [open.data, cardId],
+    [list, cardId],
   );
   const cardRef = cardId
-    ? ((open.data?.items ?? []).find((i) => i.card?.id === cardId)?.card?.ref ?? 'this card')
+    ? ((list?.items ?? []).find((i) => i.card?.id === cardId)?.card?.ref ?? 'this card')
     : null;
   const clearCard = () => {
     const next = new URLSearchParams(params);
@@ -250,10 +255,10 @@ export function Desk() {
   const selectedIndex = selected ? ordered.indexOf(selected) : -1;
   const select = (id: string) => nav(`/desk/${id}${search}`);
   useEffect(() => {
-    if (!open.isSuccess) return;
+    if (!hasList) return;
     if (gone) nav(selected ? `/desk/${selected.id}${search}` : `/desk${search}`, { replace: true });
     last.current = selected ? { id: selected.id, index: selectedIndex } : null;
-  }, [open.isSuccess, gone, selected, selectedIndex, nav, search]);
+  }, [hasList, gone, selected, selectedIndex, nav, search]);
 
   // A link to one item flashes it once it is rendered.
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the target changes
@@ -298,7 +303,7 @@ export function Desk() {
         <DeskSkeleton />
       </div>
     );
-  const counts = open.data?.counts ?? { open: 0, blocking: 0, urgent: 0 };
+  const counts = list?.counts ?? { open: 0, blocking: 0, urgent: 0 };
   const waitingCount = counts.waiting ?? counts.open;
   // A chip counts what its filter shows. "Handled by CEO" and "CEO decisions" also take in the closed items (the CEO
   // closes what it handles, an acknowledged decision is closed).
@@ -310,7 +315,7 @@ export function Desk() {
       ? snoozedCount
       : (f.key === 'ceoDecisions' ? decisions.length : items.filter(f.test).length) + closedCount(f);
   const showSections = items.length > 0 && !onlyDecisions && !onlySnoozed;
-  const nothingOpen = open.isSuccess && items.length === 0 && decisions.length === 0 && !onlySnoozed;
+  const nothingOpen = hasList && items.length === 0 && decisions.length === 0 && !onlySnoozed;
   const extras = (
     <>
       <Dialog
@@ -350,6 +355,8 @@ export function Desk() {
           <ChevronLeft aria-hidden="true" className="size-4" />
           {DESK_WORDS.all(ordered.length)}
         </Link>
+        {/* Always rendered (it is empty without an error), so the item below keeps its place and its typed text. */}
+        <ErrorBox error={open.error} onRetry={() => open.refetch()} />
         {itemView}
         {extras}
       </div>
@@ -438,7 +445,7 @@ export function Desk() {
       {/* The two CEO filters also count what the CEO closed: list those here (everything else is on History). */}
       {(filterKey === 'ceo' || onlyDecisions) && <ClosedByCeo items={closedFor(filter)} />}
 
-      {!nothingOpen && !onlySnoozed && open.isSuccess && (
+      {!nothingOpen && !onlySnoozed && hasList && (
         <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
           <section
             data-testid="desk-list"
@@ -634,43 +641,53 @@ function DeskEmpty({ decidedAny }: { decidedAny: boolean }) {
 /** The items you snoozed, soonest back first, each with the time it comes back and Unsnooze. */
 function SnoozedList({ list }: { list: ReturnType<typeof useDesk> }) {
   if (list.isPending) return <p className="text-sm text-muted">Loading snoozed items...</p>;
-  if (list.error) return <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
-  const items = list.data?.items ?? [];
+  // A failed refresh keeps the last good list under the error; with none (or a 401) only the error shows.
+  const items = lastGood(list)?.items;
+  if (!items) return <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
+  const error = <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
   if (items.length === 0)
     return (
-      <EmptyState
-        data-testid="desk-snoozed-empty"
-        icon={CheckCheck}
-        tone="neutral"
-        title="Nothing is snoozed"
-        description="Items you snooze leave your desk until the time you chose, and wait here."
-      />
+      <>
+        {error}
+        <EmptyState
+          data-testid="desk-snoozed-empty"
+          icon={CheckCheck}
+          tone="neutral"
+          title="Nothing is snoozed"
+          description="Items you snooze leave your desk until the time you chose, and wait here."
+        />
+      </>
     );
   return (
-    <ul data-testid="desk-snoozed" aria-label="Snoozed items" className="flex flex-col gap-2">
-      {items.map((i) => {
-        const Icon = KIND_ICON[i.kind] ?? CircleHelp;
-        return (
-          <li key={i.id} data-testid={`desk-snoozed-${i.id}`}>
-            <Panel padding="compact">
-              <div className="flex items-center gap-3">
-                <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-base font-medium text-fg">{i.title}</p>
-                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-subtle">
-                    {i.card?.ref && <span>{i.card.ref}</span>}
-                    {i.followUp?.snoozedUntil && (
-                      <span data-testid="snoozed-until">Back {formatDateTime(i.followUp.snoozedUntil)}</span>
-                    )}
-                  </p>
+    <>
+      {error}
+      <ul data-testid="desk-snoozed" aria-label="Snoozed items" className="flex flex-col gap-2">
+        {items.map((i) => {
+          const Icon = KIND_ICON[i.kind] ?? CircleHelp;
+          return (
+            <li key={i.id} data-testid={`desk-snoozed-${i.id}`}>
+              <Panel padding="compact">
+                <div className="flex items-center gap-3">
+                  <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-base font-medium text-fg">{i.title}</p>
+                    <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-subtle">
+                      {i.card?.ref && <span>{i.card.ref}</span>}
+                      {i.followUp?.snoozedUntil && (
+                        <span data-testid="snoozed-until">
+                          Back {formatDateTime(i.followUp.snoozedUntil)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <UnsnoozeButton item={i} />
                 </div>
-                <UnsnoozeButton item={i} />
-              </div>
-            </Panel>
-          </li>
-        );
-      })}
-    </ul>
+              </Panel>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 

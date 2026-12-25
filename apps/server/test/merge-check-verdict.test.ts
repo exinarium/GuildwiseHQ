@@ -21,6 +21,7 @@ import {
   laneCap,
   laneStep,
   nextBatch,
+  notRunReason,
   type QueuedEntry,
   type SuiteFailing,
   splitCaps,
@@ -241,9 +242,50 @@ describe('judgeBatch', () => {
     const base = baseFailingOf(r);
     expect(judgeBatch(r, [], base, REPO).verdict).toBe('green');
   });
-  it('is red even when another suite could not run', () => {
+  it('did not run when another suite could not run, even with a failure of the cards', () => {
     const r = result([failed('server', [['a.ts', 'x']]), suite('web', { outcome: 'could_not_run' })]);
+    const j = judgeBatch(r, [], noBase, REPO);
+    expect(j.verdict).toBe('not_run');
+    // the failure of the suite that ran is kept for the record only
+    expect(j.cardFailing).toEqual([{ suite: 'server', failing: [{ file: 'a.ts', name: 'x' }] }]);
+  });
+  it('does not ask for the base when another suite could not run', () => {
+    const r = result([failed('server', [['a.ts', 'x']]), suite('web', { outcome: 'could_not_run' })]);
+    expect(judgeBatch(r, [], null, REPO).verdict).toBe('not_run');
+  });
+  it('is still a limit when one suite timed out and another could not run', () => {
+    const r = result([
+      failed('server', [['a.ts', 'x']]),
+      suite('web', { outcome: 'could_not_run' }),
+      suite('e2e', { outcome: 'timed_out' }),
+    ]);
+    expect(judgeBatch(r, [], noBase, REPO).verdict).toBe('limit');
+  });
+  it('keeps every verdict of a job where all suites ran', () => {
+    const r = result([failed('server', [['a.ts', 'x']]), suite('web')]);
     expect(judgeBatch(r, [], noBase, REPO).verdict).toBe('red');
+    expect(judgeBatch(r, [], null, REPO).verdict).toBe('unknown_base');
+    expect(judgeBatch(r, [], baseFailingOf(r), REPO).verdict).toBe('green');
+  });
+});
+
+describe('notRunReason', () => {
+  it("prefers the job's own reason", () => {
+    const r = result([suite('web', { outcome: 'could_not_run', reason: 'tool missing' })], {
+      reason: 'runner restarted',
+    });
+    expect(notRunReason(r)).toBe('runner restarted');
+  });
+  it('names each suite that could not run, with its reason when it has one', () => {
+    const r = result([
+      failed('server', [['a.ts', 'x']]),
+      suite('web', { outcome: 'could_not_run', reason: 'tool missing' }),
+      suite('docs', { outcome: 'could_not_run' }),
+    ]);
+    expect(notRunReason(r)).toBe('suite web could not run: tool missing; suite docs could not run');
+  });
+  it('says so when there is no reason at all', () => {
+    expect(notRunReason(result([], { status: 'not_run', tested: null }))).toBe('no reason given');
   });
 });
 
@@ -320,6 +362,25 @@ describe('laneStep', () => {
     const limit = judgeBatch(result([], { status: 'timed_out', tested: null }), [], noBase, REPO);
     expect(laneStep(one, limit)).toEqual({ kind: 'requeue', reason: 'limit', pause: true });
   });
+  it('a red suite next to a suite that could not run is requeued, never confirmed or split', () => {
+    const part = judgeBatch(
+      result([failed('server', [['a.ts', 'x']]), suite('web', { outcome: 'could_not_run' })]),
+      [],
+      noBase,
+      REPO,
+    );
+    expect(laneStep(one, part)).toEqual({ kind: 'requeue', reason: 'not_run', pause: false });
+    expect(laneStep({ ...one, entryIds: ['a', 'b', 'c'], refs: ['A', 'B', 'C'] }, part)).toEqual({
+      kind: 'requeue',
+      reason: 'not_run',
+      pause: false,
+    });
+    expect(laneStep({ ...one, attempts: 2 }, part)).toEqual({
+      kind: 'requeue',
+      reason: 'not_run',
+      pause: true,
+    });
+  });
   it('maps a conflict to the entry by ref', () => {
     const b = { ...one, entryIds: ['a', 'b'], refs: ['GWP-1', 'GWP-2'] };
     expect(conflictEntry(b, 'GWP-2')).toBe('b');
@@ -330,12 +391,13 @@ describe('laneStep', () => {
 
 /**
  * A lane driven only by these decisions against a fake service: `fails(cards, base)` names the failing tests of a set
- * of cards on the landed cards; `flaky` fails the first run of a test only. Landing moves the base.
+ * of cards on the landed cards; `flaky` fails the first run of a test only; `cannotRun(job)` makes the suite `web` not
+ * run on that job (never on a confirm job: it holds only the failing suite, as the real one does). Landing moves the base.
  */
 function simulate(
   cards: string[],
   fails: (onTop: readonly string[], landed: readonly string[]) => Array<[string, string]>,
-  opts: { cap?: number; flaky?: Set<string> } = {},
+  opts: { cap?: number; flaky?: Set<string>; cannotRun?: (job: number) => boolean } = {},
 ) {
   const queue: QueuedEntry[] = cards.map((id, i) => ({
     id,
@@ -347,9 +409,13 @@ function simulate(
   const back: string[] = [];
   const flakyReported: string[] = [];
   const seenFlaky = new Set<string>();
+  const attempts = new Map<string, number>();
   let jobs = 0;
+  let notRun = 0;
+  let confirms = 0;
+  let paused = false;
   let confirmOf: { batch: QueuedEntry[]; first: SuiteFailing[] } | null = null;
-  for (let guard = 0; guard < 100 && queue.length > 0; guard++) {
+  for (let guard = 0; guard < 100 && queue.length > 0 && !paused; guard++) {
     const batch: QueuedEntry[] = confirmOf ? confirmOf.batch : nextBatch(queue, opts.cap ?? 4);
     const ids = batch.map((b) => b.id);
     jobs++;
@@ -363,14 +429,16 @@ function simulate(
       const files = new Set(confirmOf.first.flatMap((s) => s.failing.map((t) => t.file)));
       failing = failing.filter(([f]) => files.has(f));
     }
-    const judged = judgeBatch(
-      result(failing.length > 0 ? [failed('server', failing)] : [suite('server')]),
-      [],
-      noBase,
-      REPO,
-    );
+    const suites = [failing.length > 0 ? failed('server', failing) : suite('server')];
+    if (!confirmOf) suites.push(suite('web', opts.cannotRun?.(jobs) ? { outcome: 'could_not_run' } : {}));
+    const judged = judgeBatch(result(suites), [], noBase, REPO);
     const step: LaneStep = laneStep(
-      { entryIds: ids, refs: ids, confirm: confirmOf !== null, attempts: 0 },
+      {
+        entryIds: ids,
+        refs: ids,
+        confirm: confirmOf !== null,
+        attempts: Math.max(0, ...ids.map((id) => attempts.get(id) ?? 0)),
+      },
       judged,
       confirmOf?.first ?? null,
     );
@@ -392,7 +460,13 @@ function simulate(
         for (const q of queue) q.batchCap = null;
         break;
       case 'confirm':
+        confirms++;
         confirmOf = { batch, first: step.failing };
+        break;
+      case 'requeue':
+        notRun++;
+        for (const id of ids) attempts.set(id, (attempts.get(id) ?? 0) + 1);
+        if (step.pause) paused = true;
         break;
       case 'fail':
         back.push(step.entryId);
@@ -408,7 +482,7 @@ function simulate(
         throw new Error(`unexpected step ${step.kind} after ${JSON.stringify(firstOf)}`);
     }
   }
-  return { landed, back, jobs, flakyReported };
+  return { landed, back, jobs, flakyReported, notRun, confirms, paused };
 }
 
 describe('a lane driven by these decisions', () => {
@@ -432,5 +506,39 @@ describe('a lane driven by these decisions', () => {
       flaky: new Set(['busy.test.ts']),
     });
     expect(r).toMatchObject({ landed: ['A'], back: [], flakyReported: ['busy.test.ts'] });
+  });
+  it('a suite that could not run next to a failing one: the card of a batch of one waits for a full run', () => {
+    // job 1: server fails once while web could not run -> requeued, no confirm; job 2: all run and pass -> lands
+    const r = simulate(['A'], () => [['x.test.ts', 'fails once']], {
+      flaky: new Set(['x.test.ts']),
+      cannotRun: (job) => job === 1,
+    });
+    // the failure of the part run is never confirmed: the card lands only after the full job 2
+    expect(r).toMatchObject({ landed: ['A'], back: [], jobs: 2, notRun: 1, confirms: 0, flakyReported: [] });
+    // while web keeps not running, the card does not land at all
+    const never = simulate(['A'], () => [['x.test.ts', 'fails once']], {
+      flaky: new Set(['x.test.ts']),
+      cannotRun: () => true,
+    });
+    expect(never).toMatchObject({ landed: [], back: [], confirms: 0, paused: true });
+  });
+  it('a suite that could not run: a real failure still sends the card back once every suite ran', () => {
+    // job 1 server fails + web not run -> requeue; job 2 all run, server fails -> confirm; job 3 fails -> back
+    const r = simulate(['A'], () => [['x.test.ts', 'broken']], { cannotRun: (job) => job === 1 });
+    expect(r).toMatchObject({ landed: [], back: ['A'], jobs: 3, notRun: 1, confirms: 1 });
+  });
+  it('a suite that could not run in a batch of three: all wait, no split, then the normal rules', () => {
+    const r = simulate(['A', 'B', 'C'], (on) => (on.includes('C') ? [['c.test.ts', 'breaks']] : []), {
+      cannotRun: (job) => job === 1,
+    });
+    expect(r.landed).toEqual(['A', 'B']);
+    expect(r.back).toEqual(['C']);
+    expect(r.notRun).toBe(1);
+    // [ABC] not run, [ABC] red, [AB] green, [C] red, [C] confirm red
+    expect(r.jobs).toBe(5);
+  });
+  it('a suite that never runs pauses the lane after the not-run limit; nothing lands or goes back', () => {
+    const r = simulate(['A', 'B', 'C'], () => [['x.test.ts', 'broken']], { cannotRun: () => true });
+    expect(r).toMatchObject({ landed: [], back: [], jobs: 3, notRun: 3, confirms: 0, paused: true });
   });
 });

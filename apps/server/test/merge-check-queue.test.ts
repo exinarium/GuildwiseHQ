@@ -681,15 +681,35 @@ const treeOf = (refs: string[]): string => sha(`tree:${[...refs].sort().join(','
 interface FakeService {
   landed: string[];
   bases: Map<string, string[]>;
-  fails: (refs: Set<string>) => string[];
-  jobs: Array<{ purpose: string; refs: string[]; files: string[] }>;
+  /** The failing test files of the suite `server` on these refs, in run job `n` (1 for the first). */
+  fails: (refs: Set<string>, n: number) => string[];
+  /** The suites asked for that ran and the ones that could not run, per job. */
+  jobs: Array<{ purpose: string; refs: string[]; files: string[]; ran: string[]; notRun: string[] }>;
   landings: Array<{ refs: string[]; tree: string }>;
   /** Runs once, right before the first landing is answered (another push to the working branch). */
   beforeLand?: (() => void) | undefined;
+  /** The suites that could not run in run job `n` (1 for the first); none when not set. */
+  cannotRun?: ((n: number, purpose: string) => string[]) | undefined;
 }
 
-function fakeService(fails: (refs: Set<string>) => string[]): FakeService {
+function fakeService(fails: (refs: Set<string>, n: number) => string[]): FakeService {
   return { landed: [], bases: new Map(), fails, jobs: [], landings: [] };
+}
+
+/** The result of one suite asked for: `server` fails with `failing`; any other suite passes; or it could not run. */
+function suiteResult(name: string, failing: string[], notRun: boolean) {
+  const [base] = result('', [], name === 'server' ? failing : []).suites;
+  if (notRun)
+    return {
+      ...base,
+      name,
+      outcome: 'could_not_run',
+      reason: 'tool missing',
+      passed: 0,
+      failed: 0,
+      failing: [],
+    };
+  return { ...base, name };
 }
 
 function tipOf(svc: FakeService): string {
@@ -713,11 +733,21 @@ async function serve(svc: FakeService): Promise<void> {
       const refs: string[] = job.merges.map((m: any) => m.ref);
       const all = [...onBase, ...refs];
       const files: string[] = job.tests.flatMap((t: any) => t.files ?? []);
-      const failing = svc.fails(new Set(all)).filter((f) => files.length === 0 || files.includes(f));
-      svc.jobs.push({ purpose: job.purpose, refs, files });
+      const n = svc.jobs.length + 1;
+      const failing = svc.fails(new Set(all), n).filter((f) => files.length === 0 || files.includes(f));
+      const names: string[] = job.tests.map((t: any) => t.suite.name);
+      const notRun = svc.cannotRun?.(n, job.purpose) ?? [];
+      svc.jobs.push({
+        purpose: job.purpose,
+        refs,
+        files,
+        ran: names.filter((s) => !notRun.includes(s)),
+        notRun: names.filter((s) => notRun.includes(s)),
+      });
       const merges = job.merges.map((m: any) => ({ ref: m.ref, commit: m.commit }));
       await applyMergeCheckResult(ctx(), w.workstationId, cmd.id, cmd.payload, true, {
         ...result(job.jobId, merges, failing),
+        suites: names.map((s) => suiteResult(s, failing, notRun.includes(s))),
         tested: { base, merges, commit: sha(`commit:${all.join(',')}`), tree: treeOf(all) },
         baseTree: treeOf(onBase),
       });
@@ -1078,5 +1108,125 @@ describe('merge check queue: the suites a landing covered', () => {
     await r.waitFor('command', (f) => f.command === 'mergecheck.land', 5000, from);
     const [landing] = await q('SELECT covered_suites FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(landing.covered_suites ?? []).toEqual([]);
+  });
+});
+
+describe('merge check queue: a suite that could not run', () => {
+  const web = { ...suites[0], name: 'web', cwd: 'apps/web' };
+  beforeEach(async () => {
+    await q(
+      `UPDATE projects SET integration_tests = jsonb_set(integration_tests, '{suites}', $2::jsonb) WHERE id=$1`,
+      [w.projectId, JSON.stringify([...suites, web].map((s) => ({ ...s, repoId: w.repoId })))],
+    );
+  });
+  const X = 'apps/server/test/x.test.ts';
+  /** The requeues of the entries of these cards (events are kept across tests), in order. */
+  const requeued = (cards: Array<{ id: string }>) =>
+    q(
+      `SELECT payload FROM events WHERE type='MergeCheckEntryRequeued'
+          AND payload->>'entryId' IN (SELECT id::text FROM merge_check_entries WHERE card_id = ANY($1::uuid[]))
+        ORDER BY seq`,
+      [cards.map((c) => c.id)],
+    ).then((rs) => rs.map((e) => e.payload));
+  const failedOnce = (refs: Set<string>, n: number) => (n === 1 && refs.size > 0 ? [X] : []);
+
+  it('one card: a failure next to a suite that could not run is not confirmed; the card lands after a full run', {
+    timeout: 120_000,
+  }, async () => {
+    const [a] = await queueTogether(['Part run A']);
+    const svc = fakeService(failedOnce);
+    svc.cannotRun = (n) => (n === 1 ? ['web'] : []);
+    await serve(svc);
+    expect(svc.jobs[0]).toMatchObject({ refs: [a.ref], ran: ['server'], notRun: ['web'] });
+    // no confirm job of only the failing file: the next job runs every suite in full
+    expect(svc.jobs.every((j) => j.files.length === 0)).toBe(true);
+    expect(svc.jobs[1]).toMatchObject({ refs: [a.ref], ran: ['server', 'web'], notRun: [] });
+    expect(svc.jobs).toHaveLength(2);
+    expect(landedRefs(svc)).toEqual([a.ref]);
+    expect((await cardRow(a.id)).status).toBe('done');
+    const [req] = await requeued([a]);
+    expect(req).toMatchObject({ reason: 'not_run', attempts: 1 });
+    expect(req.note).toBe('the merge check did not run: suite web could not run: tool missing');
+  });
+
+  it('one card: nothing lands while the suite keeps not running, even when the failing test passes again', {
+    timeout: 120_000,
+  }, async () => {
+    const [a] = await queueTogether(['Never runs A']);
+    const svc = fakeService(failedOnce);
+    svc.cannotRun = () => ['web'];
+    await serve(svc);
+    expect(svc.jobs.map((j) => j.notRun)).toEqual([['web'], ['web'], ['web']]);
+    expect(landedRefs(svc)).toEqual([]);
+    expect(
+      await q(`SELECT 1 FROM runner_commands WHERE type IN ('mergecheck.land','finalize.execute')`),
+    ).toHaveLength(0);
+    expect((await cardRow(a.id)).status).not.toBe('done');
+  });
+
+  it('three cards: all wait without a split while a suite could not run, then land as the normal rules decide', {
+    timeout: 180_000,
+  }, async () => {
+    const cards = await queueTogether(['Part three A', 'Part three B', 'Part three C']);
+    const red = cards[2];
+    const svc = fakeService((s) => (s.has(red.ref) ? ['apps/server/test/c.test.ts'] : []));
+    svc.cannotRun = (n) => (n === 1 ? ['web'] : []);
+    await serve(svc);
+    const all = cards.map((c) => c.ref);
+    expect(svc.jobs[0]).toMatchObject({ refs: all, notRun: ['web'] });
+    // the part run neither splits nor lands: the same three are tested again in full
+    expect(svc.jobs[1]).toMatchObject({ refs: all, ran: ['server', 'web'], notRun: [] });
+    const first = (await requeued(cards)).slice(0, 3);
+    expect(first.map((p) => [p.reason, p.attempts, p.batchCap])).toEqual([
+      ['not_run', 1, null],
+      ['not_run', 1, null],
+      ['not_run', 1, null],
+    ]);
+    expect(new Set(landedRefs(svc))).toEqual(new Set([cards[0].ref, cards[1].ref]));
+    // only the first job was a part run: every later verdict (split, confirm, landing) came from jobs where web ran
+    expect(svc.jobs.filter((j) => j.notRun.length > 0)).toHaveLength(1);
+    expect((await cardRow(red.id)).stage).toBe('build');
+  });
+
+  it('a real failure still sends the card back with its failing tests once every suite ran', {
+    timeout: 120_000,
+  }, async () => {
+    const [a] = await queueTogether(['Part run red A']);
+    const svc = fakeService((s) => (s.size > 0 && [...s].some((x) => x === a.ref) ? [X] : []));
+    svc.cannotRun = (n) => (n === 1 ? ['web'] : []);
+    await serve(svc);
+    expect(svc.jobs[0]?.notRun).toEqual(['web']);
+    expect(landedRefs(svc)).toEqual([]);
+    const row = await cardRow(a.id);
+    expect(row.stage).toBe('build');
+    const [failed] = await q(
+      `SELECT payload FROM events WHERE type='MergeCheckFailed' AND payload->>'cardId'=$1`,
+      [a.id],
+    );
+    expect(failed.payload.failing).toEqual([{ suite: 'server', failing: [{ file: X, name: 'breaks' }] }]);
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='evidence'`, [a.id]);
+    expect(msgs.map((m) => m.body).join('\n')).toMatch(/x\.test\.ts[\s\S]*full log: expected 1 to be 2/);
+  });
+
+  it('a failure next to a suite that never runs pauses the lane after the not-run limit, with a Desk item', {
+    timeout: 120_000,
+  }, async () => {
+    const [a] = await queueTogether(['Paused part run A']);
+    const svc = fakeService(() => [X]);
+    svc.cannotRun = () => ['web'];
+    await serve(svc);
+    expect(svc.jobs).toHaveLength(3);
+    expect((await q('SELECT paused FROM merge_check_lanes'))[0].paused).toBe(true);
+    const items = await q(`SELECT body FROM desk_items WHERE subkind='merge_check_paused' AND status='open'`);
+    expect(items).toHaveLength(1);
+    expect(items[0].body).toContain('suite web could not run: tool missing');
+    const [entry] = await q('SELECT status, attempts FROM merge_check_entries WHERE card_id=$1', [a.id]);
+    expect(entry).toMatchObject({ status: 'queued', attempts: 3 });
+    expect(
+      await q(`SELECT 1 FROM runner_commands WHERE type IN ('mergecheck.land','finalize.execute')`),
+    ).toHaveLength(0);
+    expect(
+      await q(`SELECT 1 FROM events WHERE type='MergeCheckFailed' AND payload->>'cardId'=$1`, [a.id]),
+    ).toHaveLength(0);
   });
 });

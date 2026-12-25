@@ -2910,6 +2910,8 @@ export class Runner {
       ]);
     await this.browser.closeAll().catch(() => undefined);
     await this.pdf.close();
+    // the project graphs' query indexes (one worker thread each)
+    await this.graph.stop().catch(() => undefined);
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
@@ -5121,13 +5123,18 @@ export class Runner {
    * Grouped approvals: holds an `env.ensure` with its plan (exact tool downloads, dependency steps and folders), so a
    * yes covers exactly those and the approved run refuses anything that changed. Under Standard (or with the download
    * tick) the checksum-verified downloads are not part of it; dependency installs always are. When planning fails the
-   * item is held with no actions: a yes then installs nothing beyond what may run without one.
+   * item is held with no actions: a yes then installs nothing beyond what may run without one. A plan with nothing to
+   * approve (`EnvPlanHold.nothingToApprove`) is not held: it runs as a yes with no approved action would run it.
    */
   private holdEnvPlanned(
     commandId: string,
     payload: Record<string, unknown>,
     base: GateDecision,
-    opts: { ranFirst?: boolean } = {},
+    opts: {
+      ranFirst?: boolean;
+      /** An approved run found a changed step: always held (else an empty plan would run and fail again, forever). */
+      afterApprovedRun?: boolean;
+    } = {},
   ): void {
     if (base.action !== 'hold') return;
     if (this.describing.has(commandId)) return;
@@ -5161,7 +5168,13 @@ export class Runner {
         ...(opts.ranFirst ? { ranFirst: true } : {}),
         ...(planError ? { planError } : {}),
         ...(p.toolPolicy && p.orgId ? { toolsByManager: true } : {}),
+        setupPending: setupPending(policy),
       });
+      // nothing for a yes to approve: no hold (never after an approved run found a change, which always asks again)
+      if (held.nothingToApprove && !opts.afterApprovedRun) {
+        this.log.info(`env.ensure ${p.projectId}: nothing to approve; the check runs without a yes`);
+        return 'run' as const;
+      }
       this.holdOrAnswer(commandId, {
         decision: held.decision,
         commandId,
@@ -5169,7 +5182,16 @@ export class Runner {
         actions: held.actions,
         ranWithout: held.ranWithout,
       });
-    })().finally(() => this.describing.delete(commandId));
+      return 'held' as const;
+    })()
+      .finally(() => this.describing.delete(commandId))
+      .then((r) => {
+        if (r !== 'run') return;
+        // exactly what a yes on this hold would run: no approved action, so only what the plan lists under "runs
+        // without your yes" runs; any new or changed install or dependency step is refused and held again
+        this.approvedEnv.set(commandId, new Set());
+        void this.runCommand(commandId, 'env.ensure', payload);
+      });
   }
 
   /** Holds a command; if it cannot be held, the server gets an error answer instead of silence (Follow-up 3). */
@@ -7624,7 +7646,7 @@ export class Runner {
             this.log.info(
               `env.ensure ${p.projectId}: ${changed.length} step(s) changed since your yes; they wait for a new one`,
             );
-            this.holdEnvPlanned(commandId, payload, again);
+            this.holdEnvPlanned(commandId, payload, again, { afterApprovedRun: true });
           } else {
             this.readiness.ensureEnd(p.projectId, names, report);
             done(true, report);
