@@ -23,6 +23,7 @@ import {
   postMergeImages,
   postMergeVerdict,
   streamId,
+  unitSuiteKey,
   unitSuites,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
@@ -32,6 +33,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { integrationTestsOf } from './integration-tests.ts';
+import { mergeCheckCoverage } from './merge-check-coverage.ts';
 import { applyPostMergeOutcome } from './post-merge-bugs.ts';
 import { projectWorkstations } from './workstation-setup.ts';
 
@@ -96,15 +98,23 @@ export async function queuePostMergeRun(ctx: Ctx, m: PostMergeMerge): Promise<vo
   const sent: string[] = [];
   await withAppendTx(ctx.pool, async (tx) => {
     await lock(tx, m.repoId, m.branch);
-    const project = await one(tx, 'SELECT post_merge_units, integration_tests FROM projects WHERE id=$1', [
-      m.projectId,
-    ]);
+    const project = await one(
+      tx,
+      'SELECT post_merge_units, merge_check_enabled, integration_tests FROM projects WHERE id=$1',
+      [m.projectId],
+    );
     if (!project || project.post_merge_units === false) return;
     const cfg = integrationTestsOf(project);
-    if (unitSuites(cfg, m.repoId).length === 0 && postMergeImages(cfg, m.repoId).length === 0) return;
+    const all = unitSuites(cfg, m.repoId);
+    const images = postMergeImages(cfg, m.repoId);
+    if (all.length === 0 && images.length === 0) return;
+    // the suites the merge check already ran for this merge before it landed (none while it is switched off)
+    const covered =
+      project.merge_check_enabled === false ? new Set<string>() : await mergeCheckCoverage(tx, m);
+    const skip = all.map(unitSuiteKey).filter((k) => covered.has(k));
     const waiting = await one(
       tx,
-      `SELECT id FROM post_merge_runs WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='waiting'`,
+      `SELECT id, skip_suites FROM post_merge_runs WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='waiting'`,
       [m.projectId, m.repoId, m.branch],
     );
     const scope = projectScope(m.orgId, m.projectId);
@@ -121,6 +131,8 @@ export async function queuePostMergeRun(ctx: Ctx, m: PostMergeMerge): Promise<vo
                 cardId: m.cardId,
                 commit: m.commit,
                 workstationHint: m.workstationId,
+                // a suite is skipped only when every merge folded into the run had it covered
+                skipSuites: ((waiting.skip_suites ?? []) as string[]).filter((k) => skip.includes(k)),
               },
             },
             actor: SYSTEM_ACTOR,
@@ -131,6 +143,8 @@ export async function queuePostMergeRun(ctx: Ctx, m: PostMergeMerge): Promise<vo
       );
       return;
     }
+    // the merge check already ran every unit suite of this merge and there is no image: no run after the merge
+    if (skip.length === all.length && images.length === 0) return;
     await ctx.store.append(
       [
         {
@@ -147,6 +161,7 @@ export async function queuePostMergeRun(ctx: Ctx, m: PostMergeMerge): Promise<vo
               commit: m.commit,
               workstationHint: m.workstationId,
               requestedAt: ctx.clock.now().toISOString(),
+              skipSuites: skip,
             },
           },
           actor: SYSTEM_ACTOR,
@@ -250,7 +265,10 @@ export async function dispatchWaiting(
     'SELECT id, name, remote_url_normalized, project_path FROM project_repos WHERE id=$1 AND removed_at IS NULL',
     [repoId],
   );
-  const suites = project ? unitSuites(integrationTestsOf(project), repoId) : [];
+  const all = project ? unitSuites(integrationTestsOf(project), repoId) : [];
+  // with the merge check on, the suites it already ran for every merge of this run are not run again
+  const skip = new Set<string>(project?.merge_check_enabled === false ? [] : ((run.skip_suites ?? []) as string[]));
+  const suites = all.filter((s) => !skip.has(unitSuiteKey(s)));
   const confirmedImages = project ? postMergeImages(integrationTestsOf(project), repoId) : [];
   const finish = (status: 'not_run' | 'cancelled', reasonKind: PostMergeReasonKind, reason: string) =>
     appendFinished(ctx, tx, run, { status, reasonKind, reason, ranCommit: null, suites: [], images: [] });
@@ -258,12 +276,20 @@ export async function dispatchWaiting(
     !project ||
     project.post_merge_units === false ||
     !repo ||
-    (suites.length === 0 && confirmedImages.length === 0)
+    (all.length === 0 && confirmedImages.length === 0)
   ) {
     await finish(
       'cancelled',
       'setting_off',
       'the unit suites after a merge are switched off for the project',
+    );
+    return null;
+  }
+  if (suites.length === 0 && confirmedImages.length === 0) {
+    await finish(
+      'cancelled',
+      'merge_check',
+      'the merge check already ran every unit suite of these merges before they landed',
     );
     return null;
   }

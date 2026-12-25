@@ -54,6 +54,7 @@ import { queueAccountEnsure, resyncAccountNotices } from './claude-accounts.ts';
 import { assertRemoteUrl, cardMessage, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { cancelConversionEvents } from './convert.ts';
 import { addLocalRepoIn, assertNotLocalProject } from './local-repo.ts';
+import { releaseMergeCheckQueue } from './merge-check-queue.ts';
 import { cancelPhasesEvents } from './phases.ts';
 import { refreshSizeStatuses } from './pr-size-status.ts';
 import { ensureProjectVaultIn } from './vaults.ts';
@@ -470,6 +471,33 @@ export async function setPostMergeUnits(
       { tx },
     );
   });
+}
+
+/**
+ * "Test before the merge" (the merge check): on by default. Only the project owner switches it off or on; off, cards
+ * land untested and failures are found only after the merge. Switching it off lands the cards waiting in the check.
+ */
+export async function setMergeCheck(ctx: Ctx, user: AuthSession['user'], projectId: string, enabled: boolean) {
+  const sent = await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    if (p.my_role !== 'owner') throw forbidden('only the project owner can do this');
+    if ((p.merge_check_enabled ?? true) === enabled) return [];
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: { type: 'ProjectMergeCheckSet', payload: { projectId, enabled, by: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+    // switched off: the cards waiting in the merge check land as today, with the run after the merge
+    return enabled ? [] : await releaseMergeCheckQueue(ctx, tx, projectId);
+  });
+  for (const ws of new Set(sent))
+    void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
 }
 
 /**

@@ -297,3 +297,39 @@ export function conflictEntry(batch: BatchContext, ref: string | null | undefine
   const i = batch.refs.indexOf(ref);
   return i < 0 ? null : (batch.entryIds[i] ?? null);
 }
+
+// ------------------------------------------------------------------------------------------------ what a landing covered
+
+/** A unit suite the merge check ran whole and judged on the tested result that landed: it need not run after the merge. */
+export interface CoveredSuite {
+  name: string;
+  /** unitSuiteKey: the name and the command the suite ran. */
+  key: string;
+  /** False: it failed only in failures that also fail on the working branch without the cards, or known ones. */
+  passed: boolean;
+}
+
+/**
+ * The suites a landing covered: every suite the whole-suite run of the tested tree ran whole and judged (passed, or
+ * failed only in base or known failures), except flaky suites (they failed once and run again after the merge) and
+ * suites that could not run or timed out. A suite without a recorded key is not covered.
+ */
+export function coveredSuites(
+  whole: readonly { name: string; outcome: string }[],
+  keys: Readonly<Record<string, string>> | null | undefined,
+  flaky: readonly SuiteFailing[],
+): CoveredSuite[] {
+  if (!keys) return [];
+  const flakyKeys = new Set(flaky.map((f) => suiteKey(f.suite)));
+  const out: CoveredSuite[] = [];
+  const seen = new Set<string>();
+  for (const s of whole) {
+    const name = suiteKey(s.name);
+    const key = keys[name];
+    if (!key || seen.has(name) || flakyKeys.has(name)) continue;
+    if (s.outcome !== 'passed' && s.outcome !== 'failed') continue;
+    seen.add(name);
+    out.push({ name: s.name, key, passed: s.outcome === 'passed' });
+  }
+  return out;
+}
