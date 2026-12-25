@@ -4,14 +4,12 @@ import {
   type ConsultationSearchQuery,
   type ConsultationSummaryDto,
   clipLine,
-  decodeCursor,
-  encodeCursor,
   mapPartText,
   redactSecretShapes,
 } from '@aom/shared';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
-import { filterHash } from '../public-api/keyset.ts';
+import { keysetPage, keysetTime } from '../public-api/keyset.ts';
 
 /**
  * The read side of consultations (the organization audit log): search, detail, the visibility rule and the redaction
@@ -144,9 +142,6 @@ export function toSummary(r: Row): ConsultationSummaryDto {
 const hasWord = (q: string) => /[\p{L}\p{N}]{3,}/u.test(q);
 const likeOf = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 
-const invalidCursor = () =>
-  new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
-
 /**
  * Searches the organization's consultations the reader may read, newest first, paged by `(opened_at, id)`. The
  * visibility rule is in the same WHERE as the filters and the page, never applied after paging.
@@ -168,85 +163,70 @@ export async function searchConsultations(
     from: q.from,
     to: q.to,
   };
-  let after: [string, string] | null = null;
-  if (q.cursor) {
-    const pos = decodeCursor(q.cursor);
-    if (
-      !pos ||
-      pos.length !== 3 ||
-      typeof pos[0] !== 'string' ||
-      typeof pos[1] !== 'string' ||
-      pos[2] !== filterHash(filters)
-    )
-      throw invalidCursor();
-    after = [pos[0], pos[1]];
-  }
-  const params: unknown[] = [orgId, readerId(reader)];
-  const p = (v: unknown) => {
-    params.push(v);
-    return `$${params.length}`;
-  };
-  const where = ['c.org_id = $1::uuid', mayReadSql(reader, 'c', '$2')];
-  if (q.projectId) where.push(`${p(q.projectId)}::uuid IN ${touchedProjects('c')}`);
-  if (q.cardRef) {
-    const ref = p(q.cardRef.trim());
-    where.push(`EXISTS (SELECT 1 FROM cards k JOIN projects kp ON kp.id = k.project_id
-                         WHERE kp.org_id = c.org_id AND upper(k.ref) = upper(${ref})
-                           AND k.id IN (c.card_id, c.asker_card_id))`);
-  }
-  if (q.agentId) {
-    const a = p(q.agentId);
-    where.push(`(c.asker_agent_id = ${a}::uuid OR EXISTS (SELECT 1 FROM consultation_answerers ca2
-                  WHERE ca2.consultation_id = c.id AND ca2.agent_id = ${a}::uuid))`);
-  }
-  if (q.q) {
-    if (hasWord(q.q)) {
-      const tq = p(q.q);
-      where.push(`(c.search @@ websearch_to_tsquery('english', ${tq})
-        OR EXISTS (SELECT 1 FROM consultation_turns t WHERE t.consultation_id = c.id
-                    AND t.search @@ websearch_to_tsquery('english', ${tq})))`);
-    } else {
-      const like = p(likeOf(q.q));
-      where.push(`(c.end_detail ILIKE ${like} OR EXISTS (SELECT 1 FROM consultation_turns t
-                    WHERE t.consultation_id = c.id AND t.parts::text ILIKE ${like}))`);
-    }
-  }
-  if (q.outcome === 'open') where.push(`c.status <> 'ended'`);
-  else if (q.outcome) where.push(`c.outcome = ${p(q.outcome)}`);
-  if (q.kind) where.push(`c.kind = ${p(q.kind)}`);
-  const date = (v: string) => {
-    const d = new Date(v);
-    if (Number.isNaN(d.getTime())) throw new HttpError(400, 'invalid_date', `not a date: ${v}`);
-    return d.toISOString();
-  };
-  if (q.from) where.push(`c.opened_at >= ${p(date(q.from))}::timestamptz`);
-  if (q.to) {
-    // A plain date includes the whole day.
-    const end = /^\d{4}-\d{2}-\d{2}$/.test(q.to)
-      ? new Date(new Date(`${q.to}T00:00:00Z`).getTime() + 86_400_000).toISOString()
-      : date(q.to);
-    where.push(`c.opened_at < ${p(end)}::timestamptz`);
-  }
-  if (after) where.push(`(c.opened_at, c.id) < (${p(after[0])}::timestamptz, ${p(after[1])}::uuid)`);
-  const limit = q.limit;
-  const list = await rows(
-    db,
-    `SELECT ${SUMMARY_COLS('c')}, to_char(c.opened_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS pos
-       FROM consultations c
-      WHERE ${where.join(' AND ')}
-      ORDER BY c.opened_at DESC, c.id DESC
-      LIMIT ${p(limit + 1)}`,
-    params,
+  // The WHERE is built inside the fetch, after the cursor is checked: a bad cursor is reported before a bad date.
+  const page = await keysetPage(
+    { cursor: q.cursor, limit: q.limit },
+    { filters, shape: ['time', 'uuid'], positionOf: (r: Row) => [r.pos as string, r.id as string] },
+    async (after, take) => {
+      const params: unknown[] = [orgId, readerId(reader)];
+      const p = (v: unknown) => {
+        params.push(v);
+        return `$${params.length}`;
+      };
+      const where = ['c.org_id = $1::uuid', mayReadSql(reader, 'c', '$2')];
+      if (q.projectId) where.push(`${p(q.projectId)}::uuid IN ${touchedProjects('c')}`);
+      if (q.cardRef) {
+        const ref = p(q.cardRef.trim());
+        where.push(`EXISTS (SELECT 1 FROM cards k JOIN projects kp ON kp.id = k.project_id
+                             WHERE kp.org_id = c.org_id AND upper(k.ref) = upper(${ref})
+                               AND k.id IN (c.card_id, c.asker_card_id))`);
+      }
+      if (q.agentId) {
+        const a = p(q.agentId);
+        where.push(`(c.asker_agent_id = ${a}::uuid OR EXISTS (SELECT 1 FROM consultation_answerers ca2
+                      WHERE ca2.consultation_id = c.id AND ca2.agent_id = ${a}::uuid))`);
+      }
+      if (q.q) {
+        if (hasWord(q.q)) {
+          const tq = p(q.q);
+          where.push(`(c.search @@ websearch_to_tsquery('english', ${tq})
+            OR EXISTS (SELECT 1 FROM consultation_turns t WHERE t.consultation_id = c.id
+                        AND t.search @@ websearch_to_tsquery('english', ${tq})))`);
+        } else {
+          const like = p(likeOf(q.q));
+          where.push(`(c.end_detail ILIKE ${like} OR EXISTS (SELECT 1 FROM consultation_turns t
+                        WHERE t.consultation_id = c.id AND t.parts::text ILIKE ${like}))`);
+        }
+      }
+      if (q.outcome === 'open') where.push(`c.status <> 'ended'`);
+      else if (q.outcome) where.push(`c.outcome = ${p(q.outcome)}`);
+      if (q.kind) where.push(`c.kind = ${p(q.kind)}`);
+      const date = (v: string) => {
+        const d = new Date(v);
+        if (Number.isNaN(d.getTime())) throw new HttpError(400, 'invalid_date', `not a date: ${v}`);
+        return d.toISOString();
+      };
+      if (q.from) where.push(`c.opened_at >= ${p(date(q.from))}::timestamptz`);
+      if (q.to) {
+        // A plain date includes the whole day.
+        const end = /^\d{4}-\d{2}-\d{2}$/.test(q.to)
+          ? new Date(new Date(`${q.to}T00:00:00Z`).getTime() + 86_400_000).toISOString()
+          : date(q.to);
+        where.push(`c.opened_at < ${p(end)}::timestamptz`);
+      }
+      if (after) where.push(`(c.opened_at, c.id) < (${p(after[0])}::timestamptz, ${p(after[1])}::uuid)`);
+      return rows(
+        db,
+        `SELECT ${SUMMARY_COLS('c')}, ${keysetTime('c.opened_at')} AS pos
+           FROM consultations c
+          WHERE ${where.join(' AND ')}
+          ORDER BY c.opened_at DESC, c.id DESC
+          LIMIT ${p(take)}`,
+        params,
+      );
+    },
   );
-  const page = list.slice(0, limit);
-  const last = page[page.length - 1];
-  return {
-    rows: page.map(toSummary),
-    next:
-      list.length > limit && last
-        ? encodeCursor([last.pos as string, last.id as string, filterHash(filters)])
-        : null,
-  };
+  return { rows: page.data.map(toSummary), next: page.nextCursor };
 }
 
 /** One consultation with its full text, or undefined when it does not exist or the reader may not read it. */
