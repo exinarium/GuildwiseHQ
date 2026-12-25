@@ -25,6 +25,7 @@ import {
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import { projectRole } from '../authz/scope.ts';
+import { DESK_TURN_FAILED_BODY, deskTurnData } from '../ceo/desk-chat.ts';
 import { closePendingForTurn } from '../ceo/permissions.ts';
 import { loadCeo } from '../ceo/state.ts';
 import { ownsDevopsMachine, sharesAllowedProject } from '../commands/chats.ts';
@@ -71,6 +72,7 @@ import {
   STALE_QUEUE_MS,
   workstationFullPower,
 } from './ceo-turns.ts';
+import { type MessageMarks, messageMarks, UNKNOWN_ORIGINAL } from './resend-marks.ts';
 import { cutOffDecision, rpcChangesState, toolChangesState } from './turn-retry.ts';
 
 /** How long a direct chat cut off by a lost workstation waits for it to come back for its one retry. */
@@ -101,18 +103,6 @@ function segmentData(msg: RunnerToServerOf<'chat.done'>): { segments?: ChatSegme
 }
 
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-
-/** `data.pasted` of the owner's message: the composer's paste ranges, clipped to the body (absent when none). */
-export function pastedRanges(
-  pasted: ReadonlyArray<{ start: number; end: number }> | undefined,
-  length: number,
-): { pasted?: Array<{ start: number; end: number }> } {
-  const ranges = (pasted ?? [])
-    .map((r) => ({ start: Math.min(r.start, length), end: Math.min(r.end, length) }))
-    .filter((r) => r.end > r.start)
-    .slice(0, 50);
-  return ranges.length ? { pasted: ranges } : {};
-}
 
 interface Inflight {
   chatId: string;
@@ -223,16 +213,23 @@ export class ChatRelay {
     if ('reason' in loaded) return this.fail(userId, msg.threadId, loaded.reason);
     const { row } = loaded;
     // "Send again" names a message of this thread by this user; anything else is dropped silently.
-    const resendOf =
-      msg.resendOf &&
-      (await one(
-        ctx.pool,
-        `SELECT 1 FROM thread_messages WHERE id=$1 AND thread_id=$2 AND author_kind='user' AND author_user_id=$3`,
-        [msg.resendOf, msg.threadId, userId],
-      ))
-        ? msg.resendOf
-        : undefined;
-    if (row.role_key === 'ceo') return this.sendCeo(userId, row, { ...msg, resendOf });
+    const original = msg.resendOf
+      ? await one(
+          ctx.pool,
+          `SELECT body, data FROM thread_messages WHERE id=$1 AND thread_id=$2 AND author_kind='user' AND author_user_id=$3`,
+          [msg.resendOf, msg.threadId, userId],
+        )
+      : null;
+    const resendOf = original ? msg.resendOf : undefined;
+    // The server decides the paste marks of a re-sent text: the original's marks always apply (the request can only add),
+    // changed text counts as pasted in full, and a named message that is not the sender's has nothing to copy, so all of
+    // it counts as pasted.
+    const marks = messageMarks(
+      msg.resendOf ? (original ? { body: original.body, data: original.data } : UNKNOWN_ORIGINAL) : null,
+      msg.body,
+      msg.pasted,
+    );
+    if (row.role_key === 'ceo') return this.sendCeo(userId, row, { ...msg, resendOf }, marks);
     if (this.byThread.has(msg.threadId)) return this.fail(userId, msg.threadId, CHAT_ERROR.busy);
     const pre = await this.directPreflight(row);
     if ('reason' in pre) return this.fail(userId, msg.threadId, pre.reason);
@@ -240,6 +237,7 @@ export class ChatRelay {
       messageId: randomUUID(),
       clientMsgId: msg.clientMsgId,
       ...(resendOf ? { resendOf } : {}),
+      marks,
     });
   }
 
@@ -318,7 +316,14 @@ export class ChatRelay {
     userId: string,
     threadId: string,
     body: string,
-    opts: { messageId: string; clientMsgId?: string; resendOf?: string; retryOf?: string },
+    opts: {
+      messageId: string;
+      clientMsgId?: string;
+      resendOf?: string;
+      /** The paste marks of the message (first try only; the retry posts no message). */
+      marks?: MessageMarks;
+      retryOf?: string;
+    },
   ): Promise<void> {
     const { ctx } = this;
     const prior = await one(
@@ -372,6 +377,7 @@ export class ChatRelay {
                     data: {
                       clientMsgId: opts.clientMsgId,
                       ...(opts.resendOf ? { resendOf: opts.resendOf } : {}),
+                      ...opts.marks,
                     },
                   },
                 },
@@ -588,6 +594,7 @@ export class ChatRelay {
       resendOf?: string | undefined;
       pasted?: Array<{ start: number; end: number }> | undefined;
     },
+    marks: MessageMarks,
   ): Promise<void> {
     const { ctx } = this;
     const running = await one(
@@ -658,7 +665,7 @@ export class ChatRelay {
               ...(queued ? { queued: true } : {}),
               ...(resolved.source === 'message' ? { model: resolved.choice } : {}),
               ...(msg.resendOf ? { resendOf: msg.resendOf } : {}),
-              ...pastedRanges(msg.pasted, msg.body.length),
+              ...marks,
             },
           },
         },
@@ -945,7 +952,11 @@ export class ChatRelay {
             authorAgentId: c.agentId,
             kind: 'chat',
             body: turnBody(msg),
-            data: { ...replyData(msg, info, waitedMs), ...segmentData(msg) },
+            data: {
+              ...replyData(msg, info, waitedMs),
+              ...segmentData(msg),
+              ...(turn.mode === 'owner' ? await deskTurnData(tx, turn.id) : {}),
+            },
           },
         },
         actor: agentActor(c.agentId),
@@ -1010,12 +1021,36 @@ export class ChatRelay {
   ): Promise<ChatTerminal | undefined> {
     const turn = await loadTurn(tx, c.chatId);
     if (!turn) return undefined;
+    // What Ada already did on the Desk in this turn stays visible: the read-back is posted even though the turn failed.
+    const desk = turn.mode === 'owner' ? (await deskTurnData(tx, turn.id)).desk : undefined;
+    const deskMessageId = desk ? randomUUID() : undefined;
     // A turn cut off without an answer (not the owner's Stop): once more if it did nothing, else marked not answered.
     const cutOff = turn.mode === 'owner' && msg.error !== 'cancelled' && !!turn.message_id;
     const decision = cutOff ? this.ceoDecision(c, turn) : undefined;
     const online = this.ctx.services.runners.isOnline(c.workstationId);
     const retryId = randomUUID();
     const events: AppendInput[] = [
+      ...(desk && deskMessageId
+        ? [
+            {
+              streamId: streamId.thread(c.threadId),
+              event: {
+                type: 'ThreadMessagePosted' as const,
+                payload: {
+                  threadId: c.threadId,
+                  messageId: deskMessageId,
+                  authorKind: 'agent' as const,
+                  authorAgentId: c.agentId,
+                  kind: 'chat' as const,
+                  body: DESK_TURN_FAILED_BODY,
+                  data: { desk },
+                },
+              },
+              actor: agentActor(c.agentId),
+              scope: orgScope(c.orgId),
+            },
+          ]
+        : []),
       this.shiftEnded(c, msg.error === 'cancelled' ? 'stopped' : 'crashed'),
       this.turnFinished(turn, 'failed', msg.error, decision === 'not_answered' ? { notAnswered: true } : {}),
       ...(await closePendingForTurn(tx, turn)),

@@ -24,6 +24,7 @@ import { answerDeskItem, dismissDeskItem, resolveDeskItem } from '../commands/de
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { deskDecisionOf } from '../desk/choices.ts';
 import { HttpError } from '../errors.ts';
 import { dismissOnlyCloses } from '../queries/desk.ts';
 import type { CeoCall } from './gateway.ts';
@@ -52,7 +53,7 @@ export type OwnerWordResult =
     };
 
 /** The call is the owner's own chat turn: a running owner turn of the browser session, nothing from outside. */
-function ownerTurnOf(call: CeoCall): Row | null {
+export function ownerTurnOf(call: CeoCall): Row | null {
   const { turn, origin } = call;
   if (call.kind !== 'owner' || !turn) return null;
   if (turn.mode !== 'owner' || turn.status !== 'running') return null;
@@ -83,18 +84,17 @@ export async function presentDeskItems(
   const byId = new Map(found.map((r) => [r.id as string, r]));
   const missing = ids.filter((id) => !byId.get(id) || byId.get(id)?.status !== 'open');
   if (missing.length) return `not an open Desk item of this organization: ${missing.join(', ')}`;
-  const now = ctx.clock.now();
+  await recordPresentation(
+    ctx,
+    call,
+    turn,
+    ids.map((id) => ({ id, version: (byId.get(id) as Row).card_head_sha ?? null })),
+  );
   const lines: string[] = [];
   const items: Array<Record<string, unknown>> = [];
   for (const [i, id] of ids.entries()) {
     const d = byId.get(id) as Row;
     const position = i + 1;
-    const version = d.card_head_sha ?? null;
-    await ctx.pool.query(
-      `INSERT INTO ada_desk_presentations (id, org_id, thread_id, turn_id, desk_item_id, position, list_size, version, presented_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [randomUUID(), call.orgId, turn.thread_id, turn.id, id, position, ids.length, version, now],
-    );
     const gate = ownerWordGate({
       kind: d.kind,
       subkind: d.subkind,
@@ -110,6 +110,37 @@ export async function presentDeskItems(
     items.push({ position, id, title: d.title, cardRef: d.card_ref ?? null, options, ownerWord: gate.ok });
   }
   return { text: lines.join('\n'), items };
+}
+
+/**
+ * Records the list Ada shows the owner in this turn: one `ada_desk_presentations` row per item, numbered in order, with
+ * the card's head commit (the version a merge is bound to). The numbers the owner answers with resolve against it.
+ */
+export async function recordPresentation(
+  ctx: Ctx,
+  call: CeoCall,
+  turn: Row,
+  items: Array<{ id: string; version: string | null; advised?: string | null }>,
+): Promise<void> {
+  const now = ctx.clock.now();
+  for (const [i, it] of items.entries())
+    await ctx.pool.query(
+      `INSERT INTO ada_desk_presentations (id, org_id, thread_id, turn_id, desk_item_id, position, list_size, version,
+                                           advised_choice, presented_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        randomUUID(),
+        call.orgId,
+        turn.thread_id,
+        turn.id,
+        it.id,
+        i + 1,
+        items.length,
+        it.version,
+        it.advised ?? null,
+        now,
+      ],
+    );
 }
 
 interface Refusal {
@@ -194,10 +225,18 @@ export async function carryOutOwnerWord(
     Array.isArray(data.pasted) ? data.pasted : [],
   );
   if (!verbatim) return refuse({ code: 'words_not_owners' }, { ownerUserId: ownerId });
-  // Idempotency: the same message decides an item once.
+  // Idempotency: the same message, and every message it sends again (a chain of "Send again"), decide an item once.
   const done = await one(
     ctx.pool,
-    `SELECT id FROM owner_word_decisions WHERE message_id=$1 AND desk_item_id=$2 AND outcome='decided'`,
+    `WITH RECURSIVE chain(id, depth) AS (
+       SELECT $1::uuid, 0
+       UNION
+       SELECT (m.data->>'resendOf')::uuid, c.depth + 1
+         FROM chain c JOIN thread_messages m ON m.id = c.id
+        WHERE m.data->>'resendOf' ~* '^[0-9a-f-]{36}$' AND c.depth < 50
+     )
+     SELECT id FROM owner_word_decisions
+      WHERE message_id IN (SELECT id FROM chain) AND desk_item_id=$2 AND outcome='decided' LIMIT 1`,
     [req.message, req.item],
   );
   if (done) return { status: 'duplicate', decisionId: done.id, message: 'already decided on this message' };
@@ -241,8 +280,16 @@ export async function carryOutOwnerWord(
   const option = optionId ? options.find((o) => o.id === optionId) : undefined;
   if (optionId && !option)
     return refuse({ code: 'choice_not_in_words', message: 'not an option of this item' });
+  // The advice the list showed (recorded with the list, never a later recommendation): a plain yes accepts only that
+  // answer option.
+  const advisedChoice = shown.advised_choice
+    ? deskDecisionOf(item)?.choices.find((c) => c.id === shown.advised_choice)
+    : undefined;
+  const recommendedOptionId =
+    advisedChoice?.effect.via === 'answer' ? (advisedChoice.effect.optionId ?? null) : null;
   const said = choiceInWords(verbatim, req.choice, {
     ...(option ? { option } : {}),
+    recommendedOptionId,
     approve: options
       .filter((o) => /approve|accept|yes|finish|merge|do it/i.test(o.label))
       .map((o) => o.label),

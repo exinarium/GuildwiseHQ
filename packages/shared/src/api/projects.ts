@@ -294,6 +294,8 @@ export const ProjectDtoSchema = z.object({
   fullSuiteAfterFinalize: z.boolean().optional(),
   /** Run the full unit suites after each merge (default on). */
   postMergeUnits: z.boolean().optional(),
+  /** Test every card before it lands (the merge check, default on); only the project owner changes it. */
+  mergeCheck: z.boolean().optional(),
   /** Tests that always fail in a known environment: never a bug card after a merge. */
   postMergeKnownFailures: KnownEnvFailuresSchema.optional(),
   /** A failed regression run is redeployed by DevOps and run again once its bugs are merged (default false). */

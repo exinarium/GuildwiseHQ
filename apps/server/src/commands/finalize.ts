@@ -862,28 +862,36 @@ export async function requestFinalize(
 }
 
 /**
- * A desk approval that cannot land because of the card's order: the finalize attempt ends (`FinalizeFailed`, the card
- * returns to the Finalize queue, where the dispatcher holds it until its order allows), with a note on the thread.
+ * A landing that cannot happen because of the card's order (a desk approval, or a green merge check): the finalize
+ * attempt ends (`FinalizeFailed`, the card returns to the Finalize queue, where the dispatcher holds it until its order
+ * allows), with a note on the thread. `deskItemId` is the refused approval, when there is one.
  */
-function orderHeldEvents(
+export function orderHeldEvents(
   card: Row,
   action: CompletionAction,
   message: string,
-  deskItemId: string,
+  deskItemId: string | null,
   actor: AppendInput['actor'],
   scope: AppendInput['scope'],
+  extra = '',
 ): AppendInput[] {
   return [
     {
       streamId: streamId.card(card.id),
       event: {
         type: 'FinalizeFailed',
-        payload: { cardId: card.id, action, error: message, conflictedFiles: [], deskItemId },
+        payload: {
+          cardId: card.id,
+          action,
+          error: message,
+          conflictedFiles: [],
+          ...(deskItemId ? { deskItemId } : {}),
+        },
       },
       actor,
       scope,
     },
-    cardMessage(card, { kind: 'system' }, 'system', `Not merged: ${message}.`),
+    cardMessage(card, { kind: 'system' }, 'system', `Not merged: ${message}.${extra ? ` ${extra}` : ''}`),
   ];
 }
 

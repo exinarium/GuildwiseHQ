@@ -343,8 +343,10 @@ test('applying the standing-order recommendation puts an approval on the desk; a
   await page.goto('/desk');
   // the Desk shows one focused item at a time: pick the standing order from the list when other items wait ahead of it
   const row = page.getByRole('button', { name: /^Add a standing order/ });
-  if (await row.isVisible()) await row.click();
   const card = page.getByRole('article', { name: /Add a standing order/ });
+  // isVisible() does not wait: on a busy machine the Desk has not drawn its list yet, so wait for the row or the card first
+  await expect(row.or(card).first()).toBeVisible();
+  if (await row.isVisible()) await row.click();
   await expect(card).toBeVisible();
   await card
     .getByLabel('Standing order (editable)')

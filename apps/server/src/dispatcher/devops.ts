@@ -14,6 +14,7 @@ import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { mainUsable } from './accounts.ts';
 import { projectPausedSql } from './project-hold.ts';
+import type { WaitingWorkOpts } from './waiting-work.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 
@@ -143,6 +144,8 @@ export async function devopsPass(
   skipAgent: (agentId: string) => boolean = () => false,
   /** The workstation already runs as many shifts as its owner allows (backlog #76): nothing more is offered to it. */
   workstationFull: (workstationId: string) => boolean = () => false,
+  /** Only these requests, as the reserved shift (`reservedPass`); the normal pass takes every queued request. */
+  opts: WaitingWorkOpts = {},
 ): Promise<DevopsDispatch[]> {
   const onlineSince = new Date(ctx.clock.now().getTime() - ONLINE_WINDOW_MS);
   const queued = await rows(
@@ -154,13 +157,14 @@ export async function devopsPass(
        JOIN users wu ON wu.id = w.user_id AND wu.status = 'active'
        JOIN organizations po ON po.id = r.org_id AND po.status IN ('trial','active')
       WHERE r.status = 'queued' AND ${wsServesOrgSql('w', 'r.org_id')}
+        AND (cardinality($3::uuid[]) = 0 OR r.id = ANY($3::uuid[]))
         -- A request about a paused project (its card, or the project the user asked from) waits; one about neither is not held.
         AND NOT EXISTS (SELECT 1 FROM projects rp
                          WHERE ${projectPausedSql('rp')}
                            AND rp.id = COALESCE((SELECT rc.project_id FROM cards rc WHERE rc.id = r.card_id),
                                                 (r.context->>'projectId')::uuid))
       ORDER BY waited DESC, r.created_at, r.id`,
-    [onlineSince, ctx.clock.now()],
+    [onlineSince, ctx.clock.now(), opts.only ?? []],
   );
   // A20: DevOps work parked for a missing grant or box setup waits, except for one backed-off probe per park.
   const parks = new Map<string, { id: string; attempts: number; nextProbeAt: Date; probed: boolean }>();
@@ -231,6 +235,7 @@ export async function devopsPass(
                 shiftId,
                 agentId: r.devops_agent_id,
                 workstationId: r.workstation_id,
+                ...(opts.reserved ? { reserved: true } : {}),
               },
             },
             actor: SYSTEM_ACTOR,

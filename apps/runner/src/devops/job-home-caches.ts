@@ -10,8 +10,9 @@ import { formatBytes, removeEntry } from './request-folders.ts';
  * (the "job dir"), with the box's HOME in `home/` and, for opencode, its XDG dirs in `opencode/`. Package installs there
  * leave the package managers' caches behind (above all the pnpm store). They go at the end of every DevOps shift and, for
  * what is left (a runner that was down, a removal that failed), in the DevOps sweep at start and every hour. Only the
- * named cache dirs go: the rest of the job dir (the transcript, opencode's session data, settings, work files) stays, so
- * a resumed job at most downloads its packages again. A job whose session runs is never touched; a link is never
+ * named cache dirs go here; the box itself resets the whole job dir at every start (GWP-654: `resetBoxDir`), keeping only
+ * the resumed session's data (the transcript, opencode's session store, the Gemini CLI's chats), so a resumed job at most
+ * downloads its packages again. A job whose session runs is never touched; a link is never
  * followed; nothing outside the job dir is ever removed (the runner's own shared caches are not under `agents/`).
  */
 

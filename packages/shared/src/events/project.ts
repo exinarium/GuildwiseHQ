@@ -760,6 +760,8 @@ export const projectEvents = [
   defineEvent('ProjectFullSuiteSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),
   /** "Run the full unit suites after each merge" turned on or off. */
   defineEvent('ProjectPostMergeUnitsSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),
+  /** "Test before the merge" (the merge check, projects.merge_check_enabled) turned on or off by the project owner. */
+  defineEvent('ProjectMergeCheckSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),
   /** The tests that always fail in a known environment: shown as known after a merge, never a bug card. */
   defineEvent(
     'ProjectPostMergeKnownFailuresSet',

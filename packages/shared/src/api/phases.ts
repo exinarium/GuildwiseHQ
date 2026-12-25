@@ -239,6 +239,10 @@ export const PhaseDetailDtoSchema = PhaseSummaryDtoSchema.extend({
       status: BaTaskStatus,
       note: z.string().nullable(),
       createdAt: IsoTime,
+      /** Why the queued task waits (`shift_limit`: every BA that could work it is on a full workstation); null: it does not. */
+      waitReason: z.literal('shift_limit').nullable().optional(),
+      /** Since when it waits for that reason. */
+      waitSince: IsoTime.nullable().optional(),
     }),
   ),
   projectKey: z.string(),

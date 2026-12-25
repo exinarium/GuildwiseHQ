@@ -267,6 +267,30 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   }),
   /** `aom ceo desk present`: list Desk items for the owner in this conversation (numbered, with their choices). */
   z.object({ op: z.literal('desk_present'), items: z.array(z.uuid()).min(1).max(20) }),
+  /**
+   * `aom ceo desk waiting|decide|clarify|leave`: the owner's Desk in their own chat turn. `waiting` lists what needs the
+   * owner (most urgent first); `decide` carries out the owner's answer for one item on the owner's word; `clarify` asks
+   * once; `leave` keeps an item waiting and says why.
+   */
+  z.object({
+    op: z.literal('desk_chat'),
+    sub: z.enum(['waiting', 'decide', 'clarify', 'leave']),
+    /** waiting: up to 20 items instead of 10 ("show more"). */
+    more: z.boolean().optional(),
+    /** decide|leave: one item ('#n' in the latest list, a card ref or an item id); clarify: 1-4 items. */
+    items: z.array(z.string().trim().min(1).max(60)).min(1).max(4).optional(),
+    /** decide: a choice id or label of the item, or 'yes' / 'no'. */
+    choice: z.string().trim().min(1).max(80).optional(),
+    /** decide: the owner's instruction kept with the choice (e.g. the send-back reason). */
+    note: z.string().trim().max(2000).optional(),
+    /** decide: the owner's own words for this item only, with its number or ref. */
+    words: z.string().trim().min(1).max(500).optional(),
+    /** clarify: the question and 2-4 concrete options. */
+    question: z.string().trim().min(3).max(500).optional(),
+    options: z.array(z.string().trim().min(1).max(200)).min(2).max(4).optional(),
+    /** leave: why it stays waiting. */
+    why: z.enum(['unclear', 'owner_waits', 'needs_passkey', 'desk_only']).optional(),
+  }),
   /** The CEO's turn in the discussion after the owner corrected one of its decisions (`aom ceo review-reply`). */
   z.object({
     op: z.literal('review_reply'),
