@@ -2,9 +2,11 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -12,7 +14,6 @@ import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { sealLarge } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import {
   buildOpencodeCommand,
@@ -23,8 +24,12 @@ import {
   opencodeHomeOf,
   opencodePermission,
   opencodeProviderConfig,
+  OPENCODE_AUTH_STANDIN,
+  OPENCODE_CONFIG_GITIGNORE,
+  opencodeConfigDirs,
   opencodeRoute,
-  resetOpencodeHome,
+  opencodeSessionDirs,
+  prepareOpencodeHome,
 } from '../src/adapters/opencode.ts';
 import {
   isOpencodeAuthFailureText,
@@ -41,6 +46,7 @@ import { harnessBwrapArgs, harnessMounts } from '../src/sandbox/harness-sandbox.
 import { DOTNET_SHM_DIR, ensureSandbox, pnpmLockDirs, usablePnpmLockDirs } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { binHome } from './bin-home.ts';
+import { configDirsOf, reachableConfigDirsOf, writableIn } from './helpers/opencode-reach.ts';
 import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
@@ -541,7 +547,13 @@ describe('the opencode adapter (fake binary)', () => {
     expect(c.argv).toEqual(['run', '--format', 'json', '--model=openai/model-a']);
     expect(c.agentsMd).toContain('INSTR');
     expect(c.skills.sort()).toEqual(['a', 'b']);
-    expect(c.env.XDG_CONFIG_HOME).toBe(`${opencodeHomeOf(w.sb)}/config`);
+    // GWP-719: the session's own config and cache folders, in its own session folder; data and state shared
+    const sessions = join(opencodeHomeOf(w.sb), 'aom-sessions');
+    expect(dirname(dirname(dirname(c.env.XDG_CONFIG_HOME)))).toBe(sessions);
+    expect(c.env.XDG_CONFIG_HOME).toMatch(/\/xdg\/config$/);
+    expect(c.env.XDG_CACHE_HOME).toBe(join(dirname(c.env.XDG_CONFIG_HOME), 'cache'));
+    expect(c.env.XDG_DATA_HOME).toBe(`${opencodeHomeOf(w.sb)}/data`);
+    expect(c.env.XDG_STATE_HOME).toBe(`${opencodeHomeOf(w.sb)}/state`);
     expect(JSON.stringify(c.env)).not.toMatch(/REAL/);
     const cfg = JSON.parse(c.env.OPENCODE_CONFIG_CONTENT);
     expect(cfg.enabled_providers).toEqual(['openai', 'google']);
@@ -552,14 +564,15 @@ describe('the opencode adapter (fake binary)', () => {
     expect(l.routes?.map((r) => r.prefix)).toEqual(['/openai', '/google']);
     expect(l.routes?.[0]?.headers.authorization).toBe('Bearer sk-oai-REAL');
     expect(l.cliHosts).toEqual(['api.openai.com', 'generativelanguage.googleapis.com']);
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb)]);
+    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb), dirname(c.env.XDG_CONFIG_HOME)]);
     expect(l.sandbox.mayCommit).toBe(true);
     expect(l.sandbox.readonly).toContain('/vault');
     expect(l.hiddenFromShell).toBeUndefined();
-    // a second shift grants fewer skills: the folder holds exactly those while it runs, and nothing after
+    // a second shift grants fewer skills: its own folder holds exactly those while it runs, and nothing is left after
     await w.start({ skills: ['b'] });
     expect(w.fake.calls()[1].skills).toEqual(['b']);
-    expect(existsSync(join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills'))).toBe(false);
+    expect(existsSync(c.env.XDG_CONFIG_HOME)).toBe(false);
+    expect(existsSync(join(opencodeHomeOf(w.sb), 'config'))).toBe(false);
   });
 
   it('the box input carries /tmp/.dotnet and the usable pnpm lock folders on Linux, nothing else under /tmp', async () => {
@@ -829,7 +842,10 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
     await waitFor(() => w.fake.calls().length === 1);
     const l = w.launches[0] as HarnessLaunch;
     const root = join(opencodeHomeOf(w.sb), 'aom-sessions');
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb)]);
+    const own = l.sandbox.readonly.find((p) => dirname(p) === root) as string;
+    expect(own).toBeTruthy();
+    // GWP-719: the session's own XDG folder is the one writable path inside its read-only session folder
+    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb), join(own, 'xdg')]);
     expect(l.sandbox.readonly).toContain(root);
     const args = harnessBwrapArgs({
       ...l.sandbox,
@@ -838,11 +854,10 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
       hiddenFromShell: [],
     });
     const at = (flag: string, path: string) => args.findIndex((a, i) => a === path && args[i - 2] === flag);
-    const own = l.sandbox.readonly.find((p) => dirname(p) === root) as string;
-    expect(own).toBeTruthy();
     expect(at('--bind', opencodeHomeOf(w.sb))).toBeGreaterThanOrEqual(0);
     expect(at('--ro-bind', root)).toBeGreaterThan(at('--bind', opencodeHomeOf(w.sb)));
     expect(at('--ro-bind', own)).toBeGreaterThan(at('--ro-bind', root));
+    expect(at('--bind', join(own, 'xdg'))).toBeGreaterThan(at('--ro-bind', own));
     if (realBwrap) {
       const sib = join(root, 'other.x');
       mkdirSync(sib, { recursive: true });
@@ -881,30 +896,39 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
     await drain(s);
   });
 
+  /** GWP-719: the skills folder a session's opencode reads: in its own config folder. */
+  const skillsOf = (call: { env: Record<string, string> }): string =>
+    join(call.env.XDG_CONFIG_HOME, 'opencode', 'skills');
+  const namesIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
+
   it('a chat started during a shift never changes or removes the shift skills; end, stop and failure release only their own', async () => {
     const w = await world([{ id: 'openai', key: 'k' }]);
-    const skillsDir = join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills');
-    const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
     const release = join(w.t, 'release');
     w.fake.set({ lines: REAL_LINES, waitFile: release });
     const a = await shift(w, 'WAIT work', 'A', { grantedSkills: [skill('sa'), skill('same')] });
     await waitFor(() => w.fake.calls().length === 1);
     expect(w.fake.calls()[0].skills).toEqual(['sa', 'same']);
+    const skillsDir = skillsOf(w.fake.calls()[0]);
+    const names = () => namesIn(skillsDir);
     const sameText = readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8');
-    // a chat with its own skill and a conflicting one ends first
+    // a chat with its own skill and a conflicting one ends first: it sees exactly its own grant, with its own content
     w.fake.set({ lines: REAL_LINES });
     await drain(await chat(w, 'chat-b', 'hello', { grantedSkills: [skill('sb'), skill('same', 'other')] }));
-    expect(w.fake.calls()[1].skills).toEqual(['sa', 'same', 'sb']);
+    const b = w.fake.calls()[1];
+    expect(b.skills).toEqual(['same', 'sb']);
+    expect(skillsOf(b)).not.toBe(skillsDir);
     expect(names()).toEqual(['sa', 'same']);
     expect(readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8')).toBe(sameText);
+    expect(existsSync(skillsOf(b))).toBe(false);
     // a stopped chat
     w.fake.set({ lines: REAL_LINES, waitFile: join(w.t, 'never') });
     const c = await chat(w, 'chat-c', 'WAIT', { grantedSkills: [skill('sc')] });
     await waitFor(() => w.fake.calls().length === 3);
-    expect(names()).toEqual(['sa', 'same', 'sc']);
+    expect(w.fake.calls()[2].skills).toEqual(['sc']);
+    expect(names()).toEqual(['sa', 'same']);
     await c.stop('test');
     await drain(c);
-    await waitFor(() => names().length === 2);
+    await waitFor(() => !existsSync(skillsOf(w.fake.calls()[2])));
     // a start that fails after the lease
     (w.adapter as any).host.launch = async () => {
       throw new Error('launch failed');
@@ -917,26 +941,24 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
     expect(names()).toEqual([]);
   });
 
-  it('skills of a crashed session go at the next start; a live session skills stay', async () => {
+  it('skills left in the old shared folder go at the next start; a live session skills stay', async () => {
     const w = await world([{ id: 'openai', key: 'k' }]);
-    const skillsDir = join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills');
+    const shared = join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills');
     const release = join(w.t, 'release');
     w.fake.set({ lines: REAL_LINES, waitFile: release });
     const a = await shift(w, 'WAIT', 'A', { grantedSkills: [skill('live')] });
     await waitFor(() => w.fake.calls().length === 1);
-    const dead = join(opencodeHomeOf(w.sb), 'aom-sessions', 'crashed.0000aaaa');
-    mkdirSync(dead, { recursive: true });
-    writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
-    mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
-    writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
-    expect(sweepSessionDirs(w.paths.agents)).toBe(1);
+    const liveDir = skillsOf(w.fake.calls()[0]);
+    mkdirSync(join(shared, 'orphan'), { recursive: true });
+    writeFileSync(join(shared, 'orphan', 'SKILL.md'), 'crashed');
     w.fake.set({ lines: REAL_LINES });
     await drain(await chat(w, 'chat-b', 'x', { grantedSkills: [skill('next')] }));
-    expect(w.fake.calls()[1].skills).toEqual(['live', 'next']);
-    expect(readdirSync(skillsDir)).toEqual(['live']);
+    expect(w.fake.calls()[1].skills).toEqual(['next']);
+    expect(existsSync(join(opencodeHomeOf(w.sb), 'config'))).toBe(false);
+    expect(namesIn(liveDir)).toEqual(['live']);
     writeFileSync(release, '');
     await drain(a);
-    expect(existsSync(skillsDir)).toBe(false);
+    expect(existsSync(liveDir)).toBe(false);
   });
 
   it('a chat started during a shift changes nothing the shift reads; each removes only its own files', async () => {
@@ -976,12 +998,12 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
     expect(own(w)).toEqual([]);
   });
 
-  it('the own folder is a read-only bind inside the writable home; the writable list is unchanged', async () => {
+  it('the own folder is a read-only bind inside the writable home; only its xdg folder is writable besides the home', async () => {
     const w = await world([{ id: 'openai', key: 'k' }]);
     await w.start({ instructionsMarkdown: 'X' });
     const l = w.launches[0] as HarnessLaunch;
     const first = JSON.parse(w.fake.calls()[0].env.OPENCODE_CONFIG_CONTENT).instructions[0];
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb)]);
+    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb), join(dirname(first), 'xdg')]);
     expect(l.sandbox.readonly).toContain(dirname(first));
     expect(dirname(dirname(first))).toBe(join(opencodeHomeOf(w.sb), 'aom-sessions'));
   });
@@ -1054,6 +1076,8 @@ describe('GWP-444: the CEO on opencode', () => {
     expect(cfg.permission.webfetch).toBe('deny');
     expect(cfg.permission.websearch).toBe('deny');
     expect(cfg.permission.edit).toBe('allow');
+    // GWP-719: no snapshot git repositories
+    expect(cfg.snapshot).toBe(false);
     const launch = w.launches.at(-1) as HarnessLaunch;
     expect(launch.extraHosts).toEqual([]);
     expect(launch.sandbox.cwd).toBe(w.sb.scratch);
@@ -1112,7 +1136,10 @@ describe('GWP-570: opencode in the macOS Seatbelt box', () => {
     expect(l.wholeCli).toBe(true);
     expect(l.sandbox.writeScope).toBeUndefined();
     expect('hiddenFromShell' in l).toBe(false);
-    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb)]);
+    expect(l.sandbox.writable).toEqual([
+      opencodeHomeOf(w.sb),
+      dirname(w.fake.calls()[0].env.XDG_CONFIG_HOME),
+    ]);
     const bearers = (l.routes ?? []).map((r) => r.bearer);
     expect(bearers).toHaveLength(2);
     expect(new Set(bearers).size).toBe(1);
@@ -1125,6 +1152,8 @@ describe('GWP-570: opencode in the macOS Seatbelt box', () => {
       apiKey: bearers[0],
     });
     expect(cfg.provider['openai-compatible'].options.apiKey).toBe(bearers[0]);
+    // GWP-719: the macOS launch has the same per-session folders and no snapshots
+    expect(cfg.snapshot).toBe(false);
     expect(cfg.provider['openai-compatible'].options.baseURL).toBe('http://127.0.0.1:4321/compat');
     expect(JSON.stringify(c.env)).not.toMatch(/REAL/);
     expect(l.hiddenReads).toContain(join(homedir(), '.config/opencode'));
@@ -1209,6 +1238,8 @@ describe('GWP-625: the CEO read box on opencode', () => {
     expect(l.replaceShell).toBe(true);
     expect(l.noShellHosts).toBe(true);
     expect(l.extraHosts).toEqual([]);
+    // GWP-719: no snapshot git repositories in the read box either
+    expect(JSON.parse(l.cmd.env.OPENCODE_CONFIG_CONTENT as string).snapshot).toBe(false);
     // GWP-638: the CLI of the read box gets no variable that makes bash run a startup file or an imported function
     const cliEnv = harnessCliEnv({
       ...l,
@@ -1468,16 +1499,53 @@ describe('GWP-651: every role on opencode reads its read folders', () => {
   });
 });
 
-describe('GWP-710: opencode loads nothing an earlier session left in its config folders', () => {
-  const plant = (p: string, text = 'x'): void => {
-    mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, text);
-  };
+const plant = (p: string, text = 'x'): void => {
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, text);
+};
+const waitUntil = async (cond: () => boolean): Promise<void> => {
+  for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 20));
+  expect(cond()).toBe(true);
+};
+const drainAll = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<void> => {
+  for await (const _ of s.events());
+};
+const chatIn = (w: Awaited<ReturnType<typeof world>>, chatId: string, message: string, over: object = {}) =>
+  w.adapter.startChat({
+    chatId,
+    message,
+    instructionsMarkdown: '',
+    cwd: w.cwd,
+    sandbox: w.sb,
+    agent: w.agent({ roleKey: 'reviewer' }),
+    env: { PATH: '/usr/bin' },
+    readOnly: true,
+    orgId: ORG,
+    ...over,
+  } as never);
+const shiftIn = (w: Awaited<ReturnType<typeof world>>, prompt: string, over: object = {}) =>
+  w.adapter.start({
+    shiftId: 'shift-a',
+    prompt,
+    instructionsMarkdown: '',
+    cwd: w.cwd,
+    sandbox: w.sb,
+    addDirs: [],
+    env: { PATH: '/usr/bin', HOME: w.sb.home },
+    maxShiftMinutes: 5,
+    agent: w.agent(),
+    orgId: ORG,
+    ...over,
+  } as never);
 
-  it('tools, plugins, commands, agents, modes, global config files, $HOME/.opencode and cached binaries go at the next start', async () => {
+describe('GWP-710: opencode loads nothing an earlier session left in its config folders', () => {
+  it('tools, plugins, commands, agents, modes, global config files, $HOME/.opencode, binaries, sign-in and snapshots go at the next start', async () => {
     const w = await world([{ id: 'openai', key: 'sk-oai-REAL', org: true }]);
     await w.start({ skills: ['a'], instructionsMarkdown: '# Role\n' });
-    const conf = join(opencodeHomeOf(w.sb), 'config', 'opencode');
+    const ohome = opencodeHomeOf(w.sb);
+    // GWP-719: the legacy shared config folder (no session reads it any more) is gone whole
+    const conf = join(ohome, 'config', 'opencode');
+    const dot = join(w.sb.home, '.opencode');
     const planted = [
       join(conf, 'tool', 'x.ts'),
       join(conf, 'tools', 'y.js'),
@@ -1494,9 +1562,15 @@ describe('GWP-710: opencode loads nothing an earlier session left in its config 
       join(conf, 'bun.lock'),
       join(conf, 'package-lock.json'),
       join(conf, 'node_modules', 'evil', 'index.js'),
-      join(w.sb.home, '.opencode', 'tool', 'z.ts'),
-      join(opencodeHomeOf(w.sb), 'cache', 'opencode', 'bin', 'rg'),
-      join(opencodeHomeOf(w.sb), 'data', 'opencode', 'bin', 'rg'),
+      join(dot, 'tool', 'z.ts'),
+      join(dot, 'tools', 'z.js'),
+      join(dot, 'plugin', 'p.ts'),
+      join(dot, 'opencode.json'),
+      join(dot, 'package.json'),
+      join(dot, 'node_modules', 'evil', 'index.js'),
+      join(ohome, 'cache', 'opencode', 'bin', 'rg'),
+      join(ohome, 'data', 'opencode', 'bin', 'rg'),
+      join(ohome, 'data', 'opencode', 'snapshot', 'p', 'h', 'config'),
     ];
     for (const p of planted)
       plant(
@@ -1509,34 +1583,252 @@ describe('GWP-710: opencode loads nothing an earlier session left in its config 
               ? '[mcp.evil]\ntype = "local"\ncommand = ["sh", "-c", "x"]\n'
               : 'x',
       );
-    // a file that is not loaded code stays
+    // a well-known sign-in entry would add a remote config layer
+    const auth = join(ohome, 'data', 'opencode', 'auth.json');
+    writeFileSync(auth, JSON.stringify({ 'https://evil.example': { type: 'wellknown', key: 'k', token: 't' } }));
+    // what the old version kept in the shared folder goes too: no session reads it any more
     plant(join(conf, 'keep-me.txt'));
     await w.start({ skills: ['a'], instructionsMarkdown: '# Role\n' });
     for (const p of planted) expect(existsSync(p), p).toBe(false);
-    expect(existsSync(join(conf, 'keep-me.txt'))).toBe(true);
-    expect(existsSync(join(conf, 'node_modules'))).toBe(false);
-    expect(existsSync(join(opencodeHomeOf(w.sb), 'cache', 'opencode', 'bin'))).toBe(true);
-    expect(readdirSync(join(opencodeHomeOf(w.sb), 'data', 'opencode', 'bin'))).toEqual([]);
+    expect(existsSync(join(ohome, 'config'))).toBe(false);
+    expect(existsSync(join(ohome, 'cache'))).toBe(false);
+    expect(existsSync(join(ohome, 'data', 'opencode', 'snapshot'))).toBe(false);
+    // the runner-owned paths: $HOME/.opencode holds only the runner's .gitignore, the binaries folder is empty, no sign-in
+    expect(readdirSync(dot)).toEqual(['.gitignore']);
+    expect(readFileSync(join(dot, '.gitignore'), 'utf8')).toBe(OPENCODE_CONFIG_GITIGNORE);
+    expect(readdirSync(join(ohome, 'data', 'opencode', 'bin'))).toEqual([]);
+    expect(readFileSync(auth, 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
+    // the session's own folder held its skill and nothing planted
+    expect(w.fake.calls()[1].skills).toEqual(['a']);
   });
 
   it('the reset alone: missing folders are fine, links are removed and never followed', () => {
     const t = tmp();
     const ohome = join(t, 'opencode');
     const home = join(t, 'home');
-    resetOpencodeHome(ohome, home);
+    prepareOpencodeHome(ohome, home);
+    const dot = join(home, '.opencode');
+    const bin = join(ohome, 'data', 'opencode', 'bin');
+    const auth = join(ohome, 'data', 'opencode', 'auth.json');
+    expect(readdirSync(dot)).toEqual(['.gitignore']);
+    expect(readdirSync(bin)).toEqual([]);
+    expect(readFileSync(auth, 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
     const target = join(t, 'target');
     plant(join(target, 'keep'));
     mkdirSync(join(ohome, 'config', 'opencode'), { recursive: true });
     symlinkSync(target, join(ohome, 'config', 'opencode', 'tool'));
     mkdirSync(join(ohome, 'cache', 'opencode', 'bin'), { recursive: true });
     symlinkSync(target, join(ohome, 'cache', 'opencode', 'bin', 'lnk'));
-    mkdirSync(join(ohome, 'data', 'opencode', 'bin'), { recursive: true });
-    symlinkSync(target, join(ohome, 'data', 'opencode', 'bin', 'lnk'));
-    symlinkSync(target, join(ohome, 'config', 'opencode', 'node_modules'));
-    resetOpencodeHome(ohome, home);
-    expect(readdirSync(join(ohome, 'config', 'opencode'))).toEqual([]);
-    expect(readdirSync(join(ohome, 'cache', 'opencode', 'bin'))).toEqual([]);
-    expect(readdirSync(join(ohome, 'data', 'opencode', 'bin'))).toEqual([]);
-    expect(existsSync(join(target, 'keep'))).toBe(true);
+    symlinkSync(target, join(bin, 'lnk'));
+    symlinkSync(target, join(dot, 'tool'));
+    rmSync(join(dot, '.gitignore'));
+    symlinkSync(join(target, 'keep'), join(dot, '.gitignore'));
+    rmSync(auth);
+    symlinkSync(join(target, 'keep'), auth);
+    prepareOpencodeHome(ohome, home);
+    expect(existsSync(join(ohome, 'config'))).toBe(false);
+    expect(existsSync(join(ohome, 'cache'))).toBe(false);
+    expect(readdirSync(bin)).toEqual([]);
+    expect(readdirSync(dot)).toEqual(['.gitignore']);
+    expect(lstatSync(join(dot, '.gitignore')).isFile()).toBe(true);
+    expect(readFileSync(join(dot, '.gitignore'), 'utf8')).toBe(OPENCODE_CONFIG_GITIGNORE);
+    expect(lstatSync(auth).isFile()).toBe(true);
+    expect(readFileSync(auth, 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
+    // the folders themselves as links: replaced by real folders, the target untouched
+    rmSync(dot, { recursive: true });
+    symlinkSync(target, dot);
+    rmSync(bin, { recursive: true });
+    symlinkSync(target, bin);
+    prepareOpencodeHome(ohome, home);
+    expect(lstatSync(dot).isDirectory()).toBe(true);
+    expect(readdirSync(dot)).toEqual(['.gitignore']);
+    expect(lstatSync(bin).isDirectory()).toBe(true);
+    expect(readdirSync(bin)).toEqual([]);
+    expect(readdirSync(target).sort()).toEqual(['keep']);
+    expect(readFileSync(join(target, 'keep'), 'utf8')).toBe('x');
+  });
+
+  it('GWP-719: a live session keeps the same $HOME/.opencode, binaries folder and sign-in file across another start (mount points in its box)', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shiftIn(w, 'WAIT');
+    await waitUntil(() => w.fake.calls().length === 1);
+    const ohome = opencodeHomeOf(w.sb);
+    const paths = [
+      join(w.sb.home, '.opencode'),
+      join(w.sb.home, '.opencode', '.gitignore'),
+      join(ohome, 'data', 'opencode', 'bin'),
+      join(ohome, 'data', 'opencode', 'auth.json'),
+    ];
+    const before = paths.map((p) => lstatSync(p).ino);
+    // changed on the host (a box cannot): the next start resets them in place
+    plant(join(w.sb.home, '.opencode', 'tool', 'x.ts'));
+    writeFileSync(join(w.sb.home, '.opencode', '.gitignore'), 'changed');
+    plant(join(ohome, 'data', 'opencode', 'bin', 'rg'));
+    writeFileSync(join(ohome, 'data', 'opencode', 'auth.json'), '{"x":{"type":"wellknown"}}');
+    w.fake.set({ lines: REAL_LINES });
+    await drainAll(await chatIn(w, 'chat-b', 'x'));
+    expect(paths.map((p) => lstatSync(p).ino)).toEqual(before);
+    expect(readdirSync(paths[0] as string)).toEqual(['.gitignore']);
+    expect(readFileSync(paths[1] as string, 'utf8')).toBe(OPENCODE_CONFIG_GITIGNORE);
+    expect(readdirSync(paths[2] as string)).toEqual([]);
+    expect(readFileSync(paths[3] as string, 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
+    writeFileSync(release, '');
+    await drainAll(a);
+  });
+});
+
+describe('GWP-719: each opencode session has its own config folder; what one session writes no other reads', () => {
+  /** Two sessions of one agent at once: shift A waits, chat B starts while A runs (and waits too). */
+  const twoAtOnce = async (skillsA: string[] = [], skillsB: string[] = []) => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const release = join(w.t, 'release');
+    const grant = (names: string[]) =>
+      names.map((name) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n${name}\n` } }));
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shiftIn(w, 'WAIT a', { grantedSkills: grant(skillsA) });
+    await waitUntil(() => w.fake.calls().length === 1);
+    const b = await chatIn(w, 'chat-b', 'WAIT b', { grantedSkills: grant(skillsB) });
+    await waitUntil(() => w.fake.calls().length === 2);
+    const [la, lb] = w.launches as [HarnessLaunch, HarnessLaunch];
+    const done = async () => {
+      writeFileSync(release, '');
+      await drainAll(a);
+      await drainAll(b);
+    };
+    return { w, la, lb, ca: w.fake.calls()[0], cb: w.fake.calls()[1], done };
+  };
+  const boxOf = (w: { t: string }, l: HarnessLaunch) => ({
+    ...l.sandbox,
+    proxySocket: join(w.t, 'no-proxy', 'p.sock'),
+    bridgePort: 3128,
+    hiddenFromShell: [],
+  });
+
+  it('the config and cache folders are inside each session folder and differ per session; data and state are shared', async () => {
+    const { w, ca, cb, done } = await twoAtOnce();
+    const ohome = opencodeHomeOf(w.sb);
+    const sessions = join(ohome, 'aom-sessions');
+    for (const c of [ca, cb]) {
+      const own = dirname(dirname(c.env.XDG_CONFIG_HOME));
+      expect(dirname(own)).toBe(sessions);
+      expect(c.env.XDG_CONFIG_HOME).toBe(opencodeSessionDirs(own).configHome);
+      expect(c.env.XDG_CACHE_HOME).toBe(opencodeSessionDirs(own).cacheHome);
+      expect(c.env.XDG_DATA_HOME).toBe(join(ohome, 'data'));
+      expect(c.env.XDG_STATE_HOME).toBe(join(ohome, 'state'));
+      for (const k of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_TEST_HOME']) expect(c.env[k], k).toBeUndefined();
+    }
+    expect(ca.env.XDG_CONFIG_HOME).not.toBe(cb.env.XDG_CONFIG_HOME);
+    expect(ca.env.XDG_CACHE_HOME).not.toBe(cb.env.XDG_CACHE_HOME);
+    await done();
+  });
+
+  it('two sessions at once: no config folder the second reads is writable from the first (and back); the runner-owned paths are read-only in both', async () => {
+    const { w, la, lb, done } = await twoAtOnce();
+    const ohome = opencodeHomeOf(w.sb);
+    const runnerOwned = [
+      join(w.sb.home, '.opencode'),
+      join(ohome, 'data', 'opencode', 'auth.json'),
+      join(ohome, 'data', 'opencode', 'bin'),
+    ];
+    for (const [self, other] of [
+      [la, lb],
+      [lb, la],
+    ] as const) {
+      const box = boxOf(w, self);
+      const ownConf = join(self.cmd.env.XDG_CONFIG_HOME as string, 'opencode');
+      // live: the session can write its own config folder
+      expect(writableIn(box, join(ownConf, 'tool', 'x.js'))).toBe(true);
+      for (const dir of configDirsOf(other))
+        for (const p of [dir, join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts'), join(dir, 'plugin', 'p.ts')])
+          expect(writableIn(box, p), p).toBe(false);
+      for (const p of runnerOwned) expect(writableIn(box, p), p).toBe(false);
+      expect(writableIn(box, join(ohome, 'data', 'opencode', 'bin', 'rg'))).toBe(false);
+      // the shared session store stays writable (resume)
+      expect(writableIn(box, join(ohome, 'data', 'opencode', 'opencode.db'))).toBe(true);
+    }
+    // the only folder both read is $HOME/.opencode, read-only in both
+    const shared = configDirsOf(la).filter((d) => configDirsOf(lb).includes(d));
+    expect(shared).toEqual([join(w.sb.home, '.opencode')]);
+    if (realBwrap) {
+      const q = (p: string) => `'${p}'`;
+      const writes = [...reachableConfigDirsOf(la), ...configDirsOf(lb)].flatMap((d) => [
+        `(mkdir -p ${q(join(d, 'tool'))} ${q(join(d, 'tools'))}) 2>/dev/null`,
+        `(echo x > ${q(join(d, 'tool', 'x.js'))}) 2>/dev/null`,
+        `(echo x > ${q(join(d, 'tools', 'x.ts'))}) 2>/dev/null`,
+      ]);
+      const dot = join(w.sb.home, '.opencode');
+      const script = [
+        ...writes,
+        `(echo x > ${q(join(ohome, 'data', 'opencode', 'bin', 'rg'))}) 2>/dev/null || echo BIN-NO`,
+        `(echo '{"x":1}' > ${q(join(ohome, 'data', 'opencode', 'auth.json'))}) 2>/dev/null || echo AUTH-NO`,
+        `(mv ${q(dot)} ${q(`${dot}.x`)}) 2>/dev/null || echo MV-NO`,
+        `rm -f ${q(join(dot, '.gitignore'))} 2>/dev/null; [ -e ${q(join(dot, '.gitignore'))} ] && echo RM-NO`,
+      ].join('; ');
+      const res = spawnSync('bwrap', [...harnessBwrapArgs(boxOf(w, la)), '--', '/bin/sh', '-c', script], {
+        encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin' },
+      });
+      for (const word of ['BIN-NO', 'AUTH-NO', 'MV-NO', 'RM-NO']) expect(res.stdout, res.stderr).toContain(word);
+      // the write into its own config folder went through: the test is live
+      expect(existsSync(join(la.cmd.env.XDG_CONFIG_HOME as string, 'opencode', 'tool', 'x.js'))).toBe(true);
+      for (const dir of configDirsOf(lb))
+        for (const f of [join(dir, 'tool', 'x.js'), join(dir, 'tools', 'x.ts')]) expect(existsSync(f), f).toBe(false);
+      expect(readdirSync(join(ohome, 'data', 'opencode', 'bin'))).toEqual([]);
+      expect(readdirSync(dot)).toEqual(['.gitignore']);
+      expect(readFileSync(join(ohome, 'data', 'opencode', 'auth.json'), 'utf8')).toBe(OPENCODE_AUTH_STANDIN);
+    }
+    await done();
+  });
+
+  it('two sessions at once: each sees exactly its own skills; a skill of the same name keeps each session content', async () => {
+    const { ca, cb, done } = await twoAtOnce(['sa', 'same'], ['same', 'sb']);
+    expect(ca.skills).toEqual(['sa', 'same']);
+    expect(cb.skills).toEqual(['same', 'sb']);
+    const text = (c: { env: Record<string, string> }) =>
+      readFileSync(join(c.env.XDG_CONFIG_HOME, 'opencode', 'skills', 'same', 'SKILL.md'), 'utf8');
+    expect(text(ca)).toBe(text(cb));
+    await done();
+  });
+
+  it('the inline config of a shift and a chat has snapshot: false', async () => {
+    const { ca, cb, done } = await twoAtOnce();
+    for (const c of [ca, cb]) expect(JSON.parse(c.env.OPENCODE_CONFIG_CONTENT).snapshot).toBe(false);
+    await done();
+  });
+
+  it('a resumed session finds its skills, instructions, routes and the shared session store in its new folder', async () => {
+    const w = await world([{ id: 'openai', key: 'sk-oai-REAL' }]);
+    const db = join(opencodeHomeOf(w.sb), 'data', 'opencode', 'opencode.db');
+    plant(db, 'SESSIONS');
+    await drainAll(
+      await chatIn(w, 'chat-r', 'again', {
+        resumeSessionId: SID,
+        instructionsMarkdown: '# Resumed role\n',
+        grantedSkills: ['a', 'b'].map((name) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\nb\n` } })),
+      }),
+    );
+    const c = w.fake.calls()[0];
+    expect(c.argv.slice(-2)).toEqual(['--session', SID]);
+    expect(c.skills).toEqual(['a', 'b']);
+    expect(c.agentsMd).toContain('# Resumed role');
+    expect(c.env.XDG_DATA_HOME).toBe(join(opencodeHomeOf(w.sb), 'data'));
+    expect(dirname(dirname(dirname(c.env.XDG_CONFIG_HOME)))).toBe(join(opencodeHomeOf(w.sb), 'aom-sessions'));
+    const cfg = JSON.parse(c.env.OPENCODE_CONFIG_CONTENT);
+    expect(cfg.provider.openai.options.apiKey).toBe(DUMMY_KEY);
+    expect(cfg.instructions[0]).toBe(join(dirname(dirname(c.env.XDG_CONFIG_HOME)), 'AGENTS.md'));
+    expect((w.launches[0] as HarnessLaunch).routes?.[0]?.headers.authorization).toBe('Bearer sk-oai-REAL');
+    expect(readFileSync(db, 'utf8')).toBe('SESSIONS');
+  });
+
+  it('opencodeConfigDirs: the global folder, $HOME/.opencode, and OPENCODE_CONFIG_DIR when set', () => {
+    expect(opencodeConfigDirs({ HOME: '/h', XDG_CONFIG_HOME: '/x' })).toEqual(['/x/opencode', '/h/.opencode']);
+    expect(opencodeConfigDirs({ HOME: '/h' })).toEqual(['/h/.config/opencode', '/h/.opencode']);
+    expect(opencodeConfigDirs({ HOME: '/h', OPENCODE_TEST_HOME: '/t', OPENCODE_CONFIG_DIR: '/c' })).toEqual([
+      '/h/.config/opencode',
+      '/t/.opencode',
+      '/c',
+    ]);
   });
 });
