@@ -98,7 +98,7 @@ export interface EgressRoute {
    * is called once per upstream 200 response; the gate holds what it cannot yet vouch for, and a refusal ends the answer with
    * `response.failed`. Unlike an observer, a gate that throws is a refusal.
    */
-  responseGate?: (status: number, headers: IncomingHttpHeaders) => ResponseGate;
+  responseGate?: (status: number, headers: IncomingHttpHeaders, sent: JsonValue) => ResponseGate;
   /**
    * runner-bare-bin (S6): headers the auth mode needs, added after everything else; an `anthropic-beta` here is appended to the
    * filtered list instead of replacing it.
@@ -331,6 +331,7 @@ const guarded = (f: () => void): void => {
  * GWP-622: the answer of a route with a response gate. The upstream answer must be an identity-encoded event stream (anything
  * else is a 502: fail closed); the observer still gets the raw upstream bytes; the gate's output is what the box receives. A
  * refusal (or a gate that throws) drops everything held, ends the answer with one `response.failed` event, and cuts the upstream.
+ * GWP-650: the box always gets the upstream status (a 429 or 500 event stream stays a 429 or 500, also when it is refused).
  */
 export function gatedResponse(
   gateOf: NonNullable<EgressRoute['responseGate']>,
@@ -339,7 +340,11 @@ export function gatedResponse(
   up: ClientRequest,
   sink: { write(chunk: Buffer): void; end(): void } | undefined,
   fail: (code: number, text: string) => void,
+  /** GWP-650: the request body as the route sent it upstream (the gate reads which tools it offered). */
+  sent: JsonValue = null,
 ): void {
+  // GWP-650: the answer keeps the upstream status: an error answer is never turned into a 200
+  const status = upRes.statusCode ?? 502;
   const ct = String(upRes.headers['content-type'] ?? '');
   const enc = String(upRes.headers['content-encoding'] ?? '').toLowerCase();
   if (!ct.includes('text/event-stream') || (enc && enc !== 'identity')) {
@@ -353,7 +358,7 @@ export function gatedResponse(
   const refuseNow = (why: string): void => {
     if (done) return;
     done = true;
-    if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (!res.headersSent) res.writeHead(status, { 'content-type': 'text/event-stream' });
     res.write(
       `event: response.failed\ndata: ${JSON.stringify({
         type: 'response.failed',
@@ -376,7 +381,7 @@ export function gatedResponse(
     }
   };
   try {
-    gate = gateOf(upRes.statusCode ?? 200, upRes.headers);
+    gate = gateOf(status, upRes.headers, sent);
   } catch {
     refuseNow('the runner could not check this response');
     return;
@@ -384,7 +389,7 @@ export function gatedResponse(
   const g = gate;
   const headers = { ...upRes.headers };
   delete headers['content-length'];
-  res.writeHead(200, headers);
+  res.writeHead(status, headers);
   upRes.on('data', (c: Buffer) => {
     if (done) return;
     guarded(() => sink?.write(c));
@@ -462,7 +467,7 @@ async function filterRequest(
   target: URL,
 ): Promise<
   | { fail: number; text: string; close?: boolean }
-  | { body: Buffer; headers: Record<string, string>; observe?: RouteObserver }
+  | { body: Buffer; sent: JsonValue; headers: Record<string, string>; observe?: RouteObserver }
 > {
   const filter = route.requestFilter as NonNullable<EgressRoute['requestFilter']>;
   const n = inFlight.get(route) ?? 0;
@@ -593,7 +598,7 @@ async function filterRequest(
     const o = route.observe;
     guarded(() => o.request?.(r.body, target.pathname));
   }
-  return { body, headers: out, ...(route.observe ? { observe: route.observe } : {}) };
+  return { body, sent: r.body, headers: out, ...(route.observe ? { observe: route.observe } : {}) };
 }
 
 /**
@@ -676,7 +681,9 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     let privateOk = false;
     let routeHit = false;
     let testHit: string | undefined;
-    let filtered: { body: Buffer; headers: Record<string, string>; observe?: RouteObserver } | undefined;
+    let filtered:
+      | { body: Buffer; sent: JsonValue; headers: Record<string, string>; observe?: RouteObserver }
+      | undefined;
     let gateOf: EgressRoute['responseGate'];
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
@@ -816,7 +823,7 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
           ((status >= 200 && status < 300) ||
             String(upRes.headers['content-type'] ?? '').includes('text/event-stream'))
         ) {
-          gatedResponse(gateOf, upRes, res, up, sink, fail);
+          gatedResponse(gateOf, upRes, res, up, sink, fail, filtered?.sent ?? null);
           return;
         }
         res.writeHead(status, upRes.headers);

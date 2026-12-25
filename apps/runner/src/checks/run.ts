@@ -146,6 +146,11 @@ export interface RunChecksInput {
   };
   /** Test seam: the length of one minute for the suites' own limits (production 60_000). */
   minuteMs?: number;
+  /**
+   * Absent or true: the built-in assistant pack check runs when it applies (every handoff). False: it is left out (the
+   * conflict pre-move step runs it once, with the format and lint checks, and not again with the other checks).
+   */
+  assistantPack?: boolean;
 }
 
 /** A timeout retry that starts (GWP-454). */
@@ -346,6 +351,17 @@ export function checkOrder(suite: Pick<IntegrationSuite, 'name' | 'cmd'>): numbe
   if (/typecheck|type-check|check-types|\btsc\b|mypy/.test(t)) return 2;
   if (/format|\bfmt\b|prettier|\bblack\b|isort|gofmt/.test(t)) return 0;
   return 1;
+}
+
+/** Format and lint checks: seconds of work. The conflict pre-move step runs them before every other check. */
+export function isFastCheck(suite: Pick<IntegrationSuite, 'name' | 'cmd'>): boolean {
+  const order = checkOrder(suite);
+  if (order === 2) return false;
+  if (order === 0) return true;
+  const t = `${suite.name} ${suite.cmd.join(' ')}`.toLowerCase();
+  return /\blint\b|eslint|biome|ruff|clippy|golangci|stylelint|rubocop|flake8|pylint|ktlint|swiftlint/.test(
+    t,
+  );
 }
 
 const lastLines = (output: string, n = 20): string[] =>
@@ -759,7 +775,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     .map((suite, ix) => ({ suite, ix }))
     .sort((a, b) => checkOrder(a.suite) - checkOrder(b.suite) || a.ix - b.ix)
     .map(({ suite }) => ({ suite, kind: 'check' as const, argv: suite.cmd, timeoutMin: suite.timeoutMin }));
-  if (assistantPackApplies(i.worktree, i.changedPaths))
+  if (i.assistantPack !== false && assistantPackApplies(i.worktree, i.changedPaths))
     checkJobs.unshift({
       // seconds of work: it runs first, so lint can never leave it without budget
       suite: {

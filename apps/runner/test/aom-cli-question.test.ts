@@ -37,7 +37,14 @@ async function setup(statuses: Status[] = []) {
       }
       if (r.method === 'card.depend')
         return { ok: true, result: { added: true, message: 'TOY-2 now depends on TOY-1.' } };
-      return { ok: true, result: { ref: 'TOY-2', stage: 'build' } };
+      return {
+        ok: true,
+        result: {
+          ref: 'TOY-2',
+          stage: 'build',
+          overlaps: [{ ref: 'TOY-3', title: 'x', paths: ['src/a.ts'] }],
+        },
+      };
     },
   });
   const out: string[] = [];
@@ -163,6 +170,9 @@ describe('aom card facts and aom block', () => {
       { method: 'card.facts', params: { ref: 'TOY-1' } },
     ]);
     expect(JSON.parse(t.out[0] ?? '{}').ref).toBe('TOY-2');
+    expect(JSON.parse(t.out[0] ?? '{}').overlaps).toEqual([
+      { ref: 'TOY-3', title: 'x', paths: ['src/a.ts'] },
+    ]);
   });
 
   it('block --on dependency records a dependency through card.depend', async () => {

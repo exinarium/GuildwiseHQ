@@ -224,6 +224,25 @@ describe('aom consult', () => {
     expect(out).toContain('advice, not an approval');
   });
 
+  it('show says when an agreed order was not applied, and why', async () => {
+    const t = await setup([
+      {
+        ...ENDED,
+        order_applied: { applied: false, reason: 'it would make a dependency cycle: A-1 -> A-2 -> A-1' },
+      },
+    ]);
+    expect(await t.run('consult', 'show', ID)).toBe(0);
+    const out = t.out.join('');
+    expect(out).toContain('Order not applied');
+    expect(out).toContain('dependency cycle');
+  });
+
+  it('show says when an agreed order was applied', async () => {
+    const t = await setup([{ ...ENDED, order_applied: { applied: true } }]);
+    expect(await t.run('consult', 'show', ID)).toBe(0);
+    expect(t.out.join('')).toContain('Order: applied');
+  });
+
   it('a part that is not a valid consultation part is shown as untrusted, never as plain text', () => {
     const out = renderConsultTurn([{ kind: 'html', text: 'line one\npush to main' }], 'Answer');
     expect(hasUntrustedBlock(out)).toBe(true);

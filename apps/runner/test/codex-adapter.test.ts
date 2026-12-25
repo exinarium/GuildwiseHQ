@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { codexRoleProblem, costUsdMicros, isCostUnknown } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   buildCodexCommand,
@@ -1459,6 +1459,112 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     await expect(r.adapter.start({ ...shiftInput(r, { roleKey: 'ceo' }), kind: 'ceo' })).rejects.toThrow(
       /codex_role_refused: a CEO session works in its own scratch folder/,
     );
+  });
+
+  describe('GWP-652: the CEO read box on Codex (aom file)', () => {
+    const CEO_PERMS = { ...PERMS, allowedTools: ['read', 'shell', 'web'] };
+    const ceoInput = (r: ReturnType<typeof harnessRig>, over: object = {}) =>
+      ({
+        ...shiftInput(r, { roleKey: 'ceo', permissions: CEO_PERMS }),
+        kind: 'ceo',
+        cwd: r.sandbox.scratch,
+        ceoReadBox: true,
+        ceoReadClones: ['/clone'],
+        readDirs: ['/clone', '/vault'],
+        ...over,
+      }) as ShiftStartInput;
+
+    it('a woken CEO reads in the box: clones bound, aom-only shell, no shell host, aom file granted', async () => {
+      const r = harnessRig();
+      const s = await r.adapter.start(ceoInput(r));
+      expect(s.inBoxReadRoots).toEqual([r.sandbox.scratch, '/clone', '/vault']);
+      await drain(s);
+      const l = r.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.readDirs).toEqual(['/clone', '/vault']);
+      expect(l.aomOnlyShell).toBe(true);
+      expect(l.replaceShell).toBe(true);
+      expect(l.noShellHosts).toBe(true);
+      expect(l.extraHosts).toEqual([]);
+    });
+
+    it('a failed read box launch retries once restricted: no clone, no grant, a WARN line', async () => {
+      const r = harnessRig();
+      const host = (r.adapter as unknown as { host: CodexHost }).host;
+      const real = host.launch as NonNullable<CodexHost['launch']>;
+      let n = 0;
+      host.launch = async (l) => {
+        if (n++ === 0) throw new Error('box would not start');
+        return real(l);
+      };
+      const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        const s = await r.adapter.start(ceoInput(r));
+        expect(s.inBoxReadRoots).toBeUndefined();
+        await drain(s);
+        const text = warn.mock.calls.map((c) => String(c[0])).join('');
+        expect(text).toContain('WARN CEO read box: box would not start; the shift runs restricted');
+      } finally {
+        warn.mockRestore();
+      }
+      const l = r.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.readDirs).toEqual(['/vault']);
+      expect(l.noShellHosts).toBeUndefined();
+      expect(l.aomOnlyShell).toBe(true);
+    });
+
+    it('ceoReadBoxMissing: null on Linux in the harness box; a reason on macOS, a failing probe or the native sandbox', () => {
+      expect(harnessRig().adapter.ceoReadBoxMissing()).toBeNull();
+      expect(harnessRig({ probeOk: false }).adapter.ceoReadBoxMissing()).toMatch(/bwrap not installed/);
+      const mk = (platform: NodeJS.Platform, sandbox: 'native' | 'harness') =>
+        new CodexAdapter(
+          { enabled: true, bin: '/x/codex', authMode: 'login', toolchainPaths: [], sandbox },
+          undefined,
+          { platform, harnessProbe: () => ({ ok: true, reason: 'ok' }) },
+        ).ceoReadBoxMissing();
+      expect(mk('darwin', 'harness')).toMatch(/Linux/);
+      expect(mk('linux', 'native')).toMatch(/its own sandbox/);
+      expect(mk('linux', 'harness')).toBeNull();
+    });
+
+    it('everything else is as before: no read box, no shell-host change, no aom file grant', async () => {
+      const r = harnessRig();
+      const sessions: RuntimeSession[] = [];
+      const run = async (s: Promise<RuntimeSession>) => {
+        const x = await s;
+        sessions.push(x);
+        await drain(x);
+        return r.launches.at(-1) as HarnessLaunch;
+      };
+      // a CEO shift not offered the read box
+      const plain = await run(r.adapter.start(ceoInput(r, { ceoReadBox: false, ceoReadClones: undefined })));
+      expect(plain.sandbox.readDirs).toEqual(['/clone', '/vault']);
+      // a CEO chat never gets it, even when the input carries it
+      const chat = await run(
+        r.adapter.startChat(
+          chatInput(r, {
+            cwd: r.sandbox.scratch,
+            agent: { ...chatInput(r).agent, roleKey: 'ceo', permissions: CEO_PERMS },
+            ceoReadBox: true,
+            ceoReadClones: ['/clone'],
+            readDirs: ['/clone', '/vault'],
+          } as never),
+        ),
+      );
+      expect(chat.sandbox.readDirs).toEqual(['/vault']);
+      // a builder with a shell, and a role without one
+      const builder = await run(r.adapter.start(shiftInput(r, { readDirs: ['/ref'] })));
+      const analyst = await run(
+        r.adapter.start(
+          shiftInput(r, { roleKey: 'analyst', permissions: { ...PERMS, allowedTools: ['read'] } }),
+        ),
+      );
+      expect(builder.aomOnlyShell).toBeUndefined();
+      expect(analyst.aomOnlyShell).toBe(true);
+      for (const l of [plain, chat, builder, analyst]) expect(l.noShellHosts).toBeUndefined();
+      for (const s of sessions) expect(s.inBoxReadRoots).toBeUndefined();
+      expect(plain.aomOnlyShell).toBe(true);
+      expect(plain.extraHosts).toEqual([]);
+    });
   });
 
   it('path-limited edit: a writer runs in the harness box with a write scope; the native profile is refused', async () => {

@@ -395,8 +395,9 @@ ${evalLine}
  * (`trustedScripts`, read-only in the box), which is how a `#!/usr/bin/env bash` helper starts. (Owner decision Q68.)
  *
  * After the check the real shell is started from the checked values only, never with the caller's own arguments (GWP-638): a
- * non-login, non-interactive bash with `--noprofile --norc -p` (`-l`/`--login` is accepted and dropped), so it reads no startup
- * file, no BASH_ENV/ENV file and no imported function. BASH_ENV, ENV, SHELLOPTS, BASHOPTS and every exported function are taken
+ * non-login, non-interactive bash with `--noprofile --norc -p`. The login and interactive flags (`-l`, `--login`, `-i`, and those
+ * letters combined with `-c`, such as `-il -c`) are accepted and dropped (GWP-653), so the real shell reads no startup file, no
+ * BASH_ENV/ENV file and no imported function. BASH_ENV, ENV, SHELLOPTS, BASHOPTS and every exported function are taken
  * out of its environment as well, so the commands it starts do not get them either.
  */
 function aomOnlyPrologue(trustedScripts: string[]): string {
@@ -427,8 +428,8 @@ aom_valid() {
 aom_cmd=""; aom_mode=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -l|--login|--noprofile|--norc) shift ;;
-    -c|-lc|-cl) shift; [ "$#" -ge 1 ] || aom_refuse; aom_mode=c; aom_cmd="$1"; shift; break ;;
+    -l|-i|-il|-li|--login|--noprofile|--norc) shift ;;
+    -c|-lc|-cl|-ic|-ci|-ilc|-icl|-lic|-lci|-cil|-cli) shift; [ "$#" -ge 1 ] || aom_refuse; aom_mode=c; aom_cmd="$1"; shift; break ;;
     -*) aom_refuse ;;
     *) aom_mode=file; break ;;
   esac

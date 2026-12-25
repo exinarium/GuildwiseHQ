@@ -23,6 +23,7 @@ import {
   type PackProvenance,
   RUNTIME_GUARANTEES,
   RUNTIME_LABEL,
+  type RuntimeEnvironment,
   randomAvatarSeed,
   runtimeRoleProblem,
   splitBackendModel,
@@ -232,19 +233,33 @@ export function nextFreeName(taken: Set<string>, pool: string[] = NAMES.default 
 export function assertRuntimeFitsRole(
   runtimeId: string,
   role: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions; model?: string },
+  /** What the workstation reported about the runtime (`reportedEnv`), when the caller has it. */
+  env: RuntimeEnvironment = {},
 ): void {
   const g = RUNTIME_GUARANTEES[runtimeId];
   if (g) {
     // the DevOps and CEO branches of the shared rule return before the permission checks: their fixed profile stands in
     const fixed = role.isDevops || role.roleKey === 'devops' || isCeoRole(role);
     const permissions = role.permissions ?? (fixed ? CEO_EFFECTIVE_PERMISSIONS : undefined);
-    const problem = permissions ? runtimeRoleProblem(runtimeId, { ...role, permissions }) : null;
+    const problem = permissions ? runtimeRoleProblem(runtimeId, { ...role, permissions }, env) : null;
     if (problem) throw badRequest('runtime_not_for_role', `${g.label} cannot run this agent: ${problem}`);
   }
   if (runtimeId === 'claude-code' && role.model) {
     const problem = claudeBackendRoleProblem(role.model, role);
     if (problem) throw badRequest('runtime_not_for_role', `this model cannot run this agent: ${problem}`);
   }
+}
+
+/**
+ * GWP-650: what a workstation reported about one of its runtimes, for the shared rule: the version the runner read (a runtime
+ * whose DevOps runs only on proven versions, Codex, is refused on any other). A runtime the workstation does not report, or
+ * reports without a version, reads as unreadable (null): deny by default.
+ */
+export function reportedEnv(runtimes: unknown, runtimeId: string): RuntimeEnvironment {
+  const report = (
+    Array.isArray(runtimes) ? (runtimes as Array<{ id?: unknown; version?: unknown }>) : []
+  ).find((r) => r?.id === runtimeId);
+  return { runtimeVersion: typeof report?.version === 'string' ? report.version : null };
 }
 
 /**
@@ -331,7 +346,7 @@ export async function sandboxGate(
     if (problem) throw badRequest('runtime_not_for_agents', problem);
   }
   if (runtimeId === DIRECT_RUNTIME) return undefined;
-  if (role) assertRuntimeFitsRole(runtimeId, role);
+  if (role) assertRuntimeFitsRole(runtimeId, role, reportedEnv(ws?.runtimes, runtimeId));
   assertWriteLimit(ws, runtimeId, role);
   const rt = (
     ws?.runtimes as Array<{ id: string; sandbox?: string; sandboxReason?: string }> | undefined
@@ -622,12 +637,18 @@ export async function patchAgent(
     }
     if (changes.permissions) await assertMcpAdditions(tx, user, a, role, changes.permissions);
     // A model change alone can move the agent onto a backend credential (bedrock:, vertex:, gateway:) that some roles cannot take.
-    if (next.model && !(next.runtime && next.runtime !== a.runtime))
-      assertRuntimeFitsRole(next.runtime ?? a.runtime, {
-        roleKey: next.roleKey ?? a.role_key,
-        isDevops: a.is_devops === true,
-        model: next.model,
-      });
+    if (next.model && !(next.runtime && next.runtime !== a.runtime)) {
+      const runtime = next.runtime ?? a.runtime;
+      // GWP-650: the workstation's report of the runtime (its version), when the agent has a workstation
+      const ws = a.workstation_id
+        ? await one(tx, 'SELECT runtimes FROM workstations WHERE id=$1', [a.workstation_id])
+        : undefined;
+      assertRuntimeFitsRole(
+        runtime,
+        { roleKey: next.roleKey ?? a.role_key, isDevops: a.is_devops === true, model: next.model },
+        ws ? reportedEnv(ws.runtimes, runtime) : {},
+      );
+    }
     const unsandboxedAck =
       next.runtime && next.runtime !== a.runtime && a.workstation_id
         ? await sandboxGate(ctx, tx, user.id, a.workstation_id, next.runtime, acknowledgeUnsandboxed, {

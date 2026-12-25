@@ -312,6 +312,19 @@ async function pre(
     const expected = (pc.dependencies ?? []) as string[];
     if (now.length !== expected.length || !expected.every((id) => now.includes(id)))
       return 'the order of the card was changed again since';
+    // An undo recorded with the kinds also checks that no kind changed since (an older record has none).
+    const expectedKinds = pc.kinds as Record<string, string> | undefined;
+    if (expectedKinds) {
+      const kinds = new Map(
+        (
+          await rows(tx, 'SELECT depends_on_card_id AS id, kind FROM card_dependencies WHERE card_id=$1', [
+            params.card,
+          ])
+        ).map((r) => [r.id as string, r.kind as string]),
+      );
+      if (Object.entries(expectedKinds).some(([id, k]) => kinds.has(id) && kinds.get(id) !== k))
+        return 'the order of the card was changed again since';
+    }
   }
   if (name === 'model' || name === 'seniority') {
     const a = await one(tx, 'SELECT model, seniority, status FROM agents WHERE id=$1 AND org_id=$2', [
@@ -388,7 +401,7 @@ async function runInverse(
       await patchCard(ctx, user, p.card, { priority: p.to });
       return 'The priority is back.';
     case 'depend-restore':
-      await restoreCardOrder(ctx, user, p.card, p.dependencies);
+      await restoreCardOrder(ctx, user, p.card, p.dependencies, p.kinds);
       return 'The order is back.';
     case 'model':
       await patchAgent(ctx, user, p.agent, { model: p.to, ...(p.effort ? { effort: p.effort } : {}) });

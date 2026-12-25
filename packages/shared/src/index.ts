@@ -20,6 +20,7 @@ export { InvolvementKind } from './ceo/index.ts';
 export * from './chat/history.ts';
 export * from './claude/accounts.ts';
 export * from './cloud/index.ts';
+export * from './consultations/audit.ts';
 export * from './consultations/group.ts';
 export * from './consultations/index.ts';
 export * from './consultations/routing.ts';

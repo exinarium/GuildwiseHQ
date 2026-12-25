@@ -82,7 +82,7 @@ import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
-import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
+import { agentEnv, scopedVaultHidden, toolchainReadPaths } from './claude-policy.ts';
 import {
   AOM_SESSIONS_DIR,
   type OwnSessionDir,
@@ -311,8 +311,39 @@ export interface OpencodePermissionInput {
   roleKey: string;
   /** A chat: it reads and talks, its shell is `aom` only. */
   chat: boolean;
-  /** A CEO read box: the project clones (read-only folders in the box) opencode may read outside its working folder. */
+  /**
+   * The read-only folders of the session (reference repositories, vault clones, a CEO read box's project clones), which
+   * opencode may read outside its working folder. Absent or empty: every outside path refused.
+   */
   readDirs?: string[];
+  /** Paths inside `readDirs` the session must not read (a card shift's scoped vault: `scopedVaultHidden`). */
+  hiddenReads?: string[];
+}
+
+/**
+ * GWP-625/651: opencode's `external_directory` rule. With read folders: everything outside the working folder refused, then
+ * each read folder (and everything under it) allowed, then the paths of those folders the session must not read (a card
+ * shift's other vault projects and the vault's `.git`) refused again; the last matching rule wins. Without read folders:
+ * `'deny'`, exactly as before. The box mounts the folders read-only with secret files masked, so this opens reads only.
+ */
+export function opencodeExternalDirectory(
+  readDirs: readonly string[] = [],
+  hidden: readonly string[] = [],
+): 'deny' | Record<string, 'allow' | 'deny'> {
+  if (!readDirs.length) return 'deny';
+  const rules: Record<string, 'allow' | 'deny'> = { '*': 'deny' };
+  for (const d of readDirs) {
+    rules[d] = 'allow';
+    rules[`${d}/*`] = 'allow';
+  }
+  for (const h of hidden) {
+    // a key set before keeps its place: remove it first so the deny comes after the allows
+    delete rules[h];
+    delete rules[`${h}/*`];
+    rules[h] = 'deny';
+    rules[`${h}/*`] = 'deny';
+  }
+  return rules;
 }
 
 /**
@@ -321,7 +352,9 @@ export interface OpencodePermissionInput {
  *   prefixes (`git push`, ...) refused in both;
  * - `edit` (write, edit, patch): only for a role with `edit` and not in a chat;
  * - `webfetch`: only with `web`; web search and code search are never offered (they go to a service of the CLI's vendor);
- * - an access outside the working folder, a repeated-call loop, a question to a person: refused, nobody is there to answer.
+ * - an access outside the working folder: refused, except reads of the session's read folders (the box mounts them
+ *   read-only with secret files masked);
+ * - a repeated-call loop, a question to a person: refused, nobody is there to answer.
  */
 export function opencodePermission(i: OpencodePermissionInput): Record<string, unknown> {
   const tools = i.perms.allowedTools;
@@ -339,18 +372,7 @@ export function opencodePermission(i: OpencodePermissionInput): Record<string, u
     webfetch: tools.includes('web') ? 'allow' : 'deny',
     websearch: 'deny',
     codesearch: 'deny',
-    // the last matching rule wins: everything refused, then each read folder of a CEO read box
-    external_directory: i.readDirs?.length
-      ? {
-          '*': 'deny',
-          ...Object.fromEntries(
-            i.readDirs.flatMap((d) => [
-              [d, 'allow'],
-              [`${d}/*`, 'allow'],
-            ]),
-          ),
-        }
-      : 'deny',
+    external_directory: opencodeExternalDirectory(i.readDirs, i.hiddenReads),
     doom_loop: 'deny',
     question: 'deny',
   };
@@ -832,6 +854,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
     // macOS: a per-session bearer on every route stands in for the key (the key stays in the runner's proxy)
     const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
     const bearer = seatbelt ? `aom-opencode-box-${randomBytes(24).toString('base64url')}` : undefined;
+    // every role reads its read folders; a card shift's other vault projects and the vault's `.git` stay refused
+    const hiddenReads = (input.scopedVaults ?? []).flatMap(scopedVaultHidden);
     const cmdFor = (port: number): ReturnType<typeof buildOpencodeCommand> =>
       buildOpencodeCommand(
         {
@@ -850,7 +874,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
               perms: opts.perms,
               roleKey: opts.roleKey,
               chat: opts.chat,
-              ...(opts.readBox ? { readDirs: input.readDirs ?? [] } : {}),
+              readDirs: input.readDirs ?? [],
+              hiddenReads,
             }),
             // the session's own instructions first (as the global file was), then the repository's own AGENTS.md, read as the
             // other runtimes read theirs (its opencode.json and `.opencode/` are not)

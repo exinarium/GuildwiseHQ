@@ -58,6 +58,7 @@ import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
 import { applyAccountEnsureResult, queueMissingAccountEnsures } from '../commands/claude-accounts.ts';
 import { cardMessage, SYSTEM_ACTOR, userScope } from '../commands/common.ts';
+import { applyRebuildResult } from '../commands/dependency-decisions.ts';
 import { designRpc } from '../commands/design-rpc.ts';
 import {
   alignDevopsRuntime,
@@ -67,6 +68,7 @@ import {
   parseRequestedRepair,
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
+import { applyAdaRepairResult } from '../commands/devops-follow.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { docFileBeginRpc, failDocumentUpload } from '../commands/document-filing.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
@@ -145,6 +147,7 @@ import {
   type ReportResult,
   releaseClaimEvents,
 } from '../commands/shifts.ts';
+import { applyRestackResult } from '../commands/stack.ts';
 import {
   applyStorageAuth,
   applyStorageCommandResult,
@@ -738,6 +741,14 @@ export class RunnerHandlers {
         msg.result,
         msg.error,
       );
+    } else if (cmd?.type === 'card.restack') {
+      // Terminal: a busy or failed update is asked again by the stack pass (build ahead).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRestackResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'card.rebuild') {
+      // Terminal: a busy rebuild is asked again by its result handler (a cancelled dependency).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRebuildResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'outbound.post') {
       // Terminal like finalize: posted, or a failure that lands on the desk (the manager retries from the card).
       await finishOutboundCommand(this.ctx, msg.commandId);
@@ -959,6 +970,10 @@ export class RunnerHandlers {
       // they are), or a desk notice says why not. A redelivered command is harmless: an unchanged pin answers the same head.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applySubmodulePinResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'repair.run') {
+      // Terminal and at most once: Ada's repair answered (done, nothing to do, refused, failed); she is woken with it.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyAdaRepairResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'claude.account.ensure') {
       // Terminal: provisioning answered (ready, awaiting login, needs the owner, failed); never retried blindly.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());

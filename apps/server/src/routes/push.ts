@@ -21,6 +21,7 @@ import { answerSettingFor, saveAnswerSetting } from '../push/answer-setting.ts';
 import { testPushActions } from '../push/desk-actions.ts';
 import { loadPreferences, savePreferences } from '../push/prefs.ts';
 import { addSubscription, badgeCountFor, deviceLabel, kindOf, sendToUser } from '../push/sender.ts';
+import { TEST_PUSH_BODY } from '../push/watch-text.ts';
 import { typed } from './util.ts';
 
 /** Web Push: the public key, this person's devices, their preferences and a test send. */
@@ -200,7 +201,7 @@ export function pushRoutes(ctx: Ctx) {
       const setting = await answerSettingFor(ctx, s.user.id);
       const payload: PushPayload = {
         title: 'Test notification',
-        body: 'Push notifications work on this device.',
+        body: TEST_PUSH_BODY,
         url: '/settings/account',
         tag: 'test',
         badge: await badgeCountFor(ctx, s.user.id),

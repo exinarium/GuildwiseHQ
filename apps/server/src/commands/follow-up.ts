@@ -6,7 +6,6 @@ import {
   FOLLOW_UP_MAX_SNOOZES,
   FOLLOW_UP_SKIP_SUBKINDS,
   followUpAction,
-  followUpNudgeText,
   isOrgManager,
   SNOOZE_MAX_DAYS,
   streamId,
@@ -18,7 +17,9 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound } from '../errors.ts';
-import { notifyUsers } from '../push/notifier.ts';
+import { CEO_NAME_SQL } from '../push/ceo-name.ts';
+import { deskPushInputOf, notifyUsers } from '../push/notifier.ts';
+import { deskPushText } from '../push/watch-text.ts';
 import { canAnswerItem, DESK_VISIBLE } from '../queries/desk.ts';
 import { DESK_RECIPIENT_COLUMNS, type DeskRecipientRow, deskRecipients } from '../queries/desk-recipients.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
@@ -183,7 +184,7 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`follow-up:${c.id}`]);
       const r = await one(
         tx,
-        `SELECT d.*, c.ref AS card_ref, c.owner_user_id AS card_owner,
+        `SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.owner_user_id AS card_owner, ${CEO_NAME_SQL} AS ceo_name,
                 f.last_nudge_at, COALESCE(f.nudge_count, 0) AS nudge_count,
                 COALESCE(fu.days, $2) AS days, (p.paused_at IS NOT NULL) AS project_paused,
                 ${DESK_RECIPIENT_COLUMNS}
@@ -264,13 +265,14 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       1,
       Math.round((now.getTime() - new Date(done.r.created_at).getTime()) / 86_400_000),
     );
-    const text = followUpNudgeText({ title: done.r.title, ageDays, cardRef: done.r.card_ref });
+    const text = deskPushText({ ...deskPushInputOf(done.r), reminderDays: ageDays });
     await notifyUsers(ctx, done.recipients, {
       category: 'follow_ups',
       subject: done.r.id,
       state: `nudge-${done.nudgeNumber}`,
       title: text.title,
       body: text.body,
+      fitted: true,
       url: `/desk#desk-item-${done.r.id}`,
       priority: 'normal',
       orgId: done.r.org_id,

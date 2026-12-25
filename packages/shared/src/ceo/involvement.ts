@@ -184,6 +184,12 @@ const INVOLVEMENT_WRITES: readonly Write[] = [
   { kind: 'class', key: 'ci.fix_card', value: (inv) => (isLoose(inv) ? 'decide' : null) },
   { kind: 'class', key: 'card.order', value: (inv) => (isLoose(inv) ? 'decide' : null) },
   { kind: 'class', key: 'delivery.pin_bump', value: (inv) => (isLoose(inv) ? 'decide' : null) },
+  // Owner's Card 71: Ada runs a repair herself (DevOps stuck, offline or the problem) on her own only at Hands-off.
+  {
+    kind: 'class',
+    key: 'devops.ada_repair',
+    value: (inv) => (inv.level === 'hands_off' ? 'decide' : isLoose(inv) ? 'recommend' : null),
+  },
   // Level-only rows (GW2-07 section 6, second table).
   { kind: 'reserved', key: 'completion_action', value: (inv) => isLoose(inv) },
   { kind: 'reserved', key: 'outbound', value: (inv) => inv.level === 'hands_off' },

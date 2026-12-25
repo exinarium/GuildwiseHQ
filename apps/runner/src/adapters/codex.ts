@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -18,10 +19,13 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import {
   type AgentPermissions,
+  CODEX_DEVOPS_PROVEN_VERSIONS,
+  CODEX_DEVOPS_TOOL_FORM_REFUSED,
   CODEX_RUNTIME,
   codexRoleProblem,
   devopsRuntimeProblem,
   devopsUnboxedProblem,
+  devopsVersionProblem,
   isDevopsRole,
   isPathLimitedEdit,
   pathLimitedEditRefusal,
@@ -61,7 +65,7 @@ import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { type BinLookup, lookupBin } from './bin-lookup.ts';
-import { ceoReadBoxFallback } from './ceo-read-box.ts';
+import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
 import {
   agentEnv,
   BRANCH_MOVING_DENIED,
@@ -532,12 +536,6 @@ export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
   ['features.goals', false],
 ];
 
-/**
- * GWP-622: what the box's model route (not Codex) said when it refused a tool call: the session's exit error, so the shift ends
- * with the reason. The guard audit and the model ledger hold the detail.
- */
-export const CODEX_GATE_REFUSED = 'the runner refused a Codex tool call it cannot check or record';
-
 /** GWP-622: the paragraph a Codex DevOps box adds to its instructions: the one script form the route accepts. */
 export const CODEX_EXEC_FORM_NOTE = `
 
@@ -778,7 +776,8 @@ export interface CodexHost {
   guardShellProbe?: () => string | null;
   /**
    * Test hook (DevOps box): why the guard shell cannot be shown to cover every command Codex runs (null: it can). Default:
-   * `codexShellCoverage` with the runner user's login shell.
+   * `codexShellCoverage` with the runner user's login shell and the binary's version. It never lifts the version rule: the
+   * DevOps environment and the launch read the version from the binary itself.
    */
   shellCoverage?: () => string | null;
   /** Test hook (DevOps box): the checked binary of a boxed start. */
@@ -790,28 +789,64 @@ export interface CodexHost {
 const CODEX_SHORT = RUNTIME_GUARANTEES[CODEX_RUNTIME]?.short ?? 'Codex';
 
 /**
- * GWP-576: the Codex versions whose real program passed the guard-shell proof (`test/codex-devops-guard-real.test.ts`: every
- * shell command Codex runs in the outer box reaches the runner's guard shell, and a command the guard refuses never runs).
- * Empty until that proof has passed on a devbox; while it is empty, Codex outer work, scans and release prep stay refused.
+ * GWP-650: the version in `codex --version` output: the first non-empty line must read `codex-cli <version>` (or `codex
+ * <version>`); the whole token is returned, so a pre-release (`0.163.0-alpha.2`) stays itself and is not a proven version.
  */
-export const CODEX_GUARD_SHELL_PROVEN: readonly string[] = [];
+export function codexVersionToken(stdout: string): string | null {
+  const line = stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l !== '');
+  const m = line ? /^codex(?:-cli)?\s+(\S{1,60})$/.exec(line) : null;
+  return m?.[1] ?? null;
+}
 
-/** GWP-576: the reason Codex outer work is refused while the real-program guard-shell proof has not passed. */
-export const CODEX_GUARD_SHELL_UNPROVEN =
-  "it has not yet been checked that every command Codex starts goes through the runner's guard shell: the real-program proof (Codex 0.163 run as DevOps in the outer box, every shell command it runs checked against the guard shell) has not passed";
+const binaryVersions = new Map<string, string | null>();
+
+/**
+ * GWP-650: the version of the codex binary at `real` (the file a box really starts), or null when it cannot be read (missing,
+ * not executable, a timeout, a failing exit or an output not in the normal form). Cached by the file's identity, so an upgrade
+ * in place is read again.
+ */
+export function codexBinaryVersion(real: string): string | null {
+  let key: string;
+  try {
+    const st = statSync(real);
+    key = `${real}\0${st.dev}\0${st.ino}\0${st.size}\0${st.mtimeMs}`;
+  } catch {
+    return null;
+  }
+  const hit = binaryVersions.get(key);
+  if (hit !== undefined) return hit;
+  let version: string | null;
+  try {
+    version = codexVersionToken(
+      execFileSync(real, ['--version'], {
+        timeout: 10_000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+      }),
+    );
+  } catch {
+    version = null;
+  }
+  binaryVersions.set(key, version);
+  return version;
+}
 
 /**
  * GWP-509: why the runner's guard shell cannot be shown to sit in front of every command Codex starts in the DevOps outer box,
  * or null. Codex runs commands through the runner user's login shell (`<shell> -c`), so a login shell the guard shell does not
- * cover (zsh, fish) would bypass it. And until a real Codex binary has been checked to send every command (its exec and unified
- * exec tools) through that shell in the box, the outer box stays refused: the guard is never assumed. The inner box (no guard,
- * as on every runtime) still runs.
+ * cover (zsh, fish) would bypass it. GWP-650: and only a Codex version whose real program was checked on a devbox to send every
+ * command through that shell (`CODEX_DEVOPS_PROVEN_VERSIONS`) is trusted: one proven version never proves another, and an
+ * unreadable version is refused. The guard is never assumed.
  */
 export function codexShellCoverage(
   loginShell: string,
   covered: readonly string[] = guardShellPaths(),
   real: string = realShellPath(),
-  verified = CODEX_GUARD_SHELL_PROVEN.length > 0,
+  /** The version of the Codex binary the box starts (null: unreadable); only the proven versions pass. */
+  version: string | null | undefined,
 ): string | null {
   const resolved = (p: string): string => {
     try {
@@ -828,8 +863,7 @@ export function codexShellCoverage(
       covered.some((c) => resolved(c) === resolved(shell)));
   if (!ok)
     return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
-  if (!verified) return CODEX_GUARD_SHELL_UNPROVEN;
-  return null;
+  return devopsVersionProblem(CODEX_SHORT, CODEX_DEVOPS_PROVEN_VERSIONS, version ?? null);
 }
 
 const PROBE_TTL_MS = 10 * 60_000;
@@ -946,14 +980,25 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   /**
+   * GWP-625/652: why a woken CEO cannot get the read box here, or null. Codex reads files only through its shell, which runs
+   * only aom in the read box: it reads through `aom file read|list` inside the runner's bubblewrap box (Linux), where the box's
+   * masks apply.
+   */
+  ceoReadBoxMissing(): string | null {
+    if (this.sandboxKind() !== 'harness')
+      return "Codex: the read box needs the runner's harness box, and Codex runs in its own sandbox here";
+    const platform = this.host.platform ?? process.platform;
+    return harnessReadBoxMissing({
+      runtime: 'Codex',
+      platform,
+      probe: () => (this.host.harnessProbe ?? (() => probeHarnessSandbox(platform)))(),
+    });
+  }
+
+  /**
    * Does Codex's sandbox work here? `codex sandbox -- true` under the same kind of profile the sessions use, in a scratch
    * CODEX_HOME. Cached for ten minutes. A failure is the reason shown to the owner (no bubblewrap, no user namespaces, ...).
    */
-  /** GWP-625: Codex reads files only through its shell, and a woken CEO's shell runs only aom: the read box would give no read. */
-  ceoReadBoxMissing(): string | null {
-    return "Codex reads files only through its shell, and a woken CEO's shell runs only aom: the read box would give no read here";
-  }
-
   async probeSandbox(): Promise<{ ok: boolean; reason: string }> {
     if (this.sandboxKind() === 'harness') {
       if (this.host.harnessProbe) return this.host.harnessProbe();
@@ -1060,7 +1105,8 @@ export class CodexAdapter implements RuntimeAdapter {
       const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(r.stdout));
       if (r.exitCode !== 0 || !m)
         return this.unavailable(version, auth, 'unavailable', 'codex --version failed');
-      version = m[0];
+      // GWP-650: the whole token where the output has the normal form, so the server compares what the runner compares
+      version = codexVersionToken(String(r.stdout)) ?? m[0];
       const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
       const [x, y, z] = CODEX_MIN_VERSION;
       const old = a < x || (a === x && (b < y || (b === y && c < z)));
@@ -1151,9 +1197,21 @@ export class CodexAdapter implements RuntimeAdapter {
 
   // -------------------------------------------------------------------------------------- DevOps safety box
 
-  /** GWP-509: where the DevOps rule sees Codex run: the runner's harness sandbox, or Codex's own sandbox. */
-  devopsEnvironment(): Pick<RuntimeEnvironment, 'harness'> {
-    return { harness: this.sandboxKind() === 'harness' };
+  /**
+   * GWP-509: where the DevOps rule sees Codex run: the runner's harness sandbox, or Codex's own sandbox. GWP-650: and the
+   * version of the binary a box would start (null when it cannot be read: refused).
+   */
+  devopsEnvironment(): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> {
+    return { harness: this.sandboxKind() === 'harness', runtimeVersion: this.devopsVersion() };
+  }
+
+  /** GWP-650: the version of the codex binary a DevOps box would start; null when it cannot be resolved or read. */
+  private devopsVersion(): string | null {
+    try {
+      return codexBinaryVersion(this.boxedBin().real);
+    } catch {
+      return null;
+    }
   }
 
   /** GWP-509: the OpenAI key a DevOps box's route carries (a ChatGPT login never enters the box), whatever `authMode` says. */
@@ -1219,7 +1277,11 @@ export class CodexAdapter implements RuntimeAdapter {
   guardShellMissing(): string | null {
     const probe = (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
     if (probe) return probe;
-    return (this.host.shellCoverage ?? (() => codexShellCoverage(userInfo().shell ?? '')))();
+    return (
+      this.host.shellCoverage ??
+      (() =>
+        codexShellCoverage(userInfo().shell ?? '', guardShellPaths(), realShellPath(), this.devopsVersion()))
+    )();
   }
 
   private devopsEnv(): RuntimeEnvironment {
@@ -1256,7 +1318,16 @@ export class CodexAdapter implements RuntimeAdapter {
     return {
       runtime: CODEX_RUNTIME,
       short: CODEX_SHORT,
-      bin: () => this.boxedBin(),
+      bin: () => {
+        // GWP-650: the version of the binary that really starts, read again at launch (the early checks may be older)
+        const b = this.boxedBin();
+        const problem = devopsRuntimeProblem(CODEX_RUNTIME, {
+          harness: true,
+          runtimeVersion: codexBinaryVersion(b.real),
+        });
+        if (problem) throw new Error(`runtime_role_refused: ${problem}`);
+        return b;
+      },
       installDirs: (real) => [...new Set([dirname(real), ...codexInstallDirs(real)])],
       boxMissing: (agent) => this.boxMissing(agent),
       guardShellEnv: () => this.devopsEnv(),
@@ -1309,7 +1380,7 @@ export class CodexAdapter implements RuntimeAdapter {
           contextTokens: () => parser.contextTokens(),
           exitError: () =>
             ledger.refusal
-              ? `${CODEX_GATE_REFUSED}: ${ledger.refusal}`
+              ? `${CODEX_DEVOPS_TOOL_FORM_REFUSED}: ${ledger.refusal}`
               : parser.resultError
                 ? `codex: ${parser.resultError}`
                 : undefined,
@@ -1355,9 +1426,7 @@ export class CodexAdapter implements RuntimeAdapter {
    * GWP-444: the CEO's restricted profile, only in the runner's harness box (its bash is the aom-only shim). Codex in its own
    * sandbox always gives a full shell, so the CEO is refused there naming that guarantee (the shared rule's text).
    */
-  private startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
-    // GWP-625: Codex gets no read box (see ceoReadBoxMissing); an input that carries one is started restricted
-    if ('ceoReadBox' in input && input.ceoReadBox) input = ceoReadBoxFallback(input);
+  private async startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
     const harness = this.sandboxKind() === 'harness';
     const problem = codexRoleProblem(
       { roleKey: input.agent.roleKey, permissions: input.agent.permissions },
@@ -1374,15 +1443,30 @@ export class CodexAdapter implements RuntimeAdapter {
         String((err as Error).message).replace(/^runtime_role_refused:/, 'codex_role_refused:'),
       );
     }
-    return this.runHarness(input, {
-      prompt: 'message' in input ? input.message : input.prompt,
+    const ceoOpts = (i: ShiftStartInput | ChatStartInput, readBox: boolean) => ({
+      prompt: 'message' in i ? i.message : i.prompt,
       chat,
       readOnlyCwd: chat,
       mayCommit: false,
       perms: ceo.perms,
-      roleKey: input.agent.roleKey,
+      roleKey: i.agent.roleKey,
       extraHosts: ceo.extraHosts,
+      ...(readBox ? { readBox } : {}),
     });
+    // GWP-652: a woken CEO shift reads the project clones through `aom file` in the box; any failure starts today's
+    // restricted profile instead. A chat never gets the read box.
+    if (!chat && 'kind' in input && isCeoReadBoxShift(input)) {
+      const why = this.ceoReadBoxMissing();
+      if (!why) {
+        try {
+          return await this.runHarness(input, ceoOpts(input, true));
+        } catch (err) {
+          warnReadBox(err instanceof Error ? err.message : String(err));
+        }
+      } else warnReadBox(why);
+      input = ceoReadBoxFallback(input);
+    } else if ('ceoReadBox' in input && input.ceoReadBox) input = ceoReadBoxFallback(input);
+    return this.runHarness(input, ceoOpts(input, false));
   }
 
   private async assertCanRun(account?: string): Promise<void> {
@@ -1833,6 +1917,8 @@ export class CodexAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      /** GWP-652: the CEO read box (aom-only shell, no shell hosts, `aom file` granted). */
+      readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
     const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
@@ -1865,6 +1951,7 @@ export class CodexAdapter implements RuntimeAdapter {
       roleKey: string;
       writeScope?: WriteScope;
       extraHosts?: string[];
+      readBox?: boolean;
     },
     sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
@@ -1877,6 +1964,9 @@ export class CodexAdapter implements RuntimeAdapter {
     const bearer = seatbelt ? `aom-codex-box-${randomBytes(24).toString('base64url')}` : undefined;
     // Q68: no shell tool, or a chat: the box's shell runs `aom ...` and nothing else, whatever Codex's own rules say
     const aomOnly = !o.perms.allowedTools.includes('shell') || o.chat;
+    // GWP-652: `aom file` reads with the box's masks only where every command runs in the box and the shell runs only aom
+    if (o.readBox && (!aomOnly || seatbelt))
+      throw new Error('codex_role_refused: the read box needs the aom-only shell in the runner box');
     const cmdFor = (port: number): CodexCommand => {
       const shellEnv = { ...this.shellEnv(input), ...proxyEnv(port) };
       // GWP-638: Codex sets these on every command it starts (shell_environment_policy), past the launch's own strip
@@ -1941,6 +2031,8 @@ export class CodexAdapter implements RuntimeAdapter {
       // Codex starts `/bin/bash` by its absolute path: the masking shell is mounted over the box's bash
       replaceShell: true,
       ...(aomOnly ? { aomOnlyShell: true as const } : {}),
+      // GWP-652: the read box's shell reaches no host of the workstation's list
+      ...(o.readBox ? { noShellHosts: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     let harness: LaunchedHarness;
@@ -1983,6 +2075,8 @@ export class CodexAdapter implements RuntimeAdapter {
       own,
     );
     session.otherBranchesFenced = true;
+    // GWP-652: the folders `aom file` may read; the runner names them only to this session
+    if (o.readBox) session.inBoxReadRoots = [input.cwd, ...(input.readDirs ?? [])];
     return session;
   }
 

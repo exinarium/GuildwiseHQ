@@ -19,6 +19,7 @@ import { commitAsProjectors } from './commit-as.ts';
 import { consultationProjectors } from './consultations.ts';
 import { costProjectors } from './costs.ts';
 import { deliveryProjectors } from './delivery.ts';
+import { dependencyDecisionProjectors } from './dependency-decisions.ts';
 import { designApprovalProjectors } from './design-approval.ts';
 import { designGateProjectors } from './design-gate.ts';
 import { deskProjectors } from './desk.ts';
@@ -108,6 +109,7 @@ const domains: Array<Record<string, Projector>> = [
   projectWorkflowProjectors,
   agentProjectors,
   cardProjectors,
+  dependencyDecisionProjectors,
   subworkflowProjectors,
   journeyProjectors,
   journeyWaitProjectors,
@@ -176,6 +178,7 @@ const domains: Array<Record<string, Projector>> = [
  */
 const RELEASES_HELD_DESIGNS = new Set([
   ...Object.keys(cardProjectors),
+  ...Object.keys(dependencyDecisionProjectors),
   ...Object.keys(subworkflowProjectors),
   'CardFinalized',
   'CardMergeVerified',
@@ -282,6 +285,8 @@ export const PROJECTION_TABLES = [
   'standing_order_authority',
   'cards',
   'card_dependencies',
+  // a cancelled dependency's decision (migration 3074)
+  'dependency_decisions',
   'card_groups',
   'subworkflow_runs',
   'journeys',

@@ -88,6 +88,7 @@ import {
   SHIFT_ENV_POINTER,
   type ShiftEnvAttempt,
 } from '../session/shift-credential.ts';
+import { FILE_READ_MAX_LINES, FILE_ROOTS_UNAVAILABLE, FILE_USAGE, listDir, readWindow } from './file-read.ts';
 
 /** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
 function repairParamsOf(p: Parsed): Record<string, unknown> {
@@ -123,6 +124,8 @@ export interface AomContext {
   resolveEnv?: (env: NodeJS.ProcessEnv) => { env: NodeJS.ProcessEnv; attempts: ShiftEnvAttempt[] };
   /** Set once the single credential retry of this invocation was spent. */
   credentialRetried?: boolean;
+  /** The working folder `aom file` resolves a relative path against (default: `process.cwd()`). */
+  cwd?: string;
   /** Test hooks for `aom question --wait` (real timers when absent). */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -171,6 +174,7 @@ const BOOLEAN_FLAGS = new Set([
   'shell-check',
   'no-wait',
   'group',
+  'share',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -535,6 +539,8 @@ interface ConsultShowWire {
   rounds_used?: number;
   max_rounds?: number;
   deadline_at?: string;
+  /** An agreed file order: whether it was applied, and why not. */
+  order_applied?: { applied: boolean; reason?: string } | null;
   turns?: ConsultTurnWire[];
 }
 
@@ -565,9 +571,12 @@ export function renderConsultShow(s: ConsultShowWire): string {
     ...(s.end_reason ? [`End reason: ${s.end_reason}`] : []),
     `Rounds: ${s.rounds_used ?? 0} of ${s.max_rounds ?? '?'}`,
     ...(s.deadline_at ? [`Deadline: ${s.deadline_at}`] : []),
+    ...(s.order_applied?.applied ? ['Order: applied'] : []),
   ];
   const blocks = [fields.join('\n')];
   if (s.end_detail) blocks.push(renderOrgText('End detail', s.end_detail));
+  if (s.order_applied && !s.order_applied.applied)
+    blocks.push(renderOrgText('Order not applied', s.order_applied.reason ?? 'no reason recorded'));
   for (const t of s.turns ?? []) {
     const who = t.role === 'answerer' ? 'Answer' : t.role === 'asker' ? 'Asker' : (t.role ?? 'Turn');
     const label = `${who}, round ${t.round ?? '?'}${t.kind ? ` (${t.kind})` : ''}`;
@@ -2091,7 +2100,52 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
   }
 }
 
+/** `--from` / `--lines` of `aom file read`: a whole number in range, or a usage error. */
+function fileLineFlag(p: Parsed, key: string, dflt: number, max: number): number {
+  const raw = one(p, key);
+  if (raw === undefined) return dflt;
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw new UsageError(FILE_USAGE);
+  return n;
+}
+
+const FileRootsSchema = z.object({ roots: z.array(z.string().refine((r) => isAbsolute(r))).min(1) });
+
 const VERBS: Record<string, Verb> = {
+  /**
+   * GWP-652 `aom file read <path> [--from N] [--lines N] | aom file list [<dir>]`: reads inside the box this aom runs in, so
+   * the box's masks apply. The folders come only from the runner (`file.roots`), which names them only to a session that runs
+   * every command in the box with the shell limited to aom (the Codex CEO read box); everywhere else exit 2. Writes nothing.
+   */
+  file: async (ctx, p) => {
+    const [sub, target, ...extra] = p.positionals;
+    if ((sub !== 'read' && sub !== 'list') || extra.length > 0 || (sub === 'read' && !target))
+      throw new UsageError(FILE_USAGE);
+    if (sub === 'list' && (has(p, 'from') || has(p, 'lines'))) throw new UsageError(FILE_USAGE);
+    const o =
+      sub === 'read'
+        ? {
+            from: fileLineFlag(p, 'from', 1, Number.MAX_SAFE_INTEGER),
+            lines: fileLineFlag(p, 'lines', FILE_READ_MAX_LINES, FILE_READ_MAX_LINES),
+          }
+        : undefined;
+    let answer: unknown;
+    try {
+      answer = await rpc(ctx, 'file.roots');
+    } catch (err) {
+      if (err instanceof Error && err.message === FILE_ROOTS_UNAVAILABLE) throw new NotAvailable(err.message);
+      throw err;
+    }
+    const parsed = FileRootsSchema.safeParse(answer);
+    if (!parsed.success) throw new Error('the runner named no usable folders for aom file');
+    const cwd = ctx.cwd ?? process.cwd();
+    const r = o
+      ? readWindow(target as string, cwd, parsed.data.roots, o)
+      : listDir(target, cwd, parsed.data.roots);
+    if ('error' in r) throw new Error(r.error);
+    ctx.io.out(r.text);
+    return 0;
+  },
   /**
    * `aom deploy run <env> | trial --env <env> | status` (docs/design/ceo-front-door.md 9.6): the model's only deploy action is
    * to ASK Guildwise. It carries no credential and runs no deploy command: the server checks the approved recipe and the gate,
@@ -2258,7 +2312,7 @@ const VERBS: Record<string, Verb> = {
   card: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'create' || sub === 'update' || sub === 'specify') return cardDraft(ctx, p, sub);
-    // `aom card facts [REF]` (Lean Team v3): what the server knows (environment, dependencies merged, branch, stage, blockers).
+    // `aom card facts [REF]` (Lean Team v3): what the server knows (environment, dependencies merged, branch, stage, blockers, overlaps).
     if (sub === 'facts') {
       const r = await rpc(ctx, 'card.facts', p.positionals[1] ? { ref: p.positionals[1] } : {});
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
@@ -3070,7 +3124,7 @@ const VERBS: Record<string, Verb> = {
   consult: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
+      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] [--share] | ask --question "<question>" [--agent <name>] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--force] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
     const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree'> = {
       answer: 'answer',
       decide: 'decision',
@@ -3090,6 +3144,8 @@ const VERBS: Record<string, Verb> = {
         op,
         text: textFlag(ctx, p, 'text', op !== 'agree') ?? 'Agreed.',
         ...(order ? { order } : {}),
+        // `--share`: an outcome others need goes to the ledger with a link to the consultation.
+        ...(has(p, 'share') ? { share: true } : {}),
       });
     }
     if (sub === 'reply') {
@@ -3115,6 +3171,8 @@ const VERBS: Record<string, Verb> = {
         if (v?.trim()) params[key] = v.trim();
       }
       if (proposeOrder) params.proposeOrder = proposeOrder;
+      // `--force`: ask even when the ledger already has an entry that is practically the same question.
+      if (has(p, 'force')) params.force = true;
       const asked = await rpc(ctx, 'consult.ask', params);
       const wait = one(p, 'wait');
       if (wait === undefined) return print(asked);
@@ -3902,12 +3960,13 @@ const VERBS: Record<string, Verb> = {
 
 export const USAGE = `usage: aom <verb> [options]
   card [--json]                              print the card and brief
+  file read <path> [--from <line>] [--lines <n>] | file list [<dir>]   CEO read box on Codex: read the project folders (read-only, inside the box; elsewhere use your file tools)
   ledger search "<query>" [--scope s]        search decisions and standing orders
   bug triage --invalid --reason "<why>" | --severity critical|degraded|minor [--size small|medium|large]   platform architect: close a platform bug card as invalid, or rate it (critical pauses the affected scope until it is fixed)
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
   comment --note "<text>"                    post a note without ending the shift
   question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
-  card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
+  card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers, open cards that change the same files (overlaps) (look here before you ask)
   block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note

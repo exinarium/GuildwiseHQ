@@ -184,6 +184,13 @@ export interface RebaseOpts {
    * ones, a merge commit) all carry the committer's `Signed-off-by`, added before the branch moves (one rule, sign-off.ts).
    */
   signOff?: boolean;
+  /**
+   * Build ahead (`card.restack`): only the commits after `from` (the base commit the card branch was built on) are
+   * replayed. `ontoSha`: onto that commit (the base card's new head, checked by the caller and read from the shared
+   * clone; no fetch, `baseBranch` names the base card's branch); absent: onto origin's tip of `baseBranch` (the working
+   * branch). Commits only on the local base branch are not looked for (the card's commits are exactly `from..HEAD`).
+   */
+  restack?: { from: string; ontoSha?: string };
 }
 
 /** Test seam: runs between the private rebase and its bring-back (a writer's move of the card branch, in a test). */
@@ -234,7 +241,8 @@ async function rebaseOntoBaseUnheld(
   // a committed placeholder the sandbox took away is an unstaged deletion git rebase refuses on (REVIEW S2)
   await restoreTrackedSandboxStubs(worktree).catch(() => []);
   // the clone's own `origin/<base>` stays current (agents and tests look at it); what the rebase uses comes from below
-  const remote = await hasRemote(worktree);
+  // build ahead onto another card's commit: nothing on origin is read (that card's branch is not there)
+  const remote = opts.restack?.ontoSha ? false : await hasRemote(worktree);
   const a = remote ? await originAuth(worktree, auth) : null;
   if (remote && a) await git(worktree, [...a.args, 'fetch', '--', 'origin', baseBranch], { env: a.env });
   const clone = await cloneRootOf(worktree);
@@ -310,6 +318,9 @@ async function rebaseInPrivate(
           stderr: baseMissingOnOrigin(baseBranch),
         });
     }
+  } else if (opts.restack?.ontoSha) {
+    await ingestOrThrow(mr, opts.restack.ontoSha, `the commit of ${baseBranch}`, baseBranch);
+    target = opts.restack.ontoSha;
   } else {
     const local = await revParse(worktree, baseBranch);
     if (!local)
@@ -342,9 +353,10 @@ async function rebaseInPrivate(
       localTips[baseBranch] = lb;
     }
   }
-  const localOnly = ruleBSha
-    ? await localOnlyCommits(worktree, headBefore, ruleBSha, [baseBranch], { localTips, run })
-    : [];
+  const localOnly =
+    ruleBSha && !opts.restack
+      ? await localOnlyCommits(worktree, headBefore, ruleBSha, [baseBranch], { localTips, run })
+      : [];
   const refuse = (detail: string, extra = ''): RebaseError =>
     new RebaseError({
       baseRef: label,
@@ -475,6 +487,26 @@ async function rebaseInPrivate(
     const dirty = await dirtyTreeText(worktree);
     if (dirty) throw rebaseError(label, shown(args), { stdout: '', stderr: dirty, exitCode: 1 });
   };
+  // Build ahead: only the card's own commits (after the base it was built on) are replayed; the base card's old commits
+  // are left behind, also when that card was rewritten by its own update or its landing. A branch with merge commits of
+  // its own (an earlier conflict resolution) is merged onto the base card's commit, or rebased with its merges onto the
+  // working branch.
+  if (opts.restack) {
+    const from = opts.restack.from;
+    const own = await run(['rev-list', '--merges', '--count', `${from}..${headBefore}`]);
+    if (own.exitCode !== 0)
+      throw rebaseError(label, shown(['rev-list', '--merges', '--count', `${from}..HEAD`]), own);
+    const withMerges = own.stdout.trim() !== '0';
+    if (withMerges && opts.restack.ontoSha) {
+      await refuseDirty(['merge', '--no-edit', '--', target]);
+      return moved(['merge', '--no-edit', '--', target], 'merged', { ...renv, ...authorEnv(renv) });
+    }
+    const args = withMerges
+      ? ['rebase', '--rebase-merges', '--onto', target, from]
+      : ['rebase', '--onto', target, from];
+    await refuseDirty(args);
+    return moved(args, 'rebased', renv);
+  }
   // gate-fixes-4 F1: only the card's own commits are replayed onto origin's tip
   if (dropAfter) {
     await refuseDirty(['rebase', '--onto', target, dropAfter]);

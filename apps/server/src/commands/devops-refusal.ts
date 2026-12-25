@@ -38,7 +38,7 @@ export function runtimeRefusalText(r: DevOpsRuntimeRefusal): string {
   const why = r.why.replace(/[.\s]+$/, '');
   return (
     `DevOps on ${r.runtime} cannot do ${r.what}: ${why}. The request is closed and will not be offered again. ` +
-    `Switch the workstation's DevOps runtime or update the runner to a release that allows it, then press Retry on the request.`
+    `Switch the workstation's DevOps runtime, install a version of it the runner allows, or update the runner to a release that allows it, then press Retry on the request.`
   );
 }
 

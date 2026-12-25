@@ -386,3 +386,10 @@ export const DOCFILER = {
   name: 'E2E Doc Filer',
   password: 'docfiler-password-12345',
 };
+
+/** Dependency-decision spec: own user, own runner (mock), project DDC on the toy repo, a builder, a reviewer and a tester. */
+export const DECIDER = {
+  email: 'decider@e2e.test',
+  name: 'E2E Decider',
+  password: 'decider-password-12345',
+};

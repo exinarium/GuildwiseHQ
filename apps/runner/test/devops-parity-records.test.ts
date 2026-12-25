@@ -13,7 +13,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
-import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
+import { fakeCodexBin } from './helpers/fake-codex-bin.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -109,6 +109,8 @@ async function outerLaunch(runtime: 'gemini' | 'codex') {
             store,
             harnessProbe: () => ({ ok: true, reason: 'test' }),
             shellCoverage: () => null,
+            // GWP-650: a binary that reports the proven Codex 0.180.0
+            boxedBin: () => CODEX_BIN,
           },
         );
   vi.mocked(startDockerProxy).mockImplementationOnce(async () => ({
@@ -184,10 +186,11 @@ function recorder() {
   };
 }
 
+const CODEX_BIN = fakeCodexBin('0.180.0');
+
 describe.each(['gemini', 'codex'] as const)(
   'GWP-576 (T5): %s DevOps in the outer box asks and audits as Claude Code does',
   (runtime) => {
-    if (runtime === 'codex') liftCodexToolFormRefusal();
     it('the guard configuration equals Claude Code’s for the same request: Docker through the gatekeeper and the tool write', async () => {
       const r = await outerLaunch(runtime);
       expect(r.launched).toBeDefined();

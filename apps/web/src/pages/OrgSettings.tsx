@@ -6,6 +6,7 @@ import { DevopsCommandLog } from '../components/DevopsCommandLog.tsx';
 import { ApiKeysTab } from '../components/orgsettings/ApiKeysTab.tsx';
 import { AppsTab } from '../components/orgsettings/AppsTab.tsx';
 import { AuditTab } from '../components/orgsettings/AuditTab.tsx';
+import { ConsultationsAudit } from '../components/orgsettings/ConsultationsAudit.tsx';
 import { GeneralTab } from '../components/orgsettings/GeneralTab.tsx';
 import { GuestsTab } from '../components/orgsettings/GuestsTab.tsx';
 import { InvitationsTab } from '../components/orgsettings/InvitationsTab.tsx';
@@ -119,7 +120,12 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
         {tab === 'api-keys' && manager && <ApiKeysTab canCreate={role === 'owner'} />}
         {tab === 'webhooks' && manager && <WebhooksTab />}
         {tab === 'plan' && manager && <PlanTab org={org.data} />}
-        {tab === 'audit' && manager && <AuditTab />}
+        {tab === 'audit' && manager && (
+          <>
+            <ConsultationsAudit />
+            <AuditTab />
+          </>
+        )}
         {tab === 'devops' && role === 'owner' && <OrgDevopsLogTab />}
         {ext.orgSettingsTabs?.map((t) => (tab === t.id ? <t.Component key={t.id} /> : null))}
       </div>

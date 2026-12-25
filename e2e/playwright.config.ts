@@ -74,6 +74,8 @@ const config = defineConfig({
     { name: 'operator-floor', testMatch: 'operator-floor.spec.ts', dependencies: ['auth'] },
     // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
+    // Ada sends DevOps and follows it: her request is closed with the outcome on the card; offline DevOps wakes her once
+    { name: 'ada-devops-follow', testMatch: 'ada-devops-follow.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
@@ -113,10 +115,14 @@ const config = defineConfig({
     { name: 'consultations', testMatch: 'consultations.spec.ts', dependencies: ['auth'] },
     // Agents ask each other: routing to who knows most, colleague → Ada → owner, a file order, a group, owner-only asks.
     { name: 'consultation-chain', testMatch: 'consultation-chain.spec.ts', dependencies: ['auth'] },
+    { name: 'consultations-paging', testMatch: 'consultations-paging.spec.ts', dependencies: ['auth'] },
+    // Consultations in the audit log: search, read, visibility, redaction, the ledger link, the owner's report.
+    { name: 'consultations-audit', testMatch: 'consultations-audit.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
     { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },
     { name: 'dependency-kind', testMatch: 'dependency-kind.spec.ts', dependencies: ['auth'] },
+    { name: 'dependency-decision', testMatch: 'dependency-decision.spec.ts', dependencies: ['auth'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
     { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },

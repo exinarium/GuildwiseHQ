@@ -11,6 +11,15 @@ import { type Queryable, rows } from '../db/sql.ts';
 export const landedSql = (dc = 'dc'): string =>
   `(${dc}.status IN ('done','cancelled') OR ${dc}.merged_into_working_at IS NOT NULL)`;
 
+/**
+ * SQL: card `c` has an undecided cancelled dependency, or a branch rebuild without that card's commit is in flight
+ * (`dependency_decisions`, migration 3074). It holds the card at every agent stage, planning included, and every landing
+ * path refuses it. Independent of landedSql: a cancelled dependency still counts as landed for everything else.
+ */
+export const decisionHoldSql = (c = 'c'): string =>
+  `EXISTS (SELECT 1 FROM dependency_decisions xdd WHERE xdd.card_id = ${c}.id
+             AND (xdd.state = 'open' OR xdd.rebuild_state = 'pending'))`;
+
 export interface DependencyState {
   id: string;
   ref: string;
@@ -119,12 +128,16 @@ export function dependencyHoldsStage(
  * branch when its shift starts (a card is built ahead only on such a workflow: orderBuildsAhead), so only what landed
  * before then is in the reviewed commit; what landed during the shift is not (and test and the landing rebase run no
  * checks). The merge review of a resolved conflict does not rebase, so it does not count. A handoff without a shift
- * falls back to its own time.
+ * falls back to its own time. A card built ahead on another card's branch that was moved onto the working branch with
+ * its tree unchanged counts as verified at the time that move was asked for (`stack_verified_at`): the runner fetched
+ * the working branch after it, and the identical tree is what was verified.
  */
-const lastVerifiedSql = (c: string): string => `COALESCE((SELECT max(COALESCE(vs.started_at, h.created_at))
+const lastVerifiedSql = (
+  c: string,
+): string => `GREATEST(COALESCE((SELECT max(COALESCE(vs.started_at, h.created_at))
      FROM card_handoffs h LEFT JOIN shifts vs ON vs.id = h.shift_id
      WHERE h.card_id = ${c}.id AND ((h.stage = 'review' AND h.outcome = 'approve') OR h.stage = 'build')),
-   '-infinity'::timestamptz)`;
+   '-infinity'::timestamptz), COALESCE(${c}.stack_verified_at, '-infinity'::timestamptz))`;
 
 /**
  * SQL condition on dependency row `od` (other card `oc`) of card `c`: it landed with code after `c` was last verified,
@@ -180,10 +193,17 @@ export async function dependencyStates(db: Queryable, cardId: string): Promise<D
 }
 
 export interface OrderGate {
+  /**
+   * The card is built on another card's branch and not yet moved onto the working branch (build ahead): it never lands
+   * like this, also when that card was cancelled (a cancelled card counts as landed but brings no code).
+   */
+  stackedOn: { ref: string; sha: string | null } | null;
   /** Dependencies of any kind that have not landed: the card may not land before them. */
   waitingFor: DependencyState[];
   /** Dependencies that landed with code after the card was last verified (built ahead): it is checked again first. */
   recheck: DependencyState[];
+  /** Cancelled dependencies whose decision is open, or whose branch rebuild is in flight: the card may not land. */
+  decisions: { cancelledRef: string; state: 'open' | 'rebuild_pending' }[];
 }
 
 /** The gate for a card about to land (every landing path asserts it): what it still waits for and what it must re-check. */
@@ -197,7 +217,27 @@ export async function orderGate(db: Queryable, card: { id: string }): Promise<Or
     [card.id],
   );
   const dueIds = new Set(due.map((r) => r.id));
-  return { waitingFor, recheck: deps.filter((d) => dueIds.has(d.id)) };
+  const stack = await rows<{ ref: string; sha: string | null }>(
+    db,
+    `SELECT sb.ref, c.stack_base_sha AS sha FROM cards c JOIN cards sb ON sb.id = c.stack_base_card_id WHERE c.id = $1`,
+    [card.id],
+  );
+  const stackedOn = stack[0] ? { ref: stack[0].ref, sha: stack[0].sha ?? null } : null;
+  const decisions = await rows<{ ref: string; state: string }>(
+    db,
+    `SELECT a.ref, x.state FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
+      WHERE x.card_id = $1 AND (x.state = 'open' OR x.rebuild_state = 'pending') ORDER BY a.number`,
+    [card.id],
+  );
+  return {
+    stackedOn,
+    waitingFor,
+    recheck: deps.filter((d) => dueIds.has(d.id)),
+    decisions: decisions.map((d) => ({
+      cancelledRef: d.ref,
+      state: d.state === 'open' ? ('open' as const) : ('rebuild_pending' as const),
+    })),
+  };
 }
 
 /** "GWP-1, GWP-2" for a list of dependencies. */
