@@ -46,8 +46,9 @@ export function MergeCheckPanel({
         <span>Test every card before it lands</span>
       </label>
       <p className="mt-2 text-sm text-muted">
-        Before a card lands, its merge with the newest working branch is tested with all confirmed unit suites. A
-        card that turns a suite red goes back and never lands. Suites tested here do not run again after the merge.
+        Before a card lands, its merge with the newest working branch is tested with all confirmed unit
+        suites. A card that turns a suite red goes back and never lands. Suites tested here do not run again
+        after the merge.
       </p>
       {!canChange && (
         <p className="mt-2 text-sm text-subtle" data-testid="merge-check-readonly">

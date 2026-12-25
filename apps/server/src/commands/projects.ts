@@ -477,7 +477,12 @@ export async function setPostMergeUnits(
  * "Test before the merge" (the merge check): on by default. Only the project owner switches it off or on; off, cards
  * land untested and failures are found only after the merge. Switching it off lands the cards waiting in the check.
  */
-export async function setMergeCheck(ctx: Ctx, user: AuthSession['user'], projectId: string, enabled: boolean) {
+export async function setMergeCheck(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+  enabled: boolean,
+) {
   const sent = await withAppendTx(ctx.pool, async (tx) => {
     const p = await loadVisibleProject(tx, user.id, projectId);
     if (p.my_role !== 'owner') throw forbidden('only the project owner can do this');

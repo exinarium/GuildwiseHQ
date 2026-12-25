@@ -267,7 +267,9 @@ export async function dispatchWaiting(
   );
   const all = project ? unitSuites(integrationTestsOf(project), repoId) : [];
   // with the merge check on, the suites it already ran for every merge of this run are not run again
-  const skip = new Set<string>(project?.merge_check_enabled === false ? [] : ((run.skip_suites ?? []) as string[]));
+  const skip = new Set<string>(
+    project?.merge_check_enabled === false ? [] : ((run.skip_suites ?? []) as string[]),
+  );
   const suites = all.filter((s) => !skip.has(unitSuiteKey(s)));
   const confirmedImages = project ? postMergeImages(integrationTestsOf(project), repoId) : [];
   const finish = (status: 'not_run' | 'cancelled', reasonKind: PostMergeReasonKind, reason: string) =>

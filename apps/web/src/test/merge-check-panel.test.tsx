@@ -107,7 +107,9 @@ describe('merge check panel (project settings)', () => {
   it('says more when the unit suites after each merge are off too', async () => {
     renderPanel(project({ mergeCheck: true, postMergeUnits: false }));
     await userEvent.click(screen.getByTestId('merge-check-toggle'));
-    expect(await screen.findByTestId('merge-check-off-confirm')).toHaveTextContent(MERGE_CHECK_OFF_NO_POST_MERGE);
+    expect(await screen.findByTestId('merge-check-off-confirm')).toHaveTextContent(
+      MERGE_CHECK_OFF_NO_POST_MERGE,
+    );
   });
 
   it('a project manager (also an organization admin) cannot change it', () => {
