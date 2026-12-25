@@ -180,7 +180,10 @@ const isPlainObject = (x: unknown): x is Record<string, unknown> =>
   !!x && typeof x === 'object' && !Array.isArray(x);
 
 /** `over` on top of `base`, object by object; an empty object or any other value in `over` replaces what `base` has. */
-function mergeSettings(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+function mergeSettings(
+  base: Record<string, unknown>,
+  over: Record<string, unknown>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(over)) {
     const b = out[k];
