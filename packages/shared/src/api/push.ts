@@ -135,9 +135,26 @@ export const SignInPasskeySchema = z.object({
   lastUsedAt: z.iso.datetime().nullable(),
 });
 export type SignInPasskey = z.infer<typeof SignInPasskeySchema>;
+/** An Apple Watch Shortcut key (watch answers): routine decisions only, or nothing with the wrist policy off. */
+export const WatchKeySchema = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  kind: z.literal('watch_shortcut'),
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+  firstUsedAt: z.iso.datetime().nullable(),
+  /** waiting: never used yet; active: in use; expired: past 30 days or 14 idle days (renew it). */
+  state: z.enum(['waiting', 'active', 'expired']),
+  mayDecide: z.enum(['routine', 'nothing']),
+});
+export type WatchKey = z.infer<typeof WatchKeySchema>;
+
 export const PushDevicesSchema = z.object({
   devices: z.array(PushDeviceSchema),
   signInPasskeys: z.array(SignInPasskeySchema).default([]),
+  /** The person's Apple Watch answer keys (not revoked). */
+  watchKeys: z.array(WatchKeySchema).default([]),
 });
 export type PushDevices = z.infer<typeof PushDevicesSchema>;
 
@@ -179,7 +196,8 @@ export const ANSWER_UNDO_WINDOW_MS = 30_000;
 /** What the service worker receives (JSON in the push payload). */
 /**
  * A button on the notification. `mode` says what a tap does: `confirm` (or absent) opens the confirm page at `url`,
- * `direct` answers a routine item at once (`url` is `/m/desk/<token>`), `review` opens the item, `not_now` only closes it.
+ * `direct` answers a routine item at once (`url` is `/m/desk/<token>`), `review` opens the item, `not_now` only closes it,
+ * `undo` undoes the held answer named by the payload's `undoToken`.
  */
 export const PushActionSchema = z.object({
   /** The id the service worker gets in `notificationclick` (`approve`, `reject`, `o1`). */
@@ -188,7 +206,7 @@ export const PushActionSchema = z.object({
   /** Same-origin path: the confirm page (`/m/desk/<token>`) or the Desk item. */
   url: z.string().min(1).max(400),
   /** `test`: a button of a test notification; it only opens the devices page and changes nothing. */
-  mode: z.enum(['confirm', 'direct', 'review', 'not_now', 'test']).optional(),
+  mode: z.enum(['confirm', 'direct', 'review', 'not_now', 'test', 'undo']).optional(),
 });
 export type PushAction = z.infer<typeof PushActionSchema>;
 
@@ -208,6 +226,9 @@ export const PushPayloadSchema = z.object({
   deskItemId: z.uuid().optional(),
   /** Display only: the server never reads it back. */
   level: z.enum(['routine', 'passkey']).optional(),
+  /** An answer given from the watch: the Undo button of this notification undoes it (absent on every other push). */
+  undoToken: z.string().max(400).optional(),
+  undoUntil: z.iso.datetime().optional(),
 });
 export type PushPayload = z.infer<typeof PushPayloadSchema>;
 

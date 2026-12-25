@@ -6,10 +6,12 @@ import {
   type PushPayload,
   streamId,
   type UndoAnswerResponse,
+  WATCH_WORDS,
 } from '@aom/shared';
 import { signValue, verifySigned } from '../auth/secrets.ts';
 import { type AuthSession, sessionOfUser } from '../auth/sessions.ts';
-import { orgScope, userActor } from '../commands/common.ts';
+import { decideStepFromWatch } from '../commands/approval.ts';
+import { cardMessage, orgScope, userActor } from '../commands/common.ts';
 import { answerDeskItem, resolveDeskItem } from '../commands/desk.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -17,6 +19,8 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { withDecisionDevice } from '../desk/decision-device.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
+import { type DeviceKeyRow, keyLive } from '../watch/keys.ts';
+import { itemVersion, loadWatchItem, watchChoicesOf, watchLevelOf } from '../watch/prompts.ts';
 import { answerSettingFor } from './answer-setting.ts';
 import {
   directRefusal,
@@ -30,7 +34,7 @@ import {
 import { deskNoticeText, fitNotice } from './notifier.ts';
 import { deviceLabel, sendToUser } from './sender.ts';
 
-const UNDO_PURPOSE = 'desk-undo';
+export const UNDO_PURPOSE = 'desk-undo';
 /** Unexpected delivery errors are retried this many times before the held answer is given up. */
 const MAX_ATTEMPTS = 5;
 
@@ -52,9 +56,14 @@ interface AuditFields {
   device?: Device | undefined;
   pendingId?: string | undefined;
   undoUntil?: Date | undefined;
+  /** Where it was taken: a notification button (the default) or the watch. */
+  channel?: 'notification' | 'watch' | undefined;
+  /** A watch answer: the prompt it answered and the words. */
+  promptId?: string | undefined;
+  words?: string | undefined;
 }
 
-function auditEvent(a: AuditFields, actorId: string) {
+export function auditEvent(a: AuditFields, actorId: string) {
   return {
     streamId: streamId.desk(a.deskItemId),
     event: {
@@ -65,13 +74,15 @@ function auditEvent(a: AuditFields, actorId: string) {
         userId: a.userId,
         action: a.action.slice(0, 80),
         outcome: a.outcome,
-        channel: 'notification' as const,
+        channel: a.channel ?? ('notification' as const),
         ...(a.reason ? { reason: a.reason.slice(0, 200) } : {}),
         ...(a.attemptedBy ? { attemptedBy: a.attemptedBy } : {}),
         ...(a.device?.deviceId ? { deviceId: a.device.deviceId } : {}),
         ...(a.device?.deviceLabel ? { deviceLabel: a.device.deviceLabel.slice(0, 80) } : {}),
         ...(a.pendingId ? { pendingId: a.pendingId } : {}),
         ...(a.undoUntil ? { undoUntil: a.undoUntil.toISOString() } : {}),
+        ...(a.promptId ? { promptId: a.promptId } : {}),
+        ...(a.words ? { words: a.words.slice(0, 500) } : {}),
       },
     },
     actor: userActor(actorId),
@@ -79,7 +90,9 @@ function auditEvent(a: AuditFields, actorId: string) {
   };
 }
 
-const audit = (ctx: Ctx, a: AuditFields, actorId: string, tx?: Tx) =>
+export type { AuditFields };
+
+export const audit = (ctx: Ctx, a: AuditFields, actorId: string, tx?: Tx) =>
   ctx.store.append([auditEvent(a, actorId)], tx ? { tx } : undefined);
 
 /** The tapping device: the person's own push subscription with that endpoint, else a label from the user agent. */
@@ -100,7 +113,7 @@ async function deviceOf(
 }
 
 /** Who carries on once the answer is given: the asking agent, or the team. */
-async function whoCarriesOn(ctx: Ctx, item: Row): Promise<string> {
+export async function whoCarriesOn(ctx: Ctx, item: Row): Promise<string> {
   if (!item.asked_by_agent_id) return 'The team';
   const a = await one<{ name: string }>(ctx.pool, 'SELECT name FROM agents WHERE id=$1', [
     item.asked_by_agent_id,
@@ -108,7 +121,7 @@ async function whoCarriesOn(ctx: Ctx, item: Row): Promise<string> {
   return a?.name ?? 'The team';
 }
 
-const outcomeOf = (action: DeskActionKind): DirectAnswerResponse['outcome'] =>
+export const outcomeOf = (action: DeskActionKind): DirectAnswerResponse['outcome'] =>
   action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'answered';
 
 /**
@@ -239,6 +252,10 @@ interface PendingRow extends Row {
   deadline: Date;
   state: 'pending' | 'undone' | 'delivered' | 'failed';
   attempts: number;
+  /** A watch answer: the key, the prompt and the words (null on a notification answer). */
+  device_key_id?: string | null;
+  prompt_id?: string | null;
+  words?: string | null;
 }
 
 const pendingBase = (p: PendingRow) => ({
@@ -247,8 +264,35 @@ const pendingBase = (p: PendingRow) => ({
   userId: p.user_id,
   action: p.action,
   pendingId: p.id,
-  device: { deviceId: p.subscription_id, deviceLabel: p.device_label },
+  device: { deviceId: p.device_key_id ?? p.subscription_id, deviceLabel: p.device_label },
+  ...(p.device_key_id
+    ? {
+        channel: 'watch' as const,
+        ...(p.prompt_id ? { promptId: p.prompt_id } : {}),
+        ...(p.words ? { words: p.words } : {}),
+      }
+    : {}),
 });
+
+/**
+ * Undoes one held answer of `userId` while its window is open: true when it was undone. The core of both undo paths
+ * (the phone's Undo and the watch's Undo); the callers check the token and the person first.
+ */
+export async function undoHeldAnswer(ctx: Ctx, userId: string, p: PendingRow): Promise<boolean> {
+  const now = ctx.clock.now();
+  return withAppendTx(ctx.pool, async (tx) => {
+    const r = await tx.query(
+      `UPDATE desk_pending_answers SET state='undone', settled_at=$2
+        WHERE id=$1 AND state='pending' AND deadline > $2`,
+      [p.id, now],
+    );
+    if (!r.rowCount) return false;
+    await audit(ctx, { ...pendingBase(p), outcome: 'undone' }, userId, tx);
+    return true;
+  });
+}
+
+export type { PendingRow };
 
 /**
  * Undo (POST /api/m/desk/undo/:undoToken): the signed id of one held answer, returned only to the worker that tapped.
@@ -278,17 +322,7 @@ export async function undoDirectAnswer(
   };
   if (p.user_id !== user.id)
     return refuse('wrong_user', forbidden('this answer was given by another person'));
-  const now = ctx.clock.now();
-  const undone = await withAppendTx(ctx.pool, async (tx) => {
-    const r = await tx.query(
-      `UPDATE desk_pending_answers SET state='undone', settled_at=$2
-        WHERE id=$1 AND state='pending' AND deadline > $2`,
-      [p.id, now],
-    );
-    if (!r.rowCount) return false;
-    await audit(ctx, { ...pendingBase(p), outcome: 'undone' }, user.id, tx);
-    return true;
-  });
+  const undone = await undoHeldAnswer(ctx, user.id, p);
   if (!undone)
     return refuse(
       p.state === 'undone' ? 'already_undone' : 'too_late',
@@ -351,7 +385,7 @@ const NOT_ANSWERED = {
   body: 'You can no longer answer this. Open the Desk to see it.',
 };
 
-async function settleFailed(ctx: Ctx, p: PendingRow, reason: string, notify: boolean): Promise<void> {
+export async function settleFailed(ctx: Ctx, p: PendingRow, reason: string, notify: boolean): Promise<void> {
   const r = await ctx.pool.query(
     `UPDATE desk_pending_answers SET state='failed', settled_at=$2, reason=$3 WHERE id=$1 AND state='pending'`,
     [p.id, ctx.clock.now(), reason],
@@ -374,6 +408,7 @@ async function settleFailed(ctx: Ctx, p: PendingRow, reason: string, notify: boo
 
 /** Delivers one held answer whose window closed: the normal answer, as the person, in one transaction with `delivered`. */
 async function deliverOne(ctx: Ctx, p: PendingRow): Promise<void> {
+  if (p.device_key_id) return deliverWatchAnswer(ctx, p);
   const u = await one<{ status: string }>(ctx.pool, 'SELECT status FROM users WHERE id=$1', [p.user_id]);
   if (!u || u.status !== 'active') return settleFailed(ctx, p, 'user_inactive', false);
   const item = await loadDeskItemForPush(ctx, p.desk_item_id);
@@ -431,6 +466,129 @@ async function deliverOne(ctx: Ctx, p: PendingRow): Promise<void> {
       [p.id],
     );
     if (r && r.attempts >= MAX_ATTEMPTS) await settleFailed(ctx, p, 'error', true);
+  }
+}
+
+/** Turns an error of a delivery into its settled reason (the same mapping for both paths). */
+async function deliveryFailed(ctx: Ctx, p: PendingRow, err: unknown): Promise<void> {
+  if (err instanceof PendingGone) return;
+  if (err instanceof HttpError) {
+    const reason = err.code === 'forbidden' ? 'not_allowed' : err.code === 'not_found' ? 'missing' : err.code;
+    return settleFailed(ctx, p, reason, true);
+  }
+  ctx.log.error({ err, id: p.id }, 'held answer delivery failed');
+  const r = await one<{ attempts: number }>(
+    ctx.pool,
+    `UPDATE desk_pending_answers SET attempts=attempts+1 WHERE id=$1 AND state='pending' RETURNING attempts`,
+    [p.id],
+  );
+  if (r && r.attempts >= MAX_ATTEMPTS) await settleFailed(ctx, p, 'error', true);
+}
+
+/**
+ * Delivers a held answer given from the watch: the key must still be live, the item still routine and the choice still
+ * one of its watch choices (re-checked from the row). Recorded with device `watch` and the watch mark; a design approval
+ * goes through the card's approval command; the card thread says it came from the watch.
+ */
+async function deliverWatchAnswer(ctx: Ctx, p: PendingRow): Promise<void> {
+  const key = await one<DeviceKeyRow>(ctx.pool, 'SELECT * FROM device_keys WHERE id=$1', [p.device_key_id]);
+  if (!key || !keyLive(key, ctx.clock.now())) return settleFailed(ctx, p, 'revoked', true);
+  const u = await one<{ status: string; display_name: string | null }>(
+    ctx.pool,
+    'SELECT status, display_name FROM users WHERE id=$1',
+    [p.user_id],
+  );
+  if (!u || u.status !== 'active') return settleFailed(ctx, p, 'user_inactive', false);
+  const item = await loadWatchItem(ctx.pool, p.desk_item_id);
+  if (!item) return settleFailed(ctx, p, 'missing', true);
+  if (item.status !== 'open') return settleFailed(ctx, p, 'already_answered', item.answered_by !== p.user_id);
+  if (watchLevelOf(item) !== 'routine') return settleFailed(ctx, p, 'passkey_level', true);
+  if (!watchChoicesOf(item).some((c) => c.id === p.action)) return settleFailed(ctx, p, 'not_on_watch', true);
+  // The item must still read as it did on the watch: a question whose words or options changed in the hold is not answered.
+  const prompt = p.prompt_id
+    ? await one<{ item_version: string }>(ctx.pool, 'SELECT item_version FROM watch_prompts WHERE id=$1', [
+        p.prompt_id,
+      ])
+    : undefined;
+  if (!prompt || prompt.item_version !== itemVersion(item)) return settleFailed(ctx, p, 'stale', true);
+  const user = (await sessionOfUser(ctx, p.user_id)).user;
+  const now = ctx.clock.now();
+  const words = p.words ?? `[tapped] ${p.answer_label}`;
+  const mark = {
+    deviceKeyId: p.device_key_id as string,
+    deviceLabel: p.device_label.slice(0, 80),
+    promptId: (p.prompt_id ?? p.id) as string,
+    words: words.slice(0, 500),
+  };
+  const name = u.display_name ?? user.displayName ?? 'the owner';
+  const withinTx = async (tx: Tx) => {
+    const r = await tx.query(
+      `UPDATE desk_pending_answers SET state='delivered', settled_at=$2 WHERE id=$1 AND state='pending' AND deadline <= $2`,
+      [p.id, now],
+    );
+    if (!r.rowCount) throw new PendingGone();
+    await audit(ctx, { ...pendingBase(p), outcome: 'delivered' }, p.user_id, tx);
+    if (item.card_id) {
+      const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [item.card_id]);
+      if (card)
+        await ctx.store.append(
+          [
+            cardMessage(
+              card,
+              { kind: 'user', userId: p.user_id },
+              'answer',
+              `${WATCH_WORDS.fromWatchLine(name, mark.words)} (${p.answer_label}, ${mark.deviceLabel})`,
+              { deskItemId: item.id, watch: { promptId: mark.promptId, deviceKeyId: mark.deviceKeyId } },
+            ),
+          ],
+          { tx },
+        );
+    }
+  };
+  try {
+    await withDecisionDevice('watch', async () => {
+      if (item.subkind === 'approval_step') {
+        const approve = p.action === 'approve';
+        const note = approve
+          ? `Approved from the watch: "${mark.words}"`
+          : p.words
+            ? `Sent back from the watch: "${p.words}"`
+            : 'Sent back from the watch without a comment: ask on the Desk what to change.';
+        const r = await decideStepFromWatch(
+          ctx,
+          user,
+          item.card_id,
+          approve ? 'approved' : 'sent_back',
+          note,
+          {
+            watch: mark,
+            withinTx,
+          },
+        );
+        if (r === 'stale') await settleFailed(ctx, p, 'stale', true);
+      } else if (p.action === 'approve' || p.action === 'reject')
+        await resolveDeskItem(
+          ctx,
+          user,
+          item.id,
+          { resolution: p.action === 'approve' ? 'approved' : 'rejected', note: 'From the watch' },
+          { withinTx, watch: mark },
+        );
+      else
+        await answerDeskItem(
+          ctx,
+          user,
+          item.id,
+          {
+            answer: p.answer_label,
+            optionId: p.action.slice('option:'.length),
+            ledger: { scope: 'decision' },
+          },
+          { withinTx, watch: mark },
+        );
+    });
+  } catch (err) {
+    await deliveryFailed(ctx, p, err);
   }
 }
 

@@ -22,6 +22,7 @@ import { testPushActions } from '../push/desk-actions.ts';
 import { loadPreferences, savePreferences } from '../push/prefs.ts';
 import { addSubscription, badgeCountFor, deviceLabel, kindOf, sendToUser } from '../push/sender.ts';
 import { TEST_PUSH_BODY } from '../push/watch-text.ts';
+import { watchKeysOf } from '../watch/keys.ts';
 import { typed } from './util.ts';
 
 /** Web Push: the public key, this person's devices, their preferences and a test send. */
@@ -78,6 +79,7 @@ export function pushRoutes(ctx: Ctx) {
           watch: d.watch ?? null,
           mayDecide: mayDecide(d),
         })),
+        watchKeys: await watchKeysOf(ctx, s.user.id),
       };
     });
 

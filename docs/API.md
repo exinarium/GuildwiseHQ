@@ -104,6 +104,34 @@ manager" decision policy). Every call needs an `Idempotency-Key`.
 - What a key writes is marked as outside content: the ledger entry and the card thread answer carry
   `outside: { source: "api_key", keyId }`, and such a ledger entry never counts as evidence for Ada.
 
+## Watch answers (`/api/watch/v1`)
+
+The Apple Watch Shortcut (see `docs/watch/README.md`) uses its own routes with a per-device watch key:
+`Authorization: Bearer gww_…`. A watch key is not an API key: it is refused on `/api/v1`, and these routes never read
+cookies or API keys. Only the key's SHA-256 is stored. A key lives 30 days, or 14 days without use, and belongs to one
+person in one organization.
+
+| Operation | Body | Success |
+| --- | --- | --- |
+| `GET /api/watch/v1/next` | none | 200 `{ prompt: WatchPrompt \| null, allClear, text? }` |
+| `POST /api/watch/v1/answer` | `{ promptId, choiceId }`, `{ promptId, words }` or `{ promptId, notNow: true }` | 200 `{ kind: done \| not_now \| ask_back \| refused, … }` |
+| `POST /api/watch/v1/not-now` | `{ promptId }` | 200 `{ kind: not_now, text, more }` |
+| `POST /api/watch/v1/undo` | `{ undoToken }` (in the body, never in the URL) | 200 `{ text, more }` |
+
+- A prompt lives five minutes and is answered once; an identical retry gets the same read-back. A prompt whose item
+  changed is refused `stale`.
+- Only routine Desk items get choices. A passkey-level item has `level: "passkey"` and no choices; a Yes or No for it
+  is refused with `reason: "passkey_level"` and counts toward the alarm.
+- Refusals answer 200 `{ kind: "refused", reason, text }` with `reason` one of `passkey_level`, `wrist_nothing`,
+  `stale`, `used`, `expired`, `rate_limited`, `not_allowed`, `already_answered`, `unclear`, `not_on_watch`.
+- A refused key answers 401 `{ error: { code: revoked | key_expired | unknown_key }, text }`; too many unknown keys
+  from one address answer 429. `text` is the sentence the Shortcut shows.
+- 20 answers an hour and 60 a day per key. Going over, or five counted refusals in a row, revokes the key (the alarm)
+  and notifies the person's devices.
+- Keys are managed by the signed-in person under `/api/devices/watch-keys` (cookie session): `POST …/options`
+  (a passkey challenge, `purpose: issue | renew`), `POST /api/devices/watch-keys` (issue, passkey; the secret is
+  returned once), `GET …/{id}` (state), `POST …/{id}/renew` (passkey) and `DELETE …/{id}` (no passkey).
+
 ## Backlog changes
 
 | Operation | Body | Success |

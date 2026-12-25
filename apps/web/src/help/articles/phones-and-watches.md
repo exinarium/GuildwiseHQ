@@ -24,9 +24,22 @@ On iPhone, notifications work only in the installed app, which keeps its own sig
 **2. Approve from your watch.** Routine decisions get Approve and Not now buttons on your wrist. Anything that changes your main code, your live site or what the team can reach shows “Open on phone” and asks for your passkey.
 
 - **Wear OS and Galaxy Watch**: buttons on your wrist, straight from your Android phone. Nothing to install. Choose **Turn on**.
-- **Apple Watch**: shows each decision. A tap opens it on your iPhone. Buttons on the watch itself come later.
+- **Apple Watch**: shows each decision. A tap opens it on your iPhone. To answer on the watch itself, add **Apple Watch answers** (below).
 
 Use **Send a test to my wrist** to check it, then **Done** (or **Skip for now**).
+
+## Apple Watch answers {#apple-watch-answers}
+
+Answer routine decisions on your Apple Watch with the Guildwise Shortcut: **Yes**, **No**, **Not now**, or speak an answer. Anything that needs your passkey (code merges, releases, secrets, spending, deleting, new access for an agent, finishing anyway) shows its text with **Not now** only: decide it on your phone.
+
+- **Add.** On your iPhone, open **Settings > Phones and watches** and choose **Add Apple Watch answers**. Name the watch, choose **Confirm it's you** and use your passkey. The watch key is shown once: **Copy watch key** and paste it into the Shortcut when it asks. The key leaves the page after 60 seconds. Then run the Shortcut once on your watch; the page says the watch is connected.
+- **Use.** Run **Answer Guildwise** from a complication or with Siri. Each answer is held 30 seconds, with **Undo** on the watch and on your phone, and then goes through the Desk like any other answer. The card thread and **What you decided** say it came from your watch.
+- **Renew.** A watch key lives 30 days, or 14 days without use. **Renew** asks for your passkey on the phone and gives it 30 more days; the key stays the same.
+- **Remove.** **Remove** stops the key at once, without a passkey. An answer still inside its 30 seconds is not sent.
+- **Limits.** At most 20 answers an hour and 60 a day. Going over, or five refused answers in a row, turns the watch key off and tells your phone: add the watch again.
+- **A lost watch.** Remove it on your phone straight away. Removing the passkey it was added with, or a password reset, also turns it off.
+
+With the wrist set to **Nothing: just tell me**, the watch shows what is waiting and answers nothing but **Not now**. Keep a passcode and wrist detection on: a watch must be personal.
 
 ## What each device may decide {#may-decide}
 
