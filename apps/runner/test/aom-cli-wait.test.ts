@@ -312,7 +312,11 @@ describe('aom maintenance benchmark-status --wait', () => {
     };
     const out: string[] = [];
     const dir = mkdtempSync(join(tmpdir(), 'aom-bench-'));
-    const env = { AOM_IPC_URL: 'http://127.0.0.1:1', AOM_SHIFT_TOKEN: 't', AOM_IPC_SOCKET: join(dir, 'missing.sock') };
+    const env = {
+      AOM_IPC_URL: 'http://127.0.0.1:1',
+      AOM_SHIFT_TOKEN: 't',
+      AOM_IPC_SOCKET: join(dir, 'missing.sock'),
+    };
     const code = await runAom(['maintenance', 'benchmark-status', 'B1', '--wait', '10'], {
       env,
       io: { out: (s) => out.push(s), err: () => {} },

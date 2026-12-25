@@ -2546,8 +2546,7 @@ const VERBS: Record<string, Verb> = {
    */
   file: async (ctx, p) => {
     const [sub, target] = p.positionals;
-    if ((sub !== 'read' && sub !== 'list') || (sub === 'read' && !target))
-      throw new UsageError(FILE_USAGE);
+    if ((sub !== 'read' && sub !== 'list') || (sub === 'read' && !target)) throw new UsageError(FILE_USAGE);
     if (sub === 'list' && (has(p, 'from') || has(p, 'lines'))) throw new UsageError(FILE_USAGE);
     const o =
       sub === 'read'

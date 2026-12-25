@@ -25,12 +25,18 @@ function cli(answer: (method: string, params: Record<string, unknown>) => unknow
   const out: string[] = [];
   const err: string[] = [];
   const fetchStub: typeof fetch = async (url, init) => {
-    const body = JSON.parse(String(init?.body ?? '{}')) as { method?: string; params?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body ?? '{}')) as {
+      method?: string;
+      params?: Record<string, unknown>;
+    };
     sent.push({ path: new URL(String(url)).pathname, method: body.method, params: body.params });
     const result = body.method ? answer(body.method, body.params ?? {}) : undefined;
     const json =
       result === undefined ? { ok: false, accepted: false, error: 'stub refuses' } : { ok: true, result };
-    return new Response(JSON.stringify(json), { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify(json), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
   };
   const ctx: AomContext = {
     env: { AOM_IPC_URL: 'http://127.0.0.1:1', AOM_SHIFT_TOKEN: 'token' },
@@ -105,13 +111,15 @@ describe('AOM_LOOSE_WORDS: a word too many is refused', () => {
   });
 
   it('names the first surplus word and the full command path', () => {
-    expect(() => checkLooseWords('ceo', parseArgs(['backlog', 'update', 'B-1', 'B-2', 'B-3'], 'ceo'))).toThrow(
-      'aom ceo backlog update does not take "B-2"',
-    );
+    expect(() =>
+      checkLooseWords('ceo', parseArgs(['backlog', 'update', 'B-1', 'B-2', 'B-3'], 'ceo')),
+    ).toThrow('aom ceo backlog update does not take "B-2"');
     expect(() => checkLooseWords('repair', parseArgs(['status', 'R1'], 'repair'))).toThrow(
       'aom repair status does not take "R1"',
     );
-    expect(() => checkLooseWords('run', parseArgs(['bogus', 'x'], 'run'))).toThrow('aom run bogus does not take "x"');
+    expect(() => checkLooseWords('run', parseArgs(['bogus', 'x'], 'run'))).toThrow(
+      'aom run bogus does not take "x"',
+    );
   });
 
   it('the lookup prefers the longest command path', () => {
@@ -128,7 +136,11 @@ describe('AOM_LOOSE_WORDS: a word too many is refused', () => {
 });
 
 describe('the free-text commands still take free words', () => {
-  const ok = (method: string, params: Record<string, unknown>): unknown => ({ method, params, message: 'Done.' });
+  const ok = (method: string, params: Record<string, unknown>): unknown => ({
+    method,
+    params,
+    message: 'Done.',
+  });
 
   it('devops, devops install', async () => {
     const t = cli(ok);
@@ -141,7 +153,10 @@ describe('the free-text commands still take free words', () => {
   it('test run', async () => {
     const t = cli((m) => (m === 'test.files' ? { runId: 'R-12345678' } : { runs: [] }));
     expect(await t.run('test', 'run', 'a.spec.ts', 'b.spec.ts', 'c.spec.ts', '--no-wait')).toBe(0);
-    expect(t.sent[0]).toMatchObject({ method: 'test.files', params: { files: ['a.spec.ts', 'b.spec.ts', 'c.spec.ts'] } });
+    expect(t.sent[0]).toMatchObject({
+      method: 'test.files',
+      params: { files: ['a.spec.ts', 'b.spec.ts', 'c.spec.ts'] },
+    });
   });
 
   it('git push and git fetch --repo', async () => {
@@ -155,15 +170,24 @@ describe('the free-text commands still take free words', () => {
   it('browser fill and browser type', async () => {
     const t = cli(() => ({ text: 'ok' }));
     expect(await t.run('browser', 'fill', '#q', 'hello', 'big', 'world')).toBe(0);
-    expect(t.sent[0]).toMatchObject({ method: 'browser', params: { op: 'fill', selector: '#q', value: 'hello big world' } });
+    expect(t.sent[0]).toMatchObject({
+      method: 'browser',
+      params: { op: 'fill', selector: '#q', value: 'hello big world' },
+    });
     expect(await t.run('browser', 'type', '#q', 'a', 'b', 'c')).toBe(0);
-    expect(t.sent[1]).toMatchObject({ method: 'browser', params: { op: 'type', selector: '#q', text: 'a b c' } });
+    expect(t.sent[1]).toMatchObject({
+      method: 'browser',
+      params: { op: 'type', selector: '#q', text: 'a b c' },
+    });
   });
 
   it('delegate', async () => {
     const t = cli(() => ({ text: 'done' }));
     expect(await t.run('delegate', 'persona:x', 'write', 'the', 'plan', 'now')).toBe(0);
-    expect(t.sent[0]).toMatchObject({ method: 'delegate.run', params: { target: 'persona:x', task: 'write the plan now' } });
+    expect(t.sent[0]).toMatchObject({
+      method: 'delegate.run',
+      params: { target: 'persona:x', task: 'write the plan now' },
+    });
   });
 
   it('ledger search', async () => {
@@ -262,9 +286,9 @@ describe('parser: values that used to fall out as loose words', () => {
     expect(parseArgs(['ask', '--propose-order', 'P-1,P-2', 'x'], 'consult')).toMatchObject({
       positionals: ['ask', 'x'],
     });
-    expect(parseArgs(['ask', '--propose-order', 'P-1', '--question', 'q'], 'consult').flags.get('propose-order')).toEqual(
-      ['P-1'],
-    );
+    expect(
+      parseArgs(['ask', '--propose-order', 'P-1', '--question', 'q'], 'consult').flags.get('propose-order'),
+    ).toEqual(['P-1']);
   });
 
   it('ceo --decision takes a value; investigation record --decision stays a switch', () => {
@@ -275,9 +299,25 @@ describe('parser: values that used to fall out as loose words', () => {
   it('aom ceo act approve-step --decision approve sends the decision', async () => {
     const t = cli(() => ({ ok: true }));
     expect(
-      await t.run('ceo', 'act', 'approve-step', '--card', 'C-1', '--decision', 'approve', '--reason', 'r', '--confidence', '0.9'),
+      await t.run(
+        'ceo',
+        'act',
+        'approve-step',
+        '--card',
+        'C-1',
+        '--decision',
+        'approve',
+        '--reason',
+        'r',
+        '--confidence',
+        '0.9',
+      ),
     ).toBe(0);
-    expect(t.sent[0]?.params).toMatchObject({ op: 'act', action: 'approve-step', params: { decision: 'approve' } });
+    expect(t.sent[0]?.params).toMatchObject({
+      op: 'act',
+      action: 'approve-step',
+      params: { decision: 'approve' },
+    });
   });
 
   it('consult answer --order FIRST THEN reports the order', async () => {
