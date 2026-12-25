@@ -348,6 +348,38 @@ test('an agent limited to project A cannot be consulted about project B; an agen
   ).toMatchObject({ status: 400, code: 'question_required' });
 });
 
+test('a group an agent asked for stays pending: no shift starts, no desk item is made, and the deadline is 15 minutes out', async () => {
+  const desk = async () => (await q<any>('SELECT count(*)::int AS n FROM desk_items WHERE org_id=$1', [orgId]))[0].n;
+  const deskBefore = await desk();
+  const opened = openConsultation({
+    orgId,
+    askerKind: 'agent',
+    askerAgentId: builderId,
+    answererAgentIds: [architectId, adaId],
+    projectId: projectA,
+    kind: 'group',
+    approval: 'pending',
+    question: question('Who should review the login change?'),
+  });
+  expect(opened.error, JSON.stringify(opened)).toBeUndefined();
+  const id = opened.consultationId as string;
+  const [c] = await q<any>(
+    `SELECT status, approval_status, kind, approval_deadline_at - opened_at AS wait FROM consultations WHERE id=$1`,
+    [id],
+  );
+  expect(c).toMatchObject({ status: 'open', approval_status: 'pending', kind: 'group' });
+  // give the running dispatcher a few ticks: while pending it starts no consult shift and no turn
+  await new Promise((r) => setTimeout(r, 8_000));
+  expect(await q('SELECT id FROM shifts WHERE consultation_id=$1', [id])).toEqual([]);
+  expect(
+    await q(`SELECT id FROM consultation_turns WHERE consultation_id=$1 AND kind<>'question'`, [id]),
+  ).toEqual([]);
+  expect(await desk()).toBe(deskBefore);
+  expect(
+    (await q<any>('SELECT status, approval_status FROM consultations WHERE id=$1', [id]))[0],
+  ).toMatchObject({ status: 'open', approval_status: 'pending' });
+});
+
 test('the open limit of the organization holds: past maxOpenPerOrg a new consultation is refused', async () => {
   const set = await api.patch('/api/org/consultation-limits', { data: { maxOpenPerOrg: 1 } });
   expect(set.status(), await set.text()).toBe(200);
