@@ -1,7 +1,7 @@
 import type { ThreadMessageDto } from '@aom/shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { MessageList } from '../components/chat/MessageList.tsx';
+import { MessageList, notAnsweredReason } from '../components/chat/MessageList.tsx';
 
 const THREAD = '0192f3a0-0000-7000-8000-0000000000c2';
 let n = 0;
@@ -51,6 +51,8 @@ describe('a message that was not answered', () => {
     expect(screen.getByText('What is on the board?')).toBeInTheDocument();
     expect(screen.getAllByTestId('chat-message')).toHaveLength(1);
     expect(screen.getByTestId('chat-not-answered')).toHaveTextContent('This message was not answered');
+    // the reason of the failure is shown with the notice (from the marker, so it survives a reload)
+    expect(screen.getByTestId('chat-not-answered-reason')).toHaveTextContent('claude exited with code 1');
     fireEvent.click(screen.getByTestId('chat-send-again'));
     expect(onResend).toHaveBeenCalledTimes(1);
     expect(onResend.mock.calls[0]?.[0]).toMatchObject({ id: owner.id, body: 'What is on the board?' });
@@ -65,6 +67,31 @@ describe('a message that was not answered', () => {
     expect(screen.getByTestId('chat-sent-again')).toHaveTextContent('Sent again');
     expect(screen.queryByTestId('chat-send-again')).toBeNull();
     expect(screen.getAllByText('Summarize the week')).toHaveLength(2);
+  });
+
+  it('shows the reason in words the owner can act on, and nothing when the marker has no reason', () => {
+    const owner = msg('user', 'Plan the release');
+    const marker = msg('system', 'This message was not answered.', {
+      notAnswered: { messageId: owner.id, reason: 'account_unavailable' },
+    });
+    const { unmount } = list([owner, marker], vi.fn());
+    expect(screen.getByTestId('chat-not-answered-reason')).toHaveTextContent(
+      /AI account this project chose is not available/,
+    );
+    unmount();
+    const bare = msg('system', 'This message was not answered.', { notAnswered: { messageId: owner.id } });
+    list([owner, bare], vi.fn());
+    expect(screen.getByTestId('chat-not-answered')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-not-answered-reason')).toBeNull();
+  });
+
+  it('notAnsweredReason drops an empty or "cancelled" reason and keeps the text of any other', () => {
+    expect(notAnsweredReason(undefined)).toBeUndefined();
+    expect(notAnsweredReason('cancelled')).toBeUndefined();
+    expect(notAnsweredReason('busy')).toContain('still answering');
+    expect(notAnsweredReason('The Claude login on this workstation has expired')).toBe(
+      'The Claude login on this workstation has expired',
+    );
   });
 
   it('waits while a reply is written, and shows a marker whose message is not loaded as a plain line', () => {

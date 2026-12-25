@@ -130,7 +130,13 @@ export function UserBubble({
   /** Ada gave up on this message (a key's chat): shown always, not only on hover. */
   failed?: boolean;
   /** The reply to this message was cut off and not retried (or the retry failed too): shown always, with "Send again". */
-  notAnswered?: { resent: boolean; onResend?: (() => void) | undefined; disabled?: boolean | undefined };
+  notAnswered?: {
+    resent: boolean;
+    /** Why the turn was cut off (from the marker in the thread, so it is still there after a reload). */
+    reason?: string | undefined;
+    onResend?: (() => void) | undefined;
+    disabled?: boolean | undefined;
+  };
   testId?: string;
 }) {
   return (
@@ -167,6 +173,14 @@ export function UserBubble({
               </Button>
             )
           )}
+        </span>
+      )}
+      {notAnswered?.reason && (
+        <span
+          data-testid="chat-not-answered-reason"
+          className="text-right text-[11px] text-muted [overflow-wrap:anywhere]"
+        >
+          {notAnswered.reason}
         </span>
       )}
       <span className="flex items-center gap-1.5 text-[11px] text-subtle md:opacity-0 md:transition-opacity md:group-hover:opacity-100">

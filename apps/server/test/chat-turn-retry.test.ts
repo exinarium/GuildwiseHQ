@@ -48,6 +48,12 @@ const hangUp = async () => {
   r?.close();
   await until(async () => !w.t.app.ctx.services.runners.isOnline(w.workstationId), 3000, 'runner offline');
 };
+/** The server forgets its in-memory turns, as a restart does: what it knows of them comes from ceo_turns alone. */
+const forget = () => {
+  const relay = w.t.app.ctx.services.chat as any;
+  relay.inflight.clear();
+  relay.byThread.clear();
+};
 /** The messages of the thread from the one with this body on. */
 const after = (list: any[], body: string) => list.slice(list.findIndex((m) => m.body === body));
 const starts = (message: string) => (r?.of('chat.start') ?? []).filter((f: any) => f.message === message);
@@ -156,6 +162,7 @@ describe('a CEO turn cut off without an answer', () => {
     const first = (await r?.waitFor('chat.start', (f: any) => f.message === 'Are you there?')) as any;
     await hangUp();
     // the server forgets its in-memory turn (as after a restart): the facts come from ceo_turns
+    forget();
     await connect(RESTRICTED);
     const retry = (await r?.waitFor('chat.start', (f: any) => f.message === 'Are you there?')) as any;
     expect(retry.chatId).not.toBe(first.chatId);
@@ -171,6 +178,7 @@ describe('a CEO turn cut off without an answer', () => {
     const first = (await r?.waitFor('chat.start', (f: any) => f.message === 'Clean my downloads')) as any;
     await until(async () => (await turn(first.chatId)).local_tools === true, 5000, 'local tools');
     await hangUp();
+    forget();
     await connect(FULL_POWER);
     await until(async () => (await turn(first.chatId)).not_answered === true, 5000, 'not answered');
     await r?.barrier();
@@ -179,6 +187,34 @@ describe('a CEO turn cut off without an answer', () => {
       'Clean my downloads',
       NOTICE,
     ]);
+  });
+
+  it('a restricted turn that acted and is then lost in a restart is not retried; the action is not run twice', async () => {
+    await connect(RESTRICTED);
+    send('Make a task for the restart');
+    const first = (await r?.waitFor(
+      'chat.start',
+      (f: any) => f.message === 'Make a task for the restart',
+    )) as any;
+    expect(
+      (await ceo(r as FakeRunner, first.chatId, { op: 'task', sub: 'create', title: 'after the restart' }))
+        .ok,
+    ).toBe(true);
+    const before = await turn(first.chatId);
+    expect(before).toMatchObject({ local_tools: false });
+    expect(before.acted_at).toBeTruthy();
+    await hangUp();
+    forget();
+    await connect(RESTRICTED);
+    await until(async () => (await turn(first.chatId)).not_answered === true, 5000, 'not answered');
+    await r?.barrier();
+    // the reconnected runner is not asked again
+    expect(starts('Make a task for the restart')).toHaveLength(0);
+    expect(await turn(first.chatId)).toMatchObject({ status: 'failed', retried_by: null });
+    expect(await q(`SELECT 1 FROM ceo_tasks WHERE title='after the restart'`)).toHaveLength(1);
+    const list = after(await messages(), 'Make a task for the restart');
+    expect(list.map((m) => m.body)).toEqual(['Make a task for the restart', NOTICE]);
+    expect(list[1].data.notAnswered).toMatchObject({ messageId: list[0].id, turnId: first.chatId });
   });
 });
 
