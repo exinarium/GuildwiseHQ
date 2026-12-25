@@ -859,6 +859,17 @@ describe('codex command and profile', () => {
     codexReadPaths: ['/opt/codex'],
   };
 
+  it('GWP-710 guard: no path that covers CODEX_HOME is writable, so a session cannot leave config, hooks or rules there', () => {
+    const codexHome = codexHomeOf({ configDir: '/runner/agents/a/claude' });
+    const fs = codexFilesystem(profileBase) as Record<string, string>;
+    const covers = Object.entries(fs).filter(
+      ([p]) => p.startsWith('/') && (codexHome === p || codexHome.startsWith(`${p.replace(/\/\*\*$/, '')}/`)),
+    );
+    expect(covers.filter(([, a]) => a === 'write')).toEqual([]);
+    // and neither the profile nor anything it names marks a project as trusted (the project layers stay disabled)
+    expect(JSON.stringify(codexPermissions(profileBase))).not.toMatch(/trust_level|"projects"/);
+  });
+
   it('grants a deny-by-default filesystem: the private home, the worktree, named read-only folders, nothing else', () => {
     const fs = codexFilesystem({ ...profileBase, addDirs: ['/vault/proj'], readDirs: ['/refs/repo'] });
     expect(fs[':minimal']).toBe('read');

@@ -54,7 +54,9 @@ const merge = (a: Record<string, any>, b: Record<string, any>): Record<string, a
  * GWP-710: the user layer with the workspace layer (`<cwd>/.gemini/settings.json` as the box shows it) on top, in the CLI's
  * order (user < workspace).
  */
-export function effectiveSettingsWithWorkspace(l: Pick<HarnessLaunch, 'sandbox' | 'cmd'>): Record<string, any> {
+export function effectiveSettingsWithWorkspace(
+  l: Pick<HarnessLaunch, 'sandbox' | 'cmd'>,
+): Record<string, any> {
   return merge(effectiveSettings(l), readJson(viewOf(l, join(l.sandbox.cwd, '.gemini', 'settings.json'))));
 }
 

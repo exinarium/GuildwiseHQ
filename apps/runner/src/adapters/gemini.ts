@@ -303,7 +303,8 @@ export const GEMINI_STALE_WRITE_MS = 10 * 60_000;
 function lockedDataKind(name: string): 'dir' | 'file' | undefined {
   for (const base of GEMINI_LOCKED_DATA) {
     if (name === `${base}.lock`) return 'dir';
-    if (name.startsWith(`${base}.`) && /^[A-Za-z0-9_-]+\.tmp$/.test(name.slice(base.length + 1))) return 'file';
+    if (name.startsWith(`${base}.`) && /^[A-Za-z0-9_-]+\.tmp$/.test(name.slice(base.length + 1)))
+      return 'file';
   }
   return undefined;
 }
@@ -399,8 +400,7 @@ export function assertGeminiHomeOverlays(ghome: string): string[] {
   const o = geminiHomeOverlays(ghome);
   const check = (p: string, dir: boolean): void => {
     const st = lstatOrUndefined(p);
-    if (!st || (dir ? !st.isDirectory() : !st.isFile()))
-      throw new Error(`gemini_home_overlay_missing: ${p}`);
+    if (!st || (dir ? !st.isDirectory() : !st.isFile())) throw new Error(`gemini_home_overlay_missing: ${p}`);
   };
   for (const d of o.dirs) check(d, true);
   for (const f of o.files) check(f, false);
@@ -423,12 +423,18 @@ export function geminiWorkspaceMasks(
   cwd: string,
   ownDir: string,
 ): { fileBinds: Array<{ src: string; dest: string }>; maskDirs: string[]; present: string[] } {
-  const out = { fileBinds: [] as Array<{ src: string; dest: string }>, maskDirs: [] as string[], present: [] as string[] };
+  const out = {
+    fileBinds: [] as Array<{ src: string; dest: string }>,
+    maskDirs: [] as string[],
+    present: [] as string[],
+  };
   const ws = join(cwd, '.gemini');
   const top = lstatOrUndefined(ws);
   if (!top) return out;
   if (top.isSymbolicLink())
-    throw new Error(`gemini_workspace_config_link: ${ws} is a link; the Gemini CLI would load configuration through it`);
+    throw new Error(
+      `gemini_workspace_config_link: ${ws} is a link; the Gemini CLI would load configuration through it`,
+    );
   // a file named .gemini: the CLI loads nothing from it
   if (!top.isDirectory()) return out;
   const entry = (name: string, dir: boolean): Stats | undefined => {
@@ -436,7 +442,9 @@ export function geminiWorkspaceMasks(
     const st = lstatOrUndefined(p);
     if (!st) return undefined;
     if (st.isSymbolicLink())
-      throw new Error(`gemini_workspace_config_link: ${p} is a link; the Gemini CLI would load configuration through it`);
+      throw new Error(
+        `gemini_workspace_config_link: ${p} is a link; the Gemini CLI would load configuration through it`,
+      );
     if (dir ? !st.isDirectory() : !st.isFile())
       throw new Error(`gemini_workspace_config_kind: ${p} is not a ${dir ? 'folder' : 'file'}`);
     out.present.push(p);
@@ -1951,9 +1959,7 @@ export class GeminiAdapter implements RuntimeAdapter {
         ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
         // GWP-698 (bubblewrap): the session's own settings, read-only at the user file's path in this box only; GWP-710: the
         // repository's settings and .env behind read-only stand-ins
-        ...(seatbelt
-          ? {}
-          : { fileBinds: [{ src: home.userSettingsFile, dest: userFile }, ...ws.fileBinds] }),
+        ...(seatbelt ? {} : { fileBinds: [{ src: home.userSettingsFile, dest: userFile }, ...ws.fileBinds] }),
         ...(ws.maskDirs.length ? { maskDirs: ws.maskDirs } : {}),
       },
       // Both modes: a key session leaves the agent's login copy in place, so its shell must not see it either.
