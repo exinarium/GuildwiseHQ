@@ -34,6 +34,7 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { CodexLatch, codexResponseGate, type GateLedger } from '../box/codex-exec-gate.ts';
+import { KEEP_NOTHING } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { stripShellStartupEnv } from '../box/guard-shell.ts';
 import {
@@ -711,6 +712,8 @@ export function buildCodexHarnessCommand(
     ['sandbox_mode', 'danger-full-access'],
     ['shell_environment_policy', { inherit: 'none', set: i.shellEnv }],
     ['allow_login_shell', false],
+    // GWP-654: no notify command, whatever a config file says (Codex 0.163 and 0.180 accept it under --strict-config)
+    ['notify', []],
     ['web_search', i.web ? 'live' : 'disabled'],
     ['cli_auth_credentials_store', 'file'],
     ['analytics', { enabled: false }],
@@ -1466,6 +1469,8 @@ export class CodexAdapter implements RuntimeAdapter {
       boxMissing: (agent) => this.boxMissing(agent),
       guardShellEnv: () => this.devopsEnv(),
       modelRoute: (input) => this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId }),
+      // GWP-654: nothing survives a start (CODEX_HOME is rebuilt below and removed at exit anyway)
+      keepState: () => KEEP_NOTHING,
       command: (o) => {
         const codexHome = join(o.configDir, 'codex');
         rmSync(codexHome, { recursive: true, force: true });

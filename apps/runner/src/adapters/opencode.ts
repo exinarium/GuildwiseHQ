@@ -16,7 +16,7 @@ import {
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { boxConfigDir } from '../box/config-dir.ts';
+import { boxConfigDir, KEEP_NOTHING, type KeepRule } from '../box/config-dir.ts';
 import {
   type BoxDockerGate,
   boxGrantLines,
@@ -388,6 +388,8 @@ export interface OpencodeCommandInput {
   /** The inline config (`OPENCODE_CONFIG_CONTENT`). */
   configContent: Record<string, unknown>;
   ohome: string;
+  /** GWP-654 (DevOps box): `XDG_CONFIG_HOME` in the runner's read-only folder (absent: `<ohome>/config`). */
+  configHome?: string;
 }
 
 /** An opencode session id: `ses_` and letters and digits. */
@@ -403,7 +405,7 @@ export function buildOpencodeCommand(
   if (i.resumeSessionId && OPENCODE_SESSION_ID.test(i.resumeSessionId))
     args.push('--session', i.resumeSessionId);
   const env = agentEnv(i.sessionEnv, {}, parent, {
-    XDG_CONFIG_HOME: join(i.ohome, 'config'),
+    XDG_CONFIG_HOME: i.configHome ?? join(i.ohome, 'config'),
     XDG_DATA_HOME: join(i.ohome, 'data'),
     XDG_CACHE_HOME: join(i.ohome, 'cache'),
     XDG_STATE_HOME: join(i.ohome, 'state'),
@@ -422,6 +424,52 @@ export function buildOpencodeCommand(
 }
 
 // ------------------------------------------------------------------------------------------------ DevOps safety box
+
+/** opencode's data folder inside a box config dir (`XDG_DATA_HOME/opencode`). */
+const OPENCODE_DATA = ['opencode', 'data', 'opencode'];
+/** The session store opencode resumes from: its database (and the database's journal files). */
+const OPENCODE_SESSION_DB = /^opencode\.db(-wal|-shm)?$/;
+
+/**
+ * GWP-654: what of a DevOps box's config dir survives a start on opencode: only the session store (`opencode.db` and its
+ * journal, or an older `storage/` tree) when a session is resumed. Never `bin/` (tools opencode runs), `snapshot/` or
+ * `repos/` (git repos opencode runs git in), plugins, tools, sign-in files, or anything under the config, cache or state
+ * folders or the box home.
+ */
+export function opencodeBoxKeepState(resume?: string): KeepRule {
+  if (!resume || !OPENCODE_SESSION_ID.test(resume)) return KEEP_NOTHING;
+  const underData = (rel: readonly string[]) => OPENCODE_DATA.every((x, n) => rel[n] === x);
+  return (rel, isFile) => {
+    if (rel.length <= OPENCODE_DATA.length)
+      return !isFile && OPENCODE_DATA.slice(0, rel.length).every((x, n) => rel[n] === x);
+    if (!underData(rel)) return false;
+    const name = rel[OPENCODE_DATA.length] as string;
+    if (name === 'storage') return isFile ? rel.length > OPENCODE_DATA.length + 1 : true;
+    return isFile && rel.length === OPENCODE_DATA.length + 1 && OPENCODE_SESSION_DB.test(name);
+  };
+}
+
+/**
+ * GWP-654: the keys of the box's inline config (the highest layer the runner controls) that close what could make opencode
+ * run a command of its own: the bash tool's shell is the box's bash (the guard shell where the box has one), no MCP server,
+ * formatter, language server or plugin, and no snapshot git repos. Each key is checked against opencode's config schema.
+ */
+export function opencodeBoxPins(shell: string): Record<string, unknown> {
+  return { shell, mcp: {}, formatter: false, lsp: false, plugin: [], snapshot: false };
+}
+
+/**
+ * GWP-654: the `.gitignore` opencode writes in its global config folder at its start when the file is not there (its own
+ * content, one name per line). The runner writes it into the box's read-only config folder first: opencode stops when it
+ * cannot write it.
+ */
+export const OPENCODE_CONFIG_GITIGNORE = [
+  'node_modules',
+  'package.json',
+  'package-lock.json',
+  'bun.lock',
+  '.gitignore',
+].join('\n');
 
 type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>;
 
@@ -1036,12 +1084,19 @@ export class OpencodeAdapter implements RuntimeAdapter {
           shellTools: ['bash'],
         };
       },
+      keepState: (resume) => opencodeBoxKeepState(resume),
       command: (o) => {
         const input = o.input;
         const used = this.providerOf(input.agent.model, input.orgId, input.account);
         const ohome = join(o.configDir, 'opencode');
-        for (const x of ['config', 'data', 'cache', 'state'].map((y) => join(ohome, y)))
+        for (const x of ['data', 'cache', 'state'].map((y) => join(ohome, y)))
           mkdirSync(x, { recursive: true, mode: 0o700 });
+        // GWP-654: the global config folder is the runner's, empty and read-only in the box: no config file, plugin, tool,
+        // agent or command folder can be planted there. opencode needs its `opencode` folder to exist and writes a `.gitignore`
+        // in it at its start unless that file is there with its content: the runner writes it first, so the folder stays read-only
+        const configHome = join(o.roDir, 'opencode-config');
+        mkdirSync(join(configHome, 'opencode'), { recursive: true, mode: 0o700 });
+        writeFileAtomic(join(configHome, 'opencode', '.gitignore'), OPENCODE_CONFIG_GITIGNORE);
         const agentsFile = join(o.configDir, 'AGENTS.md');
         writeFileAtomic(agentsFile, o.instructions);
         const cmd = buildOpencodeCommand(
@@ -1061,8 +1116,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
               share: 'disabled',
               permission: opencodeBoxPermission(input.agent.permissions, input.agent.roleKey),
               instructions: [agentsFile],
+              // GWP-654: the box's bash (the guard shell where the box has one: harness-session sets SHELL the same)
+              ...opencodeBoxPins('/bin/bash'),
             },
             ohome,
+            configHome,
           },
           this.cfg,
           this.parentEnv(),

@@ -1217,6 +1217,15 @@ describe('codex in the runner harness sandbox: the command', () => {
     expect(configs(bad.args).some((x) => x.startsWith('model_reasoning_effort'))).toBe(false);
   });
 
+  it('GWP-654: sets no notify command, whatever a config file says, in login, key and resumed starts', () => {
+    const id = '0190bbbb-1111-7222-8333-444455556666';
+    for (const over of [{}, { auth: 'key' }, { resumeSessionId: id }]) {
+      const cmd = buildCodexHarnessCommand(input(over), cfg, { PATH: '/usr/bin' });
+      expect(configs(cmd.args)).toContain('notify=[]');
+      expect(cmd.args).toContain('--strict-config');
+    }
+  });
+
   it('writes the execpolicy rules without the "run aom outside the sandbox" exception, keeping the denied prefixes', () => {
     const native = codexRules(PERMS, 'builder');
     expect(native).toContain('prefix_rule(pattern=["aom"], decision="allow")');
