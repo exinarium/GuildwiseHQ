@@ -102,6 +102,9 @@ describe('outgoing webhooks', () => {
       }),
     );
     await fanOutWebhooks(w.t.app.ctx);
+    // A pass started earlier may have made its last claim before these deliveries existed and still be finishing: a
+    // kick would return that pass. Let it end, then run a pass that starts after the fan-out.
+    await kickWebhookSender(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
     const rows = await q(`SELECT * FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='card.moved'`, [
       id,
@@ -615,6 +618,9 @@ describe('outgoing webhooks: Ada events', () => {
     hits = [];
     answer = 200;
     await fanOutWebhooks(w.t.app.ctx);
+    // A pass started earlier may have made its last claim before these deliveries existed and still be finishing: a
+    // kick would return that pass. Let it end, then run a pass that starts after the fan-out.
+    await kickWebhookSender(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
     const hit = hits.find((h) => h.headers['x-guildwise-event'] === 'ada.report_posted');
     expect(hit).toBeTruthy();
