@@ -33,6 +33,7 @@ test.beforeAll(async () => {
   api = await apiAs(OWNER.email, OWNER.password);
   orgId = (await (await api.get('/api/org')).json()).id as string;
   const [a] = await q<{ id: string }>('SELECT id FROM agents WHERE org_id=$1 LIMIT 1', [orgId]);
+  if (!a) throw new Error('the organization has no agent to ask from');
   asker = a.id;
   for (let i = 0; i < 7; i++) {
     const id = randomUUID();
