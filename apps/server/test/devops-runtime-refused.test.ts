@@ -308,10 +308,10 @@ describe('the DevOps engineer moves to a runtime that can do the work', () => {
 
     // GWP-650: the workstation reports the box-only runtime (Codex on a proven version); set without a report frame, which
     // would realign the engineer
-    await q(
-      `UPDATE workstations SET runtimes = COALESCE(runtimes, '[]'::jsonb) || $2::jsonb WHERE id=$1`,
-      [w.workstationId, JSON.stringify([{ id: boxOnly, version: '0.163.0', available: true, capabilities: [] }])],
-    );
+    await q(`UPDATE workstations SET runtimes = COALESCE(runtimes, '[]'::jsonb) || $2::jsonb WHERE id=$1`, [
+      w.workstationId,
+      JSON.stringify([{ id: boxOnly, version: '0.163.0', available: true, capabilities: [] }]),
+    ]);
     // the owner's edit path: a runtime that does box work but no scan
     await ok<any>(
       w.t.req('PATCH', `/api/agents/${agentId}`, {

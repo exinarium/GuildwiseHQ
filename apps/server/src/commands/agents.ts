@@ -256,9 +256,9 @@ export function assertRuntimeFitsRole(
  * reports without a version, reads as unreadable (null): deny by default.
  */
 export function reportedEnv(runtimes: unknown, runtimeId: string): RuntimeEnvironment {
-  const report = (Array.isArray(runtimes) ? (runtimes as Array<{ id?: unknown; version?: unknown }>) : []).find(
-    (r) => r?.id === runtimeId,
-  );
+  const report = (
+    Array.isArray(runtimes) ? (runtimes as Array<{ id?: unknown; version?: unknown }>) : []
+  ).find((r) => r?.id === runtimeId);
   return { runtimeVersion: typeof report?.version === 'string' ? report.version : null };
 }
 

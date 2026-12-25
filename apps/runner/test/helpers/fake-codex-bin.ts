@@ -7,7 +7,10 @@ import { join } from 'node:path';
  * --version` prints `codex-cli <version>` (the runner reads the version from the binary itself, as it does from the real one);
  * with `null` it fails, so the version cannot be read. Any other call exits 0, as `/usr/bin/true` did.
  */
-export function fakeCodexBin(version: string | null, output = `codex-cli ${version}`): { path: string; real: string } {
+export function fakeCodexBin(
+  version: string | null,
+  output = `codex-cli ${version}`,
+): { path: string; real: string } {
   const dir = mkdtempSync(join(tmpdir(), 'fake-codex-'));
   const path = join(dir, 'codex');
   const answer = version === null ? 'exit 3' : `printf '%s\\n' '${output}'`;

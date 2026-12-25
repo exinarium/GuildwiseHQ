@@ -429,7 +429,8 @@ const UNPROVEN = (v: string) =>
   new RegExp(
     `Codex ${v.replace(/\./g, '\\.')} is installed here, but DevOps runs only on Codex 0\\.163\\.0 and 0\\.180\\.0`,
   );
-const UNKNOWN = /the Codex version here is unknown \(the runner could not read it\), but DevOps runs only on Codex 0\.163\.0 and 0\.180\.0/;
+const UNKNOWN =
+  /the Codex version here is unknown \(the runner could not read it\), but DevOps runs only on Codex 0\.163\.0 and 0\.180\.0/;
 
 describe('GWP-650: DevOps on Codex only on the proven versions', () => {
   it('the version token is the whole word after codex-cli on the first line, nothing else', () => {
@@ -457,7 +458,8 @@ describe('GWP-650: DevOps on Codex only on the proven versions', () => {
     const covered = guardShellPaths();
     const bash = covered[0] as string;
     expect(CODEX_DEVOPS_PROVEN_VERSIONS).toEqual(['0.163.0', '0.180.0']);
-    for (const v of ['0.163.0', '0.180.0']) expect(codexShellCoverage(bash, covered, realShellPath(), v)).toBeNull();
+    for (const v of ['0.163.0', '0.180.0'])
+      expect(codexShellCoverage(bash, covered, realShellPath(), v)).toBeNull();
     for (const v of ['0.162.0', '0.170.0', '0.181.0', '0.163.0-alpha.1'])
       expect(codexShellCoverage(bash, covered, realShellPath(), v)).toMatch(UNPROVEN(v));
     for (const v of ['', null, undefined, 'garbage'])
@@ -466,26 +468,32 @@ describe('GWP-650: DevOps on Codex only on the proven versions', () => {
     expect(codexShellCoverage('/usr/bin/zsh', covered, realShellPath(), '0.163.0')).toMatch(/make bash/);
   });
 
-  it.each(['0.163.0', '0.180.0'])('Codex %s: a request, outer work, a scan, release prep and a chat start', async (v) => {
-    const bin = fakeCodexBin(v);
-    const w = await world('codex', { codexBin: () => bin });
-    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({ harness: true, runtimeVersion: v });
-    expect(w.adapter.guardShellMissing?.()).toBeNull();
-    await w.start({ boxRequestId: 'req1', devopsBox: true });
-    await w.start({ boxRequestId: 'req2', devopsBox: false });
-    const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
-    await w.start({ boxRequestId: 'r', devopsBox: true, devopsGuard: { ...guard, readOnlyScan: true } });
-    const clone = join(w.t, 'clone');
-    mkdirSync(clone, { recursive: true });
-    await w.start({
-      kind: 'release_prep',
-      boxRequestId: 'prep-s1',
-      releasePrepBox: { worktree: w.cwd, clone },
-      devopsGuard: { ...guard, shiftKind: 'release_prep', noPush: true },
-    });
-    await w.chat({ devopsBox: true });
-    expect(w.launches).toHaveLength(5);
-  });
+  it.each(['0.163.0', '0.180.0'])(
+    'Codex %s: a request, outer work, a scan, release prep and a chat start',
+    async (v) => {
+      const bin = fakeCodexBin(v);
+      const w = await world('codex', { codexBin: () => bin });
+      expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({
+        harness: true,
+        runtimeVersion: v,
+      });
+      expect(w.adapter.guardShellMissing?.()).toBeNull();
+      await w.start({ boxRequestId: 'req1', devopsBox: true });
+      await w.start({ boxRequestId: 'req2', devopsBox: false });
+      const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
+      await w.start({ boxRequestId: 'r', devopsBox: true, devopsGuard: { ...guard, readOnlyScan: true } });
+      const clone = join(w.t, 'clone');
+      mkdirSync(clone, { recursive: true });
+      await w.start({
+        kind: 'release_prep',
+        boxRequestId: 'prep-s1',
+        releasePrepBox: { worktree: w.cwd, clone },
+        devopsGuard: { ...guard, shiftKind: 'release_prep', noPush: true },
+      });
+      await w.chat({ devopsBox: true });
+      expect(w.launches).toHaveLength(5);
+    },
+  );
 
   it.each([
     ['0.170.0', UNPROVEN('0.170.0')],
@@ -513,7 +521,10 @@ describe('GWP-650: DevOps on Codex only on the proven versions', () => {
         throw new Error('could not start codex: not found');
       },
     });
-    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({ harness: true, runtimeVersion: null });
+    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({
+      harness: true,
+      runtimeVersion: null,
+    });
     await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(UNKNOWN);
     expect(w.launches).toHaveLength(0);
   });
@@ -572,8 +583,11 @@ describe('GWP-509: Codex in its own sandbox and its login shell', () => {
   });
 
   it('a login shell the guard shell does not cover: outer work, scans and release prep refused; the inner box runs', async () => {
-    const w = await world('codex', { coverage: codexShellCoverage('/usr/bin/zsh', [], '/bin/bash', '0.163.0') });
-    const zsh = /^codex_role_refused: DevOps needs its approval ceiling, which cannot be held here: .*make bash/;
+    const w = await world('codex', {
+      coverage: codexShellCoverage('/usr/bin/zsh', [], '/bin/bash', '0.163.0'),
+    });
+    const zsh =
+      /^codex_role_refused: DevOps needs its approval ceiling, which cannot be held here: .*make bash/;
     await expect(w.start({ boxRequestId: 'r', devopsBox: false })).rejects.toThrow(zsh);
     const guard = { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] };
     await expect(

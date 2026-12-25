@@ -176,7 +176,10 @@ describe('GWP-650: alignDevopsRuntime and the Codex version', () => {
 
   it('a proven Codex can be the target of a move; an unproven one is not chosen over another accepted runtime', async () => {
     await setAgent('claude-code', 'opus', 'high');
-    await alignDevopsRuntime(ctx(), w.workstationId, [rt('claude-code', false), rt('codex', true, { version: '0.180.0' })]);
+    await alignDevopsRuntime(ctx(), w.workstationId, [
+      rt('claude-code', false),
+      rt('codex', true, { version: '0.180.0' }),
+    ]);
     expect((await agentNow()).runtime).toBe('codex');
     await setAgent('claude-code', 'opus', 'high');
     await alignDevopsRuntime(ctx(), w.workstationId, [

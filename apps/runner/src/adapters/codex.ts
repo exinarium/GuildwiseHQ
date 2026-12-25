@@ -1276,7 +1276,8 @@ export class CodexAdapter implements RuntimeAdapter {
     if (probe) return probe;
     return (
       this.host.shellCoverage ??
-      (() => codexShellCoverage(userInfo().shell ?? '', guardShellPaths(), realShellPath(), this.devopsVersion()))
+      (() =>
+        codexShellCoverage(userInfo().shell ?? '', guardShellPaths(), realShellPath(), this.devopsVersion()))
     )();
   }
 

@@ -81,7 +81,11 @@ describe('path-limited edit on every runtime', () => {
       expect(devops).toBeNull();
       if (runtime === CODEX_RUNTIME)
         expect(
-          runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() }, { runtimeVersion: '0.170.0' }),
+          runtimeRoleProblem(
+            runtime,
+            { roleKey: 'devops', permissions: perms() },
+            { runtimeVersion: '0.170.0' },
+          ),
         ).toMatch(/Codex 0\.170\.0 is installed here/);
       if (runtime === CODEX_RUNTIME)
         expect(

@@ -506,7 +506,8 @@ export function codexResponseGate(o: {
       const name = typeof it.name === 'string' ? it.name : '';
       const ns = it.namespace;
       const label = (name || 'a tool').slice(0, 60);
-      if (ns !== undefined && typeof ns !== 'string') return { refuse: `the call to ${label} has a bad namespace`, what };
+      if (ns !== undefined && typeof ns !== 'string')
+        return { refuse: `the call to ${label} has a bad namespace`, what };
       if (!offered.has(`${ns ?? ''}/${name}`))
         return {
           refuse:

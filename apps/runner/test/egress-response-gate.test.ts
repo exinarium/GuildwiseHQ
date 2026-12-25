@@ -233,14 +233,19 @@ describe('startEgressProxy with a responseGate route', () => {
 });
 
 describe('GWP-650: gatedResponse keeps the upstream status', () => {
-  const ERR = sse('response.failed', { response: { status: 'failed', error: { code: 'rate_limit', message: 'slow down' } } });
-  it.each([400, 403, 429, 500])('an event-stream error %i reaches the box with its status and its body', async (status) => {
-    const up = await upstream([ERR], 'text/event-stream', status);
-    const x = newGate();
-    const r = await post(await gateProxy(up.port, () => x.g, true));
-    expect(r.status).toBe(status);
-    expect(r.body).toBe(ERR);
+  const ERR = sse('response.failed', {
+    response: { status: 'failed', error: { code: 'rate_limit', message: 'slow down' } },
   });
+  it.each([400, 403, 429, 500])(
+    'an event-stream error %i reaches the box with its status and its body',
+    async (status) => {
+      const up = await upstream([ERR], 'text/event-stream', status);
+      const x = newGate();
+      const r = await post(await gateProxy(up.port, () => x.g, true));
+      expect(r.status).toBe(status);
+      expect(r.body).toBe(ERR);
+    },
+  );
   it('a 429 event stream with a refused tool call keeps 429 and ends with response.failed', async () => {
     const up = await upstream([call(BAD)], 'text/event-stream', 429);
     const x = newGate();
@@ -273,7 +278,11 @@ describe('GWP-650: gatedResponse keeps the upstream status', () => {
 });
 
 /** A started proxy with one Codex-filtered, gated route to `upPort`, or undefined where unix sockets are refused. */
-async function codexRoute(upPort: number, gateOf: NonNullable<EgressRoute['responseGate']>, latch: CodexLatch) {
+async function codexRoute(
+  upPort: number,
+  gateOf: NonNullable<EgressRoute['responseGate']>,
+  latch: CodexLatch,
+) {
   const socketPath = join(mkdtempSync(join(tmpdir(), 'aom-rg-')), 'p.sock');
   const started = await startEgressProxy({
     socketPath,
@@ -317,24 +326,31 @@ async function codexRoute(upPort: number, gateOf: NonNullable<EgressRoute['respo
 }
 
 describe('GWP-650: startEgressProxy with a gated route', () => {
-  it.for([400, 403, 429, 500])('upstream %i (JSON or event stream) reaches the box with the same status and body', async (status, ctx) => {
-    for (const [ct, body] of [
-      ['application/json', '{"error":{"message":"x"}}'],
-      ['text/event-stream', sse('response.failed', { response: { status: 'failed' } })],
-    ] as const) {
-      const up = await upstream([body], ct, status);
-      const latch = new CodexLatch();
-      const r = await codexRoute(up.port, () => codexResponseGate({ ledger: { gated: () => {}, refused: () => {} }, latch }), latch);
-      if (!r) return ctx.skip();
-      try {
-        const got = await r.send({ model: 'm', input: 'hi' });
-        expect(got.status).toBe(status);
-        expect(got.body).toBe(body);
-      } finally {
-        await r.proxy.close();
+  it.for([400, 403, 429, 500])(
+    'upstream %i (JSON or event stream) reaches the box with the same status and body',
+    async (status, ctx) => {
+      for (const [ct, body] of [
+        ['application/json', '{"error":{"message":"x"}}'],
+        ['text/event-stream', sse('response.failed', { response: { status: 'failed' } })],
+      ] as const) {
+        const up = await upstream([body], ct, status);
+        const latch = new CodexLatch();
+        const r = await codexRoute(
+          up.port,
+          () => codexResponseGate({ ledger: { gated: () => {}, refused: () => {} }, latch }),
+          latch,
+        );
+        if (!r) return ctx.skip();
+        try {
+          const got = await r.send({ model: 'm', input: 'hi' });
+          expect(got.status).toBe(status);
+          expect(got.body).toBe(body);
+        } finally {
+          await r.proxy.close();
+        }
       }
-    }
-  });
+    },
+  );
 
   it('the gate gets the request as sent: a code-mode call without a namespace is refused and nothing more goes upstream', async (ctx) => {
     const item = { type: 'function_call', call_id: 'f1', name: 'exec_command', arguments: '{"cmd":"ls"}' };

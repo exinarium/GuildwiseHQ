@@ -131,14 +131,21 @@ describe('codex profile: the real Codex 0.163 / 0.180 request shape (namespaces)
       { type: 'namespace', name: 'y', tools: 'not a list' },
       { type: 'namespace', tools: [WAIT] },
     ]) {
-      const r = run(req([other, { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] }]));
+      const r = run(
+        req([other, { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] }]),
+      );
       expect(r).toHaveProperty('body');
-      expect(tools(r)).toEqual([{ type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] }]);
+      expect(tools(r)).toEqual([
+        { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] },
+      ]);
     }
     // the same at the top level of the request
     const top = run({
       model: 'm',
-      tools: [{ type: 'namespace', name: 'clock', tools: [fn('sleep')] }, { type: 'namespace', name: 'functions', tools: [WAIT] }],
+      tools: [
+        { type: 'namespace', name: 'clock', tools: [fn('sleep')] },
+        { type: 'namespace', name: 'functions', tools: [WAIT] },
+      ],
       input: 'x',
     });
     expect(('body' in top ? top.body : {}) as Record<string, unknown>).toMatchObject({
@@ -305,9 +312,9 @@ describe('GWP-650: codexDeclaredFunctions (the calls a request offered)', () => 
     expect([...codexDeclaredFunctions(sent)].sort()).toEqual(['functions/exec_command', 'functions/wait']);
   });
   it('the plain form: /<name> for top-level function tools; both forms together', () => {
-    expect([...codexDeclaredFunctions(parse({ model: 'gpt-5', tools: [fn('shell_command')], input: 'x' }))]).toEqual([
-      '/shell_command',
-    ]);
+    expect([
+      ...codexDeclaredFunctions(parse({ model: 'gpt-5', tools: [fn('shell_command')], input: 'x' })),
+    ]).toEqual(['/shell_command']);
     const both = parse({
       model: 'm',
       tools: [fn('shell_command'), { type: 'namespace', name: 'functions', tools: [WAIT] }],
@@ -317,7 +324,9 @@ describe('GWP-650: codexDeclaredFunctions (the calls a request offered)', () => 
   });
   it('another namespace offers nothing; a body that is not an object offers nothing', () => {
     expect(
-      codexDeclaredFunctions(parse({ model: 'm', tools: [{ type: 'namespace', name: 'clock', tools: [fn('sleep')] }] })).size,
+      codexDeclaredFunctions(
+        parse({ model: 'm', tools: [{ type: 'namespace', name: 'clock', tools: [fn('sleep')] }] }),
+      ).size,
     ).toBe(0);
     expect(codexDeclaredFunctions(null).size).toBe(0);
   });

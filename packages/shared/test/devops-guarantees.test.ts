@@ -289,7 +289,8 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
   });
 
   it('GWP-650: any other Codex version is refused, naming the installed version and both proven ones', () => {
-    const head = 'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ';
+    const head =
+      'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ';
     const tail =
       ", but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer";
     for (const v of ['0.162.0', '0.170.0', '0.181.0', '0.163.0-alpha.1', '1.0.0']) {
@@ -338,7 +339,8 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     for (const r of ['gemini', 'opencode', 'claude-code'])
       for (const v of [null, '0.1.0', 'unknown'])
         expect(devopsRuntimeProblem(r, { harness: true, runtimeVersion: v })).toBeNull();
-    for (const r of ['gemini', 'opencode']) expect(RUNTIME_GUARANTEES[r]?.devopsProvenVersions).toBeUndefined();
+    for (const r of ['gemini', 'opencode'])
+      expect(RUNTIME_GUARANTEES[r]?.devopsProvenVersions).toBeUndefined();
   });
 
   it('GWP-650: the tool-form refusal describes a refused call, not an unreadable form', () => {

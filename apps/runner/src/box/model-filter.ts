@@ -985,8 +985,7 @@ export function codexDeclaredFunctions(sent: JsonValue): ReadonlySet<string> {
   if (!isObj(sent)) return keys;
   add(sent.tools as JsonValue);
   if (Array.isArray(sent.input))
-    for (const it of sent.input)
-      if (isObj(it) && it.type === 'additional_tools') add(it.tools as JsonValue);
+    for (const it of sent.input) if (isObj(it) && it.type === 'additional_tools') add(it.tools as JsonValue);
   return keys;
 }
 

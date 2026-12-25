@@ -168,7 +168,9 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       const shown = v === null ? 'the Codex version here is unknown' : `Codex ${v} is installed here`;
       const why = `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${shown}`;
       for (const r of ['box', 'outside', 'held', 'scan', 'prep'])
-        expect(verdict('codex', r, 'devops', null, env)).toMatch(new RegExp(`^${why.replace(/[()]/g, '\\$&')}.*Codex 0\\.163\\.0 and 0\\.180\\.0`));
+        expect(verdict('codex', r, 'devops', null, env)).toMatch(
+          new RegExp(`^${why.replace(/[()]/g, '\\$&')}.*Codex 0\\.163\\.0 and 0\\.180\\.0`),
+        );
       expect(verdict('codex', 'held', 'release_prep', null, env)).toContain(shown);
       expect(devopsOuterProblem({ agent: AGENTS.codex }, null, env)).toContain(shown);
     }
@@ -233,12 +235,7 @@ describe('DevOps guard matrix: Codex on a proven version (the guard-shell layer)
   });
 
   it('GWP-650: guard shell not proven for this Codex (codexShellCoverage on 0.181.0): outside, held, scan and release prep refused; box and hygiene run', () => {
-    const why = codexShellCoverage(
-      guardShellPaths()[0] as string,
-      undefined,
-      undefined,
-      '0.181.0',
-    ) as string;
+    const why = codexShellCoverage(guardShellPaths()[0] as string, undefined, undefined, '0.181.0') as string;
     expect(why).toMatch(/Codex 0\.181\.0 is installed here/);
     for (const r of ['outside', 'held'])
       expect(verdict('codex', r, 'devops', why)).toMatch(
