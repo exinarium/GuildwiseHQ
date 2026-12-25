@@ -3797,6 +3797,16 @@ project folder created after the shift started is not masked in that shift; the 
 sub-tasks of the shift get the same masks. The project's own vault clone, question, BA task and CEO shifts, and chats
 are not masked. This is hardening only: the workstation user can see every project of the organization anyway.
 
+The runner's own box applies the same list (`scopedVaultHidden`) for the runtimes it boxes: opencode, the Gemini CLI,
+Codex in the harness box and Claude Code's path-limited sessions (whose own sandbox is off there). In bubblewrap an
+other project's folder and the clone's `.git` get an empty tmpfs (a file: `/dev/null`), mounted after the vault and with
+nothing bound below them, so the CLI's own file access and every command its shell starts see them empty; a symbolic link
+into a masked folder reaches the mask. In the macOS Seatbelt box the same masks become read and write denies after the
+vault is opened. Codex's own profile (the macOS default) names the same paths `deny`. The box lists `projects/` strictly:
+if the listing fails for any reason other than a missing `projects/` (or `projects` is a symbolic link), the whole clone
+is hidden in that session (fail closed, with a `WARN sandbox:` line). Folder names stay visible in `ls projects/`; their
+contents do not. The DevOps box and launches without card scope are unchanged.
+
 ### The CEO shift (`kind: 'ceo'`) and `aom ceo`
 
 The organization's CEO agent (docs/design/ceo-agent-v2.md) runs on one of the owner's workstations in two ways: **wake shifts**

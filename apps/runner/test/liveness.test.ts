@@ -209,3 +209,141 @@ describe('liveness check when the runner itself was busy', () => {
     expect(t.lines.some((l) => l.includes('dropping the connection'))).toBe(false);
   });
 });
+
+describe('welcome timer when the runner itself was busy', () => {
+  const WELCOME_MS = 30_000;
+  const delay0 = backoffDelay(0, BACKOFF, () => 0.5);
+
+  beforeEach(() => {
+    fake.instances.length = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const open = async (t: ReturnType<typeof setup>, started = false) => {
+    if (!started) t.client.start();
+    const ws = t.socket(fake.instances.length - 1);
+    ws.readyState = 1;
+    ws.emit('open');
+    await vi.advanceTimersByTimeAsync(0);
+    return ws;
+  };
+  const welcome = (ws: FakeSocket) =>
+    ws.emit(
+      'message',
+      frame('welcome', {
+        workstationId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b1',
+        serverTime: new Date().toISOString(),
+        heartbeatSec: 15,
+        limits: { maxConcurrentShifts: 4 },
+      }),
+    );
+  const blockPastWelcome = (ms: number) => {
+    vi.setSystemTime(Date.now() + ms);
+    vi.advanceTimersByTime(WELCOME_MS);
+  };
+  const dropLine = (t: ReturnType<typeof setup>) =>
+    t.lines.some((l) => l.includes('no welcome from the server'));
+  const busyLines = (t: ReturnType<typeof setup>) =>
+    t.lines.filter((l) => /the runner was busy for \d+ ms/.test(l));
+
+  it('W1: blocked past the limit while the welcome waits: the connection stays open and ready', async () => {
+    const t = setup();
+    const ws = await open(t);
+    blockPastWelcome(60_000);
+    welcome(ws);
+    await flushImmediates();
+    expect(ws.terminated).toBe(0);
+    expect(t.client.isReady).toBe(true);
+    expect(dropLine(t)).toBe(false);
+    expect(busyLines(t)).toHaveLength(1);
+    expect(busyLines(t)[0]).toMatch(/busy for 6\d{4} ms/);
+    await t.client.stop();
+  });
+
+  it('W2: a server that never welcomes is dropped one turn after 30 s and the client reconnects with backoff', async () => {
+    const t = setup();
+    const ws = await open(t);
+    vi.advanceTimersByTime(WELCOME_MS - 1);
+    await flushImmediates();
+    expect(ws.terminated).toBe(0);
+    vi.advanceTimersByTime(1);
+    await flushImmediates();
+    expect(ws.terminated).toBe(1);
+    expect(dropLine(t)).toBe(true);
+    expect(busyLines(t)).toHaveLength(0);
+    expect(t.lines.some((l) => l.includes(`retrying in ${delay0} ms`))).toBe(true);
+    vi.advanceTimersByTime(delay0);
+    expect(fake.instances).toHaveLength(2);
+    await t.client.stop();
+  });
+
+  it('W3: a silent server is still dropped after a block, one turn later', async () => {
+    const t = setup();
+    const ws = await open(t);
+    blockPastWelcome(60_000);
+    await flushImmediates();
+    expect(ws.terminated).toBe(1);
+    expect(dropLine(t)).toBe(true);
+    vi.advanceTimersByTime(delay0);
+    expect(fake.instances).toHaveLength(2);
+    await t.client.stop();
+  });
+
+  it('W4: a deferred decision of an earlier attempt does not close the next connection', async () => {
+    const t = setup();
+    const a = await open(t);
+    blockPastWelcome(60_000); // A's decision is now deferred
+    a.emit('close', 1006, Buffer.from(''));
+    vi.advanceTimersByTime(delay0);
+    expect(fake.instances).toHaveLength(2);
+    const b = await open(t, true);
+    await flushImmediates();
+    expect(a.terminated).toBe(0);
+    expect(b.terminated).toBe(0);
+    welcome(b);
+    expect(t.client.isReady).toBe(true);
+    await t.client.stop();
+  });
+
+  it("W4b: the old attempt's deadline passing late leaves the welcomed connection open", async () => {
+    const t = setup();
+    const a = await open(t);
+    vi.advanceTimersByTime(10_000);
+    a.emit('close', 1006, Buffer.from(''));
+    vi.advanceTimersByTime(delay0);
+    const b = await open(t, true);
+    welcome(b);
+    vi.advanceTimersByTime(WELCOME_MS);
+    await flushImmediates();
+    expect(b.terminated).toBe(0);
+    expect(t.client.isReady).toBe(true);
+    await t.client.stop();
+  });
+
+  it('W5: stop() cancels a pending decision', async () => {
+    const t = setup();
+    const ws = await open(t);
+    blockPastWelcome(60_000);
+    await t.client.stop();
+    const terminated = ws.terminated;
+    await flushImmediates();
+    expect(ws.terminated).toBe(terminated);
+    expect(dropLine(t)).toBe(false);
+  });
+
+  it('W6: a welcome in time is ready and the timer stays quiet', async () => {
+    const t = setup();
+    const ws = await open(t);
+    welcome(ws);
+    vi.advanceTimersByTime(WELCOME_MS + 1);
+    await flushImmediates();
+    expect(t.client.isReady).toBe(true);
+    expect(ws.terminated).toBe(0);
+    expect(dropLine(t)).toBe(false);
+    expect(busyLines(t)).toHaveLength(0);
+    await t.client.stop();
+  });
+});

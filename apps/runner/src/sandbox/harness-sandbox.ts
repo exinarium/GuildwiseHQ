@@ -1,7 +1,7 @@
-import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, type Stats, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { homeSecretsOf } from '../adapters/claude-policy.ts';
+import { homeSecretsOf, type ScopedVault, scopedVaultHidden } from '../adapters/claude-policy.ts';
 import { gitAdminDirOf } from '../adapters/codex.ts';
 import { scanMasksFor } from '../adapters/read-only-dirs.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
@@ -41,6 +41,12 @@ export interface HarnessSandboxInput {
   readonly: string[];
   /** Reference repositories (read-only, secret files masked). */
   readDirs: string[];
+  /**
+   * Card shifts: vault clones (in `readDirs`) of which the other projects' folders and the `.git` are masked
+   * (`scopedVaultHidden`, an empty tmpfs over a folder, /dev/null over a file). If that list cannot be made, the whole clone
+   * is hidden (fail closed). Absent: every folder opens as before.
+   */
+  scopedVaults?: ScopedVault[];
   /** The main repositories' `.git` dirs of a linked worktree. */
   gitDirs: string[];
   /** The agent commits: the worktree's git admin folder, objects, refs and logs become writable. */
@@ -316,7 +322,54 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
   }
   // GWP-654: after the writable binds (the argv sorts parents first, so the mask always lands over the bound folder)
   for (const dir of i.maskDirs ?? []) mounts.push({ kind: 'tmpfs', dest: dir });
+  // GWP-658: a card shift's vault clone without the other projects' folders and its `.git`. Appended last, and nothing stays
+  // bound or masked at or below a hidden path (a scan mask would plant its name in the tmpfs, a bind would re-open it).
+  for (const v of i.scopedVaults ?? []) {
+    const root = resolve(v.dir);
+    const shown = mounts.some(
+      (m) => (m.kind === 'bind' || m.kind === 'ro-bind') && (inside(m.dest, root) || inside(root, m.dest)),
+    );
+    if (!shown) continue;
+    const masks = scopedVaultMasks(v);
+    if (!masks)
+      process.stderr.write(
+        `WARN sandbox: the project folders of the vault ${root} could not be listed; the vault is hidden in this session\n`,
+      );
+    const hidden = masks ? masks.hidden : [root];
+    for (let k = mounts.length - 1; k >= 0; k--) {
+      const dest = mounts[k]?.dest;
+      if (dest !== undefined && hidden.some((h) => inside(h, dest))) mounts.splice(k, 1);
+    }
+    mounts.push(...(masks ? masks.mounts : [{ kind: 'tmpfs' as const, dest: root }]));
+  }
   return mounts;
+}
+
+/**
+ * How a scoped vault is masked in the box: each path of `scopedVaultHidden` (strict), a tmpfs over a folder, /dev/null over a
+ * file. A symbolic link is left alone (resolved inside the box, its target is masked or not bound) and a missing path needs
+ * nothing. null: the list or a path cannot be resolved; the caller hides the whole clone (fail closed).
+ */
+function scopedVaultMasks(v: ScopedVault): { hidden: string[]; mounts: Mount[] } | null {
+  let hidden: string[];
+  try {
+    hidden = scopedVaultHidden(v, { strict: true });
+  } catch {
+    return null;
+  }
+  const out: Mount[] = [];
+  for (const h of hidden) {
+    let st: Stats;
+    try {
+      st = lstatSync(h);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return null;
+    }
+    if (st.isSymbolicLink()) continue;
+    out.push(st.isDirectory() ? { kind: 'tmpfs', dest: h } : { kind: 'ro-null', dest: h });
+  }
+  return { hidden, mounts: out };
 }
 
 /** Where the real shell lives inside a box whose `bash` is replaced by the shim. */

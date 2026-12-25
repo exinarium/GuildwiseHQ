@@ -528,13 +528,28 @@ export const ceoEvents = [
       queued: z.boolean().default(false),
       orderEntryId: Id.optional(),
       orderVersionHash: z.string().length(64).optional(),
+      /** The automatic retry of this turn, which ended without an answer (same message, the same place in the queue). */
+      retryOf: Id.optional(),
       /** Additive: the owner typed it in a signed-in browser session (only the chat relay sets it). */
       source: z.literal('web_session').optional(),
     }),
   ),
   defineEvent(
     'CeoTurnStarted',
-    z.object({ turnId: Id, orgId: Id, threadId: Id, workstationId: Id, model: ModelChoiceSchema }),
+    z.object({
+      turnId: Id,
+      orgId: Id,
+      threadId: Id,
+      workstationId: Id,
+      model: ModelChoiceSchema,
+      /** The turn may change the machine with local tools (full power); absent: unknown. */
+      localTools: z.boolean().optional(),
+    }),
+  ),
+  /** A turn made its first state-changing request (recorded before the request runs): it is never retried automatically. */
+  defineEvent(
+    'CeoTurnActed',
+    z.object({ turnId: Id, orgId: Id, via: z.enum(['rpc']), method: z.string().max(80) }),
   ),
   defineEvent(
     'CeoTurnFinished',
@@ -552,6 +567,8 @@ export const ceoEvents = [
       permissionMode: z.enum(['bypass', 'auto']).optional(),
       /** The commands the session ran, as first words and counts (`aom*3`, `journalctl*1`); the arguments stay in the runner's audit file. */
       commands: z.array(z.string().max(500)).max(200).optional(),
+      /** The turn ended without an answer and is not retried: the thread shows "This message was not answered". */
+      notAnswered: z.boolean().optional(),
     }),
   ),
   /** The owner's model choice for the whole conversation (null: back to the default). */

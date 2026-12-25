@@ -30,6 +30,7 @@ import {
   CEO_FULL_POWER_CAPABILITY,
   CEO_READ_BOX_CAPABILITY,
   CHAT_ACCOUNTS_CAPABILITY,
+  CHAT_ACTIVITY_CAPABILITY,
   CHAT_ACTIVITY_FEATURE,
   CHECKS_CAPABILITY,
   CHECKS_POLICY_CAPABILITY,
@@ -3836,6 +3837,8 @@ export class Runner {
         ...(this.freshConfig().ceo.fullPower ? [CEO_FULL_POWER_CAPABILITY] : []),
         // Logs and status of this workstation for the CEO (`runner.diagnostics`, `aom runner logs|status`).
         CEO_DIAGNOSTICS_CAPABILITY,
+        // Every tool call of a chat turn is reported (`chat.activity`) before its result: a cut-off turn can be retried.
+        CHAT_ACTIVITY_CAPABILITY,
         // GWP-600: a woken CEO shift can read in the runner's read box here (narrower than full power; no local opt-in)
         ...(this.ceoReadBoxReady() ? [CEO_READ_BOX_CAPABILITY] : []),
       ],

@@ -4,7 +4,6 @@ import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, STEPPER } from '../support/env.ts';
 import {
   addRepoRoot,
-  approveHeld,
   grantDevops,
   ownerSetupBeforeStart,
   pairRunner,
@@ -130,22 +129,8 @@ test('set up myself: add a step and a part through templates, in plain words, an
   });
 });
 
-/** The mock runtime has no safety box: the scan request is held on the workstation for the owner's local yes. */
-async function approveScanHold(): Promise<void> {
-  const holds = await waitFor(
-    'the hold of the scan',
-    () =>
-      q<{ hold_id: string }>(
-        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
-         WHERE r.context->>'requestKind'='run_scan' AND h.closed_at IS NULL`,
-      ),
-    (r) => r.length >= 1,
-    60_000,
-  );
-  for (const h of holds) approveHeld(HOME, h.hold_id);
-}
-
 // The two scan tests need a DevOps shift, which needs the owner's grant (written in setup only outside an agent session).
+// A granted read-only scan runs at once: nothing is held, so there is no local yes to give.
 test('Scan with DevOps: the mock engineer reads the project and proposes steps; the owner answers one question and confirms', async () => {
   test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.reload();
@@ -163,7 +148,6 @@ test('Scan with DevOps: the mock engineer reads the project and proposes steps; 
     15_000,
   );
   expect(req[0]?.context).toMatchObject({ scanArea: 'run', projectId });
-  await approveScanHold();
 
   // the mock engineer submits its fixture proposal and ends the request
   await expect(page.getByTestId('proposal-waiting')).toContainText('2 steps found, 1 question for you', {
@@ -207,7 +191,6 @@ test('a scan that finds nothing says so, and the owner can try again or set it u
   await page.getByTestId('scan-open').click();
   await page.getByLabel(/Anything DevOps should know/).fill('[no_proposal] please');
   await page.getByTestId('scan-start').click();
-  await approveScanHold();
   await expect(page.getByTestId('scan-problem')).toContainText('could not suggest steps', {
     timeout: 120_000,
   });

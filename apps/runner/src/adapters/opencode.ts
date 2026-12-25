@@ -855,7 +855,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
     const bearer = seatbelt ? `aom-opencode-box-${randomBytes(24).toString('base64url')}` : undefined;
     // every role reads its read folders; a card shift's other vault projects and the vault's `.git` stay refused
-    const hiddenReads = (input.scopedVaults ?? []).flatMap(scopedVaultHidden);
+    const hiddenReads = (input.scopedVaults ?? []).flatMap((v) => scopedVaultHidden(v));
     const cmdFor = (port: number): ReturnType<typeof buildOpencodeCommand> =>
       buildOpencodeCommand(
         {
@@ -932,6 +932,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
           own.dir,
         ],
         readDirs: input.readDirs ?? [],
+        // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
+        ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
         gitDirs: gitCommonDirs(input.cwd),
         mayCommit: opts.mayCommit,
         ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),

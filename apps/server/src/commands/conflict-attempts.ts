@@ -113,6 +113,27 @@ export async function cardConflictAttemptEvents(
       ),
     ];
   }
+  // One DevOps shift per conflict: while Ada's own request for the card is open, no conflict request is opened and no
+  // attempt is used; the card goes to Rework as with no DevOps engineer, and the thread says why.
+  const ada = await one(
+    tx,
+    `SELECT id FROM devops_requests WHERE card_id=$1 AND origin='ceo'
+        AND status IN ('queued','running','needs_approval') AND ada_closed_at IS NULL
+      ORDER BY created_at DESC LIMIT 1`,
+    [card.id],
+  );
+  if (ada) {
+    const id = String(ada.id);
+    return [
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `DevOps is already working on request ${id.slice(0, 8)} for ${card.ref} (filed by Ada); no second DevOps attempt is started on this conflict. The card goes to Rework and the builder combines the branches.`,
+        { requestId: id },
+      ),
+    ];
+  }
   const { requestId } = await createDevOpsRequestIn(ctx, tx, {
     workstationId,
     summary: cardConflictBrief(card, attempt, stage, baseBranch, files),
@@ -163,6 +184,8 @@ export async function cardConflictAttemptEvents(
           projectId: card.project_id,
           affectedCardIds: [],
           askedBy: { kind: 'system' },
+          // Cancelling the request closes this notice with it.
+          data: { devopsRequestId: requestId },
         },
       },
       actor: SYSTEM_ACTOR,

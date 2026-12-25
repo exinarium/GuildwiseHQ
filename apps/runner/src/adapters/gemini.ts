@@ -82,6 +82,7 @@ import type {
   RuntimeAdapter,
   RuntimeCapabilities,
   RuntimeSession,
+  ScopedVaultInput,
   ShiftStartInput,
 } from './types.ts';
 
@@ -1375,6 +1376,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       addDirs?: string[];
       readDirs?: string[];
       toolchainReadDirs?: string[];
+      scopedVaults?: ScopedVaultInput[];
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
@@ -1411,6 +1413,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       writable: [ghome],
       readonly,
       readDirs: input.readDirs ?? [],
+      // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       gitDirs,
       mayCommit,
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
