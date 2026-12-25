@@ -34,7 +34,7 @@ let page: ApprovalsPage;
 let projectId: string;
 let repoId: string;
 let card = '';
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 
 test.afterAll(async () => {
   await host?.stop();
