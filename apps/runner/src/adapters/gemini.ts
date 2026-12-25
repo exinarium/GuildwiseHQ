@@ -9,7 +9,9 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  type Stats,
   statSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
@@ -25,7 +27,7 @@ import {
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { KEEP_NOTHING, type KeepRule, roOverlay } from '../box/config-dir.ts';
+import { KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
 import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import {
   type HarnessBoxCli,
@@ -330,6 +332,249 @@ export function workspaceGeminiDir(cwd: string): string {
   return p;
 }
 
+// ------------------------------------------------------------------------------------------------ the session home (GWP-710)
+
+/**
+ * GWP-710: what a normal session's Gemini home keeps across starts. Everything else under the home and its `.gemini` folder is
+ * removed at every start (a name the runner does not know is untrusted), and so is a link at any name.
+ */
+export const GEMINI_HOME_KEEP = {
+  root: {
+    /** `.gemini`: walked below. `aom-sessions`: the per-session folders, owned by the sweep, read-only in every box. */
+    dirs: ['.gemini', AOM_SESSIONS_DIR],
+    /** The runner's empty stand-in (the CLI reads `<home>/.env` even with `advanced.ignoreLocalEnv`); read-only in every box. */
+    files: ['.env'],
+    /** The runner's empty stand-in for the user agent skills; emptied at every start, read-only in every box. */
+    emptyDirs: ['.agents'],
+  },
+  gemini: {
+    files: [
+      // the runner's file and the mount point of every session's own settings: rewritten, never removed
+      'settings.json',
+      // the login copy (prepareLogin / harvestLogin)
+      'oauth_creds.json',
+      'gemini-credentials.json',
+      'google_accounts.json',
+      'installation_id',
+      // the project registry: a resumed session finds its `tmp/<id>` through it
+      'projects.json',
+      // the runner's empty stand-in, read-only in every box
+      '.env',
+    ],
+    /** A live session's instructions (a read-only bind in its box); a dead session's go with the sweep. */
+    filePatterns: [/^GEMINI\.aom-[^/]+\.md$/],
+    /**
+     * `tmp`: the chats and other session data, kept whole except `tmp/bin` (binaries the CLI downloads and runs, such as
+     * ripgrep; a session of the same agent that is still running loses them and the CLI falls back to its own search or
+     * downloads them again). `skills`: left to the skill lease.
+     */
+    dirs: ['tmp', 'skills'],
+    /** Kept as folders, their content removed at every start; read-only in every box (the CLI loads code from them). */
+    emptyDirs: ['extensions', 'commands', 'policies', 'agents'],
+  },
+} as const;
+
+/**
+ * The data files the CLI writes under a lock (proper-lockfile: the folder `<name>.lock`) through a temp file
+ * (`<name>.<id>.tmp`) renamed over it. Such a lock or temp file of a session that is starting now is kept; one older than
+ * {@link GEMINI_STALE_WRITE_MS} is a leftover and goes. Data only: the CLI loads no code from these names.
+ */
+const GEMINI_LOCKED_DATA = [
+  'projects.json',
+  'oauth_creds.json',
+  'gemini-credentials.json',
+  'google_accounts.json',
+  'installation_id',
+];
+export const GEMINI_STALE_WRITE_MS = 10 * 60_000;
+
+/** The kind a kept lock or temp name must have, or undefined when the name is none of them. */
+function lockedDataKind(name: string): 'dir' | 'file' | undefined {
+  for (const base of GEMINI_LOCKED_DATA) {
+    if (name === `${base}.lock`) return 'dir';
+    if (name.startsWith(`${base}.`) && /^[A-Za-z0-9_-]+\.tmp$/.test(name.slice(base.length + 1)))
+      return 'file';
+  }
+  return undefined;
+}
+
+const rmAll = (p: string): void => rmSync(p, { recursive: true, force: true });
+
+/** Empties a folder in place (GWP-654's reset with nothing kept: the folder itself stays, links inside are removed). */
+function emptyDirInPlace(p: string, st: Stats | undefined): void {
+  if (st && !st.isDirectory()) rmAll(p);
+  else if (st) resetBoxDir(p, KEEP_NOTHING);
+}
+
+/** Truncates a stand-in file in place (it may be a mount point of a live session: never removed or renamed). */
+function emptyFileInPlace(p: string, st: Stats | undefined): void {
+  if (st && !st.isFile()) rmAll(p);
+  else if (st && st.size > 0) truncateSync(p, 0);
+}
+
+const lstatOrUndefined = (p: string): Stats | undefined => {
+  try {
+    return lstatSync(p);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * GWP-710: resets a normal session's Gemini home before a start, by {@link GEMINI_HOME_KEEP}. Synchronous: two starts in this
+ * process never interleave with it. Never follows a link, and never removes or renames a path that is a mount point in a live
+ * session's box (the read-only overlays, the settings file, `.gemini` and `aom-sessions`): those are emptied in place.
+ */
+export function resetGeminiHome(ghome: string, now: number = Date.now()): void {
+  const root = GEMINI_HOME_KEEP.root;
+  for (const name of readdirSync(ghome)) {
+    const p = join(ghome, name);
+    const st = lstatOrUndefined(p);
+    if (!st) continue;
+    if ((root.dirs as readonly string[]).includes(name)) {
+      if (!st.isDirectory()) rmAll(p);
+    } else if ((root.files as readonly string[]).includes(name)) emptyFileInPlace(p, st);
+    else if ((root.emptyDirs as readonly string[]).includes(name)) emptyDirInPlace(p, st);
+    else rmAll(p);
+  }
+  const dir = dotGemini(ghome);
+  if (!lstatOrUndefined(dir)?.isDirectory()) return;
+  const g = GEMINI_HOME_KEEP.gemini;
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = lstatOrUndefined(p);
+    if (!st) continue;
+    if (name === '.env') emptyFileInPlace(p, st);
+    else if ((g.files as readonly string[]).includes(name) || g.filePatterns.some((r) => r.test(name))) {
+      // settings.json on Linux is a mount point and a regular file: writeIfChanged rewrites it
+      if (!st.isFile()) rmAll(p);
+    } else if ((g.emptyDirs as readonly string[]).includes(name)) emptyDirInPlace(p, st);
+    else if ((g.dirs as readonly string[]).includes(name)) {
+      if (!st.isDirectory()) rmAll(p);
+      else if (name === 'tmp') rmAll(join(p, 'bin'));
+    } else {
+      const kind = lockedDataKind(name);
+      const fresh = now - st.mtimeMs < GEMINI_STALE_WRITE_MS;
+      const keep = fresh && ((kind === 'dir' && st.isDirectory()) || (kind === 'file' && st.isFile()));
+      if (!keep) rmAll(p);
+    }
+  }
+}
+
+/**
+ * GWP-710: the paths every normal session's box shows read-only (folders and files), each a mount point the reset keeps.
+ * Not `skills/`: the skill lease removes that folder when no live session holds a skill (a mount on it would be detached), and
+ * a skill is instruction text the CLI does not run; the next start's lease removes what no live session holds.
+ */
+export function geminiHomeOverlays(ghome: string): { dirs: string[]; files: string[] } {
+  const dir = dotGemini(ghome);
+  return {
+    dirs: [...GEMINI_HOME_KEEP.gemini.emptyDirs.map((n) => join(dir, n)), join(ghome, '.agents')],
+    files: [join(dir, '.env'), join(ghome, '.env')],
+  };
+}
+
+/** GWP-710: creates the missing overlay mount points (empty folders and files). */
+export function ensureGeminiHomeOverlays(ghome: string): void {
+  const o = geminiHomeOverlays(ghome);
+  for (const d of o.dirs) if (!lstatOrUndefined(d)) mkdirSync(d, { recursive: true, mode: 0o700 });
+  for (const f of o.files) if (!lstatOrUndefined(f)) writeFileSync(f, '', { mode: 0o600 });
+}
+
+/**
+ * GWP-710: fail closed before a launch: the sandbox skips a missing path silently, which would leave the CLI's code folders
+ * writable. Each overlay must exist with its kind (never a link).
+ */
+export function assertGeminiHomeOverlays(ghome: string): string[] {
+  const o = geminiHomeOverlays(ghome);
+  const check = (p: string, dir: boolean): void => {
+    const st = lstatOrUndefined(p);
+    if (!st || (dir ? !st.isDirectory() : !st.isFile())) throw new Error(`gemini_home_overlay_missing: ${p}`);
+  };
+  for (const d of o.dirs) check(d, true);
+  for (const f of o.files) check(f, false);
+  return [...o.dirs, ...o.files];
+}
+
+/** GWP-710: what the CLI loads from `<cwd>/.gemini` and the runner hides from a normal session (docs/RUNNER.md). */
+export const GEMINI_WORKSPACE_MASKED = {
+  files: ['settings.json', '.env'],
+  dirs: ['commands', 'policies', 'agents', 'extensions'],
+} as const;
+
+/**
+ * GWP-710: per-entry masks for the repository's `.gemini` (never the whole folder: it is in a git worktree, and tracked files
+ * such as `styleguide.md` must stay). Only entries that exist are masked, and nothing is created in the worktree. A file gets
+ * a read-only stand-in from `<ownDir>/mask` (`{}` for the settings, an empty `.env`); a folder an empty tmpfs. A link, or an
+ * entry of the wrong kind, refuses the start: a mount would land on the link's target.
+ */
+export function geminiWorkspaceMasks(
+  cwd: string,
+  ownDir: string,
+): { fileBinds: Array<{ src: string; dest: string }>; maskDirs: string[]; present: string[] } {
+  const out = {
+    fileBinds: [] as Array<{ src: string; dest: string }>,
+    maskDirs: [] as string[],
+    present: [] as string[],
+  };
+  const ws = join(cwd, '.gemini');
+  const top = lstatOrUndefined(ws);
+  if (!top) return out;
+  if (top.isSymbolicLink())
+    throw new Error(
+      `gemini_workspace_config_link: ${ws} is a link; the Gemini CLI would load configuration through it`,
+    );
+  // a file named .gemini: the CLI loads nothing from it
+  if (!top.isDirectory()) return out;
+  const entry = (name: string, dir: boolean): Stats | undefined => {
+    const p = join(ws, name);
+    const st = lstatOrUndefined(p);
+    if (!st) return undefined;
+    if (st.isSymbolicLink())
+      throw new Error(
+        `gemini_workspace_config_link: ${p} is a link; the Gemini CLI would load configuration through it`,
+      );
+    if (dir ? !st.isDirectory() : !st.isFile())
+      throw new Error(`gemini_workspace_config_kind: ${p} is not a ${dir ? 'folder' : 'file'}`);
+    out.present.push(p);
+    return st;
+  };
+  for (const name of GEMINI_WORKSPACE_MASKED.files) {
+    if (!entry(name, false)) continue;
+    const mask = join(ownDir, 'mask');
+    mkdirSync(mask, { recursive: true, mode: 0o700 });
+    const src = join(mask, name === '.env' ? 'env' : name);
+    // `{}`, not an empty file: an empty settings file is a parse error
+    writeFileAtomic(src, name === 'settings.json' ? '{}\n' : '');
+    out.fileBinds.push({ src, dest: join(ws, name) });
+  }
+  for (const name of GEMINI_WORKSPACE_MASKED.dirs) if (entry(name, true)) out.maskDirs.push(join(ws, name));
+  return out;
+}
+
+/** GWP-710: no MCP server is granted to a normal session; the CLI reads an empty allow-list as "allow all", so this name. */
+export const GEMINI_NO_MCP_SERVER = 'aom-no-mcp-server';
+
+/**
+ * GWP-710: the pins of a normal session's settings: GWP-654's box pins, with an allow-list that allows nothing (never `[]`).
+ * No hooks, no tool discovery or call command, no MCP server, no local `.env`.
+ */
+export function geminiSessionPins(): Record<string, unknown> {
+  return mergeSettings(geminiBoxSystemSettings(), {
+    hooksConfig: { enabled: false },
+    hooks: {},
+    tools: { discoveryCommand: '', callCommand: '' },
+    mcpServers: {},
+    mcp: { allowed: [GEMINI_NO_MCP_SERVER], serverCommand: '' },
+    advanced: { ignoreLocalEnv: true },
+  });
+}
+
+/** GWP-710: a normal session's settings: the agent's settings with {@link geminiSessionPins} on top. */
+export function geminiNormalSettings(i: GeminiSettingsInput): Record<string, unknown> {
+  return mergeSettings(geminiSettings(i), geminiSessionPins());
+}
+
 /** The agent's `settings.json` (user scope). Written at every session start, so nothing an earlier session wrote stays. */
 export function geminiSettings(i: GeminiSettingsInput): Record<string, unknown> {
   return {
@@ -584,6 +829,10 @@ export interface GeminiCommandInput {
   route?: { prefix: string; bearer: string };
   /** GWP-654 (the DevOps box): the runner's read-only system settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`). */
   systemSettings?: string;
+  /** GWP-710 (normal sessions): `-e none`, no extension loads whatever the settings say. */
+  noExtensions?: true;
+  /** GWP-710 (normal sessions): the MCP allow-list on argv, which outranks every settings layer. Never empty. */
+  allowedMcp?: string[];
 }
 
 /** A Gemini session id is a UUID. */
@@ -605,6 +854,9 @@ export function buildGeminiCommand(
     'yolo',
     // headless mode refuses a folder that is not trusted; the sandbox, not the trust check, is the boundary
     '--skip-trust',
+    // GWP-710: no extension, and an MCP allow-list (an empty one would allow every server)
+    ...(i.noExtensions ? ['-e', 'none'] : []),
+    ...(i.allowedMcp?.length ? ['--allowed-mcp-server-names', i.allowedMcp.join(',')] : []),
     `--model=${i.model}`,
     '--admin-policy',
     i.policyFile,
@@ -1457,7 +1709,11 @@ export class GeminiAdapter implements RuntimeAdapter {
     const ghome = geminiHomeOf(sandbox);
     const dir = dotGemini(ghome);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const full = geminiSettings({
+    // GWP-710: nothing an earlier session left that the CLI loads (extensions, commands, policies, agents, .env ...) survives.
+    // Synchronous from here to ensureGeminiHomeOverlays: no `await` may come between the reset and the overlays.
+    // (the files' own clock, not a test's: a lock's age is compared with its modification time)
+    resetGeminiHome(ghome);
+    const full = geminiNormalSettings({
       auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key',
       ...(this.macKeyOnly() ? { noInteractiveShell: true } : {}),
     });
@@ -1489,7 +1745,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       skills: grantedSkills ?? [],
       warn: this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)),
     });
-    rmSync(join(ghome, '.agents'), { recursive: true, force: true });
+    // GWP-710: the read-only mount points (`.agents` is the reset's empty stand-in, no longer removed: it may be one)
+    ensureGeminiHomeOverlays(ghome);
     // The login copy is shared by the agent's sessions: a key session leaves it alone. Its auth type comes from its own
     // user settings (GWP-698) and GEMINI_API_KEY; its egress cannot reach the OAuth hosts, and its shell does not see the
     // login files (hiddenFromShell).
@@ -1629,7 +1886,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       scratch: input.sandbox.scratch,
       tmp: input.sandbox.tmp,
       ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
-      writable: [ghome],
+      // GWP-710: `.gemini` bound on itself is a mount point in the box: it cannot be renamed or replaced from inside
+      writable: [ghome, dotGemini(ghome)],
       readonly,
       readDirs: input.readDirs ?? [],
       // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
@@ -1732,6 +1990,9 @@ export class GeminiAdapter implements RuntimeAdapter {
           auth: sel.via,
           bridgePort: port,
           ...(bearer ? { keyStandIn: bearer } : {}),
+          // GWP-710: the adapter grants no MCP server (its policy denies mcp_*)
+          noExtensions: true,
+          allowedMcp: [GEMINI_NO_MCP_SERVER],
         },
         this.cfg,
         this.parentEnv(),
@@ -1744,6 +2005,22 @@ export class GeminiAdapter implements RuntimeAdapter {
     const loginPaths = LOGIN_FILES.map((n) => join(dotGemini(ghome), n));
     // GWP-698: the user settings file the CLI reads (the only settings layer it takes without root)
     const userFile = join(dotGemini(ghome), 'settings.json');
+    // GWP-710: the CLI's code-loading paths in the agent's home, read-only in this box (each must exist: fail closed)
+    const overlays = assertGeminiHomeOverlays(ghome);
+    // GWP-710: the repository's `.gemini` configuration is not loaded (its GEMINI.md and skills still are)
+    const ws = geminiWorkspaceMasks(input.cwd, own.dir);
+    if (seatbelt && ws.present.length)
+      throw new Error(
+        `gemini_workspace_config: ${ws.present.join(', ')}: the Gemini CLI would load this configuration of the repository, ` +
+          'and the macOS box cannot hide it; remove it from the working folder',
+      );
+    // macOS: Seatbelt cannot hide a file, so the names may not be created during the session either
+    const wsDeny = seatbelt
+      ? [
+          ...GEMINI_WORKSPACE_MASKED.files.map((n) => join(input.cwd, '.gemini', n)),
+          ...GEMINI_WORKSPACE_MASKED.dirs.map((n) => join(input.cwd, '.gemini', n)),
+        ]
+      : [];
     // A key session never reads the login copy, but its tokens are still redacted from anything it logs.
     if (sel.via === 'key') for (const p of loginPaths) if (existsSync(p)) registerGeminiLoginSecrets(p);
     const testServices = harnessTestServices(input, opts.roleKey, opts.chat);
@@ -1778,10 +2055,14 @@ export class GeminiAdapter implements RuntimeAdapter {
           ...(home.instructionsFile ? [home.instructionsFile] : []),
           // macOS: the user file itself, written under the start lock, is read-only in the box
           ...(seatbelt ? [userFile] : []),
+          ...overlays,
+          ...wsDeny,
         ]),
         ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
-        // GWP-698 (bubblewrap): the session's own settings, read-only at the user file's path in this box only
-        ...(seatbelt ? {} : { fileBinds: [{ src: home.userSettingsFile, dest: userFile }] }),
+        // GWP-698 (bubblewrap): the session's own settings, read-only at the user file's path in this box only; GWP-710: the
+        // repository's settings and .env behind read-only stand-ins
+        ...(seatbelt ? {} : { fileBinds: [{ src: home.userSettingsFile, dest: userFile }, ...ws.fileBinds] }),
+        ...(ws.maskDirs.length ? { maskDirs: ws.maskDirs } : {}),
       },
       // Both modes: a key session leaves the agent's login copy in place, so its shell must not see it either.
       hiddenFromShell: loginPaths.filter((p) => existsSync(dirname(p))),

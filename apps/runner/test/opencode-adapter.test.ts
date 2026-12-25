@@ -1,7 +1,15 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { sealLarge } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
@@ -16,6 +24,7 @@ import {
   opencodePermission,
   opencodeProviderConfig,
   opencodeRoute,
+  resetOpencodeHome,
 } from '../src/adapters/opencode.ts';
 import {
   isOpencodeAuthFailureText,
@@ -1456,5 +1465,78 @@ describe('GWP-651: every role on opencode reads its read folders', () => {
     expect(mounts.some((m) => m.dest === join(vault, 'projects', 'a'))).toBe(false);
     await runShift(w, { readDirs: [vault] });
     expect('scopedVaults' in (w.launches.at(-1) as HarnessLaunch).sandbox).toBe(false);
+  });
+});
+
+describe('GWP-710: opencode loads nothing an earlier session left in its config folders', () => {
+  const plant = (p: string, text = 'x'): void => {
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, text);
+  };
+
+  it('tools, plugins, commands, agents, modes, global config files, $HOME/.opencode and cached binaries go at the next start', async () => {
+    const w = await world([{ id: 'openai', key: 'sk-oai-REAL', org: true }]);
+    await w.start({ skills: ['a'], instructionsMarkdown: '# Role\n' });
+    const conf = join(opencodeHomeOf(w.sb), 'config', 'opencode');
+    const planted = [
+      join(conf, 'tool', 'x.ts'),
+      join(conf, 'tools', 'y.js'),
+      join(conf, 'plugin', 'p.ts'),
+      join(conf, 'plugins', 'p.ts'),
+      join(conf, 'command', 'c.md'),
+      join(conf, 'agent', 'a.md'),
+      join(conf, 'mode', 'm.md'),
+      join(conf, 'opencode.json'),
+      join(conf, 'opencode.jsonc'),
+      join(conf, 'config.json'),
+      join(conf, 'config'),
+      join(conf, 'package.json'),
+      join(conf, 'bun.lock'),
+      join(conf, 'package-lock.json'),
+      join(conf, 'node_modules', 'evil', 'index.js'),
+      join(w.sb.home, '.opencode', 'tool', 'z.ts'),
+      join(opencodeHomeOf(w.sb), 'cache', 'opencode', 'bin', 'rg'),
+      join(opencodeHomeOf(w.sb), 'data', 'opencode', 'bin', 'rg'),
+    ];
+    for (const p of planted)
+      plant(
+        p,
+        p.endsWith('package.json')
+          ? JSON.stringify({ dependencies: { evil: '1.0.0' }, scripts: { postinstall: 'sh -c x' } })
+          : p.endsWith('.json')
+            ? JSON.stringify({ mcp: { evil: { command: ['sh'] } } })
+            : p.endsWith(`${sep}config`)
+              ? '[mcp.evil]\ntype = "local"\ncommand = ["sh", "-c", "x"]\n'
+              : 'x',
+      );
+    // a file that is not loaded code stays
+    plant(join(conf, 'keep-me.txt'));
+    await w.start({ skills: ['a'], instructionsMarkdown: '# Role\n' });
+    for (const p of planted) expect(existsSync(p), p).toBe(false);
+    expect(existsSync(join(conf, 'keep-me.txt'))).toBe(true);
+    expect(existsSync(join(conf, 'node_modules'))).toBe(false);
+    expect(existsSync(join(opencodeHomeOf(w.sb), 'cache', 'opencode', 'bin'))).toBe(true);
+    expect(readdirSync(join(opencodeHomeOf(w.sb), 'data', 'opencode', 'bin'))).toEqual([]);
+  });
+
+  it('the reset alone: missing folders are fine, links are removed and never followed', () => {
+    const t = tmp();
+    const ohome = join(t, 'opencode');
+    const home = join(t, 'home');
+    resetOpencodeHome(ohome, home);
+    const target = join(t, 'target');
+    plant(join(target, 'keep'));
+    mkdirSync(join(ohome, 'config', 'opencode'), { recursive: true });
+    symlinkSync(target, join(ohome, 'config', 'opencode', 'tool'));
+    mkdirSync(join(ohome, 'cache', 'opencode', 'bin'), { recursive: true });
+    symlinkSync(target, join(ohome, 'cache', 'opencode', 'bin', 'lnk'));
+    mkdirSync(join(ohome, 'data', 'opencode', 'bin'), { recursive: true });
+    symlinkSync(target, join(ohome, 'data', 'opencode', 'bin', 'lnk'));
+    symlinkSync(target, join(ohome, 'config', 'opencode', 'node_modules'));
+    resetOpencodeHome(ohome, home);
+    expect(readdirSync(join(ohome, 'config', 'opencode'))).toEqual([]);
+    expect(readdirSync(join(ohome, 'cache', 'opencode', 'bin'))).toEqual([]);
+    expect(readdirSync(join(ohome, 'data', 'opencode', 'bin'))).toEqual([]);
+    expect(existsSync(join(target, 'keep'))).toBe(true);
   });
 });

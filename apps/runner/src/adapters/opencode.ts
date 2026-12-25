@@ -16,7 +16,7 @@ import {
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { boxConfigDir, KEEP_NOTHING, type KeepRule, roOverlay } from '../box/config-dir.ts';
+import { boxConfigDir, KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
 import {
   type BoxDockerGate,
   boxGrantLines,
@@ -149,6 +149,47 @@ export function detectOpencode(
 /** The agent's private opencode root: `agents/<id>/opencode` with `config`, `data`, `cache` and `state` (the XDG folders). */
 export const opencodeHomeOf = (sandbox: Pick<SandboxInfo, 'configDir'>): string =>
   join(dirname(sandbox.configDir), 'opencode');
+
+/**
+ * GWP-710: what opencode loads from its global config folder at start and runs or obeys: tool files (imported into the
+ * opencode process whatever `OPENCODE_PURE` says), plugins, commands, agents, modes, the global config files (merged under
+ * the runner's inline config, so a key the runner does not set survives; `config` is the legacy TOML file, merged the same
+ * way) and the package files of the folder (opencode installs the dependencies of a `package.json` there at start, and its
+ * tools and plugins import from `node_modules`; opencode writes its own again when it needs them). None of them is the
+ * runner's.
+ */
+export const OPENCODE_CONFIG_LOADED = [
+  'tool',
+  'tools',
+  'plugin',
+  'plugins',
+  'command',
+  'agent',
+  'mode',
+  'opencode.json',
+  'opencode.jsonc',
+  'config.json',
+  'config',
+  'package.json',
+  'bun.lock',
+  'package-lock.json',
+  'node_modules',
+] as const;
+
+/**
+ * GWP-710: removes, before a normal session starts, what an earlier session could leave for opencode to load and run: the
+ * {@link OPENCODE_CONFIG_LOADED} names in `<ohome>/config/opencode`, the `$HOME/.opencode` config folder (always searched) and
+ * the binaries in `<ohome>/cache/opencode/bin` (put on PATH) and `<ohome>/data/opencode/bin` (where opencode looks up the
+ * tools it runs itself, such as ripgrep; the DevOps box overlays the same folder). Synchronous; the instructions and skills
+ * stay to their owners.
+ */
+export function resetOpencodeHome(ohome: string, home: string): void {
+  const confDir = join(ohome, 'config', 'opencode');
+  for (const n of OPENCODE_CONFIG_LOADED) rmSync(join(confDir, n), { recursive: true, force: true });
+  rmSync(join(home, '.opencode'), { recursive: true, force: true });
+  resetBoxDir(join(ohome, 'cache', 'opencode', 'bin'), KEEP_NOTHING);
+  resetBoxDir(join(ohome, 'data', 'opencode', 'bin'), KEEP_NOTHING);
+}
 
 export const opencodeInstallDirs = (bin: string): string[] =>
   installDirsOf(bin, ['opencode-ai'], realpathSync);
@@ -788,6 +829,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
       mkdirSync(d, { recursive: true, mode: 0o700 });
     mkdirSync(confDir, { recursive: true, mode: 0o700 });
+    resetOpencodeHome(ohome, input.sandbox.home);
     const opened = openSessionDir(
       join(ohome, AOM_SESSIONS_DIR),
       'shiftId' in input ? input.shiftId : input.chatId,
