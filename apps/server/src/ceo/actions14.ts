@@ -35,8 +35,8 @@ import {
   gapListOf,
   resolveRequirementGapIn,
 } from '../commands/finalize.ts';
-import { decideGroup } from '../consultations/group-approval.ts';
 import { consultationLedgerCheck } from '../consultations/dedup.ts';
+import { decideGroup } from '../consultations/group-approval.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentByName, cardOf, ceoBy, itemScope, refuse, truncate } from './actions.ts';

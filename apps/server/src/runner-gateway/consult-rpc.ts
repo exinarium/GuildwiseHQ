@@ -25,8 +25,8 @@ import {
   safeParts,
 } from '../commands/consultations.ts';
 import { orderCardsOf } from '../consultations/chain.ts';
-import { adaCanDecide, decideGroup } from '../consultations/group-approval.ts';
 import { consultationLedgerCheck } from '../consultations/dedup.ts';
+import { adaCanDecide, decideGroup } from '../consultations/group-approval.ts';
 import { agentMayReadSql, redactParts } from '../consultations/read.ts';
 import {
   type ConsultRoute,
@@ -565,10 +565,14 @@ export async function consultShowRpc(
     'SELECT round, role, kind, parts FROM consultation_turns WHERE consultation_id=$1 ORDER BY event_seq',
     [id],
   );
+  // GWP-644: a group that fell back points to the two-party consultation that replaced it.
+  const fallbackId = (c.approval as { fallback?: { consultationId?: string | null } } | null)?.fallback
+    ?.consultationId;
   return [
     true,
     {
       ...c,
+      ...(fallbackId ? { fallbackId } : {}),
       end_detail: c.end_detail ? redactSecretShapes(c.end_detail as string) : c.end_detail,
       turns: turns.map((t) => ({ ...t, parts: redactParts((t.parts ?? []) as ConsultationPart[]) })),
     },
