@@ -1,5 +1,5 @@
 import {
-  CODEX_DEVOPS_TOOL_FORM_REFUSED,
+  devopsRuntimeProblem,
   devopsWorkProblem,
   isKnownChoice,
   RUNTIME_GUARANTEES,
@@ -139,7 +139,7 @@ describe('a DevOps request refused for the runtime', () => {
     [
       'codex',
       'codex_role_refused',
-      "DevOps needs its approval ceiling, which cannot be held here: it has not yet been checked that every command Codex starts goes through the runner's guard shell: the real-program proof (Codex 0.163 run as DevOps in the outer box, every shell command it runs checked against the guard shell) has not passed",
+      devopsRuntimeProblem('codex', { harness: true, runtimeVersion: '0.170.0' }) as string,
     ],
     [
       'codex',
@@ -149,7 +149,7 @@ describe('a DevOps request refused for the runtime', () => {
     [
       'codex',
       'codex_role_refused',
-      `DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ${CODEX_DEVOPS_TOOL_FORM_REFUSED}`,
+      devopsRuntimeProblem('codex', { harness: true, runtimeVersion: null }) as string,
     ],
     [
       'gemini',
@@ -306,6 +306,12 @@ describe('the DevOps engineer moves to a runtime that can do the work', () => {
     const agentId = await engineer(a);
     const before = await row(a);
 
+    // GWP-650: the workstation reports the box-only runtime (Codex on a proven version); set without a report frame, which
+    // would realign the engineer
+    await q(`UPDATE workstations SET runtimes = COALESCE(runtimes, '[]'::jsonb) || $2::jsonb WHERE id=$1`, [
+      w.workstationId,
+      JSON.stringify([{ id: boxOnly, version: '0.163.0', available: true, capabilities: [] }]),
+    ]);
     // the owner's edit path: a runtime that does box work but no scan
     await ok<any>(
       w.t.req('PATCH', `/api/agents/${agentId}`, {

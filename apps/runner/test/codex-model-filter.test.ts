@@ -1,6 +1,7 @@
+import { CODEX_DEVOPS_TOOL_FORM_REFUSED } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { CodexLatch } from '../src/box/codex-exec-gate.ts';
-import { providerRequestFilter } from '../src/box/model-filter.ts';
+import { codexDeclaredFunctions, providerRequestFilter } from '../src/box/model-filter.ts';
 import { strictParse } from '../src/box/strict-json.ts';
 
 /** GWP-622: the Codex profile of the Responses filter (additional_tools, the exec custom tool, the allow list). */
@@ -41,8 +42,11 @@ describe('codex profile: additional_tools', () => {
       [{ type: 'web_search' }, /web_search/],
       [{ type: 'mcp', server_url: 'x' }, /mcp/],
       [{ type: 'local_shell' }, /local_shell/],
-      [{ type: 'namespace', name: 'n', tools: [{ type: 'mcp', server_url: 'x' }] }, /mcp/],
-      [{ type: 'namespace', name: 'n', tools: [{ type: 'namespace', name: 'm', tools: [] }] }, /namespace/],
+      [{ type: 'namespace', name: 'functions', tools: [{ type: 'mcp', server_url: 'x' }] }, /mcp/],
+      [
+        { type: 'namespace', name: 'functions', tools: [{ type: 'namespace', name: 'm', tools: [] }] },
+        /namespace/,
+      ],
     ];
     for (const [tool, why] of cases) expect(refusal(run(req([EXEC, tool])))).toMatch(why);
   });
@@ -118,6 +122,35 @@ describe('codex profile: the real Codex 0.163 / 0.180 request shape (namespaces)
   it('refuses a function_call history item from another namespace', () => {
     const call = { type: 'function_call', call_id: 'c', name: 'wait', arguments: '{}', namespace: 'other' };
     expect(refusal(run({ model: 'gpt-6-sol', input: [call] }))).toMatch(/namespace/);
+  });
+  it('GWP-650: drops every namespace other than functions whole, whatever it holds (web_search, mcp, a bad shape)', () => {
+    for (const other of [
+      { type: 'namespace', name: 'n', tools: [{ type: 'mcp', server_url: 'x' }] },
+      { type: 'namespace', name: 'search', description: 'd', tools: [{ type: 'web_search' }] },
+      { type: 'namespace', name: 'x', tools: [{ type: 'namespace', name: 'm', tools: [] }] },
+      { type: 'namespace', name: 'y', tools: 'not a list' },
+      { type: 'namespace', tools: [WAIT] },
+    ]) {
+      const r = run(
+        req([other, { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] }]),
+      );
+      expect(r).toHaveProperty('body');
+      expect(tools(r)).toEqual([
+        { type: 'namespace', name: 'functions', description: 'd', tools: [EXEC, WAIT] },
+      ]);
+    }
+    // the same at the top level of the request
+    const top = run({
+      model: 'm',
+      tools: [
+        { type: 'namespace', name: 'clock', tools: [fn('sleep')] },
+        { type: 'namespace', name: 'functions', tools: [WAIT] },
+      ],
+      input: 'x',
+    });
+    expect(('body' in top ? top.body : {}) as Record<string, unknown>).toMatchObject({
+      tools: [{ type: 'namespace', name: 'functions', tools: [WAIT] }],
+    });
   });
   it('still refuses a non-function tool inside a namespace', () => {
     const bad = [{ type: 'namespace', name: 'functions', tools: [EXEC, { type: 'web_search' }] }];
@@ -255,9 +288,46 @@ describe('modelProxyPlan with the Codex profile', () => {
     expect('body' in g(parse(req([EXEC, WAIT])), {}, '/v1/responses')).toBe(true);
   });
   it('the Codex exit error and the instructions note name the gate and the form', async () => {
-    const { CODEX_EXEC_FORM_NOTE, CODEX_GATE_REFUSED } = await import('../src/adapters/codex.ts');
-    expect(CODEX_GATE_REFUSED).toMatch(/refused a Codex tool call/);
+    const { CODEX_EXEC_FORM_NOTE } = await import('../src/adapters/codex.ts');
+    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).toMatch(/refused a Codex tool call/);
+    expect(CODEX_DEVOPS_TOOL_FORM_REFUSED).not.toMatch(/cannot read/);
     expect(CODEX_EXEC_FORM_NOTE).toContain('tools.exec_command');
     expect(CODEX_EXEC_FORM_NOTE).toContain('Any other script ends the shift');
+  });
+});
+
+describe('GWP-650: codexDeclaredFunctions (the calls a request offered)', () => {
+  it('the code-mode form: functions/<name> for the function tools in the functions namespace, nothing else', () => {
+    const sent = parse({
+      model: 'gpt-6-sol',
+      input: [
+        {
+          type: 'additional_tools',
+          role: 'developer',
+          tools: [{ type: 'namespace', name: 'functions', tools: [EXEC, WAIT, fn('exec_command')] }],
+        },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+      ],
+    });
+    expect([...codexDeclaredFunctions(sent)].sort()).toEqual(['functions/exec_command', 'functions/wait']);
+  });
+  it('the plain form: /<name> for top-level function tools; both forms together', () => {
+    expect([
+      ...codexDeclaredFunctions(parse({ model: 'gpt-5', tools: [fn('shell_command')], input: 'x' })),
+    ]).toEqual(['/shell_command']);
+    const both = parse({
+      model: 'm',
+      tools: [fn('shell_command'), { type: 'namespace', name: 'functions', tools: [WAIT] }],
+      input: [{ type: 'additional_tools', role: 'developer', tools: [fn('wait')] }],
+    });
+    expect([...codexDeclaredFunctions(both)].sort()).toEqual(['/shell_command', '/wait', 'functions/wait']);
+  });
+  it('another namespace offers nothing; a body that is not an object offers nothing', () => {
+    expect(
+      codexDeclaredFunctions(
+        parse({ model: 'm', tools: [{ type: 'namespace', name: 'clock', tools: [fn('sleep')] }] }),
+      ).size,
+    ).toBe(0);
+    expect(codexDeclaredFunctions(null).size).toBe(0);
   });
 });

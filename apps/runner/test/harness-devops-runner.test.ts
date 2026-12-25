@@ -5,7 +5,6 @@ import { FileAuthority } from '../src/policy/authority.ts';
 import { HeldStore } from '../src/policy/held.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { liftCodexToolFormRefusal } from './helpers/codex-tool-form.ts';
 import { tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
 import { makeDevopsStart } from './vault-fixtures.ts';
@@ -37,6 +36,8 @@ const MODEL: Record<Runtime, string> = { gemini: 'gemini-2.5-pro', codex: 'gpt-5
 class BoxScripted extends ScriptedAdapter {
   guardShell: string | null = null;
   harness: boolean | undefined = undefined;
+  /** GWP-650: the version of the binary (Codex), as CodexAdapter reads it; absent for the Gemini CLI */
+  version: string | null | undefined = undefined;
   boxMissing(): string | null {
     return this.harness === false ? devopsRuntimeProblem('codex', { harness: false }) : null;
   }
@@ -46,15 +47,18 @@ class BoxScripted extends ScriptedAdapter {
   outerBoxLacks(): { docker?: string; toolWrite?: string } {
     return LACKS;
   }
-  devopsEnvironment(): { harness?: boolean } {
-    return this.harness === undefined ? {} : { harness: this.harness };
+  devopsEnvironment(): { harness?: boolean; runtimeVersion?: string | null } {
+    return {
+      ...(this.harness === undefined ? {} : { harness: this.harness }),
+      ...(this.version === undefined ? {} : { runtimeVersion: this.version }),
+    };
   }
 }
 
 async function runner(
   runtime: Runtime,
   script: (input: ShiftStartInput, ctl: Ctl) => Promise<unknown>,
-  opts: { guardShell?: string | null; harness?: boolean } = {},
+  opts: { guardShell?: string | null; harness?: boolean; version?: string | null } = {},
 ) {
   const dir = tmp('aom-hd-policy-');
   const store = new PolicyStore(dir);
@@ -62,6 +66,7 @@ async function runner(
   const adapter = new BoxScripted(script);
   adapter.guardShell = opts.guardShell ?? null;
   adapter.harness = opts.harness;
+  adapter.version = opts.version;
   h = await startHarness(
     {},
     {
@@ -105,13 +110,12 @@ const stepKinds = (env: { harness: Harness }) =>
   ((env.harness.runner as any).approvals.listSteps() as { kind: string }[]).map((s) => s.kind);
 
 describe.each(['gemini', 'codex'] as const)('GWP-509: DevOps on %s in the runner', (runtime) => {
-  if (runtime === 'codex') liftCodexToolFormRefusal();
-  // Codex runs the box only in the runner's harness sandbox
-  const env0 = runtime === 'codex' ? { harness: true } : {};
+  // Codex runs the box only in the runner's harness sandbox, and (GWP-650) only on a proven version
+  const env0 = runtime === 'codex' ? { harness: true, version: '0.163.0' } : {};
   // read when a test runs (after the describe block's set-up)
   const outer = (): string =>
     devopsWorkProblem(runtime, MODEL[runtime], 'outer', {
-      ...env0,
+      ...(runtime === 'codex' ? { harness: true, runtimeVersion: '0.163.0' } : {}),
       guardShellMissing: NO_GUARD,
     }) as string;
 
@@ -242,5 +246,65 @@ describe('GWP-509: DevOps on Codex in its own sandbox, in the runner', () => {
     );
     expect(rejected.detail).toBe(`runtime_role_refused: ${NATIVE}`);
     expect(stepKinds(env)).not.toContain('devops.grant');
+  }, 90_000);
+});
+
+describe('GWP-650: DevOps on an unproven Codex version, in the runner', () => {
+  it.each(['0.170.0', '0.181.0', null])(
+    'Codex %s: a request is refused before routing, naming the version and the proven ones: no hold, no step, no session',
+    async (version) => {
+      const env = await runner('codex', async (_input, ctl) => done(ctl), { harness: true, version });
+      const msg = devopsMsg('codex', env.agentId);
+      env.harness.server.send('shift.start', msg);
+      const rejected = await env.harness.server.waitFor(
+        'shift.rejected',
+        (m) => m.shiftId === msg.shiftId,
+        60_000,
+      );
+      const why = devopsRuntimeProblem('codex', { harness: true, runtimeVersion: version }) as string;
+      expect(why).toContain('Codex 0.163.0 and 0.180.0');
+      expect(why).toContain(version === null ? 'unknown' : `Codex ${version} is installed here`);
+      expect(rejected.detail).toBe(`runtime_role_refused: ${why}`);
+      expect(env.adapter.inputs).toHaveLength(0);
+      noHolds(env);
+      expect(stepKinds(env)).not.toContain('devops.box');
+      expect(stepKinds(env)).not.toContain('devops.grant');
+    },
+    90_000,
+  );
+
+  const UNKNOWN = devopsRuntimeProblem('codex', { harness: true, runtimeVersion: null }) as string;
+
+  it('no Codex program here (no Codex adapter): refused as an unknown version, before any grant step or hold', async () => {
+    // only the Gemini CLI is installed on this computer; the engineer is on Codex
+    const env = await runner('gemini', async (_input, ctl) => done(ctl));
+    const msg = devopsMsg('codex', env.agentId);
+    env.harness.server.send('shift.start', msg);
+    const rejected = await env.harness.server.waitFor(
+      'shift.rejected',
+      (m) => m.shiftId === msg.shiftId,
+      60_000,
+    );
+    expect(UNKNOWN).toContain('the Codex version here is unknown');
+    expect(UNKNOWN).toContain('Codex 0.163.0 and 0.180.0');
+    expect(rejected.detail).toBe(`runtime_role_refused: ${UNKNOWN}`);
+    expect(env.adapter.inputs).toHaveLength(0);
+    noHolds(env);
+    expect(stepKinds(env)).not.toContain('devops.box');
+    expect(stepKinds(env)).not.toContain('devops.grant');
+  }, 90_000);
+
+  it('a Codex adapter that gives no version is refused as an unknown version', async () => {
+    const env = await runner('codex', async (_input, ctl) => done(ctl), { harness: true });
+    const msg = devopsMsg('codex', env.agentId);
+    env.harness.server.send('shift.start', msg);
+    const rejected = await env.harness.server.waitFor(
+      'shift.rejected',
+      (m) => m.shiftId === msg.shiftId,
+      60_000,
+    );
+    expect(rejected.detail).toBe(`runtime_role_refused: ${UNKNOWN}`);
+    expect(env.adapter.inputs).toHaveLength(0);
+    noHolds(env);
   }, 90_000);
 });

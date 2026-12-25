@@ -149,6 +149,7 @@ import {
   RUN_USAGE_FEATURE,
   RUNNER_PIN_CAPABILITY,
   RUNNER_UPDATE_CHECK_CAPABILITY,
+  RUNTIME_GUARANTEES,
   type RunnerCommandName,
   type RunnerDiagnosticsResult,
   type RunnerUpdateCheckResult,
@@ -5710,8 +5711,15 @@ export class Runner {
   }
 
   /** GWP-509: where the agent's runtime runs here, for the DevOps rule (Codex: its harness sandbox or its own). */
-  private devopsEnvOf(msg: { agent: { runtime: string } }): Pick<RuntimeEnvironment, 'harness'> {
-    return this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {};
+  private devopsEnvOf(msg: {
+    agent: { runtime: string };
+  }): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> {
+    const env = this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {};
+    // GWP-650: the runner always knows the version of a runtime with proven versions: no adapter (the program is not
+    // installed here) or no version from it reads as unreadable, which is refused (deny by default)
+    if (RUNTIME_GUARANTEES[msg.agent.runtime]?.devopsProvenVersions && env.runtimeVersion === undefined)
+      return { ...env, runtimeVersion: null };
+    return env;
   }
 
   /** GWP-519: what the agent's runtime's outer box cannot provide yet (nothing for Claude Code). */
