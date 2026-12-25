@@ -14,7 +14,8 @@ import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import type { VaultManager } from '../vaults/manager.ts';
 import { briefQueryText, cardHints, graphBriefSection } from './brief.ts';
-import { GraphIndexError, indexRepository } from './indexer.ts';
+import { GraphIndexError, type IndexOutcome } from './core.ts';
+import { type GraphJobSpec, runGraphJob } from './job.ts';
 import { loadGraph } from './load.ts';
 import {
   assembleOrgGraph,
@@ -26,8 +27,9 @@ import {
 } from './org.ts';
 import { GraphIndex } from './query.ts';
 import { fenceUntrusted } from './sanitize.ts';
+import { type GraphJob, GraphJobQueue } from './queue.ts';
 import { manifestPath } from './store.ts';
-import { updateRepository } from './update.ts';
+import { type PreparedJob, prepareIndex, prepareUpdate, type UpdateOutcome, updateOutcome } from './update.ts';
 
 export interface GraphServiceDeps {
   paths: RunnerPaths;
@@ -38,6 +40,12 @@ export interface GraphServiceDeps {
   version: string;
   log?: Logger;
   now?: () => Date;
+  /** Runs one graph job (default: the graph worker process, `runGraphJob`). A seam for tests. */
+  runJob?: (spec: GraphJobSpec) => Promise<IndexOutcome>;
+  /** The limit of one graph job before its worker is killed (default 15 minutes). */
+  jobTimeoutMs?: number;
+  /** Called with the graph worker's pid when a job starts (tests). */
+  onJobStart?: (pid: number) => void;
 }
 
 /**
@@ -51,6 +59,9 @@ const MAX_BUDGET_TOKENS = 6000;
 export class GraphService {
   private readonly log: Logger;
   private readonly loaded = new Map<string, { key: string; index: GraphIndex }>();
+  /** Graph directories a job is writing right now: `load` keeps serving the graph it has. */
+  private readonly writing = new Set<string>();
+  private readonly queue = new GraphJobQueue((job) => this.runQueued(job));
 
   constructor(private readonly deps: GraphServiceDeps) {
     this.log = deps.log ?? nullLogger;
@@ -78,15 +89,33 @@ export class GraphService {
     return this.execute(payload, !!payload.toCommit);
   }
 
+  /**
+   * Checks the request and queues it (src/graph/queue.ts): one job per repository at a time, a newer merge replaces a
+   * waiting one, and the work itself runs in the graph worker process, so the runner's event loop stays free.
+   */
   private async execute(payload: GraphIndexPayload, isUpdate: boolean): Promise<GraphIndexResult> {
-    const { vaults } = this.deps;
     if (!isSafeVaultFolder(payload.vault.folder)) return { ok: false, reason: 'no_vault' };
     const repo = await this.deps.findRepo(payload.remoteUrlNormalized);
     if (!repo) return { ok: false, reason: 'no_clone' };
-    const v = vaults.vault(payload.vault.vaultId);
-    if (!v) return { ok: false, reason: 'no_vault' };
+    if (!this.deps.vaults.vault(payload.vault.vaultId)) return { ok: false, reason: 'no_vault' };
     this.remember(payload);
+    return this.queue.submit(this.jobKey(payload), payload, isUpdate);
+  }
+
+  private jobKey(payload: GraphIndexPayload): string {
+    return `${payload.vault.vaultId}|${payload.vault.folder}|${payload.repoKey}`;
+  }
+
+  /** Runs one queued job: the git preflight here, the O(files) work in the graph worker. */
+  private async runQueued(job: GraphJob): Promise<GraphIndexResult> {
+    const { vaults } = this.deps;
+    const { payload, isUpdate } = job;
+    const t0 = Date.now();
     try {
+      const repo = await this.deps.findRepo(payload.remoteUrlNormalized);
+      if (!repo) return { ok: false, reason: 'no_clone' };
+      const v = vaults.vault(payload.vault.vaultId);
+      if (!v) return { ok: false, reason: 'no_vault' };
       const base = {
         repoPath: repo.localPath,
         repoKey: payload.repoKey,
@@ -94,34 +123,43 @@ export class GraphService {
         ref: payload.workingBranch,
         cacheDir: this.cacheDir,
         indexerVersion: this.deps.version,
-        ...(this.deps.now ? { now: this.deps.now } : {}),
       };
       const out = await vaults.exclusive(payload.vault.vaultId, async (dir) => {
         const graphDir = this.graphDir(dir, payload.vault.folder);
-        if (!isUpdate || !payload.toCommit)
-          return { ...(await indexRepository({ ...base, graphDir })), update: undefined };
-        const u = await updateRepository({
-          ...base,
-          graphDir,
-          toCommit: payload.toCommit,
-          ...(payload.merge
-            ? {
-                work: { ref: payload.merge.ref, title: payload.merge.title, at: payload.merge.at, paths: [] },
-              }
-            : {}),
-        });
-        return {
-          ...u,
-          update: { fromCommit: u.fromCommit, filesChanged: u.filesChanged, fullReindex: u.fullReindex },
-        };
+        const update = isUpdate && !!payload.toCommit;
+        const prepared: PreparedJob = update
+          ? await prepareUpdate({
+              ...base,
+              graphDir,
+              toCommit: payload.toCommit as string,
+              merges: job.merges.filter((m) => m.commit !== payload.toCommit || m.ref !== payload.merge?.ref),
+              ...(payload.merge
+                ? { work: { ref: payload.merge.ref, title: payload.merge.title, at: payload.merge.at, paths: [] } }
+                : {}),
+            })
+          : await prepareIndex({ ...base, graphDir, merges: job.merges });
+        if ('done' in prepared) return prepared.done;
+        const { now: _now, ...spec } = prepared.job;
+        const nowIso = (this.deps.now ?? (() => new Date()))().toISOString();
+        this.writing.add(graphDir);
+        let outcome: IndexOutcome;
+        try {
+          outcome = await this.runJob({ ...spec, nowIso });
+        } finally {
+          this.writing.delete(graphDir);
+        }
+        return prepared.update ? updateOutcome(prepared.update, outcome) : outcome;
       });
+      const durationMs = Date.now() - t0;
       // the vault's own sync commits and pushes what changed (a repository vault); a local folder has nothing to sync
       if (v.storage !== 'local' && out.written + out.deleted > 0) void vaults.syncNow(payload.vault.vaultId);
+      const ph = out.phases;
       this.log.info(
-        `graph ${isUpdate ? 'updated' : 'indexed'} ${payload.repoName}: ${out.files} files, ${out.nodes} nodes, ${out.edges} edges in ${out.durationMs} ms (${out.written} written, ${out.unchanged} unchanged)`,
+        `graph ${isUpdate ? 'updated' : 'indexed'} ${payload.repoName}: ${out.files} files, ${out.nodes} nodes, ${out.edges} edges in ${durationMs} ms (${out.written} written, ${out.unchanged} unchanged; tree ${ph.tree}, cache ${ph.cacheLoad}/${ph.cacheSave}, files ${ph.files} (parse ${ph.parse}), build ${ph.build}, render ${ph.render}, write ${ph.write}; parsed ${out.parsed})`,
       );
       if (out.parseFailures > 0)
         this.log.warn(`graph: the parser failed on ${out.parseFailures} files: ${out.firstParseFailure}`);
+      const u = 'fullReindex' in out ? (out as UpdateOutcome) : undefined;
       return {
         ok: true,
         commit: out.commit,
@@ -130,12 +168,12 @@ export class GraphService {
         edges: out.edges,
         modules: out.modules,
         indexerVersion: this.deps.version,
-        durationMs: out.durationMs,
-        ...(out.update
+        durationMs,
+        ...(u
           ? {
-              ...(out.update.fromCommit ? { fromCommit: out.update.fromCommit } : {}),
-              filesChanged: out.update.filesChanged,
-              fullReindex: out.update.fullReindex,
+              ...(u.fromCommit ? { fromCommit: u.fromCommit } : {}),
+              filesChanged: u.filesChanged,
+              fullReindex: u.fullReindex,
             }
           : {}),
       };
@@ -143,10 +181,18 @@ export class GraphService {
       if (err instanceof GraphIndexError) return { ok: false, reason: err.code };
       // the message may name a path: it stays in the runner's log and never reaches the server
       this.log.warn(
-        `graph index of ${payload.repoName} failed: ${err instanceof Error ? err.message : String(err)}`,
+        `graph job for ${payload.repoName} failed; the previous graph stays: ${err instanceof Error ? err.message : String(err)}`,
       );
       return { ok: false, reason: 'error' };
     }
+  }
+
+  private runJob(spec: GraphJobSpec): Promise<IndexOutcome> {
+    if (this.deps.runJob) return this.deps.runJob(spec);
+    return runGraphJob(spec, {
+      ...(this.deps.jobTimeoutMs !== undefined ? { timeoutMs: this.deps.jobTimeoutMs } : {}),
+      ...(this.deps.onJobStart ? { onStart: this.deps.onJobStart } : {}),
+    });
   }
 
   // ------------------------------------------------------------------------------------------- regeneration
@@ -159,7 +205,7 @@ export class GraphService {
   private remember(payload: GraphIndexPayload): void {
     try {
       const jobs = this.readJobs();
-      jobs[`${payload.vault.vaultId}|${payload.vault.folder}|${payload.repoKey}`] = {
+      jobs[this.jobKey(payload)] = {
         ...payload,
         fromCommit: undefined,
         toCommit: undefined,
@@ -260,6 +306,9 @@ export class GraphService {
   load(scope: GraphScope): GraphIndex | null {
     if (!isSafeVaultFolder(scope.folder) || !this.deps.vaults.vault(scope.vaultId)) return null;
     const dir = this.graphDir(this.deps.vaults.dir(scope.vaultId), scope.folder);
+    // a job is writing this graph: the loaded one stays in use until it is done (the manifest is written last)
+    const loaded = this.loaded.get(dir);
+    if (loaded && this.writing.has(dir)) return loaded.index;
     let key: string;
     try {
       const st = statSync(manifestPath(dir));
@@ -267,8 +316,7 @@ export class GraphService {
     } catch {
       return null;
     }
-    const have = this.loaded.get(dir);
-    if (have?.key === key) return have.index;
+    if (loaded?.key === key) return loaded.index;
     const g = loadGraph(dir, this.cacheDir);
     if (!g) return null;
     const index = new GraphIndex(g);
