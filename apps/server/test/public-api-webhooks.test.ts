@@ -102,6 +102,9 @@ describe('outgoing webhooks', () => {
       }),
     );
     await fanOutWebhooks(w.t.app.ctx);
+    // A pass started earlier may have made its last claim before these deliveries existed and still be finishing: a
+    // kick would return that pass. Let it end, then run a pass that starts after the fan-out.
+    await kickWebhookSender(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
     const rows = await q(`SELECT * FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='card.moved'`, [
       id,
@@ -253,6 +256,10 @@ describe('outgoing webhooks: matching, restart, auto-disable and redelivery', ()
     answer = 200;
     hits = [];
     const dId = await pending(id, `now() - interval '5 minutes'`);
+    // A pass started earlier (the previous test's fan-out sends detached) may have made its last claim before this
+    // insert and still be finishing: a kick would return that pass. Let it end, then run a pass that starts after the
+    // insert.
+    await kickWebhookSender(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
     const row = (await q('SELECT status, attempts FROM api_webhook_deliveries WHERE id=$1', [dId]))[0];
     expect(row).toMatchObject({ status: 'delivered', attempts: 1 });
@@ -611,6 +618,9 @@ describe('outgoing webhooks: Ada events', () => {
     hits = [];
     answer = 200;
     await fanOutWebhooks(w.t.app.ctx);
+    // A pass started earlier may have made its last claim before these deliveries existed and still be finishing: a
+    // kick would return that pass. Let it end, then run a pass that starts after the fan-out.
+    await kickWebhookSender(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
     const hit = hits.find((h) => h.headers['x-guildwise-event'] === 'ada.report_posted');
     expect(hit).toBeTruthy();

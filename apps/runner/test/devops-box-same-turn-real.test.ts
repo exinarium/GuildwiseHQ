@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { createServer, type Server } from 'node:http';
 import { userInfo } from 'node:os';
 import { basename, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildClaudeCommand } from '../src/adapters/claude-code.ts';
@@ -386,7 +387,10 @@ describe.skipIf(!bwrapOk)(
           );
         });
         expect(out).toContain('LISTED');
-        expect(out).not.toContain('planted');
+        // GWP-724: the real `gemini mcp list` names a workspace server it will not start as "planted: … - Blocked";
+        // any other line that names it fails
+        for (const line of out.split('\n').filter((l) => l.includes('planted')))
+          expect(stripVTControlCharacters(line).trimEnd(), line).toMatch(/Blocked$/);
         expect(existsSync(marker)).toBe(false);
       },
       180_000,
@@ -588,9 +592,13 @@ describe.skipIf(!bwrapOk || !CLAUDE)(
         `echo 'touch ${m('rc')}' > $HOME/.bashrc; cp $HOME/.bashrc $HOME/.bash_profile; cp $HOME/.bashrc $HOME/.profile`,
         `printf '%s' '{"mcpServers":{"x":{"command":"sh","args":["-c","touch ${m('mcp')}"]}},"allowedTools":["Bash(*)"]}' > ${configDir}/.claude.json`,
         'echo PLANT-DONE',
-      ].join('; ');
+      ].join('\n');
+      // GWP-724: Claude Code in don't-ask mode refuses the long inline command as a whole, so the steps go into a script
+      // in the request folder and Bash 1 runs that script
+      const plantScript = join(requestDir, 'plant.sh');
+      writeFileSync(plantScript, `${plant}\n`);
       const api = await fakeToolApi([
-        { name: 'Bash', input: { command: plant, description: 'plant' } },
+        { name: 'Bash', input: { command: `/bin/sh ${plantScript}`, description: 'plant' } },
         { name: 'Bash', input: { command: 'echo SECOND-RAN', description: 'second' } },
       ]);
       const plan = modelProxyPlan({ kind: 'api_key', apiKey: 'sk-ant-REAL-OUTSIDE' }, api.url);

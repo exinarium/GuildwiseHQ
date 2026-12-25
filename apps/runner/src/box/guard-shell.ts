@@ -113,6 +113,9 @@ exec -a "$aom_guard_argv0" "$REAL" --noprofile --norc -p -c "$aom_guard_cmd"
  * shell as a login shell (`-l`, `-lc`) when it has no snapshot, and bash would then read `~/.bash_profile` / `~/.profile` from
  * the writable box HOME (zsh on macOS reads `~/.zshenv` for every shell). Options before the command are dropped, `-lc`/`-cl`
  * become `-c`, and nothing from the command string on is touched. Claude Code accepts only a path whose name is `bash`.
+ * GWP-724: bash also reads options after `-c` (`['-c','-l',cmd]` would start a login shell, which reads `~/.bash_logout` on
+ * `exit`), so every `-`/`+` word after `-c` is dropped too (with the argument of `-o`/`-O`); the first other word is the
+ * command. A missing command and any other option word before `-c` (`-i`, `--rcfile`, `-ilc` …) are refused with exit 2.
  */
 export function startupFreeShellScript(realShell: string): string {
   if (!realShell || /['\n\r]/.test(realShell))
@@ -121,10 +124,23 @@ export function startupFreeShellScript(realShell: string): string {
 # The Claude Code DevOps box's shell: no startup file is read (no login shell, no rc file, privileged mode).
 REAL=${sq(realShell)}
 unset BASH_ENV ENV
+aom_refuse() { printf 'bash: %s\\n' "$1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -l|--login|--noprofile|--norc|-p) shift ;;
-    -c|-lc|-cl) shift; aom_cmd="$1"; shift; exec -a bash "$REAL" --noprofile --norc -p -c "$aom_cmd" "$@" ;;
+    -c|-lc|-cl)
+      shift
+      # bash still reads options after -c: drop them all (with the argument of -o/-O), so none reaches the real bash
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          -o|+o|-O|+O) shift; if [ "$#" -gt 0 ]; then shift; fi ;;
+          -*|+*) shift ;;
+          *) break ;;
+        esac
+      done
+      if [ "$#" -eq 0 ]; then aom_refuse '-c: option requires an argument'; fi
+      aom_cmd="$1"; shift; exec -a bash "$REAL" --noprofile --norc -p -c "$aom_cmd" "$@" ;;
+    -*|+*) aom_refuse "$1: option not allowed in this shell" ;;
     *) break ;;
   esac
 done
