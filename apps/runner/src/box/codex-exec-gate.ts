@@ -127,7 +127,11 @@ export function checkCodexToolArgs(
       if (args.workdir !== undefined && !literalString(args.workdir))
         return no(`${tool}: "workdir" must be a literal string`);
       if (args.login !== undefined && args.login !== false)
-        return no(mode === 'aom-only' ? `${tool}: "login" must be false (no login shell)` : `${tool}: "login" must be false`);
+        return no(
+          mode === 'aom-only'
+            ? `${tool}: "login" must be false (no login shell)`
+            : `${tool}: "login" must be false`,
+        );
       if (args.tty !== undefined && args.tty !== false) return no(`${tool}: "tty" must be false`);
       for (const k of ['yield_time_ms', 'max_output_tokens', 'timeout_ms'])
         if (args[k] !== undefined && !literalNumber(args[k])) return no(`${tool}: "${k}" must be a number`);
@@ -582,8 +586,16 @@ export function codexResponseGate(o: {
   const soft = (it: Rec, why: string, what: string): Refused => {
     if (!aomOnly) return { refuse: why, what };
     if (it.type === 'custom_tool_call')
-      return { refuse: why, what, rewrite: { ...it, input: `text(${JSON.stringify(aomOnlyRefusal(why, 'exec'))});` } };
-    return { refuse: why, what, rewrite: { ...it, arguments: JSON.stringify(aomOnlyRefusal(why, 'function')) } };
+      return {
+        refuse: why,
+        what,
+        rewrite: { ...it, input: `text(${JSON.stringify(aomOnlyRefusal(why, 'exec'))});` },
+      };
+    return {
+      refuse: why,
+      what,
+      rewrite: { ...it, arguments: JSON.stringify(aomOnlyRefusal(why, 'function')) },
+    };
   };
   const checkItem = (it: Rec): { id: string; calls: CodexCall[]; direct: boolean } | Refused => {
     const type = typeof it.type === 'string' ? it.type : '';
@@ -693,8 +705,10 @@ export function codexResponseGate(o: {
         const cid = typeof item.call_id === 'string' ? item.call_id : String(item.id ?? 'unknown');
         if (!r.rewrite) return stop(r.refuse, cid, r.what);
         // GWP-657: the call reaches Codex as the refusal: its deltas are dropped, its added event and done carry the new item
-        const rid = typeof r.rewrite.call_id === 'string' && r.rewrite.call_id ? r.rewrite.call_id : r.rewrite.id;
-        if (typeof rid !== 'string' || !rid) return stop("the model's call has no id to record it under", cid, r.what);
+        const rid =
+          typeof r.rewrite.call_id === 'string' && r.rewrite.call_id ? r.rewrite.call_id : r.rewrite.id;
+        if (typeof rid !== 'string' || !rid)
+          return stop("the model's call has no id to record it under", cid, r.what);
         try {
           o.ledger.refused(rid, r.what, r.refuse);
         } catch {

@@ -1012,7 +1012,10 @@ const AOM_ONLY_DROPPED_HEADERS = new Set([
  * identity-encoded event streams only). It checks no tool: its only purpose is to put the route's response gate
  * (`codexResponseGate` in `aom-only` mode) in front of the model's answer.
  */
-export function codexAomOnlyRequestFilter(): (value: JsonValue, headers: IncomingHttpHeaders) => FilterResult {
+export function codexAomOnlyRequestFilter(): (
+  value: JsonValue,
+  headers: IncomingHttpHeaders,
+) => FilterResult {
   return (value, headers) => {
     const out: Record<string, string> = { 'content-type': 'application/json' };
     for (const [name, raw] of Object.entries(headers)) {

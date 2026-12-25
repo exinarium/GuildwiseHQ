@@ -37,7 +37,7 @@ import {
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
-import { codexResponseGate } from '../src/box/codex-exec-gate.ts';
+import type { codexResponseGate } from '../src/box/codex-exec-gate.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
@@ -1413,7 +1413,9 @@ describe('codex in the runner harness sandbox: the adapter', () => {
       expect(cfgs).toEqual(expect.arrayContaining(AOM_ONLY_KEYS));
       expect(cfgs.some((c) => c.startsWith('forced_login_method'))).toBe(false);
       // the hosts Codex refreshes its token on stay
-      expect(l.cliHosts).toEqual(expect.arrayContaining(['chatgpt.com', 'auth.openai.com', 'api.openai.com']));
+      expect(l.cliHosts).toEqual(
+        expect.arrayContaining(['chatgpt.com', 'auth.openai.com', 'api.openai.com']),
+      );
       // a refreshed token is used on the next request
       writeFileSync(
         join(codexHomeOf(r.sandbox), 'auth.json'),
@@ -1431,10 +1433,18 @@ describe('codex in the runner harness sandbox: the adapter', () => {
       writeFileSync(f, JSON.stringify({ OPENAI_API_KEY: 'sk-stored' }));
       expect(codexLoginUpstream(f)).toEqual({ upstream: 'https://api.openai.com/v1', token: 'sk-stored' });
       writeFileSync(f, JSON.stringify({ tokens: { access_token: 'tok' } }));
-      expect(codexLoginUpstream(f)).toEqual({ upstream: 'https://chatgpt.com/backend-api/codex', token: 'tok' });
-      expect(codexLoginUpstream(f, 'http://127.0.0.1:9')).toEqual({ upstream: 'http://127.0.0.1:9', token: 'tok' });
+      expect(codexLoginUpstream(f)).toEqual({
+        upstream: 'https://chatgpt.com/backend-api/codex',
+        token: 'tok',
+      });
+      expect(codexLoginUpstream(f, 'http://127.0.0.1:9')).toEqual({
+        upstream: 'http://127.0.0.1:9',
+        token: 'tok',
+      });
       writeFileSync(f, JSON.stringify({ tokens: {} }));
-      expect(codexLoginUpstream(f)).toMatchObject({ refuse: expect.stringContaining('cannot check its commands') });
+      expect(codexLoginUpstream(f)).toMatchObject({
+        refuse: expect.stringContaining('cannot check its commands'),
+      });
       expect(codexLoginUpstream(join(dir, 'missing.json'))).toMatchObject({ refuse: expect.any(String) });
     });
 
@@ -1446,7 +1456,9 @@ describe('codex in the runner harness sandbox: the adapter', () => {
         await prep(...a);
         writeFileSync(join(codexHomeOf(r.sandbox), 'auth.json'), '{}');
       };
-      await expect(r.adapter.startChat(chatInput(r))).rejects.toThrow(/codex_role_refused: the login of this Codex/);
+      await expect(r.adapter.startChat(chatInput(r))).rejects.toThrow(
+        /codex_role_refused: the login of this Codex/,
+      );
       expect(r.launches).toHaveLength(0);
     });
 
@@ -1456,7 +1468,11 @@ describe('codex in the runner harness sandbox: the adapter', () => {
       const kl = k.launches[0] as HarnessLaunch;
       expect(kl.aomOnlyShell).toBeUndefined();
       expect(kl.routes).toEqual([
-        { prefix: '/openai', upstream: 'https://api.openai.com', headers: { authorization: 'Bearer sk-config-key-9999' } },
+        {
+          prefix: '/openai',
+          upstream: 'https://api.openai.com',
+          headers: { authorization: 'Bearer sk-config-key-9999' },
+        },
       ]);
       const l = harnessRig();
       await drain(await l.adapter.start(shiftInput(l)));

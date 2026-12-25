@@ -33,8 +33,8 @@ import {
   type RuntimeEnvironment,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { CodexLatch, codexResponseGate, type GateLedger } from '../box/codex-exec-gate.ts';
+import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
 import { stripShellStartupEnv } from '../box/guard-shell.ts';
 import {
   type HarnessBoxCli,
@@ -44,8 +44,8 @@ import {
   modelRouteProblem,
 } from '../box/harness-devops-box.ts';
 import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
-import { codexAomOnlyRequestFilter, codexDeclaredFunctions } from '../box/model-filter.ts';
 import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
+import { codexAomOnlyRequestFilter, codexDeclaredFunctions } from '../box/model-filter.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -2073,8 +2073,11 @@ export class CodexAdapter implements RuntimeAdapter {
     const authFile = join(codexHome, 'auth.json');
     // GWP-657: every model answer of a session that may only run aom passes the exec gate (aom-only mode)
     const aomOnlyLogin =
-      aomOnly && !seatbelt && sel.via === 'login' ? codexLoginUpstream(authFile, this.host.upstream?.url) : undefined;
-    if (aomOnlyLogin && 'refuse' in aomOnlyLogin) throw new Error(`codex_role_refused: ${aomOnlyLogin.refuse}`);
+      aomOnly && !seatbelt && sel.via === 'login'
+        ? codexLoginUpstream(authFile, this.host.upstream?.url)
+        : undefined;
+    if (aomOnlyLogin && 'refuse' in aomOnlyLogin)
+      throw new Error(`codex_role_refused: ${aomOnlyLogin.refuse}`);
     if (aomOnly && files.instructionsFile)
       writeFileAtomic(
         files.instructionsFile,
