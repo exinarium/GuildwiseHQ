@@ -145,7 +145,7 @@ describe('the free-text commands still take free words', () => {
   it('devops, devops install', async () => {
     const t = cli(ok);
     expect(await t.run('devops', 'fix', 'the', 'build', 'please')).toBe(0);
-    expect(t.sent[0]?.params).toEqual({ text: 'fix' });
+    expect(t.sent[0]?.params).toEqual({ text: 'fix the build please' });
     expect(await t.run('devops', 'install', 'pnpm', 'add', 'a', 'b', 'c')).not.toBe(1);
     expect(t.err.join('')).not.toContain('does not take');
   });
@@ -194,7 +194,7 @@ describe('the free-text commands still take free words', () => {
     const t = cli(() => ({ entries: [] }));
     await t.run('ledger', 'search', 'a', 'b', 'c');
     expect(t.err.join('')).not.toContain('does not take');
-    expect(t.sent[0]).toMatchObject({ method: 'ledger.search', params: { query: 'a' } });
+    expect(t.sent[0]).toMatchObject({ method: 'ledger.search', params: { query: 'a b c' } });
   });
 
   it('graph query', async () => {
