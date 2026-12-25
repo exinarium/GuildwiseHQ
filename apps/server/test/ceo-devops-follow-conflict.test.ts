@@ -68,9 +68,7 @@ const conflictWakes = (id: string) =>
 const anyConflictWakes = (id: string) =>
   q(`SELECT * FROM ceo_wakes WHERE org_id=$1 AND detail::text LIKE '%' || $2 || '%'`, [orgId, id]);
 const conflictNotice = async (cardId: string) =>
-  (
-    await q(`SELECT id, status FROM desk_items WHERE card_id=$1 AND subkind='conflict_attempt'`, [cardId])
-  )[0];
+  (await q(`SELECT id, status FROM desk_items WHERE card_id=$1 AND subkind='conflict_attempt'`, [cardId]))[0];
 
 /** A card whose rebase conflicted: the server opens its conflict request (and the Desk notice), as in production. */
 async function conflicted(card?: { id: string; ref: string }) {
@@ -102,7 +100,13 @@ const ended = async (id: string, status: string, summary: string, applied: boole
   await q(
     `UPDATE devops_requests SET status=$2, result_summary=$3, updated_at=$4,
             context = context || $5::jsonb WHERE id=$1`,
-    [id, status, summary, w.t.clock.now(), JSON.stringify(applied ? { conflictMove: { status: 'applied' } } : {})],
+    [
+      id,
+      status,
+      summary,
+      w.t.clock.now(),
+      JSON.stringify(applied ? { conflictMove: { status: 'applied' } } : {}),
+    ],
   );
   await q(`UPDATE cards SET parked_request_id=NULL, status='queued' WHERE parked_request_id=$1`, [id]);
 };
@@ -214,7 +218,7 @@ describe('Hands-off: Ada follows the conflict requests of her cards', () => {
     ]);
     const [f] = await found();
     expect(f).toMatchObject({ key: `devops:${id}:stuck`, wake: { cause: 'stuck', urgent: true } });
-    expect(String((f?.wake?.detail as { next?: string }).next)).not.toMatch(/act repair/);
+    expect(String(f?.wake?.detail?.next)).not.toMatch(/act repair/);
     await step();
     await step();
     const stuck = await q(
@@ -264,9 +268,10 @@ describe('her actions on conflict requests: close at Hands-off only, no new righ
     expect(all).toHaveLength(2);
     expect(third.id).toBeDefined();
     expect(
-      await q(`SELECT 1 FROM desk_items WHERE card_id=$1 AND subkind='conflict_unresolved' AND status='open'`, [
-        card.id,
-      ]),
+      await q(
+        `SELECT 1 FROM desk_items WHERE card_id=$1 AND subkind='conflict_unresolved' AND status='open'`,
+        [card.id],
+      ),
     ).toHaveLength(1);
   });
 });
@@ -298,12 +303,18 @@ describe('one DevOps shift per conflict', () => {
 
   it('conflict second: no conflict request is opened while her own request is open; the card says why', async () => {
     const card = await w.card();
-    const filed = await ada('devops', { workstation: wsName, card: card.ref, text: 'the branch lost a commit' });
+    const filed = await ada('devops', {
+      workstation: wsName,
+      card: card.ref,
+      text: 'the branch lost a commit',
+    });
     expect(filed.status, JSON.stringify(filed)).toBe('executed');
     const { id } = await conflicted(card);
     expect(id).toBeUndefined();
     expect(
-      (await cardNotes(card.id)).some((b) => b.includes('no second DevOps attempt is started on this conflict')),
+      (await cardNotes(card.id)).some((b) =>
+        b.includes('no second DevOps attempt is started on this conflict'),
+      ),
     ).toBe(true);
     expect(await conflictNotice(card.id)).toBeUndefined();
     const open = await q(
@@ -319,10 +330,12 @@ describe('the "DevOps is resolving a conflict" notice', () => {
     const { card, id } = await conflicted();
     const n = await conflictNotice(card.id);
     expect(n).toBeTruthy();
-    expect(
-      (await q(`SELECT data FROM desk_items WHERE id=$1`, [n!.id]))[0]!.data,
-    ).toMatchObject({ devopsRequestId: id });
-    expect(await q(`SELECT 1 FROM desk_items d WHERE d.id=$1 AND ${DESK_WAITING_SQL}`, [n!.id])).toHaveLength(0);
+    expect((await q(`SELECT data FROM desk_items WHERE id=$1`, [n!.id]))[0]!.data).toMatchObject({
+      devopsRequestId: id,
+    });
+    expect(await q(`SELECT 1 FROM desk_items d WHERE d.id=$1 AND ${DESK_WAITING_SQL}`, [n!.id])).toHaveLength(
+      0,
+    );
   });
 
   it('closes at every level once the request ended (done, failed, cancelled); hygiene notices are untouched', async () => {

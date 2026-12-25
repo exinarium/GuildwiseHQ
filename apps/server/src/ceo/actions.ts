@@ -21,12 +21,12 @@ import { z } from 'zod';
 import { loadVisibleCard } from '../authz/scope.ts';
 import { cancelCardIn, patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
 import { agentActor, cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import { MAX_CONFLICT_ATTEMPTS } from '../commands/conflict-attempts.ts';
 import {
   adaDecisionRefusal,
   dependencyCancelledAnswered,
   requestBranchRebuild,
 } from '../commands/dependency-decisions.ts';
-import { MAX_CONFLICT_ATTEMPTS } from '../commands/conflict-attempts.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
 import { createDevOpsRequestIn, devopsAgentOn, parseRequestedRepair } from '../commands/devops.ts';
 import { cardThreadNote } from '../commands/devops-ada.ts';
