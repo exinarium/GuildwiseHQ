@@ -1,5 +1,5 @@
 import type { ModelChoice, ThreadMessageDto } from '@aom/shared';
-import { modelChoiceLabel } from '@aom/shared';
+import { modelChoiceLabel, parseDeskTurn } from '@aom/shared';
 import { ArrowDown, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { type ChatSegment, parseSegments } from '../../lib/chatSegments.ts';
@@ -169,6 +169,7 @@ export function MessageList({
                   agentId={m.authorAgentId ?? agentId}
                   body={m.body}
                   segments={parseSegments(m.data)}
+                  desk={parseDeskTurn(m.data)}
                   at={m.createdAt}
                   model={showModel ? answeredWith(m.data) : null}
                 />
