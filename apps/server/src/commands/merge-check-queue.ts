@@ -1724,13 +1724,15 @@ export async function applyMergeCheckProgress(
  */
 export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
   const now = ctx.clock.now();
+  // A job counts as never picked up only when its command was never handed out (no sent_at): a reconnect puts a sent
+  // command back to pending with its old expiry while the runner keeps the job running, and that job is still in progress.
   const stale = await rows(
     ctx.pool,
     `SELECT b.id, b.command_id, b.deadline_at < $1 AS late FROM merge_check_batches b
       WHERE b.status='running'
         AND (b.deadline_at < $1
              OR EXISTS (SELECT 1 FROM runner_commands c WHERE c.id = b.command_id AND c.status='pending'
-                         AND c.expires_at < $1))`,
+                         AND c.sent_at IS NULL AND c.expires_at < $1))`,
     [now.toISOString()],
   );
   for (const b of stale) {

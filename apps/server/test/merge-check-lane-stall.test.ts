@@ -337,7 +337,7 @@ describe('merge check lanes: a lost workstation', () => {
     const card = await finalize('Never picked up', sha('head:never'));
     const [run] = await openRuns();
     await q(
-      `UPDATE runner_commands SET status='pending', expires_at=now() - interval '1 minute' WHERE id=$1`,
+      `UPDATE runner_commands SET status='pending', sent_at=NULL, expires_at=now() - interval '1 minute' WHERE id=$1`,
       [run.id],
     );
     await sweepMergeCheck(ctx());
@@ -346,6 +346,32 @@ describe('merge check lanes: a lost workstation', () => {
     expect(batch.reason).toMatch(/did not pick up/);
     const [entry] = await q('SELECT attempts FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(entry.attempts).toBe(1);
+  });
+
+  it('a running job whose command a reconnect put back to pending past its expiry keeps running and lands on green', {
+    timeout: 120_000,
+  }, async () => {
+    await armLane();
+    await hireTeam(w);
+    const card = await finalize('Reconnected mid-job', sha('head:reconnect'));
+    const [run] = await openRuns();
+    // the runner claimed the job, then the connection dropped: the command is pending again with its old expiry
+    await q(
+      `UPDATE runner_commands SET status='sent', sent_at=now() - interval '20 minutes',
+              expires_at=now() - interval '10 minutes' WHERE id=$1`,
+      [run.id],
+    );
+    await q(`UPDATE runner_commands SET status='pending' WHERE id=$1 AND status='sent'`, [run.id]);
+    await sweepMergeCheck(ctx());
+    await sweepMergeCheck(ctx());
+    const [batch] = await q('SELECT status FROM merge_check_batches WHERE command_id=$1', [run.id]);
+    expect(batch.status).toBe('running');
+    const [entry] = await q('SELECT status, attempts FROM merge_check_entries WHERE card_id=$1', [card.id]);
+    expect(entry).toMatchObject({ status: 'testing', attempts: 0 });
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`)).toHaveLength(1);
+
+    await landGreen(run);
+    await until(async () => (await cardRow(card.id)).status === 'done', 3000, 'landed');
   });
 
   it('a card whose workstation was removed leaves the queue with the reason; nothing is merged', {
