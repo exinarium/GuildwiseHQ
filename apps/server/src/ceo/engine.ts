@@ -33,7 +33,6 @@ import { ceoBy } from './actions.ts';
 import { correctedSituation, defaultSituation, recordDecisionIn, refsOf } from './decision-memory.ts';
 import { ceoDecisionItemEvents, REVIEWED_CLASSES } from './decisions.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
-import { ACTIONS } from './registry.ts';
 import type { CeoState } from './state.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
 
@@ -542,6 +541,9 @@ export async function runAction(
   opts: { force?: boolean; recommendOnly?: boolean } = {},
 ): Promise<EngineResult> {
   const { ctx } = env;
+  // Loaded at the call: the action modules import the engine (actions.ts -> design-hold -> signals -> operator ->
+  // engine), so a static import would put the registry inside that cycle and build it before the lists exist.
+  const { ACTIONS } = await import('./registry.ts');
   const def = ACTIONS[rpc.action as CeoActionName];
   if (!def)
     return {
