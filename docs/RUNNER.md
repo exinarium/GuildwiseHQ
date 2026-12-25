@@ -2451,6 +2451,28 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
   Progress lines: `installing the dependencies for the checks before the move (offline)`, `dependencies for the checks:
   ...` or `... not fully installed: ...`, `<branch> was set aside: <why>; the resolution is kept on <ref> in <repo>`, and
   `checks that did not run before the move (review and test run them again): ...`.
+- **Format and lint first, safe fixes, findings back to the shift (GWP-634).** Between the install and the checks of the
+  bullet above: for a card target (never a working branch, whose tip must stay one merge with two parents), when the
+  install finished and the shift has a commit identity, the runner applies Biome's **safe** fixes (`biome check --write
+  --no-errors-on-unmatched --files-ignore-unknown=true --colors=off <files>`, never `--unsafe`; planned for each check
+  folder with a `biome.json(c)` whose check runs Biome directly or through a package script such as `pnpm lint` whose
+  body runs Biome; the script itself is never run) only to the files the merge produced: regular files that differ from the branch head and from every merged-in parent
+  (`resolutionOwnPaths`, at most 500). A change is committed in the check worktree as a separate commit (`Apply safe lint
+  and format fixes to the conflict resolution`, signed off when the setting is on), kept on
+  `refs/guildwise/quarantine/<shift>/autofix/<conflict branch>`, guarded again, and that commit is what is checked and
+  moved. A file the fixer changed outside that set is restored, never committed. A fix step that fails (missing linter,
+  exit other than 0 or 1, timeout) refuses the move. Then the format and lint checks run (`isFastCheck`) before every
+  other check; while they fail no other check starts, and the findings (check, file:line, message) go back to the **same
+  DevOps shift** as the answer to its `aom devops-done`. It repairs on its `conflict/*` branch and reports again (format
+  and lint first again; the same commit reported again gets the same answer without a new run), or reports `Not
+  resolved:`. At most 3 returns per shift; the next failing report, a `Not resolved:` after a return, or a shift that
+  ends without repairing sets the resolution aside with the lint finding as the reason (a server stop or cancel reports
+  nothing, as before). The other checks then run as before, with what is left of the same budget; a failing one sets
+  aside and is never returned. `conflictMove` carries `autoFix` (`sha`, `files`, `fixes`) and `returnedToShift`.
+  Progress lines: `applying the safe lint and format fixes to the files the resolution changed (N files)`, `safe fixes
+  applied automatically: N fixes in <files> (commit <sha>)`, `format and lint (before the other checks): ...`,
+  `format/lint findings returned to this shift (return n of 3); no other check was started`, and `format and lint
+  passed; the other checks start: ...`.
   The step can take minutes, so the conflict note tells DevOps to give `aom devops-done` a Bash timeout of 15 minutes
   and to run the same command again if it was cut off. Terminal reports of a conflict shift run one after another: a
   repeated `devops-done` waits for the first and then gets "already recorded", so no report leaves without `conflictMove`.

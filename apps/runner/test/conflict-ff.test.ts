@@ -580,6 +580,11 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     conflictSubmitWaitMs?: number;
     /** Runs once the harness is up, before the shift starts. */
     before?: (h: Harness) => void;
+    /**
+     * A rejected `devops_done` (findings returned to the shift): repair in the clone and return the summary of the next
+     * report (undefined: the session ends without reporting again).
+     */
+    onRejected?: (clone: string, n: number) => string | undefined;
   }) {
     const repo = makeRepo();
     // what the install writes is ignored by git (else the preparation restores it away)
@@ -592,16 +597,27 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     const adapter = new BoxScripted(async (input, ctl) => {
       cwd = input.cwd;
       o.resolve(join(input.cwd, 'clone'));
-      const done = () =>
+      const done = (summary = o.summary) =>
         ctl.post('/v1/report', {
           report: {
             kind: 'outcome',
             outcomeId: 'devops_done',
-            note: o.summary,
-            data: { summary: o.summary, commands: [], ...(o.extraData ?? {}) },
+            note: summary,
+            data: { summary, commands: [], ...(o.extraData ?? {}) },
           },
         });
       const first = done();
+      if (o.onRejected) {
+        let a = await first;
+        answers.push(a);
+        for (let n = 1; n <= 6 && a.json.accepted === false; n++) {
+          const next = o.onRejected(join(input.cwd, 'clone'), n);
+          if (next === undefined) break;
+          a = await done(next);
+          answers.push(a);
+        }
+        return o.finalText ? { finalText: o.finalText } : undefined;
+      }
       if (o.leaveAfter) {
         inflight = first.then(
           () => undefined,
@@ -922,7 +938,8 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
           steps: [{ name: 'pnpm install', cmd: 'sh', args: ['-c', `touch '${marker}'; sleep 2`] }],
         },
       ],
-      checks: lint(['sh', '-c', 'exit 3']),
+      // GWP-634: a slow check (a failing format or lint check now goes back to the shift instead)
+      checks: [{ name: 'typecheck', repoId: U, cwd: '.', cmd: ['sh', '-c', 'exit 3'], kind: 'check' }],
     });
     expect(existsSync(marker)).toBe(true);
     expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
@@ -936,6 +953,144 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     expect(r.answers[0]?.json.accepted).toBe(true);
     expect(r.answers[1]?.json.accepted).toBe(false);
     expect(JSON.stringify(r.answers[1]?.json)).toMatch(/already recorded/);
+  }, 120_000);
+
+  /** GWP-634: a lint check that fails (exit 1, a finding with file and line) while README.md holds `text`. */
+  const lintOn = (text: string) => ({
+    name: 'lint',
+    repoId: U,
+    cwd: '.',
+    cmd: [
+      'sh',
+      '-c',
+      `if grep -q "${text}" README.md; then echo "README.md:1:3 lint/style/heading: the heading is not allowed"; exit 1; fi`,
+    ],
+    kind: 'check',
+  });
+  /** A slow check that leaves a marker when it runs. */
+  const typecheckMarking = (marker: string, exit = 0) => ({
+    name: 'typecheck',
+    repoId: U,
+    cwd: '.',
+    cmd: ['sh', '-c', `touch '${marker}'; exit ${exit}`],
+    kind: 'check',
+  });
+  /** DevOps repairs its resolution with a new commit on the conflict branch. */
+  const repair = (clone: string, text: string) => {
+    writeFileSync(join(clone, 'README.md'), text);
+    sh(clone, 'git', ['commit', '-q', '-am', 'repair the lint finding']);
+  };
+
+  it('GWP-634: a lint finding goes back to the same shift before any slow check; repaired and reported again, the move lands', async () => {
+    const marker = join(mkdtempSync(join(tmp(), 'tc-')), 'ran');
+    let tip = '';
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: [typecheckMarking(marker), lintOn('card and main')],
+      onRejected: (clone, n) => {
+        // at the return, no slow check has started
+        expect(existsSync(marker)).toBe(false);
+        expect(n).toBe(1);
+        repair(clone, '# toy (both)\n');
+        tip = rev(clone);
+        return 'Resolved: fixed the lint finding';
+      },
+    });
+    expect(r.answers).toHaveLength(2);
+    expect(r.answers[0]?.json.accepted).toBe(false);
+    const returned = JSON.stringify(r.answers[0]?.json);
+    expect(returned).toMatch(/format or lint fails on your resolution/);
+    expect(returned).toMatch(/README\.md:1/);
+    expect(returned).toMatch(/the heading is not allowed/);
+    expect(returned).toMatch(/Return 1 of 3/);
+    expect(r.answers[1]?.json.accepted).toBe(true);
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(tip);
+    expect(r.move).toMatchObject({ status: 'applied', sha: tip, returnedToShift: 1 });
+    expect(r.reports).toHaveLength(1);
+    expect(existsSync(marker)).toBe(true);
+    const at = (t: string) => r.progress.indexOf(t);
+    expect(at('format and lint (before the other checks)')).toBeGreaterThan(-1);
+    expect(
+      at('format/lint findings returned to this shift (return 1 of 3); no other check was started'),
+    ).toBeGreaterThan(at('format and lint (before the other checks)'));
+    expect(at('format and lint passed; the other checks start: typecheck')).toBeGreaterThan(
+      at('returned to this shift'),
+    );
+  }, 120_000);
+
+  it('GWP-634: a lint finding returned to the shift, then "Not resolved:", sets the resolution aside with the lint finding', async () => {
+    const marker = join(mkdtempSync(join(tmp(), 'tc-')), 'ran');
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: [lintOn('card and main'), typecheckMarking(marker)],
+      onRejected: () => 'Not resolved: I cannot fix the lint finding',
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'check', returnedToShift: 1 });
+    expect(r.move?.reason).toMatch(/the checks refused the resolution: lint/);
+    expect(r.move?.reason).toMatch(/the shift said it cannot fix them/);
+    expect(r.move?.quarantineRef).toBe(`refs/guildwise/quarantine/${r.shiftId}/conflict/TOY-1-a1`);
+    expect(existsSync(marker)).toBe(false);
+    expect(r.reports).toHaveLength(1);
+  }, 120_000);
+
+  it('GWP-634: the shift ends after a return: its report goes out set aside with the lint finding', async () => {
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: [lintOn('card and main')],
+      onRejected: () => undefined,
+    });
+    expect(r.answers[0]?.json.accepted).toBe(false);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'check', returnedToShift: 1 });
+    expect(r.move?.reason).toMatch(/the checks refused the resolution: lint/);
+    expect(r.move?.reason).toMatch(/not repaired \(the shift (ended|timed out)\)/);
+    expect(r.reports).toHaveLength(1);
+  }, 120_000);
+
+  it('GWP-634: after 3 returns the next failing report is set aside at once (the bound of returns)', async () => {
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: [lintOn('toy')],
+      onRejected: (clone, n) => {
+        repair(clone, `# toy (still bad ${n})\n`);
+        return 'Resolved: tried again';
+      },
+    });
+    // the first report and 3 repairs: 3 returns, the 4th is set aside
+    expect(r.answers.slice(0, 3).every((a) => a.json.accepted === false)).toBe(true);
+    expect(r.answers.at(-1)?.json.accepted).toBe(true);
+    expect(r.answers).toHaveLength(4);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'check', returnedToShift: 3 });
+    expect(r.move?.reason).toMatch(/the limit of 3 returns to the shift was reached/);
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+  }, 120_000);
+
+  it('GWP-634: lint passes but a slow check fails: refused as before, never returned to the shift', async () => {
+    const marker = join(mkdtempSync(join(tmp(), 'tc-')), 'ran');
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: [lintOn('never present'), typecheckMarking(marker, 3)],
+      onRejected: () => {
+        throw new Error('a slow check failure must not go back to the shift');
+      },
+    });
+    expect(existsSync(marker)).toBe(true);
+    expect(r.answers).toHaveLength(1);
+    expect(r.answers[0]?.json.accepted).toBe(true);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'check' });
+    expect(r.move?.reason).toMatch(/typecheck: failed \(exit 3\)/);
+    expect(r.move?.returnedToShift).toBeUndefined();
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
   }, 120_000);
 
   /** An offline install step that marks its start and then takes `secs` seconds. */
