@@ -42,6 +42,7 @@ export * from './desktop/semver.ts';
 export * from './devops/environment-problem.ts';
 export * from './devops/index.ts';
 export * from './devops/repair.ts';
+export * from './devops/scan.ts';
 export * from './discovery/doc.ts';
 export * from './discovery/index.ts';
 export * from './discovery/prompt.ts';
