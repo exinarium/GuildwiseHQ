@@ -8,6 +8,7 @@ import { ADMIN, BASE_URL, DATABASE_URL, PORT, ROOT, runEmail } from '../support/
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { seedE2eAccounts } from '../support/seed.ts';
 import { freshTotp } from '../support/totp.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 /**
  * "How involved do you want to be?" asked once per new organization (GW2-07 1.1): the setup hub step and its page
@@ -108,13 +109,15 @@ class ScriptedComputer {
   }
 
   async next(match: (f: Frame) => boolean, timeoutMs = 20_000): Promise<Frame> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const f = this.frames.find(match);
-      if (f) return f;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    return withWaitBudget(timeoutMs, async () => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const f = this.frames.find(match);
+        if (f) return f;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error(`no matching frame; got ${this.frames.map((f) => f.type).join(', ')}`);
+    });
   }
 
   /** Sends the first answer as the runner relays it and returns the server's result. */
