@@ -150,3 +150,28 @@ export function summarizeCommandTexts(commands: readonly string[], maxEntries = 
   }
   return [...counts].slice(0, maxEntries).map(([w, n]) => `${w}*${n}`);
 }
+
+/** UI text under an owner message whose turn ended without an answer (and was not retried, or the retry failed too). */
+export const NOT_ANSWERED_TEXT = 'This message was not answered';
+
+/** `data.notAnswered` of the system message that marks an owner message as not answered. */
+export const NotAnsweredMarkerSchema = z.object({
+  messageId: z.string(),
+  reason: z.string().optional(),
+  turnId: z.string().optional(),
+});
+export type NotAnsweredMarker = z.infer<typeof NotAnsweredMarkerSchema>;
+
+/** The not-answered marker a message's `data` carries, if any. */
+export function notAnsweredMarkerOf(data: unknown): NotAnsweredMarker | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const r = NotAnsweredMarkerSchema.safeParse((data as { notAnswered?: unknown }).notAnswered);
+  return r.success ? r.data : undefined;
+}
+
+/** `data.resendOf` of a user message sent again with "Send again", if any. */
+export function resendOfData(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const v = (data as { resendOf?: unknown }).resendOf;
+  return typeof v === 'string' ? v : undefined;
+}

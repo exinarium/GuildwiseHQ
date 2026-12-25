@@ -11,9 +11,8 @@ import { createWorld, markOnline, type World } from './helpers/world.ts';
  * The owner-question count on a seeded scenario (test plan of the consultation chain): the same card questions,
  * asked through the real entry (`raiseQuestion`), once with no colleague who can take them and once with the chain
  * (a colleague answers what it can; only what nobody can answer and owner-only decisions reach the owner). Two of
- * the questions are code questions with an owner-only keyword ("permissions check", "redact secrets"): the keyword
- * classifier sends them to the owner although a colleague could answer them, and the count shows that cost.
- * Needs the test database.
+ * the questions are code questions with an owner-only subject word ("permissions check", "redact secrets"): the
+ * classifier reads them as rules of the code and a colleague answers them. Needs the test database.
  */
 let w: World;
 let orgId: string;
@@ -39,7 +38,7 @@ afterAll(async () => {
 const tx = <T>(fn: (tx: any) => Promise<T>) => withAppendTx(w.t.app.ctx.pool, fn);
 const ctx = () => w.t.app.ctx;
 
-type Fate = 'answered' | 'no_answer' | 'owner_only' | 'owner_only_false_positive';
+type Fate = 'answered' | 'no_answer' | 'owner_only';
 /** The seeded questions and what a colleague does with each when the chain can reach one. */
 const SEEDED: ReadonlyArray<{ text: string; fate: Fate }> = [
   { text: 'Does the cache key in src/cache.ts include the tenant id?', fate: 'answered' },
@@ -47,14 +46,8 @@ const SEEDED: ReadonlyArray<{ text: string; fate: Fate }> = [
   { text: 'Should the retry loop wait 5 or 10 seconds between attempts?', fate: 'answered' },
   { text: 'Is the old import script in tools/ still used by anything?', fate: 'no_answer' },
   { text: 'May we raise the monthly budget for the test site?', fate: 'owner_only' },
-  {
-    text: 'Does the permissions check in authz.ts run before the cache lookup?',
-    fate: 'owner_only_false_positive',
-  },
-  {
-    text: 'Should the log formatter redact secrets before it writes the line?',
-    fate: 'owner_only_false_positive',
-  },
+  { text: 'Does the permissions check in authz.ts run before the cache lookup?', fate: 'answered' },
+  { text: 'Should the log formatter redact secrets before it writes the line?', fate: 'answered' },
 ];
 
 /** Raises `text` as a card question of a fresh card claimed by Ann, from her running card shift. */
@@ -159,18 +152,12 @@ describe('owner questions before and after the chain, on a seeded scenario', () 
     expect(reached('no_answer')).toBe(1);
     // owner-only decisions go straight to the owner, never through a colleague
     expect(reached('owner_only')).toBe(1);
-    // the false positives of the keyword classifier: code questions sent to the owner
-    expect(reached('owner_only_false_positive')).toBe(2);
-    const fp = owner.filter((o) =>
-      items.some((i) => i.id === o.id && i.fate === 'owner_only_false_positive'),
-    );
-    expect(fp.map((o) => o.data.ownerOnly?.category).sort()).toEqual(['members', 'secrets']);
     const carried = await q('SELECT desk_item_id FROM consultations WHERE desk_item_id = ANY($1::uuid[])', [
       items.filter((i) => i.fate.startsWith('owner_only')).map((i) => i.id),
     ]);
     expect(carried).toHaveLength(0);
-    // before: 7 of 7 reach the owner; after: 4 of 7 (2 of them only because of the keyword false positives)
-    expect(owner).toHaveLength(4);
+    // before: 7 of 7 reach the owner; after: 2 of 7 (the keyword false positives are gone)
+    expect(owner).toHaveLength(2);
     expect(owner.length).toBeLessThan(SEEDED.length);
   });
 });
