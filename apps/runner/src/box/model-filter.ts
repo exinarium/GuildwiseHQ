@@ -989,6 +989,43 @@ export function codexDeclaredFunctions(sent: JsonValue): ReadonlySet<string> {
   return keys;
 }
 
+/** GWP-657: the client headers the aom-only Codex route never forwards. */
+const AOM_ONLY_DROPPED_HEADERS = new Set([
+  'authorization',
+  'x-api-key',
+  'api-key',
+  'x-goog-api-key',
+  'cookie',
+  'host',
+  'content-length',
+  'content-type',
+  'accept-encoding',
+  'connection',
+  'transfer-encoding',
+  'upgrade',
+  'keep-alive',
+]);
+
+/**
+ * GWP-657: the request side of a Codex session that may only run aom: the body unchanged (the proxy has already parsed it
+ * strictly), the client's headers minus credentials, cookies, hop-by-hop headers and accept-encoding (the response gate reads
+ * identity-encoded event streams only). It checks no tool: its only purpose is to put the route's response gate
+ * (`codexResponseGate` in `aom-only` mode) in front of the model's answer.
+ */
+export function codexAomOnlyRequestFilter(): (value: JsonValue, headers: IncomingHttpHeaders) => FilterResult {
+  return (value, headers) => {
+    const out: Record<string, string> = { 'content-type': 'application/json' };
+    for (const [name, raw] of Object.entries(headers)) {
+      const k = name.toLowerCase();
+      if (AOM_ONLY_DROPPED_HEADERS.has(k) || k.startsWith('proxy-')) continue;
+      const vals = headerValues(raw);
+      if (vals.length !== 1 || !PRINTABLE.test(vals[0] as string)) continue;
+      out[k] = vals[0] as string;
+    }
+    return { body: value, headers: out };
+  };
+}
+
 /** No field of `o` points the vendor at something outside the request. */
 function noNeverFields(o: Obj, what: string): void {
   for (const k of Object.keys(o))

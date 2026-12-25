@@ -17,10 +17,12 @@ import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   buildCodexCommand,
   buildCodexHarnessCommand,
+  CODEX_AOM_ONLY_FORM_NOTE,
   CodexAdapter,
   type CodexHost,
   codexFilesystem,
   codexHomeOf,
+  codexLoginUpstream,
   codexPermissions,
   codexRules,
   codexSkillsDirOf,
@@ -35,11 +37,13 @@ import {
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
+import { codexResponseGate } from '../src/box/codex-exec-gate.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { protectedGitPaths } from '../src/git/harden.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { type EgressRoute, RouteCredentialError } from '../src/sandbox/egress-proxy.ts';
 import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
@@ -1208,12 +1212,14 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     opts: { authMode?: 'login' | 'api_key'; apiKey?: string; noLogin?: boolean; probeOk?: boolean } = {},
   ) {
     const launches: HarnessLaunch[] = [];
+    const warnings: string[] = [];
     const r = rig({
       sandbox: 'harness',
       ...(opts.authMode ? { authMode: opts.authMode } : {}),
       ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
       ...(opts.noLogin ? { noLogin: true } : {}),
       host: {
+        warn: (m: string) => warnings.push(m),
         harnessProbe: () =>
           opts.probeOk === false
             ? { ok: false, reason: 'bwrap not installed: apt install bubblewrap socat' }
@@ -1228,7 +1234,7 @@ describe('codex in the runner harness sandbox: the adapter', () => {
         },
       },
     });
-    return { ...r, launches };
+    return { ...r, launches, warnings };
   }
 
   it('is the default on Linux and Codex’s own profile elsewhere, and can be forced', async () => {
@@ -1334,6 +1340,137 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     });
     expect(adapter.authSelection()).toMatchObject({ via: 'none' });
     expect(adapter.authSelection('22222222-2222-4222-8222-222222222222')).toMatchObject({ via: 'none' });
+  });
+
+  describe('GWP-657: every model answer of a session that may only run aom passes the exec gate', () => {
+    const configsOf = (args: string[]): string[] => args.filter((_, i) => args[i - 1] === '-c');
+    const AOM_ONLY_KEYS = ['features.multi_agent=false', 'features.sleep_tool=false', 'features.goals=false'];
+
+    it('key auth: a gated /v1/responses route, a plain /compact route and the plain fallback; feature keys and the note', async () => {
+      const r = harnessRig({ authMode: 'api_key', apiKey: 'sk-config-key-9999' });
+      await drain(await r.adapter.startChat(chatInput(r, { instructionsMarkdown: '# Chat\n' })));
+      await drain(
+        await r.adapter.start(
+          shiftInput(r, { roleKey: 'analyst', permissions: { ...PERMS, allowedTools: ['read'] } }),
+        ),
+      );
+      for (const [i, l] of r.launches.entries()) {
+        expect(l.aomOnlyShell).toBe(true);
+        const routes = l.routes ?? [];
+        expect(routes.map((x) => x.prefix)).toEqual([
+          '/openai',
+          '/openai/v1/responses',
+          '/openai/v1/responses/compact',
+        ]);
+        const [plain, gated, compact] = routes as [EgressRoute, EgressRoute, EgressRoute];
+        expect(plain.requestFilter).toBeUndefined();
+        expect(plain.responseGate).toBeUndefined();
+        expect(typeof gated.requestFilter).toBe('function');
+        expect(typeof gated.responseGate).toBe('function');
+        expect(gated.allowQuery).toEqual(['']);
+        expect(compact.requestFilter).toBeUndefined();
+        expect(compact.responseGate).toBeUndefined();
+        for (const x of routes) {
+          expect(x.upstream).toBe('https://api.openai.com');
+          expect(x.headers).toEqual({ authorization: 'Bearer sk-config-key-9999' });
+        }
+        // the gate is in aom-only mode: a refused call is rewritten, the answer goes on
+        const g = gated.responseGate?.(200, {}, { tools: [] }) as ReturnType<typeof codexResponseGate>;
+        const script = 'await tools.exec_command({cmd: "id", shell: "/usr/bin/python3"});';
+        const item = { type: 'custom_tool_call', name: 'exec', call_id: 'c1', id: 'ctc_1', input: script };
+        const sse = `data: ${JSON.stringify({ type: 'response.output_item.added', output_index: 0, item })}\n\ndata: ${JSON.stringify({ type: 'response.output_item.done', output_index: 0, item })}\n\n`;
+        const out = g.write(Buffer.from(sse));
+        expect('forward' in out && Buffer.concat(out.forward).toString()).toContain('may only run aom');
+        expect(configsOf(l.cmd.args)).toEqual(expect.arrayContaining(AOM_ONLY_KEYS));
+        expect(configsOf(l.cmd.args).some((c) => c.startsWith('features.enable_request_compression'))).toBe(
+          false,
+        );
+        const call = r.fake.calls()[i] as Recorded;
+        expect(call.agentsMd?.endsWith(CODEX_AOM_ONLY_FORM_NOTE)).toBe(true);
+      }
+      expect(r.warnings.join('\n')).toContain('codex aom-only gate: refused c1');
+    });
+
+    it('login auth (ChatGPT): the gated /codex-login routes to the ChatGPT backend, credential read from auth.json per request', async () => {
+      const r = harnessRig();
+      await drain(await r.adapter.startChat(chatInput(r)));
+      const l = r.launches[0] as HarnessLaunch;
+      const routes = l.routes ?? [];
+      expect(routes.map((x) => x.prefix)).toEqual([
+        '/codex-login',
+        '/codex-login/responses',
+        '/codex-login/responses/compact',
+      ]);
+      for (const x of routes) expect(x.upstream).toBe('https://chatgpt.com/backend-api/codex');
+      const [, gated] = routes as [EgressRoute, EgressRoute];
+      expect(typeof gated.responseGate).toBe('function');
+      expect(await gated.dynamicHeaders?.()).toEqual({ authorization: 'Bearer user-token' });
+      const cfgs = configsOf(l.cmd.args);
+      expect(cfgs.find((c) => c.startsWith('openai_base_url='))).toMatch(
+        /^openai_base_url="http:\/\/127\.0\.0\.1:\d+\/codex-login"$/,
+      );
+      expect(cfgs).toContain('features.enable_request_compression=false');
+      expect(cfgs).toEqual(expect.arrayContaining(AOM_ONLY_KEYS));
+      expect(cfgs.some((c) => c.startsWith('forced_login_method'))).toBe(false);
+      // the hosts Codex refreshes its token on stay
+      expect(l.cliHosts).toEqual(expect.arrayContaining(['chatgpt.com', 'auth.openai.com', 'api.openai.com']));
+      // a refreshed token is used on the next request
+      writeFileSync(
+        join(codexHomeOf(r.sandbox), 'auth.json'),
+        JSON.stringify({ tokens: { access_token: 'user-token-2' } }),
+      );
+      expect(await gated.dynamicHeaders?.()).toEqual({ authorization: 'Bearer user-token-2' });
+      // a login that can no longer be read is a credential error (502), never an unauthenticated call
+      writeFileSync(join(codexHomeOf(r.sandbox), 'auth.json'), 'not json');
+      await expect(async () => gated.dynamicHeaders?.()).rejects.toBeInstanceOf(RouteCredentialError);
+    });
+
+    it('login auth: an API key stored by codex login goes to the API; an unreadable login refuses the start', () => {
+      const dir = tmp('aom-codex-login-up-');
+      const f = join(dir, 'auth.json');
+      writeFileSync(f, JSON.stringify({ OPENAI_API_KEY: 'sk-stored' }));
+      expect(codexLoginUpstream(f)).toEqual({ upstream: 'https://api.openai.com/v1', token: 'sk-stored' });
+      writeFileSync(f, JSON.stringify({ tokens: { access_token: 'tok' } }));
+      expect(codexLoginUpstream(f)).toEqual({ upstream: 'https://chatgpt.com/backend-api/codex', token: 'tok' });
+      expect(codexLoginUpstream(f, 'http://127.0.0.1:9')).toEqual({ upstream: 'http://127.0.0.1:9', token: 'tok' });
+      writeFileSync(f, JSON.stringify({ tokens: {} }));
+      expect(codexLoginUpstream(f)).toMatchObject({ refuse: expect.stringContaining('cannot check its commands') });
+      expect(codexLoginUpstream(join(dir, 'missing.json'))).toMatchObject({ refuse: expect.any(String) });
+    });
+
+    it('login auth with an unreadable login: the aom-only session does not start', async () => {
+      const r = harnessRig();
+      const orig = r.adapter as unknown as { prepareLogin: (...a: unknown[]) => Promise<void> };
+      const prep = orig.prepareLogin.bind(r.adapter);
+      orig.prepareLogin = async (...a: unknown[]) => {
+        await prep(...a);
+        writeFileSync(join(codexHomeOf(r.sandbox), 'auth.json'), '{}');
+      };
+      await expect(r.adapter.startChat(chatInput(r))).rejects.toThrow(/codex_role_refused: the login of this Codex/);
+      expect(r.launches).toHaveLength(0);
+    });
+
+    it('a full-shell session is unchanged: no gate, no new key, no note (AC6 regression)', async () => {
+      const k = harnessRig({ authMode: 'api_key', apiKey: 'sk-config-key-9999' });
+      await drain(await k.adapter.start(shiftInput(k)));
+      const kl = k.launches[0] as HarnessLaunch;
+      expect(kl.aomOnlyShell).toBeUndefined();
+      expect(kl.routes).toEqual([
+        { prefix: '/openai', upstream: 'https://api.openai.com', headers: { authorization: 'Bearer sk-config-key-9999' } },
+      ]);
+      const l = harnessRig();
+      await drain(await l.adapter.start(shiftInput(l)));
+      const ll = l.launches[0] as HarnessLaunch;
+      expect(ll.routes).toBeUndefined();
+      for (const launch of [kl, ll]) {
+        const cfgs = configsOf(launch.cmd.args);
+        for (const key of [...AOM_ONLY_KEYS, 'features.enable_request_compression=false'])
+          expect(cfgs).not.toContain(key);
+      }
+      expect(configsOf(ll.cmd.args).some((c) => c.startsWith('openai_base_url'))).toBe(false);
+      for (const c of [...k.fake.calls(), ...l.fake.calls()] as Recorded[])
+        expect(c.agentsMd ?? '').not.toContain('Commands in this session');
+    });
   });
 
   it('chats run with a read-only working folder and cannot commit', async () => {
@@ -1712,7 +1849,10 @@ describe('codex adapter: overlapping sessions of one agent keep their own CODEX_
       );
       const bStart = r.fake.calls()[1] as Recorded;
       expect(bStart.env.CODEX_HOME).not.toBe(aHome);
-      expect(bStart.agentsMd).toBe('# Chat B\n');
+      // GWP-657: a chat may only run aom, so its instructions end with the aom-only note
+      expect(bStart.agentsMd).toBe(
+        sandboxKind === 'harness' ? `# Chat B\n${CODEX_AOM_ONLY_FORM_NOTE}` : '# Chat B\n',
+      );
       expect(bStart.rules).not.toBe(aStart.rules);
       // the chat's own home is gone, the shift's is still there; nothing shared holds instructions or config
       expect(own(r)).toEqual([basename(aHome)]);

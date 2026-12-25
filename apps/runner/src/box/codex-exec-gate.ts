@@ -36,11 +36,36 @@ const isPlain = (v: unknown): v is { [k: string]: SV } =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export type CodexCall = { tool: string; command?: string };
+
+/**
+ * GWP-657: who the gate checks for. `devops` (the default): the DevOps box, every refusal ends the answer. `aom-only`: a Codex
+ * session that may only run aom; the same rules, but a refused call is rewritten into a refusal the model reads.
+ */
+export type CodexGateMode = 'devops' | 'aom-only';
+/** GWP-657: the first words of every refusal in a session that may only run aom. */
+export const AOM_ONLY_REFUSAL = 'refused by the runner: this session may only run aom';
+const PLACE: Record<CodexGateMode, string> = {
+  devops: 'in a DevOps box',
+  'aom-only': 'in a session that may only run aom',
+};
+const LIST: Record<CodexGateMode, string> = {
+  devops: 'the Codex DevOps allow list',
+  'aom-only': 'the tools of a session that may only run aom',
+};
 export type CodexCheck = { calls: CodexCall[] } | { refuse: string };
 
-const keysOnly = (o: { [k: string]: SV }, allowed: readonly string[], tool: string): string | null => {
-  for (const k of Object.keys(o))
-    if (!allowed.includes(k)) return `${tool}: argument "${k.slice(0, 40)}" is not allowed in a DevOps box`;
+const keysOnly = (
+  o: { [k: string]: SV },
+  allowed: readonly string[],
+  tool: string,
+  mode: CodexGateMode = 'devops',
+): string | null => {
+  for (const k of Object.keys(o)) {
+    if (allowed.includes(k)) continue;
+    if (mode === 'aom-only' && k === 'shell')
+      return `${tool}: the "shell" argument is not allowed (only the session's own shell runs, and it runs only aom)`;
+    return `${tool}: argument "${k.slice(0, 40)}" is not allowed ${PLACE[mode]}`;
+  }
   return null;
 };
 
@@ -63,10 +88,11 @@ export function checkCodexToolArgs(
   tool: string,
   args: SV,
   form: 'nested' | 'direct',
+  mode: CodexGateMode = 'devops',
 ): { call: CodexCall } | { refuse: string } {
   const no = (why: string): { refuse: string } => ({ refuse: why });
   const allowed = form === 'nested' ? CODEX_NESTED_TOOLS : CODEX_DIRECT_TOOLS;
-  if (!allowed.includes(tool)) return no(`tool "${tool.slice(0, 60)}" is not on the Codex DevOps allow list`);
+  if (!allowed.includes(tool)) return no(`tool "${tool.slice(0, 60)}" is not on ${LIST[mode]}`);
   if (tool === 'apply_patch') {
     const patch = form === 'nested' ? args : isPlain(args) ? args.input : undefined;
     if (form === 'direct' && isPlain(args) && Object.keys(args).some((k) => k !== 'input'))
@@ -93,13 +119,15 @@ export function checkCodexToolArgs(
           ...(tool === 'exec_command' ? ['tty'] : ['timeout_ms']),
         ],
         tool,
+        mode,
       );
       if (problem) return no(problem);
       const cmd = args[cmdKey];
       if (!literalString(cmd)) return no(`${tool}: "${cmdKey}" must be a literal string`);
       if (args.workdir !== undefined && !literalString(args.workdir))
         return no(`${tool}: "workdir" must be a literal string`);
-      if (args.login !== undefined && args.login !== false) return no(`${tool}: "login" must be false`);
+      if (args.login !== undefined && args.login !== false)
+        return no(mode === 'aom-only' ? `${tool}: "login" must be false (no login shell)` : `${tool}: "login" must be false`);
       if (args.tty !== undefined && args.tty !== false) return no(`${tool}: "tty" must be false`);
       for (const k of ['yield_time_ms', 'max_output_tokens', 'timeout_ms'])
         if (args[k] !== undefined && !literalNumber(args[k])) return no(`${tool}: "${k}" must be a number`);
@@ -110,7 +138,7 @@ export function checkCodexToolArgs(
       return { call: { tool, command: cmd } };
     }
     case 'write_stdin': {
-      problem = keysOnly(args, ['session_id', 'chars', 'yield_time_ms', 'max_output_tokens'], tool);
+      problem = keysOnly(args, ['session_id', 'chars', 'yield_time_ms', 'max_output_tokens'], tool, mode);
       if (problem) return no(problem);
       if (args.chars !== undefined && args.chars !== '')
         return no('write_stdin: input is not allowed (chars must be empty: a poll for more output)');
@@ -122,7 +150,7 @@ export function checkCodexToolArgs(
       return { call: { tool } };
     }
     case 'wait': {
-      problem = keysOnly(args, ['cell_id', 'yield_time_ms', 'max_tokens', 'terminate'], tool);
+      problem = keysOnly(args, ['cell_id', 'yield_time_ms', 'max_tokens', 'terminate'], tool, mode);
       if (problem) return no(problem);
       if (!literalString(args.cell_id)) return no('wait: "cell_id" must be a string');
       for (const k of ['yield_time_ms', 'max_tokens'])
@@ -135,12 +163,12 @@ export function checkCodexToolArgs(
       if (!allLiteral(args)) return no('update_plan: the plan must be written out literally');
       return { call: { tool } };
     case 'view_image':
-      problem = keysOnly(args, ['path'], tool);
+      problem = keysOnly(args, ['path'], tool, mode);
       if (problem) return no(problem);
       if (!literalString(args.path)) return no('view_image: "path" must be a literal string');
       return { call: { tool } };
     default:
-      return no(`tool "${tool.slice(0, 60)}" is not on the Codex DevOps allow list`);
+      return no(`tool "${tool.slice(0, 60)}" is not on ${LIST[mode]}`);
   }
 }
 
@@ -176,7 +204,7 @@ const node = (v: unknown): N => (v ?? {}) as N;
 const list = (v: unknown): N[] => (Array.isArray(v) ? (v as N[]) : []);
 
 /** Checks one `exec` script against the straight-line form. Pure; a parse error or any other construct is a refusal. */
-export function checkCodexExecScript(src: string): CodexCheck {
+export function checkCodexExecScript(src: string, mode: CodexGateMode = 'devops'): CodexCheck {
   if (typeof src !== 'string') return { refuse: 'the exec script is not text' };
   if (src.length > CODEX_SCRIPT_CAP) return { refuse: 'the exec script is over 1 MiB' };
   const line = (n: N): number => src.slice(0, n.start).split('\n').length;
@@ -327,9 +355,9 @@ export function checkCodexExecScript(src: string): CodexCheck {
     const args = list(n.arguments);
     if (args.length !== 1 || (args[0] as N).type === 'SpreadElement')
       no(n, `tools.${name} takes exactly one argument`);
-    if (!CODEX_NESTED_TOOLS.includes(name)) no(n, `tools.${name} is not on the Codex DevOps allow list`);
+    if (!CODEX_NESTED_TOOLS.includes(name)) no(n, `tools.${name} is not on ${LIST[mode]}`);
     if (calls.length >= MAX_CALLS) no(n, `more than ${MAX_CALLS} tool calls in one script`);
-    const r = checkCodexToolArgs(name, value(args[0] as N), 'nested');
+    const r = checkCodexToolArgs(name, value(args[0] as N), 'nested', mode);
     if ('refuse' in r) no(n, r.refuse);
     calls.push(r.call);
   };
@@ -438,6 +466,48 @@ const TOOL_INPUT_DELTAS = new Set([
   'response.function_call_arguments.done',
 ]);
 const PLAIN_ITEMS = new Set(['message', 'reasoning']);
+/**
+ * GWP-657: the items that pass plain in a session that may only run aom: besides text and reasoning, the ones that run on the
+ * vendor's side (web search, image generation) and Codex's compaction items (they run nothing).
+ */
+const AOM_ONLY_PLAIN_ITEMS = new Set([
+  ...PLAIN_ITEMS,
+  'web_search_call',
+  'image_generation_call',
+  'compaction',
+  'compaction_trigger',
+  'compaction_summary',
+  'context_compaction',
+]);
+const REFUSAL_CAP = 1000;
+
+/** GWP-657: the refusal a model reads in place of the output of a call the gate refused in an aom-only session. */
+export function aomOnlyRefusal(why: string, form: 'exec' | 'function'): string {
+  const how =
+    form === 'exec'
+      ? 'Run aom commands with tools.exec_command({cmd: "aom ..."}) and no shell or login argument.'
+      : 'Run aom commands with exec_command {"cmd": "aom ..."} and no shell or login argument.';
+  const tail = ` Nothing was run. ${how}`;
+  const head = `${AOM_ONLY_REFUSAL}: ${why}`;
+  return `${head.slice(0, REFUSAL_CAP - tail.length)}${tail}`;
+}
+
+/** The data of one SSE event (its `data:` lines joined). */
+const sseData = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('data:'))
+    .map((l) => l.slice(5).replace(/^ /, ''))
+    .join('\n');
+
+/** The same SSE event with its data line replaced by `obj` (the `event:`, `id:` and other lines kept). */
+function reframe(raw: Buffer, obj: Rec): Buffer {
+  const lines = raw
+    .toString('utf8')
+    .split(/\r?\n/)
+    .filter((l) => l !== '' && !l.startsWith('data:'));
+  return Buffer.from(`${[...lines, `data: ${JSON.stringify(obj)}`].join('\n')}\n\n`);
+}
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -474,13 +544,25 @@ export function codexResponseGate(o: {
   latch: CodexLatch;
   /** The `<namespace>/<name>` keys the request offered (`/<name>` outside a namespace); absent: `functions/` only. */
   declared?: ReadonlySet<string>;
+  /**
+   * GWP-657: `aom-only` (a session that may only run aom): a call whose script or arguments are refused is rewritten into a
+   * refusal the model reads (exec: `text(<refusal>);`, a function: its arguments a JSON string Codex cannot run), the answer
+   * goes on and the latch is not set. Every other refusal still ends the answer. Default `devops`: unchanged.
+   */
+  mode?: CodexGateMode;
 }): ResponseGate {
+  const mode = o.mode ?? 'devops';
+  const aomOnly = mode === 'aom-only';
+  const plain = aomOnly ? AOM_ONLY_PLAIN_ITEMS : PLAIN_ITEMS;
   const offered = o.declared ?? DEFAULT_DECLARED;
   let buf = Buffer.alloc(0);
-  const held: Buffer[] = [];
+  /** The events held back, each with the output item it belongs to (`key`) and whether it is the item's added event. */
+  const held: Array<{ buf: Buffer; key?: string; added?: boolean }> = [];
   let heldBytes = 0;
   const open = new Set<string>();
   const approved = new Set<string>();
+  /** GWP-657: the items rewritten into a refusal, by call id (to patch the answer's final output). */
+  const rewritten = new Map<string, Rec>();
   let dead: string | undefined;
 
   const stop = (why: string, callId = 'unknown', what = ''): { refuse: string } => {
@@ -495,9 +577,15 @@ export function codexResponseGate(o: {
   };
 
   /** Checks one finished output item; the calls it makes, or the refusal. */
-  const checkItem = (
-    it: Rec,
-  ): { id: string; calls: CodexCall[]; direct: boolean } | { refuse: string; what: string } => {
+  type Refused = { refuse: string; what: string; rewrite?: Rec };
+  /** GWP-657: in an aom-only session, the item with its call replaced by the refusal (no rewrite in a DevOps box). */
+  const soft = (it: Rec, why: string, what: string): Refused => {
+    if (!aomOnly) return { refuse: why, what };
+    if (it.type === 'custom_tool_call')
+      return { refuse: why, what, rewrite: { ...it, input: `text(${JSON.stringify(aomOnlyRefusal(why, 'exec'))});` } };
+    return { refuse: why, what, rewrite: { ...it, arguments: JSON.stringify(aomOnlyRefusal(why, 'function')) } };
+  };
+  const checkItem = (it: Rec): { id: string; calls: CodexCall[]; direct: boolean } | Refused => {
     const type = typeof it.type === 'string' ? it.type : '';
     const rawId = typeof it.call_id === 'string' && it.call_id ? it.call_id : it.id;
     const id = typeof rawId === 'string' && rawId ? rawId : '';
@@ -525,16 +613,25 @@ export function codexResponseGate(o: {
       try {
         args = toSV(JSON.parse(raw || '{}'));
       } catch {
-        return { refuse: `the arguments of ${name} are not JSON`, what: `${what} ${raw.slice(0, 1500)}` };
+        return soft(it, `the arguments of ${name} are not JSON`, `${what} ${raw.slice(0, 1500)}`);
       }
-      const r = checkCodexToolArgs(name, args, 'direct');
-      if ('refuse' in r) return { refuse: r.refuse, what: `${what} ${raw.slice(0, 1500)}` };
+      const r = checkCodexToolArgs(name, args, 'direct', mode);
+      if ('refuse' in r) return soft(it, r.refuse, `${what} ${raw.slice(0, 1500)}`);
       return { id, calls: [r.call], direct: true };
     }
     if (type === 'custom_tool_call') {
+      // GWP-657: Codex's own freeform patch tool (no shell) outside the DevOps box, which switches it off
+      if (
+        aomOnly &&
+        it.name === 'apply_patch' &&
+        (it.namespace === undefined || it.namespace === 'functions') &&
+        id &&
+        typeof it.input === 'string'
+      )
+        return { id, calls: [{ tool: 'apply_patch' }], direct: false };
       if (it.name !== 'exec')
         return {
-          refuse: `custom tool "${String(it.name).slice(0, 60)}" is not allowed from a DevOps box`,
+          refuse: `custom tool "${String(it.name).slice(0, 60)}" is not allowed ${aomOnly ? PLACE[mode] : 'from a DevOps box'}`,
           what,
         };
       if (it.namespace !== undefined && it.namespace !== 'functions')
@@ -542,11 +639,14 @@ export function codexResponseGate(o: {
       if (!id) return { refuse: "the model's exec call has no id to record it under", what };
       const input = typeof it.input === 'string' ? it.input : undefined;
       if (input === undefined) return { refuse: 'the exec call has no script', what };
-      const r = checkCodexExecScript(input);
-      if ('refuse' in r) return { refuse: r.refuse, what: `exec ${input.slice(0, 1500)}` };
+      const r = checkCodexExecScript(input, mode);
+      if ('refuse' in r) return soft(it, r.refuse, `exec ${input.slice(0, 1500)}`);
       return { id, calls: r.calls, direct: false };
     }
-    return { refuse: `output item "${type.slice(0, 60)}" is not allowed from a DevOps box`, what };
+    return {
+      refuse: `output item "${type.slice(0, 60)}" is not allowed ${aomOnly ? PLACE[mode] : 'from a DevOps box'}`,
+      what,
+    };
   };
 
   const handle = (raw: Buffer): { forward: Buffer[] } | { refuse: string } => {
@@ -554,19 +654,15 @@ export function codexResponseGate(o: {
     const text = raw.toString('utf8');
     // events are framed on \n or \r\n; a bare CR would hide a data line from this reader, so it is refused
     if (/\r(?!\n)/.test(text)) return stop('the model answer has a line ending the runner cannot read');
-    const data = text
-      .split(/\r?\n/)
-      .filter((l) => l.startsWith('data:'))
-      .map((l) => l.slice(5).replace(/^ /, ''))
-      .join('\n');
+    const data = sseData(text);
     let out: Buffer[] = [];
-    const emit = (extra?: Buffer): { forward: Buffer[] } => {
+    const emit = (extra?: Buffer, key?: string, added?: boolean): { forward: Buffer[] } => {
       if (extra) {
-        held.push(extra);
+        held.push({ buf: extra, ...(key !== undefined ? { key } : {}), ...(added ? { added } : {}) });
         heldBytes += extra.length;
       }
       if (open.size === 0) {
-        out = held.splice(0);
+        out = held.splice(0).map((h) => h.buf);
         heldBytes = 0;
       }
       return { forward: out };
@@ -586,16 +682,37 @@ export function codexResponseGate(o: {
     const key = String(e.output_index ?? item?.id ?? e.item_id ?? '');
     if (type === 'response.output_item.added' && item) {
       const t = typeof item.type === 'string' ? item.type : '';
-      if (!PLAIN_ITEMS.has(t)) open.add(key);
-      return emit(raw);
+      if (!plain.has(t)) open.add(key);
+      return emit(raw, key, true);
     }
     if (type === 'response.output_item.done' && item) {
       const t = typeof item.type === 'string' ? item.type : '';
-      if (PLAIN_ITEMS.has(t)) return emit(raw);
+      if (plain.has(t)) return emit(raw);
       const r = checkItem(item);
       if ('refuse' in r) {
         const cid = typeof item.call_id === 'string' ? item.call_id : String(item.id ?? 'unknown');
-        return stop(r.refuse, cid, r.what);
+        if (!r.rewrite) return stop(r.refuse, cid, r.what);
+        // GWP-657: the call reaches Codex as the refusal: its deltas are dropped, its added event and done carry the new item
+        const rid = typeof r.rewrite.call_id === 'string' && r.rewrite.call_id ? r.rewrite.call_id : r.rewrite.id;
+        if (typeof rid !== 'string' || !rid) return stop("the model's call has no id to record it under", cid, r.what);
+        try {
+          o.ledger.refused(rid, r.what, r.refuse);
+        } catch {
+          // the refusal stands even when the ledger could not write it
+        }
+        for (let i = held.length - 1; i >= 0; i--) {
+          const h = held[i] as { buf: Buffer; key?: string; added?: boolean };
+          if (h.key !== key) continue;
+          if (h.added) {
+            const ev = JSON.parse(sseData(h.buf.toString('utf8'))) as Rec;
+            held[i] = { buf: reframe(h.buf, { ...ev, item: r.rewrite }) };
+          } else held.splice(i, 1);
+        }
+        heldBytes = held.reduce((n, h) => n + h.buf.length, 0);
+        rewritten.set(rid, r.rewrite);
+        approved.add(rid);
+        open.delete(key);
+        return emit(reframe(raw, { ...e, item: r.rewrite }));
       }
       try {
         o.ledger.gated(r.id, r.calls, r.direct);
@@ -608,16 +725,25 @@ export function codexResponseGate(o: {
     }
     if (TOOL_INPUT_DELTAS.has(type)) {
       if (open.size === 0) return stop('a tool call arrived without its item');
-      return emit(raw);
+      return emit(raw, key);
     }
     if (type === 'response.completed' || type === 'response.done' || type === 'response.incomplete') {
       if (open.size > 0) return stop('the model answer ended while a tool call was still open');
       const resp = isRec(e.response) ? e.response : {};
       const output = Array.isArray(resp.output) ? resp.output : [];
-      for (const x of output) {
+      let patched = false;
+      const outNew = output.map((x: unknown) => {
+        if (!isRec(x) || rewritten.size === 0) return x;
+        const cid = typeof x.call_id === 'string' && x.call_id ? x.call_id : x.id;
+        const rw = typeof cid === 'string' ? rewritten.get(cid) : undefined;
+        if (!rw) return x;
+        patched = true;
+        return rw;
+      });
+      for (const x of outNew) {
         if (!isRec(x)) continue;
         const t = typeof x.type === 'string' ? x.type : '';
-        if (PLAIN_ITEMS.has(t)) continue;
+        if (plain.has(t)) continue;
         const cid = typeof x.call_id === 'string' && x.call_id ? x.call_id : x.id;
         if (typeof cid !== 'string' || !approved.has(cid))
           return stop(
@@ -625,7 +751,7 @@ export function codexResponseGate(o: {
             typeof cid === 'string' ? cid : 'unknown',
           );
       }
-      return emit(raw);
+      return emit(patched ? reframe(raw, { ...e, response: { ...resp, output: outNew } }) : raw);
     }
     return emit(raw);
   };
