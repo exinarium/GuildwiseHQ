@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -290,4 +290,74 @@ describe('launchMacScopedBox: fail closed', () => {
       }
     },
   );
+});
+
+/** GWP-658: an organization vault with the card's own project `a`, another project `b`, shared folders and a `.git`. */
+function scopedVault(t: string) {
+  const dir = join(t, 'vault');
+  for (const d of ['projects/a', 'projects/b', 'org', '.git']) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, 'projects', 'a', 'PROJECT.md'), 'OWN-A');
+  writeFileSync(join(dir, 'projects', 'b', 'notes.md'), 'SECRET-B');
+  writeFileSync(join(dir, 'org', 'x.md'), 'SHARED-ORG');
+  writeFileSync(join(dir, '.git', 'HEAD'), 'GIT-HEAD');
+  return { dir, v: { dir, keep: join(dir, 'projects', 'a') } };
+}
+
+describe('GWP-658: a card shift in the Seatbelt box reads its own part of the organization vault only', () => {
+  const sub = (p: string) => `(subpath ${JSON.stringify(p)})`;
+  it('the profile denies reading projects/b and the vault .git after the vault is opened; projects/a and org stay', () => {
+    const w = world();
+    const { dir, v } = scopedVault(w.t);
+    const { mounts, fileDests } = resolvedMounts(
+      harnessMounts({ ...w.plan, readDirs: [dir], scopedVaults: [v] }),
+    );
+    const ls = lines(macScopedProfile({ mounts, fileDests, hiddenReads: [], home: '/Users/o', proxyPort: 1 }));
+    const open = ls.findIndex((l) => l.startsWith('(allow file-read* ') && l.includes(sub(dir)));
+    const deny = ls.findIndex((l) => l.startsWith('(deny file-read* ') && l.includes(sub(join(dir, 'projects', 'b'))));
+    expect(open).toBeGreaterThan(0);
+    expect(deny).toBeGreaterThan(open);
+    expect(ls[deny]).toContain(sub(join(dir, '.git')));
+    for (const p of ['projects/a', 'org'])
+      expect(ls.some((l) => l.startsWith('(deny file-read* ') && l.includes(sub(join(dir, p))))).toBe(false);
+    // without scopedVaults nothing in the vault is denied
+    const plain = resolvedMounts(harnessMounts({ ...w.plan, readDirs: [dir] }));
+    const pls = macScopedProfile({ ...plain, hiddenReads: [], home: '/Users/o', proxyPort: 1 });
+    expect(pls).not.toContain(sub(join(dir, 'projects', 'b')));
+    expect(pls).not.toContain(sub(join(dir, '.git')));
+  });
+
+  it.skipIf(!canListenUnix)('launchMacScopedBox writes those denies into the profile it runs', async () => {
+    const w = world();
+    const { dir, v } = scopedVault(w.t);
+    const l = await launchMacScopedBox({
+      cliHosts: [],
+      hiddenReads: [],
+      home: '/Users/o',
+      cmd: () => ({ bin: '/bin/true', args: [], env: {} }),
+      sandbox: { ...w.plan, readDirs: [dir], scopedVaults: [v] },
+      missing: () => null,
+    });
+    try {
+      const profile = readFileSync(l.command.args[1] as string, 'utf8');
+      const deny = lines(profile).find((x) => x.startsWith('(deny file-read* ') && x.includes(sub(join(dir, 'projects', 'b')))) ?? '';
+      expect(deny).toContain(sub(join(dir, '.git')));
+      for (const p of ['projects/a', 'org'])
+        expect(lines(profile).some((x) => x.startsWith('(deny file-read* ') && x.includes(sub(join(dir, p))))).toBe(false);
+    } finally {
+      await l.cleanup();
+    }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('real sandbox-exec: projects/b and .git unreadable, projects/a and org readable', () => {
+    const w = world();
+    const { dir, v } = scopedVault(w.t);
+    const { mounts, fileDests } = resolvedMounts(harnessMounts({ ...w.plan, readDirs: [dir], scopedVaults: [v] }));
+    const profile = macScopedProfile({ mounts, fileDests, hiddenReads: [], home: '/Users/o', proxyPort: 1 });
+    const read = (p: string) =>
+      spawnSync(SANDBOX_EXEC, ['-p', profile, '/bin/cat', p], { encoding: 'utf8' }).stdout ?? '';
+    expect(read(join(dir, 'projects', 'b', 'notes.md'))).not.toContain('SECRET-B');
+    expect(read(join(dir, '.git', 'HEAD'))).not.toContain('GIT-HEAD');
+    expect(read(join(dir, 'projects', 'a', 'PROJECT.md'))).toContain('OWN-A');
+    expect(read(join(dir, 'org', 'x.md'))).toContain('SHARED-ORG');
+  });
 });

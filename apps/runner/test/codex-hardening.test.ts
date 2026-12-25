@@ -87,3 +87,49 @@ describe('materializing skills into a folder the shell could write', () => {
     expect(() => readFileSync(join(victim, 'skills', 'one', 'SKILL.md'))).toThrow();
   });
 });
+
+describe('GWP-658: Codex own profile of a card shift and the organization vault', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const vault = () => {
+    const t = mkdtempSync(join(tmpdir(), 'cxv-'));
+    dirs.push(t);
+    const dir = join(t, 'vault');
+    for (const d of ['projects/a', 'projects/b', 'projects/c', 'org', '.git']) mkdirSync(join(dir, d), { recursive: true });
+    symlinkSync('b', join(dir, 'projects', 'b-alias'));
+    return { t, dir, v: { dir, keep: join(dir, 'projects', 'a') } };
+  };
+
+  it('denies the other projects and the vault .git; the vault, projects/a and org stay readable', () => {
+    const { dir, v } = vault();
+    const fs = codexFilesystem({ ...profile, readDirs: [dir], scopedVaults: [v] });
+    expect(fs[dir]).toBe('read');
+    for (const p of ['projects/b', 'projects/c', '.git']) expect(fs[join(dir, p)], p).toBe('deny');
+    for (const p of ['projects/a', 'org', 'projects/b-alias']) expect(fs[join(dir, p)], p).toBeUndefined();
+  });
+
+  it('a missing .git is not named; a list that cannot be made denies the whole clone', () => {
+    const { t, dir, v } = vault();
+    rmSync(join(dir, '.git'), { recursive: true });
+    expect(codexFilesystem({ ...profile, readDirs: [dir], scopedVaults: [v] })[join(dir, '.git')]).toBeUndefined();
+    // a clone whose `projects` is a link: the strict listing refuses it
+    const other = join(t, 'linked');
+    mkdirSync(other);
+    symlinkSync(join(dir, 'projects'), join(other, 'projects'));
+    const fs = codexFilesystem({
+      ...profile,
+      readDirs: [other],
+      scopedVaults: [{ dir: other, keep: join(other, 'projects', 'a') }],
+    });
+    expect(fs[other]).toBe('deny');
+  });
+
+  it('without scopedVaults the table is unchanged', () => {
+    const { dir } = vault();
+    expect(codexFilesystem({ ...profile, readDirs: [dir], scopedVaults: [] })).toEqual(
+      codexFilesystem({ ...profile, readDirs: [dir] }),
+    );
+  });
+});
