@@ -190,7 +190,13 @@ export type ChoiceVerdict = { ok: true } | { ok: false; code: 'choice_not_in_wor
 export function choiceInWords(
   words: string,
   choice: OwnerWordChoice,
-  labels: { approve?: string[]; reject?: string[]; option?: { id: string; label: string } | undefined } = {},
+  labels: {
+    approve?: string[];
+    reject?: string[];
+    option?: { id: string; label: string } | undefined;
+    /** The option the server itself recommends for this item (its derived advice): a plain yes accepts it. */
+    recommendedOptionId?: string | null | undefined;
+  } = {},
 ): ChoiceVerdict {
   const yes = hasMarker(words, YES_MARKERS) || hasLabel(words, labels.approve);
   const no = hasMarker(words, NO_MARKERS) || hasLabel(words, labels.reject);
@@ -198,7 +204,11 @@ export function choiceInWords(
   if (choice.startsWith('option:')) {
     const o = labels.option;
     if (!o) return { ok: false, code: 'choice_not_in_words' };
-    return hasLabel(words, [o.label, o.id]) ? { ok: true } : { ok: false, code: 'choice_not_in_words' };
+    if (hasLabel(words, [o.label, o.id])) return { ok: true };
+    // A yes to the advice the list showed: only the server's recommended option, and only an unmixed yes.
+    if (labels.recommendedOptionId && o.id === labels.recommendedOptionId && yes)
+      return no ? { ok: false, code: 'ambiguous' } : { ok: true };
+    return { ok: false, code: 'choice_not_in_words' };
   }
   if (yes && no) return { ok: false, code: 'ambiguous' };
   if (choice === 'approve' || choice === 'acknowledge') return yes ? { ok: true } : fail();

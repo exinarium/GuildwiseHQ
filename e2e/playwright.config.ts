@@ -79,6 +79,8 @@ const config = defineConfig({
     // The owner's word: Ada decides on the Desk only on the owner's typed message; its own owner and a scripted computer
     // that speaks the runner protocol for Ada (no runner process).
     { name: 'owner-word', testMatch: 'owner-word.spec.ts', dependencies: ['auth'] },
+    // The owner's Desk in Ada's chat (GWP-609): list, multi-item answers, ask once, passkey, forged words.
+    { name: 'desk-chat', testMatch: 'desk-chat.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },

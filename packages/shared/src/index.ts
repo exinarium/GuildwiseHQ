@@ -17,6 +17,7 @@ export * from './cards/index.ts';
 export * from './ceo/index.ts';
 // public-api/never.ts has a narrower type of the same name: the package name means the CEO's involvement kinds
 export { InvolvementKind } from './ceo/index.ts';
+export * from './chat/desk-turn.ts';
 export * from './chat/history.ts';
 export * from './claude/accounts.ts';
 export * from './cloud/index.ts';
@@ -33,6 +34,7 @@ export * from './delivery/index.ts';
 export * from './desk/choices.ts';
 export * from './desk/devices.ts';
 export * from './desk/levels.ts';
+export * from './desk/owner-lines.ts';
 export * from './desk/owner-word.ts';
 export * from './desk/passkey-approval.ts';
 export * from './desk/recommendation.ts';
