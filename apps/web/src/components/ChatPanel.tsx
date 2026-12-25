@@ -213,8 +213,12 @@ export function ChatPanel({
     const sock = getSocket();
     setError(null);
     const sent = messageModel
-      ? sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' }, opts.resendOf)
-      : sock?.sendChat(threadId, body, id, undefined, opts.resendOf);
+      ? opts.resendOf
+        ? sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' }, opts.resendOf)
+        : sock?.sendChat(threadId, body, id, { choice: messageModel, scope: 'message' })
+      : opts.resendOf
+        ? sock?.sendChat(threadId, body, id, undefined, opts.resendOf)
+        : sock?.sendChat(threadId, body, id);
     if (!sent) {
       setError('The live connection is down. Reload the page and try again.');
       return;
