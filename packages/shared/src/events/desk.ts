@@ -3,6 +3,21 @@ import { defineEvent, Id, Note } from './define.ts';
 import { ChainLevel as ChainLevelSchema } from './intake.ts';
 import { OutsideMark } from './ledger.ts';
 
+/**
+ * Decided on the owner's word (GWP-606): Ada carried out what the owner wrote in their own conversation with her. The
+ * decision is the owner's (`by` stays the owner); the mark points at the record and the message it came from.
+ */
+export const OwnerWordMark = z.object({
+  decisionId: Id,
+  ownerUserId: Id,
+  threadId: Id,
+  messageId: Id,
+  turnId: Id,
+  words: z.string().max(500),
+  carriedByAgentId: Id,
+});
+export type OwnerWordMark = z.infer<typeof OwnerWordMark>;
+
 export const DeskItemKind = z.enum(['question', 'approval', 'escalation', 'alert', 'rating', 'tool']);
 export type DeskItemKind = z.infer<typeof DeskItemKind>;
 
@@ -122,6 +137,8 @@ export const deskEvents = [
         keepBlockedUntil: z.string().min(1).max(500).optional(),
         /** Additive: where a person answered (absent on older events and on agent or system answers). */
         device: DeskDecisionDevice.optional(),
+        /** Additive: answered on the owner's word, carried out by Ada. */
+        ownerWord: OwnerWordMark.optional(),
       })
       // The manager's answers always carry their ledger entry id (an agent's in the chain may predate it).
       .refine((p) => p.answeredBy.kind !== 'user' || p.ledgerEntryId !== undefined, {
@@ -201,6 +218,8 @@ export const deskEvents = [
         .optional(),
       /** Closed through a public API key: the note is outside content. */
       outside: OutsideMark.optional(),
+      /** Additive: decided on the owner's word, carried out by Ada. */
+      ownerWord: OwnerWordMark.optional(),
     }),
   ),
   /** A dismissed-as-read item put back on the Desk (Restore, Undo). */
