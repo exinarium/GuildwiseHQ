@@ -407,6 +407,15 @@ export const WorktreeSpecSchema = z.object({
       baseSha: z.string().min(7).max(64),
       /** The base card landed: the branch must contain origin's working tip instead (the conflict build). */
       landed: z.boolean().optional(),
+      /**
+       * The conflict build of a stacked card: the base card's recorded head the builder merges (its content is trusted
+       * for the builder end-to-end rule). Absent: not a conflict build, its target is the working branch, or an older
+       * server.
+       */
+      mergeOnto: z
+        .string()
+        .regex(/^[0-9a-f]{40,64}$/)
+        .optional(),
     })
     .optional(),
 });

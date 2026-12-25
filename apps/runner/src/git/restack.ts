@@ -15,6 +15,8 @@ export interface RestackInput {
   commitAs?: CommitAs | null;
   postAs?: BoundPostAs | null;
   auth?: RemoteAuth;
+  /** `card.rebuild`: the branch must end without `from`; a branch with merges is rebased with them, never merged. */
+  noMerge?: boolean;
 }
 
 const treeOf = async (worktree: string, sha: string): Promise<string | null> => {
@@ -67,7 +69,7 @@ export async function restackCard(input: RestackInput): Promise<CardRestackResul
       why,
       report,
       signOff: p.signOff,
-      restack: { from: p.from, ...(ontoSha ? { ontoSha } : {}) },
+      restack: { from: p.from, ...(ontoSha ? { ontoSha } : {}), ...(input.noMerge ? { noMerge: true } : {}) },
     });
   } catch (err) {
     if (err instanceof RebaseConflictError)
