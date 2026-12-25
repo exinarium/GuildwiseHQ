@@ -5,10 +5,10 @@
 // scope }.
 
 import { readFileSync } from 'node:fs';
-import { type DomainEvent, DomainEventSchema } from '../../packages/shared/src/index.ts';
 import { createApp } from '../../apps/server/src/app.ts';
 import { loadConfig } from '../../apps/server/src/config.ts';
 import type { AppendInput } from '../../apps/server/src/eventstore/types.ts';
+import { type DomainEvent, DomainEventSchema } from '../../packages/shared/src/index.ts';
 
 type RawInput = Omit<AppendInput, 'event'> & { event: { type: string; payload: Record<string, unknown> } };
 
