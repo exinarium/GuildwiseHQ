@@ -1079,6 +1079,8 @@ export class ChatRelay {
           ...(turn.workstation_id ? { workstationId: turn.workstation_id } : {}),
           queued,
           retryOf: turn.id,
+          // the retry answers the same message, so it keeps where that message was typed
+          ...(turn.source === 'web_session' ? { source: 'web_session' as const } : {}),
         },
       },
       actor: SYSTEM_ACTOR,

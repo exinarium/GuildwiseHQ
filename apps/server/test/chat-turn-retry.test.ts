@@ -93,6 +93,9 @@ describe('a CEO turn cut off without an answer', () => {
     expect(a).toMatchObject({ status: 'failed', retried_by: retry.chatId, not_answered: false });
     expect(c).toMatchObject({ retry_of: first.chatId, message_id: a.message_id, not_answered: false });
     expect(new Date(c.queued_at).getTime()).toBe(new Date(a.queued_at).getTime());
+    // the retry answers the same message the owner typed in the browser, so it keeps that source
+    expect(a.source).toBe('web_session');
+    expect(c.source).toBe('web_session');
     await r?.barrier();
     expect(starts('What is on the board?')).toHaveLength(2);
     // the owner's message once, one answer, no notice
