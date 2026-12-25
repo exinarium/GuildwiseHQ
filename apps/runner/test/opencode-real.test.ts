@@ -21,6 +21,8 @@ import { sealOrg, sealWs } from './seal-helpers.ts';
  * instructions and skills, the routes that carry the keys, the model list, and what the sandbox hides.
  */
 const ORG = '11111111-1111-4111-8111-111111111111';
+/** An organization's endpoint on loopback or plain http is refused unless its host:port is listed, as the owner does. */
+const hostPort = (u: string) => new URL(u).host;
 const BIN = process.env.AOM_OPENCODE_REAL_BIN;
 let root = '';
 const servers: Server[] = [];
@@ -124,21 +126,25 @@ async function setup(
   mkdirSync(wt, { recursive: true });
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
+  const orgEndpoints = providers.filter((p) => p.org && p.baseUrl).map((p) => hostPort(p.baseUrl as string));
+  if (orgEndpoints.length) expect(store.setEndpoints(orgEndpoints)).toEqual({ stored: true });
   for (const p of providers)
-    store.set({
-      provider: p.id,
-      keyId: keys.publicKey.keyId,
-      ...(p.org ? { source: 'org' as const, orgId: ORG, generation: 1 } : {}),
-      ...(p.key
-        ? {
-            ciphertext: p.org
-              ? await sealOrg(keys, ORG, p.id, p.key, 1, p.baseUrl)
-              : await sealWs(keys, p.id, p.key, p.baseUrl),
-          }
-        : {}),
-      ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
-      models: p.models ?? [],
-    });
+    expect(
+      store.set({
+        provider: p.id,
+        keyId: keys.publicKey.keyId,
+        ...(p.org ? { source: 'org' as const, orgId: ORG, generation: 1 } : {}),
+        ...(p.key
+          ? {
+              ciphertext: p.org
+                ? await sealOrg(keys, ORG, p.id, p.key, 1, p.baseUrl)
+                : await sealWs(keys, p.id, p.key, p.baseUrl),
+            }
+          : {}),
+        ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
+        models: p.models ?? [],
+      }),
+    ).toMatchObject({ stored: true });
   const aomBin = paths.bin;
   mkdirSync(aomBin, { recursive: true });
   writeFileSync(join(aomBin, 'aom'), `#!/bin/sh\necho "AOM-RAN $*"\n`);
@@ -159,9 +165,10 @@ async function setup(
     adapter: OpencodeAdapter,
     model: string,
     perms: object,
-    opts: { roleKey?: string; chat?: boolean; skills?: boolean; readDirs?: string[] } = {},
+    opts: { roleKey?: string; chat?: boolean; skills?: boolean; readDirs?: string[]; orgId?: string } = {},
   ) => {
-    await adapter.writeInstructions(sb, '# Instructions\nINSTRUCTIONS-MARKER\n');
+    // every product start names the organization of the shift: the org keys of ORG are only for sessions of ORG
+    const orgId = 'orgId' in opts ? opts.orgId : ORG;
     const agent = {
       agentId: A,
       name: 'Oc',
@@ -188,11 +195,13 @@ async function setup(
           agent,
           env,
           readOnly: true,
+          ...(orgId ? { orgId } : {}),
         } as never)
       : await adapter.start({
           shiftId: 's1',
           prompt: 'do the work',
-          instructionsMarkdown: '',
+          // the instructions travel in the start input (writeInstructions writes nothing for this runtime)
+          instructionsMarkdown: '# Instructions\nINSTRUCTIONS-MARKER\n',
           cwd: wt,
           sandbox: sb,
           agent,
@@ -213,6 +222,7 @@ async function setup(
                 ],
               }
             : {}),
+          ...(orgId ? { orgId } : {}),
         } as never);
     const ev: RuntimeEvent[] = [];
     for await (const e of s.events()) ev.push(e);
@@ -257,16 +267,26 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
       },
       { text: 'all done' },
     ]);
-    w.store.set({
-      provider: 'openai-compatible',
-      keyId: w.keys.publicKey.keyId,
-      source: 'org',
-      orgId: ORG,
-      generation: 1,
-      ciphertext: await sealOrg(w.keys, ORG, 'openai-compatible', 'sk-real-compat-key', 1, `${api2.url}/v1`),
-      baseUrl: `${api2.url}/v1`,
-      models: ['m1'],
-    });
+    expect(w.store.setEndpoints([hostPort(`${api2.url}/v1`)])).toEqual({ stored: true });
+    expect(
+      w.store.set({
+        provider: 'openai-compatible',
+        keyId: w.keys.publicKey.keyId,
+        source: 'org',
+        orgId: ORG,
+        generation: 1,
+        ciphertext: await sealOrg(
+          w.keys,
+          ORG,
+          'openai-compatible',
+          'sk-real-compat-key',
+          1,
+          `${api2.url}/v1`,
+        ),
+        baseUrl: `${api2.url}/v1`,
+        models: ['m1'],
+      }),
+    ).toMatchObject({ stored: true });
     const { ev, usage } = await w.run(w.make({}), 'openai-compatible/m1', BUILDER);
     expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
     expect(ev.some((e) => e.kind === 'session')).toBe(true);
@@ -419,6 +439,7 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
         agent,
         env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: w.sb.home },
         readOnly: true,
+        orgId: ORG,
       } as never);
       const done = (async () => {
         for await (const _ of s.events());
