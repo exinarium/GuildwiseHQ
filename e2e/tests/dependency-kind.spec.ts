@@ -236,19 +236,41 @@ test('the kind can be changed later; a kind for a card that is not a dependency,
   expect(await dependenciesOf(D.ref)).toEqual([expect.objectContaining({ cardId: A.id, kind: 'order' })]);
 });
 
-test('while A is in test, needs-the-code and kind-less dependents are not built (an only-the-order one neither on this classic flow), though the builder is free', async () => {
+test('while A is in test, needs-the-code and kind-less dependents are built on its branch; an only-the-order one still waits on this classic flow', async () => {
   // a card without a dependency is built, so the builder is free and the dispatcher runs
   const free = await createCard('Unrelated work');
   await waitCard(free.ref, 'built', (c) => !!c && c.stage !== 'build' && c.stage !== 'spec', 180_000);
-  await new Promise((r) => setTimeout(r, 5_000));
+
+  // A passed review and is in test: B and C (kind 'code') are built ahead, stacked on A's branch at A's reviewed commit
+  const a = (
+    await q<{ id: string; reviewed_sha: string; head_sha: string }>(
+      'SELECT id, reviewed_sha, head_sha FROM cards WHERE id=$1',
+      [A.id],
+    )
+  )[0]!;
+  expect(a.reviewed_sha).toBe(a.head_sha);
+  for (const c of [B, C]) {
+    const stacked = await waitFor(
+      `${c.ref} stacked on ${A.ref}`,
+      () =>
+        q<{ stack_base_card_id: string | null; stack_base_sha: string | null; landed_at: Date | null }>(
+          'SELECT stack_base_card_id, stack_base_sha, landed_at FROM cards WHERE id=$1',
+          [c.id],
+        ),
+      (r) => r[0]?.stack_base_card_id === A.id,
+      180_000,
+    );
+    expect(stacked[0]!.stack_base_sha, `${c.ref}'s base commit is recorded`).toBe(a.reviewed_sha);
+    expect(await buildShifts(c.id), `${c.ref} has a build shift`).not.toEqual([]);
+    expect(stacked[0]!.landed_at, `${c.ref} has not landed`).toBeNull();
+  }
 
   expect((await card(A.ref))?.stage).toBe('test');
-  for (const c of [B, C, D]) {
-    const row = (await card(c.ref))!;
-    expect(row.stage, `${c.ref} stays before its build`).toBe('build');
-    expect(row.status).not.toBe('claimed');
-    expect(await buildShifts(c.id), `${c.ref} has no build shift`).toEqual([]);
-  }
+  // 'only the order' does not build ahead on the classic flow: it fails closed
+  const row = (await card(D.ref))!;
+  expect(row.stage, `${D.ref} stays before its build`).toBe('build');
+  expect(row.status).not.toBe('claimed');
+  expect(await buildShifts(D.id), `${D.ref} has no build shift`).toEqual([]);
 });
 
 test('once A has landed, the dependents are built, every build after the landing; the panel says A landed', async () => {
@@ -256,8 +278,9 @@ test('once A has landed, the dependents are built, every build after the landing
   const rel = await api.post(`/api/cards/${A.id}/release`, { data: { reason: 'e2e: let the test pass' } });
   expect(rel.ok(), await rel.text()).toBeTruthy();
   await waitCard(A.ref, 'at finalize', (c) => c?.stage === 'finalize' && c.status === 'queued', 180_000);
-  // not landed yet: the dependents still wait
-  for (const c of [B, C, D]) expect(await buildShifts(c.id)).toEqual([]);
+  // not landed yet: the stacked dependents never land before A, the one that only waits is still not built
+  for (const c of [B, C]) expect((await card(c.ref))?.landed_at).toBeNull();
+  expect(await buildShifts(D.id)).toEqual([]);
 
   const fin = await api.post(`/api/cards/${A.id}/finalize`, { data: { action: 'merge' } });
   expect(fin.ok(), await fin.text()).toBeTruthy();
@@ -267,17 +290,30 @@ test('once A has landed, the dependents are built, every build after the landing
     (c) => c?.status === 'done' && !!c.landed_at,
   );
 
-  for (const c of [B, C, D]) {
-    const shifts = await waitFor(
-      `${c.ref} built`,
-      () => buildShifts(c.id),
-      (s) => s.length > 0,
+  const shiftsD = await waitFor(
+    `${D.ref} built`,
+    () => buildShifts(D.id),
+    (s) => s.length > 0,
+    180_000,
+  );
+  expect(
+    new Date(shiftsD[0]!.started_at).getTime(),
+    `${D.ref}'s first build starts after ${A.ref} landed`,
+  ).toBeGreaterThanOrEqual(new Date(landed.landed_at!).getTime());
+  // B and C were built ahead; once A landed they are moved off A's branch and none of them landed before A
+  for (const c of [B, C]) {
+    const r = await waitFor(
+      `${c.ref} unstacked after ${A.ref} landed`,
+      () =>
+        q<{ stack_base_card_id: string | null; landed_at: Date | null }>(
+          'SELECT stack_base_card_id, landed_at FROM cards WHERE id=$1',
+          [c.id],
+        ),
+      (x) => x[0]?.stack_base_card_id === null,
       180_000,
     );
-    expect(
-      new Date(shifts[0]!.started_at).getTime(),
-      `${c.ref}'s first build starts after ${A.ref} landed`,
-    ).toBeGreaterThanOrEqual(new Date(landed.landed_at!).getTime());
+    const at = r[0]!.landed_at;
+    if (at) expect(new Date(at).getTime()).toBeGreaterThanOrEqual(new Date(landed.landed_at!).getTime());
   }
   expect(await dependenciesOf(B.ref)).toEqual([
     expect.objectContaining({ cardId: A.id, landed: true, kind: 'code' }),
