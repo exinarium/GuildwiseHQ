@@ -23,9 +23,12 @@ The guard judges command text. It is a fast first layer that explains itself. It
 
 - Known programs have rules of their own: git, gh, docker, rsync, rm, find, shells, eval, the wrappers (env, nohup,
   timeout, xargs, …), the launchers (gdb, lldb, valgrind, perf, capsh, expect, …), systemctl, tmux and screen.
-- Any other program gets the general rule: each run of its arguments (`zz ssh host`: `ssh host`), and the text of each
-  argument (`zz -c 'ssh host'`, `zz --run="ssh host"`), is judged as a command. If any of them would be refused, the
-  whole command is refused with the inner rule, and the reason names the program and the inner command.
+- Any other program gets the general rule: each run of its arguments (`zz ssh host`: `ssh host`), each run that starts
+  at an option's joined value (`zz --exec=ssh host`, `zz -essh host`: `ssh host`), and the text of each argument
+  (`zz -c 'ssh host'`, `zz --run="ssh host"`), is judged as a command. If any of them would be refused, the whole
+  command is refused with the inner rule, and the reason names the program and the inner command. A relative path that
+  stays below the current folder (`./scripts/x.sh`) is a local file and not read as a program; one that climbs out
+  with `..` (`../../usr/bin/ssh`) is judged like the program it names.
 - A short list of programs whose arguments are only data (`DATA_ONLY`: echo, grep, ls, cat, …) is free from the
   general rule. A program is on it only if no argument can make it start a command.
 - The operands of an install (`apt-get install -y ssh`) are package names, not commands.
@@ -42,7 +45,7 @@ The guard judges command text. It is a fast first layer that explains itself. It
 | Input fed to a program that is not a shell or a session tool | `echo 'ssh h' \| zz` | The box. Shells, `script`, `screen`, `tmux`, `expect`, `gdb`, `lldb` and `crontab` are judged. |
 | Arguments the general rule cannot read (variables with unknown values, substitutions) given to an unknown launcher | `zz "$CMD" host` | The box. A variable as the command word itself is refused (`command_unknown`). |
 | A refused name among the data of an unknown program | `man ssh`, `dpkg -s sudo` | Not a gap but the other side: such lines are refused (strict). The reason names the inner command; an off-workstation, install or Docker refusal can be approved as the exact line. |
-| git settings that are already in a config file | a `core.pager`, `alias.x=!…` or hook already in `.git/config`, `~/.gitconfig` or `.git/hooks` | The guard judges git's command places on the line (`-c key=value`, `git config key value`, `--config-env`, `rebase --exec`, `bisect run`, `submodule foreach`, `difftool --extcmd`, `filter-branch` filters, `--upload-pack`, `ext::` urls) and the command-valued variables (`PAGER`, `EDITOR`, `GIT_SSH_COMMAND`, `GIT_EDITOR`, …; `GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS` are refused). It does not read config files. What holds: the box and the egress allowlist; the runner's own git runs with hooks and fsmonitor switched off. |
+| git settings that are already in a config file | a `core.pager`, `alias.x=!…` or hook already in `.git/config`, `~/.gitconfig` or `.git/hooks` | The guard judges git's command places on the line (`-c key=value`, `git config key value`, `--config-env`, `rebase --exec`, `bisect run`, `submodule foreach`, `difftool --extcmd`, `filter-branch` filters, `--upload-pack`, `ext::` urls, and settings such as `interactive.diffFilter`, `trailer.<t>.cmd`, `core.alternateRefsCommand`, `submodule.<n>.update=!…`, `gpg.ssh.defaultKeyCommand`) and the command-valued variables (`PAGER`, `EDITOR`, `GIT_SSH_COMMAND`, `GIT_EDITOR`, …; setting `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`/`GIT_CONFIG_PARAMETERS` is refused, and so is emptying or unsetting the session's `GIT_CONFIG_` variables, which hold settings such as the protection of push). It does not read config files. What holds: the box and the egress allowlist; the runner's own git runs with hooks and fsmonitor switched off. |
 | Hosts reachable in the outer box | Any code above reaching an approved deploy host or a git remote with `~/.ssh` | The host list is the owner's: only remotes and hosts that had an approved deploy. Every command is in the DevOps audit. |
 | Container contents | `docker run img …` | The Docker switch (the owner's), the runner's Docker gatekeeper, the box without the socket in the inner box. |
 | Sessions without the box (a workstation where DevOps runs unboxed) | Any row above | The guard alone for the rows above. Plus the missing credentials (no cloud or cluster keys are handed to the session) and the owner's approval for every switch and off-workstation step. |

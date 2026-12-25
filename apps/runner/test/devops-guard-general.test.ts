@@ -67,6 +67,15 @@ describe('GWP-692 R1/R3: launchers, named and unknown, with a refused inner comm
     `zzlaunch 'zzother "${p}"'`,
     `a b c ${p}`,
     `zzlaunch timeout 5 ${p}`,
+    // a relative path that climbs out of the folder is a program, not a local script
+    `zzlaunch ../../../../usr/bin/${p}`,
+    `zzlaunch ./x/../../usr/bin/${p}`,
+    `dbus-launch ../../usr/bin/${p}`,
+    `fakeroot ../../usr/bin/${p}`,
+    // an option's joined value starts a run with the words after it
+    `zzlaunch --exec=${p}`,
+    `zzlaunch -e${p}`,
+    `zzlaunch -v --run=${p}`,
   ];
   for (const [p, rule] of PAYLOADS)
     for (const line of forms(p))
@@ -153,7 +162,19 @@ describe('GWP-692 R1/R3: launchers, named and unknown, with a refused inner comm
   });
 
   it('an unknown program with only data arguments is allowed', () => {
-    for (const line of ['zz', 'zz a b c', "zz -x 'hello world'", 'zz --name=value', 'zz "$X"'])
+    for (const line of [
+      'zz',
+      'zz a b c',
+      "zz -x 'hello world'",
+      'zz --name=value',
+      'zz "$X"',
+      'zz ./scripts/build.sh',
+      'zz ../shared/out.txt',
+      'zz --log-level=debug run',
+      'zz -ofile.txt input',
+      'zz -vvv x',
+      'zz --exec=make test',
+    ])
       expect(judge(line).decision, line).toBe('allowed');
   });
 });
@@ -239,6 +260,10 @@ describe('GWP-692 R5: hidden text', () => {
     'echo "${Y:-${X@P}}"',
     `X='$(ssh h)'; : "\${X@P}"`,
     "bash -c 'echo ${X@P}'",
+    'echo ${@@P}',
+    'echo "${*@P}"',
+    `set -- '$(ssh h)'; echo "\${@@P}"`,
+    'echo "${1@P}"',
   ])
     it(line, () => expect(judge(line).rule).toBe('string_command'));
 
@@ -398,6 +423,18 @@ describe('GWP-692 R2/AC6: the places where git starts a command (design 7.4)', (
     "GIT_CONFIG_PARAMETERS=\"'core.pager'='ssh h'\" git log",
     'env GIT_CONFIG_COUNT=1 git log',
     'GIT_EXEC_PATH=/tmp/x git status',
+    // settings whose value git runs as a command (rework 2)
+    "git -c interactive.diffFilter='ssh h' add -p",
+    "git config interactive.diffFilter 'ssh h'",
+    "git -c trailer.x.cmd='ssh h' interpret-trailers",
+    "git config trailer.sign.command 'sudo ls'",
+    "git -c trailer.sign.command='ssh h' commit -m x",
+    "git -c core.alternateRefsCommand='ssh h' fetch",
+    "git config core.alternateRefsCommand 'ssh h'",
+    "git -c submodule.lib.update='!ssh h' submodule update",
+    "git config submodule.lib.update '!sudo ls'",
+    "git -c gpg.ssh.defaultKeyCommand='ssh h' commit -S -m x",
+    "git config gpg.ssh.defaultKeyCommand 'ssh h'",
   ])('%s is refused', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
@@ -437,7 +474,52 @@ describe('GWP-692 R2/AC6: the places where git starts a command (design 7.4)', (
     "git submodule foreach 'git pull'",
     'git difftool --extcmd=diff',
     'git ls-remote --upload-pack=git-upload-pack /srv/r',
+    'git -c submodule.lib.update=rebase submodule update',
+    'git config submodule.lib.update merge',
+    'git -c trailer.sign.key=Signed-off-by commit -m x',
+  ])('%s is allowed', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
+  });
+});
+
+describe('GWP-692: the git settings the session runs with are not emptied or unset', () => {
+  it.each([
     'GIT_CONFIG_COUNT= git log',
+    'GIT_CONFIG_COUNT= git push origin x',
+    'GIT_CONFIG_COUNT=',
+    'GIT_CONFIG_COUNT=; git push origin x',
+    'GIT_CONFIG_KEY_0= make deploy',
+    'GIT_CONFIG_VALUE_1= git push origin x',
+    'GIT_CONFIG_VALUE_0=x git push origin x',
+    'env GIT_CONFIG_COUNT= git log',
+    'export GIT_CONFIG_COUNT=',
+    'declare -x GIT_CONFIG_KEY_0=',
+    'export GIT_CONFIG_VALUE_0=x',
+    'unset GIT_CONFIG_COUNT',
+    'unset -v GIT_CONFIG_KEY_0',
+    'unset FOO GIT_CONFIG_VALUE_3',
+    'export -n GIT_CONFIG_COUNT',
+    'declare +x GIT_CONFIG_COUNT',
+    'typeset +x GIT_CONFIG_KEY_1',
+    'f() { local GIT_CONFIG_COUNT; git push origin x; }; f',
+    'env -u GIT_CONFIG_COUNT git push origin x',
+    'env -uGIT_CONFIG_COUNT git log',
+    'env --unset=GIT_CONFIG_KEY_0 git log',
+    'env --unset GIT_CONFIG_VALUE_0 git log',
+  ])('%s is refused', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+    expect(v.reason).toMatch(/GIT_CONFIG_/);
+  });
+
+  it.each([
+    'unset FOO',
+    'export -n FOO',
+    'declare +x FOO',
+    'env -u FOO git log',
+    'echo "$GIT_CONFIG_COUNT"',
+    'GIT_CONFIG_NOSYSTEM=1 git log',
   ])('%s is allowed', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

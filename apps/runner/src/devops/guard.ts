@@ -2907,6 +2907,9 @@ function assignRefusal(w: string, c: Ctx, seg: Segment, dyn = false): GuardVerdi
   // GWP-692: `PAGER='ssh h' git log`: a value a program runs as a command
   const runs = commandVarRefusal(w, c, dyn);
   if (runs) return runs;
+  // GWP-692: `GIT_CONFIG_COUNT=`: the session's git settings taken away
+  const emptied = gitSessionEmptied(w);
+  if (emptied) return emptied;
   const m = /^(DOCKER_HOST|DOCKER_CONTEXT|KUBECONFIG)\+?=(.*)$/.exec(w);
   if (
     m &&
@@ -4783,12 +4786,24 @@ const tooManyArgs = (prog: string, c: Ctx): GuardVerdict => {
   return refuse('shell_syntax', shellSyntaxText(`too many arguments of \`${prog.slice(0, 80)}\` to check`));
 };
 
-/** GWP-692: an argument that can be the program of a command (not an option, a URL or a relative path with a `/`). */
+/**
+ * GWP-692: an argument that can be the program of a command (not an option, a URL or a relative path with a `/` that
+ * stays below the current folder; `../../usr/bin/ssh` climbs out of it and is judged like `/usr/bin/ssh`).
+ */
 function commandLike(w: string): boolean {
   if (w === '' || w.startsWith('-')) return false;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(w)) return false;
-  if (w.includes('/') && !/^(\/|~|\$HOME|\$\{HOME\})/.test(w)) return false;
+  if (w.includes('/') && !/^(\/|~|\$HOME|\$\{HOME\})/.test(w) && !/(^|\/)\.\.(\/|$)/.test(w)) return false;
   return true;
+}
+
+/**
+ * GWP-692: the value of an option joined to it that may be the program of a run with the words after it
+ * (`--exec=ssh host`, `-essh host`), or null.
+ */
+function joinedValue(w: string): string | null {
+  const v = /^--?[A-Za-z0-9][\w-]*=([\s\S]+)$/.exec(w)?.[1] ?? /^-[A-Za-z](.+)$/.exec(w)?.[1] ?? null;
+  return v !== null && commandLike(v) && !SHELL_TEXT.test(v) ? v : null;
 }
 
 /** GWP-692: the texts of an argument that may be a command line: itself, each `=`-value, a one-letter option's value. */
@@ -4866,7 +4881,7 @@ const COMMAND_VARS =
   /^(PAGER|MANPAGER|SYSTEMD_PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|LESSOPEN|LESSCLOSE|GIT_SSH_COMMAND|GIT_SSH)$/;
 /** GWP-692: variables that point git at programs or settings the guard cannot read on this line. */
 const GIT_LOAD_VARS =
-  /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)$/;
+  /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)$/;
 
 /**
  * GWP-692 (7.2): `PAGER='ssh h' git log`, `export GIT_SSH_COMMAND='ssh h ls'`: the value of a command-valued variable is
@@ -4911,8 +4926,63 @@ function exportedCommandVars(
   return null;
 }
 
+/**
+ * GWP-692: the variables through which the runner gives a DevOps session its git settings (such as the push
+ * protection). Emptying, unsetting or replacing them takes those settings away.
+ */
+const GIT_SESSION_VARS = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/;
+
+/** GWP-692: `GIT_CONFIG_COUNT=`, `unset GIT_CONFIG_COUNT`: the session's git settings taken away. */
+const gitSessionDropped = (name: string, how: string): GuardVerdict =>
+  loadsCode(
+    `${how} \`${name}\``,
+    'takes away the git settings this session runs with (such as the protection of push), and git would then run with settings the guard did not see',
+    'Leave the GIT_CONFIG_ variables as they are; pass a setting as `git -c key=value` so it can be judged.',
+  );
+
+/** GWP-692: an empty `GIT_CONFIG_COUNT=` / `GIT_CONFIG_KEY_0=` / `GIT_CONFIG_VALUE_0=` assignment (any command). */
+function gitSessionEmptied(w: string): GuardVerdict | null {
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)=$/.exec(w);
+  return m && GIT_SESSION_VARS.test(m[1] as string) ? gitSessionDropped(m[1] as string, 'Emptying') : null;
+}
+
+/**
+ * GWP-692: `unset GIT_CONFIG_COUNT`, `export -n GIT_CONFIG_COUNT`, `declare +x GIT_CONFIG_KEY_0`, `local GIT_CONFIG_COUNT`:
+ * the session's git settings unset or hidden from the programs the shell starts. `words` start at the builtin.
+ */
+function gitSessionUnset(words: readonly string[]): GuardVerdict | null {
+  const cmd = baseName(words[0] ?? '');
+  const args = words.slice(1);
+  const names = args.map((a) => a.replace(/[=+][\s\S]*$/, '')).filter((n) => GIT_SESSION_VARS.test(n));
+  if (names.length === 0) return null;
+  const opts = args.filter((a) => /^[-+]/.test(a));
+  const drops =
+    cmd === 'unset' ||
+    cmd === 'local' ||
+    (cmd === 'export' && opts.some((o) => /^-[a-z]*n/.test(o))) ||
+    (/^(declare|typeset)$/.test(cmd) && opts.some((o) => /^\+[a-z]*x/.test(o)));
+  if (!drops) return null;
+  // `local X=1` is an assignment, judged by the assignment rules; a bare `local X` hides the session's value
+  const name = names.find((n) => cmd !== 'local' || args.includes(n));
+  return name === undefined ? null : gitSessionDropped(name, `\`${cmd}\` of`);
+}
+
+/** GWP-692: `env -u GIT_CONFIG_COUNT`, `env --unset=GIT_CONFIG_KEY_0`: the session's git settings unset for a program. */
+function gitSessionEnvUnset(words: readonly string[], k: number): GuardVerdict | null {
+  for (let i = k + 1; i < words.length; i++) {
+    const w = words[i] as string;
+    if (!w.startsWith('-') || w === '--') break;
+    const joined = /^(?:-u|--unset=)(.+)$/.exec(w)?.[1];
+    const name = joined ?? (w === '-u' || w === '--unset' ? words[i + 1] : undefined);
+    if (name !== undefined && GIT_SESSION_VARS.test(name)) return gitSessionDropped(name, '`env -u` of');
+  }
+  return null;
+}
+
 /** GWP-692: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=...`, `GIT_EXEC_PATH=/tmp/x`: git settings or helpers off the line. */
 function gitLoadVarRefusal(w: string): GuardVerdict | null {
+  const emptied = gitSessionEmptied(w);
+  if (emptied) return emptied;
   const m = /^([A-Za-z_][A-Za-z0-9_]*)\+?=([\s\S]*)$/.exec(w);
   if (!m || !GIT_LOAD_VARS.test(m[1] as string) || m[2] === '') return null;
   return loadsCode(
@@ -4927,7 +4997,7 @@ function gitLoadVarRefusal(w: string): GuardVerdict | null {
  * a shell line, anything else a git command line.
  */
 const GIT_COMMAND_KEYS =
-  /^(core\.(sshcommand|pager|editor|askpass|gitproxy)|pager\..+|sequence\.editor|diff\.external|diff\..+\.(command|textconv)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|gpg\.program|gpg\..+\.program|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack|proxy)|sendemail\.(smtpserver|sendmailcmd|tocmd|cccmd)|sendemail\..+\.(smtpserver|sendmailcmd|tocmd|cccmd)|web\.browser|browser\..+\.cmd|man\..+\.cmd|instaweb\.(httpd|browser))$/;
+  /^(core\.(sshcommand|pager|editor|askpass|gitproxy)|pager\..+|sequence\.editor|diff\.external|diff\..+\.(command|textconv)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|gpg\.program|gpg\..+\.program|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack|proxy)|sendemail\.(smtpserver|sendmailcmd|tocmd|cccmd)|sendemail\..+\.(smtpserver|sendmailcmd|tocmd|cccmd)|web\.browser|browser\..+\.cmd|man\..+\.cmd|instaweb\.(httpd|browser)|interactive\.difffilter|trailer\..+\.(cmd|command)|core\.alternaterefscommand|gpg\.ssh\.defaultkeycommand)$/;
 /** GWP-692 (7.4): git settings that make git load settings, hooks or helpers from a place the guard cannot read. */
 const GIT_LOAD_KEYS = /^(include\.path|includeif\..+\.path|core\.hookspath|init\.templatedir)$/;
 
@@ -4963,6 +5033,11 @@ function gitKeyRefusal(rawKey: string, value: string, c: Ctx): GuardVerdict | nu
     if (value.startsWith('!')) return commandValueRefusal(what, value.slice(1), c);
     return value.startsWith('/') || value.startsWith('~') ? commandValueRefusal(what, value, c) : null;
   }
+  // `submodule.<name>.update=!cmd`: `git submodule update` runs the command
+  if (/^submodule\..+\.update$/.test(key))
+    return value.trimStart().startsWith('!')
+      ? commandValueRefusal(what, value.trimStart().slice(1), c)
+      : null;
   if (key.startsWith('alias.')) {
     if (value.startsWith('!')) return commandValueRefusal(what, value.slice(1), c);
     return value.trim() === '' ? null : commandValueRefusal(what, `git ${value}`, c);
@@ -5340,24 +5415,31 @@ function generalVerdict(seg: MaybeShellSegment, k: number, words: string[], c: C
   if (words.length - 1 > MAX_ARG_WORDS) return tooManyArgs(prog, c);
   const counts = (v: GuardVerdict) =>
     v.decision === 'refused' && (!READ_FAILURES.has(v.rule) || c.argBudget?.exceeded === true);
-  // (a) every run words[i..] as a command of its own, in this shell, with this segment's input
+  // (a) every run words[i..] as a command of its own, in this shell, with this segment's input; an option's joined
+  // value starts a run with the words after it (`--exec=ssh host`: `ssh host`)
   for (let i = 1; i < words.length; i++) {
-    if (!commandLike(words[i] as string)) continue;
+    const w = words[i] as string;
+    const joined = seg.dyn?.[k + i] || seg.glob?.[k + i] ? null : joinedValue(w);
+    if (!commandLike(w) && joined === null) continue;
     if (!spendArg(c)) return tooManyArgs(prog, c);
     const at = k + i;
+    const run = joined === null ? words.slice(i) : [joined, ...words.slice(i + 1)];
     const v = judgeSegment(
       {
         ...seg,
-        words: words.slice(i),
-        raw: words.slice(i).join(' '),
-        rawWords: seg.rawWords?.slice(at),
+        words: run,
+        raw: run.join(' '),
+        rawWords:
+          joined === null || !seg.rawWords
+            ? seg.rawWords?.slice(at)
+            : [shellQuote(joined), ...seg.rawWords.slice(at + 1)],
         dyn: seg.dyn?.slice(at),
         glob: seg.glob?.slice(at),
         redirects: [],
       },
       { ...sameShell(c), noArgsRule: true },
     );
-    if (counts(v)) return launched(prog, words.slice(i).join(' '), v);
+    if (counts(v)) return launched(prog, run.join(' '), v);
   }
   // (b) the text of an argument (its `=`-values, a one-letter option's value) as a command line
   const texts = words.slice(1).flatMap(argTexts);
@@ -5416,6 +5498,8 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
     if (code) return code;
     const runs = exportedCommandVars(seg.words.slice(k), seg, k, c);
     if (runs) return runs;
+    const dropped = gitSessionUnset(seg.words.slice(k));
+    if (dropped) return dropped;
     return ok();
   }
 
@@ -5465,6 +5549,10 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
         return refuse('delete_outside', PIPE_DELETE_TEXT);
       return inner;
     }
+    if (name === 'env') {
+      const dropped = gitSessionEnvUnset(seg.words, k);
+      if (dropped) return dropped;
+    }
     const step = unwrapStep(seg, k, c);
     if ('decision' in step) return step;
     if (step.cwd !== undefined) c = { ...c, cwd: step.cwd };
@@ -5485,6 +5573,8 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   if (code) return code;
   const exported = exportedCommandVars(words, seg, k, c);
   if (exported) return exported;
+  const dropped = gitSessionUnset(words);
+  if (dropped) return dropped;
 
   const policyFenced = policyFence(cmd, words, seg, c);
   if (policyFenced) return policyFenced;
@@ -5769,7 +5859,7 @@ function restoreCwd(c: Ctx, s: CwdState): void {
 }
 
 /** GWP-692 R5: `${X@P}` expands a variable as a prompt, which runs the command substitutions in its value. */
-const PROMPT_EXPANSION = /\$\{[!#]?[A-Za-z_0-9]*(\[[^\]]*\])?@P\}/;
+const PROMPT_EXPANSION = /\$\{[!#]?[A-Za-z_0-9@*]*(\[[^\]]*\])?@P\}/;
 
 function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
   if ((c.depth ?? 0) > MAX_SHELL_NESTING)

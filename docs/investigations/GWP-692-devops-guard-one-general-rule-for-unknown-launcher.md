@@ -751,7 +751,20 @@ plan. There are no E2E spec changes.
   `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_EXEC_PATH` and `GIT_TEMPLATE_DIR` are `loads_code` in front of git and
   when exported (checked after the clone-grant rule, so `devops-clone-grant` keeps `path_denied`).
 - Settings already in a git config file are not read; that gap is on the limits page.
-- No existing test expectation changed.
+- Review round 2:
+  - R1: a relative path with a `..` segment (`zz ../../usr/bin/ssh host`) is read as a program by the general rule; a
+    relative path below the current folder stays a local file. An option's joined value starts a run with the words
+    after it (`zz --exec=ssh host`, `zz -essh host`), unless it holds shell text (then the argument-text rule reads it).
+  - R5: `${@@P}` and `${*@P}` (the positional parameters) are refused like `${X@P}`.
+  - 7.4: `interactive.diffFilter`, `trailer.<t>.cmd`/`.command`, `core.alternateRefsCommand`,
+    `gpg.ssh.defaultKeyCommand`, and `submodule.<n>.update` with a leading `!` are judged as commands.
+  - The session's git settings (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`, which carry the protection
+    of push) may not be emptied (`GIT_CONFIG_COUNT=`, in front of any program, alone, through `env` or `export`),
+    unset (`unset`, `export -n`, `declare +x`, `typeset +x`, a bare `local`, `env -u`/`--unset`) or replaced
+    (`GIT_CONFIG_VALUE_n=` joins the variables refused in front of git and when exported).
+- Changed expectation: `GIT_CONFIG_COUNT= git log` was an allowed row of this card's own new test file
+  (`devops-guard-general.test.ts`); it is now a refused row, because an empty count takes away the session's git
+  settings. No expectation in a test file that existed before this card changed.
 
 ## Appendix A: draft of `docs/security/devops-guard-limits.md` (R6)
 
