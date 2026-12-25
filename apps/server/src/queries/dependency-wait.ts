@@ -115,7 +115,8 @@ export async function dependencyWaits(
   const decisions = new Map<string, DependencyWaitLine[]>();
   for (const r of await rows(
     db,
-    `SELECT x.id, x.card_id, x.state, x.dep_kind, x.opened_at, x.rebuild_requested_at, a.id AS a_id, a.ref, a.title
+    `SELECT x.id, x.card_id, x.state, x.dep_kind, x.opened_at, x.rebuild_requested_at, x.rebuild_state, a.id AS a_id,
+            a.ref, a.title
        FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id
       WHERE x.card_id = ANY($1::uuid[]) AND (x.state = 'open' OR x.rebuild_state = 'pending')
       ORDER BY a.number`,
@@ -133,6 +134,7 @@ export async function dependencyWaits(
           r.state === 'open' ? r.opened_at : (r.rebuild_requested_at ?? r.opened_at),
         ).toISOString(),
         ...(r.state === 'open' ? { deskItemId: r.id } : {}),
+        ...(r.state === 'open' && r.rebuild_state === 'failed' ? { rebuildFailed: true } : {}),
       },
     ]);
   for (const c of cards) {

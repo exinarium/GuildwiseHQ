@@ -84,6 +84,7 @@ const TRIGGER_TYPES = new Set([
   'DependencyDecisionTaken',
   'DependencyDecisionSuperseded',
   'CardBranchRebuilt',
+  'DependencyDecisionReopened',
   'CardMovedByManager',
   'CardReopened',
   'CardFinalized',

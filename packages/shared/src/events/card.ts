@@ -472,10 +472,6 @@ export const cardEvents = [
     }),
   ),
   /**
-   * An 'only the order' dependency landed with code after the card was verified: the card goes back to Build to take the
-   * working branch and run its checks, review and tests again before it merges. Not counted against the build passes.
-   */
-  /**
    * A card this card depends on was cancelled: one decision per dependent card (drop the dependency, rebuild from the
    * working branch, wait for a replacement, cancel). The card waits at every stage until it is taken. `builtOnSha`: the
    * cancelled card's commit this card's branch carries (built ahead on it, directly or through `viaCardId`), never to land.
@@ -540,6 +536,24 @@ export const cardEvents = [
       error: z.string().max(2000).optional(),
     }),
   ),
+  /**
+   * A taken `rebuild` or `replace` decision could not be carried out: the branch rebuild failed (`rebuild_failed`) or
+   * could not be asked for (`rebuild_not_possible`: no home workstation, repository or branch). The decision is open
+   * again, the card stays held, and its desk question is reopened for the owner (rebuild again, replace or cancel).
+   */
+  defineEvent(
+    'DependencyDecisionReopened',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      reason: z.enum(['rebuild_failed', 'rebuild_not_possible']),
+      error: z.string().max(2000).optional(),
+    }),
+  ),
+  /**
+   * An 'only the order' dependency landed with code after the card was verified: the card goes back to Build to take the
+   * working branch and run its checks, review and tests again before it merges. Not counted against the build passes.
+   */
   defineEvent(
     'DependencyRecheckDue',
     z.object({

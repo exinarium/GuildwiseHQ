@@ -265,7 +265,7 @@ export async function replacementOf(
  * Why Ada may not take this option herself (it then goes to the owner as her recommendation), or null. `drop` and
  * `replace` change the order between cards (`card.order`); `rebuild` moves the card back to Build (`card.move`);
  * `cancel` cancels it (`card.cancel`), and at most DEPENDENCY_CANCEL_CAP dependents of one cancelled card unless the
- * owner delegated mass cancels.
+ * owner delegated mass cancels. A decision reopened after a failed rebuild is the owner's.
  */
 export async function adaDecisionRefusal(
   db: Queryable,
@@ -278,6 +278,13 @@ export async function adaDecisionRefusal(
   const mode = (cls: string) => policy.classes[cls]?.mode ?? 'recommend';
   const data = (item.data ?? {}) as { cancelledCardId?: string };
   if (!optionId) return 'choose one of the options (drop, rebuild, replace or cancel)';
+  const decision = await one<{ rebuild_state: string | null }>(
+    db,
+    'SELECT rebuild_state FROM dependency_decisions WHERE id=$1',
+    [item.id],
+  );
+  if (decision?.rebuild_state === 'failed')
+    return "the rebuild of this card's branch already failed once, so the owner decides this time. Recommend an option to the owner instead.";
   if (optionId === DEPENDENCY_DECISION_OPTIONS.cancel) {
     if (mode('card.cancel') !== 'decide')
       return `option 'cancel' cancels the card, and the owner's policy does not let you decide card cancellations (card.cancel is ${mode('card.cancel')}). Recommend it to the owner instead, or choose another option.`;
@@ -446,7 +453,87 @@ export async function dependencyCancelledAnswered(
     cardMessage(b, by.author, 'comment', `Decision on cancelled ${a.ref}: ${text}`, { deskItemId: item.id }),
   );
   await ctx.store.append(events, { tx });
-  if (direct && choice !== 'drop' && deps.rebuild) await deps.rebuild(b, decision);
+  if (direct && choice !== 'drop' && deps.rebuild && !(await deps.rebuild(b, decision)))
+    await ctx.store.append(
+      await reopenDecisionEvents(
+        tx,
+        b,
+        decision.id,
+        'rebuild_not_possible',
+        'no rebuild could be asked for (the card has no home workstation, repository or branch)',
+      ),
+      { tx },
+    );
+}
+
+/**
+ * A taken decision that could not be carried out (the branch rebuild failed, or could not be asked for): the decision is
+ * open again, so the card stays held and shows that it waits for a decision, and its desk question is reopened for the
+ * owner (out of Ada's hold) to rebuild again, wait for a replacement or cancel.
+ */
+export async function reopenDecisionEvents(
+  db: Queryable,
+  b: Row,
+  decisionId: string,
+  reason: 'rebuild_failed' | 'rebuild_not_possible',
+  why: string,
+): Promise<AppendInput[]> {
+  const item = await one(db, 'SELECT * FROM desk_items WHERE id=$1', [decisionId]);
+  const a = await one<{ ref: string }>(
+    db,
+    'SELECT a.ref FROM dependency_decisions x JOIN cards a ON a.id = x.cancelled_card_id WHERE x.id=$1',
+    [decisionId],
+  );
+  const scope = projectScope(b.org_id, b.project_id);
+  const what = reason === 'rebuild_failed' ? 'Rebuilding' : 'Asking for a rebuild of';
+  const note =
+    `${what} ${b.ref}'s branch without ${a?.ref ?? 'the cancelled card'}'s commit failed: ${why}`.slice(
+      0,
+      900,
+    );
+  const out: AppendInput[] = [
+    {
+      streamId: streamId.card(b.id),
+      event: {
+        type: 'DependencyDecisionReopened',
+        payload: { decisionId, cardId: b.id, reason, error: why.slice(0, 2000) },
+      },
+      actor: SYSTEM_ACTOR,
+      scope,
+    },
+  ];
+  if (item) {
+    if (item.status !== 'open')
+      out.push({
+        streamId: streamId.desk(item.id),
+        event: {
+          type: 'QuestionReopened',
+          payload: { deskItemId: item.id, by: { kind: 'system' }, note, blockedCardIds: [] },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      });
+    if (item.triage === 'pending')
+      out.push({
+        streamId: streamId.desk(item.id),
+        event: {
+          type: 'DeskItemTriaged',
+          payload: { deskItemId: item.id, outcome: 'released', note, by: { kind: 'system' } },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      });
+  }
+  out.push(
+    cardMessage(
+      b,
+      { kind: 'system' },
+      'system',
+      `${note}. ${b.ref} stays held and does not land; the decision is open again on the owner's desk: rebuild again, wait for a replacement or cancel.`,
+      { deskItemId: decisionId },
+    ),
+  );
+  return out;
 }
 
 /**
@@ -664,13 +751,7 @@ export async function applyRebuildResult(
             actor: SYSTEM_ACTOR,
             scope,
           },
-          cardMessage(
-            card,
-            { kind: 'system' },
-            'system',
-            `Rebuilding ${card.ref}'s branch without the cancelled card's commit failed: ${why}. The card stays held and does not land; the owner decides on the desk.`,
-            { deskItemId: p.decisionId },
-          ),
+          ...(await reopenDecisionEvents(tx, card, p.decisionId, 'rebuild_failed', why)),
         ],
         { tx },
       );

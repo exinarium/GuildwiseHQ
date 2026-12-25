@@ -69,4 +69,21 @@ export const dependencyDecisionProjectors: Record<string, Projector> = {
       JSON.stringify({ outcome: p.outcome, head: p.head ?? null, kept: p.kept, error: p.error ?? null }),
     ]);
   },
+
+  // A taken decision that could not be carried out is open again (it holds the card again); the failed rebuild stays
+  // recorded in rebuild_state for the wait line and the desk.
+  DependencyDecisionReopened: async (tx, e) => {
+    const p = ev<'DependencyDecisionReopened'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE dependency_decisions SET state='open', choice=NULL, replacement_card_id=NULL, decided_by=NULL,
+              decided_at=NULL, rebuild_state='failed',
+              rebuild_result = COALESCE(rebuild_result, jsonb_build_object('outcome', 'failed', 'error', $2::text))
+        WHERE id=$1 AND state='decided'
+          AND NOT EXISTS (SELECT 1 FROM dependency_decisions o
+                           WHERE o.card_id = dependency_decisions.card_id
+                             AND o.cancelled_card_id = dependency_decisions.cancelled_card_id AND o.state = 'open')`,
+      [p.decisionId, p.error ?? p.reason],
+    );
+  },
 };

@@ -235,17 +235,74 @@ describe('the options', () => {
     ).toBe('done');
   });
 
-  it('a failed rebuild keeps the card held', async () => {
+  it('a failed rebuild keeps the card held, shows why and reopens the decision for the owner', async () => {
     await reset();
-    const { a, b2 } = await world();
+    const { t, a, b2 } = await world();
     await cancel(a.id);
-    await answer((await itemFor(b2.id)).id, 'rebuild');
+    const item = await itemFor(b2.id);
+    await answer(item.id, 'rebuild');
     const cmd = (await q(`SELECT * FROM runner_commands WHERE type='card.rebuild'`))[0]!;
     await applyRebuildResult(ctx(), cmd.payload, true, { ok: false, error: 'git broke' });
     expect(
-      (await q('SELECT rebuild_state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0]?.rebuild_state,
-    ).toBe('failed');
+      (await q('SELECT state, choice, rebuild_state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0],
+    ).toEqual({ state: 'open', choice: null, rebuild_state: 'failed' });
     expect((await cardRow(b2.id)).stack_base_card_id).toBe(a.id);
+    // held by the dispatcher and the merge
+    await q(`UPDATE cards SET stage='build' WHERE id=$1`, [b2.id]);
+    expect(await isCandidate(ctx().pool, await viewOf(t.builder.id), b2.id)).toBe(false);
+    expect((await orderGateRefusal(ctx().pool, await cardRow(b2.id)))?.code).toBe('dependency_decision_open');
+    // the board shows the wait, with the failed rebuild, though the dependency itself was removed
+    const wk = (await cardWorkability(ctx(), [await cardRow(b2.id)])).get(b2.id);
+    expect(wk?.dependencyWait?.on).toEqual([
+      expect.objectContaining({ ref: a.ref, awaited: 'decision', rebuildFailed: true, deskItemId: item.id }),
+    ]);
+    expect(wk?.reason).toContain('the branch rebuild failed; the owner decides');
+    // the owner has the question open again, out of Ada's hold
+    const reopened = await itemFor(b2.id);
+    expect(reopened.status).toBe('open');
+    expect(reopened.triage).not.toBe('pending');
+    const notes = await q(
+      `SELECT m.body FROM thread_messages m JOIN threads th ON th.id = m.thread_id WHERE th.card_id=$1`,
+      [b2.id],
+    );
+    expect(notes.some((n) => n.body.includes('git broke') && n.body.includes("owner's desk"))).toBe(true);
+    // Ada may only recommend now
+    const def = {
+      classes: { 'card.move': { mode: 'decide' }, 'card.cancel': { mode: 'decide' } },
+      delegated: [],
+    };
+    expect(await adaDecisionRefusal(ctx().pool, def, reopened, 'rebuild', '')).toMatch(/owner decides/);
+    // the owner answers again: rebuild is asked again and the card stays held while it runs
+    await answer(item.id, 'rebuild');
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).toHaveLength(2);
+    expect(
+      (await q('SELECT state, rebuild_state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0],
+    ).toEqual({ state: 'decided', rebuild_state: 'pending' });
+    expect((await orderGateRefusal(ctx().pool, await cardRow(b2.id)))?.code).toBe('dependency_decision_open');
+  });
+
+  it('a rebuild that cannot be asked for reopens the decision for the owner at once', async () => {
+    await reset();
+    const { t, a, b2 } = await world();
+    await q(`UPDATE cards SET home_workstation_id=NULL WHERE id=$1`, [b2.id]);
+    await cancel(a.id);
+    const item = await itemFor(b2.id);
+    await answer(item.id, 'rebuild');
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='card.rebuild'`)).toHaveLength(0);
+    expect(
+      (await q('SELECT state, rebuild_state FROM dependency_decisions WHERE card_id=$1', [b2.id]))[0],
+    ).toEqual({ state: 'open', rebuild_state: 'failed' });
+    expect((await itemFor(b2.id)).status).toBe('open');
+    await q(`UPDATE cards SET stage='build' WHERE id=$1`, [b2.id]);
+    expect(await isCandidate(ctx().pool, await viewOf(t.builder.id), b2.id)).toBe(false);
+    expect((await orderGateRefusal(ctx().pool, await cardRow(b2.id)))?.code).toBe('dependency_decision_open');
+    const wk = (await cardWorkability(ctx(), [await cardRow(b2.id)])).get(b2.id);
+    expect(wk?.dependencyWait?.on).toEqual([
+      expect.objectContaining({ ref: a.ref, awaited: 'decision', rebuildFailed: true }),
+    ]);
+    // the owner cancels it instead
+    await answer(item.id, 'cancel');
+    expect((await cardRow(b2.id)).status).toBe('cancelled');
   });
 });
 

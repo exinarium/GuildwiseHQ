@@ -48,11 +48,6 @@ export function setByText(d: Dependency): string {
   return `set by ${who}${when}`;
 }
 
-/**
- * Dependencies on the card page (backlog #80): a dependency has landed once its work is in the working branch, even
- * while it waits in Manual QA. Also the design review: a design made before the dependencies landed records its
- * assumptions, which the architect reviews once they have.
- */
 /** "since 24 Dec 14:02 UTC (2 h 5 min)": since when the card waits on a dependency. */
 export function sinceText(since: string, now: Date): string {
   const d = new Date(since);
@@ -60,6 +55,16 @@ export function sinceText(since: string, now: Date): string {
   return `since ${day} ${d.toISOString().slice(11, 16)} UTC (${elapsedText(d, now)})`;
 }
 
+/** The badge of a line the card waits on: a decision on a cancelled dependency is Ada's, or the owner's after a failed rebuild. */
+export const waitBadge = (w: DependencyWaitLine | undefined): string =>
+  w?.awaited === 'decision' ? (w.rebuildFailed ? 'Owner decides' : 'Waits for Ada') : 'Waiting';
+
+/**
+ * Dependencies on the card page (backlog #80): a dependency has landed once its work is in the working branch, even
+ * while it waits in Manual QA. Also the design review: a design made before the dependencies landed records its
+ * assumptions, which the architect reviews once they have. A decision on a cancelled card that is no longer among the
+ * dependencies (its rebuild failed after the dependency was removed) still shows while the card waits for it.
+ */
 export function DependenciesPanel({
   card,
   wait,
@@ -72,11 +77,13 @@ export function DependenciesPanel({
 }) {
   const review = card.designReview;
   const waitOf = new Map((wait?.on ?? []).map((l) => [l.cardId, l]));
-  if (card.dependencies.length === 0 && !review) return null;
+  const listed = new Set(card.dependencies.map((d) => d.cardId));
+  const unlisted = (wait?.on ?? []).filter((l) => !listed.has(l.cardId));
+  if (card.dependencies.length === 0 && unlisted.length === 0 && !review) return null;
   const refs = review?.dependencies.join(', ') ?? '';
   return (
     <Panel title="Depends on" data-testid="dependencies-panel">
-      {card.dependencies.length > 0 && (
+      {card.dependencies.length + unlisted.length > 0 && (
         <ul className="flex flex-col gap-1 text-sm">
           {card.dependencies.map((d) => {
             const w = waitOf.get(d.cardId);
@@ -94,9 +101,7 @@ export function DependenciesPanel({
                       ? 'Order only'
                       : line.cancelled
                         ? 'Cancelled'
-                        : w?.awaited === 'decision'
-                          ? 'Waits for Ada'
-                          : 'Waiting'}
+                        : waitBadge(w)}
                 </Badge>
                 <span>{line.text}</span>
                 {w && (
@@ -116,6 +121,19 @@ export function DependenciesPanel({
               </li>
             );
           })}
+          {unlisted.map((w) => (
+            <li key={w.cardId} data-testid="dependency-line" className="flex flex-wrap items-center gap-2">
+              <Badge tone="amber">{waitBadge(w)}</Badge>
+              <span>{`waiting for ${dependencyWaitLineText(w)}`}</span>
+              <span className="text-muted" data-testid="dependency-since" title={w.since}>
+                {sinceText(w.since, now)}
+              </span>
+              <span className="text-muted">{w.title}</span>
+              <span className="text-muted" data-testid="dependency-kind">
+                {DEPENDENCY_KIND_LABEL[w.kind]}
+              </span>
+            </li>
+          ))}
         </ul>
       )}
       {review && (

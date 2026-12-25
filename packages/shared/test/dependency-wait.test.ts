@@ -41,6 +41,11 @@ describe('dependency wait text', () => {
       'GWP-3 to land (needs the code)',
     );
   });
+  it('says the owner decides once the rebuild of the branch failed', () => {
+    expect(
+      dependencyWaitLineText({ ref: 'GWP-3', kind: 'code', awaited: 'decision', rebuildFailed: true }),
+    ).toBe('a decision on cancelled GWP-3 (the branch rebuild failed; the owner decides)');
+  });
   it('elapsed time', () => {
     expect(elapsedText('2026-12-24T16:06:30Z', now)).toBe('under a minute');
     expect(elapsedText('2026-12-24T15:55:00Z', now)).toBe('12 min');

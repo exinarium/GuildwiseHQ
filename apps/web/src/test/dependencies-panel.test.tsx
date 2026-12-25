@@ -164,6 +164,31 @@ describe('on what the card waits and since when', () => {
     expect(screen.queryByTestId('dependency-since')).toBeNull();
   });
 
+  it('after a failed rebuild the decision is the owner’s, and shows though the dependency was removed', () => {
+    const failed = {
+      since,
+      reason: 'Waiting',
+      on: [
+        {
+          cardId: ID(1),
+          ref: 'P5-14',
+          title: 'Base work',
+          kind: 'code' as const,
+          awaited: 'decision' as const,
+          since,
+          rebuildFailed: true,
+        },
+      ],
+    };
+    render(<DependenciesPanel card={card([])} wait={failed} now={now} />);
+    const line = screen.getByTestId('dependency-line').textContent ?? '';
+    expect(line).toContain('Owner decides');
+    expect(line).toContain('a decision on cancelled P5-14 (the branch rebuild failed; the owner decides)');
+    expect(line).toContain('Base work');
+    expect(screen.getByTestId('dependency-kind').textContent).toBe('needs the code');
+    expect(screen.getByTestId('dependency-since').textContent).toBe('since 24 Dec 14:02 UTC (2 h 5 min)');
+  });
+
   it('an update of the branch and a landing before the merge read as such', () => {
     expect(dependencyLine(dep({}), wait('update').on[0]).text).toBe(
       'waiting for this branch to be updated on P5-14 (needs the code)',
