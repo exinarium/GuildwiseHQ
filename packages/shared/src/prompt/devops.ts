@@ -1,4 +1,5 @@
 import { type DevopsRun, type DevopsScan, type DevopsShift, isDevopsQuestion } from '../devops/index.ts';
+import { DEVOPS_SCAN_OUTCOMES, devopsScanOffered, isDevopsScan } from '../devops/scan.ts';
 import { PLATFORM_DEVOPS_GUARD } from '../platform/devops-guard.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { formatCommandLine } from '../runs/plan.ts';
@@ -162,6 +163,32 @@ const accessLines = (a: DevopsShift['access']): string[] => [
 ];
 
 /**
+ * The command list of a read-only scan, in place of "# Granted access": only the `aom` commands a scan may run, from
+ * the shared scan list the runner's guard enforces.
+ */
+function renderScanAccess(): string {
+  return [
+    '# What a scan may run',
+    [
+      'This is a read-only scan. The runner refuses every command that starts, stops, builds, installs, downloads, connects or writes, and every `aom` command except these:',
+      ...devopsScanOffered().map((c) => `- \`${c.usage}\`: ${c.what}.`),
+      '',
+      'The role text above describes DevOps work in general: its other commands (approvals, questions, installs, tool registration, repositories, git) do not work in a scan. When something needs more than a read, say so in the notes or questions of the proposal and in your summary.',
+    ].join('\n'),
+  ].join('\n\n');
+}
+
+/** The boundaries of a read-only scan. */
+function renderScanBoundaries(maxShiftMinutes: number): string {
+  return [
+    '- You work on one request per shift.',
+    '- Read-only: write only the proposal and the summary files in your scratch directory, never in the repositories, a card worktree or anywhere else.',
+    '- Never read or print the runner data directory or credentials you do not need for this request.',
+    `- This shift may run for at most ${maxShiftMinutes} minutes.`,
+  ].join('\n');
+}
+
+/**
  * Instructions file for a DevOps shift (docs/ARCHITECTURE.md section 16.2): who you are, the role text, the
  * workstation's granted access, and how to end the request. Pure and deterministic.
  */
@@ -190,33 +217,47 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
         .join('\n\n'),
     );
   }
-  out.push('# Granted access');
-  out.push(
-    [
-      'You may do the following on this workstation without asking:',
-      ...accessLines(devops.access),
-      '',
-      'Anything destructive (deleting data, wiping, formatting) or outside this access must NOT be run. Ask for approval instead with `aom devops-approval`; the shift then ends and resumes after the manager approves.',
-      'The switches above are enforced on this computer: a command they do not allow is refused, and the refusal says how to ask. Ask with `aom devops-approval --switch install|docker|paths --command "<the exact command>" --action "<what>" --reason "<why>"`: the owner allows that exact command once, or always (the switch goes on).',
-      'Tools for the agents: the sandboxed agents only see tools the runner knows. After you install a tool for them, register it with `aom toolchain add <name> --bin <dir> [--read <dir>] [--env KEY=VALUE]` (`aom toolchain list` shows what they have; `remove <name>` undoes it; no credentials in --env). Prefer user-space installs (~/.dotnet, ~/.local, ~/go/sdk, nvm, pyenv/uv, sdkman, mise/asdf) so no sudo is needed and the registered folder is not a system one.',
-      "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use `aom git fetch|push --repo <dir>` (the runner does it for you). To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run `guildwise-runner git-connect <provider>` or use the app's Connect helper.",
-    ].join('\n'),
-  );
+  const scan = isDevopsScan(devops);
+  if (scan) out.push(renderScanAccess());
+  else {
+    out.push('# Granted access');
+    out.push(
+      [
+        'You may do the following on this workstation without asking:',
+        ...accessLines(devops.access),
+        '',
+        'Anything destructive (deleting data, wiping, formatting) or outside this access must NOT be run. Ask for approval instead with `aom devops-approval`; the shift then ends and resumes after the manager approves.',
+        'The switches above are enforced on this computer: a command they do not allow is refused, and the refusal says how to ask. Ask with `aom devops-approval --switch install|docker|paths --command "<the exact command>" --action "<what>" --reason "<why>"`: the owner allows that exact command once, or always (the switch goes on).',
+        'Tools for the agents: the sandboxed agents only see tools the runner knows. After you install a tool for them, register it with `aom toolchain add <name> --bin <dir> [--read <dir>] [--env KEY=VALUE]` (`aom toolchain list` shows what they have; `remove <name>` undoes it; no credentials in --env). Prefer user-space installs (~/.dotnet, ~/.local, ~/go/sdk, nvm, pyenv/uv, sdkman, mise/asdf) so no sudo is needed and the registered folder is not a system one.',
+        "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use `aom git fetch|push --repo <dir>` (the runner does it for you). To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run `guildwise-runner git-connect <provider>` or use the app's Connect helper.",
+      ].join('\n'),
+    );
+  }
   if (devops.platformGuard) out.push(renderPlatformGuard());
-  if (devops.card?.worktreePath || devops.repair) out.push(renderRepairSection(devops.repair));
-  out.push(DEVOPS_RECHECK_RULE);
+  if (!scan && (devops.card?.worktreePath || devops.repair)) out.push(renderRepairSection(devops.repair));
+  if (!scan) out.push(DEVOPS_RECHECK_RULE);
+  const outcomes = scan
+    ? brief.shift.outcomes.filter((o) => DEVOPS_SCAN_OUTCOMES.includes(o.id))
+    : brief.shift.outcomes;
   out.push('# How to report');
   out.push(
     [
       'End the shift with exactly one terminal command:',
-      ...brief.shift.outcomes.map((o) => `- ${o.id}: ${o.label}\n  \`${commandForOutcome(o)}\``),
+      ...outcomes.map((o) => `- ${o.id}: ${o.label}\n  \`${commandForOutcome(o)}\``),
       '',
-      'Log every command that changed the environment with --command so the record is complete.',
+      scan
+        ? 'A scan changes nothing: summarise what you found and that you submitted the proposal (or why you could not).'
+        : 'Log every command that changed the environment with --command so the record is complete.',
     ].join('\n'),
   );
   out.push(DEVOPS_CLOSE_FILE_FORM);
   if (devops.origin === 'ceo')
     out.push('Ada (the CEO) asked for this. Your result and your questions go to her first.');
+  if (scan) {
+    out.push('# Boundaries');
+    out.push(renderScanBoundaries(brief.shift.maxShiftMinutes));
+    return `${out.join('\n\n')}\n`;
+  }
   if (devops.card) {
     const clientRef = clientWorkRef(devops.card);
     out.push('# The card of this request');
