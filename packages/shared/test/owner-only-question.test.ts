@@ -38,6 +38,74 @@ describe('ownerOnlyOfQuestion', () => {
   });
 });
 
+describe('ownerOnlyOfQuestion: product rules and real acts', () => {
+  it.each([
+    'Should invoices round totals?',
+    'How should the checkout show VAT?',
+    "Should the invoice PDF show the customer's VAT number?",
+    'Should customers pay the invoice by card or bank transfer?',
+    'Which payment methods should the checkout offer?',
+    'Should payments be shown in the currency of the customer?',
+    'Can the checkout let buyers pay for shipping separately?',
+    'Should the invoice list filter by due date?',
+    'Should the app let users delete a record from the list?',
+    'Should users be able to delete their project from the settings page?',
+    'Should the delete dialog warn that it cannot be undone?',
+    'Should the member list be sorted by name?',
+    'Should the permissions page show inherited roles?',
+    'Does the permissions check in authz.ts run before the cache lookup?',
+    'Should the signup form mask the password field?',
+    'Should the settings form show the webhook secret only once?',
+    'Should the log formatter redact secrets before it writes the line?',
+    'Should users be able to reset their password by email?',
+    'How should the release notes page look?',
+    'Should we change the plan for the migration?',
+    'Should I spend 5 minutes on the flaky test or skip it?',
+    'Should I release the lock before the retry?',
+  ])('product rule goes to a colleague: %s', (text) => {
+    expect(ownerOnlyOfQuestion({ text })).toBeNull();
+  });
+
+  it.each([
+    ['Can we pay the hosting invoice from last month?', 'spending'],
+    ['Should I buy a domain for the staging site?', 'spending'],
+    ['May I order two more seats for the team?', 'spending'],
+    ['Should we subscribe to the Pro plan of the mail provider?', 'spending'],
+    ['Should I upgrade our plan to Pro?', 'spending'],
+    ['Should we switch to the business plan?', 'spending'],
+    ['Can I send the invoice to Acme today?', 'spending'],
+    ['Should I approve the payment to the design agency?', 'spending'],
+    ['Is it ok to spend 200 euros on the load test?', 'spending'],
+    ['Can I share the production API key with the contractor?', 'secrets'],
+    ['Should I rotate the access token of the mail provider?', 'secrets'],
+    ['Can I rotate the API key shown on the settings page?', 'secrets'],
+    ['May I delete the repository of the old prototype?', 'deletion'],
+    ['Should I wipe the data of the old tenant?', 'deletion'],
+    ['Can we tell the customers that we will delete the repository?', 'deletion'],
+    ['Can we go live on Monday?', 'production_release'],
+    ['Should our site go live on Monday?', 'production_release'],
+    ['Can the shop go live tomorrow?', 'production_release'],
+    ['Should the service drop the database on startup?', 'deletion'],
+    ['Can our app pay for the extra API credits?', 'spending'],
+    ['Should I publish the release now?', 'production_release'],
+    ['Should I add Mia to the organisation?', 'members'],
+    ['Should we remove Ivan from the team?', 'members'],
+    ['Should I give Ivan admin rights on the repository?', 'members'],
+  ] as const)('real act goes to the owner: %s → %s', (text, category) => {
+    expect(ownerOnlyOfQuestion({ text })).toBe(category);
+  });
+
+  it.each([
+    ['What should we do about the hosting invoice?', 'spending'],
+    ['Is the payment to the design agency fine?', 'spending'],
+    ['Which of the two payment providers should this use?', 'spending'],
+    ['Should we keep the old API key?', 'secrets'],
+    ['Who handles the permissions of the new contractor?', 'members'],
+  ] as const)('ambiguous stays with the owner: %s → %s', (text, category) => {
+    expect(ownerOnlyOfQuestion({ text })).toBe(category);
+  });
+});
+
 describe('routing reason and consult report', () => {
   it('parses a reason and renders one line with the skipped holders', () => {
     const r = RoutingReasonSchema.parse({
