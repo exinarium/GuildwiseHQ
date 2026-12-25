@@ -362,7 +362,10 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
     const livenessMs = this.opts.livenessMs ?? LIVENESS_HEARTBEATS * sec * 1000;
     const checkMs = Math.max(10, Math.min(sec * 1000, Math.floor(livenessMs / 3)));
     this.livenessTickAt = Date.now();
-    const timer: NodeJS.Timeout = setInterval(() => this.checkLiveness(ws, timer, livenessMs, checkMs), checkMs);
+    const timer: NodeJS.Timeout = setInterval(
+      () => this.checkLiveness(ws, timer, livenessMs, checkMs),
+      checkMs,
+    );
     this.livenessTimer = timer;
     this.livenessTimer.unref?.();
     this.emit('welcome', msg);
