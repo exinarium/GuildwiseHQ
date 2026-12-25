@@ -337,6 +337,180 @@ describe('GWP-692 R2: the data-only list', () => {
   });
 });
 
+describe('GWP-692 R2/AC6: the places where git starts a command (design 7.4)', () => {
+  it.each([
+    "git -c core.sshCommand='ssh h ls; ssh h' fetch",
+    "git -c core.sshCommand='sudo ls' fetch",
+    "git -c alias.x='!ssh h' x",
+    "git -c alias.x='!f() { sudo ls; }; f' x",
+    "git -c core.pager='ssh h' log",
+    "git -c pager.log='ssh h' log",
+    "git -c core.editor='ssh h' commit",
+    "git -c sequence.editor='ssh h' rebase -i HEAD~2",
+    "git -c core.askPass='ssh h' fetch",
+    "git -c core.gitProxy='ssh h' fetch",
+    "git -c credential.helper='!ssh h' fetch",
+    "git -c credential.https://x.example.helper='!ssh h' fetch",
+    "git -c diff.external='ssh h' diff",
+    "git -c diff.x.textconv='ssh h' diff",
+    "git -c difftool.x.cmd='ssh h' difftool",
+    "git -c merge.x.driver='ssh h' merge main",
+    "git -c filter.x.smudge='ssh h' checkout .",
+    "git -c filter.x.clean='ssh h' add .",
+    "git -c gpg.program='ssh h' commit -S -m x",
+    "git -c core.fsmonitor='ssh h' status",
+    "git -c uploadpack.packObjectsHook='ssh h' fetch",
+    "git -c remote.origin.uploadpack='ssh h' fetch",
+    'git -c core.hooksPath=/tmp/h commit -m x',
+    'git -c include.path=/tmp/cfg status',
+    'git -c protocol.ext.allow=always fetch',
+    "git -c 'url.ext::ssh h %S x.insteadOf=https://' fetch",
+    'git --config-env=core.sshCommand=CMD fetch',
+    'git --config-env alias.x=CMD x',
+    'git --exec-path=/tmp/x status',
+    "git config core.sshCommand 'ssh h ls; ssh h'",
+    "git config --global alias.x '!ssh h'",
+    "git config --local core.pager 'ssh h'",
+    "git config set core.editor 'sudo ls'",
+    'git config core.hooksPath /tmp/h',
+    "git rebase --exec 'ssh h' HEAD~1",
+    "git rebase -x 'ssh h' HEAD~1",
+    "git rebase --exec='ssh h' HEAD~1",
+    'git bisect run ssh h',
+    "git submodule foreach 'ssh h'",
+    'git submodule foreach --recursive ssh h',
+    "git difftool --extcmd='ssh h'",
+    "git difftool -x 'ssh h'",
+    "git filter-branch --tree-filter 'ssh h' HEAD",
+    "git filter-branch --msg-filter='sudo ls' HEAD",
+    "git clone 'ext::ssh h %S x' x",
+    "git fetch 'ext::sudo ls'",
+    "git remote add o 'ext::ssh h %S x'",
+    "git clone --upload-pack='ssh h' /srv/r x",
+    "git fetch --upload-pack 'ssh h' origin",
+    "git ls-remote --upload-pack='ssh h' /srv/r",
+    "git push --receive-pack='ssh h' /srv/r main",
+    "git grep -O'ssh h' x",
+    "git grep --open-files-in-pager='ssh h' x",
+    "git clone -c core.sshCommand='ssh h ls; ssh h' https://example.com/r.git x",
+    "git clone --config=alias.x='!ssh h' https://example.com/r.git x",
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=x git log',
+    "GIT_CONFIG_PARAMETERS=\"'core.pager'='ssh h'\" git log",
+    'env GIT_CONFIG_COUNT=1 git log',
+    'GIT_EXEC_PATH=/tmp/x git status',
+  ])('%s is refused', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+  });
+
+  it('the refusal names the inner command', () => {
+    expect(judge("git -c core.sshCommand='ssh h ls; ssh h' fetch").reason).toMatch(/core\.sshCommand.*ssh h/);
+    expect(judge("git rebase --exec 'sudo ls' HEAD~1").reason).toMatch(/git rebase --exec.*sudo ls/);
+    expect(judge('git bisect run ssh h').reason).toMatch(/git bisect run.*ssh h/);
+  });
+
+  it.each([
+    'git commit -m "ssh host"',
+    "git commit -m 'run bash -c \"sudo ls\" on the box'",
+    "git log --grep 'sudo ls'",
+    "git grep 'ssh h'",
+    'git grep -O x',
+    'git -c core.sshCommand=ssh fetch',
+    'git -c core.sshCommand="ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes" fetch',
+    'git -c core.hooksPath=/dev/null log --oneline -3',
+    'git -c core.fsmonitor=false status',
+    'git -c core.pager=cat log',
+    'git -c core.editor=true rebase --continue',
+    'git -c alias.co=checkout co main',
+    "git -c alias.lg='log --oneline --graph' lg",
+    'git -c credential.helper=store fetch',
+    'git -c user.email=a@b.c -c user.name=t commit -m "ssh fix"',
+    'git -c protocol.ext.allow=never fetch',
+    "git -c url.git@github.com:.insteadOf=https://github.com/ fetch",
+    'git config user.name t',
+    'git config --get core.sshCommand',
+    'git config --unset core.pager',
+    'git config --global core.editor vim',
+    'git config core.sshCommand "ssh -i ~/.ssh/deploy"',
+    'git rebase --exec "pnpm test" HEAD~3',
+    'git bisect run pnpm test',
+    "git submodule foreach 'git pull'",
+    'git difftool --extcmd=diff',
+    'git ls-remote --upload-pack=git-upload-pack /srv/r',
+    'GIT_CONFIG_COUNT= git log',
+  ])('%s is allowed', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
+  });
+});
+
+describe('GWP-692 7.2: variables whose value a program runs as a command', () => {
+  const NAMES = [
+    'PAGER',
+    'MANPAGER',
+    'SYSTEMD_PAGER',
+    'GIT_PAGER',
+    'EDITOR',
+    'VISUAL',
+    'GIT_EDITOR',
+    'GIT_SEQUENCE_EDITOR',
+    'GIT_EXTERNAL_DIFF',
+    'GIT_ASKPASS',
+    'SSH_ASKPASS',
+    'GIT_PROXY_COMMAND',
+    'LESSOPEN',
+    'LESSCLOSE',
+    'GIT_SSH_COMMAND',
+    'GIT_SSH',
+  ];
+  for (const n of NAMES) {
+    for (const line of [
+      `${n}='ssh h ls; ssh h' git log`,
+      `export ${n}='sudo ls'`,
+      `env ${n}='ssh h ls; ssh h' git log`,
+      `declare -x ${n}='sudo ls'`,
+    ])
+      it(`${line} is refused`, () => {
+        const v = judge(line);
+        expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+      });
+  }
+
+  it('the refusal names the variable and the inner command', () => {
+    expect(judge("PAGER='sudo ls' git log").reason).toMatch(/PAGER.*sudo ls/);
+  });
+
+  it('a value only known when the line runs is refused', () => {
+    expect(judge('PAGER=$X git log').decision).toBe('refused');
+  });
+
+  it('git settings set for the whole shell are refused', () => {
+    for (const line of ['export GIT_CONFIG_COUNT=1', 'export GIT_EXEC_PATH=/tmp/x', 'declare -x GIT_CONFIG_PARAMETERS=x'])
+      expect(judge(line).decision, line).toBe('refused');
+  });
+
+  it.each([
+    'PAGER=cat git log',
+    'GIT_PAGER= git log',
+    'EDITOR=vim git commit',
+    'GIT_EDITOR=true git rebase --continue',
+    'export EDITOR=nano',
+    "LESSOPEN='| lesspipe %s' less f",
+    'GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key" git fetch origin',
+    'GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes" git fetch origin',
+    'GIT_SSH=/usr/bin/ssh git fetch',
+    'GIT_TERMINAL_PROMPT=0 git fetch',
+  ])('%s is allowed', (line) => {
+    const v = judge(line);
+    expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
+  });
+
+  it('ssh options that run a local command are not plain ssh', () => {
+    expect(judge("GIT_SSH_COMMAND='ssh -o ProxyCommand=x' git fetch").decision).toBe('refused');
+    expect(judge("git -c core.sshCommand='ssh -oLocalCommand=x' fetch").decision).toBe('refused');
+  });
+});
+
 describe('GWP-692: programs with a rule of their own keep their data arguments as data', () => {
   const ROWS: Record<string, string> = {
     gh: 'gh issue create --title "sudo ls"',
