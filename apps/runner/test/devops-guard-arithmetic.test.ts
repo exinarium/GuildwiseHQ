@@ -100,6 +100,18 @@ const REFUSED: string[] = [
   '(( ++ $x GIT_CONFIG_COUNT ))',
   '(( GIT_CONFIG_COUNT $OP 0 ))',
   'echo $(( GIT_CONFIG_COUNT${EQ}0 ))',
+  // a quote or backslash ends `$X` before the name: once quotes are removed, the name is glued to `$X`
+  'declare -i n; n="$X"GIT_CONFIG_COUNT=0',
+  'y=$X""GIT_CONFIG_COUNT=0; echo $((y))',
+  'y=$X\\GIT_CONFIG_COUNT=0; echo $((y))',
+  'export y="$X"GIT_CONFIG_COUNT=0; echo $((y))',
+  "y=$X'GIT_CONFIG_COUNT'++; echo $((y))",
+  'declare -i n="$X"GIT_CONFIG_COUNT=0',
+  'declare -i n; n=++"$X"GIT_CONFIG_COUNT',
+  'local y="$X"GIT_EXEC_PATH=0',
+  'X=++; (( $X"GIT_CONFIG_COUNT" ))',
+  'X=++; echo $(( $X\\GIT_CONFIG_COUNT ))',
+  'let "$X"GIT_CONFIG_COUNT=0',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -139,6 +151,22 @@ describe('GWP-723: arithmetic that writes a session git variable is refused', ()
       expect(v.reason, line).toMatch(/arithmetic may not change them/);
       expect(v.reason, line).toMatch(/No approval opens this/);
     }
+  });
+
+  it('a protected name glued to `$X` by a removed quote or backslash is named as the target', () => {
+    for (const line of [
+      'declare -i n; n="$X"GIT_CONFIG_COUNT=0',
+      'y=$X""GIT_CONFIG_COUNT=0; echo $((y))',
+      'y=$X\\GIT_CONFIG_COUNT=0; echo $((y))',
+      'export y="$X"GIT_CONFIG_COUNT=0; echo $((y))',
+      'X=++; echo $(( $X\\GIT_CONFIG_COUNT ))',
+    ]) {
+      const v = judge(line);
+      expect(v.decision, line).toBe('refused');
+      expect(v.reason, line).toContain('`GIT_CONFIG_COUNT`');
+    }
+    // a value without a write operator stays a plain string
+    expect(judge('MSG="$PREFIX"GIT_CONFIG_COUNT; echo "$MSG"').decision).toBe('allowed');
   });
 
   it('an expansion as the target is refused: the guard cannot tell which variable it is', () => {
@@ -228,6 +256,12 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'V="${X:-default}"; echo "$V"',
     'MSG="Using ${n} GIT_CONFIG_COUNT entries"',
     'OUT="$1-$2"; echo "$OUT"',
+    // reading a protected name through `$NAME`: the name after the `$` is the parameter, not a target
+    'MSG="$GIT_CONFIG_COUNT entries"; echo "$MSG"',
+    'OPTS="--count=$GIT_CONFIG_COUNT --key=$GIT_CONFIG_KEY_0"',
+    'declare -i n=$GIT_CONFIG_COUNT+1',
+    'let "n = $GIT_CONFIG_COUNT + 1"',
+    'echo $(( GIT_CONFIG_COUNT + $GIT_CONFIG_COUNT ))',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

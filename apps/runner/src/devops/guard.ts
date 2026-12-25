@@ -5480,7 +5480,8 @@ const ARITH_COMPARE = /^(?:==|!=|<=|>=)$/;
  * and `case` patterns are not counted), so nothing here depends on that end: the text of every expansion is walked as
  * well; a protected name next to an expansion (which may expand to nothing, or to an operator) counts as written; every
  * write operator whose target is not a plain name counts as a write to an expansion; and an unbalanced `[` after a
- * target counts as a write.
+ * target counts as a write. Nor can it tell where `$NAME` ends once a quote or backslash after it is gone
+ * (`"$X"GIT_CONFIG_COUNT`), so a protected name that ends the text after a `$` counts as a name glued to an expansion.
  *
  * With `expansions` false (a value that is only maybe arithmetic, such as `ARGS="$ARGS --x"`), no expansion is ever a
  * target, and a protected name next to an expansion counts only when the value holds a write operator: only a write to a
@@ -5526,10 +5527,21 @@ function arithWrite(expr: string, expansions = true): string | null {
     return glued && (expansions || writeOps.length > 0);
   };
   for (let i = 0; i < t.length; i++) {
-    if (!nameStart(i)) continue;
+    const start = nameStart(i);
+    const param = t[i - 1] === '$' && /[A-Za-z_]/.test(t[i] ?? '');
+    if (!start && !param) continue;
     const name = /^[A-Za-z_]\w*/.exec(t.slice(i))?.[0] as string;
-    if (arithProtected(name) && nameWritten(i, i + name.length)) return name;
-    i += name.length - 1;
+    const end = i + name.length;
+    if (start && arithProtected(name) && nameWritten(i, end)) return name;
+    // `"$X"GIT_CONFIG_COUNT=0` and `$X\GIT_CONFIG_COUNT=0` arrive here as `$XGIT_CONFIG_COUNT=0`: the quote or backslash
+    // that ended `$X` is gone, so where the parameter's name ends is not known; a protected name the run ends with may be
+    // a name of its own, glued to the expansion
+    if (param)
+      for (let s = i + 1; s < end; s++) {
+        const tail = t.slice(s, end);
+        if (/^[A-Za-z_]/.test(tail) && arithProtected(tail) && nameWritten(s, end)) return tail;
+      }
+    i = end - 1;
   }
   if (!expansions) return null;
   // every write operator: its target is a plain name (judged above), or the guard cannot tell which variable it is
