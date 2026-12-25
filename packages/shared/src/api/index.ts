@@ -40,6 +40,7 @@ export * from './least-privilege.ts';
 export * from './ledger.ts';
 export * from './mail.ts';
 export * from './members.ts';
+export * from './merge-check.ts';
 export * from './metrics.ts';
 export * from './org.ts';
 export * from './org-chart.ts';
