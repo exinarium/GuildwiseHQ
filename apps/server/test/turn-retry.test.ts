@@ -73,6 +73,10 @@ describe('rpcChangesState', () => {
     expect(rpcChangesState('ceo', { op: 'restart' })).toBe(true);
     expect(rpcChangesState('ceo', undefined)).toBe(true);
   });
+  it('counts every Desk chat step as an action, so a turn that showed or decided Desk items is never run again', () => {
+    for (const sub of ['waiting', 'decide', 'clarify', 'leave'])
+      expect(rpcChangesState('ceo', { op: 'desk_chat', sub })).toBe(true);
+  });
 });
 
 describe('toolChangesState', () => {

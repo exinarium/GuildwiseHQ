@@ -236,6 +236,29 @@ describe('a turn that fails after Ada acted on the Desk (AC3, AC7)', () => {
       ])
     )[0]!.n;
     expect(after).toBe(before);
+    // a turn that did nothing is started once more; answer that retry so the next turns are not queued behind it
+    const retry = (await r.waitFor(
+      'chat.start',
+      (f: any) => f.message === t.message && f.chatId !== t.chatId,
+    )) as any;
+    await finish(retry);
+  });
+
+  it('a failed turn that acted on the Desk is not started again', async () => {
+    const gap = await blockingQuestion(w, { title: 'Which backup target?' });
+    const list = await whatNeedsMe();
+    const n = numberOf(list, gap.id);
+    const t = await openTurn(`${n} yes ${++seq}`);
+    const a = await rpc(t, { sub: 'decide', items: [`#${n}`], choice: 'yes', words: `${n} yes` });
+    expect(a.result).toMatchObject({ status: 'decided' });
+    r.send('chat.error', { chatId: t.chatId, threadId: t.threadId, error: 'model unavailable' });
+    await until(
+      async () => (await q(`SELECT 1 FROM ceo_turns WHERE id=$1 AND not_answered`, [t.chatId])).length === 1,
+      5000,
+      'turn marked not answered',
+    );
+    current = undefined;
+    expect(await q(`SELECT 1 FROM ceo_turns WHERE retry_of=$1`, [t.chatId])).toHaveLength(0);
   });
 });
 
