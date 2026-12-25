@@ -162,3 +162,31 @@ export function followVerdict(
   if (g) return { do: 'wake', cause: g.ground, urgent: true, why: g.why };
   return { do: 'nothing' };
 }
+
+export type ConflictFollowVerdict =
+  | { do: 'nothing' }
+  | { do: 'close'; outcome: 'fixed' | 'not_needed' }
+  /** Close as not_fixed and wake Ada once: the attempt failed. */
+  | { do: 'close_failed' }
+  | { do: 'wake'; cause: RepairGround; urgent: true; why: string };
+
+/**
+ * What the operator does at Hands-off with a conflict request the server opened for a card (origin `conflict`). Only a
+ * move the runner applied (`applied`, the runner's measurement, never the summary text) is fixed; a failed attempt, a
+ * move set aside or "Not resolved:" (done with no move) closes as not fixed and wakes her. `conditionCleared`: the card
+ * is no longer parked on the request. Ada's own requests keep {@link followVerdict}.
+ */
+export function conflictFollowVerdict(
+  f: DevopsFollowFacts & { closed: boolean; conditionCleared: boolean; applied: boolean },
+  now: Date,
+): ConflictFollowVerdict {
+  if (f.closed) return { do: 'nothing' };
+  if (isDevopsFollowTerminal(f.status)) {
+    if (!f.conditionCleared) return { do: 'nothing' };
+    if (f.status === 'cancelled') return { do: 'close', outcome: 'not_needed' };
+    if (f.status === 'done' && f.applied) return { do: 'close', outcome: 'fixed' };
+    return { do: 'close_failed' };
+  }
+  const g = repairGround(f, now);
+  return g ? { do: 'wake', cause: g.ground, urgent: true, why: g.why } : { do: 'nothing' };
+}
