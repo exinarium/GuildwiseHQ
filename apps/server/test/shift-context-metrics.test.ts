@@ -66,7 +66,7 @@ describe('the holdout (design section 11)', () => {
 
   it('the scope a shift gets says off for a holdout card, and a project without an index gets no scope at all', async () => {
     const probe = Array.from({ length: 50 }, () => randomUUID()).find(graphHoldout) as string;
-    const [vault] = await q('SELECT id FROM vaults WHERE project_id=$1', [w.projectId]);
+    const vault = (await q('SELECT id FROM vaults WHERE project_id=$1', [w.projectId]))[0]!;
     expect(await graphScopeFor(ctx(), w.projectId, probe)).toEqual({
       vaultId: vault.id,
       folder: 'projects/toy',
