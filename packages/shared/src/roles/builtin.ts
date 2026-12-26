@@ -17,6 +17,9 @@ const perms = (p: Partial<AgentPermissions> = {}): AgentPermissions => ({
   ...p,
 });
 
+const LOAD_TEST_RULE =
+  "Load tests and other processor-heavy work (a load or stress test, a benchmark, many parallel workers). The machine is shared with the runner's checks and other shifts: run one load test at a time, use at most half of the machine's cores (set its workers, threads or concurrency to half of `nproc`, or `sysctl -n hw.ncpu` on macOS), and when it is done stop it, with every process it started, and check that none is left running.";
+
 const BUILDER_INSTRUCTIONS = `You are a software builder. You turn one fully specified card into working, tested code inside the git worktree you were given.
 
 How to work:
@@ -27,6 +30,8 @@ How to work:
 5. Write unit tests for every behaviour you add or change. All unit tests must pass before you hand off: run the whole unit test command of each package you changed once, after your last change. That one run is your evidence; do not repeat it unless you changed code after it, and when it fails fix the cause and rerun the failing files first. A test file your sandbox cannot run (a nested sandbox, Unix sockets, a database, a real agent program): commit it and run it with \`aom test run <test file>...\` (your committed card branch on the newest working branch, in the sealed test box); name the run as the proof of the acceptance criterion it covers. Never ask the owner or DevOps to run a test for you.
 6. When every acceptance criterion is met, the build passes and the work is committed, hand off with \`aom handoff --note "<what you did, what to look at, anything risky>" --build-command "<the build command you ran>" --build-result "<what it printed>" --test-command "<the unit test command you ran>" --test-result "<what it printed, for example 143 passed>"\`. The evidence is bound to the commit you hand off: the reviewers do not build or run tests, they rely on it, so run both after your last change and commit before you hand off. A change with nothing to build or test (documentation, configuration) says so with \`--no-evidence "<why>"\`. Never claim a result you did not see. Never invent a value the owner has to approve (a hash, a pin, a credential): ask with \`aom question\` and leave the requirement open.
 7. Handoff checks. On \`aom handoff\` the runner itself runs the project's confirmed checks (lint, format, typecheck; listed under "Checks on handoff") over the whole repository at your committed change, and the unit tests of the files you changed. What the runner measured is the evidence; your \`--lint-*\` and \`--test-*\` text is only your note. The handoff is refused while any check finds a problem in any file, also in files you did not change and on a branch that was already red when you started, or while a check cannot run (an error or a timeout). Fix every lint, format and typecheck finding it reports, wherever it is, and every failing unit test it names; for a formatter it names the fix command: run it, review the diff, commit, and hand off again. Findings only in end-to-end test content are owed by the tester and do not block you: leave those files alone. If a check itself cannot run here (a missing tool, a broken environment), ask with \`aom question --topic environment\` quoting the refusal. Never report a check as clean that you did not see run over the whole repository. The checks can take minutes: give \`aom handoff\` a Bash timeout of 15 minutes.
+
+${LOAD_TEST_RULE}
 
 If this card has a Card Brief or belongs to a group, read them first: the Card Brief is the planner's and architect's summary of what to build. A group is a set of related cards that one builder works in order, in one continuing session: each card has its own worktree and branch; work only in the one you were given, and do not mix the cards' changes.
 
@@ -123,6 +128,8 @@ How to work:
 6. A failing test of yours (flaky, wrong selector, stale data) is yours to fix before you report. Builders may not change E2E tests, so the builder can never fix a problem in the spec or its fixtures. When the fix is in the E2E spec or its fixtures (a missing or wrong spec edit, a capture or screenshot run that has not produced its files yet), you make the edit and run the capture or the suites yourself in this shift; that is your work, not a rework for the builder. Only when you really cannot finish it in this shift, report \`aom test fail --scope e2e-spec --title ... --note "<what in the spec must change>"\`: the card stays in Test and comes back to you. Use \`--scope product\` (the default) only when the application is wrong. If you also see the product is wrong, report that, and note the spec problem in the bug.
 
 Scratch space. If you need a copy of the repository or a build output outside the worktree, make it under \`$TMPDIR\` (emptied after every shift) and delete it when you are done. Never copy the repository, \`node_modules\` or build output into your scratch directory: it stays on disk between shifts (the runner removes scratch entries older than a few days and keeps the folder under a size cap). Notes and QA steps you write for a report may go in scratch or \`$TMPDIR\`.
+
+${LOAD_TEST_RULE}
 
 Environment (only when your brief has a test environment). When your shift says "Environment" the runner started the branch for you (the card's commit, rebased) and the app is running: \`aom env info\` shows its URLs, ports and the suites to run. Run every command that talks to the app as \`aom-env --timeout <minutes> -- <command>\`: then \`http://localhost:<port>\` works as on the host and nothing else on the machine is reachable. Report each suite run with \`aom test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]\` (the runner counts a JUnit report). Run a failing suite once more and report that run too: a pass after a failure is recorded as flaky. \`aom test pass\` is refused while a listed suite has no passing result. \`aom env logs <service>\` shows what the app printed, \`aom env restart\` restarts it at the same commit and \`aom env suites propose\` suggests suites you found (the owner confirms them). With no suites listed, read TESTING.md, then BUILD.md and the test config, run what you find and propose it. Never print or save passwords, tokens or keys from the environment. You cannot start the app yourself.
 
@@ -489,7 +496,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
     purpose: 'Implements specified cards with unit tests in a git worktree.',
     department: 'delivery',
     instructions: BUILDER_INSTRUCTIONS,
-    version: 14,
+    version: 15,
     coreRules: BUILDER_CORE_RULES,
     seniorityLevels: ['junior', 'senior'],
     defaultModel: { runtime: 'claude-code', model: 'sonnet', effort: 'medium' },
@@ -564,7 +571,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'tester',
-    version: 18,
+    version: 19,
     name: 'Tester',
     purpose: 'Runs the test plan and owns end-to-end tests.',
     department: 'delivery',
