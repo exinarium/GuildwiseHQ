@@ -207,6 +207,11 @@ export interface ShellSegment extends Segment {
    * subscripts and substring offsets of `${ }`. A superset: only writes to protected names are looked for in them.
    */
   arith: string[];
+  /**
+   * GWP-726: the segment is a bash/zsh/ksh arithmetic command `(( E ))` read as arithmetic; this is E. Its only word is
+   * `(( E ))`.
+   */
+  arithCmd?: string;
   /** Heredoc bodies fed to this segment. */
   heredocs: Array<{ body: string; quoted: boolean }>;
   /** Per word: the word as written (quotes kept), for the variable expander. */
@@ -380,9 +385,185 @@ function braceArith(inner: string): string[] {
   return out;
 }
 
+/** GWP-726: arithmetic operators, longest first. */
+const ARITH_OPERATORS = [
+  '**=',
+  '<<=',
+  '>>=',
+  '**',
+  '<<',
+  '>>',
+  '<=',
+  '>=',
+  '==',
+  '!=',
+  '&&',
+  '||',
+  '++',
+  '--',
+  '+=',
+  '-=',
+  '*=',
+  '/=',
+  '%=',
+  '&=',
+  '^=',
+  '|=',
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '<',
+  '>',
+  '=',
+  '!',
+  '~',
+  '^',
+  '&',
+  '|',
+  '?',
+  ':',
+  ',',
+];
+const ARITH_PREFIX = new Set(['!', '~', '+', '-', '++', '--']);
+
+/**
+ * GWP-726: the end (exclusive) of the operand that starts at `i` in the arithmetic text `e`: a number, a name, `$name`,
+ * `$#` and the other one-character parameters, or a piece that runs or may run a command (`$( )`, `$(( ))`, a backtick
+ * run, `${ }`, pushed to `pieces`), and what is glued to it (`1$x`, `$a$b`). -1: no operand starts here; -2: an operand
+ * the guard does not read (the caller keeps the command reading).
+ */
+function arithOperand(e: string, i: number, pieces: string[]): number {
+  let j = i;
+  let any = false;
+  for (;;) {
+    const ch = e[j] ?? '';
+    if (/[0-9]/.test(ch)) j += (/^[0-9][\w#]*/.exec(e.slice(j)) as RegExpExecArray)[0].length;
+    else if (/[A-Za-z_]/.test(ch)) j += (/^[A-Za-z_]\w*/.exec(e.slice(j)) as RegExpExecArray)[0].length;
+    else if (ch === '`') {
+      const end = e.indexOf('`', j + 1);
+      if (end < 0) return -2;
+      pieces.push(e.slice(j, end + 1));
+      j = end + 1;
+    } else if (ch === '$') {
+      const nx = e[j + 1] ?? '';
+      if (nx === '(' || nx === '{') {
+        const end = matchClose(e, j + 1, nx, nx === '(' ? ')' : '}');
+        if (end >= e.length) return -2;
+        const inner = e.slice(j + 2, end);
+        // where bash ends these must be where the guard ends them: no backtick or brace inside a `$( )`, and a `${ }`
+        // holds no command and no nested braces
+        if (nx === '(' ? /[`{}]/.test(inner) : /[`{}()]/.test(inner)) return -2;
+        pieces.push(e.slice(j, end + 1));
+        j = end + 1;
+      } else if (/[A-Za-z_]/.test(nx))
+        j += 1 + (/^[A-Za-z_]\w*/.exec(e.slice(j + 1)) as RegExpExecArray)[0].length;
+      else if (/[#?$!\-0-9*@]/.test(nx)) j += 2;
+      else return -2;
+    } else return any ? j : -1;
+    any = true;
+  }
+}
+
+/**
+ * GWP-726: the number of operators of the arithmetic text `e` when it is clearly an arithmetic expression (operands,
+ * operators, parentheses, subscripts, `?:`), -1 when it is not. The pieces of it that run commands go to `pieces`.
+ */
+function arithGrammar(e: string, pieces: string[], depth: number): number {
+  if (depth > MAX_SHELL_NESTING) return -1;
+  let wantOperand = true;
+  let parens = 0;
+  let ternary = 0;
+  let ops = 0;
+  for (let i = 0; i < e.length; ) {
+    const ch = e[i] as string;
+    if (ch === ' ' || ch === '\t') {
+      i++;
+      continue;
+    }
+    const end = arithOperand(e, i, pieces);
+    if (end === -2) return -1;
+    if (end >= 0) {
+      if (!wantOperand) return -1;
+      wantOperand = false;
+      i = end;
+      continue;
+    }
+    if (ch === '(' || ch === ')') {
+      if (ch === '(' ? !wantOperand : wantOperand || parens === 0) return -1;
+      parens += ch === '(' ? 1 : -1;
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      // a subscript, right after a name: its text is an arithmetic expression of its own
+      if (wantOperand || !/\w/.test(e[i - 1] ?? '')) return -1;
+      const close = matchClose(e, i, '[', ']');
+      if (close >= e.length || arithGrammar(e.slice(i + 1, close), pieces, depth + 1) < 0) return -1;
+      i = close + 1;
+      continue;
+    }
+    const op = ARITH_OPERATORS.find((o) => e.startsWith(o, i));
+    if (op === undefined) return -1;
+    ops++;
+    i += op.length;
+    if (wantOperand) {
+      if (!ARITH_PREFIX.has(op)) return -1;
+    } else if (op === '!' || op === '~') return -1;
+    else if (op !== '++' && op !== '--') {
+      if (op === '?') ternary++;
+      if (op === ':' && --ternary < 0) return -1;
+      wantOperand = true;
+    }
+  }
+  return !wantOperand && parens === 0 && ternary === 0 ? ops : -1;
+}
+
+/**
+ * GWP-726: the command texts that the arithmetic expression `expr` runs (its `$( )`, `$(( ))`, backtick runs and `${ }`,
+ * as written), or null when `expr` is not clearly arithmetic; then the caller keeps the command reading. Clearly
+ * arithmetic: one line, no quote, backslash, `;` or comment anywhere (also inside pieces: there the guard and bash might
+ * disagree about where a piece ends), only names, numbers, operators, parentheses and subscripts, and at least one
+ * operator (a lone word such as `((passwd))` keeps the command reading).
+ */
+function arithPieces(expr: string): string[] | null {
+  if (/[\n;'"\\]/.test(expr)) return null;
+  for (let j = 0; j < expr.length; j++) if (expr[j] === '#' && !/[\w${]/.test(expr[j - 1] ?? '')) return null;
+  const pieces: string[] = [];
+  return arithGrammar(expr, pieces, 0) > 0 ? pieces : null;
+}
+
+/**
+ * GWP-726: the pieces of `C`, the text of a `$( … )`, when it is read as arithmetic expansion: R1, bash's rule, `(E)`
+ * whose first `(` closes at the end of `C`; R2, a command substitution that cannot run anything (`$((a)+(b))`): every
+ * top-level group of `C` is followed by an arithmetic operator that cannot go on a command (not `| & ; < >`) or ends `C`,
+ * a syntax error in bash. Null: the command reading stays.
+ */
+function arithOf(C: string): string[] | null {
+  if (!C.startsWith('(')) return null;
+  if (matchClose(C, 0, '(', ')') === C.length - 1) return arithPieces(C.slice(1, -1));
+  if (!C.endsWith(')')) return null;
+  let depth = 0;
+  for (let j = 0; j < C.length; j++) {
+    if (C[j] === '(') depth++;
+    else if (C[j] === ')' && --depth === 0) {
+      let k = j + 1;
+      while (C[k] === ' ' || C[k] === '\t') k++;
+      if (k < C.length && !/[-+*/%^,?:=!~]/.test(C[k] as string)) return null;
+    }
+  }
+  return arithPieces(C);
+}
+
+/** GWP-726: the dialect of a shell program named by its base name, or undefined (sh, dash and every other shell). */
+const dialectOf = (prog: string): Ctx['dialect'] =>
+  prog === 'bash' || prog === 'zsh' || prog === 'ksh' ? prog : undefined;
+
 /**
  * The guard's shell lexer. Reads `text` from `start`; `nested` reads the inside of a `$( )` / `<( )` and stops at its
  * closing `)` (`end` is its index). Strict mode reports the first thing it cannot read in `error`; lenient mode never does.
+ * GWP-726: `arithCommand` (the shell is known to be bash, zsh or ksh) reads a bare `(( E ))` as an arithmetic command.
  */
 function lexShell(
   text: string,
@@ -391,6 +572,7 @@ function lexShell(
   lenient: boolean,
   depth: number,
   flat = false,
+  arithCommand = false,
 ): ParsedShellLine & { end: number } {
   if (depth > MAX_SHELL_NESTING)
     return {
@@ -411,6 +593,7 @@ function lexShell(
   let redirects: string[] = [];
   let subs: string[] = [];
   let arith: string[] = [];
+  let arithCmd: string | undefined;
   let heredocs: ShellSegment['heredocs'] = [];
   let cur = '';
   let curQuoted = false;
@@ -589,6 +772,7 @@ function lexShell(
         scopes: [...scopes],
         subs,
         arith,
+        ...(arithCmd !== undefined ? { arithCmd } : {}),
         heredocs,
         rawWords,
         dyn,
@@ -606,6 +790,7 @@ function lexShell(
     words = [];
     redirects = [];
     subs = [];
+    arithCmd = undefined;
     heredocs = [];
     rawWords = [];
     dyn = [];
@@ -668,11 +853,21 @@ function lexShell(
   };
   /** `$(`, `<(` or `>(` with `(` at `open`: records the inner command line, returns the index of its `)`. */
   const readSub = (open: number): number => {
-    const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat);
-    if (inner.error) fail(inner.error);
-    subs.push(text.slice(open + 1, inner.end));
+    const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat, arithCommand);
+    const body = text.slice(open + 1, inner.end);
+    // GWP-726: `$(( E ))` is arithmetic expansion when bash reads it so (and the lexer and a plain count of the
+    // parentheses agree where it ends): only the command texts inside it are judged, each as the line `: piece`
+    const pieces =
+      text[open - 1] === '$' && text[open + 1] === '(' && matchClose(text, open, '(', ')') === inner.end
+        ? arithOf(body)
+        : null;
+    if (pieces) for (const p of pieces) subs.push(`: ${p}`);
+    else {
+      if (inner.error) fail(inner.error);
+      subs.push(body);
+    }
     // GWP-723: `$(( ))` is also arithmetic
-    if (text[open - 1] === '$' && text[open + 1] === '(') arith.push(text.slice(open + 1, inner.end));
+    if (text[open - 1] === '$' && text[open + 1] === '(') arith.push(body);
     return inner.end;
   };
   /** GWP-723: `$[ ]` and `${ }` at `dollar`: records the parts the shell evaluates as arithmetic. */
@@ -935,6 +1130,21 @@ function lexShell(
         // GWP-723: `(( ))` is an arithmetic command; it is also read as subshells, which can only refuse more
         if (text[i + 1] === '(' && text[i - 1] !== '(')
           arith.push(text.slice(i + 1, matchClose(text, i, '(', ')')));
+        // GWP-726: in bash, zsh and ksh an `(( E ))` whose second `(` closes right before the last `)` is an arithmetic
+        // command; it is one word, and only the command texts inside it run. Anything else stays subshells.
+        if (arithCommand && text[i + 1] === '(' && text[i - 1] !== '(') {
+          const m = matchClose(text, i + 1, '(', ')');
+          const pieces = text[m + 1] === ')' ? arithPieces(text.slice(i + 2, m)) : null;
+          if (pieces) {
+            take(i, m + 1);
+            endWord();
+            arithCmd = text.slice(i + 2, m);
+            for (const p of pieces) subs.push(`: ${p}`);
+            compound = true;
+            i = m + 1;
+            continue;
+          }
+        }
         openFrame(true);
         scopes.push(nextScope++);
         compound = true;
@@ -1154,7 +1364,7 @@ function lexShell(
  */
 export function parseShellLine(
   line: string,
-  opts: { lenient?: boolean; flat?: boolean } = {},
+  opts: { lenient?: boolean; flat?: boolean; arithCommand?: boolean } = {},
 ): ParsedShellLine {
   const { segments, error, compound, wrapped } = lexShell(
     line,
@@ -1163,6 +1373,7 @@ export function parseShellLine(
     opts.lenient === true,
     0,
     opts.flat === true,
+    opts.arithCommand === true,
   );
   return { segments, error, compound, wrapped };
 }
@@ -1384,6 +1595,11 @@ interface Ctx {
   argDepth?: number;
   /** GWP-692: the argument judgements left for this command line, shared by every level. */
   argBudget?: { left: number; exceeded?: boolean };
+  /**
+   * GWP-726: the shell that runs this line, when the guard knows it is bash, zsh or ksh. Only these read a bare
+   * `(( … ))` as arithmetic; undefined (sh, dash, any other or unknown shell) keeps the command reading.
+   */
+  dialect?: 'bash' | 'zsh' | 'ksh';
 }
 
 /**
@@ -2755,6 +2971,7 @@ const childShell = (c: Ctx): Ctx => ({
   vars: new Map(),
   varsUnknown: false,
   traps: undefined,
+  dialect: undefined,
 });
 
 const wrapperOption = (opt: string, wrapper: string): GuardVerdict =>
@@ -3266,7 +3483,11 @@ function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
     break;
   }
   // `bash -c -- 'cmd'`: the command string is the first operand after all options
-  if (cFlag) return i < words.length ? judgeLine(words[i] as string, childShell(c)) : ok();
+  // GWP-726: bash, zsh and ksh read a bare `(( ))` as arithmetic; every other shell keeps the command reading
+  if (cFlag)
+    return i < words.length
+      ? judgeLine(words[i] as string, { ...childShell(c), dialect: dialectOf(shell) })
+      : ok();
   if (info) return ok();
   if (i < words.length && !sFlag) {
     const op = words[i] as string;
@@ -5618,6 +5839,8 @@ function arithWrite(expr: string, expansions = true): string | null {
       while (space(a)) a++;
     }
     if (ARITH_WRITE.test(t.slice(a))) return true;
+    // GWP-726: `GIT_CONFIG_COUNT+$X+`: one or two operator characters glued to an expansion may become `++` or `+=`
+    if (expansions && /^[-+*/%&^|<>]{1,2}[$`]/.test(t.slice(a))) return true;
     // `${X:-GIT_CONFIG_COUNT}=5`, `$(echo GIT_CONFIG_COUNT) = 5`: a `}` or `)` after the name may end an expansion whose
     // text ends with the name, which then stands right before what follows (not the `}` of `${GIT_CONFIG_COUNT}`)
     let c = a;
@@ -6391,6 +6614,27 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   // GWP-692: `${GIT_CONFIG_COUNT:=0}` and the other writers of the session's git variables
   const gitWriter = gitSessionWriter([], seg) ?? gitSessionArithSeg(seg);
   if (gitWriter) return gitWriter;
+  if (seg.arithCmd !== undefined) {
+    // GWP-726: `(( 1 > 0 )) foo` is a syntax error in bash
+    if (seg.words.length > 1)
+      return refuse('shell_syntax', shellSyntaxText('a word after an arithmetic command `(( ))`'));
+    // a program its command reading would start stays refused (`((su - root))`, and a shell that is not bash after
+    // all); what only comes from reading arithmetic as a command (`$#` as a command word, `>` as a redirect, a parse
+    // error) does not count
+    const asCommand = judgeLine(seg.arithCmd.replace(/[<>]/g, ' '), c);
+    if (
+      asCommand.decision === 'refused' &&
+      asCommand.rule !== 'command_unknown' &&
+      asCommand.rule !== 'shell_syntax'
+    )
+      return asCommand;
+    // its redirects are judged like those of the no-op command `:`
+    if (seg.redirects.length === 0) return ok();
+    return judgeSegment(
+      { ...seg, arithCmd: undefined, words: [':'], rawWords: [':'], dyn: [false], glob: [false] },
+      c,
+    );
+  }
   let k = 0;
   while (k < seg.words.length && isAssign(seg.words[k] as string)) k++;
   // GWP-692: in front of git itself the session's git variables are refused by the git rules (after the path rules)
@@ -6792,7 +7036,8 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
     return stringCommand(
       '`${X@P}` expands a variable as a prompt, which runs the command substitutions inside its value; it',
     );
-  const parsed = parseShellLine(line, { lenient, flat: c.flatOnly === true });
+  const arithCommand = c.dialect !== undefined;
+  const parsed = parseShellLine(line, { lenient, flat: c.flatOnly === true, arithCommand });
   if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));
   const v = judgeParsed(line, parsed, c, lenient);
   if (v.decision === 'refused' || !parsed.wrapped || c.flatOnly) return v;
@@ -6800,7 +7045,7 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
   // if it did, so no line is judged more leniently than before. Everything inside the flat pass is judged flat only.
   const flat = judgeParsed(
     line,
-    parseShellLine(line, { lenient, flat: true }),
+    parseShellLine(line, { lenient, flat: true, arithCommand }),
     { ...c, flatOnly: true },
     lenient,
   );
@@ -6930,6 +7175,7 @@ export function classifyCommand(
         cwd,
         usedApproval: false,
         deps,
+        dialect: 'bash',
         lift: true,
         line: command,
         argBudget: { left: MAX_ARG_JUDGEMENTS },
@@ -6951,11 +7197,13 @@ export function classifyCommand(
   }
   // a whole-command approval matches however the line is built: the line is judged again with only the lift-able rules
   // lifted, and passes only when nothing else refuses it
+  // GWP-726: the DevOps line runs in bash (zsh on macOS reads `(( ))` the same way)
   const c: Ctx = {
     cfg,
     cwd,
     usedApproval: false,
     deps,
+    dialect: 'bash',
     line: command,
     argBudget: { left: MAX_ARG_JUDGEMENTS },
   };
@@ -6971,6 +7219,7 @@ export function classifyCommand(
       cwd,
       usedApproval: false,
       deps,
+      dialect: 'bash',
       lift: true,
       line: command,
       argBudget: { left: MAX_ARG_JUDGEMENTS },
