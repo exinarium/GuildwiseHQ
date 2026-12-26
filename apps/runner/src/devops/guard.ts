@@ -3152,9 +3152,24 @@ function subscriptAssign(w: string): GuardVerdict | null {
   return subscriptCode(`Setting \`${w.slice(0, w.search(/[[+=]/))}\``);
 }
 
-/** GWP-732: a here-string of the segment holds a command in an array subscript. */
+/**
+ * GWP-732: a here-string of the segment holds a command in an array subscript. `read` without `-r` drops every
+ * backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`), so the text is also read without them; dropping a
+ * backslash only adds matches.
+ */
 const subscriptHerestring = (seg: MaybeShellSegment): boolean =>
-  (seg.herestrings ?? []).some((h) => subscriptRunsCode(h.text));
+  (seg.herestrings ?? []).some(
+    (h) => subscriptRunsCode(h.text) || subscriptRunsCode(h.text.replace(/\\/g, '')),
+  );
+
+/**
+ * GWP-732: a `printf` format or argument that holds a command in an array subscript once printf decodes its escapes
+ * (`a[\x24(id)]`, `a[\044(id)]` in the format, `a[\0044(id)]` for `%b`).
+ */
+const printfSubscript = (s: string): boolean =>
+  subscriptRunsCode(s) ||
+  subscriptRunsCode(decodeEscapes(s, 'printf')) ||
+  subscriptRunsCode(decodeEscapes(s, 'echo'));
 
 /**
  * GWP-671: the shell forms that turn a string or another name into a command: alias definitions, `shopt -s
@@ -3244,7 +3259,7 @@ function stringCommandVerdict(
       if (name !== undefined && (CODE_VARS.test(name) || NAME_TABLES.test(name.replace(/\[.*$/, ''))))
         return stringCommand(`\`printf -v ${name}\``);
       // GWP-732: `printf -v x '%s' 'a[$(cmd)]'`: the format and its arguments become the value of x
-      if (name !== undefined && args.slice(a === '-v' ? i + 2 : i + 1).some(subscriptRunsCode))
+      if (name !== undefined && args.slice(a === '-v' ? i + 2 : i + 1).some(printfSubscript))
         return subscriptCode('`printf -v` setting a variable');
       if (!a.startsWith('-')) break;
     }

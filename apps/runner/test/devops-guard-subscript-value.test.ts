@@ -105,6 +105,31 @@ describe('GWP-732 AC3: read with a here-string whose text holds such a subscript
   ])('%s is refused', (line) => expectSubscriptRefused(line));
 });
 
+describe('GWP-732 AC3: read drops backslashes, so an escaped subscript command still counts', () => {
+  it.each([
+    "read x <<< 'a[$\\(id)]'",
+    "read x <<< 'a\\[$(id)\\]'",
+    "read x <<< 'a\\[\\`id\\`\\]'",
+    "read x <<< 'a[\\$\\(id\\)]'",
+    "while read x; do (( x )); done <<< 'a[$\\(id)]'",
+    "{ read x; } <<< 'a\\[\\$\\(id)\\]'",
+  ])('%s is refused', (line) => expectSubscriptRefused(line));
+});
+
+describe('GWP-732: printf -v decodes escapes in its format and %b arguments', () => {
+  it.each([
+    "printf -v x 'a[\\x24(id)]'",
+    "printf -v x 'a[\\044(id)]'",
+    "printf -v x 'a[\\x60id\\x60]'",
+    "printf -v x '%b' 'a[\\0044(id)]'",
+    "printf -v x '%b' 'a[\\x24(id)]'",
+  ])('%s is refused', (line) => expectSubscriptRefused(line));
+
+  it.each(["printf -v x 'a[\\x30]'", "printf -v x '%b' 'see [\\x24(notes)]'"])('%s is allowed', (line) =>
+    expectAllowed(line),
+  );
+});
+
 describe('GWP-732: the other writers of a value', () => {
   it.each([
     "mapfile -t a <<< 'a[$(id)]'",
