@@ -108,6 +108,7 @@ import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import {
   handoffRefusalEvents,
+  passedAfterOverloadNote,
   runnerHasChecksPolicy,
   unfinishedRefusalEvent,
   unfinishedRefusals,
@@ -1118,6 +1119,9 @@ export async function applyShiftReport(
       };
   }
 
+  // GWP-744: a check that timed out at first because the machine was overloaded and passed on its retry: the card says so
+  const overloadNote = outcome.kind === 'success' ? passedAfterOverloadNote(msg.checks ?? []) : null;
+  if (overloadNote) followUps.push(cardMessage(card, { kind: 'system' }, 'system', overloadNote));
   if (otherChecks) handoffData = { ...handoffData, handoffChecks: msg.checks };
 
   await ctx.store.append(

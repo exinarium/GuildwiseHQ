@@ -1697,6 +1697,8 @@ export class Runner {
       ...(opts.checksBudgetMs ? { checksBudgetMs: opts.checksBudgetMs } : {}),
       ...(opts.conflictSubmitWaitMs ? { conflictSubmitWaitMs: opts.conflictSubmitWaitMs } : {}),
       checksConcurrency: () => opts.config.handoffChecksConcurrency,
+      overloadFactor: () => opts.config.handoffOverloadFactor,
+      overloadWaitMaxMin: () => opts.config.handoffOverloadWaitMin,
       ...(opts.handoffCallWaitMs ? { handoffCallWaitMs: opts.handoffCallWaitMs } : {}),
       ...(opts.initWorktreeSubmodules ? { initWorktreeSubmodules: opts.initWorktreeSubmodules } : {}),
       // R18-S: script-free unless the owner allowed install scripts for the repository on this workstation

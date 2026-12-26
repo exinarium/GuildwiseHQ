@@ -96,6 +96,13 @@ function signatureOf(text: string): string | undefined {
 
 /** null: no confident key (needs both a target and a signature). */
 export function environmentProblemOf(text: string, workstationId: string): EnvironmentProblem | null {
+  // a handoff check that timed out on an overloaded workstation (GWP-744): one problem per workstation, whatever the check
+  if (/the machine was overloaded/i.test(text))
+    return {
+      key: `env:${workstationId}:machine:overloaded`,
+      target: 'machine',
+      signature: 'machine_overloaded',
+    };
   const target = targetOf(text);
   if (!target) return null;
   const signature = signatureOf(text);

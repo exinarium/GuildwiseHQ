@@ -436,6 +436,13 @@ export const RunnerConfigSchema = z.object({
    */
   handoffChecksConcurrency: z.number().int().min(1).max(16).optional(),
   /**
+   * A handoff check that times out while the load average (the larger of the 1- and 5-minute figures) is above this x the
+   * cores counts as "the machine was overloaded": an environment problem, retried once after the load drops. Default 1.5.
+   */
+  handoffOverloadFactor: z.number().min(0.5).max(10).optional(),
+  /** The longest an overloaded check timeout waits for the load to drop before its one retry (minutes; default 5; 0: at once). */
+  handoffOverloadWaitMin: z.number().int().min(0).max(30).optional(),
+  /**
    * Per-job limits of the merge-check service (`aom-runner merge-check serve`). Each value is clamped to the service's
    * totals (the unit's `CPUQuota` and `MemoryMax`); an absent value takes the default (the whole total for CPU and memory,
    * 120 minutes, 4096 processes, a 1 GiB /dev/shm, one job at a time).

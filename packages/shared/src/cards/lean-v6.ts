@@ -5,6 +5,7 @@ import {
   type IntegrationSuite,
   UNIT_HANDOFF_TIMEOUT_MIN,
 } from '../runs/integration.ts';
+import { CheckLoadSchema } from '../runs/machine-load.ts';
 import { globToRegExp } from '../workflows/high-risk.ts';
 
 /**
@@ -195,6 +196,11 @@ export const CheckEvidenceSchema = z.object({
       firstDurationMs: z.number().int().min(0),
     })
     .optional(),
+  /**
+   * The machine load at the timeout (`first`) and, when the retry also timed out, at the retry's timeout (GWP-744).
+   * `overloadedTimeout` classes a `timeout` row as "the machine was overloaded". Absent: older runners, or no timeout.
+   */
+  load: CheckLoadSchema.optional(),
 });
 export type CheckEvidence = z.infer<typeof CheckEvidenceSchema>;
 
