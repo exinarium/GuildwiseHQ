@@ -4,7 +4,7 @@ import { type AomApp, createApp } from '../../src/app.ts';
 import type { AnthropicLike } from '../../src/assistant/service.ts';
 import { hashPassword } from '../../src/auth/password.ts';
 import { encryptSecret } from '../../src/auth/secrets.ts';
-import { generateTotpSecret, totpCode, totpStep } from '../../src/auth/totp.ts';
+import { generateTotpSecret, TOTP_STEP_SECONDS, totpCode, totpStep } from '../../src/auth/totp.ts';
 import { registerBuiltins } from '../../src/catalogue/boot.ts';
 import { createClock } from '../../src/clock.ts';
 import { loadConfig } from '../../src/config.ts';
@@ -272,14 +272,15 @@ export async function createTestApp(
   const totpCodeOf: TestApp['totpCode'] = async (userId) => {
     const secret = secrets.get(userId);
     if (!secret) throw new Error('two-factor is not enabled for this user in the test');
-    // the server accepts a step once, within one step of its clock: take the next free one, else move its clock
-    let now = totpStep(clock.now());
+    // the server accepts a step once, within one step of its clock. Never take an older step than the current one:
+    // it could fall out of the window while the request runs. Take the current step, else the next, else move the clock.
     const used = lastStep.get(userId) ?? -1;
-    if (used >= now + 1) {
-      clock.advance(31_000);
+    let now = totpStep(clock.now());
+    if (used > now) {
+      clock.advance((used - now) * TOTP_STEP_SECONDS * 1000);
       now = totpStep(clock.now());
     }
-    const step = Math.max(now - 1, used + 1);
+    const step = Math.max(now, used + 1);
     lastStep.set(userId, step);
     return totpCode(secret, step);
   };

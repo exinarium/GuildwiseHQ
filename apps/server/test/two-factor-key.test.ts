@@ -37,7 +37,7 @@ const seedOf = async (userId: string) =>
 let step = totpStep(new Date());
 /** A code the server has not accepted yet (each step works once). */
 const nextCode = (secret: string) => {
-  const s = Math.max(step + 1, totpStep(t.clock.now()) - 1);
+  const s = Math.max(step + 1, totpStep(t.clock.now()));
   while (s > totpStep(t.clock.now()) + 1) t.clock.advance(31_000);
   step = s;
   return totpCode(secret, s);

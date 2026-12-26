@@ -48,7 +48,7 @@ import { harnessBwrapArgs, harnessMounts } from '../src/sandbox/harness-sandbox.
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
-import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
+import { cleanupTmp, makeConfig, readJsonLines, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg } from './seal-helpers.ts';
 
@@ -152,20 +152,8 @@ process.stdin.on('end', () => {
     bin,
     dir,
     setMode: (m) => writeFileSync(modeFile, JSON.stringify(m)),
-    ends: () =>
-      existsSync(join(dir, 'ends.jsonl'))
-        ? readFileSync(join(dir, 'ends.jsonl'), 'utf8')
-            .trim()
-            .split('\n')
-            .map((l) => JSON.parse(l) as Recorded)
-        : [],
-    calls: () =>
-      existsSync(calls)
-        ? readFileSync(calls, 'utf8')
-            .trim()
-            .split('\n')
-            .map((l) => JSON.parse(l) as Recorded)
-        : [],
+    ends: () => readJsonLines<Recorded>(join(dir, 'ends.jsonl')),
+    calls: () => readJsonLines<Recorded>(calls),
   };
 }
 

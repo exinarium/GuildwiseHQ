@@ -269,3 +269,25 @@ export function visibleMountAt(args: string[], path: string): [string, string, s
   }
   return seen;
 }
+
+/**
+ * Parses the complete lines of a JSON-lines text. Only text up to the last newline counts: a last part without a
+ * newline is a line a fake program is still writing, so it is not there yet and the caller polls again. A complete
+ * line that is not JSON still throws.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: callers read fields of fake-program records without a declared shape
+export function parseJsonLines<T = any>(text: string): T[] {
+  const end = text.lastIndexOf('\n');
+  if (end < 0) return [];
+  return text
+    .slice(0, end)
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .map((l) => JSON.parse(l) as T);
+}
+
+/** The complete JSON lines of a file written by a fake program; a missing file has none yet. */
+// biome-ignore lint/suspicious/noExplicitAny: same as parseJsonLines
+export function readJsonLines<T = any>(file: string): T[] {
+  return existsSync(file) ? parseJsonLines<T>(readFileSync(file, 'utf8')) : [];
+}
