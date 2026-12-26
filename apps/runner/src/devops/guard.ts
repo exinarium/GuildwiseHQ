@@ -235,6 +235,11 @@ export interface ShellSegment extends Segment {
   pipeFrom: number | 'compound' | null;
   /** The operator in front of this segment (`&&`, `||`, `|`, `&`, `;`), null at the start of the line or a group. */
   opBefore: string | null;
+  /**
+   * GWP-749: the names of `{NAME}>file`-style redirects (`NAME` or `NAME[sub]`): bash stores the new descriptor number
+   * in NAME.
+   */
+  fdVars?: string[];
 }
 
 export interface ParsedShellLine {
@@ -347,6 +352,11 @@ export function decodeEscapes(s: string, mode: 'ansi-c' | 'echo' | 'printf'): st
   }
   return out;
 }
+
+/** GWP-749: the lexer error of a `${` that never closes. */
+const UNTERMINATED_BRACE = 'an unterminated ${';
+/** GWP-749: a word that names the descriptor variable of a redirect after it: `{NAME}` or `{NAME[sub]}`. */
+const NAMED_FD = /^\{[A-Za-z_]\w*(\[[\s\S]*\])?\}$/;
 
 interface PendingHeredoc {
   delim: string;
@@ -636,6 +646,7 @@ function lexShell(
   let glob: boolean[] = [];
   let inputs: string[] = [];
   let herestrings: ShellSegment['herestrings'] = [];
+  let fdVars: string[] = [];
   let rewritten = false;
   let curDyn = false;
   let curGlob = false;
@@ -784,6 +795,7 @@ function lexShell(
       heredocs.length > 0 ||
       inputs.length > 0 ||
       herestrings.length > 0 ||
+      fdVars.length > 0 ||
       pending.some((p) => p.into === heredocs) ||
       (flushArith && arith.length > 0)
     ) {
@@ -808,6 +820,7 @@ function lexShell(
         glob,
         inputs,
         herestrings,
+        ...(fdVars.length > 0 ? { fdVars } : {}),
         rewritten,
         pipeFrom,
         opBefore,
@@ -827,8 +840,20 @@ function lexShell(
     glob = [];
     inputs = [];
     herestrings = [];
+    fdVars = [];
     rewritten = false;
     raw = '';
+  };
+  /**
+   * GWP-749: `{NAME}` or `{NAME[sub]}` written right before a redirect operator: bash stores the new descriptor number in
+   * NAME. Taken out of the words (it is not an argument) and recorded.
+   */
+  const takeNamedFd = () => {
+    if (inWord && !curQuoted && raw.slice(wordRawStart) === cur && NAMED_FD.test(cur)) {
+      fdVars.push(cur.slice(1, -1));
+      cur = '';
+      inWord = false;
+    }
   };
   const endWord = () => {
     if (inWord && (cur !== '' || curQuoted)) {
@@ -928,6 +953,136 @@ function lexShell(
     subs.push(inner);
     return j;
   };
+  /**
+   * GWP-749: `${ … }` with its `$` at `dollar`, read the way bash reads it: it ends at the first `}` outside quoted runs,
+   * `$( )`, `$(( ))`, `$[ ]`, backticks and nested `${ }` (a bare `{` is not counted). Blanks, `|`, `&`, `;`, `<`, `>`,
+   * `(`, `)`, `#` and newlines inside are text. The commands of `$( )`, backticks and `<( )`/`>( )` inside are recorded
+   * (they run), and so are the parts the shell evaluates as arithmetic. `dq`: the `${` stands inside "…" (single quotes
+   * are then kept as text, but still protect a `}`). Returns the index of the closing `}` (-1 when there is none) and the
+   * text with quotes and backslashes removed.
+   */
+  const readBrace = (dollar: number, dq: boolean): { end: number; cooked: string } => {
+    let cooked = '';
+    /** A double-quoted run whose `"` is at `open`: returns the index of the closing `"`, -1 when there is none. */
+    const readQuoted = (open: number): number => {
+      for (let j = open + 1; j < text.length; j++) {
+        const ch = text[j] as string;
+        if (ch === '"') return j;
+        if (ch === '\\' && j + 1 < text.length) {
+          const nx = text[j + 1] as string;
+          if (nx !== '\n') cooked += /[$`"\\]/.test(nx) ? nx : ch + nx;
+          else rewritten = true;
+          j++;
+          continue;
+        }
+        const e = special(j, true);
+        if (e === -1) return -1;
+        if (e !== null) {
+          j = e;
+          continue;
+        }
+        cooked += ch;
+      }
+      return -1;
+    };
+    /**
+     * `$( )`, `$(( ))`, `$[ ]`, a backtick run, a nested `${ }` or (outside double quotes) a process substitution at `j`:
+     * read and appended to `cooked`; returns the index of its last character, -1 when it is not closed, null when no
+     * such construct starts at `j`.
+     */
+    const special = (j: number, inDq: boolean): number | null => {
+      const ch = text[j] as string;
+      const nx = text[j + 1];
+      let e: number;
+      if (ch === '$') sawShellSub(j);
+      if (ch === '$' && nx === '(') e = readSub(j + 1);
+      else if (ch === '`') e = readTick(j);
+      else if (!inDq && (ch === '<' || ch === '>') && nx === '(') e = readSub(j + 1);
+      else if (ch === '$' && nx === '[') {
+        e = matchClose(text, j + 1, '[', ']');
+        pushArith(text.slice(j + 2, e), '`$[ ]`');
+      } else if (ch === '$' && nx === '{') {
+        if (currentShellSubAt(text, j) !== null) e = matchClose(text, j + 1, '{', '}');
+        else {
+          const inner = readBrace(j, inDq);
+          if (inner.end < 0) return -1;
+          e = inner.end;
+        }
+      } else return null;
+      if (e >= text.length) return -1;
+      cooked += text.slice(j, e + 1);
+      return e;
+    };
+    for (let j = dollar + 2; j < text.length; j++) {
+      const ch = text[j] as string;
+      if (ch === '}') {
+        for (const p of braceArith(text.slice(dollar + 2, j))) pushArith(p.text, p.what);
+        return { end: j, cooked };
+      }
+      if (ch === '\\' && j + 1 < text.length) {
+        const nx = text[j + 1] as string;
+        if (nx === '\n') rewritten = true;
+        else cooked += dq && !/[$`"\\}]/.test(nx) ? ch + nx : nx;
+        j++;
+        continue;
+      }
+      if (ch === "'") {
+        const e = text.indexOf("'", j + 1);
+        if (e < 0) return { end: -1, cooked };
+        cooked += dq ? text.slice(j, e + 1) : text.slice(j + 1, e);
+        j = e;
+        continue;
+      }
+      if (ch === '"') {
+        const e = readQuoted(j);
+        if (e < 0) return { end: -1, cooked };
+        j = e;
+        continue;
+      }
+      if (!dq && ch === '$' && text[j + 1] === "'") {
+        let e = j + 2;
+        let body = '';
+        for (; e < text.length && text[e] !== "'"; e++) {
+          if (text[e] === '\\' && e + 1 < text.length) {
+            body += text.slice(e, e + 2);
+            e++;
+          } else body += text[e];
+        }
+        if (e >= text.length) return { end: -1, cooked };
+        cooked += decodeEscapes(body, 'ansi-c');
+        rewritten = true;
+        j = e;
+        continue;
+      }
+      const e = special(j, dq);
+      if (e === -1) return { end: -1, cooked };
+      if (e !== null) {
+        j = e;
+        continue;
+      }
+      cooked += ch;
+    }
+    return { end: -1, cooked };
+  };
+  /**
+   * GWP-749: a `${ … }` at `dollar` (not a `${ cmd; }`): read whole into the current word. False when it is never closed:
+   * the line fails, and the text is read on character by character as before (for lenient callers).
+   */
+  const takeBrace = (dollar: number, dq: boolean): number | null => {
+    if (currentShellSubAt(text, dollar) !== null) return null;
+    const b = readBrace(dollar, dq);
+    if (b.end < 0) {
+      fail(UNTERMINATED_BRACE);
+      return null;
+    }
+    begin();
+    const part = text.slice(dollar, b.end + 1);
+    curDyn = true;
+    if (/[*?[]/.test(part)) curGlob = true;
+    cur += `\${${b.cooked}}`;
+    raw += part;
+    return b.end;
+  };
   /** A `( ... )` inside a word (`arr=(a b)`, `f()`, `for ((;;))`, `[[ ( -f a ) ]]`): returns the index of its `)`. */
   const readGroupWord = (open: number): number => {
     let d = 0;
@@ -950,6 +1105,14 @@ function lexShell(
       if (ch === '$' && text[j + 1] === '(') {
         j = readSub(j + 1);
         continue;
+      }
+      // GWP-749: `a=(${X:-)})`: a `${ }` ends where bash ends it
+      if (ch === '$' && text[j + 1] === '{' && currentShellSubAt(text, j) === null) {
+        const b = readBrace(j, q2 === '"');
+        if (b.end >= 0) {
+          j = b.end;
+          continue;
+        }
       }
       if (q2 === '"') {
         if (ch === '"') q2 = null;
@@ -1026,11 +1189,17 @@ function lexShell(
         take(i, e);
         i = e;
       } else {
-        if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
-        if (c === '$') {
-          sawShellSub(i);
-          readDollarArith(i);
+        if (c === '$') sawShellSub(i);
+        if (c === '$' && text[i + 1] === '{') {
+          // GWP-749: `"${X:-"a b"}"`: the quotes inside a `${ }` nest
+          const e = takeBrace(i, true);
+          if (e !== null) {
+            i = e;
+            continue;
+          }
         }
+        if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
+        if (c === '$') readDollarArith(i);
         cur += c;
         raw += c;
       }
@@ -1287,6 +1456,7 @@ function lexShell(
     }
     if (c === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
       // a heredoc: its body starts after the next newline and is not part of the line
+      takeNamedFd();
       endWord();
       let j = i + 2;
       const strip = text[j] === '-';
@@ -1324,6 +1494,7 @@ function lexShell(
       continue;
     }
     if (c === '>' || c === '<') {
+      takeNamedFd();
       if (c === '>') {
         // `2>`, `>>`: the digit before belongs to the redirect, not to a word
         if (/^\d+$/.test(cur)) {
@@ -1332,6 +1503,8 @@ function lexShell(
         }
         endWord();
         if (text[i + 1] === '>') i++;
+        // GWP-749: `>|` is one operator (it writes even with noclobber), not a pipe
+        else if (text[i + 1] === '|') i++;
         if (text[i + 1] === '&') {
           i++;
           raw += '>&';
@@ -1378,6 +1551,14 @@ function lexShell(
       endWord();
       raw += c;
       continue;
+    }
+    if (c === '$' && text[i + 1] === '{') {
+      // GWP-749: `${ … }` is one piece of the word, whatever it holds
+      const e = takeBrace(i, false);
+      if (e !== null) {
+        i = e;
+        continue;
+      }
     }
     begin();
     if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
@@ -3543,6 +3724,8 @@ function trackVars(seg: MaybeShellSegment, here: Ctx, compound: boolean): void {
     vars.set(name, s);
   };
   if (decl && rest.some((w) => /^-[a-zA-Z]*n/.test(w))) here.varsUnknown = true;
+  // GWP-749: `exec {fd}>file` sets fd to a number known only when the line runs
+  for (const fd of seg.fdVars ?? []) mark(fd.replace(/\[[\s\S]*$/, ''));
   const onlyAssigns =
     rest.length > 0 &&
     rest.every((w) => isAssign(w) || (decl === 1 && /^-[xrg]+$/.test(w))) &&
@@ -6157,20 +6340,17 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
   else if ((cmd === 'for' || cmd === 'select') && args[0] !== undefined && GIT_SESSION_VARS.test(args[0]))
     target = args[0];
   else if (cmd === 'let') {
-    // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`); on its own, and joined with the
-    // words a `${ }` may take in (`let ${X:- GIT_CONFIG_COUNT|=8 }`)
+    // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`); GWP-749: a `${ }` is part of
+    // the argument it stands in (`let ${X:- GIT_CONFIG_COUNT|=8 }` is one argument)
     for (let k = 0; k < args.length; k++) {
-      const [w, last] = braceJoined(args, k);
       // an unquoted argument bash expands into other words first; the guard cannot tell the words: a brace expansion
       // (`GIT_CONFIG_COUNT{,=0}` is two arguments, the second a write) counts as a target it cannot read, a pattern a
       // file name may match (`GIT_CONFIG_COUNT*`) as a write to the protected name in it
       const at = seg.words.length - args.length + k;
-      const raws = seg.rawWords?.slice(at, at + last - k + 1) ?? [];
-      const raw = raws.length === last - k + 1 ? raws.join(' ') : w;
+      const raw = rawWordAt(seg, at) ?? (args[k] as string);
       const expanded = braceExpands(raw) ? '$' : seg.glob?.[at] ? protectedNameIn(args[k] as string) : null;
       if (expanded !== null) return gitSessionArith(expanded, '`let`');
-      const name =
-        arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
+      const name = arithWrite(args[k] as string);
       if (name !== null) return gitSessionArith(name, '`let`');
     }
   } else if (cmd === 'printf') {
@@ -6458,51 +6638,12 @@ const subscriptOf = (w: string): string | null => {
 };
 
 /**
- * GWP-723: `declare -i n=${X:- GIT_CONFIG_COUNT\<<=1 }`: the guard reads `<`, `>` and `<<` as redirects even inside
- * `${ }`, where bash keeps them as text, so the write operator is not in the words. When the segment has a redirect, a
- * protected name inside a `${ }` of a value or operand that may be arithmetic counts as written; null otherwise. The
- * parameter a `${ }` reads (`${GIT_CONFIG_COUNT}`, `${#GIT_CONFIG_COUNT}`, `${!GIT_CONFIG_COUNT}`) is not such a name.
- * A `<<` counts as a redirect too: read as a heredoc whose body never comes (`let ${X:- GIT_CONFIG_COUNT<<=1 }`), it
- * leaves no heredoc in the segment.
+ * GWP-749: the name operand `args[k]` has a subscript and bash brace-expands the word (`unset a[GIT_CONFIG_COUNT{,=0}]`
+ * becomes `a[GIT_CONFIG_COUNT] a[GIT_CONFIG_COUNT=0]`): the subscripts it makes are not in the text. Uses the word as
+ * written when the segment has it.
  */
-function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
-  const redirected =
-    seg.redirects.length +
-      (seg.inputs?.length ?? 0) +
-      (seg.heredocs?.length ?? 0) +
-      (seg.herestrings?.length ?? 0) >
-      0 || seg.raw.includes('<<');
-  const at = w.indexOf('${');
-  if (!redirected || at < 0) return null;
-  // drop each parameter a `${` reads before the quotes go: `\${`, `$${` and `$"{` are text, not a `${`
-  let text = '';
-  for (let i = at; i < w.length; i++) {
-    const c = w[i] as string;
-    if (c === '\\' || (c === '$' && w[i + 1] === '$')) {
-      text += w.slice(i, i + 2);
-      i++;
-      continue;
-    }
-    text += c;
-    if (c !== '$' || w[i + 1] !== '{') continue;
-    const param = /^[#!]?([A-Za-z_]\w*)/.exec(w.slice(i + 2));
-    text += '{' + (param ? (param[0] as string).slice(0, -(param[1] as string).length) : '');
-    i += 1 + (param ? (param[0] as string).length : 0);
-  }
-  return protectedNameIn(text.replace(/["'\\]/g, ''));
-}
-
-/**
- * GWP-723: the word at `from`, joined again with the words after it while it holds a `${` the shell has not closed yet:
- * the guard splits words at unquoted spaces, but bash reads `n=${X:- GIT_CONFIG_COUNT = 5 }` as one word. Returns the
- * word and the index of the last word it took. Where `${` ends is only a guess (`${X:-{}` ends at the first `}` in bash),
- * so the joined word is judged in addition to each word on its own, never instead of them.
- */
-function braceJoined(words: readonly string[], from: number): [string, number] {
-  let w = words[from] as string;
-  let k = from;
-  while (k + 1 < words.length && unclosedBrace(w) >= 0) w += ` ${words[++k] as string}`;
-  return [w, k];
+function subscriptBraces(seg: MaybeShellSegment, args: readonly string[], k: number): boolean {
+  return braceExpands(rawWordAt(seg, seg.words.length - args.length + k) ?? (args[k] as string));
 }
 
 /**
@@ -6537,18 +6678,13 @@ function gitSessionArithArgs(
       if (integer && arithProtected(a.replace(/[[=+][\s\S]*$/, '')))
         return gitSessionArith(a.replace(/[[=+][\s\S]*$/, ''), 'An integer declaration (`declare -i`)');
       if (isAssign(a)) {
-        // the word on its own, and joined with the words a `${ }` may take in; every later word is still judged
-        const [w, last] = braceJoined(args, k);
-        const r =
-          arithAssign(a, 'A value for an integer variable', integer) ??
-          (last > k ? arithAssign(w, 'A value for an integer variable', integer) : null);
+        const r = arithAssign(a, 'A value for an integer variable', integer);
         if (r) return r;
-        const hidden = redirectHidden(w, seg);
-        if (hidden !== null) return gitSessionArith(hidden, 'A value for an integer variable');
       }
       const sub = isAssign(a) ? null : subscriptOf(a);
       const inSub = sub === null ? null : arithWrite(sub);
       if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
+      if (sub !== null && subscriptBraces(seg, args, k)) return gitSessionArith('$', 'An array subscript');
     }
     return null;
   }
@@ -6560,6 +6696,7 @@ function gitSessionArithArgs(
       const sub = subscriptOf(cmd === 'printf' && a.startsWith('-v') ? a.slice(2) : a);
       const inSub = sub === null ? null : arithWrite(sub);
       if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
+      if (sub !== null && subscriptBraces(seg, args, i)) return gitSessionArith('$', 'An array subscript');
     }
     return null;
   }
@@ -6572,17 +6709,11 @@ function gitSessionArithArgs(
         : a === '-v'
           ? [args[i + 1]]
           : [];
-      // `[[ --${X:-GIT_CONFIG_COUNT = 5 } -eq 1 ]]`: an operand is one word in bash, also when the guard split it inside
-      // `${ }`; joined again, it is judged when it stands next to an arithmetic test, or when its `${` does not close
-      // in this command (the guard ended it at `|`, `&` or `;`, so what it is compared with is not known)
-      const [w, last] = braceJoined(args, i);
-      if (last > i || unclosedBrace(w) >= 0) {
-        const next = args[last + 1];
-        if (arithOp(args[i - 1]) || args[i - 1] === '-v' || arithOp(next) || unclosedBrace(w) >= 0)
-          operands.push(w);
-      }
+      // GWP-749: `[[ --${X:-GIT_CONFIG_COUNT = 5 } -eq 1 ]]` is one operand; an operand whose `${` does not close (a
+      // lenient reading) is judged as well, since what it is compared with is not known
+      if (unclosedBrace(a) >= 0) operands.push(a);
       for (const o of operands) {
-        const name = o === undefined ? null : (arithWrite(o) ?? redirectHidden(o, seg));
+        const name = o === undefined ? null : arithWrite(o);
         if (name !== null) return gitSessionArith(name, 'An arithmetic test in `[[ ]]`');
       }
     }
@@ -6600,22 +6731,12 @@ function gitSessionArithSeg(seg: MaybeShellSegment): GuardVerdict | null {
     if (name !== null)
       return gitSessionArith(name, 'Arithmetic (`(( ))`, `$(( ))`, a `for (( ))` header or `${ }`)');
   }
-  // the assignments in front of the command: each word on its own, and joined with the words a `${ }` may take in
-  // (`n=${X:- GIT_CONFIG_COUNT = 5 }`); the words a join took in do not end the assignments, and are judged as well
+  // the assignments in front of the command (GWP-749: `n=${X:- GIT_CONFIG_COUNT = 5 }` is one word)
   const how = 'A value that may be evaluated as arithmetic';
-  let joinedTo = -1;
-  for (let k = 0; k < seg.words.length; k++) {
-    const a = seg.words[k] as string;
-    if (!isAssign(a)) {
-      if (k <= joinedTo) continue;
-      break;
-    }
-    const [w, last] = braceJoined(seg.words, k);
-    const r = arithAssign(a, how) ?? (last > k ? arithAssign(w, how) : null);
+  for (const a of seg.words) {
+    if (!isAssign(a)) break;
+    const r = arithAssign(a, how);
     if (r) return r;
-    const hidden = redirectHidden(w, seg);
-    if (hidden !== null) return gitSessionArith(hidden, how);
-    joinedTo = Math.max(joinedTo, last);
   }
   return arithCodeSeg(seg);
 }
@@ -6671,10 +6792,8 @@ function arithCodeArgs(cmd: string, args: readonly string[], seg: MaybeShellSegm
   const cooked = (t: string | undefined, how: string) =>
     t === undefined ? null : arithTextRefusal(t, how, false);
   if (cmd === 'let') {
-    for (let k = 0; k < args.length; k++) {
-      // on its own, and joined with the words a `${ }` may take in
-      const [w, last] = braceJoined(args, k);
-      const r = cooked(args[k], '`let`') ?? (last > k ? cooked(w, '`let`') : null);
+    for (const a of args) {
+      const r = cooked(a, '`let`');
       if (r) return r;
     }
     return null;
@@ -6829,6 +6948,18 @@ function gitSessionEnvUnset(words: readonly string[], k: number): GuardVerdict |
 }
 
 /** GWP-692: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=...`, `GIT_EXEC_PATH=/tmp/x`: git settings or helpers off the line. */
+/**
+ * GWP-749: `{NAME}>file` (any redirect operator) stores the new descriptor number in NAME, like `NAME=10`: refused where
+ * a plain assignment of NAME is refused. A subscript (`{a[GIT_CONFIG_COUNT=7]}>x`) is evaluated as arithmetic.
+ */
+function fdVarRefusal(target: string, c: Ctx, seg: Segment): GuardVerdict | null {
+  const sub = subscriptOf(target);
+  const inSub = sub === null ? null : arithWrite(sub);
+  if (inSub !== null) return gitSessionArith(inSub, 'A subscript of a `{NAME}` redirect');
+  const w = `${target.replace(/\[[\s\S]*$/, '')}=10`;
+  return assignRefusal(w, c, seg, true) ?? gitLoadVarRefusal(w);
+}
+
 function gitLoadVarRefusal(w: string): GuardVerdict | null {
   const emptied = gitSessionEmptied(w);
   if (emptied) return emptied;
@@ -7303,6 +7434,134 @@ function generalVerdict(seg: MaybeShellSegment, k: number, words: string[], c: C
   return ok();
 }
 
+/** GWP-749: the operators of `${NAME op word}` that yield `word` when NAME is unset or empty. */
+const DEFAULT_OP = /^[#!]?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]]*\])?:?[-=?+]/;
+
+/**
+ * GWP-749: the words bash may make of a word as written when each `${NAME op word}` in it yields its `word`: the default
+ * words put in place (nested ones too), then split at the blanks that are not quoted. Null when the word holds no such
+ * expansion. Quotes and backslashes are removed from the result.
+ */
+function fieldsOf(raw: string): string[] | null {
+  let changed = false;
+  const subst = (s: string): string => {
+    let out = '';
+    let q: string | null = null;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i] as string;
+      if (q === "'") {
+        out += ch;
+        if (ch === "'") q = null;
+        continue;
+      }
+      if (ch === '\\') {
+        out += s.slice(i, i + 2);
+        i++;
+        continue;
+      }
+      if (ch === "'" && q === null) q = "'";
+      else if (ch === '"') q = q === '"' ? null : '"';
+      if (ch !== '$' || s[i + 1] !== '{') {
+        out += ch;
+        continue;
+      }
+      // the `}` that closes this `${` (nested `${ }`, quoted runs and backslash pairs skipped)
+      let d = 0;
+      let e = i + 1;
+      let q2: string | null = null;
+      for (; e < s.length; e++) {
+        const c2 = s[e] as string;
+        if (q2 !== null) {
+          if (c2 === q2) q2 = null;
+          else if (c2 === '\\' && q2 === '"') e++;
+          continue;
+        }
+        if (c2 === '\\') e++;
+        else if (c2 === "'" || c2 === '"') q2 = c2;
+        else if (c2 === '$' && s[e + 1] === '{') {
+          d++;
+          e++;
+        } else if (c2 === '{' && e === i + 1) d++;
+        else if (c2 === '}' && --d === 0) break;
+      }
+      const inner = s.slice(i + 2, e);
+      const m = DEFAULT_OP.exec(inner);
+      if (!m || e >= s.length) {
+        out += s.slice(i, e + 1);
+        i = e;
+        continue;
+      }
+      changed = true;
+      out += subst(inner.slice(m[0].length));
+      i = e;
+    }
+    return out;
+  };
+  const text = subst(raw);
+  if (!changed) return null;
+  const fields: string[] = [];
+  let cur: string | null = null;
+  let q: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (q !== null) {
+      if (ch === q) q = null;
+      else if (ch === '\\' && q === '"' && i + 1 < text.length) cur += text[++i] as string;
+      else cur += ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur !== null) fields.push(cur);
+      cur = null;
+      continue;
+    }
+    cur ??= '';
+    if (ch === "'" || ch === '"') q = ch;
+    else if (ch === '\\' && i + 1 < text.length) cur += text[++i] as string;
+    else cur += ch;
+  }
+  if (cur !== null) fields.push(cur);
+  return fields;
+}
+
+/**
+ * GWP-749: the rules that decide which variable a command writes (code in a variable, an exported command variable, the
+ * session's git variables), for the command at word `k`. They are run on the words as read and, when a word holds a
+ * `${NAME op word}`, again on the words bash makes of it with the default words in place (`unset ${X:-GIT_CONFIG_COUNT}`,
+ * `export ${X:- a GIT_CONFIG_COUNT=5}`): a `${ }` is one word, but its result is split at blanks.
+ */
+function writerVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict | null {
+  const run = (s: MaybeShellSegment): GuardVerdict | null => {
+    const words = s.words.slice(k);
+    return (
+      stringCommandVerdict(words, s, k) ??
+      exportedCommandVars(words, s, k, c) ??
+      gitSessionUnset(words) ??
+      gitSessionWriter(words, s)
+    );
+  };
+  const first = run(seg);
+  if (first) return first;
+  const raws = rawWordAt(seg, 0) === null ? null : (seg.rawWords as string[]);
+  if (raws === null) return null;
+  let any = false;
+  const words: string[] = seg.words.slice(0, k);
+  const rawWords: string[] = raws.slice(0, k);
+  const dyn: boolean[] = (seg.dyn ?? []).slice(0, k);
+  const glob: boolean[] = (seg.glob ?? []).slice(0, k);
+  for (let i = k; i < seg.words.length; i++) {
+    const f = fieldsOf(raws[i] as string);
+    if (f !== null) any = true;
+    const parts = f ?? [seg.words[i] as string];
+    words.push(...parts);
+    rawWords.push(...(f === null ? [raws[i] as string] : parts));
+    dyn.push(...parts.map(() => seg.dyn?.[i] === true));
+    glob.push(...parts.map(() => seg.glob?.[i] === true));
+  }
+  if (!any || words.length <= k) return null;
+  return run({ ...seg, words, rawWords, dyn, glob });
+}
+
 function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   let c = ctx;
   // writing to a block device or a system account file by redirect
@@ -7311,6 +7570,10 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
       return refuse('disk_tools', `Writing to the block device ${t} is never allowed.`);
     if (SYSTEM_FILES.test(t))
       return refuse('user_admin', `${t} holds accounts or sudo rules; ${OWNER_TEXT}.`);
+  }
+  for (const name of seg.fdVars ?? []) {
+    const r = fdVarRefusal(name, c, seg);
+    if (r) return r;
   }
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
   // GWP-671: `${PS4:=...}` assigns a prompt variable wherever it is expanded
@@ -7373,13 +7636,7 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
       )
         return offWorkstation(c, seg, `Pointing ${m[1]} elsewhere`);
     }
-    const code = stringCommandVerdict(seg.words.slice(k), seg, k);
-    if (code) return code;
-    const runs = exportedCommandVars(seg.words.slice(k), seg, k, c);
-    if (runs) return runs;
-    const dropped = gitSessionUnset(seg.words.slice(k)) ?? gitSessionWriter(seg.words.slice(k), seg);
-    if (dropped) return dropped;
-    return ok();
+    return writerVerdict(seg, k, c) ?? ok();
   }
 
   // GWP-641: the command word, through variables and wrappers (each with its own option table)
@@ -7448,12 +7705,8 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   const persist = persistRefusal(cmd, words, seg, c);
   if (persist) return persist;
   // GWP-671: alias, hash -p, shopt -s expand_aliases, code in a prompt variable
-  const code = stringCommandVerdict(words, seg, k);
-  if (code) return code;
-  const exported = exportedCommandVars(words, seg, k, c);
-  if (exported) return exported;
-  const dropped = gitSessionUnset(words) ?? gitSessionWriter(words, seg);
-  if (dropped) return dropped;
+  const written = writerVerdict(seg, k, c);
+  if (written) return written;
 
   const policyFenced = policyFence(cmd, words, seg, c);
   if (policyFenced) return policyFenced;
@@ -7749,6 +8002,12 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
     );
   const arithCommand = c.dialect !== undefined;
   const parsed = parseShellLine(line, { lenient, flat: c.flatOnly === true, arithCommand });
+  if (parsed.error === UNTERMINATED_BRACE) {
+    // GWP-749: a `${` that never closes is a syntax error in bash; a rule that refuses the words read as before keeps its
+    // reason, and the line is refused either way
+    const loose = judgeParsed(line, parseShellLine(line, { lenient: true, flat: c.flatOnly === true, arithCommand }), c, true);
+    if (loose.decision === 'refused') return loose;
+  }
   if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));
   const v = judgeParsed(line, parsed, c, lenient);
   if (v.decision === 'refused') return v;
