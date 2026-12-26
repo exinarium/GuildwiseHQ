@@ -323,6 +323,17 @@ export const MergeCheckConfigSchema = z.object({
 });
 export type MergeCheckConfig = z.infer<typeof MergeCheckConfigSchema>;
 
+/**
+ * The CPU priority of agent sessions (docs/RUNNER.md, "Session priority"): each session, and every process it starts,
+ * runs `nice` this much nicer than the runner (0: off). The runner and its handoff checks keep their priority.
+ */
+export const SessionPriorityConfigSchema = z.object({
+  nice: z.number().int().min(0).max(19).default(10),
+  /** Linux: also lower the scheduler autogroup of each session (best effort; a session can reset it). */
+  autogroup: z.boolean().default(true),
+});
+export type SessionPriorityConfig = z.infer<typeof SessionPriorityConfigSchema>;
+
 export const RunnerConfigSchema = z.object({
   /** The typed browser tool's switch (`BrowserMcpConfigSchema`); off by default. */
   browserMcp: BrowserMcpConfigSchema.default({ runtimes: [], models: [] }),
@@ -384,6 +395,8 @@ export const RunnerConfigSchema = z.object({
    */
   dotnetRoot: z.string().optional(),
   maxConcurrentShifts: z.number().int().positive().default(4),
+  /** Agent sessions and everything they start run at a lower CPU priority (see `SessionPriorityConfigSchema`). */
+  sessionPriority: SessionPriorityConfigSchema.default(SessionPriorityConfigSchema.parse({})),
   /**
    * Low disk space (GB): below the warning limit the owner is told once, below the stop limit no new shift starts. The
    * owner's setting on Settings > Computers wins; defaults 15 / 5.

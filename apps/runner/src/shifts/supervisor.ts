@@ -557,7 +557,7 @@ import {
   storeSnapshot,
 } from './repo-snapshot.ts';
 import { reviewReportRefusal } from './review-report-rules.ts';
-import { shiftProcessPids, stopEvidenceOf } from './shift-procs.ts';
+import { killShiftProcesses, shiftProcessPids, stopEvidenceOf } from './shift-procs.ts';
 import {
   copySuiteResults,
   excludedBlock,
@@ -963,6 +963,10 @@ export interface SupervisorDeps {
   conflictSubmitWaitMs?: number;
   /** Test hook: how long the shift end waits for aborted conflict checks to be reaped (default `CONFLICT_ABORT_GRACE_MS`). */
   conflictAbortGraceMs?: number;
+  /** Test hook: how long the shift end waits for a still-running session to stop (default `TEARDOWN_STOP_MS`). */
+  teardownStopMs?: number;
+  /** Test hook: the sweep of the processes a shift left running (default `killShiftProcesses`). */
+  killShiftProcesses?: typeof killShiftProcesses;
   /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
   checksConcurrency?: () => number | undefined;
   /** The runner config's `handoffOverloadFactor` (absent: `OVERLOAD_FACTOR_DEFAULT`). */
@@ -1793,6 +1797,29 @@ export class ShiftSupervisor {
   }
 
   /**
+   * GWP-743: stops a session that is still running at the shift's end (bounded), then every process left with the
+   * shift's marker (`killShiftProcesses`). Never throws.
+   */
+  private async stopShiftLeftovers(shift: ActiveShift, envDir: string | undefined): Promise<void> {
+    const id = shift.msg.shiftId;
+    if (shift.session && shift.streamEndedAt === undefined) {
+      const w = await settleWithin(
+        shift.session.stop('teardown'),
+        this.deps.teardownStopMs ?? TEARDOWN_STOP_MS,
+      );
+      if (w.kind === 'rejected') this.log.warn(`shift ${id}: stopping its session failed: ${String(w.error)}`);
+    }
+    try {
+      const r = await (this.deps.killShiftProcesses ?? killShiftProcesses)(id, envDir);
+      if (r && r.found > 0) this.log.info(`shift ${id.slice(0, 8)}: stopped ${r.found} leftover process(es)`);
+      if (r?.survivors.length)
+        this.log.warn(`shift ${id.slice(0, 8)}: leftover process(es) still running: ${r.survivors.slice(0, 10).join(', ')}`);
+    } catch (err) {
+      this.log.warn(`shift ${id}: could not stop its leftover processes: ${String(err)}`);
+    }
+  }
+
+  /**
    * The end of every shift (done, crash, stop, timeout, or cleared by `clear-stopped-shift`): runs once, whoever calls it
    * first; a later call does nothing. The steps keep their order.
    */
@@ -1822,6 +1849,9 @@ export class ShiftSupervisor {
       if (shift.readOnlyCheckout)
         await removeReadOnlyCheckout(shift.readOnlyCheckout.repoPath, shift.readOnlyCheckout.path);
       if (shift.prepTask) await removePrepTaskWorktree(shift.prepTask);
+      // the session's env folder, for the leftover sweep below (the revoke removes it)
+      const envFile = shift.credential?.file;
+      const envDir = envFile ? dirname(envFile) : undefined;
       if (shift.credential) shift.credential.revoke();
       else if (shift.token) this.deps.ipc.revoke(shift.token);
       this.delegates.endCaller(msg.shiftId, 'the shift ended');
@@ -1830,6 +1860,9 @@ export class ShiftSupervisor {
       await this.deps.browser?.close(msg.shiftId).catch(() => undefined);
       shift.checkAbort?.abort();
       shift.stopAbort.abort();
+      // GWP-743: nothing the shift started outlives it (a session still running after an unexpected error, and the
+      // servers, watchers and detached children it left), before the worktree goes to the next shift
+      await this.stopShiftLeftovers(shift, envDir);
       shift.releaseWorktree?.();
       shift.releaseCardBarrier?.();
       // GWP-158: the scratch clone is moved aside while the shift still holds its request (no next shift of the same
@@ -9552,6 +9585,9 @@ export const CONFLICT_SUBMIT_WAIT_MS =
 
 /** After a stop, the shift end waits this long for the aborted pre-move checks to be killed and reaped. */
 export const CONFLICT_ABORT_GRACE_MS = 10_000;
+
+/** GWP-743: the shift end waits this long for a session that is still running to stop. */
+export const TEARDOWN_STOP_MS = 15_000;
 
 export type SettleOutcome =
   | { kind: 'settled' }

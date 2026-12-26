@@ -570,6 +570,7 @@ import {
 import { safetyState } from './setup/safety-rows.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
+import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
   devopsRequestDir,
@@ -2644,6 +2645,10 @@ export class Runner {
       this.timers.push(t);
       return;
     }
+    // GWP-743: agent sessions run at a lower CPU priority than the runner and its checks (decided once, before any session)
+    configureSessionPriority(this.opts.config.sessionPriority ?? DEFAULT_SESSION_PRIORITY, {
+      log: this.log,
+    });
     this.adoptPolicySeal();
     this.adoptTreePins();
     // the first check of the tool folder after this start: sessions wait for it (never awaited here, the heartbeat runs)

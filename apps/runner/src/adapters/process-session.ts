@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import type { Usage } from '@aom/shared';
 import { execa } from 'execa';
 import { killToolProcesses } from './proc-tree.ts';
+import { sessionPriority, startPriorityKeeper, wrapArgv } from './session-priority.ts';
 import type { NativeSubagentUsage, RuntimeEvent, RuntimeSession } from './types.ts';
 
 export interface ProcessSpec {
@@ -47,6 +48,8 @@ export interface ProcessSpec {
   }) => void | Promise<void>;
   /** How long SIGTERM gets before the whole process group is killed (default 10 s). */
   killAfterMs?: number;
+  /** How long what the agent left running in its group gets after the agent exited, before it is killed (default 3 s). */
+  leftoverGraceMs?: number;
   /**
    * `bin` is a wrapper that runs the agent as its only child (the main-clone shield's bwrap): the agent's tool commands
    * (`killTools`) are found under that child, not under the spawned process.
@@ -55,6 +58,8 @@ export interface ProcessSpec {
 }
 
 const POSIX = process.platform !== 'win32';
+/** What the agent left in its process group gets this long after the agent exited by itself (SIGTERM, then SIGKILL). */
+export const LEFTOVER_GRACE_MS = 3000;
 /** Process groups of the live children, killed when the runner exits (a detached child no longer follows the runner). */
 const liveGroups = new Set<number>();
 let exitHookInstalled = false;
@@ -111,7 +116,17 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
   const queue = new EventQueue();
   if (spec.logFile) mkdirSync(dirname(spec.logFile), { recursive: true });
 
-  const sub = execa(spec.bin, spec.args, {
+  // A lower CPU priority for the session and everything it starts (`nice` execs the agent: the pid stays the same)
+  const priority = sessionPriority();
+  const argv = POSIX
+    ? wrapArgv(spec.bin, spec.args, {
+        env: spec.env,
+        inheritEnv: spec.inheritEnv ?? true,
+        cwd: spec.cwd,
+        priority,
+      })
+    : { bin: spec.bin, args: spec.args, wrapped: false };
+  const sub = execa(argv.bin, argv.args, {
     cwd: spec.cwd,
     env: spec.env,
     extendEnv: spec.inheritEnv ?? true,
@@ -135,6 +150,7 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
     liveGroups.add(pid);
     installExitHook();
   }
+  const stopKeeper = POSIX && argv.wrapped ? startPriorityKeeper(pid, priority) : () => {};
   let lastActivity = Date.now();
   sub.stdout?.on('data', () => {
     lastActivity = Date.now();
@@ -161,7 +177,18 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
   const finished = (async () => {
     const r = await sub;
     exited = true;
-    if (pid) liveGroups.delete(pid);
+    stopKeeper();
+    if (POSIX && pid) {
+      // What the agent left running in its group (servers, watchers, load generators) goes with it: SIGTERM now, SIGKILL
+      // after a short grace. The group stays in `liveGroups` until then, so a runner exit still kills it.
+      if (signalGroup(pid, 'SIGTERM')) {
+        const t = setTimeout(() => {
+          signalGroup(pid, 'SIGKILL');
+          liveGroups.delete(pid);
+        }, spec.leftoverGraceMs ?? LEFTOVER_GRACE_MS);
+        t.unref?.();
+      } else liveGroups.delete(pid);
+    } else if (pid) liveGroups.delete(pid);
     // Let readline drain remaining lines before announcing the exit.
     await new Promise<void>((resolve) => {
       if (!rl) return resolve();
