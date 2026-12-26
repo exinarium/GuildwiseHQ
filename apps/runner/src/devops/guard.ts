@@ -6638,11 +6638,11 @@ const subscriptOf = (w: string): string | null => {
 };
 
 /**
- * GWP-749: the name operand `args[k]` has a subscript and bash brace-expands the word (`unset a[GIT_CONFIG_COUNT{,=0}]`
- * becomes `a[GIT_CONFIG_COUNT] a[GIT_CONFIG_COUNT=0]`): the subscripts it makes are not in the text. Uses the word as
- * written when the segment has it.
+ * GWP-749: bash brace-expands the argument `args[k]` before the command reads it (`unset a[GIT_CONFIG_COUNT{,=0}]`
+ * becomes `a[GIT_CONFIG_COUNT] a[GIT_CONFIG_COUNT=0]`): the subscripts or integer values it makes are not in the text.
+ * Uses the word as written when the segment has it.
  */
-function subscriptBraces(seg: MaybeShellSegment, args: readonly string[], k: number): boolean {
+function argBraces(seg: MaybeShellSegment, args: readonly string[], k: number): boolean {
   return braceExpands(rawWordAt(seg, seg.words.length - args.length + k) ?? (args[k] as string));
 }
 
@@ -6657,7 +6657,14 @@ function arithAssign(w: string, how: string, integer = false): GuardVerdict | nu
   const inSub = sub === null ? null : arithWrite(sub);
   if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
   const value = arithWrite(w.slice(w.indexOf('=') + 1), integer);
-  return value === null ? null : gitSessionArith(value, how);
+  if (value !== null) return gitSessionArith(value, how);
+  // GWP-749: `y=${X:- $N|=0 }; (( y ))`: a write whose target is an expansion inside the default word of a `${ }` (a
+  // plain value of text, such as `ARGS="$ARGS --x"`, is still read as text)
+  if (!integer && /\$\{[^}]*?:?[-=?+]/.test(w)) {
+    const fields = fieldsOf(w.slice(w.indexOf('=') + 1));
+    if (fields !== null && arithWrite(fields.join(' ')) === '$') return gitSessionArith('$', how);
+  }
+  return null;
 }
 
 /**
@@ -6680,11 +6687,14 @@ function gitSessionArithArgs(
       if (isAssign(a)) {
         const r = arithAssign(a, 'A value for an integer variable', integer);
         if (r) return r;
+        // GWP-749: `declare -i n=GIT_CONFIG_COUNT{,=0}` is brace-expanded into values the text does not show
+        if (integer && argBraces(seg, args, k))
+          return gitSessionArith('$', 'A value for an integer variable');
       }
       const sub = isAssign(a) ? null : subscriptOf(a);
       const inSub = sub === null ? null : arithWrite(sub);
       if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
-      if (sub !== null && subscriptBraces(seg, args, k)) return gitSessionArith('$', 'An array subscript');
+      if (sub !== null && argBraces(seg, args, k)) return gitSessionArith('$', 'An array subscript');
     }
     return null;
   }
@@ -6696,7 +6706,7 @@ function gitSessionArithArgs(
       const sub = subscriptOf(cmd === 'printf' && a.startsWith('-v') ? a.slice(2) : a);
       const inSub = sub === null ? null : arithWrite(sub);
       if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
-      if (sub !== null && subscriptBraces(seg, args, i)) return gitSessionArith('$', 'An array subscript');
+      if (sub !== null && argBraces(seg, args, i)) return gitSessionArith('$', 'An array subscript');
     }
     return null;
   }
@@ -6921,7 +6931,15 @@ function arithCodeSeg(seg: MaybeShellSegment): GuardVerdict | null {
 function gitSessionUnset(words: readonly string[]): GuardVerdict | null {
   const cmd = baseName(words[0] ?? '');
   const args = words.slice(1);
-  const names = args.map((a) => a.replace(/[=+][\s\S]*$/, '')).filter((n) => GIT_SESSION_VARS.test(n));
+  // GWP-749: `unset GIT_CONFIG_COUNT[0]` unsets the scalar, `unset GIT_CONFIG_COUNT{,_X}` is brace-expanded first
+  // and `unset $X""GIT_CONFIG_COUNT` (the quote that ended `$X` is gone here): a session variable glued to an expansion
+  const glued = (a: string): string[] =>
+    a.includes('$')
+      ? [...a.matchAll(/[A-Za-z_]\w*/g)].flatMap((m) => m[0].split('').map((_, s) => m[0].slice(s)))
+      : [];
+  const names = args
+    .flatMap((a) => [a.replace(/[=+[{][\s\S]*$/, ''), ...glued(a)])
+    .filter((n) => GIT_SESSION_VARS.test(n));
   if (names.length === 0) return null;
   const opts = args.filter((a) => /^[-+]/.test(a));
   const drops =
@@ -8005,7 +8023,12 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
   if (parsed.error === UNTERMINATED_BRACE) {
     // GWP-749: a `${` that never closes is a syntax error in bash; a rule that refuses the words read as before keeps its
     // reason, and the line is refused either way
-    const loose = judgeParsed(line, parseShellLine(line, { lenient: true, flat: c.flatOnly === true, arithCommand }), c, true);
+    const loose = judgeParsed(
+      line,
+      parseShellLine(line, { lenient: true, flat: c.flatOnly === true, arithCommand }),
+      c,
+      true,
+    );
     if (loose.decision === 'refused') return loose;
   }
   if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));

@@ -72,7 +72,10 @@ describe('GWP-749: the reader keeps ${ … } in one word', () => {
     ] as const) {
       const p = parseShellLine(line);
       expect(p.error, line).toBeNull();
-      expect(p.segments.map((s) => s.words), line).toEqual([['echo', word]]);
+      expect(
+        p.segments.map((s) => s.words),
+        line,
+      ).toEqual([['echo', word]]);
     }
   });
 
@@ -111,7 +114,14 @@ describe('GWP-749: problem 1, a {NAME} redirect into a protected variable', () =
 });
 
 const OPERATORS = ['>x', '>>x', '<x', '<>x', '>|x', '>&1', '<&0', '<<E\nx\nE', '<<-E\nx\nE', '<<<x'];
-const NAMES = ['GIT_CONFIG_COUNT', 'GIT_EXEC_PATH', 'BASH_ENV', 'PS4', 'GIT_CONFIG_COUNT[0]', 'a[GIT_CONFIG_COUNT=7]'];
+const NAMES = [
+  'GIT_CONFIG_COUNT',
+  'GIT_EXEC_PATH',
+  'BASH_ENV',
+  'PS4',
+  'GIT_CONFIG_COUNT[0]',
+  'a[GIT_CONFIG_COUNT=7]',
+];
 const POSITIONS: Array<[string, (r: string) => string]> = [
   ['alone with exec', (r) => `exec ${r}`],
   ['in front of a command', (r) => `${r} echo hi`],
@@ -203,8 +213,28 @@ describe('GWP-749: lines that write a protected variable through a ${ } stay ref
   ]);
 });
 
-describe('GWP-749: a plain value whose target is built at run time stays allowed (named in the limits doc)', () => {
-  allowed(['N=GIT_CONFIG_COUNT; export y=${X- $N <<=1 }; : $((y))']);
+describe('GWP-749: a plain value whose target is built at run time inside a ${ } default is refused', () => {
+  refusedEverywhere([
+    'N=GIT_CONFIG_COUNT; export y=${X- $N <<=1 }; : $((y))',
+    'y=${X:- $N|=0 }; : $((y))',
+    'y=${X:- $N|=0}; : $((y))',
+  ]);
+});
+
+describe('GWP-749: brace expansion into an integer value or an unset name', () => {
+  refusedEverywhere([
+    'declare -i n=GIT_CONFIG_COUNT{,=0}',
+    'declare -ai a=(GIT_CONFIG_COUNT{,=0})',
+    'unset GIT_CONFIG_COUNT{,=0}',
+    'unset GIT_CONFIG_COUNT[0]',
+    'unset ${X- $X""GIT_CONFIG_COUNT }',
+    'unset ${X- $X""GIT_CONFIG_COUNT[0] ^=8 }',
+    'declare -a a; unset a[${X:- 1 GIT_CONFIG_COUNT[0] }]',
+  ]);
+});
+
+describe('GWP-749: a plain text value whose target is built at run time outside a ${ } stays allowed (named in the limits doc)', () => {
+  allowed(['N=GIT_CONFIG_COUNT; y="$N<<=1"; : $((y))']);
 });
 
 describe('GWP-749: normal use stays allowed', () => {
