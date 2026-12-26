@@ -7402,7 +7402,8 @@ function namerefRefusal(
   if (!DECLARERS.test(baseName(words[0] ?? ''))) return null;
   // `F=n; declare -$F r=GIT_EXEC_PATH`, `O='-n r=PAGER'; declare $O`: a word built at run time is read as the words
   // bash makes of it; one the guard cannot know may be `-n` (and, unquoted, a whole `-n r=TARGET`)
-  const args: Array<{ word: string; dyn: boolean }> = [];
+  // `run`: the word is one of the values a run-time word may have; the values are alternatives, not words in a row
+  const args: Array<{ word: string; dyn: boolean; run?: boolean }> = [];
   const unknown: string[] = [];
   // after a written-out `-n`, a word built at run time stays refused as it was before, whatever it resolves to
   let literal = false;
@@ -7412,25 +7413,28 @@ function namerefRefusal(
   }
   for (let i = 1; i < words.length; i++) {
     const a = words[i] as string;
-    const raw = seg.rawWords?.[k + i];
-    if (!seg.dyn?.[k + i] || isAssign(a) || (raw === undefined && !literal)) {
+    const raw = rawWordAt(seg, k + i);
+    if (!seg.dyn?.[k + i] || isAssign(a)) {
       args.push({ word: a, dyn: seg.dyn?.[k + i] === true });
       continue;
     }
-    if (literal || raw === undefined)
+    if (literal)
       return loadsCode(
         `A name reference without a target (\`${a.slice(0, 80)}\`)`,
         'takes its target from the first write, which may be a variable the guard protects',
         'Give the name reference its target, or use the variable itself.',
       );
-    const r = resolveCommandWord(raw, false, c);
-    if (r.unknown) unknown.push(raw);
-    for (const w of r.cands.flat()) args.push({ word: w, dyn: false });
+    // without its raw text the word cannot be resolved: it counts as unknown
+    const r = raw === null ? { cands: [], unknown: true } : resolveCommandWord(raw, false, c);
+    if (r.unknown) unknown.push(raw ?? a);
+    for (const w of r.cands.flat()) args.push({ word: w, dyn: false, run: true });
   }
+  // `O=-n; [ -z x ] && O=+n; declare $O r=…`: a declaration is a nameref when any value of a run-time word makes one,
+  // so a `+n` that comes from a run-time word never clears it
   let nameref = unknown.length > 0;
-  for (const { word: a } of args) {
+  for (const { word: a, run } of args) {
     if (/^-[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = true;
-    else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n') && unknown.length === 0) nameref = false;
+    else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n') && unknown.length === 0 && !run) nameref = false;
   }
   if (!nameref) return null;
   const split = unknown.find((raw) => !/^"[^"]*"$/.test(raw));

@@ -347,6 +347,25 @@ describe('GWP-750: a nameref made with an option word built at run time', () => 
     'X=-a; declare -n $X r=foo',
     'O=r=GIT_EXEC_PATH; declare -n $O; r=/tmp/x; git status',
   ]);
+
+  // the values of a run-time word are alternatives: one of them making a nameref is enough
+  describe('an option word with several known values', () => {
+    refusedEverywhere([
+      'O=-n; [ -z x ] && O=+n; declare $O r=GIT_EXEC_PATH; r=/tmp/x; export GIT_EXEC_PATH; git status',
+      "F=n; [ -z x ] && F='n +n'; declare -$F r=PAGER; r='ssh host'; export PAGER; git log",
+    ]);
+    refused([
+      'O=-n; if [ -z x ]; then O=+n; fi; declare $O r=GIT_EXEC_PATH; r=/tmp/x; export GIT_EXEC_PATH; git status',
+      'O=+n; [ -n x ] && O=-n; typeset $O r=GIT_EXEC_PATH; r=/tmp/x; git status',
+      'F=n; [ -z x ] && F=a; local -$F r=GIT_SSH_COMMAND',
+      'O=-n; [ -z x ] && O=+n; declare $O r; r=GIT_EXEC_PATH; r=/tmp/x; git status',
+    ]);
+    allowed([
+      'O=-a; [ -z x ] && O=-i; declare $O r=GIT_EXEC_PATH',
+      'O=-n; [ -z x ] && O=+n; declare $O r=foo; r=1',
+      'O=-n; declare $O +n r=GIT_EXEC_PATH',
+    ]);
+  });
   allowed([
     'F=a; declare -$F r=GIT_EXEC_PATH',
     'F=x; declare -$F r=GIT_EXEC_PATH',
