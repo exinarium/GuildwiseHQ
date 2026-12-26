@@ -240,6 +240,8 @@ export interface ShellSegment extends Segment {
    * in NAME.
    */
   fdVars?: string[];
+  /** GWP-750: `coproc NAME { …; }`: bash stores the coprocess descriptors in NAME and its pid in NAME_PID. */
+  coprocName?: string;
 }
 
 export interface ParsedShellLine {
@@ -649,6 +651,8 @@ function lexShell(
   let inputs: string[] = [];
   let herestrings: ShellSegment['herestrings'] = [];
   let fdVars: string[] = [];
+  /** GWP-750: the NAME of `coproc NAME {`, kept for the next segment pushed (the first command of the coprocess). */
+  let coprocName: string | undefined;
   let rewritten = false;
   let curDyn = false;
   let curGlob = false;
@@ -760,7 +764,10 @@ function lexShell(
     if (afterCoproc) {
       afterCoproc = false;
       // `coproc NAME { ...; }` / `coproc NAME ( ... )`: NAME only names the coprocess
-      if (FUNC_NAME.test(w) && groupFollows(pos)) return true;
+      if (FUNC_NAME.test(w) && groupFollows(pos)) {
+        coprocName = w;
+        return true;
+      }
     }
     if (w === 'time') {
       compound = true;
@@ -831,11 +838,13 @@ function lexShell(
         inputs,
         herestrings,
         ...(fdVars.length > 0 ? { fdVars } : {}),
+        ...(coprocName !== undefined ? { coprocName } : {}),
         rewritten,
         pipeFrom,
         opBefore,
       });
       opBefore = null;
+      coprocName = undefined;
       // GWP-723: an `(( ))` text recorded at its `((` stays for the segment inside it until one is pushed
       arith = [];
       arithWhat = [];
@@ -1855,6 +1864,19 @@ interface Ctx {
    * `(( … ))` as arithmetic; undefined (sh, dash, any other or unknown shell) keeps the command reading.
    */
   dialect?: 'bash' | 'zsh' | 'ksh';
+  /**
+   * GWP-750: every variable this shell's line writes (a plain assignment, `read`, `printf -v`, `for`, `${NAME:=}`, …), in
+   * any order, with the values the guard can see (`null`: known only at run time). A bare `export NAME` of one of them is
+   * judged as `export NAME=value`.
+   */
+  lineWrites?: Map<string, Array<string | null>>;
+  /** GWP-750: the line turns on `set -a` / `set -o allexport`: every assignment on it is exported. */
+  allExport?: boolean;
+  /**
+   * GWP-750: the line is one command and nothing else (`read GIT_EXEC_PATH`): a variable it writes is not exported and
+   * nothing runs after it, so a writer is judged like the plain assignment alone (`GIT_EXEC_PATH=/tmp/x` is allowed).
+   */
+  lone?: boolean;
 }
 
 /**
@@ -3227,6 +3249,8 @@ const childShell = (c: Ctx): Ctx => ({
   varsUnknown: false,
   traps: undefined,
   dialect: undefined,
+  lineWrites: undefined,
+  allExport: undefined,
 });
 
 const wrapperOption = (opt: string, wrapper: string): GuardVerdict =>
@@ -6999,11 +7023,389 @@ function gitSessionEnvUnset(words: readonly string[], k: number): GuardVerdict |
  * a plain assignment of NAME is refused. A subscript (`{a[GIT_CONFIG_COUNT=7]}>x`) is evaluated as arithmetic.
  */
 function fdVarRefusal(target: string, c: Ctx, seg: Segment): GuardVerdict | null {
+  return varWriteRefusal(target, null, c, seg);
+}
+
+/**
+ * GWP-750: the one answer to "may this line set the variable `target`?" for every way bash sets a variable other than a
+ * plain assignment: a `{NAME}` redirect, `read`, `mapfile`, `getopts`, `printf -v`, `wait -p`, `coproc NAME`, `for`,
+ * `select`, a nameref, `${NAME=word}` and a bare `export` of a name the line wrote. It asks the plain assignment's own
+ * rules (`assignRefusal`, and `gitLoadVarRefusal` because the value may be exported), so there is no list of its own.
+ * `target` may carry a subscript, which bash evaluates as arithmetic. `value` is the text the variable gets when the line
+ * shows it, null when it is only known at run time: that is judged as GWP-749's placeholder `10` built at run time, never
+ * as an empty value (every value rule allows an empty value).
+ */
+function varWriteRefusal(
+  target: string,
+  value: string | null,
+  c: Ctx,
+  seg: Segment,
+  how = 'A subscript of a `{NAME}` redirect',
+  exported = true,
+): GuardVerdict | null {
   const sub = subscriptOf(target);
   const inSub = sub === null ? null : arithWrite(sub);
-  if (inSub !== null) return gitSessionArith(inSub, 'A subscript of a `{NAME}` redirect');
-  const w = `${target.replace(/\[[\s\S]*$/, '')}=10`;
-  return assignRefusal(w, c, seg, true) ?? gitLoadVarRefusal(w);
+  if (inSub !== null) return gitSessionArith(inSub, how);
+  const w = `${target.replace(/\[[\s\S]*$/, '')}=${value ?? '10'}`;
+  return assignRefusal(w, c, seg, value === null) ?? (exported ? gitLoadVarRefusal(w) : null);
+}
+
+/** GWP-750: a variable a builtin writes. `dyn`: the name itself is built when the line runs (`read $N`). */
+interface WriterTarget {
+  target: string;
+  value: string | null;
+  dyn: boolean;
+  /** The word as written, for the variable expander; null when the name is glued to an option (`-a$N`). */
+  raw: string | null;
+}
+
+/**
+ * GWP-750: the options of the builtins that write a variable named by an option (bash `internal_getopt`): `arg` letters
+ * take an argument, `name` is the letter whose argument is the variable.
+ */
+const WRITER_OPTIONS: Record<string, { arg: string; name?: string; flags: string }> = {
+  read: { arg: 'dinNptu', name: 'a', flags: 'eErs' },
+  mapfile: { arg: 'dnOsucC', flags: 't' },
+  readarray: { arg: 'dnOsucC', flags: 't' },
+  wait: { arg: '', name: 'p', flags: 'fn' },
+};
+
+const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*(\[[\s\S]*\])?$/;
+
+/**
+ * GWP-750: the variables `read`, `mapfile`/`readarray`, `getopts`, `printf -v`, `wait -p`, `for` and `select` write, with
+ * the value when the line shows it. `words` start at the command word, which is word `k` of `seg`. Options are read like
+ * bash reads them: glued arguments (`-aV`, `-vV`), `--`, options only before the operands; an unknown option makes every
+ * later word a possible target (fail closed). `mapfile -C`'s callback is returned to be judged as a command.
+ */
+function writerTargets(
+  words: readonly string[],
+  seg: MaybeShellSegment,
+  k: number,
+): { targets: WriterTarget[]; callback?: string } {
+  const cmd = baseName(words[0] ?? '');
+  const targets: WriterTarget[] = [];
+  const dynAt = (i: number) => seg.dyn?.[k + i] === true || seg.glob?.[k + i] === true;
+  const add = (i: number, target: string, value: string | null, glued = false) => {
+    const dyn = dynAt(i);
+    if (!dyn && !VAR_NAME.test(target)) return;
+    targets.push({ target, value, dyn, raw: glued ? null : (rawWordAt(seg, k + i) ?? target) });
+  };
+  if (cmd === 'for' || cmd === 'select') {
+    const name = words[1];
+    if (name === undefined || name.startsWith('((')) return { targets };
+    const inAt = words.indexOf('in', 2);
+    if (inAt !== 2) add(1, name, null);
+    else for (let i = 3; i < words.length; i++) add(1, name, dynAt(i) ? null : (words[i] as string));
+    return { targets };
+  }
+  if (cmd === 'printf') {
+    // only a first option `-v`: `printf -- -v x` prints `-v`
+    const a = words[1] ?? '';
+    if (!a.startsWith('-v')) return { targets };
+    const glued = a.length > 2;
+    const name = glued ? a.slice(2) : words[2];
+    if (name === undefined) return { targets };
+    let f = glued ? 2 : 3;
+    if (words[f] === '--') f++;
+    const fmt = words[f];
+    const args = words.slice(f + 1);
+    const visible = (i: number) => !dynAt(i);
+    let value: string | null = null;
+    if (fmt !== undefined && visible(f)) {
+      if (args.length === 0 && !/[%\\]/.test(fmt)) value = fmt;
+      else if (fmt === '%s' && args.length === 1 && visible(f + 1)) value = args[0] as string;
+    }
+    add(glued ? 1 : 2, name, value, glued);
+    return { targets };
+  }
+  if (cmd === 'getopts') {
+    let i = 1;
+    if (words[i] === '--') i++;
+    if (words[i + 1] !== undefined) add(i + 1, words[i + 1] as string, null);
+    return { targets };
+  }
+  const spec = WRITER_OPTIONS[cmd];
+  if (spec === undefined) return { targets };
+  let callback: string | undefined;
+  let i = 1;
+  for (; i < words.length; i++) {
+    const w = words[i] as string;
+    if (w === '--') {
+      i++;
+      break;
+    }
+    if (!w.startsWith('-') || w === '-') break;
+    let unknown = false;
+    for (let j = 1; j < w.length; j++) {
+      const l = w[j] as string;
+      if (l === spec.name || spec.arg.includes(l)) {
+        const glued = j + 1 < w.length;
+        const arg = glued ? w.slice(j + 1) : words[++i];
+        if (arg !== undefined && l === spec.name) add(i, arg, null, glued);
+        if (arg !== undefined && l === 'C' && cmd !== 'read') callback = arg;
+        break;
+      }
+      if (!spec.flags.includes(l)) unknown = true;
+    }
+    if (unknown) {
+      // an option the guard does not know: every later word may be a variable it writes
+      for (let r = i + 1; r < words.length; r++) add(r, words[r] as string, null);
+      return { targets, ...(callback !== undefined ? { callback } : {}) };
+    }
+  }
+  if (cmd !== 'wait') for (; i < words.length; i++) add(i, words[i] as string, null);
+  return { targets, ...(callback !== undefined ? { callback } : {}) };
+}
+
+/** GWP-750: a `${NAME=word}` or `${NAME:=word}` in a text: bash sets NAME to the word when it is unset (or empty). */
+interface AssignDefault {
+  target: string;
+  value: string | null;
+  rawDefault: string;
+  /** `${!N:=word}`: the variable set is the one N names. */
+  indirect: boolean;
+}
+
+const ASSIGN_DEFAULT = /^\$\{(!?)([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?(:?=)/;
+
+/**
+ * GWP-750: every `${NAME=word}` / `${NAME:=word}` bash may expand in `text`, nested ones included. Single-quoted text,
+ * `$'…'` and a backslash-escaped `$` are skipped only outside double quotes and outside any `${ }` (bash writes in
+ * `"'${V:=x}'"`); where the reading is unsure the text is scanned, which can only find more.
+ */
+function assignDefaults(text: string): AssignDefault[] {
+  const out: AssignDefault[] = [];
+  let dq = false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (depth === 0 && !dq && ch === "'") {
+      // `'…'` and `$'…'` (with its backslash escapes)
+      const ansi = i > 0 && text[i - 1] === '$';
+      let j = i + 1;
+      while (j < text.length && text[j] !== "'") j += ansi && text[j] === '\\' ? 2 : 1;
+      i = j;
+      continue;
+    }
+    if (depth === 0 && ch === '"') {
+      dq = !dq;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] === '{') {
+      const m = ASSIGN_DEFAULT.exec(text.slice(i, i + 4096));
+      if (m) {
+        const from = i + m[0].length;
+        const close = matchClose(text, i + 1, '{', '}');
+        const rawDefault = text.slice(from, close);
+        out.push({
+          target: `${m[2]}${m[3] ?? ''}`,
+          value: /^[^$`'"\\*?[\]{}]*$/.test(rawDefault) ? rawDefault : null,
+          rawDefault,
+          indirect: m[1] === '!',
+        });
+      }
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === '}' && depth > 0) depth--;
+  }
+  return out;
+}
+
+/** GWP-750: a variable name the guard cannot read: it may be one a plain assignment may not set. */
+const dynNameRefusal = (raw: string): GuardVerdict =>
+  loadsCode(
+    `A variable name built at run time (\`${raw.slice(0, 80)}\`)`,
+    'may name a variable the guard protects (git helpers, a pager, the shell startup file)',
+    'Write the variable name out.',
+  );
+
+/**
+ * GWP-750: `${NAME:=word}` / `${NAME=word}` in any text of the segment sets NAME: refused where a plain assignment of NAME
+ * is. A default with a command in an array subscript is refused for any name, like the plain assignment `x='a[$(id)]'`.
+ */
+function assignDefaultRefusal(seg: MaybeShellSegment, c: Ctx): GuardVerdict | null {
+  for (const text of [seg.raw, ...(seg.rawWords ?? [])]) {
+    if (!text.includes('${')) continue;
+    for (const d of assignDefaults(text)) {
+      const plain = subscriptAssign(`x=${d.rawDefault.replace(/['"]/g, '')}`);
+      if (plain) return plain;
+      if (d.indirect) {
+        for (const v of lookupVar(d.target, c)) {
+          if (v === null || !VAR_NAME.test(v)) return dynNameRefusal(`\${!${d.target}}`);
+          const r = varWriteRefusal(v, d.value, c, seg, 'A subscript of a `${NAME:=word}` name');
+          if (r) return r;
+        }
+        continue;
+      }
+      const r = varWriteRefusal(d.target, d.value, c, seg, 'A subscript of a `${NAME:=word}` name');
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
+const DECLARERS = /^(declare|typeset|local)$/;
+
+/**
+ * GWP-750: `read`, `mapfile`, `getopts`, `printf -v`, `wait -p`, `for` and `select` may not set what a plain assignment
+ * may not set; neither may a nameref, nor a bare `export NAME` of a variable the line wrote. `words` start at the command
+ * word, word `k` of `seg`.
+ */
+function varWriterRefusal(
+  words: readonly string[],
+  seg: MaybeShellSegment,
+  k: number,
+  c: Ctx,
+): GuardVerdict | null {
+  const { targets, callback } = writerTargets(words, seg, k);
+  for (const t of targets) {
+    if (t.dyn) {
+      if (t.raw === null) return dynNameRefusal(t.target);
+      const r = resolveCommandWord(t.raw, false, c);
+      if (r.unknown) return dynNameRefusal(t.raw);
+      for (const name of r.cands.flat()) {
+        if (!VAR_NAME.test(name)) continue;
+        const v = varWriteRefusal(name, null, c, seg, 'An array subscript');
+        if (v) return v;
+      }
+      continue;
+    }
+    const v = varWriteRefusal(t.target, t.value, c, seg, 'An array subscript', c.lone !== true);
+    if (v) return v;
+  }
+  // `mapfile -C callback`: bash runs the callback as a command
+  if (callback !== undefined) {
+    const v = judgeLine(`${callback} 0 x`, sameShell(c));
+    if (v.decision === 'refused') return v;
+  }
+  return namerefRefusal(words, seg, k, c) ?? bareExportRefusal(words, c, seg);
+}
+
+/**
+ * GWP-750: `declare -n r=GIT_EXEC_PATH` (also `typeset -n`, `local -n`): every later write to r writes the target. Refused
+ * when the target is protected, and when there is none (`declare -n r`: the first write chooses the target).
+ */
+function namerefRefusal(
+  words: readonly string[],
+  seg: MaybeShellSegment,
+  k: number,
+  c: Ctx,
+): GuardVerdict | null {
+  if (!DECLARERS.test(baseName(words[0] ?? ''))) return null;
+  const args = words.slice(1);
+  let nameref = false;
+  for (const a of args) {
+    if (/^-[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = true;
+    else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = false;
+  }
+  if (!nameref) return null;
+  for (let i = 1; i < words.length; i++) {
+    const a = words[i] as string;
+    if (/^[-+][a-zA-Z]*$/.test(a) || a === '--') continue;
+    if (!isAssign(a)) {
+      if (seg.dyn?.[k + i] || VAR_NAME.test(a))
+        return loadsCode(
+          `A name reference without a target (\`${a.slice(0, 80)}\`)`,
+          'takes its target from the first write, which may be a variable the guard protects',
+          'Give the name reference its target, or use the variable itself.',
+        );
+      continue;
+    }
+    const target = a.slice(a.indexOf('=') + 1);
+    // a target built at run time is refused by stringCommandVerdict
+    if (seg.dyn?.[k + i]) continue;
+    const v = varWriteRefusal(target, null, c, seg, 'A subscript of a name reference target');
+    if (v) return v;
+  }
+  return null;
+}
+
+/**
+ * GWP-750: `read GIT_EXEC_PATH; export GIT_EXEC_PATH` (also `declare -x`, `typeset -x`, `local -x`, in any order): a bare
+ * export of a variable the line wrote is judged as `export NAME=value`. After `set -a` the declarers' assignments are
+ * exported too.
+ */
+function bareExportRefusal(words: readonly string[], c: Ctx, seg: Segment): GuardVerdict | null {
+  const cmd = baseName(words[0] ?? '');
+  const args = words.slice(1);
+  const flags = args.filter((a) => /^[-+][a-zA-Z]+$/.test(a));
+  let exporting: boolean;
+  if (cmd === 'export') exporting = !flags.some((f) => f.startsWith('-') && /[nf]/.test(f));
+  else if (DECLARERS.test(cmd) || cmd === 'readonly')
+    exporting =
+      flags.some((f) => f.startsWith('-') && f.includes('x')) ||
+      (c.allExport === true && !flags.some((f) => /[fn]/.test(f)));
+  else return null;
+  if (!exporting) return null;
+  for (const a of args) {
+    if (a === '--' || /^[-+][a-zA-Z]+$/.test(a)) continue;
+    if (isAssign(a)) {
+      if (c.allExport) {
+        const r = gitLoadVarRefusal(a);
+        if (r) return r;
+      }
+      continue;
+    }
+    for (const value of c.lineWrites?.get(a.replace(/\[[\s\S]*$/, '')) ?? []) {
+      const r = varWriteRefusal(a, value, c, seg, 'A subscript of an exported name');
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
+/**
+ * GWP-750: every variable the segments write, in any order (subshells and groups included: more can only refuse more),
+ * into `into`. Returns whether a segment turns on `set -a`.
+ */
+function recordLineWrites(segs: readonly MaybeShellSegment[], into: Map<string, Array<string | null>>): boolean {
+  let allExport = false;
+  const add = (name: string, value: string | null) => {
+    const base = name.replace(/\[[\s\S]*$/, '').replace(/\+$/, '');
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(base)) return;
+    const values = into.get(base) ?? [];
+    if (!values.includes(value) && values.length < MAX_CANDIDATES) values.push(value);
+    into.set(base, values);
+  };
+  const assign = (w: string, dyn: boolean) => {
+    const eq = w.indexOf('=');
+    const lhs = w.slice(0, eq);
+    add(lhs, dyn || /[[+]/.test(lhs) ? null : w.slice(eq + 1));
+  };
+  for (const seg of segs) {
+    for (const fd of seg.fdVars ?? []) add(fd, null);
+    if (seg.coprocName !== undefined) {
+      add(seg.coprocName, null);
+      add(`${seg.coprocName}_PID`, null);
+    }
+    for (const text of [seg.raw, ...(seg.rawWords ?? [])])
+      if (text.includes('${')) for (const d of assignDefaults(text)) if (!d.indirect) add(d.target, d.value);
+    const words = seg.words;
+    let k = 0;
+    while (k < words.length && isAssign(words[k] as string)) {
+      assign(words[k] as string, seg.dyn?.[k] === true);
+      k++;
+    }
+    while (k < words.length && (words[k] === 'command' || words[k] === 'builtin')) k++;
+    const cmd = baseName(words[k] ?? '');
+    if (cmd === 'set') {
+      const args = words.slice(k + 1);
+      if (args.some((a, i) => /^-[a-zA-Z]*a/.test(a) || (a === '-o' && args[i + 1] === 'allexport')))
+        allExport = true;
+    }
+    if (DECLARERS.test(cmd) || cmd === 'export' || cmd === 'readonly')
+      for (let i = k + 1; i < words.length; i++)
+        if (isAssign(words[i] as string)) assign(words[i] as string, seg.dyn?.[i] === true);
+    for (const t of writerTargets(words.slice(k), seg, k).targets) if (!t.dyn) add(t.target, t.value);
+  }
+  return allExport;
 }
 
 function gitLoadVarRefusal(w: string): GuardVerdict | null {
@@ -7613,7 +8015,8 @@ function writerVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict 
       stringCommandVerdict(words, s, k) ??
       exportedCommandVars(words, s, k, c) ??
       gitSessionUnset(words) ??
-      gitSessionWriter(words, s)
+      gitSessionWriter(words, s) ??
+      varWriterRefusal(words, s, k, c)
     );
   };
   const first = run(seg);
@@ -7651,6 +8054,12 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
     const r = fdVarRefusal(name, c, seg);
     if (r) return r;
   }
+  // GWP-750: `coproc NAME { …; }` sets NAME (the descriptors) and NAME_PID
+  if (seg.coprocName !== undefined)
+    for (const name of [seg.coprocName, `${seg.coprocName}_PID`]) {
+      const r = varWriteRefusal(name, null, c, seg);
+      if (r) return r;
+    }
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
   // GWP-671: `${PS4:=...}` assigns a prompt variable wherever it is expanded
   if (CODE_VAR_DEFAULT.test(seg.raw) || (seg.rawWords ?? []).some((w) => CODE_VAR_DEFAULT.test(w)))
@@ -7661,6 +8070,9 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   // GWP-692: `${GIT_CONFIG_COUNT:=0}` and the other writers of the session's git variables
   const gitWriter = gitSessionWriter([], seg) ?? gitSessionArithSeg(seg);
   if (gitWriter) return gitWriter;
+  // GWP-750: `${GIT_EXEC_PATH:=/tmp/x}` and `${PAGER=…}`, wherever bash expands them
+  const assignDefault = assignDefaultRefusal(seg, c);
+  if (assignDefault) return assignDefault;
   if (seg.arithCmd !== undefined) {
     // GWP-726: `(( 1 > 0 )) foo` is a syntax error in bash
     if (seg.words.length > 1)
@@ -7688,7 +8100,10 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   const directGit = k < seg.words.length && !seg.dyn?.[k] && baseName(seg.words[k] as string) === 'git';
   for (let i = 0; i < k; i++) {
     const w = seg.words[i] as string;
-    const refused = assignRefusal(w, c, seg, seg.dyn?.[i] === true, directGit);
+    const refused =
+      assignRefusal(w, c, seg, seg.dyn?.[i] === true, directGit) ??
+      // GWP-750: after `set -a` bash exports every assignment; a bare `export` of it is judged the same way
+      (c.allExport ? gitLoadVarRefusal(w) : null);
     if (refused) return refused;
   }
   if (k >= seg.words.length) {
@@ -8116,6 +8531,11 @@ function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boo
     segments: parsed.segments,
     traps: c.traps ?? [],
   };
+  // GWP-750: what the line writes, in any order, for a bare `export NAME` and `set -a`
+  const writes = new Map([...(c.lineWrites ?? [])].map(([n, v]) => [n, [...v]] as const));
+  here.allExport = recordLineWrites(parsed.segments, writes) || c.allExport === true;
+  here.lineWrites = writes;
+  here.lone = parsed.segments.length === 1 && c.lone !== false;
   // GWP-641: eval, source and functions can set any variable: none is known on this line
   if (
     /(^|[\s;&|(])function\s|\(\s*\)/.test(line) ||
