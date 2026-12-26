@@ -1,5 +1,14 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
@@ -9,6 +18,7 @@ import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import type { BackendConfig } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
+import { boxEmptyFile, refusedCredentialKeys, sizeOnDisk } from './aws-box-files.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 /**
@@ -199,7 +209,8 @@ async function startBedrockBox(
             },
           }),
     } as never);
-    return { s, home, asked };
+    // the runner's own empty file of this box (GWP-665): computed here, never read from the environment
+    return { s, home, asked, empty: boxEmptyFile(dirname(sb.home), level, requestId) };
   } finally {
     delete process.env.AOM_CLAUDE_SMOKE;
     if (savedPolicy === undefined) delete process.env.AOM_RUNNER_POLICY_DIR;
@@ -235,7 +246,11 @@ describe('the guard: a DevOps box on Bedrock holds no AWS credential (AC 2)', ()
         expect(spec.inheritEnv).toBe(false);
         expect(spec.args).toEqual(cmd.args);
         for (const env of [cmd.env, spec.env]) {
-          expect(Object.keys(env).filter((k) => CRED_KEY.test(k))).toEqual([]);
+          // GWP-665: the two AWS file pins are allowed only as the runner's own empty file (path and size checked)
+          expect(refusedCredentialKeys(env, CRED_KEY, r.empty, sizeOnDisk)).toEqual([]);
+          expect(env.AWS_CONFIG_FILE).toBe(r.empty);
+          expect(env.AWS_SHARED_CREDENTIALS_FILE).toBe(r.empty);
+          expect(sizeOnDisk(r.empty)).toBe(0);
           expect(env.CLAUDE_CODE_USE_BEDROCK).toBe('1');
           expect(env.CLAUDE_CODE_SKIP_BEDROCK_AUTH).toBe('1');
           expect(env.AWS_REGION).toBe('us-east-1');
@@ -258,6 +273,64 @@ describe('the guard: a DevOps box on Bedrock holds no AWS credential (AC 2)', ()
         for (const f of written)
           for (const v of VALUES) expect(f.text.includes(v), `${f.path} holds ${v}`).toBe(false);
       });
+});
+
+describe('the AWS file exception is the runner’s own empty file only (GWP-665)', () => {
+  const PINS = ['AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE'] as const;
+  const OTHER_NAMES = [
+    'AWS_ACCESS_KEY_ID',
+    'AWS_SECRET_ACCESS_KEY',
+    'AWS_SESSION_TOKEN',
+    'AWS_BEARER_TOKEN_BEDROCK',
+    'AWS_PROFILE',
+    'AWS_WEB_IDENTITY_TOKEN_FILE',
+    'AWS_CONTAINER_CREDENTIALS_FULL_URI',
+    'AWS_CONFIG_FILE_X',
+  ];
+
+  /** The inner box's env with one variable set to `value`, and the runner's empty file of that box. */
+  async function boxEnv(): Promise<{ env: Record<string, string>; empty: string }> {
+    const r = await startBedrockBox('inner', CREDENTIALS[0]?.[1] ?? {});
+    const cmd = launched[0]?.command;
+    if (!cmd) throw new Error('no box launched');
+    return { env: { ...cmd.env }, empty: r.empty };
+  }
+
+  it('the box as launched: the two pins are the runner’s empty file and nothing else is refused', async () => {
+    const { env, empty } = await boxEnv();
+    expect(sizeOnDisk(empty)).toBe(0);
+    for (const k of PINS) expect(env[k]).toBe(empty);
+    expect(refusedCredentialKeys(env, CRED_KEY, empty, sizeOnDisk)).toEqual([]);
+  });
+
+  it('a pin pointing at another (empty) file is refused, for each of the two names', async () => {
+    const { env, empty } = await boxEnv();
+    const other = join(tmp('aom-bbg-other-'), 'config');
+    writeFileSync(other, '');
+    for (const k of PINS)
+      expect(refusedCredentialKeys({ ...env, [k]: other }, CRED_KEY, empty, sizeOnDisk), k).toEqual([k]);
+  });
+
+  it('a pin at the runner’s file is refused when that file is not empty', async () => {
+    const { env, empty } = await boxEnv();
+    chmodSync(empty, 0o644);
+    writeFileSync(empty, '[default]\naws_access_key_id = AKIAEXAMPLE\n');
+    expect(sizeOnDisk(empty)).toBeGreaterThan(0);
+    expect(refusedCredentialKeys(env, CRED_KEY, empty, sizeOnDisk)).toEqual([...PINS]);
+  });
+
+  it('a pin at the runner’s file is refused when that file is missing', async () => {
+    const { env, empty } = await boxEnv();
+    rmSync(empty);
+    expect(sizeOnDisk(empty)).toBeUndefined();
+    expect(refusedCredentialKeys(env, CRED_KEY, empty, sizeOnDisk)).toEqual([...PINS]);
+  });
+
+  it('every other credential name is refused, even when its value is the runner’s empty file', async () => {
+    const { env, empty } = await boxEnv();
+    for (const k of OTHER_NAMES)
+      expect(refusedCredentialKeys({ ...env, [k]: empty }, CRED_KEY, empty, sizeOnDisk), k).toEqual([k]);
+  });
 });
 
 describe('the --model of a box session on Bedrock (GWP-560)', () => {

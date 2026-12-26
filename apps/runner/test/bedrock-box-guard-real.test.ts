@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -14,6 +14,7 @@ import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import type { BackendConfig } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
+import { boxEmptyFile, refusedCredentialKeys } from './aws-box-files.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -73,6 +74,10 @@ changed="$PWD/changed.lst"
 { echo ENV-BEGIN
   tr '\\0' '\\n' < /proc/self/environ
   echo ENV-END
+  # GWP-665: the size of each AWS file the box sees (the runner removes its empty file when the session ends)
+  for p in "$AWS_CONFIG_FILE" "$AWS_SHARED_CREDENTIALS_FILE"; do
+    if [ -n "$p" ] && [ -f "$p" ]; then echo "SIZE $p $(wc -c < "$p" | tr -d ' ')"; else echo "SIZE $p none"; fi
+  done
   for a in "$@"; do echo "ARG=$a"; done
   find / \\( -path /proc -o -path /sys -o -path /dev \\) -prune -o -type f -newerct @${SINCE} -print0 > "$changed" 2>/dev/null
   xargs -0 -r grep -IlF ${VALUES.map(shellPattern).join(' ')} -- < "$changed" 2>/dev/null | sed 's/^/HIT=/'
@@ -209,11 +214,25 @@ describe.skipIf(!bwrapOk)('the guard with the real bubblewrap: a DevOps box on B
       const env = out.slice(out.indexOf('ENV-BEGIN'), out.indexOf('ENV-END'));
       expect(env).toContain('CLAUDE_CODE_USE_BEDROCK=1');
       expect(env).toContain('AWS_REGION=us-east-1');
-      expect(
+      // GWP-665: the two AWS file pins must be the runner's own empty file, as the box saw it (path and size)
+      const envMap = new Map(
         env
           .split('\n')
-          .map((l) => l.split('=')[0] ?? '')
-          .filter((k) => CRED_KEY.test(k)),
+          .filter((l) => l.includes('='))
+          .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)] as const),
+      );
+      const emptyFile = boxEmptyFile(dirname(r.sb.home), level, r.requestId);
+      expect(envMap.get('AWS_CONFIG_FILE')).toBe(emptyFile);
+      expect(envMap.get('AWS_SHARED_CREDENTIALS_FILE')).toBe(emptyFile);
+      const sizes = new Map<string, number>();
+      for (const l of out.split('\n')) {
+        const m = /^SIZE (.+) (\d+|none)$/.exec(l);
+        if (m?.[2] !== undefined && m[2] !== 'none') sizes.set(m[1] ?? '', Number(m[2]));
+      }
+      expect(sizes.get(emptyFile), out).toBe(0);
+      expect(
+        refusedCredentialKeys(Object.fromEntries(envMap), CRED_KEY, emptyFile, (p) => sizes.get(p)),
+        out,
       ).toEqual([]);
       for (const v of VALUES) expect(out, `the box saw ${v}`).not.toContain(v);
       expect(out.split('\n').filter((l) => l.startsWith('HIT='))).toEqual([]);
