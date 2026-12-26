@@ -136,7 +136,6 @@ describe('parking DevOps work', () => {
       }),
       201,
     );
-  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
   const statuses = async () =>
     (await q(`SELECT summary, status FROM devops_requests ORDER BY created_at, id`)).map(
       (x: any) => `${x.summary}:${x.status}`,
@@ -146,10 +145,12 @@ describe('parking DevOps work', () => {
   /** One dispatcher pass; returns the DevOps shifts the runner was offered. */
   async function pass() {
     r.heartbeat();
-    await sleep(30);
+    // The heartbeat is handled (last_seen_at is at the moved clock) before the pass reads the queue.
+    await r.barrier();
     const from = r.received.length;
     await dispatcher().run();
-    await sleep(60);
+    // Every shift.start the pass sent has arrived: frames on one socket keep their order.
+    await r.barrier();
     return r.received
       .slice(from)
       .filter((f: any) => f.type === 'shift.start' && f.kind === 'devops') as any[];
@@ -304,7 +305,7 @@ describe('parking DevOps work', () => {
         { runtime, missing: 'bubblewrap is missing' },
       ],
     });
-    await sleep(100);
+    await r.barrier();
     expect(await q('SELECT 1 FROM devops_parks WHERE resumed_at IS NULL')).toHaveLength(1);
 
     r.send('devops.state', { grants: [], boxes: [{ runtime, missing: null }] });
