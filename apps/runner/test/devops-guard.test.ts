@@ -9,6 +9,7 @@ import {
   parseShellLine,
   redactCommand,
   runGuardHook,
+  scanVerdict,
   splitSegments,
   substitutions,
   writeTargetsOf,
@@ -535,5 +536,337 @@ describe('DevOps guard: hook', () => {
     const c = loadGuardConfig('/nonexistent/guard.json');
     expect(classifyCommand('rm -rf /home/u/src', c, '/tmp').decision).toBe('refused');
     expect(classifyCommand('rm -rf /tmp/x', c, '/tmp').decision).toBe('allowed');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- GWP-737
+
+const judge737 = (line: string) => classifyCommand(line, cfg(), CWD);
+/** Where a form may stand: alone, in a subshell, after another command and in a `bash -c` string. */
+const places737 = (f: string): string[] => [
+  f,
+  `( ${f} )`,
+  `true; ${f}`,
+  `true && ${f}`,
+  ...(f.includes("'") ? [] : [`bash -c '${f}'`]),
+];
+const refusedIn737 = (title: string, forms: string[]) =>
+  describe(title, () => {
+    it.each(forms.flatMap(places737))('%j is refused', (line) => {
+      expect(judge737(line).decision).toBe('refused');
+    });
+  });
+
+/** The `${ cmd; }` rows of the design with `OPEN` for the opener (`${ ` or `${| `). */
+const SHELL_SUB_FORMS = [
+  'echo OPENssh h ls; }',
+  'echo "OPENssh h ls; }"',
+  'x="OPENssh h ls; }"',
+  'echo $(echo OPENssh h ls; })',
+  'echo OPENecho $(ssh h ls); }',
+  'echo OPENecho OPENssh h ls; }; }',
+  'echo ${X:-OPENssh h ls; }}',
+  'echo "${X:-OPENssh h ls; }}"',
+  'case OPENssh h; } in *) ;; esac',
+  'case x in "OPENssh h; }") ;; esac',
+  'for i in OPENssh h; }; do :; done',
+  'a=( OPENssh h; } )',
+  'echo > OPENssh h; }',
+  'cat <<< OPENssh h; }',
+  '[[ OPENssh h; } == x ]]',
+  '[[ ( OPENssh h; } == x ) ]]',
+  'echo $(( OPENssh h; } + 1 ))',
+  'echo $[ OPENssh h; } ]',
+  'cat <<E\nOPENssh h; }\nE',
+  'echo `echo \\OPENssh h; }`',
+  'echo "OPENecho }; ssh h; }"',
+];
+
+refusedIn737('GWP-737 AC1: `${ cmd; }` with a blank, a tab and a newline after the brace, in every place', [
+  ...SHELL_SUB_FORMS.map((f) => f.replaceAll('OPEN', '${ ')),
+  'echo ${\tssh h ls; }',
+  'echo ${\nssh h ls\n}',
+  'echo "${\tssh h ls; }"',
+  'echo $\\\n{ ssh h; }',
+  'echo ${\\\n ssh h; }',
+]);
+
+refusedIn737('GWP-737 AC2: `${| cmd; }` in the same places', [
+  ...SHELL_SUB_FORMS.map((f) => f.replaceAll('OPEN', '${| ')),
+  ...SHELL_SUB_FORMS.map((f) => f.replaceAll('OPEN', '${|')),
+  'echo ${|REPLY=1; ssh h; }',
+]);
+
+describe('GWP-737 AC3: a harmless command inside the form is refused, the reason names the form and `$(cmd)`', () => {
+  it.each([
+    ['echo ${ date; }', '${ cmd; }'],
+    ['echo ${\tdate; }', '${ cmd; }'],
+    ['x=${ date; }', '${ cmd; }'],
+    ['echo "${| true; }"', '${| cmd; }'],
+    ['echo ${|date; }', '${| cmd; }'],
+    ['( echo ${ date; } )', '${ cmd; }'],
+    ['true && echo ${ date; }', '${ cmd; }'],
+    ["bash -c 'echo ${ date; }'", '${ cmd; }'],
+  ])('%j', (line, form) => {
+    const v = judge737(line);
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('loads_code');
+    expect(v.reason).toContain(`\`${form}\``);
+    expect(v.reason).toContain('`$(cmd)`');
+    expect(v.reason).not.toContain('date');
+  });
+
+  it('in a heredoc body (judged as command lines) the form is refused too', () => {
+    expect(judge737('cat <<E\n${ date; }\nE').decision).toBe('refused');
+    expect(judge737("cat <<'E'\n${ date; }\nE").decision).toBe('refused');
+  });
+
+  it('a read-only scan refuses the form too', () => {
+    expect(scanVerdict('echo ${ date; }', cfg({ readOnlyScan: true }), CWD)?.decision).toBe('refused');
+    expect(scanVerdict('echo "${| date; }"', cfg({ readOnlyScan: true }), CWD)?.decision).toBe('refused');
+  });
+});
+
+describe('GWP-737 AC4: the existing refusals keep their rule', () => {
+  it.each(['echo $(ssh h ls)', 'echo ${| ssh h ls; }', 'x=${ ssh h ls; }'])('%j', (line) => {
+    const v = judge737(line);
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('off_workstation');
+  });
+
+  it('a line an arithmetic rule refuses keeps the arithmetic message', () => {
+    const v = judge737(`echo "\${s:0:'a[\${ id; }]'}"`);
+    expect(v.rule).toBe('loads_code');
+    expect(v.reason).toContain('arithmetic text');
+  });
+});
+
+describe('GWP-737: data and parameter expansions stay as they are', () => {
+  it.each([
+    "echo '${ ssh h; }'",
+    'echo "\\${ ssh h; }"',
+    'echo $\\{ x; }',
+    'echo ${X}',
+    'echo ${X:-default}',
+    'echo ${#a}',
+    'echo ${a[@]}',
+    's=abc; echo ${s:0:2}',
+    'echo "${{ secrets.X }}"',
+    '# ${ ssh h; }',
+    'echo ok # ${ ssh h; }',
+  ])('%j is allowed', (line) => {
+    expect(judge737(line).decision).toBe('allowed');
+  });
+
+  it('parseShellLine records the form where bash runs it, also when read leniently', () => {
+    expect(parseShellLine('echo ${ date; }').shellSub).toBe('${ cmd; }');
+    expect(parseShellLine('echo "${| date; }"').shellSub).toBe('${| cmd; }');
+    expect(parseShellLine('echo $(echo ${ date; })').shellSub).toBe('${ cmd; }');
+    expect(parseShellLine('echo ${ date; }', { lenient: true }).shellSub).toBe('${ cmd; }');
+    expect(parseShellLine("echo '${ date; }'").shellSub).toBeNull();
+    expect(parseShellLine('echo ${X:-y}').shellSub).toBeNull();
+  });
+});
+
+/** The glued-name rows of the design, each with `export` and through every builtin of the family. */
+const GLUED_FORMS = [
+  'export y= GIT_CONFIG_COUNT`:`=5',
+  'declare GIT_CONFIG_COUNT${X}"="6',
+  'export ${X}GIT_CONFIG_COUNT=5',
+  'export "${X}GIT_CONFIG_COUNT=5"',
+  'export GIT_CONFIG_COUNT$X=5',
+  'export GIT_CONFIG_COUNT$(:)=5',
+  'export GIT_CONFIG_COUNT${ :; }=5',
+  'export GIT_CONFIG_COUNT${|:; }=5',
+  'export GIT_CONF${X}IG_COUNT=5',
+  'E==; export GIT_CONFIG_COUNT${E}5',
+  'export GIT_CONFIG_COUNT${X:-=}5',
+  "export GIT_CONFIG_COUNT'='$X",
+  'export GIT_CONFIG_COUNT{,}=5',
+  'export {GIT_CONFIG_COUNT,y}=5',
+  'export GIT_CONFIG_COU{N,}T=5',
+  'export {x=1,GIT_CONFIG_COUNT=5}',
+  'export GIT_CONFIG_COUN?=5',
+  'export GIT_CONFIG_COUNT*',
+  "S=' '; export ${Y}a=1${S}GIT_CONFIG_COUNT=5",
+  'S=\' \'; export "a"=1${S}GIT_CONFIG_COUNT=5',
+  'export GIT_CONFIG_COUNT`:`+=5',
+  'export -- GIT_CONFIG_COUNT${X}=5',
+];
+const GLUED_BUILTINS: Array<(f: string) => string> = [
+  (f) => f,
+  (f) => f.replace(/\b(export|declare)\b/, 'declare'),
+  (f) => f.replace(/\b(export|declare)\b/, 'declare -x'),
+  (f) => f.replace(/\b(export|declare)\b/, 'typeset'),
+  (f) => f.replace(/\b(export|declare)\b/, 'readonly'),
+  (f) => `f() { ${f.replace(/\b(export|declare)\b/, 'local')}; }`,
+  (f) => f.replace(/\b(export|declare)\b/, 'command export'),
+  (f) => f.replace(/\b(export|declare)\b/, 'eval export'),
+];
+
+describe('GWP-737 AC5: a protected name glued to an expansion in a declare-family argument', () => {
+  const lines = [...new Set(GLUED_FORMS.flatMap((f) => GLUED_BUILTINS.map((b) => b(f))))].flatMap((l) => [
+    l,
+    `( ${l} )`,
+    `true && ${l}`,
+  ]);
+  it.each(lines)('%j is refused', (line) => {
+    const v = judge737(line);
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('loads_code');
+  });
+
+  it('export -n y with a glued name after it is refused', () => {
+    expect(judge737('export -n y GIT_CONFIG_COUNT${X}=5').rule).toBe('loads_code');
+  });
+
+  it('builtin export with a glued name is refused', () => {
+    expect(judge737('builtin export ${X}GIT_CONFIG_COUNT=5').decision).toBe('refused');
+  });
+
+  it('the reason names the builtin and the name, never the value', () => {
+    const v = judge737('export y= GIT_CONFIG_COUNT`:`=secret-token-5');
+    expect(v.reason).toContain('`export`');
+    expect(v.reason).toContain('GIT_CONFIG_COUNT');
+    expect(v.reason).not.toContain('secret-token');
+  });
+
+  const NAMES = [
+    'GIT_CONFIG_PARAMETERS',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_KEY_0',
+    'GIT_CONFIG_VALUE_0',
+    'GIT_EXEC_PATH',
+    'GIT_TEMPLATE_DIR',
+  ];
+  it.each(
+    NAMES.flatMap((n) => [
+      `export \${X}${n}=v`,
+      `declare ${n}\${X}"="v`,
+      `export ${n}\`:\`=v`,
+      `typeset ${n}$(:)=v`,
+      `f() { local ${n}\${X}=v; }`,
+      `readonly ${n}$X=v`,
+    ]),
+  )('every protected name: %j is refused', (line) => {
+    const v = judge737(line);
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('loads_code');
+  });
+
+  it('a family name is reported with its number left open', () => {
+    expect(judge737('export GIT_CONFIG_KEY_${N}=core.pager').reason).toContain('GIT_CONFIG_KEY_<n>');
+  });
+
+  it.each([
+    'printf -v GIT_CONFIG_COUNT${X} 5',
+    'printf -vGIT_CONFIG_COUNT${X} 5',
+    'read GIT_CONFIG_COUNT${X} <<< 5',
+    'read -r GIT_CONFIG_KEY_`:`0 <<< 5',
+    'mapfile GIT_CONFIG_VALUE_$N < /dev/null',
+    'getopts ab GIT_CONFIG_COUNT$X',
+    'for GIT_CONFIG_COUNT$X in 1; do :; done',
+    'declare -n r=GIT_CONFIG_COUNT${X}',
+    'env GIT_CONFIG_COUNT${X}=5 git status',
+  ])('the other writers of a name: %j is refused', (line) => {
+    expect(judge737(line).decision).toBe('refused');
+  });
+
+  it.each([
+    'export GIT_CONFIG_COUNT"="5',
+    'export GIT_CONFIG_COUNT\\=5',
+    "export $'GIT_CONFIG_COUNT\\x3d5'",
+    'export "GIT_CONFIG_COUNT"=5',
+  ])('a quoted `=` without an expansion stays refused: %j', (line) => {
+    expect(judge737(line).rule).toBe('loads_code');
+  });
+
+  it('an assignment word as written is not split by bash: the new reason is not given', () => {
+    const v = judge737("S=' '; export a=1${S}GIT_CONFIG_COUNT=5");
+    expect(v.reason ?? '').not.toContain('builds the name');
+  });
+});
+
+describe('GWP-737 AC6: normal use stays allowed', () => {
+  it.each([
+    'export A=$B',
+    'export "$NAME=1"',
+    'declare -i n=5',
+    'echo ${X:-default}',
+    'echo ${#a}',
+    'export PATH="$PATH:/x"',
+    'declare -A m; m[$k]=1',
+    'f() { local "${1}"; }',
+    'export "${prefix}_count=0"',
+    'export {a=1,b=2}',
+    'export GIT_CONFIG_KEY_x${X}=v',
+    'read -r line',
+    'read -r -p "Enter $X name" v',
+    'printf -v out "%s" "$x"',
+    'for f in *.txt; do echo "$f"; done',
+    'export -n A',
+  ])('%j is allowed', (line) => {
+    expect(judge737(line).decision).toBe('allowed');
+  });
+});
+
+describe('GWP-737: the protected names built from one list answer as before', () => {
+  const OLD =
+    /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)$/;
+  it.each([
+    'GIT_CONFIG_PARAMETERS',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_KEY_0',
+    'GIT_CONFIG_KEY_12',
+    'GIT_CONFIG_VALUE_3',
+    'GIT_EXEC_PATH',
+    'GIT_TEMPLATE_DIR',
+    'GIT_CONFIG_KEY_',
+    'GIT_CONFIG_KEY_x',
+    'GIT_CONFIG_COUNTX',
+    'XGIT_CONFIG_COUNT',
+    'GIT_CONFIG',
+    'GIT_DIR',
+  ])('%s', (name) => {
+    expect(judge737(`export ${name}=1`).decision).toBe(OLD.test(name) ? 'refused' : 'allowed');
+  });
+
+  it.each([
+    ['read GIT_CONFIG_KEY_3', true],
+    ['read GIT_CONFIG_KEY_x', false],
+    ['read GIT_EXEC_PATH', false],
+  ])('session names: %j', (line, refused) => {
+    expect(judge737(line).decision).toBe(refused ? 'refused' : 'allowed');
+  });
+});
+
+describe('GWP-737: a newline right after && or || keeps the [[ ]] operand checks', () => {
+  const forms = [
+    "[[ x &&\n 1 -eq 'a[CMD]' ]]",
+    "[[ x ||\n 1 -eq 'a[CMD]' ]]",
+    "[[ x &&\n\n 1 -eq 'a[CMD]' ]]",
+    "[[ x &&\n# c\n 1 -eq 'a[CMD]' ]]",
+    "[[ x &&\n 'a[CMD]' -eq 1 ]]",
+  ];
+  it.each(
+    forms.flatMap((f) => ['$(id)', '`id`', '${ id; }', '${| id; }'].map((s) => f.replaceAll('CMD', s))),
+  )('%j is refused as arithmetic text', (line) => {
+    const v = judge737(line);
+    expect(v.rule).toBe('loads_code');
+    expect(v.reason).toContain('arithmetic text');
+  });
+
+  it.each(['[[ -n x &&\n 1 -eq 1 ]]', '[[ -n x &&\n $n -eq 2 ]]', 'true &&\necho ok', 'true ||\necho ok'])(
+    '%j is judged like the same line without the newline',
+    (line) => {
+      const one = judge737(line.replace('\n', ' '));
+      const v = judge737(line);
+      expect(v.decision).toBe(one.decision);
+      expect(v.rule).toBe(one.rule);
+    },
+  );
+
+  it.each(['[[ -n x ]] &&\n[[ $n -eq 2 ]]', 'true &&\necho ok'])('%j is allowed', (line) => {
+    expect(judge737(line).decision).toBe('allowed');
   });
 });

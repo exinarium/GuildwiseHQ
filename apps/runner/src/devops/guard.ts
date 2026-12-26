@@ -245,7 +245,15 @@ export interface ParsedShellLine {
   compound: boolean;
   /** GWP-641: the line has a pipe or a background `&` (their parts were wrapped in scopes of their own). */
   wrapped?: boolean;
+  /**
+   * GWP-737: the first bash 5.3 command substitution in the current shell (`${ cmd; }`, `${| cmd; }`) read live on the
+   * line, in every mode (also lenient). The guard does not read the command inside it.
+   */
+  shellSub?: CurrentShellSub | null;
 }
+
+/** GWP-737: the two forms of bash 5.3's command substitution in the current shell. */
+type CurrentShellSub = '${ cmd; }' | '${| cmd; }';
 
 /**
  * Shell reserved words that only introduce what follows at command position: dropped, the next word is the command.
@@ -588,6 +596,7 @@ function lexShell(
       error: lenient ? null : 'too many nested substitutions',
       compound: true,
       wrapped: false,
+      shellSub: null,
       end: text.length,
     };
   const segs: ShellSegment[] = [];
@@ -596,6 +605,11 @@ function lexShell(
   let wrapped = false;
   const fail = (what: string) => {
     if (!lenient && error === null) error = what;
+  };
+  let shellSub: CurrentShellSub | null = null;
+  /** GWP-737: records `${ cmd; }` / `${| cmd; }` opening at `i`, whether or not the reading is lenient. */
+  const sawShellSub = (i: number) => {
+    shellSub ??= currentShellSubAt(text, i);
   };
   let words: string[] = [];
   let redirects: string[] = [];
@@ -870,6 +884,7 @@ function lexShell(
   /** `$(`, `<(` or `>(` with `(` at `open`: records the inner command line, returns the index of its `)`. */
   const readSub = (open: number): number => {
     const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat, arithCommand);
+    shellSub ??= inner.shellSub ?? null;
     const body = text.slice(open + 1, inner.end);
     // GWP-726: `$(( E ))` is arithmetic expansion when bash reads it so (and the lexer and a plain count of the
     // parentheses agree where it ends): only the command texts inside it are judged, each as the line `: piece`
@@ -931,6 +946,7 @@ function lexShell(
         j = readTick(j);
         continue;
       }
+      if (ch === '$') sawShellSub(j);
       if (ch === '$' && text[j + 1] === '(') {
         j = readSub(j + 1);
         continue;
@@ -1011,7 +1027,10 @@ function lexShell(
         i = e;
       } else {
         if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
-        if (c === '$') readDollarArith(i);
+        if (c === '$') {
+          sawShellSub(i);
+          readDollarArith(i);
+        }
         cur += c;
         raw += c;
       }
@@ -1033,6 +1052,8 @@ function lexShell(
         if (q2) {
           if (q2 === '"' && ((ch === '$' && text[j + 1] === '(') || ch === '`'))
             fail('a command substitution in a case pattern');
+          // GWP-737: `${ cmd; }` / `${| cmd; }` runs in double quotes too
+          if (q2 === '"' && ch === '$') sawShellSub(j);
           if (ch === q2) q2 = null;
           else if (q2 === '"' && ch === '\\') j++;
           continue;
@@ -1041,6 +1062,7 @@ function lexShell(
         else if (ch === "'" || ch === '"') q2 = ch;
         else if ((ch === '$' && text[j + 1] === '(') || ch === '`')
           fail('a command substitution in a case pattern');
+        else if (ch === '$') sawShellSub(j);
         else if (ch === '(') d++;
         else if (ch === ')') {
           if (d === 0) break;
@@ -1104,6 +1126,8 @@ function lexShell(
       i = (nl < 0 ? text.length : nl) - 1;
       continue;
     }
+    // GWP-737: `${ cmd; }` / `${| cmd; }` (also across `\` + newline); the rest of the word is read as today
+    if (c === '$') sawShellSub(i);
     if (c === '$' && text[i + 1] === '(') {
       const e = readSub(i + 1);
       take(i, e);
@@ -1199,7 +1223,7 @@ function lexShell(
         endArith();
         endElem();
         if (cases.length > 0) fail('an unterminated case');
-        return { segments: segs, error, compound, wrapped, end: i };
+        return { segments: segs, error, compound, wrapped, shellSub, end: i };
       }
       fail('an unbalanced )');
       endSeg();
@@ -1207,6 +1231,11 @@ function lexShell(
     }
     if (c === '\n') {
       endSeg();
+      // GWP-737: a newline right after `&&` or `||` continues the list (also over blank lines and comments)
+      if (opBefore === '&&' || opBefore === '||') {
+        if (pending.length > 0) i = readBodies(i);
+        continue;
+      }
       endElem();
       listStart = segs.length;
       opBefore = ';';
@@ -1370,7 +1399,7 @@ function lexShell(
   if (nested) fail('an unterminated $(');
   if (scopes.length > 0) fail('an unbalanced (');
   if (cases.length > 0) fail('an unterminated case');
-  return { segments: segs, error, compound, wrapped, end: text.length };
+  return { segments: segs, error, compound, wrapped, shellSub, end: text.length };
 }
 
 /**
@@ -1383,7 +1412,7 @@ export function parseShellLine(
   line: string,
   opts: { lenient?: boolean; flat?: boolean; arithCommand?: boolean } = {},
 ): ParsedShellLine {
-  const { segments, error, compound, wrapped } = lexShell(
+  const { segments, error, compound, wrapped, shellSub } = lexShell(
     line,
     0,
     false,
@@ -1392,7 +1421,7 @@ export function parseShellLine(
     opts.flat === true,
     opts.arithCommand === true,
   );
-  return { segments, error, compound, wrapped };
+  return { segments, error, compound, wrapped, shellSub };
 }
 
 /** Splits a command line into simple commands at `;`, `&&`, `||`, `|`, `&` and newlines (quotes and escapes respected). */
@@ -3150,8 +3179,32 @@ function subscriptRunsCode(text: string): boolean {
  * `${| cmd; }` (a `${` followed by a blank, a newline or `|`). A parameter expansion (`${x}`, `${#a[@]}`) is not one.
  */
 const substitutionAt = (t: string, i: number): boolean =>
-  t[i] === '`' ||
-  (t[i] === '$' && (t[i + 1] === '(' || (t[i + 1] === '{' && /^[ \t\n|]$/.test(t[i + 2] ?? ''))));
+  t[i] === '`' || (t[i] === '$' && t[i + 1] === '(') || currentShellSubAt(t, i) !== null;
+
+/**
+ * GWP-737: bash 5.3's command substitution in the current shell opens at `i` (the `$`): `${` and a space, tab, newline
+ * or `|` (`${ cmd; }`, `${| cmd; }`). Line continuations (`\` + newline) between the characters are skipped, as bash
+ * removes them first. Null when no such form opens at `i`.
+ */
+function currentShellSubAt(t: string, i: number): CurrentShellSub | null {
+  if (t[i] !== '$') return null;
+  let j = i + 1;
+  while (t[j] === '\\' && t[j + 1] === '\n') j += 2;
+  if (t[j] !== '{') return null;
+  j++;
+  while (t[j] === '\\' && t[j + 1] === '\n') j += 2;
+  const c = t[j];
+  if (c === '|') return '${| cmd; }';
+  return c === ' ' || c === '\t' || c === '\n' ? '${ cmd; }' : null;
+}
+
+/** GWP-737: bash 5.3 runs the command inside `${ cmd; }` / `${| cmd; }`; the guard does not read it. */
+const currentShellSubRefusal = (form: CurrentShellSub): GuardVerdict =>
+  loadsCode(
+    `\`${form}\` (bash 5.3 command substitution in the current shell)`,
+    'runs a command the DevOps guard does not read',
+    'Write it as `$(cmd)` instead.',
+  );
 
 /** GWP-735: `t` holds a command substitution anywhere (every UTF-16 index, as `substitutionAt` reads them). */
 function holdsSubstitution(t: string): boolean {
@@ -5741,9 +5794,22 @@ function plainSsh(text: string): boolean {
 /** GWP-692: variables whose value a program runs as a command (a pager, an editor, an askpass, git's ssh or diff). */
 const COMMAND_VARS =
   /^(PAGER|MANPAGER|SYSTEMD_PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|LESSOPEN|LESSCLOSE|GIT_SSH_COMMAND|GIT_SSH)$/;
+/**
+ * GWP-692/737: the names of the plain-assignment rule. `n` marks a numbered family (`GIT_CONFIG_KEY_<digits>`),
+ * `session` the variables the runner gives a DevOps session its git settings through.
+ */
+const GIT_LOAD_NAMES: ReadonlyArray<{ stem: string; n?: true; session?: true }> = [
+  { stem: 'GIT_CONFIG_PARAMETERS' },
+  { stem: 'GIT_CONFIG_COUNT', session: true },
+  { stem: 'GIT_CONFIG_KEY_', n: true, session: true },
+  { stem: 'GIT_CONFIG_VALUE_', n: true, session: true },
+  { stem: 'GIT_EXEC_PATH' },
+  { stem: 'GIT_TEMPLATE_DIR' },
+];
+const namesRegex = (names: typeof GIT_LOAD_NAMES): RegExp =>
+  new RegExp(`^(${names.map((e) => (e.n ? `${e.stem}\\d+` : e.stem)).join('|')})$`);
 /** GWP-692: variables that point git at programs or settings the guard cannot read on this line. */
-const GIT_LOAD_VARS =
-  /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)$/;
+const GIT_LOAD_VARS = namesRegex(GIT_LOAD_NAMES);
 
 /**
  * GWP-692 (7.2): `PAGER='ssh h' git log`, `export GIT_SSH_COMMAND='ssh h ls'`: the value of a command-valued variable is
@@ -5778,21 +5844,237 @@ function exportedCommandVars(
   offset: number,
   c: Ctx,
 ): GuardVerdict | null {
-  if (!/^(export|declare|typeset|local|readonly)$/.test(baseName(words[0] ?? ''))) return null;
+  const cmd = baseName(words[0] ?? '');
+  if (!/^(export|declare|typeset|local|readonly)$/.test(cmd)) return null;
   for (let i = 1; i < words.length; i++) {
     const a = words[i] as string;
-    if (!isAssign(a)) continue;
-    const r = commandVarRefusal(a, c, seg.dyn?.[offset + i] === true) ?? gitLoadVarRefusal(a);
-    if (r) return r;
+    if (isAssign(a)) {
+      const r = commandVarRefusal(a, c, seg.dyn?.[offset + i] === true) ?? gitLoadVarRefusal(a);
+      if (r) return r;
+    }
+    // GWP-737: a word that is not an assignment as written is expanded and split by bash first
+    const g = gluedNameRefusal(cmd, rawWordAt(seg, offset + i), a, 'assign', GIT_LOAD_NAMES);
+    if (g) return g;
   }
   return null;
+}
+
+/** GWP-737: a word that is an assignment as written (`NAME=`, `NAME+=`, `NAME[sub]=`): its name is literal. */
+const RAW_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
+
+/** GWP-737: a word as literal text and holes (an expansion, a pattern or a brace expansion: any text). */
+type Piece = { lit: string } | { hole: true };
+
+/**
+ * GWP-737: reads a word as written into literal pieces and holes. Quotes are removed (quoted text is literal, also a
+ * quoted `=`), `$'…'` is decoded; `$X`, `${…}`, `$(…)`, `$[…]`, backticks, unquoted `*`, `?`, `[`, `]`, `{`, `}`, and a
+ * `,` or `=` inside an unquoted brace group are holes. What it cannot close is a hole to the end (fail closed).
+ */
+function wordPieces(w: string): Piece[] {
+  const out: Piece[] = [];
+  let lit = '';
+  const hole = () => {
+    if (lit !== '') out.push({ lit });
+    lit = '';
+    out.push({ hole: true });
+  };
+  /** A `$` expansion at `i`: returns the index of its last character, or -1 when `$` is literal there. */
+  const dollar = (i: number): number => {
+    const n = w[i + 1] ?? '';
+    if (n === '(') return matchClose(w, i + 1, '(', ')');
+    if (n === '{') return matchClose(w, i + 1, '{', '}');
+    if (n === '[') return matchClose(w, i + 1, '[', ']');
+    if (/[A-Za-z_]/.test(n)) {
+      let j = i + 1;
+      while (/\w/.test(w[j + 1] ?? '')) j++;
+      return j;
+    }
+    if (/[0-9@*#?$!-]/.test(n)) return i + 1;
+    // `$` + `\` + newline: bash removes the continuation first
+    if (n === '\\' && w[i + 2] === '\n') return currentShellSubAt(w, i) !== null ? w.length : -1;
+    return -1;
+  };
+  const tick = (i: number): number => {
+    let j = i + 1;
+    for (; j < w.length && w[j] !== '`'; j++) if (w[j] === '\\') j++;
+    return j;
+  };
+  let brace = 0;
+  for (let i = 0; i < w.length; i++) {
+    const ch = w[i] as string;
+    if (ch === '\\') {
+      if (w[i + 1] !== '\n') lit += w[i + 1] ?? '';
+      i++;
+    } else if (ch === "'") {
+      const e = w.indexOf("'", i + 1);
+      if (e < 0) return [...out, ...(lit ? [{ lit }] : []), { hole: true }];
+      lit += w.slice(i + 1, e);
+      i = e;
+    } else if (ch === '$' && w[i + 1] === "'") {
+      let j = i + 2;
+      for (; j < w.length && w[j] !== "'"; j++) if (w[j] === '\\') j++;
+      lit += decodeEscapes(w.slice(i + 2, j), 'ansi-c');
+      i = j;
+    } else if (ch === '"' || (ch === '$' && w[i + 1] === '"')) {
+      let j = ch === '$' ? i + 2 : i + 1;
+      for (; j < w.length && w[j] !== '"'; j++) {
+        const d = w[j] as string;
+        if (d === '\\' && /[$`"\\\n]/.test(w[j + 1] ?? '')) {
+          if (w[j + 1] !== '\n') lit += w[j + 1];
+          j++;
+        } else if (d === '$' && dollar(j) >= 0) {
+          hole();
+          j = dollar(j);
+        } else if (d === '`') {
+          hole();
+          j = tick(j);
+        } else lit += d;
+      }
+      i = j;
+    } else if (ch === '$' && dollar(i) >= 0) {
+      hole();
+      i = dollar(i);
+    } else if (ch === '`') {
+      hole();
+      i = tick(i);
+    } else if ('*?[]'.includes(ch)) hole();
+    else if (ch === '{') {
+      brace++;
+      hole();
+    } else if (ch === '}') {
+      if (brace > 0) brace--;
+      hole();
+    } else if (brace > 0 && (ch === ',' || ch === '=')) hole();
+    else lit += ch;
+  }
+  if (lit !== '') out.push({ lit });
+  return out;
+}
+
+/** GWP-737: a glob token: one literal character, one digit, or a run (maybe empty) of any characters or of digits. */
+type Tok = { kind: 'lit'; c: string } | { kind: 'digit' } | { kind: 'any' } | { kind: 'digits' };
+const isRun = (t: Tok): boolean => t.kind === 'any' || t.kind === 'digits';
+const isDigit = (t: Tok): boolean => t.kind === 'digit' || (t.kind === 'lit' && /[0-9]/.test(t.c));
+/** One character both tokens can match. */
+const overlap = (a: Tok, b: Tok): boolean =>
+  a.kind === 'any' ||
+  b.kind === 'any' ||
+  (a.kind === 'lit' && b.kind === 'lit' ? a.c === b.c : isDigit(a) && isDigit(b));
+
+/** GWP-737: is there a text both globs match? */
+function globsMeet(a: readonly Tok[], b: readonly Tok[]): boolean {
+  const seen = new Map<number, boolean>();
+  const meet = (i: number, j: number): boolean => {
+    const key = i * (b.length + 1) + j;
+    const known = seen.get(key);
+    if (known !== undefined) return known;
+    seen.set(key, false);
+    const x = a[i];
+    const y = b[j];
+    let r = false;
+    if (x === undefined && y === undefined) r = true;
+    else if (
+      x !== undefined &&
+      isRun(x) &&
+      (meet(i + 1, j) || (y !== undefined && !isRun(y) && overlap(x, y) && meet(i, j + 1)))
+    )
+      r = true;
+    else if (
+      y !== undefined &&
+      isRun(y) &&
+      (meet(i, j + 1) || (x !== undefined && !isRun(x) && overlap(x, y) && meet(i + 1, j)))
+    )
+      r = true;
+    else if (x !== undefined && y !== undefined && !isRun(x) && !isRun(y))
+      r = overlap(x, y) && meet(i + 1, j + 1);
+    seen.set(key, r);
+    return r;
+  };
+  return meet(0, 0);
+}
+
+/** GWP-737: the glob of a protected name; a numbered family is its stem then one or more digits. */
+const nameGlob = (e: (typeof GIT_LOAD_NAMES)[number]): Tok[] => [
+  ...[...e.stem].map((c): Tok => ({ kind: 'lit', c })),
+  ...(e.n ? [{ kind: 'digit' } as Tok, { kind: 'digits' } as Tok] : []),
+];
+const nameLabel = (e: (typeof GIT_LOAD_NAMES)[number]): string => (e.n ? `${e.stem}<n>` : e.stem);
+
+/**
+ * GWP-737: can bash make a protected name out of these pieces? A word bash makes from them starts at the start or at a
+ * hole (word splitting), and ends at the cut (the first literal `=`, in `assign` mode) or at a hole (the hole can supply
+ * the `=`). Returns the name, or null. Only windows with a literal letter count (`"$NAME=1"` stays allowed).
+ */
+function gluedProtectedName(
+  pieces: readonly Piece[],
+  mode: 'assign' | 'name',
+  names: typeof GIT_LOAD_NAMES,
+): string | null {
+  if (!pieces.some((p) => 'hole' in p)) return null; // no hole: the cooked word is exact, the existing rule sees it
+  if (pieces.length > 64) return nameLabel(names[0] as (typeof GIT_LOAD_NAMES)[number]); // fail closed
+  const hitOf = (glob: Tok[]) => {
+    const e = names.find((n) => globsMeet(glob, nameGlob(n)));
+    return e ? nameLabel(e) : null;
+  };
+  const starts = [0, ...pieces.flatMap((p, k) => ('hole' in p ? [k] : []))];
+  for (const s of starts) {
+    const fromHole = 'hole' in (pieces[s] as Piece);
+    let glob: Tok[] = fromHole ? [{ kind: 'any' }] : [];
+    let letters = false;
+    for (let k = fromHole ? s + 1 : s; k <= pieces.length; k++) {
+      const p = pieces[k];
+      if (p === undefined || 'hole' in p) {
+        const window: Tok[] = p === undefined ? glob : [...glob, { kind: 'any' }];
+        const hit = letters ? hitOf(window) : null;
+        if (hit) return hit;
+        if (p === undefined) break;
+        glob = window;
+        continue;
+      }
+      const cut = mode === 'assign' ? p.lit.indexOf('=') : -1;
+      const text = cut >= 0 ? p.lit.slice(0, cut) : p.lit;
+      glob = [...glob, ...[...text].map((c): Tok => ({ kind: 'lit', c }))];
+      letters ||= /[A-Za-z_]/.test(text); // digits alone do not count (`{a=1,b=2}` stays allowed)
+      if (cut >= 0) {
+        const hit = letters ? hitOf(glob) : null;
+        if (hit) return hit;
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * GWP-737: an argument of `cmd` from which bash can make a protected name together with an expansion
+ * (``export y= GIT_CONFIG_COUNT`:`=5``, `declare GIT_CONFIG_COUNT${X}"="6`). The guard decides on the word as written
+ * (`raw`; the cooked word when the raw words are not aligned): an assignment word as written is not split by bash and
+ * is judged by the plain-assignment rule.
+ */
+function gluedNameRefusal(
+  cmd: string,
+  raw: string | null,
+  cooked: string,
+  mode: 'assign' | 'name',
+  names: typeof GIT_LOAD_NAMES,
+): GuardVerdict | null {
+  const w = raw ?? cooked;
+  if (mode === 'assign' && RAW_ASSIGN.test(w)) return null;
+  const name = gluedProtectedName(wordPieces(w), mode, names);
+  return name === null
+    ? null
+    : loadsCode(
+        `An argument of \`${cmd}\` builds the name ${name} from text next to an expansion`,
+        'which sets a git variable this session depends on',
+        `Set it on its own as \`${name}=…\` if it is really needed, or pick another name.`,
+      );
 }
 
 /**
  * GWP-692: the variables through which the runner gives a DevOps session its git settings (such as the push
  * protection). Emptying, unsetting or replacing them takes those settings away.
  */
-const GIT_SESSION_VARS = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/;
+const GIT_SESSION_VARS = namesRegex(GIT_LOAD_NAMES.filter((e) => e.session));
 
 /** GWP-692: `${GIT_CONFIG_COUNT:=0}`, `${GIT_CONFIG_KEY_0=x}`: an expansion that sets one of them. */
 const GIT_SESSION_DEFAULT = /\$\{(GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+))(\[[^\]]*\])?:?=/;
@@ -5862,7 +6144,43 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
       .map((a) => a.slice(a.indexOf('=') + 1))
       .find((v) => GIT_SESSION_VARS.test(plain(v)));
   if (target !== undefined) return gitSessionDropped(plain(target), `\`${cmd}\` into`);
-  return gitSessionArithArgs(cmd, args, seg) ?? arithCodeArgs(cmd, args, seg);
+  return (
+    gluedNameArgs(cmd, args, seg) ?? gitSessionArithArgs(cmd, args, seg) ?? arithCodeArgs(cmd, args, seg)
+  );
+}
+
+/**
+ * GWP-737: the names `gitSessionWriter` reads (`read`, `mapfile`, `readarray`, `getopts` arguments, the `printf -v`
+ * name, a `for`/`select` variable, a `declare -n` target) when bash can make a session variable out of them together
+ * with an expansion (`read GIT_CONFIG_COUNT${X}`). `args` start after the command word.
+ */
+function gluedNameArgs(cmd: string, args: readonly string[], seg: MaybeShellSegment): GuardVerdict | null {
+  const session = GIT_LOAD_NAMES.filter((e) => e.session);
+  const at = (k: number) => rawWordAt(seg, seg.words.length - args.length + k);
+  /** The names to check: the argument index and the text of the name in it. */
+  const names: Array<[number, string]> = [];
+  const word = (k: number) => at(k) ?? (args[k] as string);
+  if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray' || cmd === 'getopts')
+    for (let k = 0; k < args.length; k++) names.push([k, word(k)]);
+  else if ((cmd === 'for' || cmd === 'select') && args.length > 0) names.push([0, word(0)]);
+  else if (cmd === 'printf')
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k] as string;
+      if (a === '-v' && k + 1 < args.length) names.push([k + 1, word(k + 1)]);
+      else if (a.startsWith('-v')) names.push([k, word(k).replace(/^-v/, '')]); // `printf -vNAME`
+      if (!a.startsWith('-')) break;
+    }
+  else if (/^(declare|typeset|local|readonly)$/.test(cmd) && args.some((a) => /^-[a-zA-Z]*n/.test(a)))
+    for (let k = 0; k < args.length; k++) {
+      // `declare -n r=GIT_CONFIG_COUNT${X}`: the target after the `=`
+      const w = word(k);
+      if (RAW_ASSIGN.test(w)) names.push([k, w.slice(w.indexOf('=') + 1)]);
+    }
+  for (const [k, text] of names) {
+    const r = gluedNameRefusal(cmd, text, args[k] as string, 'name', session);
+    if (r) return r;
+  }
+  return null;
 }
 
 /** GWP-723: an arithmetic write: `=`, `op=` (not `==`, `!=`, `<=`, `>=`), `++` or `--` right after the target. */
@@ -7390,7 +7708,10 @@ function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
   const parsed = parseShellLine(line, { lenient, flat: c.flatOnly === true, arithCommand });
   if (parsed.error) return refuse('shell_syntax', shellSyntaxText(parsed.error));
   const v = judgeParsed(line, parsed, c, lenient);
-  if (v.decision === 'refused' || !parsed.wrapped || c.flatOnly) return v;
+  if (v.decision === 'refused') return v;
+  // GWP-737: after the other rules, so a line they refuse keeps their reason
+  if (parsed.shellSub) return currentShellSubRefusal(parsed.shellSub);
+  if (!parsed.wrapped || c.flatOnly) return v;
   // GWP-641: a `cd` in a pipe part or a background job does not move the commands after it; the line is also judged as
   // if it did, so no line is judged more leniently than before. Everything inside the flat pass is judged flat only.
   const flat = judgeParsed(
@@ -8460,6 +8781,7 @@ export function scanVerdict(command: string, cfg: GuardConfig, cwd: string, _dep
   if (hidden) return refuseScan(`${hidden}`);
   const parsed = parseShellLine(command);
   if (parsed.error) return refuseScan(`A line the guard cannot read (${parsed.error})`);
+  if (parsed.shellSub) return refuseScan(`A bash 5.3 \`${parsed.shellSub}\` command substitution`);
   if (parsed.compound)
     return refuseScan('A subshell, group or shell keyword (( ), { }, if, for, while, case)');
   for (const seg of parsed.segments) {
