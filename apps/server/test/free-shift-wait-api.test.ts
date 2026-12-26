@@ -70,7 +70,9 @@ async function devopsRequest(summary: string): Promise<string> {
 }
 
 /** A blocking question about a new card, routed to `routedTo`. */
-async function question(routedTo: 'agent' | 'manager' = 'agent'): Promise<{ itemId: string; cardId: string }> {
+async function question(
+  routedTo: 'agent' | 'manager' = 'agent',
+): Promise<{ itemId: string; cardId: string }> {
   const sam = await w.hire(`Sam ${randomUUID().slice(0, 4)}`, 'builder', 'senior');
   const card = await w.card({ title: `Card ${randomUUID().slice(0, 4)}` });
   const itemId = randomUUID();
@@ -209,7 +211,11 @@ describe('question.status', () => {
     await q(`UPDATE desk_items SET wait_reason='shift_limit', wait_since=$2 WHERE id=$1`, [itemId, since]);
     const waiting = await questionStatus(ctx(), shift);
     // Existing fields unchanged, one key added.
-    expect(waiting).toEqual({ ...before, remainingMs: expect.any(Number), wait: { reason: 'shift_limit', since } });
+    expect(waiting).toEqual({
+      ...before,
+      remainingMs: expect.any(Number),
+      wait: { reason: 'shift_limit', since },
+    });
 
     // Answered: no wait, even with a stale reason.
     await q(`UPDATE desk_items SET status='answered', answer='5 seconds' WHERE id=$1`, [itemId]);
@@ -241,19 +247,21 @@ describe('question.status', () => {
     const card = await w.card({ title: 'Needs DevOps' });
     const shift = await claimingShift(card.id);
     const id = await devopsRequest('Install the toolchain');
-    await q(`UPDATE devops_requests SET card_id=$2, requested_by_id=$3, created_at=$4, status='queued' WHERE id=$1`, [
-      id,
-      card.id,
-      shift.agent_id,
-      w.t.clock.now(),
-    ]);
+    await q(
+      `UPDATE devops_requests SET card_id=$2, requested_by_id=$3, created_at=$4, status='queued' WHERE id=$1`,
+      [id, card.id, shift.agent_id, w.t.clock.now()],
+    );
 
     const before = await questionStatus(ctx(), shift);
     expect(before.state).toBe('open');
     expect(before).not.toHaveProperty('wait');
 
     await q(`UPDATE devops_requests SET wait_reason='shift_limit', wait_since=$2 WHERE id=$1`, [id, since]);
-    expect(await questionStatus(ctx(), shift)).toEqual({ ...before, remainingMs: expect.any(Number), wait: { reason: 'shift_limit', since } });
+    expect(await questionStatus(ctx(), shift)).toEqual({
+      ...before,
+      remainingMs: expect.any(Number),
+      wait: { reason: 'shift_limit', since },
+    });
 
     await q(`UPDATE devops_requests SET status='running' WHERE id=$1`, [id]);
     expect(await questionStatus(ctx(), shift)).toEqual({ ...before, remainingMs: expect.any(Number) });

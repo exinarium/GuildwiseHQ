@@ -1079,7 +1079,9 @@ async function questionWait(
     const w = s.state === 'open' ? freeShiftWaitOf(s.wait) : null;
     const key = w ? `${w.reason}|${w.since}` : null;
     if (w && key !== shownWait)
-      ctx.io.out(`The question ${freeShiftWaitSince(utcClock(w.since))}. ${FREE_SHIFT_WAIT_QUESTION_DETAIL}\n`);
+      ctx.io.out(
+        `The question ${freeShiftWaitSince(utcClock(w.since))}. ${FREE_SHIFT_WAIT_QUESTION_DETAIL}\n`,
+      );
     shownWait = key;
     const left = Math.min(waitMs - (now() - started), s.remainingMs);
     // Only the manager's desk can answer (nobody up the chain is available), or time is up: park the card on it.

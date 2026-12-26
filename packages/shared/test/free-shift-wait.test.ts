@@ -37,15 +37,20 @@ describe('free shift wait on the wire', () => {
     expect(BlockedReasonSchema.shape.wait.safeParse(undefined).success).toBe(true);
     expect(DevOpsRequestDtoSchema.shape.wait.safeParse(undefined).success).toBe(true);
     expect(
-      DevOpsRequestDtoSchema.shape.wait.safeParse({ reason: 'shift_limit', since: '2026-12-26T14:05:00.000Z' })
-        .success,
+      DevOpsRequestDtoSchema.shape.wait.safeParse({
+        reason: 'shift_limit',
+        since: '2026-12-26T14:05:00.000Z',
+      }).success,
     ).toBe(true);
     const blocker = CardDetailResponseSchema.shape.blockers.unwrap().element;
     const id = '00000000-0000-4000-8000-000000000001';
     expect(blocker.parse({ deskItemId: id, title: 'Q' })).toEqual({ deskItemId: id, title: 'Q' });
     expect(
-      blocker.parse({ deskItemId: id, title: 'Q', wait: { reason: 'shift_limit', since: '2026-12-26T14:05:00.000Z' } })
-        .wait,
+      blocker.parse({
+        deskItemId: id,
+        title: 'Q',
+        wait: { reason: 'shift_limit', since: '2026-12-26T14:05:00.000Z' },
+      }).wait,
     ).toEqual({ reason: 'shift_limit', since: '2026-12-26T14:05:00.000Z' });
   });
 });

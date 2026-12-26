@@ -270,15 +270,25 @@ describe('aom question --wait', () => {
 describe('aom question --wait: the wait for a free shift', () => {
   const A = '2026-12-26T09:30:00.000Z';
   const B = '2026-12-26T10:05:00.000Z';
-  const open = (wait?: Status['wait']): Status => ({ state: 'open', remainingMs: 600_000, ...(wait ? { wait } : {}) });
+  const open = (wait?: Status['wait']): Status => ({
+    state: 'open',
+    remainingMs: 600_000,
+    ...(wait ? { wait } : {}),
+  });
   const waitA = { reason: 'shift_limit', since: A };
   const answered: Status = { state: 'answered', remainingMs: 600_000, answer: 'Use tabs.' };
-  const SENT = 'Question sent. Waiting for the answer (keep this command running; do not start other work).\n';
+  const SENT =
+    'Question sent. Waiting for the answer (keep this command running; do not start other work).\n';
   const ANSWER = 'Answer: Use tabs.\nContinue with your work.\n';
-  const line = (clock: string) => `The question ${freeShiftWaitSince(clock)}. ${FREE_SHIFT_WAIT_QUESTION_DETAIL}\n`;
-  const waitLines = (out: string[]) => out.join('').split('\n').filter((l) => l.startsWith('The question waits'));
+  const line = (clock: string) =>
+    `The question ${freeShiftWaitSince(clock)}. ${FREE_SHIFT_WAIT_QUESTION_DETAIL}\n`;
+  const waitLines = (out: string[]) =>
+    out
+      .join('')
+      .split('\n')
+      .filter((l) => l.startsWith('The question waits'));
 
-  it('(a) a server that sends no wait: the output is exactly today\'s', async () => {
+  it("(a) a server that sends no wait: the output is exactly today's", async () => {
     const t = await setup([open(), open(), answered]);
     expect(await t.run('question', '--text', 'Tabs or spaces?', '--wait')).toBe(0);
     expect(t.out.join('')).toBe(SENT + ANSWER);

@@ -521,9 +521,9 @@ export function CardDetailView({
 
       {data.baWait && (
         <Callout tone="warning" role="status" data-testid="card-ba-wait" className="mb-4">
-          BA task {freeShiftWaitSince(formatClockTime(data.baWait.since))}. The workstation of the BA
-          is at its shift limit; once the task has waited two minutes, it gets the next free shift before a
-          new card.
+          BA task {freeShiftWaitSince(formatClockTime(data.baWait.since))}. The workstation of the BA is at
+          its shift limit; once the task has waited two minutes, it gets the next free shift before a new
+          card.
         </Callout>
       )}
 

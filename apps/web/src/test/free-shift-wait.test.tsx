@@ -226,7 +226,9 @@ describe('one wording everywhere', () => {
   it("the board's Blocked notice, the BA wait notice and the new places use the shared text", () => {
     wrap(
       <>
-        <BlockedReasonNotice reason={{ deskItemId: ID(30), kind: 'question', title: 'Retry delay?', others: 0, wait: WAIT }} />
+        <BlockedReasonNotice
+          reason={{ deskItemId: ID(30), kind: 'question', title: 'Retry delay?', others: 0, wait: WAIT }}
+        />
         <BaWaitNotice wait={WAIT} />
         <FreeShiftWait wait={WAIT} testId="fsw" />
       </>,
