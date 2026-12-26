@@ -1,0 +1,32 @@
+diff --git a/src/catalog/products.ts b/src/catalog/products.ts
+index c5e3753..455cf91 100644
+--- a/src/catalog/products.ts
++++ b/src/catalog/products.ts
+@@ -19,6 +19,11 @@ export class Catalog {
+     this.bySku.set(product.sku, product);
+   }
+ 
++  /** Takes a product out of the catalogue. False when there is no product with that SKU. */
++  remove(sku: string): boolean {
++    return this.bySku.delete(sku.trim());
++  }
++
+   findBySku(sku: string): Product | undefined {
+     return this.bySku.get(sku.trim());
+   }
+diff --git a/test/catalog.test.ts b/test/catalog.test.ts
+index fcd15e2..9c72303 100644
+--- a/test/catalog.test.ts
++++ b/test/catalog.test.ts
+@@ -39,3 +39,11 @@ test('leaves out inactive products unless asked', () => {
+ test('an empty query matches every active product', () => {
+   assert.equal(searchProducts(products, '  ').length, 3);
+ });
++
++test('removes a product by SKU', () => {
++  const catalog = new Catalog(products);
++  assert.equal(catalog.remove(' TEA-01 '), true);
++  assert.equal(catalog.findBySku('TEA-01'), undefined);
++  assert.equal(catalog.remove('TEA-01'), false);
++  assert.equal(catalog.findBySku('TEA-02')?.name, 'Black tea');
++});

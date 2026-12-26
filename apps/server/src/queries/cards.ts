@@ -1,6 +1,7 @@
 import {
   type ArchiveQuery,
   type ArchiveResponse,
+  type BaWait,
   type BlockedReason,
   type BoardResponse,
   boardColumnsWith,
@@ -15,8 +16,11 @@ import {
   columnFor,
   DESIGN_GATE_REASON_TEXT,
   type DesignGateReason,
+  designApprovalDto,
+  type GroupReservation,
   getStage,
   isBusinessWorkflowKey,
+  type MergeCheckBrief,
   movableStages,
   repoFileUrl,
   type ShiftDto,
@@ -51,10 +55,18 @@ import {
   spendBriefs,
 } from '../costs/index.ts';
 import { escapeLike, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
+import {
+  affinityInForceSql,
+  groupHoldSql,
+  holdReleaseAtSql,
+  ONLINE_WINDOW_MS,
+  stageRoleSql,
+} from '../dispatcher/candidates.ts';
+import { actsAsSql, dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { notFound } from '../errors.ts';
 import { delegationSteps } from '../sessions/delegate-grants.ts';
 import { waitingOnYouByCard } from './desk.ts';
+import { mergeCheckBriefs } from './merge-check.ts';
 import { cardPhaseRef } from './phases.ts';
 import { publicationOfCard } from './research.ts';
 import { startedByMap, subworkflowsPanel, waitingChildren } from './subworkflows.ts';
@@ -202,8 +214,15 @@ export async function toCardDto(ctx: Ctx, c: Row): Promise<CardDto> {
       status: d.status as CardDto['dependencies'][number]['status'],
       stage: d.stage,
       landed: d.landed,
+      ...(d.addedBy ? { addedBy: d.addedBy } : {}),
+      ...(d.addedAt ? { addedAt: iso(d.addedAt) } : {}),
+      kind: d.kind,
     })),
-    designReview: designReviewOf(c, deps),
+    designReview: designReviewOf(
+      c,
+      deps.filter((d) => d.actsAs === 'code'),
+    ),
+    designApproval: designApprovalDto(c.design_approval),
     createdAt: iso(c.created_at) as string,
     updatedAt: iso(c.updated_at) as string,
     finalizedAt: iso(c.finalized_at),
@@ -225,8 +244,11 @@ export function toShiftDto(s: Row): ShiftDto {
     outcome: s.outcome,
     reportOutcome: s.report_outcome,
     runtime: s.runtime,
-    model: s.model,
+    model: s.start_model ?? s.model,
     overflow: s.overflow,
+    effort: s.effort ?? null,
+    startModel: s.start_model ?? null,
+    requestedModel: s.model,
     startedAt: iso(s.started_at) as string,
     endedAt: iso(s.ended_at),
     durationMs: s.duration_ms,
@@ -323,6 +345,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     gateWf && workflowHasDesignGate(gateWf.definition) ? designGateDto(card, manage) : undefined;
   const lastDiff = [...handoffs].reverse().find((h) => h.data?.diffStats);
   const workability = (await cardWorkability(ctx, [card])).get(card.id);
+  const baWait = (await baWaits(ctx, [card.id])).get(card.id);
   const backlogItems = await rows(
     ctx.pool,
     `SELECT b.id, b.title, b.status FROM backlog_item_cards l JOIN backlog_items b ON b.id = l.item_id
@@ -443,7 +466,8 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     blockers: (
       await rows(
         ctx.pool,
-        `SELECT d.id, d.title, d.keep_blocked_until FROM card_blockers b JOIN desk_items d ON d.id = b.desk_item_id
+        `SELECT d.id, d.title, d.keep_blocked_until, d.status, d.routed_to, d.wait_reason, d.wait_since
+           FROM card_blockers b JOIN desk_items d ON d.id = b.desk_item_id
           WHERE b.card_id=$1 AND (d.status='open' OR d.keep_blocked_until IS NOT NULL) ORDER BY d.created_at`,
         [card.id],
       )
@@ -451,6 +475,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
       deskItemId: b.id,
       title: b.title,
       ...(b.keep_blocked_until ? { keepBlockedUntil: b.keep_blocked_until as string } : {}),
+      ...waitOf(questionWaitOf(b)),
     })),
     waitingOnWorkstations: await waitingOnWorkstations(ctx, userId, card.id),
     publication: await publicationOfCard(ctx.pool, card.id),
@@ -459,6 +484,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     needsSplit: await currentNeedsSplitRecord(ctx.pool, card),
     needsSplitTaken: (await needsSplitTaken(ctx.pool, card)).taken,
     canSendToBa: await canSendCardToBa(ctx, ctx.pool, card),
+    ...(baWait ? { baWait } : {}),
     ...((await orgRoleOf(ctx.pool, userId, card.org_id))
       ? {
           spend: (
@@ -472,9 +498,24 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
 }
 
 /**
+ * The wait for a free shift of a desk item (a `desk_items` row): only an open question routed to an agent whose
+ * workstation is at its shift limit waits. The board's Blocked notice, the card page's blockers and `question.status`
+ * all use this one condition.
+ */
+export function questionWaitOf(d: Row): BaWait | undefined {
+  return d.status === 'open' && d.routed_to === 'agent' && d.wait_reason === 'shift_limit' && d.wait_since
+    ? { reason: 'shift_limit', since: new Date(d.wait_since).toISOString() }
+    : undefined;
+}
+
+/** `{ wait }` when there is a wait, else nothing (the key stays absent). */
+const waitOf = (wait: BaWait | undefined): { wait?: BaWait } => (wait ? { wait } : {});
+
+/**
  * What the board cards say beyond workability and back-off (T1): the reason behind "Blocked" (the desk item holding
- * the card), open hygiene findings on the card's repository, and the project's budget when it is at the warning level
- * or beyond. Each map is keyed by card id and holds only cards that have something to say.
+ * the card), the group reservation holding a queued build card for its builder, open hygiene findings on the card's
+ * repository, and the project's budget when it is at the warning level or beyond. Each map is keyed by card id and holds
+ * only cards that have something to say.
  */
 export async function boardNotices(
   ctx: Ctx,
@@ -483,6 +524,8 @@ export async function boardNotices(
   cards: Row[],
 ): Promise<{
   blocked: Map<string, BlockedReason>;
+  reserved: Map<string, GroupReservation>;
+  baWait: Map<string, BaWait>;
   hygiene: Map<string, CardHygiene[]>;
   budget: CardBudget | null;
 }> {
@@ -491,7 +534,8 @@ export async function boardNotices(
   if (blockedIds.length > 0) {
     const held = await rows(
       ctx.pool,
-      `SELECT cb.card_id, d.id, d.kind, d.title FROM card_blockers cb JOIN desk_items d ON d.id = cb.desk_item_id
+      `SELECT cb.card_id, d.id, d.kind, d.title, d.status, d.routed_to, d.wait_reason, d.wait_since
+         FROM card_blockers cb JOIN desk_items d ON d.id = cb.desk_item_id
         WHERE cb.card_id = ANY($1::uuid[]) AND (d.status = 'open' OR d.keep_blocked_until IS NOT NULL)
         ORDER BY d.created_at`,
       [blockedIds],
@@ -499,9 +543,20 @@ export async function boardNotices(
     for (const h of held) {
       const prev = blocked.get(h.card_id);
       if (prev) prev.others += 1;
-      else blocked.set(h.card_id, { deskItemId: h.id, kind: h.kind, title: h.title, others: 0 });
+      else
+        blocked.set(h.card_id, {
+          deskItemId: h.id,
+          kind: h.kind,
+          title: h.title,
+          others: 0,
+          ...waitOf(questionWaitOf(h)),
+        });
     }
   }
+  const reserved = await groupReservations(
+    ctx,
+    cards.filter((c) => c.status === 'queued' && c.group_id).map((c) => c.id as string),
+  );
   const hygiene = new Map<string, CardHygiene[]>();
   const repoIds = [
     ...new Set(cards.filter((c) => c.repo_id && c.status !== 'done').map((c) => c.repo_id as string)),
@@ -541,7 +596,74 @@ export async function boardNotices(
     if (b.state === 'warning' || b.state === 'paused' || b.state === 'overridden')
       budget = { state: b.state, percent, resetsAt: b.resetsAt, canEdit: b.canEdit };
   }
-  return { blocked, hygiene, budget };
+  const baWait = await baWaits(
+    ctx,
+    cards.map((c) => c.id as string),
+  );
+  return { blocked, reserved, baWait, hygiene, budget };
+}
+
+/** Cards whose queued BA task waits for a free shift, and since when (`ba_tasks.wait_reason`, set by the dispatcher). */
+export async function baWaits(ctx: Ctx, cardIds: string[]): Promise<Map<string, BaWait>> {
+  const out = new Map<string, BaWait>();
+  if (cardIds.length === 0) return out;
+  const list = await rows(
+    ctx.pool,
+    `SELECT DISTINCT ON (card_id) card_id, wait_since FROM ba_tasks
+      WHERE card_id = ANY($1::uuid[]) AND kind = 'spec_card' AND status = 'queued' AND wait_reason = 'shift_limit'
+        AND wait_since IS NOT NULL
+      ORDER BY card_id, wait_since`,
+    [cardIds],
+  );
+  for (const r of list)
+    out.set(r.card_id as string, { reason: 'shift_limit', since: new Date(r.wait_since).toISOString() });
+  return out;
+}
+
+/**
+ * The queued build cards (of `cardIds`) a group reservation holds for its builder, with the same SQL as the dispatcher
+ * (candidates.ts groupHoldSql), so the board names the builder exactly while the dispatcher waits for it: who, the card
+ * of the same group it is building (none when free), whether it is online and, while it is free and offline, until when
+ * the card waits for it (the offline grace of groupHoldSql, or the reservation's end if sooner).
+ */
+async function groupReservations(ctx: Ctx, cardIds: string[]): Promise<Map<string, GroupReservation>> {
+  const out = new Map<string, GroupReservation>();
+  if (cardIds.length === 0) return out;
+  const now = ctx.clock.now();
+  const held = await rows(
+    ctx.pool,
+    `SELECT c.id AS card_id, h.agent_id, h.name, h.until, h.online, h.waits_until,
+            w.id AS working_id, w.ref AS working_ref
+       FROM cards c
+       JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+       CROSS JOIN LATERAL (
+         SELECT ga.id AS agent_id, ga.name, g.until,
+                COALESCE(gws.connected AND gws.last_seen_at > $3, false) AS online,
+                CASE WHEN NOT COALESCE(gws.connected AND gws.last_seen_at > $3, false)
+                          AND NOT EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id
+                                           AND hc.claim_id IS NOT NULL AND hc.id <> c.id)
+                     THEN LEAST(g.until, ${holdReleaseAtSql('gws')}) END AS waits_until
+           FROM ${groupHoldSql('$2::timestamptz')}) h
+       LEFT JOIN LATERAL (
+         SELECT hc.id, hc.ref FROM cards hc
+          WHERE hc.claimed_by_agent_id = h.agent_id AND hc.claim_id IS NOT NULL AND hc.id <> c.id
+            AND hc.project_id = c.project_id AND hc.group_id = c.group_id
+          ORDER BY hc.claimed_at DESC LIMIT 1) w ON true
+      WHERE c.id = ANY($1::uuid[]) AND c.status = 'queued' AND c.claim_id IS NULL AND c.group_id IS NOT NULL
+        AND ${stageRoleSql('c', 'st')} = 'builder'
+        AND NOT ${affinityInForceSql('$2::timestamptz')}`,
+    [cardIds, now, new Date(now.getTime() - ONLINE_WINDOW_MS)],
+  );
+  for (const h of held)
+    out.set(h.card_id, {
+      agentId: h.agent_id,
+      name: h.name,
+      workingOn: h.working_id ? { id: h.working_id, ref: h.working_ref } : null,
+      online: !!h.online,
+      until: iso(h.until) as string,
+      waitsUntil: iso(h.waits_until),
+    });
+  return out;
 }
 
 /** Cards finished before this moment are archived: they are off the board and listed in the project's archive. */
@@ -672,7 +794,8 @@ export async function getBoard(
     for (const d of await rows(
       ctx.pool,
       `SELECT d.card_id, dc.ref FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-        WHERE d.card_id = ANY($1::uuid[]) AND NOT ${landedSql('dc')} ORDER BY dc.number`,
+         JOIN cards c ON c.id = d.card_id
+        WHERE d.card_id = ANY($1::uuid[]) AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')} ORDER BY dc.number`,
       [heldIds],
     ))
       heldRefs.set(d.card_id, [...(heldRefs.get(d.card_id) ?? []), d.ref]);
@@ -690,6 +813,12 @@ export async function getBoard(
     ctx,
     userId,
     cards.filter((c) => c.status === 'waiting').map((c) => c.id as string),
+  );
+  // Where each card stands in the merge check queue (its latest entry).
+  const mergeChecks = await mergeCheckBriefs(
+    ctx.pool,
+    projectId,
+    cards.map((c) => c.id as string),
   );
   const subStarted = await startedByMap(
     ctx,
@@ -759,9 +888,11 @@ export async function getBoard(
                   ? 'approval'
                   : c.finalize_state === 'running'
                     ? 'finalizing'
-                    : c.parked_request_id && !c.waiting_on_id
-                      ? 'devops'
-                      : 'bug',
+                    : c.finalize_state === 'checking'
+                      ? 'merge_check'
+                      : c.parked_request_id && !c.waiting_on_id
+                        ? 'devops'
+                        : 'bug',
       waitingOn: subWaiting.has(c.id)
         ? (subWaiting.get(c.id) as NonNullable<ReturnType<typeof subWaiting.get>>)
         : c.waiting_on_id
@@ -792,6 +923,10 @@ export async function getBoard(
       ...(heldIds.includes(c.id) ? { designHeld: { waitingFor: heldRefs.get(c.id) ?? [] } } : {}),
       phase: c.phase_id ? { id: c.phase_id, ref: c.phase_ref, assignment: c.phase_assignment } : null,
       ...(notices.blocked.has(c.id) ? { blockedReason: notices.blocked.get(c.id) as BlockedReason } : {}),
+      ...(notices.reserved.has(c.id)
+        ? { groupReservation: notices.reserved.get(c.id) as GroupReservation }
+        : {}),
+      ...(notices.baWait.has(c.id) ? { baWait: notices.baWait.get(c.id) as BaWait } : {}),
       waitingOnYou: waitingOnYou.get(c.id) ?? [],
       ...(notices.hygiene.has(c.id) ? { hygiene: notices.hygiene.get(c.id) as CardHygiene[] } : {}),
       // A paused budget holds back what is still queued; a warning or override matters to anything not finished.
@@ -805,6 +940,7 @@ export async function getBoard(
       ...(spendOf.get(c.id)
         ? { spend: { totalMicros: spendOf.get(c.id).totalMicros, currency: spendOf.get(c.id).currency } }
         : {}),
+      ...(mergeChecks.has(c.id) ? { mergeCheck: mergeChecks.get(c.id) as MergeCheckBrief } : {}),
     });
   }
   // The Investigate & design column shows only for projects that switched the design step on, or while a card is in it.

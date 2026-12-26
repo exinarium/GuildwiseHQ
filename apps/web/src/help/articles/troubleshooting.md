@@ -74,11 +74,15 @@ See [The architect](/help/architect).
 
 ## Main branch merge was skipped or conflicted {#merge-main-skipped-conflicted}
 
-When your repository has a main branch and a different working branch, the runner tries to merge the latest main into the working branch before a card's work starts (on by default). In the project's **Architect** settings, **Merge the latest main branch first** controls this.
+When your repository has a main branch and a different working branch, the runner tries to merge the latest main into the working branch before a card's work starts (on by default).
+
+In the project's **Architect** settings, **Merge the latest main branch first** controls this.
 
 **Skipped** appears on the card when the architect role is not hired (the merge happens before the card's first work, so there is nobody to resolve a conflict). Answer the question on your desk to set the branch or hire an architect.
 
 **Conflicted** means the merge went into the card branch instead (the working branch is protected or moved before the runner could finish). The architect resolves the conflict by editing the conflicted files, then `aom git merge-main` or let the runner finish the merge when the shift ends. On a card without an architect the conflict is left unresolved and the desk asks you what to do.
+
+If the merge conflicts in files the architect may not change (outside its write scope), the runner undoes the merge and the card goes ahead on its branch as it is; the merge is tried again at the next architect shift.
 
 See [The architect > Merge the latest main branch first](/help/architect#merge-main).
 
@@ -158,7 +162,9 @@ Secret files like `.env` and keys stay blocked even in reference repositories. A
 
 ## A project says "Paused until ..." {#usage-limit}
 
-The Claude subscription behind the project reached its session or weekly **usage limit**. Nothing is broken: cards wait in their queue without penalty and work continues by itself when the limit resets (shown on the board and the project page, in your time zone). You also get one notice on the **Desk**, which closes by itself. To avoid waiting, use another workstation or a different Claude plan.
+The Claude subscription behind the project reached its session or weekly **usage limit**.
+
+Nothing is broken: cards wait in their queue without penalty and work continues by itself when the limit resets (shown on the board and the project page, in your time zone). You also get one notice on the **Desk**, which closes by itself. To avoid waiting, use another workstation or a different Claude plan.
 
 ## The runner will not start (exit 78) {#exit-78}
 

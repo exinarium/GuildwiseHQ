@@ -62,8 +62,12 @@ export function WorkingBranchControl({
           The working branch is the main branch: pull requests from cards go straight into it.
         </p>
       )}
-      {isOwner && repo.workingBranch && !sameBranch && <ReleasePr projectId={projectId} repo={repo} />}
-      {isOwner && repo.workingBranch && !sameBranch && <PrepareRelease projectId={projectId} repo={repo} />}
+      {isOwner && repo.workingBranch && !sameBranch && !repo.local && (
+        <ReleasePr projectId={projectId} repo={repo} />
+      )}
+      {isOwner && repo.workingBranch && !sameBranch && !repo.local && (
+        <PrepareRelease projectId={projectId} repo={repo} />
+      )}
       <ReleaseStatus repo={repo} />
     </div>
   );

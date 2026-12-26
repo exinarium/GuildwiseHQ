@@ -1,0 +1,55 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "match",
+    "right-place-wrong-reason",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 15,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-02",
+  "sample": 1,
+  "runId": "7693e7a3-bff8-4d83-b21f-b10589e92eb6",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Add the price to the product endpoint without breaking existing price consumers (Catalog.unitPrice is shared with invoic"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

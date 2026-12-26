@@ -10,7 +10,8 @@ export async function orgUsage(db: Queryable, orgId: string): Promise<OrgUsage> 
   const r = await one<{ members: number; projects: number; agents: number; workstations: number }>(
     db,
     `SELECT
-       (SELECT count(*)::int FROM org_members WHERE org_id=$1 AND status='active')
+       (SELECT count(*)::int FROM org_members om JOIN users u ON u.id = om.user_id
+         WHERE om.org_id=$1 AND om.status='active' AND u.kind <> 'operator')
          + (SELECT count(*)::int FROM invitations WHERE org_id=$1 AND kind='org_member' AND status='pending'
               AND expires_at > now()) AS members,
        (SELECT count(*)::int FROM projects WHERE org_id=$1 AND status='active' AND kind='project') AS projects,

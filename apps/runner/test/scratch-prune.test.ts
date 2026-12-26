@@ -147,6 +147,17 @@ describe('scratch retention', () => {
     expect(existsSync(join(a.scratch, 'old'))).toBe(false);
   });
 
+  it('keeps an old stub .git while a shift of the agent runs, and prunes it by age afterwards', async () => {
+    const { paths, a } = await setup();
+    entry(a.scratch, '.git', 100, 30);
+    const release = holdAgentTmp(a);
+    await sweepAgentScratch(paths, policy);
+    expect(existsSync(join(a.scratch, '.git'))).toBe(true);
+    release();
+    await sweepAgentScratch(paths, policy);
+    expect(existsSync(join(a.scratch, '.git'))).toBe(false);
+  });
+
   it('skips agents whose shift is about to resume', async () => {
     const { paths, a } = await setup();
     entry(a.scratch, 'old', 100, 30);

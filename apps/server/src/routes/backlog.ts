@@ -57,14 +57,22 @@ export function backlogRoutes(ctx: Ctx) {
       { schema: { params: ItemParams, body: PatchBacklogItemRequest } },
       async (req) => {
         const s = await requireUser(ctx, req);
-        return { item: await editBacklogItem(ctx, s.user, req.params.itemId, req.body) };
+        return {
+          item: await editBacklogItem(ctx, s.user, req.params.itemId, req.body, { personReplaces: true }),
+        };
       },
     );
 
-    app.post('/api/backlog/:itemId/drop', { schema: { params: ItemParams } }, async (req) => {
-      const s = await requireUser(ctx, req);
-      return { item: await dropBacklogItem(ctx, s.user, req.params.itemId) };
-    });
+    app.post(
+      '/api/backlog/:itemId/drop',
+      {
+        schema: { params: ItemParams, body: z.object({ reason: z.string().max(500).optional() }).nullish() },
+      },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return { item: await dropBacklogItem(ctx, s.user, req.params.itemId, req.body?.reason) };
+      },
+    );
 
     app.post('/api/backlog/:itemId/send', { schema: { params: ItemParams } }, async (req) => {
       const s = await requireUser(ctx, req);

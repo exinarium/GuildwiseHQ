@@ -57,6 +57,8 @@
       "Edit(/<T>/data/toolchains.json/**)",
       "Edit(/<T>/data/vaults.json)",
       "Edit(/<T>/data/vaults.json/**)",
+      "Edit(/<T>/data/worktree-builds)",
+      "Edit(/<T>/data/worktree-builds/**)",
       "Edit(/<T>/data/worktrees/**)",
       "EnterWorktree",
       "ExitWorktree",
@@ -96,6 +98,8 @@
       "Read(/<T>/data/toolchains.json/**)",
       "Read(/<T>/data/vaults.json)",
       "Read(/<T>/data/vaults.json/**)",
+      "Read(/<T>/data/worktree-builds)",
+      "Read(/<T>/data/worktree-builds/**)",
       "RemoteTrigger",
       "ScheduleWakeup",
       "SendMessage"

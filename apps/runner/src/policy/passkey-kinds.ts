@@ -18,6 +18,8 @@ export const PASSKEY_KINDS: readonly string[] = Object.freeze([
   'test.recipe_egress',
   // CI runs: one granted secret for one job of exactly one CI checks version (sha256)
   'ci.secret_release',
+  // a tool the trusted list does not hold, asked for on a Strict computer: the Desk answer needs the passkey (or a local yes)
+  'tool.approve',
 ]);
 
 export const passkeyMayApprove = (kind: string): boolean => PASSKEY_KINDS.includes(kind);

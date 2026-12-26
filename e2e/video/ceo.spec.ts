@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
 import { paths } from '../support/env.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/ceo.ts';
 import { ceoAct, createProject, demoApi, pairWorkstation, provisionCeo } from './seed.ts';
@@ -85,12 +85,12 @@ test('record the ceo video', async ({ browser }) => {
 
   // ---- the walk-through ----------------------------------------------------------------------------------------------
   await page.goto('/p/SHOP/board');
-  await expect(page.getByTestId('nav-ceo')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-ceo'));
+    await openFromSettings(page, 'ceo');
     await expect(page.getByTestId('ceo-name')).toHaveText('Ada');
     await pause(1500);
     await page.getByTestId('ceo-pause').hover();
@@ -146,7 +146,7 @@ test('record the ceo video', async ({ browser }) => {
   await chapter(5);
   const row = page.getByTestId('ceo-action').filter({ hasText: 'Ben' }).first();
   await narrate('c5-a', async () => {
-    await click(page, page.getByTestId('nav-ceo'));
+    await openFromSettings(page, 'ceo');
     await click(page, tab('Activity log'));
     await expect(page.getByTestId('ceo-action')).toHaveCount(4);
     await page.getByTestId('ceo-activity').getByRole('table').hover();

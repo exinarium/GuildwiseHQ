@@ -8,6 +8,7 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
+import { keyEnding, signInRoute } from './ai-connect.ts';
 import {
   ClaudeCredentialStore,
   claudeAccountFile,
@@ -129,8 +130,10 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
           : undefined;
       const pastExpiry = expiresAt !== undefined && Date.parse(expiresAt) < now.getTime();
       const state = expired || pastExpiry ? 'expired' : 'connected';
+      const ending = cred.authMode === 'api_key' ? keyEnding(stored?.apiKey ?? cred.apiKey) : undefined;
       return baseStatus('claude-code', '', 'workstation', now, state, {
         method,
+        ...(ending ? { keyEnding: ending } : {}),
         ...(savedAt ? { savedAt } : {}),
         ...(expiresAt ? { expiresAt } : {}),
         ...(state === 'expired'
@@ -149,6 +152,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (r.exitCode === 127)
       return baseStatus('claude-code', '', 'machine', now, 'unavailable', {
         detail: 'Claude Code is not installed on this workstation.',
+        ...(this.env.installRuntime ? { installable: true } : {}),
       });
     let loggedIn = false;
     let account: string | undefined;
@@ -164,8 +168,11 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
         method: 'default_login',
         ...(account ? { account } : {}),
       });
+    const found = (await this.env.foundSignIns?.())?.['claude-code'];
     return baseStatus('claude-code', '', 'machine', now, expired ? 'expired' : 'not_connected', {
       method: 'default_login',
+      ...(this.env.runnerUserMode ? { signInMethod: this.mainSignInMethod() } : {}),
+      ...(found ? { found } : {}),
       ...(account ? { account } : {}),
       detail: expired
         ? 'The Claude login expired. Sign in with a token from here, or run `claude` then `/login` on the workstation.'
@@ -279,7 +286,26 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     this.env.claudeAccounts?.refresh();
   }
 
+  /** The interactive method the app starts for the runner's own main sign-in (`ai-connect.ts`). */
+  private mainSignInMethod(): 'claude_login' | 'setup_token' {
+    return signInRoute('claude-code', this.env.runnerUserMode?.() ?? 'current').method as
+      | 'claude_login'
+      | 'setup_token';
+  }
+
+  /** Installs Claude Code for the runner user (`runtime-install.ts`), then reports the new state. */
+  async install(): Promise<Outcome> {
+    if (!this.env.installRuntime)
+      return { error: 'This runner cannot install Claude Code from the app.', code: 'unsupported' };
+    const r = await this.env.installRuntime('claude-code');
+    if (!r.ok) return { error: r.reason, code: 'failed', status: await this.status('') };
+    await this.env.claude.afterChange();
+    return this.status('');
+  }
+
   async begin(instance: string, method: string): Promise<LoginSpec | IntegrationFailure> {
+    if (method === 'claude_login' && (instance === '' || instance === MAIN_ACCOUNT))
+      return this.beginMainLogin();
     if (method === 'claude_login') return this.beginAccountLogin(instance);
     if (method !== 'setup_token')
       return { error: 'This sign-in cannot be started from here yet.', code: 'unsupported' };
@@ -303,6 +329,48 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
         else this.saveAccountToken(instance, cred);
         await this.env.claude.afterChange(instance === '' ? undefined : instance);
         return this.status(instance);
+      },
+    };
+  }
+
+  /**
+   * The runner's own main login in `dedicated` mode: `claude auth login --claudeai` with the runner user's own home and no
+   * `CLAUDE_CONFIG_DIR`, so the login lands in the runner user's `~/.claude` (exactly what the terminal installer does). In
+   * `current` mode the main `~/.claude` is the user's own and is never logged in from here: the app uses `setup_token`.
+   */
+  private beginMainLogin(): LoginSpec | IntegrationFailure {
+    // no runner-user mode known (an older setup): as before, the main account has no subscription login from here
+    if (!this.env.runnerUserMode) return { error: 'Sign in needs an account key.', code: 'unsupported' };
+    if (this.mainSignInMethod() !== 'claude_login')
+      return {
+        error:
+          'On this computer the runner signs in with a token: use "Sign in with your Claude subscription (1-year token)".',
+        code: 'unsupported',
+      };
+    mkdirSync(this.env.sessionCwd, { recursive: true });
+    const bin = this.env.claude.bin();
+    const env = { ...NO_TOKEN_ENV, HOME: this.env.home };
+    this.env.log?.info('claude main account: sign-in started');
+    return {
+      cmd: bin,
+      args: ['auth', 'login', '--claudeai'],
+      pty: true,
+      env,
+      cwd: this.env.sessionCwd,
+      parse: parseClaudeAuthLogin,
+      terminalHint: 'claude auth login --claudeai',
+      finish: async () => {
+        const r = await this.env.exec.run(bin, ['auth', 'status', '--json'], { timeoutMs: 15_000, env });
+        let loggedIn = false;
+        try {
+          loggedIn = (JSON.parse(r.stdout) as { loggedIn?: boolean }).loggedIn === true;
+        } catch {
+          // not JSON: not signed in
+        }
+        if (!loggedIn) return { error: 'Sign-in did not finish. Start it again.' };
+        this.env.log?.info('claude main account: sign-in finished');
+        await this.env.claude.afterChange();
+        return this.status('');
       },
     };
   }

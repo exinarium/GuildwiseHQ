@@ -17,7 +17,7 @@ import type { Tx } from '../db/tx.ts';
 import { devopsQueueSentence } from '../dispatcher/devops.ts';
 import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { getPlatformTeam } from '../platform-team/settings.ts';
+import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn, releaseSwitchItem, threadMessage } from './devops.ts';
 import { failDevopsRequestEvents } from './devops-retire.ts';
@@ -125,10 +125,13 @@ export async function environmentQuestion(
     topic && !inTopic ? null : environmentProblemOf(`${report.text}\n${report.doing ?? ''}`, wsId);
   if (!inTopic && !problem) return undefined;
   const options: DeskOption[] = [{ id: ENV_OPTION_FIXED, label: 'It is fixed: re-run' }];
-  const team = await getPlatformTeam(tx);
-  const devops =
-    !(team && card.project_id === team.projectId) &&
-    (await devopsAgentOn(tx, wsId, card.org_id, { strict: true }));
+  // GWP-596: on the platform project DevOps is offered too, unless the question touches the platform guard.
+  const guarded = await platformDevopsGuard(
+    tx,
+    { projectId: card.project_id },
+    `${report.text}\n${report.doing ?? ''}`,
+  );
+  const devops = !guarded && (await devopsAgentOn(tx, wsId, card.org_id, { strict: true }));
   if (devops) options.push({ id: ENV_OPTION_DEVOPS, label: 'Let DevOps fix it' });
   const plan: EnvQuestionPlan = { problem, options, workstationId: wsId };
   if (!problem) return { plan };
@@ -186,26 +189,38 @@ export async function environmentQuestionAnswered(
   item: Row,
   optionId: string | undefined,
   answer: string,
-  by: { user: { id: string; displayName: string }; actor: Actor },
+  by: { user: { id: string; displayName: string }; actor: Actor; agent?: { id: string; name: string } },
   unblockedCardIds: string[],
 ): Promise<void> {
   if (item.subkind !== DESK_SUBKIND.environmentProblem) return;
+  // Ada's own answer files the request as hers (origin ceo); the owner's path is unchanged.
+  const who = by.agent ? by.agent.name : 'The owner';
   const key = (item.subject_key as string | null) ?? undefined;
   const data = (item.data ?? {}) as { workstationId?: string; target?: string };
   if (optionId === ENV_OPTION_DEVOPS) {
     if (!data.workstationId) throw conflict('no_workstation', 'this question names no workstation');
+    const summary =
+      `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}${(item.data as { postMerge?: unknown } | null)?.postMerge && item.body ? `\n${String(item.body).slice(0, 4000)}` : ''}\n${by.agent ? by.agent.name : 'Owner'}: ${answer}`.slice(
+        0,
+        19000,
+      );
+    // GWP-596: Ada's answer on a platform card is held to the platform guard; a person's answer is not.
+    if (by.agent && item.card_id) {
+      const card = await one(tx, 'SELECT project_id FROM cards WHERE id=$1', [item.card_id]);
+      const guard = await platformDevopsGuard(tx, { projectId: card?.project_id }, summary);
+      if (guard) throw conflict('platform_guard', guard.message);
+    }
     let requestId: string;
     try {
       ({ requestId } = await createDevOpsRequestIn(ctx, tx, {
         workstationId: data.workstationId,
         orgId: item.org_id,
         strictOrg: true,
-        summary:
-          `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}${(item.data as { postMerge?: unknown } | null)?.postMerge && item.body ? `\n${String(item.body).slice(0, 4000)}` : ''}\nOwner: ${answer}`.slice(
-            0,
-            19000,
-          ),
-        requestedBy: { kind: 'user', id: by.user.id, name: by.user.displayName },
+        summary,
+        requestedBy: by.agent
+          ? { kind: 'agent', id: by.agent.id, name: by.agent.name }
+          : { kind: 'user', id: by.user.id, name: by.user.displayName },
+        ...(by.agent ? { origin: 'ceo' as const } : {}),
         ...(item.card_id ? { cardId: item.card_id } : {}),
         context: { deskItemId: item.id },
         ...(key ? { problemKey: key } : {}),
@@ -237,7 +252,7 @@ export async function environmentQuestionAnswered(
           c,
           { kind: 'system' },
           'system',
-          `The owner sent the environment problem to DevOps; ${c.ref} is parked until the request completes.${await devopsQueueSentence(tx, requestId, { asWaited: true, now: ctx.clock.now() })}`,
+          `${who} sent the environment problem to DevOps; ${c.ref} is parked until the request completes.${await devopsQueueSentence(tx, requestId, { asWaited: true, now: ctx.clock.now(), runners: ctx.services.runners })}`,
           { requestId, problem },
         ),
       );

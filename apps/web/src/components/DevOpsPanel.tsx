@@ -22,6 +22,7 @@ import { useCeoName } from './ceo/useCeoName.ts';
 import { AskDevOpsButton } from './devops/AskDevOps.tsx';
 import { DevOpsRequestActions } from './devops/DevOpsRequestActions.tsx';
 import { FixWithDevOps } from './devops/FixWithDevOps.tsx';
+import { FreeShiftWait } from './FreeShiftWait.tsx';
 import { Badge, Button, ErrorBox, Select, TextArea, TextInput } from './ui.tsx';
 
 const TONE = {
@@ -340,6 +341,7 @@ function RequestRow({ r }: { r: DevOpsRequestDto }) {
         onClick={() => setOpen((o) => !o)}
       >
         <Badge tone={TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge>
+        {r.status === 'queued' && <FreeShiftWait wait={r.wait} testId="devops-free-shift-wait" />}
         <span className="min-w-0 flex-1 truncate font-medium">{r.summary}</span>
         <span className="text-xs text-subtle">
           {r.requestedBy.name ?? r.requestedBy.kind}

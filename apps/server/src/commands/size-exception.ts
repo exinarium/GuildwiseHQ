@@ -85,7 +85,8 @@ export async function requestSizeExceptionIn(
     await rows(
       tx,
       `SELECT id, change_id FROM pr_reviews
-        WHERE project_repo_id=$1 AND closed_at IS NULL AND review_state='needs_split' ORDER BY change_id FOR UPDATE`,
+        WHERE project_repo_id=$1 AND closed_at IS NULL AND review_state='needs_split'
+          AND subject_kind='pull_request' ORDER BY change_id FOR UPDATE`,
       [repoId],
     )
   )
@@ -112,7 +113,7 @@ export async function requestSizeExceptionIn(
     );
   const owner = await one(
     tx,
-    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' ORDER BY (status='active') DESC LIMIT 1`,
+    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY (status='active') DESC LIMIT 1`,
     [projectId],
   );
   if (!owner) throw conflict('no_owner', 'the project has no owner to decide');

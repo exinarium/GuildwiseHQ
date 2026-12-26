@@ -1,16 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { streamId } from '@aom/shared';
+import { streamId, UNLIMITED_SHIFTS } from '@aom/shared';
 import { devopsPostAs } from '../commands/commit-as.ts';
 import { orgScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { cardThreadNote } from '../commands/devops-ada.ts';
 import { devopsParkBackoffMs } from '../commands/devops-park.ts';
 import { failDevopsRequestEvents } from '../commands/devops-retire.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { buildDevopsShiftStart } from '../runner-gateway/brief.ts';
+import type { RunnerConn } from '../runner-gateway/registry.ts';
+import { dispatchShiftLimit } from '../runner-gateway/shift-limit.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { mainUsable } from './accounts.ts';
 import { projectPausedSql } from './project-hold.ts';
+import { freeShiftWaitText } from './shift-wait.ts';
+import type { WaitingWorkOpts } from './waiting-work.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 
@@ -22,11 +29,19 @@ async function failRefusedRequest(ctx: Ctx, requestId: string, why: string): Pro
   await withAppendTx(ctx.pool, async (tx) => {
     const row = await one(
       tx,
-      `SELECT id, org_id, thread_id, approval, status FROM devops_requests WHERE id=$1 FOR UPDATE`,
+      `SELECT id, org_id, thread_id, card_id, approval, status FROM devops_requests WHERE id=$1 FOR UPDATE`,
       [requestId],
     );
     if (row?.status !== 'queued') return;
-    await ctx.store.append(failDevopsRequestEvents([row], why, why), { tx });
+    // GWP-562: the card that asked sees why the request was closed, not only the request thread
+    const card = row.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [row.card_id]) : null;
+    await ctx.store.append(
+      [
+        ...failDevopsRequestEvents([row], why, why),
+        ...cardThreadNote(card, why, { devopsRequestId: row.id }),
+      ],
+      { tx },
+    );
   });
 }
 
@@ -132,24 +147,27 @@ export async function devopsPass(
   skipAgent: (agentId: string) => boolean = () => false,
   /** The workstation already runs as many shifts as its owner allows (backlog #76): nothing more is offered to it. */
   workstationFull: (workstationId: string) => boolean = () => false,
+  /** Only these requests, as the reserved shift (`reservedPass`); the normal pass takes every queued request. */
+  opts: WaitingWorkOpts = {},
 ): Promise<DevopsDispatch[]> {
   const onlineSince = new Date(ctx.clock.now().getTime() - ONLINE_WINDOW_MS);
   const queued = await rows(
     ctx.pool,
-    `SELECT r.id, r.org_id, r.workstation_id, r.devops_agent_id, r.card_id, a.runtime, w.runtimes, ${waitedSql('$2')} AS waited, ${HELD_SQL} AS held, ${BEHIND_LOCAL_HOLD_SQL} AS behind_hold
+    `SELECT r.id, r.org_id, r.workstation_id, r.devops_agent_id, r.card_id, a.runtime, a.model, w.runtimes, w.model_override AS ws_model_override, ${waitedSql('$2')} AS waited, ${HELD_SQL} AS held, ${BEHIND_LOCAL_HOLD_SQL} AS behind_hold
        FROM devops_requests r
        JOIN agents a ON a.id = r.devops_agent_id AND a.status = 'active'
        JOIN workstations w ON w.id = r.workstation_id AND w.status = 'active' AND w.connected AND w.last_seen_at > $1
        JOIN users wu ON wu.id = w.user_id AND wu.status = 'active'
        JOIN organizations po ON po.id = r.org_id AND po.status IN ('trial','active')
       WHERE r.status = 'queued' AND ${wsServesOrgSql('w', 'r.org_id')}
+        AND (cardinality($3::uuid[]) = 0 OR r.id = ANY($3::uuid[]))
         -- A request about a paused project (its card, or the project the user asked from) waits; one about neither is not held.
         AND NOT EXISTS (SELECT 1 FROM projects rp
                          WHERE ${projectPausedSql('rp')}
                            AND rp.id = COALESCE((SELECT rc.project_id FROM cards rc WHERE rc.id = r.card_id),
                                                 (r.context->>'projectId')::uuid))
       ORDER BY waited DESC, r.created_at, r.id`,
-    [onlineSince, ctx.clock.now()],
+    [onlineSince, ctx.clock.now(), opts.only ?? []],
   );
   // A20: DevOps work parked for a missing grant or box setup waits, except for one backed-off probe per park.
   const parks = new Map<string, { id: string; attempts: number; nextProbeAt: Date; probed: boolean }>();
@@ -166,8 +184,15 @@ export async function devopsPass(
   const started: DevopsDispatch[] = [];
   // Each engineer's open DevOps shifts, loaded once and extended with what this pass starts.
   const openOf = new Map<string, OpenDevopsShift[]>();
+  // The normal pass records why a request waits; the reserved call (`only`) never records nor clears.
+  const normal = (opts.only ?? []).length === 0;
+  // Requests that would start now but for a full workstation (the first of each engineer), and those engineers.
+  const shiftWaits = new Set<string>();
+  const nextOf = new Set<string>();
   for (const r of queued) {
-    if (skipAgent(r.devops_agent_id) || workstationFull(r.workstation_id)) continue;
+    if (skipAgent(r.devops_agent_id)) continue;
+    const full = workstationFull(r.workstation_id);
+    if (full && !normal) continue;
     const park = parks.get(`${r.workstation_id}:${r.org_id}:${r.devops_agent_id}`);
     if (park && (park.probed || park.nextProbeAt > ctx.clock.now())) continue;
     // It depends on a request that waits for a yes on the workstation: it keeps waiting, the others pass it.
@@ -180,9 +205,20 @@ export async function devopsPass(
     const req = { cardId: (r.card_id as string | null) ?? null, waited: r.held === true };
     if (!devopsLane(open, req, ctx.clock.now())) continue;
     // DevOps always runs on the workstation's main account (docs/design/claude-accounts.md D2).
-    if (!mainUsable(r.runtimes, r.runtime, ctx.clock.now())) continue;
+    // The workstation's switch (GWP-462) decides the runtime whose main account must be usable.
+    const eff = effectiveAgentRow(r as typeof r & { runtime: string; model: string });
+    if (!mainUsable(eff.runtimes, eff.runtime, ctx.clock.now(), eff.model)) continue;
     const conn = ctx.services.runners.get(r.workstation_id);
     if (!conn || !conn.reconciled) continue;
+    // Every check above is read-only, so a full workstation reaches here only to record the wait; it never goes on to
+    // `devopsPostAs` (which may fail the request).
+    if (full) {
+      if (!nextOf.has(r.devops_agent_id)) {
+        nextOf.add(r.devops_agent_id);
+        shiftWaits.add(r.id as string);
+      }
+      continue;
+    }
     // Every app repository on the workstation is worked as its app; a runner that cannot honour that gets no DevOps
     // shift: the request fails with the reason (update the runner and ask again), never one that would act as the owner.
     const postAs = await devopsPostAs(ctx.pool, r.workstation_id);
@@ -218,6 +254,7 @@ export async function devopsPass(
                 shiftId,
                 agentId: r.devops_agent_id,
                 workstationId: r.workstation_id,
+                ...(opts.reserved ? { reserved: true } : {}),
               },
             },
             actor: SYSTEM_ACTOR,
@@ -262,15 +299,56 @@ export async function devopsPass(
     started.push({ requestId: r.id, shiftId, workstationId: r.workstation_id, agentId: r.devops_agent_id });
     const built = await buildDevopsShiftStart(ctx, r.id, shiftId);
     if (built)
-      ctx.services.runners.send(
+      await sendShiftStartMessage(
+        ctx,
         r.workstation_id,
-        'shift.start',
         // No commitAs: DevOps commits on projects without an app keep today's identity.
         postAs.plan ? { ...built, postAs: postAs.plan } : built,
         ctx.clock.now(),
       );
   }
+  if (normal) await reconcileDevopsWaits(ctx, shiftWaits);
   return started;
+}
+
+/**
+ * Stores why queued requests wait: `shift_limit` for `waits` (next to start, workstation full), none for every other
+ * queued request that still has a reason (it started, moved back, or dropped out of the pass: offline, paused).
+ */
+async function reconcileDevopsWaits(ctx: Ctx, waits: Set<string>): Promise<void> {
+  const list = await rows(
+    ctx.pool,
+    `SELECT id, wait_reason FROM devops_requests
+      WHERE status = 'queued' AND (wait_reason IS NOT NULL OR id = ANY($1::uuid[]))`,
+    [[...waits]],
+  );
+  for (const r of list) {
+    const want = waits.has(r.id) ? 'shift_limit' : null;
+    if ((r.wait_reason ?? null) !== want) await recordDevopsWait(ctx, r.id, want);
+  }
+}
+
+/** Appends `DevOpsRequestWaiting` when the stored reason of a queued request changes (never on a repeat). */
+async function recordDevopsWait(ctx: Ctx, requestId: string, reason: 'shift_limit' | null): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const cur = await one(
+      tx,
+      `SELECT org_id, wait_reason FROM devops_requests WHERE id=$1 AND status='queued' FOR UPDATE`,
+      [requestId],
+    );
+    if (!cur || (cur.wait_reason ?? null) === reason) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.thread(requestId),
+          event: { type: 'DevOpsRequestWaiting', payload: { requestId, reason } },
+          actor: SYSTEM_ACTOR,
+          scope: orgScope(cur.org_id),
+        },
+      ],
+      { tx },
+    );
+  });
 }
 
 /** Where one DevOps request stands: worked on now, held for a yes on the workstation, waiting, or its place in the queue. */
@@ -278,8 +356,29 @@ export type DevopsQueuePosition =
   | { state: 'running' }
   | { state: 'held' }
   | { state: 'needs_approval' }
-  | { state: 'queued'; position: number; of: number; behind?: { requestId: string; summary: string } }
+  | {
+      state: 'queued';
+      position: number;
+      of: number;
+      behind?: { requestId: string; summary: string };
+      /** Next to start, and its workstation is at its shift limit (stored by the dispatcher): since when. */
+      shiftWait?: { workstation: string; since: Date; now: Date };
+    }
   | null;
+
+/** The connected runners (`ctx.services.runners`): only what the queue text needs to confirm a full workstation. */
+export interface RunnerLookup {
+  get(workstationId: string): RunnerConn | undefined;
+}
+
+export interface DevopsQueueOpts {
+  /** Count it as waited-on (a card is being parked on it in the same transaction). */
+  asWaited?: boolean;
+  /** The server clock (`ctx.clock.now()`), for the ageing rule and the wait time. */
+  now?: Date;
+  /** The runner registry: a stored wait for a free shift is shown only while the workstation is connected and limited. */
+  runners?: RunnerLookup;
+}
 
 /**
  * The request's place in its DevOps engineer's queue, in the dispatcher's order (waited-on first, then the oldest).
@@ -289,13 +388,14 @@ export type DevopsQueuePosition =
 export async function devopsQueuePosition(
   db: Queryable,
   requestId: string,
-  /** `now`: the server clock (`ctx.clock.now()`), for the ageing rule. */
-  opts: { asWaited?: boolean; now?: Date } = {},
+  opts: DevopsQueueOpts = {},
 ): Promise<DevopsQueuePosition> {
   const req = await one(
     db,
-    `SELECT r.status, r.devops_agent_id, s.local_hold_at IS NOT NULL AS held_locally, ${BEHIND_LOCAL_HOLD_SQL} AS behind_id
+    `SELECT r.status, r.devops_agent_id, r.workstation_id, r.wait_reason, r.wait_since, w.name AS workstation_name,
+            s.local_hold_at IS NOT NULL AS held_locally, ${BEHIND_LOCAL_HOLD_SQL} AS behind_id
        FROM devops_requests r LEFT JOIN shifts s ON s.id = r.shift_id AND s.status <> 'ended'
+       LEFT JOIN workstations w ON w.id = r.workstation_id
       WHERE r.id=$1`,
     [requestId],
   );
@@ -320,6 +420,15 @@ export async function devopsQueuePosition(
   if (req.behind_id) {
     const held = await one(db, 'SELECT summary FROM devops_requests WHERE id=$1', [req.behind_id]);
     out.behind = { requestId: req.behind_id as string, summary: String(held?.summary ?? '') };
+  } else if (req.wait_reason === 'shift_limit' && req.wait_since && opts.runners) {
+    const now = opts.now ?? new Date();
+    const conn = opts.runners.get(req.workstation_id as string);
+    if (conn && (dispatchShiftLimit(conn) < UNLIMITED_SHIFTS || (conn.busyUntil ?? 0) > now.getTime()))
+      out.shiftWait = {
+        workstation: String(req.workstation_name ?? 'unknown'),
+        since: new Date(req.wait_since),
+        now,
+      };
   }
   return out;
 }
@@ -336,14 +445,15 @@ export function devopsQueueText(pos: DevopsQueuePosition): string {
     const summary = line.length > 80 ? `${line.slice(0, 79)}…` : line;
     return `waiting for DevOps request ${pos.behind.requestId.slice(0, 8)} ("${summary}"), which is held on the workstation until someone says yes there`;
   }
-  return `number ${pos.position} of ${pos.of} in the DevOps queue`;
+  const place = `number ${pos.position} of ${pos.of} in the DevOps queue`;
+  return pos.shiftWait ? `${place} and ${freeShiftWaitText(pos.shiftWait)}` : place;
 }
 
 /** " The request is number 1 of 2 in the DevOps queue." for a park message; empty when the request is finished. */
 export async function devopsQueueSentence(
   db: Queryable,
   requestId: string,
-  opts: { asWaited?: boolean; now?: Date } = {},
+  opts: DevopsQueueOpts = {},
 ): Promise<string> {
   const text = devopsQueueText(await devopsQueuePosition(db, requestId, opts));
   return text ? ` The DevOps request is ${text}.` : '';

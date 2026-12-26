@@ -91,3 +91,40 @@ describe('environmentProblemOf: source file references are not hosts', () => {
     expect(environmentProblemOf(`foo.ts:42 "something quoted here, long enough"`, WS)).toBeNull();
   });
 });
+
+describe('DevOps prompt: Ada requests, card branch and the file-form close', () => {
+  const base = {
+    requestId: U.c,
+    threadId: U.c,
+    summary: 'fix the test environment',
+    requestedBy: { kind: 'agent', id: U.d, name: 'Ada' },
+    workstationName: 'Desk',
+    access: { allowInstall: false, allowDocker: false, allowedPaths: [], sudo: false },
+    history: [],
+  };
+  const brief = {
+    ...buildBrief(),
+    agent: { id: U.b, name: 'Atlas', seniority: 'senior' as const },
+    shift: { ...buildBrief().shift, kind: 'devops' as const, outcomes: devopsBriefOutcomes() },
+  };
+  it('parses an older payload without origin, branch or worktree', () => {
+    const d = DevopsShiftSchema.parse({ ...base, card: { ref: 'TOY-1', title: 'x' } });
+    expect(d.origin).toBeUndefined();
+    expect(d.card?.branch).toBeUndefined();
+  });
+  it('shows the card branch and worktree, and says Ada asked', () => {
+    const d = DevopsShiftSchema.parse({
+      ...base,
+      origin: 'ceo',
+      card: { ref: 'TOY-1', title: 'x', branch: 'agent/toy-1', worktreePath: '/work/toy-1' },
+    });
+    const text = renderDevopsInstructions(brief, d);
+    expect(text).toContain('Ada (the CEO) asked for this');
+    expect(text).toContain('# Closing the request');
+    expect(text).toContain('--summary-file');
+    expect(text).toContain('--commands-file');
+    const prompt = renderDevopsPrompt(d);
+    expect(prompt).toContain('Card branch: agent/toy-1.');
+    expect(prompt).toContain('Card worktree on this computer: /work/toy-1');
+  });
+});

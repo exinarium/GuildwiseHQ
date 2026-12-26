@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useMe } from '../api/queries/auth.ts';
 import { useDigestPreference, useSetDigestPreference } from '../api/queries/blog.ts';
 import { useReporting, useSetExpertMode, useSetTimezone } from '../api/queries/reporting.ts';
@@ -35,7 +36,7 @@ export function Settings() {
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-5">
-      <PageHeader title="Settings" sub="Your picture, notifications, time zone and security." />
+      <PageHeader title="Your account" sub="Your picture, notifications, time zone and security." />
       <ErrorBox error={setZone.error} />
 
       {me.data?.user && (
@@ -89,7 +90,18 @@ export function Settings() {
       </Panel>
 
       <BriefingToggle />
-      <NotificationSettings />
+      <div id="notifications" className="scroll-mt-4">
+        <p className="mb-2 text-base">
+          <Link
+            to="/settings/devices"
+            className="text-brand hover:underline"
+            data-testid="settings-devices-link"
+          >
+            Phones and watches
+          </Link>
+        </p>
+        <NotificationSettings />
+      </div>
 
       <Panel>
         <h2 className="text-lg font-semibold text-fg">Weekly blog digest</h2>

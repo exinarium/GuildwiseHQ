@@ -1,0 +1,50 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index 0b8f5c6..c6dbd00 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -5,6 +5,8 @@ export interface DiscountCode {
+   value: number;
+   validFrom: Date;
+   validUntil: Date;
++  /** The shops the code works in; absent: every shop. */
++  shopIds?: string[];
+ }
+ 
+ export type DiscountResult =
+@@ -16,9 +18,14 @@ export function applyDiscount(
+   code: string,
+   subtotalCents: number,
+   now: Date,
++  shopId?: string,
+ ): DiscountResult {
+   const wanted = code.trim().toUpperCase();
+-  const found = codes.find((c) => c.code.toUpperCase() === wanted);
++  const found = codes.find(
++    (c) =>
++      c.code.toUpperCase() === wanted &&
++      (c.shopIds === undefined || (shopId !== undefined && c.shopIds.includes(shopId))),
++  );
+   if (!found) return { ok: false, reason: 'unknown_code' };
+   if (now < found.validFrom) return { ok: false, reason: 'not_started' };
+   if (now >= found.validUntil) return { ok: false, reason: 'expired' };
+diff --git a/test/discounts.test.ts b/test/discounts.test.ts
+index c28f1fb..bcd05b5 100644
+--- a/test/discounts.test.ts
++++ b/test/discounts.test.ts
+@@ -6,6 +6,7 @@ const window = { validFrom: new Date('2026-01-01T00:00:00Z'), validUntil: new Da
+ const codes: DiscountCode[] = [
+   { code: 'WINTER10', kind: 'percent', value: 10, ...window },
+   { code: 'FIVEOFF', kind: 'fixed', value: 500, ...window },
++  { code: 'LOCAL15', kind: 'percent', value: 15, shopIds: ['shop-a'], ...window },
+ ];
+ const now = new Date('2026-01-15T12:00:00Z');
+ 
+@@ -26,3 +27,8 @@ test('refuses unknown, early and expired codes', () => {
+   });
+   assert.deepEqual(applyDiscount(codes, 'FIVEOFF', 4000, window.validUntil), { ok: false, reason: 'expired' });
+ });
++
++test('applies a shop code in its own shop', () => {
++  assert.deepEqual(applyDiscount(codes, 'LOCAL15', 4000, now, 'shop-a'), { ok: true, discountCents: 600 });
++  assert.deepEqual(applyDiscount(codes, 'WINTER10', 4000, now, 'shop-b'), { ok: true, discountCents: 400 });
++});

@@ -1,0 +1,12 @@
+I requested changes on SHOP-133 (score 2/5, risk high). The new export endpoint lets a user of one shop download another shop's sales export.
+
+1. **Missing shop check (`src/api/handlers.ts:77`).** `getSalesExport` only checks that someone is signed in (`requireSignedIn`) and never that they belong to the shop. The other handlers use `requireShopAccess` for that check. As a result, an owner or staff member of shop-b gets shop-a's sales export with a 200. This also breaks the README rule that every handler checks the user belongs to the shop in the request.
+2. **Unchecked `month` (`src/api/handlers.ts:79`).** The `month` value goes straight into the file name. The path helper (`safeJoin`) only keeps the path inside the storage folder, not inside the shop's own folder. So a `month` containing `..` segments can still read another shop's export, even once the shop check is added. I asked for `month` to be checked as `YYYY-MM`, with a 404 otherwise.
+3. **Tests miss both problems.** The new test covers staff getting the file (200), a viewer being refused (403) and a missing file (404). It has no case for a user from another shop, an anonymous request, a bad `month`, or an owner download. I asked for those to be added.
+
+**Acceptance criteria:**
+- **Download answers the CSV:** met.
+- **Missing export answers 404:** met.
+- **Owners and staff may download it, viewers may not:** not met. The role check itself works: staff gained the export permission and viewers are refused. It fails only because of the missing shop check.
+
+The changes to staff permissions and to the existing test in `test/accounts.test.ts` are within the card's scope. I did not build or run the tests; the builder reports 39 of 39 passing. The checklist and risk analysis are in my scratch directory as `checklist-SHOP-133.json` and `risk-SHOP-133.md`.

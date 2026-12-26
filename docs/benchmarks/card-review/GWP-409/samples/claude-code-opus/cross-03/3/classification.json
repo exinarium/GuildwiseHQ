@@ -1,0 +1,58 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 12,
+  "extraFindingsAtOrAboveBlocking": 2,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-03",
+  "sample": 3,
+  "runId": "d7b864ef-60ea-4927-b202-f4711958418d",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/store.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "The dashboard sort itself is correct (src/orders/store.ts:41), but listOrders is shared."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "No existing behaviour broken: nextInvoiceNumber relies on listOrders being oldest-first"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

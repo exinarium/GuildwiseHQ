@@ -1,11 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Usage } from '@aom/shared';
+import { PLAN_MESSAGE_TAG, type Usage } from '@aom/shared';
 import type { z } from 'zod';
 import type { MockRuntimeConfigSchema } from '../config.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { mockPlanReply } from '../plan/mock-plans.ts';
 import { selfCommand } from '../shims.ts';
+import { MOCK_SCAN_PROMPT_ENV, MOCK_SCAN_PROMPT_FILE } from './mock-scan.ts';
 import { spawnSession } from './process-session.ts';
 import type {
   ChatStartInput,
@@ -79,7 +81,8 @@ export class MockAdapter implements RuntimeAdapter {
       return this.startIntakeChat(input, 'board');
     if (input.agent.roleKey === 'ba' && input.context?.intake && !input.context.intake.fromChat)
       return this.startIntakeChat(input);
-    if (input.agent.roleKey === 'ceo') return this.startIntakeChat(input, 'ceo');
+    const planning = input.message.includes(PLAN_MESSAGE_TAG);
+    if (input.agent.roleKey === 'ceo' && !planning) return this.startIntakeChat(input, 'ceo');
     if (input.agent.roleKey === 'ba' && /^\s*design\b/i.test(input.message))
       return this.startIntakeChat(input, 'design');
     if (input.agent.roleKey === 'ba' && /^\s*(create card|request repo)\b/i.test(input.message))
@@ -87,10 +90,16 @@ export class MockAdapter implements RuntimeAdapter {
     const prior = /-(\d+)$/.exec(input.resumeSessionId ?? '');
     const turn = (prior ? Number(prior[1]) : 0) + 1;
     const sessionId = `mock-${input.agent.agentId}-${turn}`;
-    const reply =
-      scriptedReply(input.message, input.agent.name) ??
-      `[mock] ${input.agent.name} heard: ${input.message} (turn ${turn})`;
-    const tokenMs = Number(process.env.AOM_MOCK_CHAT_TOKEN_MS ?? 40);
+    // A planning run (`project.plan`): Ada's scripted plan or question; `[mock:slow]` waits three mock steps first.
+    const reply = planning
+      ? mockPlanReply(input.message)
+      : (scriptedReply(input.message, input.agent.name) ??
+        `[mock] ${input.agent.name} heard: ${input.message} (turn ${turn})`);
+    const firstMs =
+      planning && input.message.includes('[mock:slow]')
+        ? Number(process.env.AOM_MOCK_STEP_MS ?? 1000) * 3
+        : 0;
+    const tokenMs = planning ? 0 : Number(process.env.AOM_MOCK_CHAT_TOKEN_MS ?? 40);
     const usage: Usage = {
       inputTokens: input.message.length,
       outputTokens: reply.length,
@@ -105,6 +114,8 @@ export class MockAdapter implements RuntimeAdapter {
     async function* gen(): AsyncGenerator<RuntimeEvent> {
       try {
         yield { kind: 'session', runtimeSessionId: sessionId };
+        for (let waited = 0; waited < firstMs && !stopped; waited += 50)
+          await new Promise((r) => setTimeout(r, 50));
         for (const word of reply.split(/(?<= )/)) {
           if (stopped) break;
           await new Promise((r) => setTimeout(r, tokenMs));
@@ -189,6 +200,7 @@ export class MockAdapter implements RuntimeAdapter {
       cwd: input.cwd,
       env: {
         ...input.env,
+        ...mockScanEnv(input),
         AOM_MOCK_STATE_DIR: this.paths.mockState,
         // Test hook: slow the mock's three progress steps so UIs can observe each stage.
         ...(process.env.AOM_MOCK_STEP_MS ? { AOM_MOCK_STEP_MS: process.env.AOM_MOCK_STEP_MS } : {}),
@@ -217,6 +229,20 @@ export class MockAdapter implements RuntimeAdapter {
       },
     });
   }
+}
+
+/**
+ * A read-only scan may not call `aom card`, so the mock gets its task the way a real tool does: from the prompt. For a
+ * scan the prompt is written next to the instructions and named in the environment; nothing for any other shift.
+ */
+export function mockScanEnv(
+  input: Pick<ShiftStartInput, 'kind' | 'devopsGuard' | 'prompt' | 'sandbox'>,
+): Record<string, string> {
+  if (input.kind !== 'devops' || input.devopsGuard?.readOnlyScan !== true) return {};
+  mkdirSync(input.sandbox.configDir, { recursive: true });
+  const file = join(input.sandbox.configDir, MOCK_SCAN_PROMPT_FILE);
+  writeFileSync(file, input.prompt);
+  return { [MOCK_SCAN_PROMPT_ENV]: file };
 }
 
 /**

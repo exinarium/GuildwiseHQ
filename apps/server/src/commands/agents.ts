@@ -2,29 +2,44 @@ import { randomUUID } from 'node:crypto';
 import {
   type AgentChanges,
   type AgentPermissions,
+  CEO_EFFECTIVE_PERMISSIONS,
   canHireAgentInOrg,
   canManageAgentInOrg,
   canWidenPermissions,
+  ceoModelsOnAgentModel,
   checkPermissions,
   claudeBackendRoleProblem,
   DEFAULT_AVATAR_STYLE,
   DEVOPS_ROLE_KEY,
   DIRECT_RUNTIME,
+  directModelId,
+  directRuntimeRoleProblem,
   type HireAgentRequest,
+  isBusinessRoleKey,
+  isCeoRole,
   isOrgManager,
+  officeRefusal,
   type PackPersonaRef,
   type PackProvenance,
   RUNTIME_GUARANTEES,
+  RUNTIME_LABEL,
+  type RuntimeEnvironment,
   randomAvatarSeed,
   runtimeRoleProblem,
+  splitBackendModel,
+  splitDirectModel,
   streamId,
   type UnsandboxedAck,
+  type WriteLimitState,
+  writeLimitPlacement,
+  writeLimitRefusal,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { qualifiedSkillKeys } from '../capabilities/agent-skills.ts';
 import { isOthersPrivateRole, loadRole } from '../catalogue/loader.ts';
+import { loadCeo } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -32,7 +47,10 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { providersOf, type RuntimeReport } from '../sessions/offer.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { orgScope, userActor } from './common.ts';
+import { runtimeReopenEvents } from './devops.ts';
 import { releaseClaimsOfAgentEvents } from './devops-retire.ts';
 import { mcpServerCandidates } from './mcp-servers.ts';
 import { serveOnHireIn } from './workstation-serving.ts';
@@ -184,20 +202,29 @@ export async function suggestNames(
     ),
   );
   const pool = NAMES[(theme ?? 'default').toLowerCase()] ?? NAMES.default ?? [];
-  const out = pool.filter((n) => !used.has(n.toLowerCase())).slice(0, count);
-  // Out of fresh names: derive numbered variants.
-  for (let i = 2; out.length < count; i++) {
-    for (const base of pool) {
-      const candidate = `${base} ${i}`;
-      if (!used.has(candidate.toLowerCase())) out.push(candidate);
-      if (out.length >= count) break;
-    }
-  }
+  const out: string[] = [];
+  while (out.length < count) out.push(nextFreeName(used, pool));
   return out;
 }
 
-/** Roles a role-less check still knows to be refused (the DevOps engineer, the CEO): no permissions needed. */
-const NO_SHELL_NEEDED = { allowedTools: ['shell'], writableGlobs: null, browser: false };
+/** The next name of the pool not in `taken` (lower case), else a numbered variant; the pick is added to `taken`. */
+export function nextFreeName(taken: Set<string>, pool: string[] = NAMES.default ?? []): string {
+  for (const n of pool) {
+    if (!taken.has(n.toLowerCase())) {
+      taken.add(n.toLowerCase());
+      return n;
+    }
+  }
+  for (let i = 2; ; i++) {
+    for (const base of pool) {
+      const candidate = `${base} ${i}`;
+      if (!taken.has(candidate.toLowerCase())) {
+        taken.add(candidate.toLowerCase());
+        return candidate;
+      }
+    }
+  }
+}
 
 /**
  * Throws `runtime_not_for_role` when this role cannot run on this runtime (or on a Claude Code backend model): the one rule hiring,
@@ -206,21 +233,71 @@ const NO_SHELL_NEEDED = { allowedTools: ['shell'], writableGlobs: null, browser:
 export function assertRuntimeFitsRole(
   runtimeId: string,
   role: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions; model?: string },
+  /** What the workstation reported about the runtime (`reportedEnv`), when the caller has it. */
+  env: RuntimeEnvironment = {},
 ): void {
   const g = RUNTIME_GUARANTEES[runtimeId];
   if (g) {
-    const refusedWithoutPermissions = role.isDevops || role.roleKey === 'devops' || role.roleKey === 'ceo';
-    const problem = role.permissions
-      ? runtimeRoleProblem(runtimeId, { ...role, permissions: role.permissions })
-      : refusedWithoutPermissions
-        ? runtimeRoleProblem(runtimeId, { ...role, permissions: NO_SHELL_NEEDED })
-        : null;
+    // the DevOps and CEO branches of the shared rule return before the permission checks: their fixed profile stands in
+    const fixed = role.isDevops || role.roleKey === 'devops' || isCeoRole(role);
+    const permissions = role.permissions ?? (fixed ? CEO_EFFECTIVE_PERMISSIONS : undefined);
+    const problem = permissions ? runtimeRoleProblem(runtimeId, { ...role, permissions }, env) : null;
     if (problem) throw badRequest('runtime_not_for_role', `${g.label} cannot run this agent: ${problem}`);
   }
   if (runtimeId === 'claude-code' && role.model) {
     const problem = claudeBackendRoleProblem(role.model, role);
     if (problem) throw badRequest('runtime_not_for_role', `this model cannot run this agent: ${problem}`);
   }
+}
+
+/**
+ * GWP-650: what a workstation reported about one of its runtimes, for the shared rule: the version the runner read (a runtime
+ * whose DevOps runs only on proven versions, Codex, is refused on any other). A runtime the workstation does not report, or
+ * reports without a version, reads as unreadable (null): deny by default.
+ */
+export function reportedEnv(runtimes: unknown, runtimeId: string): RuntimeEnvironment {
+  const report = (
+    Array.isArray(runtimes) ? (runtimes as Array<{ id?: unknown; version?: unknown }>) : []
+  ).find((r) => r?.id === runtimeId);
+  return { runtimeVersion: typeof report?.version === 'string' ? report.version : null };
+}
+
+/**
+ * The first model of the workstation's model-only runtime, as a `<provider>:<model>` direct-model id, for an office hire.
+ * The runner reports its providers with bare model ids; a provider whose last key check failed is the last choice.
+ */
+export function officeDefaultModel(runtimes: unknown): string | undefined {
+  const providers = providersOf(Array.isArray(runtimes) ? (runtimes as RuntimeReport[]) : []);
+  const ordered = [...providers.filter((p) => !p.problem), ...providers.filter((p) => p.problem)];
+  for (const p of ordered) {
+    const first = p.models[0];
+    if (first) return directModelId(p.id, first.id);
+  }
+  return undefined;
+}
+
+/**
+ * Path-limited edit (the architect, the writer): refuses a runtime whose write limit the computer reported not working, naming
+ * the computer, the runtime and the reason. An unknown report (an older runner, not checked yet) passes: the shift start still
+ * decides. A role that is not path-limited, or a role without known permissions, is placed as before.
+ */
+export function assertWriteLimit(
+  ws: { name?: string; runtimes?: unknown } | undefined,
+  runtimeId: string,
+  role: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions } | undefined,
+): void {
+  if (!role?.permissions) return;
+  const report = (
+    Array.isArray(ws?.runtimes)
+      ? (ws.runtimes as Array<{ id: string; writeLimit?: WriteLimitState; writeLimitReason?: string }>)
+      : []
+  ).find((r) => r.id === runtimeId);
+  const p = writeLimitPlacement({ ...role, permissions: role.permissions }, runtimeId, report);
+  if (p?.kind === 'refused')
+    throw conflict(
+      'write_limit_not_working',
+      writeLimitRefusal(ws?.name ?? 'this computer', RUNTIME_LABEL[runtimeId] ?? runtimeId, p.reason),
+    );
 }
 
 /**
@@ -236,18 +313,41 @@ export async function sandboxGate(
   acknowledged: boolean | undefined,
   /**
    * The agent's role (and model), when known: a CLI harness runtime refuses the roles its sandbox cannot confine
-   * (`runtimeRoleProblem`), and a Bedrock, Vertex or gateway model the roles that work with the owner's own login.
+   * (`runtimeRoleProblem`), and a Bedrock, Vertex or gateway model follows the shared backend rule (DevOps runs on a gateway,
+   * Bedrock or Vertex AI in the runner's safety box; `claudeBackendRoleProblem`).
    */
   role?: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions; model?: string },
 ): Promise<UnsandboxedAck | undefined> {
-  // Agents work cards and shifts with a shell and edit tools. The direct API models (conversation only) are for session turns.
-  if (runtimeId === DIRECT_RUNTIME)
-    throw badRequest(
-      'runtime_not_for_agents',
-      'the direct API models have no shell or edit tools, so an agent cannot run on them: pick them for a Discovery or Boardroom seat instead',
-    );
-  if (role) assertRuntimeFitsRole(runtimeId, role);
-  const ws = await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [workstationId]);
+  const ws = await one(tx, 'SELECT name, runtimes, mode, office_reason FROM workstations WHERE id=$1', [
+    workstationId,
+  ]);
+  const business = !!role && !role.isDevops && isBusinessRoleKey(role.roleKey);
+  // Office work only: business agents on the model-only runtime, nothing else (no files, no shell, no code work).
+  if (ws?.mode === 'office') {
+    if (!business || runtimeId !== DIRECT_RUNTIME) {
+      const r = officeRefusal('code_role', ws.office_reason ?? null);
+      throw conflict(r.code, `${r.title}. ${r.body} ${r.fix}`);
+    }
+    if (!role?.model || !splitDirectModel(role.model))
+      throw badRequest(
+        'model_not_direct',
+        'an office agent needs a model of this PC’s AI key (provider:model): add the key on the PC first, or pick one of its models',
+      );
+    return undefined;
+  }
+  // Agents work cards and shifts with a shell and edit tools. The direct API models are for session turns, business agents
+  // (office work needs neither) and the CEO (its actions are the typed aom tool): the shared rule.
+  if (runtimeId === DIRECT_RUNTIME) {
+    const problem = directRuntimeRoleProblem({
+      roleKey: role?.roleKey ?? '',
+      isDevops: role?.isDevops,
+      business,
+    });
+    if (problem) throw badRequest('runtime_not_for_agents', problem);
+  }
+  if (runtimeId === DIRECT_RUNTIME) return undefined;
+  if (role) assertRuntimeFitsRole(runtimeId, role, reportedEnv(ws?.runtimes, runtimeId));
+  assertWriteLimit(ws, runtimeId, role);
   const rt = (
     ws?.runtimes as Array<{ id: string; sandbox?: string; sandboxReason?: string }> | undefined
   )?.find((r) => r.id === runtimeId);
@@ -317,7 +417,7 @@ export async function hireAgentIn(
   // Own workstation; or the organization's simulated workstation (a simulation organization's agents run there).
   const ws = await one(
     tx,
-    `SELECT id, user_id, simulation_org_id FROM workstations WHERE id=$1 AND status='active' AND (user_id=$2 OR simulation_org_id=$3)`,
+    `SELECT id, user_id, simulation_org_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active' AND (user_id=$2 OR simulation_org_id=$3)`,
     [req.workstationId, user.id, org.id],
   );
   if (!ws) throw notFound('workstation not found');
@@ -390,10 +490,19 @@ export async function hireAgentIn(
   const simulated =
     !!ws.simulation_org_id ||
     !!(await one(tx, 'SELECT 1 FROM organizations WHERE id=$1 AND simulation', [orgId]));
+  // A business role hired on an office PC with no runtime named runs on the model-only runtime with the PC's own key
+  // (no model yet = no key yet: the gate explains it). A code role keeps its default, which the gate refuses there.
+  const officeHire = ws.mode === 'office' && req.runtime === undefined && isBusinessRoleKey(roleDef.key);
   const dm =
     req.runtime === undefined && simulated
       ? { ...roleDef.definition.defaultModel, runtime: 'mock' as const, model: 'mock' }
-      : roleDef.definition.defaultModel;
+      : officeHire
+        ? {
+            ...roleDef.definition.defaultModel,
+            runtime: DIRECT_RUNTIME,
+            model: officeDefaultModel(ws.runtimes) ?? '',
+          }
+        : roleDef.definition.defaultModel;
   const unsandboxedAck = await sandboxGate(
     ctx,
     tx,
@@ -528,12 +637,18 @@ export async function patchAgent(
     }
     if (changes.permissions) await assertMcpAdditions(tx, user, a, role, changes.permissions);
     // A model change alone can move the agent onto a backend credential (bedrock:, vertex:, gateway:) that some roles cannot take.
-    if (next.model && !(next.runtime && next.runtime !== a.runtime))
-      assertRuntimeFitsRole(next.runtime ?? a.runtime, {
-        roleKey: next.roleKey ?? a.role_key,
-        isDevops: a.is_devops === true,
-        model: next.model,
-      });
+    if (next.model && !(next.runtime && next.runtime !== a.runtime)) {
+      const runtime = next.runtime ?? a.runtime;
+      // GWP-650: the workstation's report of the runtime (its version), when the agent has a workstation
+      const ws = a.workstation_id
+        ? await one(tx, 'SELECT runtimes FROM workstations WHERE id=$1', [a.workstation_id])
+        : undefined;
+      assertRuntimeFitsRole(
+        runtime,
+        { roleKey: next.roleKey ?? a.role_key, isDevops: a.is_devops === true, model: next.model },
+        ws ? reportedEnv(ws.runtimes, runtime) : {},
+      );
+    }
     const unsandboxedAck =
       next.runtime && next.runtime !== a.runtime && a.workstation_id
         ? await sandboxGate(ctx, tx, user.id, a.workstation_id, next.runtime, acknowledgeUnsandboxed, {
@@ -545,6 +660,23 @@ export async function patchAgent(
               : {}),
           })
         : undefined;
+    // A new role or new permissions on the same runtime: the agent stays where it is, so the write limit is checked here.
+    if (
+      (roleChanged || changes.permissions) &&
+      !(next.runtime && next.runtime !== a.runtime) &&
+      a.workstation_id
+    ) {
+      const perms = (next.permissions ?? role?.definition.permissions) as AgentPermissions | undefined;
+      assertWriteLimit(
+        await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [a.workstation_id]),
+        next.runtime ?? a.runtime,
+        {
+          roleKey: next.roleKey ?? a.role_key,
+          isDevops: a.is_devops === true,
+          ...(perms ? { permissions: perms } : {}),
+        },
+      );
+    }
     await ctx.store.append(
       [
         {
@@ -556,10 +688,54 @@ export async function patchAgent(
           actor: userActor(user.id),
           scope: agentScope(a),
         },
+        ...(await ceoModelsMove(tx, user.id, a, next)),
+        ...(await devopsRuntimeReopen(tx, a, next)),
       ],
       { tx },
     );
   });
+}
+
+/** The DevOps engineer moved to another runtime: the requests closed for the old one that it can now do reopen once. */
+async function devopsRuntimeReopen(tx: Tx, a: Row, next: AgentChanges): Promise<AppendInput[]> {
+  if (!a.is_devops || !next.runtime || next.runtime === a.runtime) return [];
+  const ws = a.workstation_id
+    ? await one(tx, 'SELECT model_override FROM workstations WHERE id=$1', [a.workstation_id])
+    : undefined;
+  const eff = effectiveAgentRow({
+    runtime: next.runtime,
+    model: String(next.model ?? a.model ?? ''),
+    ws_model_override: ws?.model_override,
+  });
+  return runtimeReopenEvents(tx, a.id as string, eff.runtime, eff.model);
+}
+
+/**
+ * GWP-444: the CEO moved to another runtime, or onto another model family (a backend model): its settings' models follow, in
+ * the same transaction, so its wakes, reviews and chats run on the new runtime instead of a model it cannot run.
+ */
+async function ceoModelsMove(tx: Tx, userId: string, a: Row, next: AgentChanges): Promise<AppendInput[]> {
+  if (a.role_key !== 'ceo' || !next.model) return [];
+  const runtimeMoved = !!next.runtime && next.runtime !== a.runtime;
+  const familyMoved = splitBackendModel(next.model)?.backend !== splitBackendModel(a.model ?? '')?.backend;
+  if (!runtimeMoved && !familyMoved) return [];
+  const ceo = await loadCeo(tx, a.org_id);
+  if (!ceo || ceo.agentId !== a.id) return [];
+  return [
+    {
+      streamId: streamId.ceo(a.org_id),
+      event: {
+        type: 'CeoSettingsChanged',
+        payload: {
+          orgId: a.org_id,
+          settings: { ...ceo.settings, models: ceoModelsOnAgentModel(ceo.settings.models, next.model) },
+          by: userId,
+        },
+      },
+      actor: userActor(userId),
+      scope: orgScope(a.org_id),
+    },
+  ];
 }
 
 /**

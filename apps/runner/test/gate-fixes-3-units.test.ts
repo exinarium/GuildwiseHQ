@@ -423,7 +423,15 @@ describe('gate-fixes-3 (S2): the catalogue `aom toolchain ensure` accepts', () =
     expect(catalogueToolId('UV')).toBe('python-uv');
     expect(catalogueToolId('foo')).toBeNull();
     expect(versionPinnedToolNames().sort()).toEqual(
-      ['Android SDK command-line tools', 'Bun', 'Gradle', 'Maven', 'Playwright Chromium', 'uv'].sort(),
+      [
+        'Android SDK command-line tools',
+        'Bun',
+        'Gradle',
+        'Maven',
+        'Playwright Chromium',
+        'pnpm',
+        'uv',
+      ].sort(),
     );
     for (const id of ['node', 'go', 'jdk', 'rust', 'dotnet-sdk'])
       expect(TOOLS[id]?.versionPinned, id).toBeFalsy();

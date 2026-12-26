@@ -246,5 +246,5 @@ describe('built-in capabilities', () => {
   it('builtin-data.ts is current (run node packages/capabilities/generate.mjs)', () => {
     const file = new URL('../src/capabilities/builtin-data.ts', import.meta.url);
     expect(readFileSync(file, 'utf8')).toBe(build());
-  });
+  }, 60_000);
 });

@@ -14,6 +14,7 @@ import { MockAdapter } from '../src/adapters/mock.ts';
 import type { ChatStartInput, RuntimeEvent } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema, MockRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { holdAgentTmp, sandboxFor } from '../src/sandbox/sandbox.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, tmp, waitUntil } from './helpers.ts';
 import { ceoChatStart, FakeChatAdapter } from './owner-helpers.ts';
@@ -318,6 +319,42 @@ describe('chat on the runner (mock adapter)', () => {
     expect(seen.input.cwd).toBe(wt);
     expect(seen.input.readOnly).toBe(true);
     expect(existsSync(wt)).toBe(true);
+  });
+});
+
+describe("a chat start and the agent's scratch .git", () => {
+  const stub = (scratch: string) => {
+    mkdirSync(join(scratch, '.git', 'info'), { recursive: true });
+    writeFileSync(join(scratch, '.git', 'commondir'), '.\n');
+    writeFileSync(join(scratch, '.git', 'info', 'exclude'), '# claude-code scrub-mode stubs\n');
+  };
+  const runChat = async (hh: Harness) => {
+    const msg = chatStart('hi');
+    hh.server.send('chat.start', msg);
+    await hh.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+  };
+
+  it('leaves the .git alone while a live shift, chat or delegate of the agent holds its folder', async () => {
+    h = await startHarness();
+    const sb = sandboxFor(h.runner.paths, AGENT_ID);
+    mkdirSync(sb.scratch, { recursive: true });
+    stub(sb.scratch);
+    const release = holdAgentTmp(sb);
+    try {
+      await runChat(h);
+      expect(existsSync(join(sb.scratch, '.git', 'commondir'))).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  it('with nothing live, a broken scratch .git is moved aside as before', async () => {
+    h = await startHarness();
+    const sb = sandboxFor(h.runner.paths, AGENT_ID);
+    mkdirSync(sb.scratch, { recursive: true });
+    stub(sb.scratch);
+    await runChat(h);
+    expect(existsSync(join(sb.scratch, '.git'))).toBe(false);
   });
 });
 

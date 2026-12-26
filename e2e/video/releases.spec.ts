@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/releases.ts';
 import { createProject, demoApi } from './seed.ts';
@@ -131,12 +131,12 @@ test('record the releases video', async ({ browser }) => {
 
   // ---- the walk-through ----------------------------------------------------------------------------------------------
   await page.goto('/p/SHOP/board');
-  await expect(page.getByTestId('nav-releases')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-releases'));
+    await openFromSettings(page, 'releases');
     await expect(page.getByTestId('release-queue')).toBeVisible();
     await expect(page.getByTestId('release-SHOP-live')).toBeVisible();
     await expect(page.getByTestId('release-SHOP-demo')).toBeVisible();

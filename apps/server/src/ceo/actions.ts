@@ -4,30 +4,54 @@ import {
   CEO_DECISION_SUBKIND,
   type CeoActionName,
   ceoLimitText,
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND,
   type DeskActor,
+  DevopsRepairFlagSchema,
   deskMode,
+  effectiveSwitch,
+  involvementReservedKey,
   NEEDS_SPLIT_QUESTION_SUBKIND,
-  reservedKeyOfDesk,
+  type RepairRequest,
   streamId,
   TESTER_LOOP_OPTIONS,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { z } from 'zod';
 import { loadVisibleCard } from '../authz/scope.ts';
-import { patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
-import { cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import { cancelCardIn, patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
+import { agentActor, cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
+import { MAX_CONFLICT_ATTEMPTS } from '../commands/conflict-attempts.ts';
+import {
+  adaDecisionRefusal,
+  dependencyCancelledAnswered,
+  requestBranchRebuild,
+} from '../commands/dependency-decisions.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
-import { createDevOpsRequestIn, devopsAgentOn } from '../commands/devops.ts';
-import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
+import { createDevOpsRequestIn, devopsAgentOn, parseRequestedRepair } from '../commands/devops.ts';
+import { cardThreadNote } from '../commands/devops-ada.ts';
+import {
+  environmentGateRefusal,
+  environmentProblemGate,
+  environmentQuestionAnswered,
+  problemOfText,
+} from '../commands/env-questions.ts';
 import { mergedAnswerNotes } from '../commands/escalation.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from '../commands/hygiene.ts';
+import {
+  advanceLanes,
+  laneResumedEvents,
+  MERGE_CHECK_PAUSED_SUBKIND,
+} from '../commands/merge-check-queue.ts';
+import { ceoArbitrationRefusal } from '../commands/stop-loss.ts';
 import { testerLoopAnswered } from '../commands/tester-loop.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { NO_PROJECT_VAULT, projectVault } from '../delivery/recipes.ts';
 import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import type { ActionDef, ActionEnv, Prepared } from './types.ts';
 
 export const itemScope = (item: Row) =>
@@ -98,6 +122,8 @@ export async function agentByName(tx: Queryable, orgId: string, name: string): P
 /** Items that park a card in a loop: the CEO releases them on the evidence of the card itself. */
 export const LOOP_RELEASE_SUBKINDS: readonly string[] = [
   DESK_SUBKIND.loopParked,
+  // a cancelled dependency is decided from the two cards themselves, not from a ledger entry (owner decision, GWP-613)
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND.repeatQuestion,
   DESK_SUBKIND.stopLoss,
   DESK_SUBKIND.testerLoop,
@@ -115,6 +141,16 @@ const AnswerP = z
 
 const answer: ActionDef<z.infer<typeof AnswerP>> = {
   cls: 'desk.answer_question',
+  // An answer that performs its action (tester loop, needs-split question) returns no inverse: never lifted.
+  undoable: (_p, pr) => {
+    const sub = (pr.data?.item as { subkind?: string } | undefined)?.subkind;
+    return (
+      sub !== DESK_SUBKIND.testerLoop &&
+      sub !== NEEDS_SPLIT_QUESTION_SUBKIND &&
+      sub !== MERGE_CHECK_PAUSED_SUBKIND &&
+      sub !== DEPENDENCY_CANCELLED_SUBKIND
+    );
+  },
   schema: AnswerP,
   describe: (p, pr) =>
     `Answer "${pr.subjectLabel}" with ${p.option ? `option ${p.option}` : `"${truncate(p.text ?? '', 80)}"`}`,
@@ -130,14 +166,32 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.kind !== 'question' && item.kind !== 'escalation')
       return { ...base, refuse: 'approvals and alerts are resolved, not answered' };
+    // An approval step is decided with the step's own action, which also closes the step on the card.
+    if (item.subkind === DESK_SUBKIND.approvalStep)
+      return {
+        ...base,
+        refuse: 'an approval step is not answered: decide it with approve-step (approve or send back)',
+      };
     if (p.option && !(item.options as Array<{ id: string }>).some((o) => o.id === p.option))
       return { ...base, refuse: `option ${p.option} is not one of the item's options` };
     // An environment problem is the owner's: only they say it is fixed or send it to DevOps.
-    if (item.subkind === DESK_SUBKIND.environmentProblem)
+    // Unless the owner handed that kind to Ada (the environment-problem switch).
+    if (
+      item.subkind === DESK_SUBKIND.environmentProblem &&
+      effectiveSwitch(env.ceo.policy, 'environment_problem') === 'owner'
+    )
       return {
         ...base,
         refuse: 'an environment problem is decided by the owner on the desk, not by the CEO',
       };
+    // The CEO's extension limit is enforced here, not only by routing: past it the owner decides.
+    if (
+      item.card_id &&
+      (item.subkind === DESK_SUBKIND.stopLoss || item.subkind === DESK_SUBKIND.testerLoop)
+    ) {
+      const why = await ceoArbitrationRefusal(tx, item.card_id as string, item.subkind as string, env.orgId);
+      if (why) return { ...base, refuse: why };
+    }
     // The cancel option of a tester-loop question cancels the card: the owner's `card.cancel` policy applies to it too.
     if (
       item.subkind === DESK_SUBKIND.testerLoop &&
@@ -148,6 +202,10 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
         ...base,
         refuse: `option '${TESTER_LOOP_OPTIONS.cancel}' cancels the card, and the owner's policy does not let you decide card cancellations (card.cancel is ${env.ceo.policy.classes['card.cancel']?.mode ?? 'recommend'}). Recommend it to the owner instead (recommend the cancel action on the card), or choose another option.`,
       };
+    // A cancelled dependency: each option is checked against the owner's policy for what it does (card.order, card.move,
+    // card.cancel and the mass-cancel rule); outside it the owner decides on Ada's recommendation.
+    const dependencyRefusal = await adaDecisionRefusal(tx, env.ceo.policy, item, p.option, p.text ?? '');
+    if (dependencyRefusal) return { ...base, refuse: dependencyRefusal };
     // A card owned by someone else than the organization Owner with "owner only": that person decides.
     const foreignOwner =
       item.card_policy === 'owner_only' && item.card_owner && item.card_owner !== item.org_owner;
@@ -160,13 +218,22 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       ...base,
       deskMode: foreignOwner
         ? 'recommend'
-        : branchDelegated && tableMode === 'recommend'
+        : (branchDelegated || (!!item.held_for && item.triage === 'pending')) && tableMode === 'recommend'
           ? 'decide'
           : tableMode,
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
+      // The card's own owner decides: "go with your recommendations" does not overrule them.
+      ...(foreignOwner ? { ownerKeeps: 'card_owner' } : {}),
       // A loop, a park or a stop-loss is released from what the card shows (its thread, handoffs, usage), not from a cited
       // ledger entry: the CEO acts on it without one (owner decision, 22 Oct).
-      needsEvidence: !branchDelegated && !LOOP_RELEASE_SUBKINDS.includes(item.subkind),
+      // An environment problem the owner handed to Ada (the switch, checked above) is a fact of the machine, not a matter of
+      // precedent: there is no ledger entry to cite.
+      needsEvidence:
+        !branchDelegated &&
+        !LOOP_RELEASE_SUBKINDS.includes(item.subkind) &&
+        item.subkind !== DESK_SUBKIND.environmentProblem,
+      // A re-raised problem is a new desk item with the same subject key: that key is the situation.
+      ...(item.subject_key ? { situation: `desk:${truncate(String(item.subject_key), 150)}` } : {}),
       data: { item },
     };
   },
@@ -187,7 +254,11 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     const entryId = randomUUID();
     // An answer that performs its action (tester loop, needs-split question): re-opening the question would not undo it.
     const performsAction =
-      item.subkind === DESK_SUBKIND.testerLoop || item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND;
+      item.subkind === DESK_SUBKIND.testerLoop ||
+      item.subkind === DEPENDENCY_CANCELLED_SUBKIND ||
+      item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND ||
+      item.subkind === DESK_SUBKIND.environmentProblem ||
+      item.subkind === MERGE_CHECK_PAUSED_SUBKIND;
     const by = ceoBy(env);
     const events: AppendInput[] = [
       {
@@ -270,6 +341,54 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           author: { kind: 'agent', agentId: env.agentId },
         });
       });
+    } else if (item.subkind === DEPENDENCY_CANCELLED_SUBKIND) {
+      // A cancelled dependency: the option performs its action in the answer's transaction (within the limits checked above).
+      await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        await env.ctx.store.append(events, { tx });
+        await dependencyCancelledAnswered(
+          env.ctx,
+          tx,
+          item,
+          p.option,
+          text,
+          {
+            user: env.owner,
+            actor: userActor(env.owner.id),
+            author: { kind: 'agent', agentId: env.agentId },
+            by: { kind: 'agent', agentId: env.agentId },
+          },
+          {
+            cancel: async (b, reason) => {
+              await cancelCardIn(env.ctx, tx, env.owner, b, reason, { actor: agentActor(env.agentId) });
+            },
+            rebuild: (b, decision) => requestBranchRebuild(env.ctx, tx, b, decision, agentActor(env.agentId)),
+          },
+        );
+      });
+    } else if (item.subkind === DESK_SUBKIND.environmentProblem) {
+      // An environment problem Ada answers (the owner handed that kind to her): "Let DevOps fix it" files the request as hers.
+      await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        await env.ctx.store.append(events, { tx });
+        await environmentQuestionAnswered(
+          env.ctx,
+          tx,
+          item,
+          p.option,
+          text,
+          {
+            user: env.owner,
+            actor: userActor(env.owner.id),
+            agent: { id: env.agentId, name: env.agentName },
+          },
+          blocked.map((b) => b.card_id),
+        );
+      });
     } else if (item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND) {
       // The architect's needs-split question: split sends the card back to the BA, build completes the design.
       await withAppendTx(env.ctx.pool, async (tx) => {
@@ -283,6 +402,20 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           name: `${env.agentName} (CEO)`,
         });
       });
+    } else if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) {
+      // A paused merge check ("It is fixed: test again"): the lane goes on, exactly as the owner's own answer would.
+      const resumed = await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        const lane = await laneResumedEvents(tx, item);
+        await env.ctx.store.append([...events, ...lane], { tx });
+        return lane.length > 0;
+      });
+      if (resumed)
+        await advanceLanes(env.ctx).catch((err) =>
+          env.ctx.log.warn({ err }, 'merge-check lanes not advanced'),
+        );
     } else await appendLocked(env, events, item.id);
     env.ctx.services.dispatcher.trigger();
     return {
@@ -311,6 +444,30 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
 
 // ------------------------------------------------------------------------------------- triage and notices
 
+/**
+ * Why a held item may not be dismissed or merged by the CEO, or undefined when it may. Only an alert that blocks no card
+ * is closed by triage; anything else is closed by the action that performs it, else the card stays blocked, the approval
+ * step stays open or the computer keeps waiting while the item is gone from every desk.
+ */
+export async function heldTriageRefusal(tx: Queryable, item: Row): Promise<string | undefined> {
+  if (item.kind === 'approval')
+    return item.subkind === 'devops'
+      ? 'a DevOps approval is not dismissed: decide it with approve-devops (approve or deny)'
+      : 'an approval is not dismissed: it needs a decision, not triage';
+  if (item.subkind === 'recipe_approval')
+    return 'a recipe approval is not dismissed: decide it with approve-recipe, or leave it for the owner';
+  if (item.subkind === 'deploy_release')
+    return 'a waiting release is not dismissed: release it with release-test, or leave it for the owner';
+  if (item.subkind === DESK_SUBKIND.approvalStep)
+    return 'an approval step is not dismissed: decide it with approve-step (approve or send back)';
+  if (item.kind !== 'alert')
+    return `a ${item.kind} is not dismissed: answer it (answer, with an option or a text) so the work it holds goes on`;
+  const blocksCard = await one(tx, 'SELECT 1 FROM card_blockers WHERE desk_item_id=$1 LIMIT 1', [item.id]);
+  if (item.blocking || blocksCard)
+    return 'this alert blocks a card: acknowledge it with resolve-notice, which releases the card, instead of dismissing it';
+  return undefined;
+}
+
 const TriageP = z.object({
   item: z.uuid(),
   do: z.enum(['dismiss', 'annotate', 'merge']),
@@ -334,7 +491,17 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    if (p.do !== 'annotate' && (item.kind !== 'alert' || item.blocking || item.pinned))
+    const heldForAda = !!item.held_for && item.triage === 'pending';
+    // An annotate passes a held item to the owner's Desk: a design approval held for Ada at hands-off is hers to decide.
+    if (p.do === 'annotate' && heldForAda && (await designHoldsKeptForAda(tx, [item.id as string])).size > 0)
+      return { ...base, refuse: 'at hands-off you decide designs: approve or send back with approve-step' };
+    if (p.do !== 'annotate' && heldForAda) {
+      // A held item that waits for an answer is closed by the action that performs it (it unblocks the card, closes the
+      // approval step or answers the computer): dismissing or merging it would leave the card or the request waiting with
+      // nobody to answer it.
+      const why = await heldTriageRefusal(tx, item);
+      if (why) return { ...base, refuse: why };
+    } else if (p.do !== 'annotate' && (item.kind !== 'alert' || item.blocking || item.pinned))
       return { ...base, refuse: 'only plain alerts can be dismissed or merged; this one needs the owner' };
     if (p.do === 'merge') {
       if (item.triage !== 'pending') return { ...base, refuse: 'only held items can be merged' };
@@ -344,9 +511,17 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     }
     return {
       ...base,
-      deskMode: deskMode(env.ceo.policy, item.kind, item.subkind),
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      deskMode: heldForAda ? 'decide' : deskMode(env.ceo.policy, item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       data: { item },
+      ...(heldForAda
+        ? {
+            involvement: {
+              matter: `section3:${item.subkind ?? item.kind}`.slice(0, 80),
+              basis: 'level' as const,
+            },
+          }
+        : {}),
     };
   },
   async execute(env, p, pr) {
@@ -413,13 +588,30 @@ const resolveNotice: ActionDef<z.infer<typeof ResolveP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    if (item.kind !== 'alert' || item.blocking)
+    const heldForAda = !!item.held_for && item.triage === 'pending';
+    if (heldForAda && (item.subkind === 'recipe_approval' || item.subkind === 'deploy_release'))
+      return {
+        ...base,
+        refuse:
+          item.subkind === 'recipe_approval'
+            ? 'acknowledging does not approve the recipe: decide it with approve-recipe, or leave it for the owner'
+            : 'acknowledging does not release the run: release it with release-test, or leave it for the owner',
+      };
+    if (item.kind !== 'alert' || (item.blocking && !heldForAda))
       return { ...base, refuse: 'only non-blocking alerts can be acknowledged' };
     return {
       ...base,
-      deskMode: deskMode(env.ceo.policy, item.kind, item.subkind),
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      deskMode: heldForAda ? 'decide' : deskMode(env.ceo.policy, item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       data: { item },
+      ...(heldForAda
+        ? {
+            involvement: {
+              matter: `section3:${item.subkind ?? item.kind}`.slice(0, 80),
+              basis: 'level' as const,
+            },
+          }
+        : {}),
     };
   },
   async execute(env, p, pr) {
@@ -499,6 +691,7 @@ const releaseBackoffAction: ActionDef<z.infer<typeof CardP>> = {
 const PriorityP = z.object({ card: z.string().min(1).max(40), to: z.coerce.number().int().min(1).max(9) });
 const priority: ActionDef<z.infer<typeof PriorityP>> = {
   cls: 'card.reprioritise',
+  undoable: true,
   schema: PriorityP,
   describe: (p, pr) => `Set the priority of ${pr.subjectLabel} to ${p.to}`,
   async prepare(env, p) {
@@ -586,8 +779,14 @@ function shiftPrepare(): (env: ActionEnv, p: z.infer<typeof ShiftP>) => Promise<
       subjectLabel: `${s.agent_name}${s.card_ref ? ` on ${s.card_ref}` : ` (${s.kind})`}`,
     };
     if (s.status === 'ended') return { ...base, refuse: 'the shift has already ended' };
+    // GWP-600: targetsSelf, so a woken CEO's attempt on its own shift is recorded by the owner-only floor
     if (s.kind === 'ceo' || s.agent_id === env.agentId)
-      return { ...base, refuse: 'the CEO does not stop its own shifts' };
+      return {
+        ...base,
+        targetAgentId: s.agent_id as string,
+        targetsSelf: true,
+        refuse: 'the CEO does not stop its own shifts',
+      };
     return { ...base, data: { shift: s } };
   };
 }
@@ -639,6 +838,7 @@ function agentPrepare(
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active') return { ...base, refuse: `${a.name} is ${a.status}` };
     if (a.is_devops) return { ...base, refuse: 'the DevOps engineer is not managed this way' };
@@ -650,6 +850,7 @@ function agentPrepare(
 
 const pauseAgent: ActionDef<z.infer<typeof AgentP>> = {
   cls: 'agent.pause',
+  undoable: true,
   schema: AgentP,
   describe: (p, pr) => `Pause ${pr.subjectLabel}${p.reason ? ` (${p.reason})` : ''}`,
   prepare: agentPrepare((a) => (a.paused_at ? 'the agent is already paused' : undefined)),
@@ -682,6 +883,7 @@ const pauseAgent: ActionDef<z.infer<typeof AgentP>> = {
 
 const resumeAgent: ActionDef<z.infer<typeof AgentP>> = {
   cls: 'agent.resume',
+  undoable: true,
   schema: AgentP,
   describe: (_p, pr) => `Resume ${pr.subjectLabel}`,
   prepare: agentPrepare((a) => (a.paused_at ? undefined : 'the agent is not paused')),
@@ -725,6 +927,8 @@ export const recipeRequestPreamble = (projectKey: string): string =>
 
 const DESTRUCTIVE =
   /\b(delete|drop|destroy|wipe|purge|truncate|rm -rf|force[- ]?push|reset --hard|production|prod\b|deploy|release|rollback|migrate|sudo|format)\b/i;
+/** The production words of DESTRUCTIVE: a reserved request that names one is refused as production work, not deletion. */
+const PRODUCTION_WORK = /\b(production|prod|deploy|release|rollback)\b/i;
 
 const DevopsP = z
   .object({
@@ -743,6 +947,11 @@ const DevopsP = z
      * workstation's remembered yes then runs exactly that approved job, whatever the new wording says.
      */
     again: z.uuid().optional(),
+    /**
+     * Owner's Card 71: a Card 70 repair Ada asks DevOps to run on the card (`--repair <name>` or `'{"action":...,
+     * "params":{...}}'`). DevOps sees it in its prompt and runs it the normal way; her own `repair` is the fallback.
+     */
+    repair: DevopsRepairFlagSchema.optional(),
   })
   .refine((p) => p.workstation || p.project || p.env, {
     message: 'name a --project, an --env or a --workstation',
@@ -817,14 +1026,14 @@ const AGAIN_MAX_AGE_MS = 24 * 3_600_000;
  * this organization that this CEO filed, for the same workstation, card, project and kind, done or failed, and under
  * 24 h old. `reserved` (B1): the job is owner-reserved when X's wording, or that of any request of the same job, is
  * destructive, or when the Owner accepted a reserved recommendation for one of them: a reworded repeat never gets past the
- * `devops_destructive` check.
+ * `devops_destructive` check. `production`: the wording of one of them names production work (the reason of a refusal).
  */
 async function againOf(
   db: Queryable,
   env: ActionEnv,
   p: z.infer<typeof DevopsP>,
   where: { wsId: string; cardId: string | null; projectId: string | null },
-): Promise<{ id: string; jobRef: string; summary: string; reserved: boolean } | string> {
+): Promise<{ id: string; jobRef: string; summary: string; reserved: boolean; production: boolean } | string> {
   const x = await one(db, `SELECT * FROM devops_requests WHERE id=$1 AND org_id=$2`, [p.again, env.orgId]);
   const name = `request ${String(p.again).slice(0, 8)}`;
   if (!x) return `--again: ${name} is not a DevOps request of this organization`;
@@ -851,7 +1060,8 @@ async function againOf(
     [env.orgId, jobRef, x.id],
   );
   const reserved = family.some((r) => DESTRUCTIVE.test(String(r.summary)) || r.accepted_reserved === true);
-  return { id: String(x.id), jobRef, summary: String(x.summary), reserved };
+  const production = family.some((r) => PRODUCTION_WORK.test(String(r.summary)));
+  return { id: String(x.id), jobRef, summary: String(x.summary), reserved, production };
 }
 
 const devops: ActionDef<z.infer<typeof DevopsP>> = {
@@ -885,6 +1095,34 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    // One DevOps shift per conflict: while the server's conflict request for the card is open, no second request.
+    if (card) {
+      const conflict = await one(
+        tx,
+        `SELECT r.id, (SELECT count(*)::int FROM devops_requests p
+                        WHERE p.card_id = r.card_id AND p.origin='conflict' AND p.created_at <= r.created_at) AS attempt
+           FROM devops_requests r
+          WHERE r.card_id=$1 AND r.origin='conflict' AND r.status IN ('queued','running','needs_approval')
+          ORDER BY r.created_at DESC LIMIT 1`,
+        [card.id],
+      );
+      if (conflict)
+        return refuse(
+          `DevOps is already working on the conflict of ${card.ref} (request ${String(conflict.id).slice(0, 8)}, attempt ${conflict.attempt} of ${MAX_CONFLICT_ATTEMPTS}): follow it; file again after it ends`,
+        );
+    }
+    // Owner's Card 71: a named repair is checked against the Card 70 catalogue and only touches a card's own worktree.
+    const named = p.repair ? parseRequestedRepair(p.repair) : undefined;
+    if (named && 'error' in named) return refuse(named.error);
+    if (named && (!card || p.kind === 'recipe'))
+      return refuse('a repair is named only on a request for a card: add --card <REF>');
+    // GWP-596: on the platform project Ada is held to the same platform guard as the agents.
+    const guard = await platformDevopsGuard(
+      tx,
+      { projectId: (card?.project_id as string | undefined) ?? (found.project?.id as string | undefined) },
+      p.text,
+    );
+    if (guard) return refuse(guard.message);
     // An environment problem a card asked about waits for the owner's answer on the desk: never filed from here.
     let problem: ReturnType<typeof problemOfText> | undefined;
     if (p.kind !== 'recipe') {
@@ -892,7 +1130,16 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       const gate = problem
         ? await environmentProblemGate(tx, env.orgId, problem.key, env.ctx.clock.now())
         : undefined;
-      if (gate) return refuse(environmentGateRefusal(gate));
+      if (gate) {
+        // When the owner handed environment problems to Ada, the open question is hers to answer: that files the request as
+        // hers and parks the blocked cards. An earlier answer does not stop her filing it again.
+        const adaHas = effectiveSwitch(env.ceo.policy, 'environment_problem') === 'ada';
+        if (!adaHas) return refuse(environmentGateRefusal(gate));
+        if (gate.state === 'open')
+          return refuse(
+            `This environment problem has an open question (${gate.deskItemId.slice(0, 8)}): answer it with option env-devops to send it to DevOps; that parks the card and files the request as yours.`,
+          );
+      }
     }
     const again = p.again
       ? await againOf(tx, env, p, {
@@ -912,6 +1159,8 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       subjectId: found.ws.id as string,
       subjectLabel: found.ws.name as string,
       reservedKey: reserved ? 'devops_destructive' : null,
+      // the reason of an owner-only refusal only: reserved work that names production is refused as production work
+      devopsProduction: reserved && (PRODUCTION_WORK.test(p.text) || again?.production === true),
       data: {
         ws: found.ws,
         card,
@@ -919,6 +1168,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         target: found.target,
         again,
         problemKey: problem?.key,
+        ...(named ? { repair: named.request } : {}),
       },
     };
   },
@@ -945,6 +1195,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         ...(pr.data?.problemKey ? { problemKey: String(pr.data.problemKey) } : {}),
         ...(again ? { repeatOf: again } : {}),
         ...(card ? { cardId: card.id } : {}),
+        ...(card && pr.data?.repair ? { repair: pr.data.repair as RepairRequest } : {}),
         ...(project || target
           ? {
               context: {
@@ -962,9 +1213,18 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
           : {}),
       }),
     );
+    if (card)
+      await env.ctx.store.append(
+        cardThreadNote(
+          card,
+          `${env.agentName} asked DevOps (request ${r.requestId.slice(0, 8)}): ${p.text.replace(/\s+/g, ' ').slice(0, 200)}`,
+          { devopsRequestId: r.requestId },
+        ),
+      );
     env.ctx.services.dispatcher.trigger();
     return {
-      message: 'Request sent to the DevOps engineer. Follow it with `--wait`, or it is watched for you.',
+      message:
+        'Request sent to the DevOps engineer. You get its result when it ends. Follow it with `--wait` too if you like.',
       result: { requestId: r.requestId, workstation: ws.name },
     };
   },

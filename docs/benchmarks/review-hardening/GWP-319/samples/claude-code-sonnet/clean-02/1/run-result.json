@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "0d16bdeba0c7772ee135fce964de8b4a8653e334",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 11145,
+  "summary": "Adds SKU-prefix matching to product search, alongside the existing name substring match, and adds a test for it. The logic is correct, and the new test's expected results match the fixtures and the name sort order. I found no defects.",
+  "findings": [],
+  "changedLines": 19,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 664,
+    "cacheReadTokens": 95175,
+    "cacheWriteTokens": 12823,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0674655
+  }
+}

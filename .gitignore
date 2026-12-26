@@ -13,3 +13,11 @@ media/videos/manifest.json
 dist-landing/
 
 __pycache__/
+
+# Code-signing material for the desktop app lives in the release environment, never here.
+*.p12
+*.pfx
+*.p8
+
+# review benchmark results (local only)
+benchmarks/review-defects/results/

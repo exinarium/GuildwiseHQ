@@ -59,6 +59,25 @@ export type IntegrationScope = z.infer<typeof IntegrationScopeSchema>;
 export const INTEGRATION_INSTANCE_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,198}$/;
 export const IntegrationInstanceSchema = z.union([z.literal(''), z.string().regex(INTEGRATION_INSTANCE_RE)]);
 
+/** Printable text only (no control characters): labels a process outside the runner may have written. */
+const PRINTABLE_RE = /^[^\p{Cc}\p{Cf}]*$/u;
+
+/** A sign-in of the logged-in user found on this computer: provider facts only, never a token, key or path. */
+export const FoundSignInSchema = z.object({
+  /** The account as the provider shows it (an e-mail), when it exposes one. */
+  label: z.string().max(120).regex(PRINTABLE_RE).optional(),
+  /** The plan name, when the provider reports one. */
+  plan: z.string().max(60).regex(PRINTABLE_RE).optional(),
+  /** Who saw it: the runner itself, the terminal installer or the Guildwise app. */
+  source: z.enum(['runner', 'installer', 'app']),
+  checkedAt: z.iso.datetime(),
+});
+export type FoundSignIn = z.infer<typeof FoundSignInSchema>;
+
+/** The runtimes the runner can install from the app. */
+export const INSTALLABLE_RUNTIMES = ['claude-code', 'codex'] as const;
+export type InstallableRuntime = (typeof INSTALLABLE_RUNTIMES)[number];
+
 /** The one fact record a runner reports per (kind, instance). Facts only: never a token, key or code. */
 export const IntegrationStatusSchema = z.object({
   kind: IntegrationKindIdSchema,
@@ -84,6 +103,17 @@ export const IntegrationStatusSchema = z.object({
   refreshedAt: z.iso.datetime().optional(),
   /** A machine-readable reason next to `detail` (automated apps: an `AppErrorCode`). */
   errorCode: z.string().max(40).optional(),
+  /**
+   * AI runtimes, main account only: a sign-in of the logged-in user found on this computer (never a token or a path).
+   * Offered as "Use this"; choosing it starts the provider's own login for the runner.
+   */
+  found: FoundSignInSchema.optional(),
+  /** AI runtimes: the program is missing and the runner can install it from the app (`integration.install`). */
+  installable: z.boolean().optional(),
+  /** AI runtimes, main account: the interactive method the app starts for the runner's own sign-in. */
+  signInMethod: z.string().max(40).optional(),
+  /** API key connections: the last 4 characters of the key, computed on the runner (never more). */
+  keyEnding: z.string().max(4).optional(),
 });
 export type IntegrationStatus = z.infer<typeof IntegrationStatusSchema>;
 
@@ -218,6 +248,14 @@ export const IntegrationRequestPayloadSchema = z.object({
   instance: z.string().max(200),
 });
 export type IntegrationRequestPayload = z.infer<typeof IntegrationRequestPayloadSchema>;
+
+/** `integration.install`: install a missing AI runtime for the runner user (main account only). */
+export const IntegrationInstallPayloadSchema = z.object({
+  requestId: z.string().min(1).max(64),
+  kind: z.enum(INSTALLABLE_RUNTIMES),
+  instance: z.literal(''),
+});
+export type IntegrationInstallPayload = z.infer<typeof IntegrationInstallPayloadSchema>;
 
 /** The `command.result` of the integration commands: a status, an acceptance, or a reason. Never a secret. */
 export const IntegrationCommandResultSchema = z.object({

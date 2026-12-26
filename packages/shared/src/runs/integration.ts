@@ -32,6 +32,15 @@ const ExclusiveName = z
 /** The most handoff unit runs that may run at once (the runner's own limit never goes above it). */
 export const HANDOFF_CONCURRENCY_MAX = 16;
 
+/** The longest a single handoff run (a check or a unit suite's handoff run) may take (minutes). */
+export const CHECK_TIMEOUT_MAX_MIN = 10;
+
+/**
+ * A handoff run stopped at its own limit runs once more with this limit (minutes): twice the limit, at most the maximum
+ * (GWP-454).
+ */
+export const timeoutRetryMin = (limitMin: number): number => Math.min(limitMin * 2, CHECK_TIMEOUT_MAX_MIN);
+
 /** One suite the tester runs: an argv array run from `cwd` of the repository, never through a shell. */
 export const IntegrationSuiteSchema = z.object({
   /** The name the tester reports the result under (`aom test suite --name`). Unique within the project. */
@@ -65,7 +74,7 @@ export const IntegrationSuiteSchema = z.object({
    */
   handoffCmd: Cmd.optional(),
   /** A unit suite's handoff run may take this long (minutes; absent: `UNIT_HANDOFF_TIMEOUT_MIN`). */
-  handoffTimeoutMin: z.number().int().min(1).max(10).optional(),
+  handoffTimeoutMin: z.number().int().min(1).max(CHECK_TIMEOUT_MAX_MIN).optional(),
   /**
    * A unit suite only: what its handoff run must not share with another handoff run of the same handoff at the same time
    * (a declared test service name that it uses without its own instance, or any name such as `port-5173`). Runs naming
@@ -73,6 +82,22 @@ export const IntegrationSuiteSchema = z.object({
    * and AOM_TEST_RUN_ID).
    */
   exclusive: z.array(ExclusiveName).max(5).optional(),
+  /**
+   * An end-to-end suite only (kind `e2e`): the command the regression's suite job runs once, in the repository, before the
+   * batches (for example a build). Absent: the repository's `build` script, when it has one.
+   */
+  prepareCmd: Cmd.optional(),
+  /** A unit suite only: marks the suite as the desktop app's (part "Desktop app" of What the regression runs). */
+  regressionPart: z.literal('desktop').optional(),
+  /**
+   * An end-to-end suite only: the Playwright projects that need Docker. They run in the suite job only when the project
+   * allows Docker and the computer's ceiling does; otherwise they are listed as "not run: no Docker". Absent: the
+   * Playwright config's `metadata.dockerProjects`.
+   */
+  dockerProjects: z
+    .array(z.string().regex(/^[A-Za-z0-9._-]{1,80}$/))
+    .max(50)
+    .optional(),
   /** False: proposed by a tester (`aom env suites propose`), waiting for the owner to confirm it. */
   confirmed: z.boolean().default(true),
 });
@@ -80,6 +105,8 @@ export type IntegrationSuite = z.infer<typeof IntegrationSuiteSchema>;
 
 export const DEFAULT_KEEP_ON_FAILURE_MIN = 60;
 export const DEFAULT_FLAKY_RETRY = 1;
+/** A card waiting for a free test environment longer than this (minutes) is reported to Ada, once per wait. */
+export const DEFAULT_ENV_WAIT_ALERT_MIN = 120;
 export const HANDOFF_BUDGET_CAP_DEFAULT_MIN = 20;
 /** The least cap: the fixed total a handoff had before the budget became the sum of the suites' limits. */
 export const HANDOFF_BUDGET_CAP_MIN_MIN = 8;
@@ -96,6 +123,8 @@ export const IntegrationTestsSchema = z.object({
   images: z.array(PostMergeImageSchema).max(10).default([]),
   /** A failed card's environment is kept this long for inspection (0: stop at once). */
   keepOnFailureMin: z.number().int().min(0).max(1440).default(DEFAULT_KEEP_ON_FAILURE_MIN),
+  /** A card that waits longer than this for a free test environment (minutes) is reported to Ada once. */
+  envWaitAlertMin: z.number().int().min(10).max(1440).default(DEFAULT_ENV_WAIT_ALERT_MIN),
   /** A failing suite is run again this many times; a pass on a retry is reported as flaky. */
   flakyRetry: z.number().int().min(0).max(3).default(DEFAULT_FLAKY_RETRY),
   /** The most one handoff's checks and unit runs may take together (minutes); the total is the sum of their own limits, at most this. */
@@ -121,8 +150,6 @@ export const integrationTestsOn = (s: Pick<IntegrationTests, 'mode'> | null | un
 
 /** The most checks one handoff runs. */
 export const CHECKS_MAX = 10;
-/** The longest a single check may run (minutes). */
-export const CHECK_TIMEOUT_MAX_MIN = 10;
 
 /** The most unit suites one handoff or one suite card runs. */
 export const UNIT_SUITES_MAX = 10;
@@ -151,6 +178,20 @@ export const unitSuites = (s: Pick<IntegrationTests, 'suites'>, repoId: string |
   s.suites
     .filter((x) => x.kind === 'unit' && x.confirmed && (repoId === null || x.repoId === repoId))
     .slice(0, UNIT_SUITES_MAX);
+
+/** 64-bit FNV-1a of a string's UTF-16 code units, as 16 hex digits (no `node:crypto`: this runs in the browser too). */
+const fnv1a64 = (text: string): string => {
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < text.length; i++) {
+    h ^= BigInt(text.charCodeAt(i));
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, '0');
+};
+
+/** A unit suite's identity for the merge check: its name and the command it ran (an edited command is another suite). */
+export const unitSuiteKey = (s: Pick<IntegrationSuite, 'name' | 'cmd' | 'cwd'>): string =>
+  `${s.name.trim().toLowerCase()}:${fnv1a64(JSON.stringify([s.cwd ?? null, s.cmd]))}`;
 
 /** The suites a tester must report on: confirmed ones (checks and unit suites are the runner's, not the tester's). */
 export const requiredSuites = (s: Pick<IntegrationTests, 'suites'>): IntegrationSuite[] =>
@@ -187,6 +228,8 @@ export function validateIntegrationTests(s: IntegrationTests, repoIds: readonly 
     if (x.kind !== 'check' && x.fix) problems.push(`suite "${x.name}": only a check has a fix command`);
     if (x.kind !== 'unit' && x.handoffCmd)
       problems.push(`suite "${x.name}": only a unit suite has a handoff command`);
+    if (x.kind !== 'unit' && x.regressionPart)
+      problems.push(`suite "${x.name}": only a unit suite can be marked as the desktop app`);
     if (x.handoffCmd && !x.handoffCmd.includes(FILES_TOKEN))
       problems.push(`unit suite "${x.name}": the handoff command must contain ${FILES_TOKEN}`);
     if (x.handoffCmd?.some((a) => a !== FILES_TOKEN && a.includes(FILES_TOKEN)))

@@ -11,7 +11,7 @@ import {
   registeredVaults,
   writeVaultFile,
 } from '../support/vault.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/vaults.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -93,12 +93,12 @@ test('record the vaults video', async ({ browser }) => {
   const shopCard = page.getByTestId('vaults').getByRole('listitem').filter({ hasText: '(SHOP)' }).first();
 
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-vaults')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-vaults'));
+    await openFromSettings(page, 'vaults');
     await expect(orgCard).toBeVisible();
     await pause(1500);
     await shopCard.scrollIntoViewIfNeeded();

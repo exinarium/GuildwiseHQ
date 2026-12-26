@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -12,7 +12,8 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
-import { E2E_DIR, paths, ROOT } from './env.ts';
+import { E2E_DIR, IN_AGENT_SESSION, paths, ROOT } from './env.ts';
+import { withWaitBudget } from './wait-budget.ts';
 
 /**
  * Runner processes started by the tests (pair + start). The default runner (`paths.runnerData`) is the one the M1
@@ -43,6 +44,14 @@ function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.Pro
   };
 }
 
+/** The built runner is a prerequisite of every spec that starts one: fail at once and name it, do not wait for a timeout. */
+export function assertRunnerBuilt(bin: string = paths.runnerBin): void {
+  if (!existsSync(bin))
+    throw new Error(
+      `the built runner is missing: ${bin} (apps/runner/dist/aom-runner.mjs; build it with pnpm --filter runner build)`,
+    );
+}
+
 export function pairRunner(
   server: string,
   code: string,
@@ -50,6 +59,7 @@ export function pairRunner(
   home = paths.runnerData,
   extraEnv: Record<string, string> = {},
 ): string {
+  assertRunnerBuilt();
   return execFileSync(
     'node',
     [
@@ -74,13 +84,82 @@ export function pairRunner(
  * adopts and seals the file then). Never from an agent session: it refuses, like the runner's own guard, and clears no variable.
  */
 export function writeOwnerPolicy(dir: string, policy: Record<string, unknown>): void {
-  if (process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID)
-    throw new Error('the local approval settings are never written from an agent session');
+  assertOwnerTerminal();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, 'policy.json'), `${JSON.stringify(policy)}\n`, { mode: 0o600 });
 }
 
+/** Every helper that writes the owner's local approval settings starts here: never from an agent session. */
+export function assertOwnerTerminal(): void {
+  if (IN_AGENT_SESSION)
+    throw new Error('the local approval settings are never written from an agent session');
+}
+
+/** The runner of `home` has started (and sealed its policy) already. */
+export const runnerStarted = (home: string): boolean =>
+  existsSync(join(runnerPolicyDir(home), 'policy.key')) || existsSync(join(home, 'keys', 'policy-sealed'));
+
+/**
+ * The owner's choices made at setup, written before the runner's first start (the runner adopts and seals them then):
+ * merged into what this run already wrote there (the vault approvals), never replacing it.
+ */
+export function ownerSetupBeforeStart(
+  home: string,
+  settings: { setupDone?: true; hygiene?: 'run' | 'ask' },
+): void {
+  assertOwnerTerminal();
+  if (runnerStarted(home))
+    throw new Error(`the runner of ${home} has started already: set this before its first start`);
+  const dir = runnerPolicyDir(home);
+  const file = join(dir, 'policy.json');
+  const cur = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { version: 1 };
+  writeOwnerPolicy(dir, { ...cur, ...settings });
+}
+
+/** `guildwise-runner devops grant <org> --agent <agent>` on the runner of `home`, as the owner would type it. */
+export function grantDevops(home: string, grant: { orgId: string; agentId: string }): string {
+  assertOwnerTerminal();
+  return execFileSync('node', [paths.runnerBin, 'devops', 'grant', grant.orgId, '--agent', grant.agentId], {
+    env: runnerEnv(home),
+    encoding: 'utf8',
+  });
+}
+
+/** `guildwise-runner maintenance on|off <org>` on the runner of `home`, as the owner would type it. */
+export function maintenanceSwitch(home: string, state: 'on' | 'off', orgId: string): string {
+  assertOwnerTerminal();
+  return execFileSync('node', [paths.runnerBin, 'maintenance', state, orgId], {
+    env: runnerEnv(home),
+    encoding: 'utf8',
+  });
+}
+
+/** `guildwise-runner deny <id>` on the runner of `home`, as the owner would type it. */
+export function denyHeld(home: string, holdId: string): string {
+  assertOwnerTerminal();
+  return execFileSync('node', [paths.runnerBin, 'deny', holdId], { env: runnerEnv(home), encoding: 'utf8' });
+}
+
+/** `guildwise-runner approve <id>` at a terminal (it asks; `yes` is typed), as the owner would. Linux and macOS. */
+export function approveHeld(home: string, holdId: string): string {
+  assertOwnerTerminal();
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  const cmd = [process.execPath, paths.runnerBin, 'approve', holdId].map(quote).join(' ');
+  const args =
+    process.platform === 'darwin' ? ['-q', '/dev/null', 'sh', '-c', cmd] : ['-qec', cmd, '/dev/null'];
+  const r = spawnSync('script', args, {
+    env: runnerEnv(home),
+    input: 'yes\n',
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.replace(/\r/g, '');
+  if (r.status !== 0) throw new Error(`approve ${holdId} failed (${r.status}): ${out}`);
+  return out;
+}
+
 export function addRepoRoot(dir: string, home = paths.runnerData): void {
+  assertRunnerBuilt();
   execFileSync('node', [paths.runnerBin, 'repos', 'add', dir, '--data-dir', home], {
     env: runnerEnv(home),
     encoding: 'utf8',
@@ -88,6 +167,7 @@ export function addRepoRoot(dir: string, home = paths.runnerData): void {
 }
 
 export function startRunner(extraEnv: Record<string, string> = {}, home = paths.runnerData): ChildProcess {
+  assertRunnerBuilt();
   const out = openSync(logFile(home), 'a');
   const child = spawn('node', [paths.runnerBin, 'start', '--mock', '--data-dir', home], {
     env: runnerEnv(home, extraEnv),
@@ -155,12 +235,14 @@ export async function runnerConnected(api: ApiGet): Promise<boolean> {
  */
 export async function stopRunnerAndWait(api: ApiGet, timeoutMs = 30_000): Promise<void> {
   killRunner('SIGTERM');
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!(await runnerConnected(api))) return;
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error('timed out waiting for the runner to disconnect');
+  await withWaitBudget(timeoutMs, async () => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!(await runnerConnected(api))) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error('timed out waiting for the runner to disconnect');
+  });
 }
 
 /** Global teardown: every runner any spec started. */

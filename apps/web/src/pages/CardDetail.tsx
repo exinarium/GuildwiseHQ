@@ -4,6 +4,7 @@ import {
   type CardDetailResponse,
   COMPLETION_ACTION_LABELS,
   fieldCatalogue,
+  freeShiftWaitSince,
   isBusinessView,
   isMockField,
   type SubworkflowChildDto,
@@ -13,9 +14,10 @@ import {
 } from '@aom/shared';
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import { createContext, type FormEvent, type ReactNode, useContext, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useMentionable } from '../api/queries/agent-ux.ts';
 import { useWorkflows } from '../api/queries/agents.ts';
+import { useCardDiff } from '../api/queries/approval.ts';
 import { useMe } from '../api/queries/auth.ts';
 import {
   missingFromError,
@@ -30,6 +32,7 @@ import {
   useSpecifyCard,
 } from '../api/queries/cards.ts';
 import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
+import { useProject } from '../api/queries/projects.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
@@ -45,7 +48,8 @@ import { CardPhase } from '../components/CardPhase.tsx';
 import { MentionBox } from '../components/cards/MentionBox.tsx';
 import { MoveToSheet } from '../components/cards/MoveToSheet.tsx';
 import { DependenciesPanel } from '../components/DependenciesPanel.tsx';
-import { CardDesignGateSwitch } from '../components/DesignGatePanel.tsx';
+import { CardDesignGateSwitch, DesignApprovalHistory } from '../components/DesignGatePanel.tsx';
+import { DiffView } from '../components/DiffView.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
@@ -53,14 +57,17 @@ import { E2eChangesPanel } from '../components/E2eChangesPanel.tsx';
 import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';
+import { FreeShiftWait } from '../components/FreeShiftWait.tsx';
 import { InvestigationPanel, MainSyncNote } from '../components/InvestigationPanel.tsx';
 import { CardMailReply } from '../components/MailThreadPanel.tsx';
 import { McpUsagePanel } from '../components/McpUsagePanel.tsx';
+import { MergeCheckPanel, MergeCheckShown } from '../components/MergeCheckPanel.tsx';
 import { NeedsSplitPanel } from '../components/NeedsSplitPanel.tsx';
 import { OutboundHistory } from '../components/OutboundHistory.tsx';
 import { PublicationPanel } from '../components/PublicationPanel.tsx';
 import { QaPanel } from '../components/QaPanel.tsx';
 import { ReviewRiskPanel, RiskBadge } from '../components/ReviewRiskPanel.tsx';
+import { AgentTestRuns } from '../components/runs/AgentTestRuns.tsx';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunList } from '../components/runs/RunPanel.tsx';
 import { IntegrationTestsToggle, SuiteResultsPanel } from '../components/runs/SuiteResults.tsx';
@@ -90,6 +97,7 @@ import {
   PageSkeleton,
   Panel,
   Select,
+  Spinner,
   Stepper,
   Tabs,
   TextArea,
@@ -98,11 +106,13 @@ import {
 import { WorkabilityWarning } from '../components/WorkabilityWarning.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { fieldLabel } from '../lib/cardForm.ts';
+import { lastGood } from '../lib/lastGood.ts';
 import { moveStageOptions } from '../lib/moveStages.ts';
 import { landingText } from '../lib/outcomes.ts';
 import { priorityLabel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
-import { formatDateTime } from '../lib/time.ts';
+import { formatClockTime, formatDateTime } from '../lib/time.ts';
+import { verdictRows } from '../lib/verdict-rows.ts';
 
 type CardTab = 'brief' | 'thread' | 'shifts' | 'activity' | 'files';
 const TabContext = createContext<{ mobile: boolean; active: CardTab }>({ mobile: false, active: 'brief' });
@@ -159,14 +169,16 @@ interface AmbiguousCandidate {
 export function CardDetail() {
   const { ref = '' } = useParams();
   const q = useCard(ref);
-  const workflows = useWorkflows(q.data?.card.projectId);
+  // A failed refresh keeps the last good card on screen (with the error above), so a typed comment survives it.
+  const data = lastGood(q);
+  const workflows = useWorkflows(data?.card.projectId);
   if (q.isPending)
     return (
       <div className="mx-auto max-w-6xl">
         <PageSkeleton label="Loading card" />
       </div>
     );
-  if (q.isError) {
+  if (!data) {
     const err = q.error as {
       code?: string;
       status?: number;
@@ -204,18 +216,23 @@ export function CardDetail() {
   }
   const candidates = (workflows.data ?? [])
     .map((w) => w.definition)
-    .filter((d) => d.key === q.data.card.workflowKey)
+    .filter((d) => d.key === data.card.workflowKey)
     .sort((x, y) => y.version - x.version);
-  const wf = candidates.find((d) => d.version === q.data.card.workflowVersion) ?? candidates[0];
-  return <CardDetailView data={q.data} workflow={wf} />;
+  const wf = candidates.find((d) => d.version === data.card.workflowVersion) ?? candidates[0];
+  return <CardDetailView data={data} workflow={wf} refreshError={q.error} onRetry={() => q.refetch()} />;
 }
 
 export function CardDetailView({
   data,
   workflow,
+  refreshError,
+  onRetry,
 }: {
   data: CardDetailResponse;
   workflow: WorkflowDefinition | undefined;
+  /** A failed refresh while the last good card is shown. */
+  refreshError?: unknown;
+  onRetry?: () => void;
 }) {
   const { card, handoffs, transitions, activity, thread, currentShift, permissions, blockers } = data;
   const specify = useSpecifyCard(card.id);
@@ -225,6 +242,8 @@ export function CardDetailView({
   const policy = useDecisionPolicy(card.id);
   const rehome = useRehomeCard(card.id);
   const me = useMe();
+  const projectDetail = useProject(card.projectId);
+  const localCode = !!projectDetail.data?.repos?.some((r) => !r.removedAt && r.local);
   const expert = me.data?.user?.gitExpert === true;
   const business = isBusinessView(me.data?.activeOrg);
   const [dialog, setDialog] = useState<'move' | 'moveto' | 'cancel' | 'edit' | 'risk' | 'reopen' | null>(
@@ -233,6 +252,9 @@ export function CardDetailView({
   const [confirm, setConfirm] = useState<'release' | 'rehome' | null>(null);
   const mobile = useIsMobile();
   const [tab, setTab] = useState<CardTab>('brief');
+  const [searchParams] = useSearchParams();
+  const changeParam = searchParams.get('change');
+  const checkParam = searchParams.get('check');
   const [actionsOpen, setActionsOpen] = useState(false);
   const toast = useToast();
   const mockUi = me.data?.features?.mockUi ?? false;
@@ -298,6 +320,8 @@ export function CardDetailView({
           </div>
         </div>
       )}
+      {/* Always rendered (it is empty without an error), so the card below keeps its place and the typed comment. */}
+      <ErrorBox error={refreshError} onRetry={onRetry} />
       <PageHeader
         {...(mobile
           ? {}
@@ -483,9 +507,23 @@ export function CardDetailView({
               <Link to={`/desk#desk-item-${b.deskItemId}`} className="font-medium underline">
                 {b.title}
               </Link>
+              {b.wait && (
+                <>
+                  {' ('}
+                  <FreeShiftWait wait={b.wait} testId={`card-blocker-wait-${b.deskItemId}`} />)
+                </>
+              )}
             </span>
           ))}
           . Answer it on the desk to put this card back in the queue.
+        </Callout>
+      )}
+
+      {data.baWait && (
+        <Callout tone="warning" role="status" data-testid="card-ba-wait" className="mb-4">
+          BA task {freeShiftWaitSince(formatClockTime(data.baWait.since))}. The workstation of the BA is at
+          its shift limit; once the task has waited two minutes, it gets the next free shift before a new
+          card.
         </Callout>
       )}
 
@@ -524,6 +562,12 @@ export function CardDetailView({
         </Callout>
       ))}
 
+      {changeParam && (
+        <ShownChange cardId={card.id} change={changeParam} handoffs={handoffs} transitions={transitions} />
+      )}
+      {checkParam && (
+        <MergeCheckShown cardId={card.id} checkId={checkParam} checks={data.testing?.mergeChecks} />
+      )}
       <NeedsSplitPanel needsSplit={data.needsSplit} />
       <SplitLinks splitInto={data.splitInto} splitFrom={data.splitFrom} />
       <SubworkflowWaitLine data={data.subworkflows} />
@@ -569,12 +613,18 @@ export function CardDetailView({
         >
           <div className="flex min-w-0 flex-col gap-4">
             <Sec t="brief">
-              <DependenciesPanel card={card} />
+              <DependenciesPanel card={card} wait={data.workability?.dependencyWait} />
               <BacklogItemsPanel card={card} />
               <ReviewRiskPanel risk={card.reviewRisk} />
               <E2eChangesPanel entries={card.e2eChanges} />
               {data.qa && <QaPanel cardId={card.id} qa={data.qa} />}
-              {data.approval && <ApprovalPanel cardId={card.id} approval={data.approval} />}
+              {data.approval && (
+                <ApprovalPanel
+                  cardId={card.id}
+                  approval={data.approval}
+                  designApproval={card.designApproval}
+                />
+              )}
             </Sec>
             <Sec t="shifts">
               {currentShift && currentShift.status !== 'ended' && (
@@ -606,6 +656,11 @@ export function CardDetailView({
             <Sec t="brief">
               {data.publication && <PublicationPanel publication={data.publication} />}
               <InvestigationPanel card={card} />
+              {card.designApproval && !data.approval?.design && (
+                <Panel title="Design approval" data-testid="card-design-approval">
+                  <DesignApprovalHistory approval={card.designApproval} />
+                </Panel>
+              )}
               {data.designGate && (data.designGate.canChange || data.designGate.on) && (
                 <CardDesignGateSwitch cardId={card.id} gate={data.designGate} />
               )}
@@ -663,9 +718,12 @@ export function CardDetailView({
                   finalize={data.testing.finalize}
                   completionAction={card.effectiveCompletionAction}
                   canAct={permissions.canMove}
+                  localCode={localCode}
                 />
               )}
+              {data.testing && <MergeCheckPanel cardId={card.id} checks={data.testing.mergeChecks} />}
               {data.testing && <SuiteResultsPanel cardId={card.id} testing={data.testing} />}
+              {data.testing && <AgentTestRuns cardId={card.id} runs={data.testing.agentRuns} />}
               {data.testing && <EvidencePanel testing={data.testing} handoffs={handoffs} />}
             </Sec>
             <Sec t="activity">
@@ -765,6 +823,7 @@ export function CardDetailView({
                     </>
                   )}
                   {expert && card.branchName && <Meta k="Branch" v={card.branchName} mono />}
+                  {expert && verdictRows(card.lean).map((r) => <Meta key={r.k} k={r.k} v={r.v} mono />)}
                   {permissions.canEditPriority ? (
                     <PriorityControl card={card} />
                   ) : (
@@ -1048,6 +1107,61 @@ export function CardDetailView({
   );
 }
 
+/** "Show the change" from the report: the handoff and the stage move that carry the decided commit (or the latest ones). */
+export function ShownChange({
+  cardId,
+  change,
+  handoffs,
+  transitions,
+}: {
+  cardId: string;
+  change: string;
+  handoffs: CardDetailResponse['handoffs'];
+  transitions: CardDetailResponse['transitions'];
+}) {
+  const sha = change === 'latest' ? null : change;
+  const match = sha
+    ? handoffs.filter((h) => JSON.stringify(h.data).includes(sha) || h.note.includes(sha))
+    : [];
+  const handoff = match.at(-1) ?? handoffs.at(-1);
+  const transition = transitions.at(-1);
+  const diff = useCardDiff(cardId, true, sha);
+  return (
+    <section
+      id="shown-change"
+      aria-label="The change"
+      data-testid="shown-change"
+      className="my-3 rounded-card border border-accent bg-surface p-3 text-sm"
+    >
+      <h3 className="font-semibold">The change this decision made</h3>
+      {sha && <p className="font-mono text-xs text-subtle">{sha}</p>}
+      {handoff ? (
+        <p className="mt-1">
+          <span className="text-subtle">
+            {handoff.stage} · {handoff.outcome}
+            {sha && match.length === 0 ? ' (latest handoff)' : ''}:
+          </span>{' '}
+          {handoff.note}
+        </p>
+      ) : (
+        <p className="mt-1 text-subtle">No handoff recorded yet.</p>
+      )}
+      {transition && (
+        <p className="mt-1 text-subtle">
+          Latest move: {transition.fromStage ?? 'start'} → {transition.toStage}
+          {transition.reason ? ` (${transition.reason})` : ''}
+        </p>
+      )}
+      {diff.isLoading && <Spinner label="Loading the diff" />}
+      {diff.data && (
+        <div className="mt-2" data-testid="shown-change-diff">
+          <DiffView diff={diff.data.body} truncated={diff.data.truncated} />
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Meta({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
   return (
     <div>
@@ -1130,6 +1244,8 @@ function ThreadPanel({
                   <Avatar name={m.authorName} size={16} />
                 ))}
               <span className="font-medium">{m.authorName ?? m.authorKind}</span>
+              {/* An API key's operator user is named "<key> (API key)": mark it, it is never a person. */}
+              {m.authorName?.endsWith(' (API key)') && <Badge data-testid="operator-badge">API key</Badge>}
               <Badge>{m.kind}</Badge>
               <span>{formatDateTime(m.createdAt)}</span>
             </div>

@@ -231,7 +231,8 @@ describe('setup: item 0 narrowed back to Strict after the sentence', () => {
     expect(m.out).toContain(line);
     const screen = after(m.out, line);
     expect(screen.some((l) => / 1a .*\bNo$/.test(l))).toBe(true);
-    expect(screen.some((l) => / 7 .*As set on the website$/.test(l))).toBe(true);
+    // Strict asks for every tool
+    expect(screen.some((l) => / 7 .*Asks you each time$/.test(l))).toBe(true);
     // same as a fresh Strict setup
     const b = machine();
     await runSetup(b.deps(prompter('')), opts());

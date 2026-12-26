@@ -1,0 +1,29 @@
+diff --git a/src/api/handlers.ts b/src/api/handlers.ts
+index 1760b73..58a97c0 100644
+--- a/src/api/handlers.ts
++++ b/src/api/handlers.ts
+@@ -77,6 +77,6 @@ export const getProduct = handle((req, deps) => {
+   const user = requireShopAccess(req.user, param(req, 'shopId'));
+   requirePermission(user, 'products:read');
+   const product = deps.catalog.findBySku(param(req, 'sku'));
+-  const price = product ? deps.catalog.unitPrice(product.sku) : null;
++  const price = product ? deps.catalog.unitPrice(product.sku) / 100 : null;
+   return { status: 200, body: { product: product ?? null, price } };
+ });
+diff --git a/src/catalog/products.ts b/src/catalog/products.ts
+index 2db1d4b..c5e3753 100644
+--- a/src/catalog/products.ts
++++ b/src/catalog/products.ts
+@@ -27,10 +27,10 @@ export class Catalog {
+     return [...this.bySku.values()].filter((p) => p.active);
+   }
+ 
+-  /** Price of one unit in the main currency unit, for example 12.5 for €12.50. */
++  /** Price of one unit, in cents. */
+   unitPrice(sku: string): number {
+     const product = this.findBySku(sku);
+     if (!product) throw new Error(`No product with SKU ${sku}`);
+-    return product.priceCents / 100;
++    return product.priceCents;
+   }
+ }

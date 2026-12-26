@@ -565,12 +565,14 @@ export function buildSettingsLint(
 ): Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> {
   const out: Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> = [];
   for (const e of setup.environments) {
-    if (e.mode !== 'guided' || e.runtime === 'direct' || !e.app.alsoRebuild) continue;
+    if (e.mode !== 'guided' || e.runtime === 'direct') continue;
+    const companions = e.steps.flatMap((x) => (x.kind === 'compose_up_local' ? (x.companions ?? []) : []));
+    if (!e.app.alsoRebuild && companions.length === 0) continue;
     const want = normComposePath(e.app.composeFile);
     const file = (reports[e.name]?.composeFiles ?? []).find(
       (f) => f.path === e.app.composeFile || normComposePath(f.path) === want,
     );
-    const names = [e.app.service, ...e.app.alsoRebuild.map((x) => x.service)];
+    const names = [e.app.service, ...(e.app.alsoRebuild ?? []).map((x) => x.service), ...companions];
     if (!file) {
       out.push({
         level: 'warn',

@@ -24,8 +24,10 @@ RUN echo "${FFMPEG_GPU_SHA256}" | grep -Eq '^[0-9a-f]{64}$' \
     && /opt/ffmpeg-gpu/bin/ffmpeg -hide_banner -encoders | grep -q h264_nvenc
 
 FROM node:26.13-bookworm-slim AS build
-RUN npm install -g pnpm@12.8.1
 WORKDIR /repo
+# pnpm at the version package.json pins (packageManager), the same one CI installs: one place to bump it.
+COPY package.json ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager.split('+')[0]")"
 COPY . .
 RUN pnpm install --frozen-lockfile
 # The help videos' metadata (media/videos/*.json and *.vtt; the MP4s and WebMs stay out of the build context, see .dockerignore) is

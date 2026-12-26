@@ -1,10 +1,12 @@
 import { getStage, streamId } from '@aom/shared';
+import { sweepIdempotency } from '../api-keys/idempotency.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import { endBaTaskShift } from '../commands/ba-tasks.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { endDevopsShift } from '../commands/devops.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
+import { sweepRepoMoves } from '../commands/local-repo.ts';
 import { expirePackRequests } from '../commands/pack-hire.ts';
 import { releaseClaimEvents } from '../commands/shifts.ts';
 import { expireWorkstationHolds } from '../commands/workstation-holds.ts';
@@ -27,22 +29,43 @@ export class Reaper {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> = Promise.resolve();
   private lastInboxPrune = 0;
+  private intervalMs = 10_000;
+  /** When the timer last fired (ctx.clock ms): the next tick measures how late it fires. 0 before the first tick. */
+  private tickAt = 0;
 
   constructor(private readonly ctx: Ctx) {}
 
   start(intervalMs = 10_000): void {
+    this.intervalMs = intervalMs;
+    this.tickAt = this.ctx.clock.now().getTime();
     this.timer = setInterval(() => {
-      this.run().catch((err) => this.ctx.log.error({ err }, 'reaper failed'));
+      this.tick().catch((err) => this.ctx.log.error({ err }, 'reaper failed'));
     }, intervalMs);
     this.timer.unref();
   }
 
-  run(): Promise<void> {
+  /**
+   * One timer run. It measures how late the timer fired (actual minus scheduled time): a run at least one whole interval
+   * late means this server's own event loop was blocked, so the stale-presence check reads the runner frames that waited.
+   */
+  tick(): Promise<void> {
+    const now = this.ctx.clock.now().getTime();
+    const lateMs = this.tickAt ? now - (this.tickAt + this.intervalMs) : 0;
+    this.tickAt = now;
+    return this.run({ lateMs });
+  }
+
+  run(opts: { lateMs?: number } = {}): Promise<void> {
     const next = this.running.then(async () => {
-      await this.markStalePresence();
+      await this.markStalePresence(opts.lateMs ?? 0);
       await this.releaseUnaccepted();
       await this.releaseExpiredLeases();
       await this.stopOverrunShifts();
+      await sweepRepoMoves(this.ctx).catch((err) => this.ctx.log.error({ err }, 'repo move sweep failed'));
+      // a direct chat whose workstation did not come back in time for its one retry is not answered
+      await this.ctx.services.chat
+        .expireRetries()
+        .catch((err) => this.ctx.log.error({ err }, 'chat retry sweep failed'));
       await expirePackRequests(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'could not expire stale pack requests'),
       );
@@ -52,6 +75,9 @@ export class Reaper {
         this.lastInboxPrune = t;
         await pruneRunnerInbox(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'runner inbox prune failed'),
+        );
+        await sweepIdempotency(this.ctx).catch((err) =>
+          this.ctx.log.error({ err }, 'idempotency sweep failed'),
         );
         await pruneRelayRequests(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'relay requests prune failed'),
@@ -70,14 +96,29 @@ export class Reaper {
     await this.running.catch(() => {});
   }
 
-  private async markStalePresence(): Promise<void> {
+  private async markStalePresence(lateMs = 0): Promise<void> {
     const { ctx } = this;
+    if (lateMs >= this.intervalMs) {
+      // A whole interval late means this server's own loop was blocked. Decide one turn of the loop later, so the frames
+      // already queued on the runner sockets are read first (each one refreshes `aliveAt` the moment it is read). Once
+      // per check, never repeated.
+      ctx.log.warn(
+        { lateMs },
+        'the reaper ran late (server event loop blocked); reading runner frames first',
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    const cutoff = ctx.clock.now().getTime() - STALE_HEARTBEAT_MS;
     const stale = await rows(
       ctx.pool,
       `SELECT id, user_id FROM workstations WHERE connected AND status='active' AND (last_seen_at IS NULL OR last_seen_at < $1)`,
-      [new Date(ctx.clock.now().getTime() - STALE_HEARTBEAT_MS)],
+      [new Date(cutoff)],
     );
     for (const w of stale) {
+      // A sign of life in memory (a frame or a pong read within the limit) keeps the runner: its `last_seen_at` write may
+      // simply not have landed yet, and a pong-only runner refreshes the column only every 20 s.
+      const conn = ctx.services.runners.get(w.id);
+      if (conn && conn.socket.readyState === 1 && (conn.aliveAt ?? 0) >= cutoff) continue;
       ctx.services.runners.close(w.id, 4408, 'heartbeat timeout');
       await ctx.store.append([
         {

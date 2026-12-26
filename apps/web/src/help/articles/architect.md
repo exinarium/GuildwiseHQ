@@ -38,7 +38,7 @@ By default a markdown file in the repository, `docs/investigations/<ref>-<title>
 
 ## Merge the latest main branch first {#merge-main}
 
-When a repository has a main branch and a different working branch, the runner merges main into the working branch before work starts (on by default; a project or card can switch it off). If the working branch is protected or changed meanwhile, the card branch takes the merge. A **conflict** is resolved by the architect; on a card without one the merge is skipped with a note on the card and your desk.
+When a repository has a main branch and a different working branch, the runner merges main into the working branch before work starts (on by default; a project or card can switch it off). If the working branch is protected or changed meanwhile, the card branch takes the merge. A **conflict** is resolved by the architect; on a card without one the merge is skipped with a note on the card and your desk. At the start of a shift a conflicted file joins what the architect may change, so it can resolve it. A conflict in a path it cannot change, or a merge it starts later with `aom git merge-main` that conflicts outside its write scope, is undone: the worktree is left as it was, the paths are named on the card, and the merge is tried again at the next architect shift.
 
 ## What the architect may touch {#access}
 
@@ -46,6 +46,10 @@ When a repository has a main branch and a different working branch, the runner m
 - It **reads** the card's repository and every repository of the organization's projects cloned on its workstation, read-only, secret files blocked. The workstation's owner can also set an **organisation source folder** (see below): every git repository under it is readable too.
 - It **never pushes** itself: the runner publishes the card branch for it.
 - It may design a card before the cards it depends on have *landed* (merged into the working branch, even while they wait in Manual QA): it works in a read-only copy of the working branch, writes down its assumptions, and reviews them in a short follow-up shift once the dependencies have landed. Only then does the card go to build.
+
+### Waits between cards {#dependency-kinds}
+
+Every dependency has a kind, shown on the card's **Depends on** panel. **Needs the code** (the default, and every dependency recorded before kinds existed): the card needs the other card's code, so only planning and design run until that card has landed. **Only the order**: the card only has to land after the other one, so it is planned, designed, built, reviewed and tested at once and waits in Finalize until the other card has landed; it then continues on its own. If the other card landed with code after this card was reviewed, this card first goes back to Build to take the working branch, and its checks, review and tests run again before it merges, so nothing lands untested. Building ahead needs a workflow whose reviews rebase the card onto the working branch and that has a Finalize stage (the lean team flow, `code` version 6 and later); on any other workflow, such as the classic `code` versions 1 to 5, **only the order** waits like **needs the code**, while the panel still shows the kind that was set. The BA, planner or architect sets the kind with `aom block --on dependency <card> --kind code|order` and changes it by running the command again with the other kind. A card with a pull request counts as landed once it is done, even if its pull request is not merged yet on the code host.
 
 ## Organisation source folder {#source-folder}
 

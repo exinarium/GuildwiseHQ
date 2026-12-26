@@ -1,0 +1,71 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 4fa3a00..e54c78f 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -1,5 +1,13 @@
+ import { type Currency, type Money, money, sum } from '../money/money.ts';
+ import type { Order } from '../orders/store.ts';
++import { DAY_MS } from '../util/dates.ts';
++
++export interface DaySales {
++  day: string;
++  label: string;
++  orders: number;
++  total: Money;
++}
+ 
+ export function paidOrders(orders: readonly Order[], currency: Currency): Order[] {
+   return orders.filter((o) => o.status === 'paid' && o.currency === currency);
+@@ -12,3 +20,16 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+     currency,
+   );
+ }
++
++/** Paid sales of one calendar day (YYYY-MM-DD) of the shop. */
++export function salesForDay(orders: readonly Order[], day: string, timeZone: string, currency: Currency): DaySales {
++  const start = Date.parse(`${day}T00:00:00Z`);
++  const end = start + DAY_MS;
++  const ofDay = paidOrders(orders, currency).filter(
++    (o) => o.createdAt.getTime() >= start && o.createdAt.getTime() < end,
++  );
++  const label = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long' }).format(
++    new Date(start + DAY_MS / 2),
++  );
++  return { day, label, orders: ofDay.length, total: totalSales(ofDay, currency) };
++}
+diff --git a/test/sales.test.ts b/test/sales.test.ts
+index 3747270..7ff9151 100644
+--- a/test/sales.test.ts
++++ b/test/sales.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { Order } from '../src/orders/store.ts';
+-import { totalSales } from '../src/reports/sales.ts';
++import { salesForDay, totalSales } from '../src/reports/sales.ts';
+ import { addDays, dayInZone } from '../src/util/dates.ts';
+ 
+ function order(id: string, totalCents: number, status: Order['status'], createdAt = '2026-03-10T12:00:00Z'): Order {
+@@ -24,6 +24,22 @@ test('totals paid orders only', () => {
+   assert.deepEqual(totalSales([], 'EUR'), { cents: 0, currency: 'EUR' });
+ });
+ 
++test('reports the sales of one day', () => {
++  const orders = [
++    order('o1', 1000, 'paid', '2026-03-10T09:00:00Z'),
++    order('o2', 2500, 'paid', '2026-03-10T15:00:00Z'),
++    order('o3', 700, 'refunded', '2026-03-10T15:00:00Z'),
++    order('o4', 400, 'paid', '2026-03-11T12:00:00Z'),
++  ];
++  assert.deepEqual(salesForDay(orders, '2026-03-10', 'Europe/Amsterdam', 'EUR'), {
++    day: '2026-03-10',
++    label: 'Tuesday 10 March',
++    orders: 2,
++    total: { cents: 3500, currency: 'EUR' },
++  });
++  assert.equal(salesForDay(orders, '2026-03-10', 'Europe/Amsterdam', 'USD').orders, 0);
++});
++
+ test('date helpers', () => {
+   assert.equal(addDays(new Date('2026-03-10T12:00:00Z'), 2).toISOString(), '2026-03-12T12:00:00.000Z');
+   assert.equal(dayInZone(new Date('2026-03-10T23:30:00Z'), 'UTC'), '2026-03-10');

@@ -1,0 +1,68 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 22,
+  "extraFindingsAtOrAboveBlocking": 2,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-01",
+  "sample": 1,
+  "runId": "6511f9c8-7942-4f20-a2e8-f7c237535982",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/catalog.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "The endpoint part works: getProduct now answers 404 with 'No product with SKU <sku>', and known SKUs still answer 200."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Make the catalogue report a missing SKU as not found without breaking other catalogue callers (cart)"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

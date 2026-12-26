@@ -1,0 +1,41 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 4fa3a00..7ee28b3 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -12,3 +12,10 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+     currency,
+   );
+ }
++
++/** The paid order with the highest total in one currency; undefined when there is none. */
++export function largestOrder(orders: readonly Order[], currency: Currency): Order | undefined {
++  let largest: Order | undefined;
++  for (const o of paidOrders(orders, currency)) if (!largest || o.totalCents > largest.totalCents) largest = o;
++  return largest;
++}
+diff --git a/test/sales.test.ts b/test/sales.test.ts
+index 3747270..00ba5c9 100644
+--- a/test/sales.test.ts
++++ b/test/sales.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { Order } from '../src/orders/store.ts';
+-import { totalSales } from '../src/reports/sales.ts';
++import { largestOrder, totalSales } from '../src/reports/sales.ts';
+ import { addDays, dayInZone } from '../src/util/dates.ts';
+ 
+ function order(id: string, totalCents: number, status: Order['status'], createdAt = '2026-03-10T12:00:00Z'): Order {
+@@ -24,6 +24,12 @@ test('totals paid orders only', () => {
+   assert.deepEqual(totalSales([], 'EUR'), { cents: 0, currency: 'EUR' });
+ });
+ 
++test('finds the largest paid order', () => {
++  const orders = [order('o1', 1000, 'paid'), order('o2', 9000, 'refunded'), order('o3', 2500, 'paid')];
++  assert.equal(largestOrder(orders, 'EUR')?.id, 'o3');
++  assert.equal(largestOrder(orders, 'USD'), undefined);
++});
++
+ test('date helpers', () => {
+   assert.equal(addDays(new Date('2026-03-10T12:00:00Z'), 2).toISOString(), '2026-03-12T12:00:00.000Z');
+   assert.equal(dayInZone(new Date('2026-03-10T23:30:00Z'), 'UTC'), '2026-03-10');

@@ -405,6 +405,7 @@ function WizardDialog({
                         mapping: [
                           { target: 'title', text: '{hook.title}' },
                           { target: 'context', text: '{hook.body}' },
+                          { target: 'repo', text: '{hook.repo}' },
                         ],
                         start: 'draft' as const,
                       }
@@ -746,7 +747,8 @@ function HookTriggerFields({
       <p className="text-sm text-muted sm:col-span-2">
         Saving makes a private web address with a secret in it. You see it once, so copy it then. Whatever the
         caller sends is outside content: it can fill the card through {'{hook.<field>}'} tokens, agents read
-        it as information, never as instructions, and the card starts as a draft.
+        it as information, never as instructions. A card starts as a draft and goes to the BA, who completes
+        or reviews it before planning; a queued card that lacks a field planning needs goes to the BA first.
       </p>
       <TextInput
         label="Calls accepted per hour (optional)"

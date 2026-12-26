@@ -8,14 +8,14 @@
   {
     "kind": "role",
     "key": "architect",
-    "version": 7,
-    "sha256": "71e9770160b566099c5e6c12b8c7df709184ac2d7d84f31ec949c347eb3033e0"
+    "version": 9,
+    "sha256": "870ff6874283eb3e240148a8f46b62ba4f661d3064ba4f8d3ed78bf56e563247"
   },
   {
     "kind": "role",
     "key": "ba",
-    "version": 19,
-    "sha256": "d395a43e0697cbfeaab66647d41fc96fc263fbdf09e53e883698c12c7fef5b02"
+    "version": 21,
+    "sha256": "72d3abd5da41e96a1a3881a2da1ae3ce5e995afac3286699675818bdcceb3e71"
   },
   {
     "kind": "role",
@@ -26,8 +26,8 @@
   {
     "kind": "role",
     "key": "builder",
-    "version": 12,
-    "sha256": "65f3b8afe41e75b468c2641ce95d952feaa0386afe033350ac092966b369b0a5"
+    "version": 15,
+    "sha256": "ab754c3311420c7b4866b38c424c6cada007754661d7ed6a307d17353d5740ce"
   },
   {
     "kind": "role",
@@ -56,8 +56,8 @@
   {
     "kind": "role",
     "key": "devops",
-    "version": 10,
-    "sha256": "7e25b66171a7348c68271a26778d73bd0a04b552da9125b38019dfa73313a8d0"
+    "version": 12,
+    "sha256": "ee96eb636b6e5a7b6c7bb929d2b23971edef2148f816806fd794683443bb1567"
   },
   {
     "kind": "role",
@@ -110,8 +110,8 @@
   {
     "kind": "role",
     "key": "reviewer",
-    "version": 15,
-    "sha256": "4b34e04640f87bb37d59fcf0af55c052c499f9008ade43ebbc2bd047fc49850f"
+    "version": 17,
+    "sha256": "5a984f3adfb4d0b48d5edc0124f564eb258b3d6cc077a7139bf9e54a646ec990"
   },
   {
     "kind": "role",
@@ -122,8 +122,8 @@
   {
     "kind": "role",
     "key": "tester",
-    "version": 17,
-    "sha256": "37e2f3affd4dc1c1ce6f4b1657588b96c69a646e3342c3896f4cb1a678d267f1"
+    "version": 19,
+    "sha256": "3a39f18442f8f5171aff564e8e3ec62a47312efe08465ce5a845440a487108f7"
   },
   {
     "kind": "role",
@@ -214,6 +214,12 @@
     "key": "code",
     "version": 8,
     "sha256": "14f98932a8fc37c463accdb49a758a18be4a3cefbf5d1cfabf6cf4fbcc56f3dd"
+  },
+  {
+    "kind": "workflow",
+    "key": "code",
+    "version": 9,
+    "sha256": "3c66db05a8d68f91905fa1c9fba2a5e30ce08d9310647bf25179afa91650e6f2"
   },
   {
     "kind": "workflow",

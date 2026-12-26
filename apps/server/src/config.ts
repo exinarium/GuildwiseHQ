@@ -88,6 +88,11 @@ const EnvSchema = z.object({
         return [];
       }
     }),
+  /** Owner-only addresses for running copies: the domain they are served on (unset: the feature is off). */
+  AOM_COPY_DOMAIN: z.preprocess((v) => (v === '' ? undefined : v), z.string().max(200).optional()),
+  AOM_COPY_PORT: z.coerce.number().int().min(1).max(65535).default(4601),
+  AOM_COPY_SCHEME: z.enum(['https', 'http']).default('https'),
+  AOM_COPY_MAX_PIPES: z.coerce.number().int().min(1).max(10_000).default(256),
   AOM_SMTP_URL: z.string().default('smtp://127.0.0.1:1025'),
   AOM_MAIL_FROM: z.string().default('Guildwise HQ <noreply@aom.local>'),
   AOM_MIGRATE_ON_BOOT: bool(true),
@@ -127,6 +132,7 @@ const EnvSchema = z.object({
   AOM_MAX_SHIFTS_PER_WORKSTATION: z.coerce.number().int().min(0).max(100000).default(16),
   /** Where the packaged runner (`aom-runner-<version>.tgz`, `pnpm package:runner`) is served from. */
   AOM_RUNNER_RELEASE_DIR: z.string().optional(),
+  AOM_DESKTOP_RELEASE_DIR: z.string().optional(),
   /** The support address new Contact us requests are emailed to, until the super admin sets one in the platform settings. */
   AOM_SUPPORT_EMAIL: z.string().optional(),
   /** From address of the support mails to the customer (acknowledgement, replies), e.g. `Guildwise HQ Support <support@guildwisehq.com>`. Unset: AOM_MAIL_FROM. */
@@ -191,6 +197,10 @@ const EnvSchema = z.object({
    * machine; a missing or invalid value uses the default.
    */
   AOM_VIDEO_ENCODE_THREADS: z.string().optional().transform(parseEncodeThreads),
+  /** Overall running time of a regression suite job before it ends as timed out (partial results kept). */
+  AOM_SUITE_JOB_TIMEOUT_MINUTES: z.coerce.number().int().min(30).max(1440).default(240),
+  /** The planner's target running time of one batch of a regression suite job. */
+  AOM_SUITE_JOB_BATCH_MINUTES: z.coerce.number().int().min(5).max(120).default(20),
   /**
    * Simulation organizations: host their simulated workstation (a mock runner the server starts and supervises).
    * Unset: on, except under tests.
@@ -211,6 +221,8 @@ const EnvSchema = z.object({
   AOM_VAPID_SUBJECT: z.string().optional(),
   /** A workstation must stay disconnected this long before its owner is notified (restarts and updates reconnect within it). */
   AOM_PUSH_OFFLINE_GRACE_SECONDS: z.coerce.number().int().min(0).max(3600).default(120),
+  /** A decision push waits up to this long for the CEO's advice, so one notification carries it (0: push at once). */
+  AOM_PUSH_ADVICE_WAIT_SECONDS: z.coerce.number().int().min(0).max(900).default(180),
   /** Project graphs (docs/design/project-graphs.md): every project gets a vault and its code graph is indexed on the workstation. A kill switch, on by default. */
   /** Persona chats (R3c) are removed from the lists after this many days without a message (0: keep for ever). */
   AOM_PERSONA_CHAT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
@@ -370,6 +382,8 @@ export interface Config {
   publicOrigin: string;
   /** Further exact origins accepted by the CSRF and WebSocket origin checks (`AOM_EXTRA_ORIGINS`), normalised. */
   extraOrigins: string[];
+  /** Owner-only addresses of running copies (2.0 B7). `domain` null: the feature is off. */
+  copy: { domain: string | null; port: number; scheme: 'https' | 'http'; maxPipes: number };
   smtpUrl: string;
   mailFrom: string;
   migrateOnBoot: boolean;
@@ -409,6 +423,8 @@ export interface Config {
   webhookAllowPrivate: boolean;
   /** Directory holding the runner release tarballs; undefined: the usual places are tried. */
   runnerReleaseDir: string | undefined;
+  /** Directory holding the desktop app's `latest.json` and files; undefined: `desktop/` in the runner release directory. */
+  desktopReleaseDir?: string | undefined;
   /** Fallback support address (the platform setting wins). */
   supportEmail: string | undefined;
   /** From address for support mails to customers; undefined: the normal `mailFrom`. */
@@ -459,6 +475,9 @@ export interface Config {
   videoPushUrl: string | undefined;
   /** AOM_VIDEO_ENCODE_THREADS; undefined = the renderer's default (4). The renderer lowers it to the machine's cores. */
   videoEncodeThreads: number | undefined;
+  /** AOM_SUITE_JOB_TIMEOUT_MINUTES (default 240) and AOM_SUITE_JOB_BATCH_MINUTES (default 20). */
+  suiteJobTimeoutMinutes: number;
+  suiteJobBatchMinutes: number;
   /** `projectGraphs.enabled` (docs/design/project-graphs.md section 13). */
   projectGraphs: { enabled: boolean };
   logLevel: string;
@@ -539,6 +558,8 @@ export interface Config {
     privateKey: string | undefined;
     subject: string | undefined;
     offlineGraceSeconds: number;
+    /** How long a decision push waits for the CEO's advice (0: no wait). */
+    adviceWaitSeconds: number;
   };
 }
 
@@ -613,6 +634,42 @@ export function resolveKeyFiles(
   return out;
 }
 
+/**
+ * `AOM_COPY_DOMAIN`: the site running copies are served on. It must be a site of its own, or a copy's JavaScript could
+ * reach the app with the owner's session: not the app's host, not its parent or child, and not sharing its last two
+ * labels. `http` is only allowed for a `.localhost` domain (local development and tests).
+ */
+export function copyDomainOf(raw: string | undefined, publicOrigin: string, scheme: string): string | null {
+  const d = raw
+    ?.trim()
+    .toLowerCase()
+    .replace(/^\.+|\.+$/g, '');
+  if (!d) return null;
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(d))
+    throw new Error(`AOM_COPY_DOMAIN: "${raw}" is not a domain name (for example guildwise.run).`);
+  if (scheme === 'http' && !d.endsWith('.localhost'))
+    throw new Error('AOM_COPY_SCHEME=http is only allowed with a .localhost AOM_COPY_DOMAIN.');
+  let host: string;
+  try {
+    host = new URL(publicOrigin).hostname.toLowerCase();
+  } catch {
+    return d;
+  }
+  const site = (h: string) => h.split('.').slice(-2).join('.');
+  // browsers keep every `*.localhost` name apart, so the bare `localhost` app may sit next to `copy.localhost`
+  const local = d.endsWith('.localhost');
+  const bad =
+    d === host ||
+    host.endsWith(`.${d}`) ||
+    (host !== 'localhost' && d.endsWith(`.${host}`)) ||
+    (site(d) === site(host) && !local);
+  if (bad)
+    throw new Error(
+      `AOM_COPY_DOMAIN: "${d}" must be a different site from the app (${host}): copies are code the team wrote and must not share the app's cookies.`,
+    );
+  return d;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const e = EnvSchema.parse(resolveKeyFiles(env));
   // Production must not run on the fallback key kept in the database: a dump of the database alone would then hold the
@@ -643,6 +700,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     host: e.AOM_HOST,
     publicOrigin,
     extraOrigins: e.AOM_EXTRA_ORIGINS,
+    copy: {
+      domain: copyDomainOf(e.AOM_COPY_DOMAIN, publicOrigin, e.AOM_COPY_SCHEME),
+      port: e.AOM_COPY_PORT,
+      scheme: e.AOM_COPY_SCHEME,
+      maxPipes: e.AOM_COPY_MAX_PIPES,
+    },
     smtpUrl: e.AOM_SMTP_URL,
     mailFrom: e.AOM_MAIL_FROM,
     migrateOnBoot: e.AOM_MIGRATE_ON_BOOT,
@@ -667,6 +730,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     maxShiftsPerWorkstation: e.AOM_MAX_SHIFTS_PER_WORKSTATION,
     webhookAllowPrivate: e.AOM_WEBHOOK_ALLOW_PRIVATE,
     runnerReleaseDir: e.AOM_RUNNER_RELEASE_DIR || undefined,
+    desktopReleaseDir: e.AOM_DESKTOP_RELEASE_DIR || undefined,
     supportEmail: e.AOM_SUPPORT_EMAIL || undefined,
     supportFrom: e.AOM_SUPPORT_FROM?.trim() || undefined,
     inbound: {
@@ -700,6 +764,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     videoWorkerPort: e.AOM_VIDEO_WORKER_PORT,
     videoPushUrl: e.AOM_VIDEO_PUSH_URL,
     videoEncodeThreads: e.AOM_VIDEO_ENCODE_THREADS,
+    suiteJobTimeoutMinutes: e.AOM_SUITE_JOB_TIMEOUT_MINUTES,
+    suiteJobBatchMinutes: e.AOM_SUITE_JOB_BATCH_MINUTES,
     projectGraphs: { enabled: e.AOM_PROJECT_GRAPHS },
     logLevel: e.LOG_LEVEL,
     storage: {
@@ -755,6 +821,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         privateKey,
         subject,
         offlineGraceSeconds: e.AOM_PUSH_OFFLINE_GRACE_SECONDS,
+        adviceWaitSeconds: e.AOM_PUSH_ADVICE_WAIT_SECONDS,
       };
     })(),
     twoFactorKey: e.AOM_TWO_FACTOR_KEY,

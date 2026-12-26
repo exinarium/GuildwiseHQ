@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CompensationResultSchema } from '../ceo/compensation.ts';
 import { CeoPermissionDecision, type CeoTurnMode, type RepeatSuggestion } from '../ceo/turns.ts';
 import { ModelChoiceSchema } from '../models/choices.ts';
 import type { ReportedProvider } from '../models/direct.ts';
@@ -97,13 +98,23 @@ export const CorrectCeoRequestSchema = z
     redo: z.object({ action: z.string().min(1), params: z.record(z.string(), z.unknown()) }).optional(),
     /** Unchecked "Make it a rule" records the correction without a memory. */
     makeRule: z.boolean().default(true),
+    /** The "Decided for you" entry this corrects: the correction is recorded against it. */
+    involvementDecisionId: z.uuid().optional(),
+    /** Accept the way back on offer for a decision that cannot be undone (GW2-07 4.3): unticked is a decline. */
+    compensate: z.boolean().default(false),
+    /** A decision memory of Ada's this corrects (a decision with no action, such as a triage park or next batch). */
+    decisionId: z.uuid().optional(),
   })
-  .refine((v) => v.actionId || v.orderTurnId || v.chatMessageId || v.deskItemId || v.text, {
+  .refine((v) => v.actionId || v.orderTurnId || v.chatMessageId || v.deskItemId || v.decisionId || v.text, {
     message: 'say what is corrected',
   })
   .refine((v) => v.remedy !== 'redo' || !!v.redo, {
     message: 'redo needs the corrected call',
     path: ['redo'],
+  })
+  .refine((v) => !v.compensate || v.remedy === 'none', {
+    message: 'take one way back at a time: undo, redo or the offer',
+    path: ['compensate'],
   });
 export type CorrectCeoRequest = z.infer<typeof CorrectCeoRequestSchema>;
 
@@ -129,6 +140,8 @@ export const CorrectCeoResponseSchema = z.object({
   message: z.string(),
   /** What the remedy did ("Undone: ...", "Redone: ..."), when one was chosen. */
   remedyResult: z.string().nullable(),
+  /** What the accepted way back made (a revert card, the previous release again, a new hire); null when none was taken. */
+  compensation: CompensationResultSchema.nullable().default(null),
 });
 
 export interface CeoRepeatDto {

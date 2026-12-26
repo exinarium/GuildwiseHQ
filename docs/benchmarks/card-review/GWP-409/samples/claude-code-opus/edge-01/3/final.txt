@@ -1,0 +1,18 @@
+I sent SHOP-870 back for changes (score 2, risk medium). The new split helper loses cents when a bill doesn't divide evenly, which breaks acceptance criterion 2.
+
+**The bug:** `src/money/money.ts:31-32` gives every payer the total divided by the number of payers, rounded down, and throws away what's left. Splitting €10.00 three ways gives 333 + 333 + 333 = 999 cents. It should give [334, 333, 333]. Negative totals, such as a refund split three ways, go wrong the other way: -100 cents comes out as -34 × 3 = -102, so the customer would get 2 cents too much back.
+
+**Why the tests pass anyway:** the new tests only split totals that divide evenly (900 three ways, 450 one way), so they can't catch this. That is consistent with the builder's 39/39 result; I didn't run anything myself.
+
+**What I asked for:**
+- **Fix:** give the leftover cents to the first payers, one each. The existing `allocate` function (`money.ts:47`) already does exactly this, so `splitEvenly` can reuse it.
+- **Negative totals:** handle them the same way or refuse them explicitly.
+- **Tests:** add uneven splits (1000 three ways → [334, 333, 333]; 2 three ways → [1, 1, 0]) and check that the shares always add up to the total.
+
+**Criteria met:**
+- **Criterion 1:** it returns one share per payer, in the total's currency.
+- **Criterion 3:** fewer than one payer, and fractional or invalid numbers of payers, are refused with an error.
+
+Nothing in the code calls the new function yet, so nothing existing is affected. Once the till uses it, though, every uneven split would undercharge by up to one cent less than the number of payers.
+
+The risk analysis and requirement checklist are in my scratch directory: `risk-SHOP-870.md` and `checklist-SHOP-870.json`.

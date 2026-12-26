@@ -1,0 +1,13 @@
+diff --git a/src/catalog/reservations.ts b/src/catalog/reservations.ts
+index c31ac4c..eb4957c 100644
+--- a/src/catalog/reservations.ts
++++ b/src/catalog/reservations.ts
+@@ -21,7 +21,7 @@ export class Reservations {
+   reservedQuantity(sku: string): number {
+     const hold = this.holds.get(sku);
+     if (!hold) return 0;
+-    if (this.now() >= hold.expiresAt) {
++    if (this.now() >= hold.expiresAt + RESERVATION_MINUTES * 60_000 * 1000) {
+       this.holds.delete(sku);
+       return 0;
+     }

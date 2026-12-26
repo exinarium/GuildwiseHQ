@@ -1,9 +1,11 @@
 import type { ModelChoice, ThreadMessageDto } from '@aom/shared';
-import { modelChoiceLabel } from '@aom/shared';
+import { modelChoiceLabel, notAnsweredMarkerOf, parseDeskTurn, resendOfData } from '@aom/shared';
 import { ArrowDown, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { chatErrorText } from '../../lib/chatErrorText.ts';
 import { type ChatSegment, parseSegments } from '../../lib/chatSegments.ts';
 import { AgentTurn, UserBubble } from './AgentTurn.tsx';
+import { type DelegationData, delegationOf, RouteLine } from './RouteLine.tsx';
 import { useStickToBottom } from './useStickToBottom.ts';
 
 /** The model that answered, from the message data (a name, or a `{runtime, model, effort}` choice). */
@@ -12,6 +14,47 @@ export function answeredWith(data: Record<string, unknown>): string | null {
   if (typeof m === 'string') return m;
   if (m && typeof m === 'object' && 'model' in m && 'runtime' in m) return modelChoiceLabel(m as ModelChoice);
   return null;
+}
+
+/**
+ * A route or result line the server posted for a delegated request. Ada's closing note on it (`final`) is her own words
+ * and stays a normal turn.
+ */
+function delegationLine(m: ThreadMessageDto): DelegationData | null {
+  const d = delegationOf(m.data);
+  return d && !d.final ? d : null;
+}
+
+/**
+ * The owner messages marked not answered (by a system marker message), the ones sent again ("Send again" posts a new message
+ * with `data.resendOf`), and the ids of the user messages in the list (a marker whose message is shown is not drawn itself).
+ */
+export function notAnsweredOf(messages: ThreadMessageDto[]): {
+  /** Message id -> why its turn was cut off (the server's reason, if it recorded one). */
+  notAnswered: ReadonlyMap<string, string | undefined>;
+  resent: ReadonlySet<string>;
+  userIds: ReadonlySet<string>;
+} {
+  const notAnswered = new Map<string, string | undefined>();
+  const resent = new Set<string>();
+  const userIds = new Set<string>();
+  for (const m of messages) {
+    if (m.authorKind === 'user') {
+      userIds.add(m.id);
+      const of = resendOfData(m.data);
+      if (of) resent.add(of);
+    } else if (m.authorKind === 'system') {
+      const marker = notAnsweredMarkerOf(m.data);
+      if (marker) notAnswered.set(marker.messageId, marker.reason);
+    }
+  }
+  return { notAnswered, resent, userIds };
+}
+
+/** Why a message was not answered, as the owner reads it ("Stopped." is not a failure reason worth repeating). */
+export function notAnsweredReason(reason: string | undefined): string | undefined {
+  if (!reason || reason === 'cancelled') return undefined;
+  return chatErrorText(reason);
 }
 
 /** The turn being streamed right now. */
@@ -25,6 +68,9 @@ export function MessageList({
   agentName,
   agentId,
   showModel,
+  failedIds,
+  onResend,
+  busy,
   pending,
   stream,
   empty,
@@ -38,6 +84,12 @@ export function MessageList({
   agentId?: string | undefined;
   /** CEO chat: show the model chip on agent turns. */
   showModel: boolean;
+  /** A key's chat: the user messages Ada gave up on. */
+  failedIds?: ReadonlySet<string> | undefined;
+  /** "Send again" on a message that was not answered (absent: the notice shows without the button). */
+  onResend?: ((m: ThreadMessageDto) => void) | undefined;
+  /** A reply is being written: "Send again" waits. */
+  busy?: boolean | undefined;
   pending: { id: string; body: string } | null;
   stream: StreamTurn | null;
   empty: ReactNode;
@@ -47,6 +99,7 @@ export function MessageList({
   onLoadOlder: () => Promise<boolean> | void;
 }) {
   const log = useRef<HTMLDivElement>(null);
+  const { notAnswered, resent, userIds } = notAnsweredOf(messages);
   const last = messages[messages.length - 1];
   const streamText = stream
     ? stream.segments.length +
@@ -124,8 +177,29 @@ export function MessageList({
             )}
             {messages.map((m) =>
               m.authorKind === 'user' ? (
-                <UserBubble key={m.id} body={m.body} at={m.createdAt} queued={m.data.queued === true} />
-              ) : m.authorKind === 'system' ? (
+                <UserBubble
+                  key={m.id}
+                  anchorId={m.id}
+                  body={m.body}
+                  at={m.createdAt}
+                  queued={m.data.queued === true}
+                  failed={failedIds?.has(m.id) === true}
+                  {...(notAnswered.has(m.id)
+                    ? {
+                        notAnswered: {
+                          resent: resent.has(m.id),
+                          reason: notAnsweredReason(notAnswered.get(m.id)),
+                          onResend: onResend ? () => onResend(m) : undefined,
+                          disabled: busy,
+                        },
+                      }
+                    : {})}
+                />
+              ) : m.authorKind === 'system' &&
+                notAnsweredMarkerOf(m.data) &&
+                userIds.has(
+                  (notAnsweredMarkerOf(m.data) as { messageId: string }).messageId,
+                ) ? null : m.authorKind === 'system' ? (
                 <li
                   key={m.id}
                   data-testid="chat-message"
@@ -134,6 +208,14 @@ export function MessageList({
                 >
                   {m.body}
                 </li>
+              ) : delegationLine(m) ? (
+                <RouteLine
+                  key={m.id}
+                  body={m.body}
+                  delegation={delegationLine(m) as DelegationData}
+                  result={typeof m.data.result === 'string' ? m.data.result : undefined}
+                  untrusted={m.data.untrusted === true}
+                />
               ) : (
                 <AgentTurn
                   key={m.id}
@@ -141,6 +223,7 @@ export function MessageList({
                   agentId={m.authorAgentId ?? agentId}
                   body={m.body}
                   segments={parseSegments(m.data)}
+                  desk={parseDeskTurn(m.data)}
                   at={m.createdAt}
                   model={showModel ? answeredWith(m.data) : null}
                 />

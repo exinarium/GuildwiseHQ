@@ -3,6 +3,7 @@ import { renderDirectTurnInstructions, type SessionTurnSpec } from '../sessions/
 import type { SessionToolDef } from '../sessions/tools.ts';
 import { renderToolMapping } from '../sessions/tools.ts';
 import { BOARD_REPORT_RULE } from './board-report.ts';
+import { renderCeoChatSection } from './ceo.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
 
 /**
@@ -39,6 +40,8 @@ function renderDirectChatInstructions(
   tools: readonly SessionToolDef[],
 ): string {
   const out: string[] = [];
+  // the CEO's actions are its `aom` tool here (CEO_AOM_TOOL): the same parser, rpc and server checks as `aom ceo ...`
+  const ceoTool = agent.roleKey === 'ceo' && tools.some((t) => t.via === 'cli');
   out.push('# Who you are');
   out.push(
     `You are ${agent.name}, a ${agent.seniority} ${agent.roleKey} working for the manager you are chatting with. Names are handles, not personas: do not roleplay, answer plainly.`,
@@ -51,9 +54,12 @@ function renderDirectChatInstructions(
     [
       'The manager is talking to you directly in the Guildwise HQ chat. Keep replies short and concrete.',
       where.length ? `Context: ${where.join(', ')}.` : 'There is no project or card context.',
-      'You are not working a card in this conversation. You run on a model API without a shell or files: you cannot read the repositories, change anything or take actions for the organization here. Say so plainly when asked to, and suggest switching this conversation back to its default model.',
+      ceoTool
+        ? 'You are not working a card in this conversation. You run on a model API without a shell or files: you cannot read the repositories. You act for the organization only through the `aom` tool (verb `ceo`, args as on the command line), which the server checks exactly as the shell command; pass text inline, there are no files.'
+        : 'You are not working a card in this conversation. You run on a model API without a shell or files: you cannot read the repositories, change anything or take actions for the organization here. Say so plainly when asked to, and suggest switching this conversation back to its default model.',
     ].join('\n'),
   );
+  if (ceoTool && ctx.ceo) out.push(renderCeoChatSection(ctx.ceo.brief));
   out.push('# Reporting');
   out.push(BOARD_REPORT_RULE);
   if (tools.length) {

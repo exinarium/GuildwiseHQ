@@ -3,10 +3,12 @@ import type { Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { finalizeGapTestProblems } from './agent-test-runs.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import {
   finalizeTail,
+  orderGateRefusal,
   ownerApprovalLapse,
   ownerApprovalLapsedEvents,
   requirementGap,
@@ -14,6 +16,7 @@ import {
   waiverText,
 } from './finalize.ts';
 import { investigationRecorded } from './investigation.ts';
+import { landingBinding, landingCheck, landingLapseEvents } from './verdict-binding.ts';
 
 /**
  * `aom finalize` on an investigation-only card whose report lives in the vault has nothing to merge or push.
@@ -100,6 +103,8 @@ export async function baFinalizeEvents(
     action?: FinalizeAction | undefined;
     note: string;
     checklist?: RequirementChecklist | undefined;
+    /** The server clock: the merge-check entry and the lane's arming job are stamped and timed with it. */
+    now: Date;
   },
 ): Promise<BaFinalize> {
   const { card, agent } = input;
@@ -125,6 +130,27 @@ export async function baFinalizeEvents(
       error: `${card.ref} has no completion action: ask the manager to set one on the card or in the project settings`,
     };
   const by = `${agent.name} (BA)`;
+  // The review and test verdicts are for one commit; a branch that moved since goes back. Classic workflows also fail
+  // closed on a review with no commit and land only the bound commit; lean ones send back a head nobody reviewed.
+  const check = landingCheck(card, await landingBinding(tx, card));
+  if (check.kind === 'unbound')
+    return {
+      ok: false,
+      error: `the review of ${card.ref} recorded no commit, so nothing can be bound to the code that would merge: ask the manager to move the card back to Review`,
+    };
+  if (check.kind === 'lapsed') {
+    const verdict = check.lapse;
+    return {
+      ok: true,
+      events: await landingLapseEvents(tx, card, check),
+      message: check.unbound
+        ? 'Recorded. The review recorded no commit, so nothing was merged: the card went back to be built and reviewed again. Finish now.'
+        : check.unreviewed
+          ? 'Recorded. No review approval is recorded for the current commit, so nothing was merged: the card went back to be built and reviewed again. Finish now.'
+          : `Recorded. The ${verdict.verdict === 'review' ? 'code' : 'tests'} changed after the ${verdict.verdict}, so nothing was merged: the card went back to be ${verdict.verdict === 'review' ? 'built and reviewed' : 'tested'} again. Finish now.`,
+      action,
+    };
+  }
   // lean team: the owner's approval is for the reviewed commit; a branch that moved since goes back to the approval step.
   const lapse = await ownerApprovalLapse(tx, card);
   if (lapse)
@@ -135,6 +161,9 @@ export async function baFinalizeEvents(
         'Recorded. The code changed after the owner approved it, so nothing was merged: the card is back at the owner approval. Finish now.',
       action,
     };
+  // The order between cards: nothing lands before a card it depends on, nor untested after it landed.
+  const held = await orderGateRefusal(tx, card);
+  if (held) return { ok: false, error: held.message };
   // The requirement checklist gate (GWP-114): the BA's fresh checklist, else the reviewer's stored one.
   const fresh = input.checklist;
   const recorded: AppendInput[] = fresh
@@ -157,6 +186,13 @@ export async function baFinalizeEvents(
       ]
     : [];
   const missing = await requirementGap(tx, card, fresh);
+  // "Would finish without" never names a test the test service can run: the BA runs it first (GWP-593).
+  const testProblems = await finalizeGapTestProblems(tx, card, missing);
+  if (testProblems.length > 0)
+    return {
+      ok: false,
+      error: `${card.ref} cannot finish without tests the test service can run:\n${testProblems.map((p) => `- ${p}`).join('\n')}`,
+    };
   if (missing.length > 0) {
     const gap = await requirementGapEvents(tx, card, missing, action, {
       requestedBy: agent.id,
@@ -180,6 +216,7 @@ export async function baFinalizeEvents(
       { requestedBy: agent.id, actor, by },
       (waiver) =>
         `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
+      { expectedSha: check.expectedSha, now: input.now },
     );
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -190,6 +227,13 @@ export async function baFinalizeEvents(
       ok: true,
       events,
       message: 'Recorded. A large merge needs the manager: the approval is on the desk. Finish now.',
+      action,
+    };
+  if (tail.state === 'checking')
+    return {
+      ok: true,
+      events,
+      message: `Recorded. ${card.ref} is in the merge check queue; it lands when the check is green. Finish now.`,
       action,
     };
   return {

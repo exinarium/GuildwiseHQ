@@ -1,0 +1,15 @@
+I approved SHOP-319 with a score of 5 and low risk. I only read the code. I didn't run the build or the tests, so the passing result is the builder's: 39 of 39 at commit `0d16bde`.
+
+**What changed:** one line in `src/catalog/search.ts:19`. Search still matches product names that contain the query, and now also matches products whose SKU starts with the query. The query is trimmed and both checks ignore case.
+
+**Acceptance criteria:**
+- **Name contains or SKU starts with the query, ignoring case:** met. The new test would fail if prefix matching became "contains" (`'-01'` must return nothing) or if case handling broke (`'tea-01'` and `' TEA-'`).
+- **An empty query still matches every active product:** met. The empty-query shortcut and the active-product filter are unchanged, and the existing test for this still expects 3 results.
+
+**Risk:**
+- Nothing in `src/` calls `searchProducts`; only the tests use it.
+- Results can only grow, so nothing that matched before stops matching.
+- A plain word search like "mug" now also finds products whose SKU starts with "MUG". That is what the card asked for.
+- Results are still sorted by name, not SKU.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-319.json` and `risk-SHOP-319.md`.

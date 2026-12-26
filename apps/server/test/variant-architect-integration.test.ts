@@ -104,6 +104,8 @@ describe('Investigate & design inserted after test in a variant of code v2', () 
     expect(arch.definition.claimableStages).toEqual([
       { workflowKey: '*', stageId: 'investigate*' },
       { workflowKey: 'code', stageId: 'planning' },
+      // architect v8 (code v9): reviews another architect's design
+      { workflowKey: 'code', stageId: 'design_review' },
     ]);
   });
 

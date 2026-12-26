@@ -1,0 +1,17 @@
+I approved SHOP-718 with a score of 5/5 and low risk. I only read the code; I didn't build it or run the tests, and relied on the builder's run of `node --test test/*.test.ts`, which passed 39 of 39 on commit aa291ca.
+
+- **What changed:** two lines in `src/money/money.ts`. GBP is added to the list of currencies (line 1), and `£` to the currency symbol map (line 8).
+- **Both acceptance criteria are met:**
+  - GBP is a supported currency.
+  - `formatMoney(money(1250, 'GBP'))` returns `£12.50`.
+- **Prices and totals:** the cart, invoice, store, sales report, receipt and payment code all accept any listed currency. None of them checks against a fixed list at runtime, so GBP works there with no other changes.
+- **Tests:** one new test, `supports pounds sterling`, checks the `£12.50` formatting, adding GBP amounts, and that GBP can't be added to EUR. It would fail if the symbol were wrong or missing. No existing tests were edited.
+- **Not checked:**
+  - Whether the external payment provider accepts GBP charges.
+  - Whether `£` shows correctly in receipt emails. That depends on the email being sent as UTF-8, which `€` already relies on.
+
+  Both are in the risk file as things to test by hand.
+
+Files are in my scratch directory:
+- `risk-SHOP-718.md`
+- `checklist-SHOP-718.json`

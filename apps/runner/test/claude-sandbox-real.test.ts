@@ -1,14 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addInstallRedirect } from '../src/adapters/claude-code.ts';
 import { buildMentionWorkSettings, buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
+import { setOwnerSignInDirs } from '../src/devops/home-secrets.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { setTreeWritable } from '../src/review/review-checkout.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
 import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
@@ -63,6 +65,14 @@ async function runBashAs(
     before?: (root: string) => void;
     /** gate-fixes-1: a working @mention's settings (builder permissions, `buildMentionWorkSettings`) instead of a role's. */
     mention?: boolean;
+    /** A PR review checkout: the tree loses its write bit on disk after the placeholders are made (createReviewCheckout). */
+    readOnlyOnDisk?: boolean;
+    /** The repository is made with `git init --template=` like createReviewCheckout: its `.git` has no `info/`. */
+    templateless?: boolean;
+    /** The owner's home the policy hides folders in (default: the real one). */
+    realHome?: string;
+    /** Runs after the settings are written, before Claude Code starts. */
+    afterSettings?: () => void;
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
@@ -100,7 +110,7 @@ async function runBashAs(
     spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'init'], { env: gitEnv });
     spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'X-1', cwd]);
   } else if (opts.cwdKind !== 'scratch') {
-    spawnSync('git', ['init', '-q', '-b', 'main', cwd]);
+    spawnSync('git', ['init', '-q', ...(opts.templateless ? ['--template='] : []), '-b', 'main', cwd]);
     spawnSync('git', ['-C', cwd, 'commit', '-q', '--allow-empty', '-m', 'init'], {
       env: {
         ...process.env,
@@ -115,6 +125,7 @@ async function runBashAs(
   // what the adapter does before a read-only shift (AOM_REAL_NOFIX=1 shows the failure without it)
   const cleanup =
     roleKey !== 'builder' && !process.env.AOM_REAL_NOFIX ? createSandboxPlaceholders(cwd) : () => {};
+  if (opts.readOnlyOnDisk) setTreeWritable(cwd, false);
   const build = opts.mention
     ? (
         pp: typeof p,
@@ -134,7 +145,7 @@ async function runBashAs(
       cwd,
       gitDirs: opts.linkedNode ? gitDirsOf(cwd) : [],
       aomReadPaths: [paths.bin],
-      realHome: userInfo().homedir,
+      realHome: opts.realHome ?? userInfo().homedir,
       sharedCacheDir: sb.cacheRoot,
     }),
     sb,
@@ -144,6 +155,7 @@ async function runBashAs(
   mkdirSync(sb.configDir, { recursive: true });
   writeFileSync(join(sb.configDir, 'settings.json'), JSON.stringify(settings, null, 2));
   writeFileSync(join(sb.configDir, 'mcp.json'), '{"mcpServers":{}}');
+  opts.afterSettings?.();
   const api = await fakeApi(command);
   const env: Record<string, string> = {
     PATH:
@@ -194,6 +206,7 @@ async function runBashAs(
   const timer = setTimeout(() => child.kill('SIGKILL'), 90_000);
   await new Promise((r) => child.on('close', r));
   clearTimeout(timer);
+  if (opts.readOnlyOnDisk) setTreeWritable(cwd, true);
   cleanup();
   return { output: api.results.join('\n'), stderr: stderr + stdout.slice(-1500), settings, cwd };
 }
@@ -201,6 +214,59 @@ async function runBashAs(
 describe.skipIf(!enabled)(
   'real Claude Code sandbox with generated settings (skipped without claude + bwrap)',
   () => {
+    it('GWP-574: the agent shell reads none of the sign-in folders (default, *-gw-*, moved, chosen, made later)', async () => {
+      // Outside /home: Claude Code's own sandbox hides everything under /home, which would hide the ordinary file too.
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'h-')));
+      const moved = join(home, 'moved');
+      const chosen = join(home, 'chosen/acct');
+      const mark = (d: string) => {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'marker'), 'SIGNIN-SECRET');
+      };
+      const dirs = [
+        '.gemini',
+        '.gemini-gw-a',
+        '.codex',
+        '.codex-gw-a',
+        '.claude-gw-a',
+        '.config/opencode',
+        '.local/share/opencode',
+      ].map((d) => join(home, d));
+      const movedDirs = [
+        join(moved, 'codex'),
+        join(moved, 'gemini/.gemini'),
+        join(moved, 'cfg/opencode'),
+        join(moved, 'data/opencode'),
+      ];
+      for (const d of [...dirs, ...movedDirs, chosen]) mark(d);
+      mkdirSync(join(home, 'projects'), { recursive: true });
+      writeFileSync(join(home, 'projects/ok.txt'), 'ORDINARY-OK');
+      const later = join(home, '.codex-gw-b');
+      const keys = ['CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'];
+      const saved = keys.map((k) => process.env[k]);
+      process.env.CODEX_HOME = join(moved, 'codex');
+      process.env.GEMINI_CLI_HOME = join(moved, 'gemini');
+      process.env.XDG_CONFIG_HOME = join(moved, 'cfg');
+      process.env.XDG_DATA_HOME = join(moved, 'data');
+      setOwnerSignInDirs(() => [chosen]);
+      try {
+        const all = [...dirs, ...movedDirs, chosen, later];
+        const cmd = `${all.map((d) => `cat '${d}/marker' >/dev/null 2>&1; echo RC:$?`).join('; ')}; cat '${join(home, 'projects/ok.txt')}'`;
+        const r = await runBashAs('builder', cmd, { realHome: home, afterSettings: () => mark(later) });
+        expect(r.output, r.stderr).toContain('ORDINARY-OK');
+        expect(r.output, r.stderr).not.toContain('SIGNIN-SECRET');
+        expect(r.output, r.stderr).not.toContain('RC:0');
+        expect(r.output.match(/RC:\d+/g)?.length, r.stderr).toBe(all.length);
+      } finally {
+        keys.forEach((k, i) => {
+          if (saved[i] === undefined) delete process.env[k];
+          else process.env[k] = saved[i];
+        });
+        setOwnerSignInDirs(() => []);
+        rmSync(home, { recursive: true, force: true });
+      }
+    }, 120_000);
+
     it('builder: a Bash command runs in its worktree (control)', async () => {
       const r = await runBashAs('builder', 'echo PROBE-OK; pwd');
       expect(r.output, r.stderr).toContain('PROBE-OK');
@@ -312,6 +378,66 @@ describe.skipIf(!enabled)(
       for (const n of ['scripts', 'package.json', '.env', join('.git', 'config.lock')])
         expect(existsSync(join(r.cwd, n)), n).toBe(false);
     }, 120_000);
+
+    it('reviewer with the scrub on in a checkout that is read-only on disk (PR review): git log -1 works', async () => {
+      // the 2026-12-20 benchmark: `bwrap: Can't mkdir <checkout>/node_modules: Read-only file system` on every Bash call
+      // One plain command per call: the reviewer's permission rules refuse a file write tool such as `touch` before it
+      // reaches the sandbox, so the write probe is a git ref write, which only the read-only disk can stop.
+      const opts = { scrub: true, readOnlyOnDisk: true };
+      const read = await runBashAs('reviewer', 'git log -1 --format=PROBE-%s', opts);
+      expect(read.output, read.stderr).not.toContain("Can't mkdir");
+      expect(read.output, read.stderr).not.toContain("Can't create file");
+      expect(read.output, read.stderr).not.toMatch(/has been denied/i);
+      expect(read.output, read.stderr).toContain('PROBE-init');
+
+      const write = await runBashAs('reviewer', 'git tag PROBE-write 2>&1', opts);
+      expect(write.output, write.stderr).not.toContain("Can't mkdir");
+      expect(write.output, write.stderr).not.toMatch(/has been denied/i);
+      expect(write.output, write.stderr).toMatch(
+        /Read-only file system|Permission denied|cannot lock|unable to/i,
+      );
+      expect(
+        spawnSync('git', ['-C', write.cwd, 'tag', '--list', 'PROBE-write'], {
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe('');
+      expect(spawnSync('git', ['-C', write.cwd, 'status', '--porcelain'], { encoding: 'utf8' }).stdout).toBe(
+        '',
+      );
+      // the empty mount points the runner made are gone again
+      for (const r of [read, write])
+        for (const n of ['node_modules', '.claude']) expect(existsSync(join(r.cwd, n)), n).toBe(false);
+    }, 240_000);
+
+    it('reviewer with the scrub on in a template-less checkout read-only on disk (PR review): caller search and status work', async () => {
+      // the GWP-510 benchmark: `bwrap: Can't create file at <checkout>/.git/info/exclude: Read-only file system` on
+      // caller searches and test runs; createReviewCheckout inits with an empty template, so `.git` has no info/
+      const opts = { scrub: true, readOnlyOnDisk: true, templateless: true };
+      for (const [command, marker] of [
+        ['git grep -n init -- . ; echo PROBE-GREP', 'PROBE-GREP'],
+        ['git status --short; echo PROBE-STATUS', 'PROBE-STATUS'],
+        ['ls -a; echo PROBE-LS', 'PROBE-LS'],
+      ] as const) {
+        const r = await runBashAs('reviewer', command, opts);
+        expect(r.output, r.stderr).not.toContain("Can't create file");
+        expect(r.output, r.stderr).not.toContain("Can't mkdir");
+        expect(r.output, r.stderr).not.toMatch(/has been denied/i);
+        expect(r.output, r.stderr).toContain(marker);
+        // the info/ the runner made is gone again
+        expect(existsSync(join(r.cwd, '.git', 'info')), command).toBe(false);
+      }
+      const write = await runBashAs('reviewer', 'git tag PROBE-write 2>&1', opts);
+      expect(write.output, write.stderr).not.toContain("Can't create file");
+      expect(write.output, write.stderr).not.toMatch(/has been denied/i);
+      expect(write.output, write.stderr).toMatch(
+        /Read-only file system|Permission denied|cannot lock|unable to/i,
+      );
+      expect(
+        spawnSync('git', ['-C', write.cwd, 'tag', '--list', 'PROBE-write'], {
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe('');
+    }, 480_000);
   },
 );
 

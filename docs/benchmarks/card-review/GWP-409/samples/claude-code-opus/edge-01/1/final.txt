@@ -1,0 +1,19 @@
+I sent SHOP-870 back with changes requested: the split loses cents whenever the bill doesn't divide evenly between payers. Score 2/5, risk low. I didn't build or run the tests; the builder's evidence shows 39 of 39 passing.
+
+**What fails:** `splitEvenly` (`src/money/money.ts:31-32`) gives every payer the amount rounded down and throws the leftover cents away. Splitting 1000 cents three ways gives 333 + 333 + 333 = 999 instead of 334, 333, 333, so the bill is undercharged. That misses the second acceptance criterion: shares must add up exactly to the total, with the first payers paying one cent more.
+
+**Negative amounts** (refunds) go wrong the other way: -100 split three ways gives three shares of -34, which add up to -102.
+
+**Tests:** `test/money.test.ts:22-26` only uses amounts that divide evenly (900 split 3, 450 split 1), so the tests pass even though the function is wrong.
+
+**What works:**
+- Each share has the same currency as the total.
+- Fewer than one payer, or a payer count that isn't a whole number, is refused.
+
+**Suggested fix:** the existing `allocate` function already gives leftover cents to the first parts for positive amounts, so the builder can reuse it. The new tests should cover:
+- 1000 split 3 → 334, 333, 333
+- 1 split 3 → 1, 0, 0
+- a check that the shares add back to the total
+- negative amounts: split them correctly or refuse them
+
+Risk is low because nothing calls `splitEvenly` yet and no existing code was changed. The checklist and risk analysis are in my scratch directory (`checklist-SHOP-870.json` and `risk-SHOP-870.md`).

@@ -1,5 +1,16 @@
-import type { DeskItemDto } from '@aom/shared';
+import {
+  COMPENSATION_WORDS,
+  changeHref,
+  chipText,
+  choiceLabel,
+  DECIDED_FOR_YOU,
+  type DecidedEntry,
+  type DeskItemDto,
+  withCeoName,
+} from '@aom/shared';
 import { Bot } from 'lucide-react';
+import { useEffect } from 'react';
+import { Link } from 'react-router';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { Reword } from '../../components/Reword.tsx';
 import { agreementText, classLabel, MODE_LABEL, pct } from '../../lib/ceo.ts';
@@ -23,6 +34,8 @@ function CeoAnsweredBody({ item, actionId }: { item: DeskItemDto; actionId: stri
   const owner = useActiveOrgRole() === 'owner';
   const c = item.ceo;
   if (!c) return null;
+  // An item Ada only annotated is still open: it waits for a person, so it was not "answered".
+  const open = item.status === 'open';
   return (
     <div
       className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control border border-brand/25 bg-brand-soft p-3 text-sm text-brand-soft-fg"
@@ -30,11 +43,11 @@ function CeoAnsweredBody({ item, actionId }: { item: DeskItemDto; actionId: stri
     >
       <Bot aria-hidden="true" className="size-4 shrink-0" />
       <p className="min-w-0 flex-1">
-        Answered by {ceoName(item)}
+        {open ? `${ceoName(item)}'s note` : `Answered by ${ceoName(item)}`}
         {c.reason ? `: ${c.reason}` : ''}
         {c.confidence !== null && ` (confidence ${pct(c.confidence)})`}
       </p>
-      {c.undoable && owner && (
+      {!open && c.undoable && owner && (
         <UndoButton actionId={actionId} what="The answer is withdrawn and the item reopens" />
       )}
     </div>
@@ -54,7 +67,8 @@ export function CeoRecommendation({
 }) {
   const r = item.ceo?.recommendation;
   if (!r) return null;
-  const option = item.options.find((o) => o.id === r.option)?.label;
+  const option =
+    item.options.find((o) => o.id === r.option)?.label ?? choiceLabel(item.subkind, r.choice) ?? undefined;
   return (
     <div
       className="mt-3 rounded-control border border-brand/25 bg-brand-soft p-3 text-sm text-brand-soft-fg"
@@ -86,10 +100,10 @@ export function CeoRecommendation({
 
 /** The daily report: what the CEO did in the last 24 hours (Undo for the Owner) and the training scores. */
 export function CeoReportBlock({ item }: { item: DeskItemDto }) {
-  return item.ceoReport ? <CeoReportBody report={item.ceoReport} /> : null;
+  return item.ceoReport ? <CeoReportBody report={item.ceoReport} name={item.ceo?.agentName ?? ''} /> : null;
 }
 
-function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoReport']> }) {
+function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['ceoReport']>; name: string }) {
   const { reword } = useOrgTerms();
   const owner = useActiveOrgRole() === 'owner';
   const totals = r.scores.reduce((a, s) => ({ agreed: a.agreed + s.agreed, total: a.total + s.total }), {
@@ -116,6 +130,7 @@ function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoRepo
           </ul>
         </div>
       )}
+      {r.operator && <WhatIDidSection entries={r.operator} />}
       <div>
         <h3 className="text-sm font-semibold text-fg">The last 24 hours ({r.actions.length})</h3>
         {r.actions.length === 0 ? (
@@ -159,6 +174,7 @@ function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoRepo
           </ul>
         )}
       </div>
+      <DecidedForYouSection entries={r.decidedForYou ?? []} owner={owner} name={name} />
       {r.orderTurns && r.orderTurns.length > 0 && (
         <div data-testid="ceo-report-order-turns">
           <h3 className="text-sm font-semibold text-fg">
@@ -192,8 +208,184 @@ function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoRepo
           </ul>
         </div>
       )}
+      {r.consultations && r.consultations.entries.length > 0 && (
+        <TeamConsultationsSection entries={r.consultations.entries} more={r.consultations.more} />
+      )}
       {r.repeats && <RepeatsSection repeats={r.repeats} owner={owner} />}
       <TopicsReportSection />
+    </div>
+  );
+}
+
+type ConsultationEntry = NonNullable<
+  NonNullable<DeskItemDto['ceoReport']>['consultations']
+>['entries'][number];
+
+const CONSULT_OUTCOME = { answer: 'Answer', decision: 'Decision', no_answer: 'No answer' } as const;
+
+/** "Team consultations": what colleagues decided or answered among themselves; the outcome only, never the turns. */
+export function TeamConsultationsSection({ entries, more }: { entries: ConsultationEntry[]; more: number }) {
+  return (
+    <div data-testid="report-consultations">
+      <div className="text-xs font-medium text-muted">Team consultations</div>
+      <ul className="mt-1 divide-y divide-border">
+        {entries.map((e) => (
+          <li key={e.consultationId} className="py-1.5 text-sm" data-testid="report-consultation">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={e.outcome.kind === 'no_answer' ? 'neutral' : 'blue'}>
+                {CONSULT_OUTCOME[e.outcome.kind]}
+              </Badge>
+              <span>
+                {e.asker} asked {e.answerers.join(', ') || 'colleagues'}
+                {e.subjects.length ? ` about ${e.subjects.join(', ')}` : ''}: “{e.question}”
+              </span>
+            </div>
+            {e.outcome.summary && <p className="text-muted">{e.outcome.summary}</p>}
+            <Link
+              to={`/consultations/${e.consultationId}`}
+              className="text-xs text-brand-text hover:underline"
+            >
+              Read the conversation
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p className="text-xs text-muted">and {more} more in Organization settings → Audit log</p>}
+    </div>
+  );
+}
+
+type OperatorEntry = NonNullable<NonNullable<DeskItemDto['ceoReport']>['operator']>[number];
+
+const CARD_REF = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+/** Where an entry of "What I did" leads: the card page, the DevOps request, or the Desk item. */
+export function operatorHref(link: NonNullable<OperatorEntry['link']>): string | null {
+  if (link.kind === 'card') return `/cards/${CARD_REF.test(link.label) ? link.label : link.id}`;
+  if (link.kind === 'devops') return `/workstations?devopsRequest=${link.id}`;
+  if (link.kind === 'desk') return `/desk/${link.id}`;
+  return null;
+}
+
+/** "What I did" (GW2-07 operator loop): what Ada saw, what she did, the card or request, and why. */
+export function WhatIDidSection({ entries }: { entries: OperatorEntry[] }) {
+  return (
+    <div data-testid="ceo-report-operator">
+      <h3 className="text-sm font-semibold text-fg">What I did ({entries.length})</h3>
+      {entries.length === 0 ? (
+        <p className="text-sm text-subtle">Nothing needed me since the last report.</p>
+      ) : (
+        <ul className="mt-1 divide-y divide-line">
+          {entries.map((e) => {
+            const href = e.link ? operatorHref(e.link) : null;
+            return (
+              <li key={e.key} className="py-1.5 text-sm" data-testid="ceo-report-operator-entry">
+                <p className="text-fg">
+                  {e.outcome === 'left_for_owner' && (
+                    <Badge className="mr-1" tone="amber">
+                      Left for you
+                    </Badge>
+                  )}
+                  Saw: {e.saw}. Did: {e.did}
+                  {e.link && (
+                    <>
+                      {' '}
+                      {href ? (
+                        <Link to={href} className="font-medium underline">
+                          {e.link.label}
+                        </Link>
+                      ) : (
+                        <span className="font-medium">{e.link.label}</span>
+                      )}
+                    </>
+                  )}
+                </p>
+                {e.why && <p className="text-xs text-muted">Why: {e.why}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** "Decided for you" (GW2-07 4.2): each decision taken for the owner, with Correct this and Show the change. */
+export function DecidedForYouSection({
+  entries,
+  owner,
+  name = '',
+}: {
+  entries: DecidedEntry[];
+  owner: boolean;
+  name?: string;
+}) {
+  // The e-mail's "Correct this" link ends in #decided-<id>: bring that entry into view once the section is shown.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the entries load
+  useEffect(() => {
+    const id = window.location.hash.replace(/^#/, '');
+    if (id.startsWith('decided-')) document.getElementById(id)?.scrollIntoView?.({ block: 'center' });
+  }, [entries]);
+  return (
+    <div data-testid="ceo-report-decided">
+      <h3 className="text-sm font-semibold text-fg">{DECIDED_FOR_YOU.heading}</h3>
+      {entries.length === 0 ? (
+        <p className="text-sm text-subtle">{withCeoName(DECIDED_FOR_YOU.empty, name)}</p>
+      ) : (
+        <ul className="mt-1 divide-y divide-line">
+          {entries.map((e) => {
+            const href = changeHref(e);
+            const chip = chipText(e);
+            return (
+              <li
+                key={e.decisionId}
+                id={`decided-${e.decisionId}`}
+                className="py-1.5 text-sm target:bg-surface"
+                data-testid="ceo-report-decided-entry"
+              >
+                <p className="text-fg">{e.what}</p>
+                <p className="text-muted">{e.why}</p>
+                <span className="flex flex-wrap items-center gap-2 text-xs text-subtle">
+                  {chip && <span>{chip}</span>}
+                  {!e.reversible && <Badge tone="amber">{DECIDED_FOR_YOU.cantUndoChip}</Badge>}
+                  {e.corrected && <Badge tone="blue">Corrected</Badge>}
+                  {e.compensation && (
+                    <span className="text-xs text-muted" data-testid="decided-compensation">
+                      {COMPENSATION_WORDS.wayBack}
+                      {e.compensation.message}
+                    </span>
+                  )}
+                </span>
+                <span className="mt-1 flex flex-wrap items-center gap-2">
+                  {owner && !e.corrected && (
+                    <CorrectButton
+                      label={DECIDED_FOR_YOU.correct}
+                      testId={`report-decided-correct-${e.decisionId}`}
+                      target={{
+                        ...(e.actionId ? { actionId: e.actionId } : {}),
+                        involvementDecisionId: e.decisionId,
+                        ...(e.reversible ? {} : { irreversible: true }),
+                        label: e.what,
+                        ...(e.undoable && !e.undone ? { undoLabel: '' } : {}),
+                        ...(e.instead.length ? { instead: e.instead } : {}),
+                      }}
+                    />
+                  )}
+                  {href && (
+                    <a
+                      className="text-sm text-accent underline"
+                      href={href}
+                      data-testid={`report-decided-change-${e.decisionId}`}
+                    >
+                      {DECIDED_FOR_YOU.showChange}
+                    </a>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

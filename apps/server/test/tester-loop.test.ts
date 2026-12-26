@@ -59,6 +59,11 @@ const PRODUCT = {
 const children = (parentId: string) =>
   q('SELECT * FROM cards WHERE parent_card_id=$1 ORDER BY created_at', [parentId]);
 const mine = (rows: any[], id: string) => rows.filter((e) => e.cardId === id);
+/** What the runner measures when the tester committed only spec changes since the review: the review is kept. */
+const specOnlyMove = async (cardId: string, to: string) => {
+  const from = (await cardRow(cardId)).reviewed_sha as string;
+  return { verdictDiffs: [{ from, to, paths: ['e2e/login.spec.ts'], truncated: false }] };
+};
 const openItem = async (cardId: string) =>
   (
     await q(`SELECT * FROM desk_items WHERE card_id=$1 AND subkind='tester_loop' ORDER BY created_at DESC`, [
@@ -229,7 +234,7 @@ describe('the rework cap', () => {
     await p.toTest('Bea', ['Rex']);
     for (let i = 0; i < 7; i++) {
       const start = await p.next('Tess');
-      await p.startShift(r, start, `csha${i}`);
+      await p.startShift(r, start, `cafe00${i}`, await specOnlyMove(card.id, `cafe00${i}`));
       await p.report(r, start.shiftId, failing('Spec churn', { scope: 'e2e_spec' }));
       r.ended(start.shiftId, 'reported');
       await until(
@@ -254,7 +259,7 @@ describe('the rework cap', () => {
     for (let i = 0; i < 4; i++) {
       // the tester committed in its previous shift: every shift starts at a new commit
       const start = await p.next('Tess');
-      await p.startShift(r, start, `sha${i}`);
+      await p.startShift(r, start, `beef00${i}`, await specOnlyMove(card.id, `beef00${i}`));
       await p.report(r, start.shiftId, specFail());
       r.ended(start.shiftId, 'reported');
       await until(

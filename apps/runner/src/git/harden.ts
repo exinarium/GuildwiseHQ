@@ -407,7 +407,58 @@ export function commonDirFence(cwd: string, gitDirs: readonly string[], mayCommi
 export function refFence(cwd: string): string[] {
   const l = linkedAdmin(cwd);
   if (!l) return [];
-  return fenceOf(l.common, l.admin);
+  return fenceOf(l.common, l.admin, 'all');
+}
+
+/**
+ * The part of the ref fence git never removes while sessions run (the writer mark, `packed-refs`, `refs/remotes`,
+ * `refs/guildwise`, `refs/tags`, `refs/replace`): safe in a list a sandbox keeps for a whole session and re-binds on
+ * every command. Nothing under `refs/heads` is in it.
+ */
+export function stableRefFence(cwd: string): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  return fenceOf(l.common, l.admin, 'stable');
+}
+
+/**
+ * The volatile part of the ref fence: `refs/heads/conflict` and every branch file and folder under `refs/heads` beside
+ * the path to this worktree's own branch. Git deletes these (and their emptied folders) when a branch is deleted, so
+ * they must never be in a list a sandbox re-binds per command: bubblewrap creates a missing bind target on the host as
+ * an empty read-only file, and an empty ref file breaks every fetch. Only a one-shot bind (with `--ro-bind-try`) may
+ * carry them.
+ */
+export function branchRefFence(cwd: string): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  return fenceOf(l.common, l.admin, 'branch');
+}
+
+/**
+ * GWP-584: the folders on the path to this worktree's own branch (`refs/heads`, then each namespace folder above the branch
+ * file). The main-clone shield binds each one onto itself: a mount point cannot be renamed or removed, so the read-only
+ * branch fence below it cannot be moved aside together with its folder (a folder that holds mount points can be renamed;
+ * the mounts move with it). Empty for a detached HEAD (then `branchRefFence` binds all of `refs/heads` read-only).
+ */
+export function ownBranchDirs(cwd: string): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  const own = /^ref:\s*refs\/heads\/(.+)$/m.exec(readSmall(join(l.admin, 'HEAD')) ?? '')?.[1]?.trim();
+  if (!own) return [];
+  const heads = join(l.common, 'refs', 'heads');
+  const parts = own.split('/').slice(0, -1);
+  const out: string[] = [];
+  let dir = heads;
+  for (const part of ['', ...parts]) {
+    if (part) dir = join(dir, part);
+    try {
+      if (lstatSync(dir).isDirectory()) out.push(dir);
+      else break;
+    } catch {
+      break;
+    }
+  }
+  return out;
 }
 
 /**
@@ -418,20 +469,25 @@ export function refFence(cwd: string): string[] {
 export const WRITER_MARK = 'guildwise-writers';
 
 /** The fence of a common dir, sparing the branch the checkout at `adminOrCommon` (its `HEAD`) is on. */
-function fenceOf(c: string, adminOrCommon: string): string[] {
-  const own = /^ref:\s*refs\/heads\/(.+)$/m.exec(readSmall(join(adminOrCommon, 'HEAD')) ?? '')?.[1]?.trim();
-  const fixed = [
-    join(c, WRITER_MARK),
-    join(c, 'packed-refs'),
-    join(c, 'refs', 'remotes'),
-    join(c, 'refs', 'guildwise'),
-    join(c, 'refs', 'tags'),
-    join(c, 'refs', 'replace'),
-    join(c, 'refs', 'heads', 'conflict'),
-  ];
-  const heads = join(c, 'refs', 'heads');
-  const branches = own ? aroundPath(heads, join(heads, own)) : [heads];
-  return [...new Set([...fixed, ...branches])].filter((p) => existsSync(p));
+function fenceOf(c: string, adminOrCommon: string, part: 'stable' | 'branch' | 'all' = 'all'): string[] {
+  const stable =
+    part === 'branch'
+      ? []
+      : [
+          join(c, WRITER_MARK),
+          join(c, 'packed-refs'),
+          join(c, 'refs', 'remotes'),
+          join(c, 'refs', 'guildwise'),
+          join(c, 'refs', 'tags'),
+          join(c, 'refs', 'replace'),
+        ];
+  let branch: string[] = [];
+  if (part !== 'stable') {
+    const own = /^ref:\s*refs\/heads\/(.+)$/m.exec(readSmall(join(adminOrCommon, 'HEAD')) ?? '')?.[1]?.trim();
+    const heads = join(c, 'refs', 'heads');
+    branch = [join(heads, 'conflict'), ...(own ? aroundPath(heads, join(heads, own)) : [heads])];
+  }
+  return [...new Set([...stable, ...branch])].filter((p) => existsSync(p));
 }
 
 /**
@@ -525,3 +581,16 @@ export function materializeLooseRefs(commonDir: string, tips: Record<string, str
 export function gitlinkExcludes(gitlinkPaths: readonly string[]): string[] {
   return gitlinkPaths.map((p) => `:(exclude,top,literal)${p}`);
 }
+
+/**
+ * GWP-358: `git <hardening> <args>` for the git the RUNNER starts, with the ref journal's runner-private hooks folder
+ * (it holds only the inert `reference-transaction` hook) instead of `/dev/null` when a journal is set. Sessions, boxes
+ * and the `aom` CLI use `hardenedGitArgs` and so never run it.
+ */
+export const runnerGitArgs = (args: readonly string[], hooksDir: string | null): string[] =>
+  hooksDir
+    ? [
+        ...GIT_HARDEN_ARGS.map((a) => (a === 'core.hooksPath=/dev/null' ? `core.hooksPath=${hooksDir}` : a)),
+        ...args,
+      ]
+    : hardenedGitArgs(args);

@@ -1,9 +1,11 @@
-import type { GitConnection, MergedChange, OpenChange, RepoRef } from '@aom/shared';
-import { normalizeRemoteUrl } from '@aom/shared';
+import type { GitConnection, MergedChange, OpenChange, PrRepoVisibility, RepoRef } from '@aom/shared';
+import { normalizeRemoteUrl, PrRepoVisibilitySchema } from '@aom/shared';
 import { AppIdentityError, appIdentityWire, inContext } from '../git/identity.ts';
 import { githubApiBase } from '../review/review-poster.ts';
 import { APP_GIT_MARKER } from './app-repos.ts';
 import { errText, ForgeUnavailableError, isHttps, tokenHelperEnv } from './http.ts';
+import { STRIPPED_GH_ENV } from './private-gh.ts';
+import { assertLimit, noteCreated, privateGhFor } from './repo-limit.ts';
 import type {
   BranchRules,
   ChangeState,
@@ -70,7 +72,20 @@ export class GitHubForge implements Forge {
   ) {}
 
   private get bin(): string {
-    return this.env.ghBin ?? 'gh';
+    return privateGhFor(this.host)?.bin ?? this.env.ghBin ?? 'gh';
+  }
+
+  /** The private gh's environment (its own config; inherited tokens blanked), or nothing in legacy mode. */
+  private get ownEnv(): Record<string, string> {
+    const own = privateGhFor(this.host);
+    if (!own) return {};
+    const env: Record<string, string> = {
+      GH_CONFIG_DIR: own.env.GH_CONFIG_DIR as string,
+      // off the OS keyring a user-wide gh shares (see NO_KEYRING_BUS)
+      DBUS_SESSION_BUS_ADDRESS: own.env.DBUS_SESSION_BUS_ADDRESS as string,
+    };
+    for (const k of STRIPPED_GH_ENV) if (k !== 'GH_CONFIG_DIR') env[k] = '';
+    return env;
   }
 
   /** The app this repository posts as, if the payload's scope selected one. */
@@ -83,6 +98,8 @@ export class GitHubForge implements Forge {
    * (GH_TOKEN, GH_ENTERPRISE_TOKEN on GitHub Enterprise); when it cannot be had, `AppIdentityError` and gh is not run.
    */
   private async gh(args: string[], input?: string, repo?: string) {
+    // where the team may work on GitHub: a call about a repository outside the limit never runs
+    if (repo) assertLimit('api', { host: this.host, fullName: repo });
     const actor = this.actor(repo);
     let tokenEnv: Record<string, string> = {};
     if (actor) {
@@ -93,12 +110,21 @@ export class GitHubForge implements Forge {
       timeoutMs: 120_000,
       ...(input === undefined ? {} : { input }),
       env: {
+        ...this.ownEnv,
         GH_PROMPT_DISABLED: '1',
         NO_COLOR: '1',
         ...(this.host !== 'github.com' ? { GH_HOST: this.host } : {}),
         ...tokenEnv,
       },
     });
+  }
+
+  /** A read-only GitHub API call for one repository (workflow runs and job logs); the body as text. */
+  async apiGet(fullName: string, path: string): Promise<string> {
+    const r = await this.gh(['api', path], undefined, fullName);
+    if (r.exitCode !== 0)
+      throw new Error((r.stderr || r.stdout || `gh api exited ${r.exitCode}`).trim().slice(0, 300));
+    return r.stdout;
   }
 
   async status(): Promise<GitConnection> {
@@ -122,6 +148,7 @@ export class GitHubForge implements Forge {
   }
 
   async gitAuth(url: string): Promise<GitAuth> {
+    assertLimit('fetch', url);
     if (!isHttps(url)) return { args: [], env: {} };
     const actor = this.actor(fullNameOf(url));
     if (actor) {
@@ -140,7 +167,8 @@ export class GitHubForge implements Forge {
         '-c',
         `credential.https://${this.host}.helper=`,
         '-c',
-        `credential.https://${this.host}.helper=!${this.bin} auth git-credential`,
+        `credential.https://${this.host}.helper=${privateGhFor(this.host)?.helper ?? `!${this.bin} auth git-credential`}`,
+        ...(privateGhFor(this.host) ? ['-c', `credential.https://${this.host}.useHttpPath=true`] : []),
       ],
       env: {},
     };
@@ -167,6 +195,7 @@ export class GitHubForge implements Forge {
   }
 
   async createRepo(r: CreateRepoInput): Promise<RepoRef> {
+    assertLimit('create', { host: this.host, fullName: r.fullName });
     const args = ['repo', 'create', r.fullName, r.private ? '--private' : '--public'];
     if (r.description) args.push('--description', r.description);
     const made = await this.gh(args);
@@ -177,7 +206,9 @@ export class GitHubForge implements Forge {
       throw new Error(
         `${r.fullName} was created but could not be read back: ${v.stderr.trim().slice(0, 200)}`,
       );
-    return this.toRef(JSON.parse(v.stdout) as GhRepo);
+    const made2 = JSON.parse(v.stdout) as GhRepo;
+    noteCreated(this.host, { fullName: made2.nameWithOwner });
+    return this.toRef(made2);
   }
 
   async defaultBranch(repo: RemoteRepo): Promise<string | null> {
@@ -365,6 +396,44 @@ export class GitHubForge implements Forge {
     return { headSha: j.headRefOid, baseSha: j.baseRefOid };
   }
 
+  async changeIntent(
+    repo: RemoteRepo,
+    id: string,
+  ): Promise<{ body: string; issue: { title: string; body: string } | null }> {
+    const r = await this.gh(
+      ['pr', 'view', id, '--repo', repo.fullName, '--json', 'body,closingIssuesReferences'],
+      undefined,
+      repo.fullName,
+    );
+    if (r.exitCode === 127) throw new ForgeUnavailableError('gh is not available');
+    if (r.exitCode !== 0)
+      throw new Error(`gh pr view failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
+    const j = JSON.parse(r.stdout || '{}') as {
+      body?: unknown;
+      closingIssuesReferences?: Array<{
+        number?: unknown;
+        repository?: { name?: unknown; owner?: { login?: unknown } };
+      }>;
+    };
+    const body = typeof j.body === 'string' ? j.body : '';
+    const issueNumber = sameRepoIssue(j.closingIssuesReferences ?? [], repo.fullName);
+    if (issueNumber === null) return { body, issue: null };
+    const i = await this.gh(
+      ['issue', 'view', String(issueNumber), '--repo', repo.fullName, '--json', 'title,body'],
+      undefined,
+      repo.fullName,
+    );
+    if (i.exitCode !== 0) return { body, issue: null };
+    const issue = JSON.parse(i.stdout || '{}') as { title?: unknown; body?: unknown };
+    return {
+      body,
+      issue: {
+        title: typeof issue.title === 'string' ? issue.title : '',
+        body: typeof issue.body === 'string' ? issue.body : '',
+      },
+    };
+  }
+
   /**
    * Sets a commit status over the REST API with the size check status token. The `gh` login is never used, and the
    * token only ever goes into the Authorization header: no message below contains it.
@@ -485,6 +554,56 @@ export class GitHubForge implements Forge {
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
   }
 
+  /**
+   * The visibility of the repository (`gh repo view --json visibility`), lower-cased. Null when gh fails or the answer is
+   * not one of public, private or internal (read-only; PR-only review).
+   */
+  async repoVisibility(repo: RemoteRepo): Promise<PrRepoVisibility | null> {
+    const r = await this.gh(
+      ['repo', 'view', repo.fullName, '--json', 'visibility', '--jq', '.visibility'],
+      undefined,
+      repo.fullName,
+    );
+    if (r.exitCode !== 0) return null;
+    const parsed = PrRepoVisibilitySchema.safeParse(r.stdout.trim().toLowerCase());
+    return parsed.success ? parsed.data : null;
+  }
+
+  /**
+   * The head of a branch and the pull request whose merge commit it is (read-only; the PR review merge trigger). Null
+   * when the branch cannot be read.
+   */
+  async branchHead(
+    repo: RemoteRepo,
+    branch: string,
+  ): Promise<{ headSha: string; mergedPr: number | null } | null> {
+    const enc = encodeURIComponent(branch);
+    const b = await this.gh(
+      ['api', `repos/${repo.fullName}/branches/${enc}`, '--jq', '.commit.sha'],
+      undefined,
+      repo.fullName,
+    );
+    const headSha = b.exitCode === 0 ? b.stdout.trim() : '';
+    if (!/^[0-9a-f]{40}$/.test(headSha)) return null;
+    const p = await this.gh(
+      ['api', `repos/${repo.fullName}/commits/${headSha}/pulls`],
+      undefined,
+      repo.fullName,
+    );
+    let mergedPr: number | null = null;
+    if (p.exitCode === 0) {
+      try {
+        const list = JSON.parse(p.stdout || '[]') as { number?: unknown; merge_commit_sha?: unknown }[];
+        const hit = Array.isArray(list) ? list.find((x) => x.merge_commit_sha === headSha) : undefined;
+        if (hit && Number.isInteger(hit.number) && (hit.number as number) > 0)
+          mergedPr = hit.number as number;
+      } catch {
+        mergedPr = null;
+      }
+    }
+    return { headSha, mergedPr };
+  }
+
   async branchRules(repo: RemoteRepo, branch: string): Promise<BranchRules | null> {
     try {
       const enc = encodeURIComponent(branch);
@@ -521,4 +640,23 @@ export class GitHubForge implements Forge {
       return null;
     }
   }
+}
+
+/**
+ * The number of the first closing issue that belongs to `fullName` (owner/name, case-insensitive); null when none. An
+ * issue of another repository is never used, so a private issue elsewhere cannot be quoted on this pull request.
+ */
+export function sameRepoIssue(
+  refs: ReadonlyArray<{ number?: unknown; repository?: { name?: unknown; owner?: { login?: unknown } } }>,
+  fullName: string,
+): number | null {
+  const want = fullName.toLowerCase();
+  for (const ref of refs) {
+    const owner = ref.repository?.owner?.login;
+    const name = ref.repository?.name;
+    if (typeof owner !== 'string' || typeof name !== 'string') continue;
+    if (`${owner}/${name}`.toLowerCase() !== want) continue;
+    if (typeof ref.number === 'number' && Number.isInteger(ref.number) && ref.number > 0) return ref.number;
+  }
+  return null;
 }

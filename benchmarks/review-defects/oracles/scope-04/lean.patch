@@ -1,0 +1,17 @@
+diff --git b/src/money/money.ts a/src/money/money.ts
+index 3ac334ddd..abcf5b32c 100644
+--- b/src/money/money.ts
++++ a/src/money/money.ts
+@@ -22,11 +22,7 @@ export function multiply(m: Money, factor: number): Money {
+ }
+ 
+ export function sum(items: readonly Money[], currency: Currency): Money {
+-  let total = money(0, currency);
+-  for (const item of items) {
+-    total = add(total, item);
+-  }
+-  return total;
++  return items.reduce((acc, m) => add(acc, m), money(0, currency));
+ }
+ 
+ export function formatMoney(m: Money): string {

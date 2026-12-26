@@ -50,3 +50,59 @@ export function footerTemplate(dateText) {
   <span>Guildwise HQ &middot; User Guide &middot; ${safe}</span>
   <span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`;
 }
+
+const escHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** A fenced code block as HTML. The lines are code, never Markdown. */
+export function renderCodeBlock(lang, lines) {
+  const l = /^[a-z0-9-]*$/i.test(lang) ? lang : '';
+  return `<pre class="code"${l ? ` data-lang="${l}"` : ''}><code>${escHtml(lines.join('\n'))}</code></pre>`;
+}
+
+const guideSlug = (h) =>
+  h
+    .toLowerCase()
+    .replace(/[`*]/g, '')
+    .replace(/[^a-z0-9 _-]/g, '')
+    .trim()
+    .replace(/ /g, '-');
+
+/**
+ * The broken links of the guide: `](#anchor)` without a heading, and `](file.md)` / `](file.md#anchor)` without the
+ * file (relative to `docsDir`; `exists(absolutePath)` says whether it does). Code fences are ignored; web and mail
+ * links are skipped. Returns one message per problem.
+ */
+export function checkGuideLinks(md, exists, docsDir = '') {
+  const lines = md.split('\n');
+  const slugs = new Set();
+  let fenced = false;
+  for (const l of lines) {
+    if (/^```/.test(l)) fenced = !fenced;
+    else if (!fenced) {
+      const m = /^(#{2,4}) (.*)$/.exec(l);
+      if (m) slugs.add(guideSlug(m[2]));
+    }
+  }
+  const errors = [];
+  fenced = false;
+  lines.forEach((l, i) => {
+    if (/^```/.test(l)) {
+      fenced = !fenced;
+      return;
+    }
+    if (fenced) return;
+    for (const m of l.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s]+)\)/g)) {
+      const target = m[1];
+      if (/^(https?:|mailto:)/.test(target)) continue;
+      const [file, frag] = target.split('#');
+      if (!file) {
+        if (frag && !slugs.has(frag)) errors.push(`line ${i + 1}: the link #${frag} goes to no heading`);
+      } else if (!exists(`${docsDir}${docsDir && !docsDir.endsWith('/') ? '/' : ''}${file}`)) {
+        errors.push(`line ${i + 1}: the file ${file} does not exist`);
+      } else if (frag && file.endsWith('USER-GUIDE.md') && !slugs.has(frag)) {
+        errors.push(`line ${i + 1}: the link ${target} goes to no heading`);
+      }
+    }
+  });
+  return errors;
+}

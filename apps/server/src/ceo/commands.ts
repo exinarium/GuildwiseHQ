@@ -1,14 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ActionClass,
   type AgentChanges,
   agreementScores,
   type CeoPolicy,
   CeoPolicySchema,
   type CeoSettings,
   CeoSettingsSchema,
+  CLASS_LABEL,
   clonePolicy,
   DEFAULT_CEO_POLICY,
+  type GovernedRow,
+  governedChanges,
+  INVOLVEMENT_KIND_LABEL,
+  INVOLVEMENT_KINDS,
+  type Involvement,
+  type InvolvementKind,
+  involvementLoosening,
   isOrgManager,
+  keepGovernedRows,
+  OWNER_RESERVED_LABEL,
   type RecommendationResponse,
   streamId,
 } from '@aom/shared';
@@ -16,6 +27,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { agentScope } from '../commands/agents.ts';
 import { cardMessage, orgScope, userActor } from '../commands/common.ts';
+import { unpublishDocument, vaultRemovalPossible } from '../commands/documents.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -110,8 +122,74 @@ export async function updateCeoSettings(
   });
 }
 
+const involvementLabel = (k: string): string =>
+  k === 'go_with_recommendations'
+    ? 'go with your recommendations'
+    : k.startsWith('level:')
+      ? `level ${k.slice(6).replace('_', '-')}`
+      : (INVOLVEMENT_KIND_LABEL[k as InvolvementKind] ?? k);
+
 const POLICY_DELEGATION_RISK =
   'Delegating an owner-reserved matter lets the CEO decide it without asking you.';
+
+/** The one place a new CEO policy version is appended (audit, versioning and history stay on one path). */
+export async function appendPolicyVersion(
+  ctx: Ctx,
+  tx: Tx,
+  orgId: string,
+  previousVersion: number,
+  next: CeoPolicy,
+  by: string,
+  opts: { note?: string; confirmedDelegation?: CeoPolicy['delegated']; confirmedInvolvement?: string[] } = {},
+): Promise<void> {
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.ceo(orgId),
+        event: {
+          type: 'CeoPolicyChanged',
+          payload: {
+            orgId,
+            version: next.version,
+            previousVersion,
+            policy: next,
+            by,
+            ...(opts.note ? { note: opts.note } : {}),
+            ...(opts.confirmedDelegation?.length ? { confirmedDelegation: opts.confirmedDelegation } : {}),
+            ...(opts.confirmedInvolvement?.length ? { confirmedInvolvement: opts.confirmedInvolvement } : {}),
+          },
+        },
+        actor: userActor(by),
+        scope: orgScope(orgId),
+      },
+    ],
+    { tx },
+  );
+}
+
+/**
+ * Whether the saved involvement block counts as answered. A new organization's block stays unanswered (`chosen: false`)
+ * until the Owner changes the level, a kind or "Go with your recommendations" (for example in Settings > Ada); that
+ * closes the setup question, so no later setup answer overwrites it. A save never reopens the question.
+ */
+export function involvementChosenOnSave(
+  stored: Involvement | undefined,
+  next: Pick<Involvement, 'level' | 'kinds' | 'goWithRecommendations'>,
+): boolean {
+  if (stored?.chosen !== false) return true;
+  return (
+    next.level !== stored.level ||
+    next.goWithRecommendations !== stored.goWithRecommendations ||
+    INVOLVEMENT_KINDS.some((k) => next.kinds[k] !== stored.kinds[k])
+  );
+}
+
+const governedLabel = (r: GovernedRow): string =>
+  r.kind === 'class'
+    ? (CLASS_LABEL[r.key as ActionClass] ?? r.key)
+    : r.kind === 'reserved'
+      ? OWNER_RESERVED_LABEL[r.key]
+      : r.key;
 
 /** The owner saves the policy: a new version, validated; delegations need the explicit confirmation. */
 export async function updateCeoPolicy(
@@ -131,40 +209,64 @@ export async function updateCeoPolicy(
         'invalid_policy',
         parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; '),
       );
-    const next = { ...parsed.data, version: ceo.policyVersion + 1 };
+    // A client that sends no involvement block keeps the stored one (it never silently drops the owner's level).
+    const sent = parsed.data.involvement;
+    const next = {
+      ...parsed.data,
+      ...(sent
+        ? { involvement: { ...sent, chosen: involvementChosenOnSave(ceo.policy.involvement, sent) } }
+        : ceo.policy.involvement
+          ? { involvement: ceo.policy.involvement }
+          : {}),
+      version: ceo.policyVersion + 1,
+    };
+    const changed = governedChanges(ceo.policy, next);
+    if (changed.length)
+      throw conflict(
+        'involvement_governed',
+        `These are set by your involvement level and change only in Settings > Ada: ${changed.map(governedLabel).join(', ')}.`,
+      );
+    const loosened = involvementLoosening(ceo.policy, next);
+    if (loosened.length && !opts.confirmDelegation)
+      throw conflict(
+        'involvement_unconfirmed',
+        `Giving Ada more freedom needs your confirmation: ${loosened.map(involvementLabel).join(', ')}.`,
+      );
     const added = next.delegated.filter((k) => !ceo.policy.delegated.includes(k));
     if (added.length && !opts.confirmDelegation)
       throw conflict(
         'delegation_unconfirmed',
         `${POLICY_DELEGATION_RISK} Confirm to delegate: ${added.join(', ')}.`,
       );
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.ceo(orgId),
-          event: {
-            type: 'CeoPolicyChanged',
-            payload: {
-              orgId,
-              version: next.version,
-              previousVersion: ceo.policyVersion,
-              policy: next,
-              by: user.id,
-              ...(opts.note ? { note: opts.note } : {}),
-            },
-          },
-          actor: userActor(user.id),
-          scope: orgScope(orgId),
-        },
-      ],
-      { tx },
-    );
+    await appendPolicyVersion(ctx, tx, orgId, ceo.policyVersion, next, user.id, {
+      note: opts.note,
+      confirmedDelegation: added,
+      confirmedInvolvement: loosened,
+    });
     return next;
   });
 }
 
-export async function resetCeoPolicy(ctx: Ctx, user: AuthSession['user'], orgId: string): Promise<CeoPolicy> {
-  return updateCeoPolicy(ctx, user, orgId, clonePolicy(DEFAULT_CEO_POLICY), { note: 'reset to defaults' });
+/**
+ * The owner's reset: the defaults as a new version. The reset's own confirmation confirms the delegations it restores;
+ * `confirmDelegation: false` refuses them as a plain update would.
+ */
+export async function resetCeoPolicy(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  orgId: string,
+  opts: { confirmDelegation?: boolean } = {},
+): Promise<CeoPolicy> {
+  // Choosing a level is the reset of the involvement block: a reset keeps it (GW2-07 8.2).
+  // Rows the level or a switch sets keep their stored value, so the reset never changes what Ada does for them.
+  const stored = (await loadCeo(ctx.pool, orgId))?.policy;
+  const defaults = clonePolicy(DEFAULT_CEO_POLICY);
+  if (stored?.involvement) defaults.involvement = stored.involvement;
+  const next = stored ? keepGovernedRows(defaults, stored) : defaults;
+  return updateCeoPolicy(ctx, user, orgId, next, {
+    note: 'reset to defaults',
+    confirmDelegation: opts.confirmDelegation !== false,
+  });
 }
 
 /** Agreement scores of the training observations (class, agreed, total). */
@@ -200,6 +302,30 @@ async function pre(
     if (!c) return 'the card is gone';
     if (c.priority !== pc.priority) return `the priority was changed again (it is ${c.priority} now)`;
   }
+  if (name === 'depend-restore') {
+    const c = await one(tx, 'SELECT status FROM cards WHERE id=$1 AND org_id=$2', [params.card, orgId]);
+    if (!c) return 'the card is gone';
+    if (c.status === 'done' || c.status === 'cancelled') return 'the card is closed';
+    const now = (
+      await rows(tx, 'SELECT depends_on_card_id AS id FROM card_dependencies WHERE card_id=$1', [params.card])
+    ).map((r) => r.id as string);
+    const expected = (pc.dependencies ?? []) as string[];
+    if (now.length !== expected.length || !expected.every((id) => now.includes(id)))
+      return 'the order of the card was changed again since';
+    // An undo recorded with the kinds also checks that no kind changed since (an older record has none).
+    const expectedKinds = pc.kinds as Record<string, string> | undefined;
+    if (expectedKinds) {
+      const kinds = new Map(
+        (
+          await rows(tx, 'SELECT depends_on_card_id AS id, kind FROM card_dependencies WHERE card_id=$1', [
+            params.card,
+          ])
+        ).map((r) => [r.id as string, r.kind as string]),
+      );
+      if (Object.entries(expectedKinds).some(([id, k]) => kinds.has(id) && kinds.get(id) !== k))
+        return 'the order of the card was changed again since';
+    }
+  }
   if (name === 'model' || name === 'seniority') {
     const a = await one(tx, 'SELECT model, seniority, status FROM agents WHERE id=$1 AND org_id=$2', [
       params.agent,
@@ -227,6 +353,13 @@ async function pre(
     if (!c || ['done', 'cancelled'].includes(c.status)) return 'the card is closed already';
     if (c.claim_id) return 'an agent has started on the card';
   }
+  if (name === 'backlog-reopen') {
+    const b = await one(tx, 'SELECT status FROM backlog_items WHERE id=$1 AND org_id=$2', [
+      params.item,
+      orgId,
+    ]);
+    if (b?.status !== 'dropped') return 'the item is not dropped any more';
+  }
   if (name === 'dismiss-item') {
     const d = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 AND org_id=$2', [params.item, orgId]);
     if (d?.status !== 'open') return 'the owner already decided it';
@@ -245,7 +378,9 @@ async function runInverse(
   user: AuthSession['user'],
   inv: { action: string; params: Record<string, any> },
 ): Promise<string> {
-  const { cancelCard, dismissInto, patchCard, reopenCard } = await import('./undo-commands.ts');
+  const { cancelCard, dismissInto, patchCard, reopenCard, restoreCardOrder } = await import(
+    './undo-commands.ts'
+  );
   const { fireAgent, patchAgent, setAgentAllowedProjects } = await import('../commands/agents.ts');
   const p = inv.params;
   const unhire = async (agentId: string) => {
@@ -265,6 +400,9 @@ async function runInverse(
     case 'priority':
       await patchCard(ctx, user, p.card, { priority: p.to });
       return 'The priority is back.';
+    case 'depend-restore':
+      await restoreCardOrder(ctx, user, p.card, p.dependencies, p.kinds);
+      return 'The order is back.';
     case 'model':
       await patchAgent(ctx, user, p.agent, { model: p.to, ...(p.effort ? { effort: p.effort } : {}) });
       return 'The model is back.';
@@ -291,13 +429,20 @@ async function runInverse(
     case 'dismiss-item':
       await dismissInto(ctx, user, p.item);
       return 'The proposal is withdrawn.';
+    case 'backlog-reopen': {
+      const { reopenBacklogItem } = await import('../commands/backlog.ts');
+      await reopenBacklogItem(ctx, user, p.item, 'The owner undid the CEO dropping it.');
+      return 'The item is back on the backlog.';
+    }
     default:
       throw conflict('not_reversible', `no undo for ${inv.action}`);
   }
 }
 
 const OUTSIDE_TX = new Set([
+  'backlog-reopen',
   'priority',
+  'depend-restore',
   'model',
   'seniority',
   'allow-restore',
@@ -337,6 +482,7 @@ export async function undoCeoAction(
   };
   let kind: 'inverse' | 'compensating' = inv.kind;
   let message = inv.label || 'Undone.';
+  let withdrawn: string | undefined;
   const audit = (): AppendInput => ({
     streamId: streamId.ceo(orgId),
     event: { type: 'CeoActionUndone', payload: { actionId, orgId, by: user.id, kind } },
@@ -436,11 +582,64 @@ export async function undoCeoAction(
           });
           message = 'Work had already started: a correction was posted on the cards and on your desk.';
         }
+      } else if (inv.action === 'unapprove-doc' || inv.action === 'unreject-doc') {
+        const d = await one(tx, 'SELECT * FROM documents WHERE id=$1 AND org_id=$2 FOR UPDATE', [
+          inv.params.doc,
+          orgId,
+        ]);
+        if (!d) throw conflict('stale', 'cannot undo: the document is gone');
+        if (d.approval_ceo_action_id !== actionId)
+          throw conflict('stale', 'cannot undo: the document was decided again since');
+        const scope = d.project_id
+          ? { orgId, projectId: d.project_id as string, audience: 'project' as const }
+          : orgScope(orgId);
+        if (inv.action === 'unapprove-doc') {
+          if (
+            d.approval !== 'approved' ||
+            d.status !== 'approved' ||
+            d.approved_version !== inv.params.version
+          )
+            throw conflict('stale', `cannot undo: the document is ${d.approval ?? d.status} now`);
+          if (!(await vaultRemovalPossible(tx, d)))
+            throw conflict(
+              'runner_too_old',
+              'cannot undo: the workstation that writes this vault must be updated to remove files',
+            );
+          events.push({
+            streamId: streamId.document(d.id),
+            event: {
+              type: 'DocumentCeoApprovalUndone' as const,
+              payload: { docId: d.id, actionId, by: user.id, version: d.approved_version },
+            },
+            actor: userActor(user.id),
+            scope,
+          });
+          withdrawn = d.id as string;
+          message = 'The document is out of the vault and waits for your approval again.';
+        } else {
+          if (d.approval !== 'rejected')
+            throw conflict('stale', `cannot undo: the document is ${d.approval ?? d.status} now`);
+          events.push({
+            streamId: streamId.document(d.id),
+            event: {
+              type: 'DocumentCeoRejectionUndone' as const,
+              payload: { docId: d.id, actionId, by: user.id },
+            },
+            actor: userActor(user.id),
+            scope,
+          });
+          message = 'The document waits for your approval again.';
+        }
       } else throw conflict('not_reversible', `no undo for ${inv.action}`);
       events.push(audit());
       await ctx.store.append(events, { tx });
     });
   }
+  // The database said so first; the vault copy follows (retried by the scheduler while no workstation takes it).
+  if (withdrawn)
+    await unpublishDocument(ctx, withdrawn).catch((err) =>
+      ctx.log.warn({ err, docId: withdrawn }, 'document vault removal failed'),
+    );
   ctx.services.dispatcher.trigger();
   const { onUndo } = await import('./learning.ts');
   await onUndo(ctx, orgId, user.id, a as Row).catch((err) =>

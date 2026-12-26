@@ -6,19 +6,32 @@ import { request as httpRequest } from 'node:http';
 import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  AGENT_TEST_RUN_JOB_MINUTES,
+  type AgentTestRunDto,
+  agentTestRunText,
   type BaTaskShift,
+  ConsultationPart,
+  cleanReasons,
+  type DesignApprovalReviewData,
+  DesignApprovalReviewSchema,
   type DesignAssumption,
   DesignAssumptionSchema,
   type DesignSizeData,
   type DevopsShift,
   type E2eChangeClaim,
+  FREE_SHIFT_WAIT_QUESTION_DETAIL,
   formatCommandLine,
   formatLedgerMatches,
+  freeShiftWaitOf,
+  freeShiftWaitSince,
+  type GroupApprovalState,
+  groupApprovalLines,
   IPC_REPORT_PATH,
   IPC_RPC_PATH,
   IPC_SESSION_PATH,
   type IpcReportResponse,
   type IpcRpcResponse,
+  isDevopsRequestTerminal,
   type LedgerMatch,
   PREP_OUTCOME,
   parseCommandLine,
@@ -37,14 +50,21 @@ import {
   RISK_ANALYSIS_MAX,
   type RpcMethod,
   renderBaTaskPrompt,
+  renderConsultationParts,
   renderDevopsPrompt,
+  renderOrgText,
   renderQuestionPrompt,
   renderShiftPrompt,
+  renderThreadMessage,
+  SCAN_CLI_FLAGS,
   type ShiftBrief,
   type ShiftReport,
   TEST_FAIL_OUTPUT_MAX,
+  threadMoreLine,
 } from '@aom/shared';
 import { z } from 'zod';
+import { BrowserMcpServer } from '../browser/mcp.ts';
+import { browserCallParams } from '../browser/params.ts';
 import {
   loadSkillGuardConfig,
   runSkillGuard,
@@ -60,14 +80,40 @@ import {
   runSubagentDone,
   runSubagentGuard,
 } from '../delegate/subagent-guard.ts';
-import { gitHeadBranch, gitOriginUrl, loadGuardConfig, runGuardHook } from '../devops/guard.ts';
+import {
+  gitHeadBranch,
+  gitOriginUrl,
+  loadGuardConfig,
+  loadGuardConfigStrict,
+  runGuardHook,
+  runGuardShellCheck,
+} from '../devops/guard.ts';
 import type { HygieneRun } from '../devops/hygiene.ts';
+import { serveJsonRpcLines } from '../mcp/stdio.ts';
 import {
   missingTokenMessage,
   resolveShiftEnv,
   SHIFT_ENV_POINTER,
   type ShiftEnvAttempt,
 } from '../session/shift-credential.ts';
+import { FILE_READ_MAX_LINES, FILE_ROOTS_UNAVAILABLE, FILE_USAGE, listDir, readWindow } from './file-read.ts';
+
+/** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
+function repairParamsOf(p: Parsed): Record<string, unknown> {
+  const R = SCAN_CLI_FLAGS.repair;
+  const params: Record<string, unknown> = {};
+  for (const k of [R.values.to, R.values.lock, R.values.ref, R.values.id, R.values.shift, R.values.check]) {
+    const v = p.flags.get(k)?.[0];
+    if (v !== undefined) params[k] = v;
+  }
+  if (p.flags.has(R.switches.online)) params.online = true;
+  const paths = p.flags.get(R.values.path);
+  if (paths?.length) params.paths = paths;
+  return params;
+}
+
+const REPAIR_USAGE =
+  'usage: aom repair list | branch-restore [--to <sha>] | worktree-reattach | clean-stray-files [--path <relative path>]... | remove-stale-lock [--lock index|head|branch|packed-refs|config] | remove-empty-ref [--ref <full ref name>] | undo --id <repair id> | reinstall-packages |clear-stopped-shift [--shift <id>] | restart-check --check <name> | status --id <repair id> [--wait <minutes, at most 10, or a time like 90s>]  [--dry-run]';
 
 export interface AomIo {
   out(s: string): void;
@@ -87,12 +133,14 @@ export interface AomContext {
   resolveEnv?: (env: NodeJS.ProcessEnv) => { env: NodeJS.ProcessEnv; attempts: ShiftEnvAttempt[] };
   /** Set once the single credential retry of this invocation was spent. */
   credentialRetried?: boolean;
+  /** The working folder `aom file` resolves a relative path against (default: `process.cwd()`). */
+  cwd?: string;
   /** Test hooks for `aom question --wait` (real timers when absent). */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
 
-interface Parsed {
+export interface Parsed {
   flags: Map<string, string[]>;
   positionals: string[];
 }
@@ -117,6 +165,7 @@ const BOOLEAN_FLAGS = new Set([
   'wait',
   'docker',
   'dry-run',
+  'online',
   'keep-card',
   'investigation',
   'agree',
@@ -131,11 +180,29 @@ const BOOLEAN_FLAGS = new Set([
   'no-free-text',
   'tests-only',
   'dev',
+  'shell-check',
+  'no-wait',
+  'group',
+  'share',
 ]);
+
+/**
+ * Verbs where `--wait` takes a time (`--wait 5`, `--wait 90s`, or `--wait` alone for the command's default); for every
+ * other verb `--wait` is a switch (`aom run step --name <n> --wait`). `aom test` has its own rule in `parseArgs`.
+ */
+const TIMED_WAIT_VERBS = new Set(['question', 'ceo', 'consult', 'repair', 'maintenance']);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
 const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
   (verb === 'card' && (argv[0] === 'create' || argv[0] === 'update')) || verb === 'org';
+
+/**
+ * Flags that are switches for other verbs but take a value for this one (`aom doc file --tags a,b`; `aom git push --tags`
+ * stays a switch; `aom ceo act approve-step --decision approve`, while `aom investigation record --decision` is a switch).
+ */
+const takesValue = (verb: string | undefined, key: string): boolean =>
+  ((verb === 'doc' || verb === 'ceo' || verb === 'maintenance') && key === 'tags') ||
+  (verb === 'ceo' && key === 'decision');
 
 /** What `aom sudo` answers since 1.10.0. */
 export const SUDO_REMOVED =
@@ -161,15 +228,40 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
       const key = eq === -1 ? a.slice(2) : a.slice(2, eq);
       let value: string;
       if (eq !== -1) value = a.slice(eq + 1);
-      // `aom question --wait [10m]`: the duration is optional.
-      else if ((verb === 'question' || verb === 'ceo') && key === 'wait') {
+      // `aom browser snapshot --text` (a switch) and `aom browser wait --text "<t>"` (a value).
+      else if (
+        verb === 'browser' &&
+        BROWSER_SWITCHES.has(key) &&
+        (key !== 'text' || argv[1 + i] === undefined || argv[1 + i]?.startsWith('--'))
+      )
+        value = 'true';
+      // `aom question --wait [10m]`, `aom repair status --id <id> --wait 5`...: the time is optional. The next word is the
+      // time whenever it is not a flag, so a bad one (`abc`, `-1`) is a usage error naming --wait, never an ignored word.
+      else if (TIMED_WAIT_VERBS.has(verb ?? '') && key === 'wait') {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('--')) {
+          value = next;
+          i++;
+        } else value = 'true';
+      }
+      // `aom test run <file>... --wait [<duration>]`: file names are loose words, so only a duration is taken.
+      else if (verb === 'test' && key === 'wait') {
         const next = argv[i + 1];
         if (next !== undefined && parseWaitDuration(next) !== null) {
           value = next;
           i++;
         } else value = 'true';
-      } else if (BOOLEAN_FLAGS.has(key) && !(inlineJson && key === 'json')) value = 'true';
-      else {
+      } else if (BOOLEAN_FLAGS.has(key) && !(inlineJson && key === 'json') && !takesValue(verb, key))
+        value = 'true';
+      // `aom consult answer --order FIRST THEN`: both cards are the flag's value (FIRST,THEN), never a loose word
+      else if (verb === 'consult' && (key === 'order' || key === 'propose-order')) {
+        const first = argv[i + 1];
+        if (first === undefined) throw new UsageError(`--${key} needs a value`);
+        const then = argv[i + 2];
+        const two = !first.includes(',') && then !== undefined && !then.startsWith('--');
+        value = two ? `${first},${then}` : first;
+        i += two ? 2 : 1;
+      } else {
         const next = argv[i + 1];
         if (next === undefined) throw new UsageError(`--${key} needs a value`);
         value = next;
@@ -248,6 +340,22 @@ export function renderFetchPinned(r: FetchPinnedBody): string {
   ].join('\n');
 }
 
+/** How long the guard shell's check waits for the runner to record a command before it refuses the command. */
+const SHELL_CHECK_AUDIT_MS = 15_000;
+
+/** `p`, or `fallback` when `p` has not settled after `ms`. */
+async function withinMs<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Where `parseArgs` keeps the command after `--` of `aom run`. */
 const RUN_CMD_FLAG = ' cmd';
 
@@ -273,6 +381,337 @@ class NotAvailable extends Error {}
 const one = (p: Parsed, key: string): string | undefined => p.flags.get(key)?.at(-1);
 const many = (p: Parsed, key: string): string[] => p.flags.get(key) ?? [];
 const has = (p: Parsed, key: string): boolean => p.flags.has(key);
+/**
+ * The free words of a command from positional `from` on, joined with single spaces (`aom ledger search a b` -> "a b").
+ * One quoted word comes back exactly as given. Undefined when there is none. Flags are never part of it (parseArgs).
+ */
+export const freeText = (p: Pick<Parsed, 'positionals'>, from: number): string | undefined =>
+  p.positionals.length > from ? p.positionals.slice(from).join(' ') : undefined;
+
+/** `--why "<one line>"` of a question: why the recommended option (at most 200 characters, one line). */
+function recommendWhy(p: Parsed): string | undefined {
+  const raw = one(p, 'why');
+  if (raw === undefined) return undefined;
+  const why = raw.replace(/\s+/g, ' ').trim();
+  if (!why || why === 'true') throw new UsageError('--why takes "<one line>": why you recommend that option');
+  if (why.length > 200)
+    throw new UsageError(`--why is one line of at most 200 characters (this one has ${why.length})`);
+  return why;
+}
+
+/**
+ * `--wait [<n>]` of a command that waits: milliseconds, or undefined when --wait was not given. A bare number counts in
+ * the command's unit; `90s`, `5m`, `1h` are accepted everywhere. `--wait` alone gives the command's default (a usage
+ * error when it has none). A word that is no time, or a negative one, is a usage error naming --wait.
+ */
+function waitMsOf(
+  p: Parsed,
+  o: { unit: 'seconds' | 'minutes'; dflt?: number; max?: number; zeroOk: boolean; key?: string },
+): number | undefined {
+  const raw = one(p, o.key ?? 'wait');
+  if (raw === undefined) return undefined;
+  const unitMs = o.unit === 'seconds' ? 1000 : 60_000;
+  const how = `--wait takes a number of ${o.unit}${o.max !== undefined ? ` (at most ${o.max})` : ''} or a time like 90s, 5m or 1h`;
+  if (raw === 'true') {
+    if (o.dflt === undefined) throw new UsageError(`--wait needs a number: ${how}`);
+    return o.dflt * unitMs;
+  }
+  const t = raw.trim();
+  const bare = /^\d+(?:\.\d+)?$/.test(t);
+  const minutes = bare ? null : parseWaitDuration(t);
+  const ms = bare ? Number(t) * unitMs : minutes !== null ? minutes * 60_000 : Number.NaN;
+  if (!Number.isFinite(ms) || ms < 0 || (ms === 0 && !o.zeroOk))
+    throw new UsageError(`--wait "${raw}": ${how}`);
+  return o.max !== undefined ? Math.min(ms, o.max * unitMs) : ms;
+}
+
+/** A loose word the command does not take is a usage error that names it and the command (never ignored). */
+function noLooseWords(p: Parsed, command: string, takes: number): void {
+  const extra = p.positionals[takes];
+  if (extra !== undefined)
+    throw new UsageError(
+      `aom ${command} does not take "${extra}": give its values with their flags (quote a text with spaces)`,
+    );
+}
+
+/** Loose words a command takes after its command words: at most n, or 'free' (it joins or forwards them). */
+export type LooseWords = number | 'free';
+
+/**
+ * Every aom command and sub-command: the loose words it takes after its command words. Keys are command paths:
+ * 'verb', 'verb sub', 'verb sub sub'. 'verb *' matches any one sub-command word (its actions are defined elsewhere: the
+ * runner's repair actions; `run` keeps naming an unknown sub-command). A word too many is a usage error before anything
+ * is sent. Flags and their values are never loose words.
+ */
+export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
+  'file read': 1,
+  'file list': 1,
+  'deploy run': 1,
+  'deploy trial': 1,
+  'deploy status': 1,
+  'deploy probe': 0,
+  'recipe save': 0,
+  'setup propose': 0,
+  'runner restart': 0,
+  'runner status': 0,
+  'runner logs': 0,
+  'ceo-permission-mcp': 'free', // internal hook: never refused
+  'browser-mcp': 'free', // internal hook: never refused
+  'doc file': 0,
+  card: 1, // `aom card <REF>` (a BA task)
+  'card create': 0,
+  'card update': 1,
+  'card specify': 1,
+  'card facts': 1,
+  'card show': 1,
+  'card comment': 1,
+  'card attach': 1,
+  'card attachments': 1,
+  'thread read': 0,
+  'bug triage': 0,
+  'ledger search': 'free', // the query
+  'ledger retire': 1,
+  comment: 0,
+  question: 0,
+  block: 1,
+  handoff: 0,
+  plan: 0,
+  'group set': 1,
+  'group clear': 0,
+  brief: 0,
+  'e2e-change': 0,
+  publish: 0,
+  digest: 0,
+  'review approve': 0,
+  'review changes': 0,
+  'design-review approve': 0,
+  'design-review send-back': 0,
+  'test pass': 0,
+  'test fail': 0,
+  'test suite': 0,
+  'test run': 'free', // the test files
+  'test runs': 1,
+  'env info': 0,
+  'env restart': 0,
+  'env suites': 0,
+  'env suites propose': 0,
+  'env logs': 1,
+  devops: 'free', // the request text
+  'devops install': 'free', // the tool, add|remove and the packages
+  'repo create': 0,
+  'git push': 'free', // forwards the refspecs
+  'git fetch': 'free', // forwards the refspecs
+  'git merge-main': 0,
+  'git verify-merge': 0,
+  'git status': 1,
+  'git connect': 1,
+  'devops-approval': 0,
+  'devops-outside': 0,
+  'test-services up': 1,
+  'devops-question': 0,
+  'devops-guard': 'free', // internal hook: never refused
+  'skill-guard': 'free', // internal hook: never refused
+  'subagent-guard': 'free', // internal hook: never refused
+  'subagent-deadline': 'free', // internal hook: never refused
+  'subagent-done': 'free', // internal hook: never refused
+  'devops-done': 0,
+  'devops-not-needed': 0,
+  'devops-still-needed': 0,
+  answer: 0,
+  'consult answer': 0,
+  'consult decide': 0,
+  'consult no-answer': 0,
+  'consult clarify': 0,
+  'consult agree': 0,
+  'consult reply': 0,
+  'consult ask': 0,
+  'consult show': 1,
+  escalate: 0,
+  finalize: 0,
+  'batch done': 0,
+  'batch ask': 0,
+  'batch skip': 0,
+  'batch fail': 0,
+  'intake map': 0,
+  'intake unmapped': 0,
+  design: 0,
+  'design confirm': 0,
+  'design revise': 0,
+  investigate: 0,
+  'investigation record': 0,
+  'outbound draft': 0,
+  risk: 1,
+  'org catalogue': 0,
+  'org department': 0,
+  'org role draft': 0,
+  'org workflow draft': 0,
+  'org workflow variant': 0,
+  'org validate': 1,
+  'org submit': 1,
+  'phase list': 0,
+  'phase propose': 0,
+  'phase ready': 0,
+  'phase report': 0,
+  'phase results': 0,
+  'phase assign': 1,
+  'phase submit': 1,
+  'phase followup brief': 1,
+  'phase followup done': 1,
+  'phase followup fail': 1,
+  'prep done': 0,
+  'prep fail': 0,
+  'report brief': 0,
+  'report mail-draft': 0,
+  'report mail-draft-fail': 0,
+  'report spec-card': 0,
+  'report spec-card-fail': 0,
+  'report triage': 0,
+  'report notes': 0,
+  'report signals': 0,
+  'report floor': 0,
+  sudo: 'free', // removed: answers the same text for anything
+  'run info': 0,
+  'run status': 0,
+  'run step': 0,
+  'run service': 0,
+  'run ready': 0,
+  'run fail': 0,
+  'run logs': 1,
+  'run *': 0, // an unknown sub-command keeps its own `run <sub> does not take` error
+  'fetch-pinned': 0,
+  'maintenance containers': 0,
+  'maintenance ci-rerun': 0,
+  'maintenance vault-file': 0,
+  'maintenance benchmark': 0,
+  'maintenance benchmark-status': 1,
+  'maintenance restore-points': 0,
+  'maintenance restore': 0,
+  'repair *': 0, // the actions are the runner's: every action is `repair <action>`
+  'toolchain list': 0,
+  'toolchain ensure': 1,
+  'toolchain add': 1,
+  'toolchain remove': 1,
+  'graph query': 'free', // the words of the query
+  'graph path': 2,
+  'graph explain': 1,
+  'graph impact': 1,
+  transcript: 0,
+  'source read': 0,
+  'source attachments': 1,
+  'source attachment': 2,
+  'ceo snapshot': 0,
+  'ceo costs': 0,
+  'ceo recommend': 0,
+  'ceo owner-word': 0,
+  'ceo notify': 0,
+  'ceo review-reply': 0,
+  'ceo devops': 0,
+  'ceo delegate': 0,
+  'ceo draft-cards': 0,
+  'ceo done': 0,
+  'ceo report': 0,
+  'ceo show': 'free', // the kind and the ref words
+  'ceo search': 'free', // where and the query words
+  'ceo route': 'free', // the query words
+  'ceo act': 1,
+  'ceo desk present': 0,
+  'ceo desk waiting': 0,
+  'ceo desk decide': 0,
+  'ceo desk clarify': 0,
+  'ceo desk leave': 0,
+  'ceo task create': 0,
+  'ceo task update': 0,
+  'ceo task list': 0,
+  'ceo memory propose': 0,
+  'ceo memory confirm': 0,
+  'ceo correction record': 0,
+  'ceo job start': 0,
+  'ceo job log': 0,
+  'ceo job repeats': 0,
+  'ceo backlog add': 0,
+  'ceo backlog list': 0,
+  'ceo backlog update': 1,
+  'ceo backlog send': 1,
+  'ceo topic list': 0,
+  'ceo topic propose': 0,
+  'ceo order invoke': 1,
+  'ceo order decline': 0,
+  'ceo order done': 0,
+  'ceo diag server': 0,
+  'ceo diag workstation': 'free', // the workstation name words
+  'ceo dir add': 'free', // the path words
+  'ceo guard': 'free', // internal hook: never refused
+  'browser open': 1,
+  'browser click': 1,
+  'browser wait': 1,
+  'browser press': 1,
+  'browser fill': 'free', // the selector and the value words
+  'browser type': 'free', // the selector and the text words
+  'browser snapshot': 0,
+  'browser screenshot': 0,
+  'browser console': 0,
+  'browser status': 0,
+  'browser close': 0,
+  'backlog suggest': 0,
+  'skill show': 1,
+  'skill list': 0,
+  delegate: 'free', // the target and the task words
+  'session show': 0,
+  'session ask': 0,
+  'session answer': 0,
+  'session propose': 0,
+  'session phase': 0,
+  'session draft': 0,
+  'session validate': 0,
+  'session note add': 0,
+  'session note update': 1,
+  'session note remove': 1,
+  'session step': 1,
+  'playbook run': 1,
+  'board show': 0,
+  'board add': 0,
+  'board next': 0,
+  'board pause': 0,
+  'board converge': 0,
+  'board cast': 0,
+  'board score': 0,
+  'board minutes': 0,
+  'board disagreement add': 0,
+  outcome: 1,
+};
+
+/** The table entry of a command line: the key's command words, how many of them were used and what it takes after them. */
+export function looseWordsEntry(
+  verb: string,
+  positionals: readonly string[],
+): { command: string; used: number; takes: LooseWords } | undefined {
+  const [p0, p1] = positionals;
+  const candidates: Array<[string | undefined, number]> = [
+    [p0 !== undefined && p1 !== undefined ? `${verb} ${p0} ${p1}` : undefined, 2],
+    [p0 !== undefined ? `${verb} ${p0}` : undefined, 1],
+    [p0 !== undefined ? `${verb} *` : undefined, 1],
+    [verb, 0],
+  ];
+  for (const [key, used] of candidates) {
+    if (key === undefined || !Object.hasOwn(AOM_LOOSE_WORDS, key)) continue;
+    return {
+      command: [verb, ...positionals.slice(0, used)].join(' '),
+      used,
+      takes: AOM_LOOSE_WORDS[key] as LooseWords,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * A word too many for the command (by `AOM_LOOSE_WORDS`) is a usage error naming it and the command, before anything is
+ * sent. A command line with no entry (an unknown sub-command) is left to its handler, which refuses it with its usage.
+ */
+export function checkLooseWords(verb: string, p: Parsed): void {
+  const e = looseWordsEntry(verb, p.positionals);
+  if (!e || e.takes === 'free') return;
+  noLooseWords(p, e.command, e.used + e.takes);
+}
 
 function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): string | undefined {
   const inline = one(p, key);
@@ -283,6 +722,18 @@ function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): s
   if (required && (text === undefined || !text.trim()))
     throw new UsageError(`--${key} "<text>" or --${key}-file <path> is required`);
   return text;
+}
+
+/**
+ * A card order given as `--<key> FIRST THEN` or `--<key> FIRST,THEN` (`parseArgs` stores both as FIRST,THEN):
+ * `first` goes before `after`.
+ */
+function consultOrderOf(p: Parsed, key: string, usage: string): { first: string; after: string } | undefined {
+  const v = one(p, key);
+  if (v === undefined) return undefined;
+  const [first, after] = v.split(',', 2);
+  if (!first?.trim() || !after?.trim() || v === 'true') throw new UsageError(usage);
+  return { first: first.trim(), after: after.trim() };
 }
 
 function ipc(ctx: AomContext): { url: string; token: string } {
@@ -421,6 +872,143 @@ interface QuestionStatusReply {
   remainingMs: number;
   answer?: string;
   keepBlockedUntil?: string;
+  /** Newer servers: the question waits for a free shift, and since when. Older servers never send it. */
+  wait?: { reason?: string; since?: string };
+}
+
+/** "14:05 UTC": the clock time agents read (the server's agent texts use UTC too). */
+const utcClock = (isoTime: string): string => `${new Date(isoTime).toISOString().slice(11, 16)} UTC`;
+
+/** One consultation turn as the server sends it (`consult.show`). */
+interface ConsultTurnWire {
+  round?: number;
+  role?: string;
+  kind?: string;
+  parts?: unknown;
+}
+
+/** One consultation as the server sends it (`consult.show`). */
+interface ConsultShowWire {
+  id?: string;
+  status?: string;
+  outcome?: string | null;
+  end_reason?: string | null;
+  end_detail?: string | null;
+  rounds_used?: number;
+  max_rounds?: number;
+  deadline_at?: string;
+  /** GWP-644: a group an agent asked for: its approval and, when it fell back, the consultation that replaced it. */
+  approval_status?: string | null;
+  approval?: GroupApprovalState | null;
+  fallbackId?: string;
+  /** An agreed file order: whether it was applied, and why not. */
+  order_applied?: { applied: boolean; reason?: string } | null;
+  turns?: ConsultTurnWire[];
+}
+
+/**
+ * A turn's parts with the shared renderer, so outside text stays in its UNTRUSTED fence on this hop too. A part that is
+ * not a valid consultation part is shown as untrusted (fail closed), never as plain text.
+ */
+export function renderConsultTurn(parts: unknown, label: string): string {
+  const list: ConsultationPart[] = (Array.isArray(parts) ? parts : []).map((p: unknown) => {
+    const ok = ConsultationPart.safeParse(p);
+    if (ok.success) return ok.data;
+    const text = (p as { text?: unknown } | null)?.text;
+    return {
+      kind: 'untrusted',
+      label: 'Unreadable part',
+      text: typeof text === 'string' ? text : JSON.stringify(p),
+    };
+  });
+  return renderConsultationParts(list, label);
+}
+
+/** `aom consult show <id>`: the status, outcome and limits as plain fields, then every turn rendered part by part. */
+export function renderConsultShow(s: ConsultShowWire): string {
+  const fields = [
+    `Consultation ${s.id ?? ''}`.trim(),
+    `Status: ${s.status ?? 'unknown'}`,
+    ...(s.outcome ? [`Outcome: ${s.outcome}`] : []),
+    ...(s.end_reason ? [`End reason: ${s.end_reason}`] : []),
+    `Rounds: ${s.rounds_used ?? 0} of ${s.max_rounds ?? '?'}`,
+    ...(s.deadline_at ? [`Deadline: ${s.deadline_at}`] : []),
+    ...(s.order_applied?.applied ? ['Order: applied'] : []),
+  ];
+  const blocks = [fields.join('\n')];
+  if (s.approval)
+    blocks.push(`Group approval: ${s.approval.status}\n${groupApprovalLines(s.approval).join('\n')}`);
+  if (s.end_detail) blocks.push(renderOrgText('End detail', s.end_detail));
+  if (s.order_applied && !s.order_applied.applied)
+    blocks.push(renderOrgText('Order not applied', s.order_applied.reason ?? 'no reason recorded'));
+  for (const t of s.turns ?? []) {
+    const who = t.role === 'answerer' ? 'Answer' : t.role === 'asker' ? 'Asker' : (t.role ?? 'Turn');
+    const label = `${who}, round ${t.round ?? '?'}${t.kind ? ` (${t.kind})` : ''}`;
+    const body = renderConsultTurn(t.parts, label);
+    if (body) blocks.push(body);
+  }
+  blocks.push('This is advice, not an approval.');
+  return `${blocks.join('\n\n')}\n`;
+}
+
+/**
+ * `aom consult ask ... --wait <d>`: follows the consultation until it ends or the wait is over. A consultation that is not
+ * answered in time prints `pending`: the shift carries on with what does not depend on it (it never parks the card).
+ */
+export async function consultWait(
+  ctx: AomContext,
+  asked: { consultationId?: string },
+  minutes: number,
+): Promise<number> {
+  let id = asked.consultationId;
+  if (!id) {
+    ctx.io.out(`${JSON.stringify(asked, null, 2)}\n`);
+    return 0;
+  }
+  const waitMs = Math.min(minutes, QUESTION_WAIT.maxMinutes) * 60_000;
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = ctx.now ?? Date.now;
+  const started = now();
+  let followed = false;
+  let toldPending = false;
+  for (;;) {
+    const s = (await rpc(ctx, 'consult.show', { id })) as ConsultShowWire;
+    // GWP-644: a group that was not approved: follow the two-party consultation that replaced it, once.
+    if (s.status === 'ended' && s.fallbackId && !followed) {
+      ctx.io.out(
+        `Consultation ${id}: the group was not approved (group_not_approved); the first colleague is asked alone in consultation ${s.fallbackId}.\n`,
+      );
+      id = s.fallbackId;
+      followed = true;
+      continue;
+    }
+    if (s.status === 'ended' && s.end_reason === 'group_refused') {
+      ctx.io.out(
+        `${renderOrgText('Ada refused the group', s.approval?.reason ?? s.end_detail ?? 'no reason given')}\nNo colleague was asked. Continue with your work.\n`,
+      );
+      return 0;
+    }
+    if (s.approval_status === 'pending' && !toldPending) {
+      ctx.io.out(`Consultation ${id}: waiting for Ada's approval of the group.\n`);
+      toldPending = true;
+    }
+    if (s.status === 'ended') {
+      const last = [...(s.turns ?? [])].reverse().find((t) => t.role === 'answerer');
+      const text = last ? renderConsultTurn(last.parts, 'Answer') : '';
+      ctx.io.out(
+        `Consultation ${id} ended: ${s.outcome ?? 'no_answer'}${s.end_reason ? ` (${s.end_reason})` : ''}.\n${text ? `${text}\n` : ''}This is advice, not an approval. Continue with your work.\n`,
+      );
+      return 0;
+    }
+    const left = waitMs - (now() - started);
+    if (left <= 0) {
+      ctx.io.out(
+        `Consultation ${id}: pending (${s.status ?? 'open'}). Carry on with the work that does not depend on it; the answer appears in a later brief or with \`aom consult show ${id}\`.\n`,
+      );
+      return 0;
+    }
+    await sleep(Math.min(QUESTION_WAIT.pollSeconds * 1000, left));
+  }
 }
 
 /**
@@ -478,6 +1066,8 @@ async function questionWait(
     return 1;
   };
   ctx.io.out('Question sent. Waiting for the answer (keep this command running; do not start other work).\n');
+  // The wait for a free shift last printed (reason|since): printed on first sight and on change only.
+  let shownWait: string | null = null;
   for (;;) {
     const s = (await rpc(ctx, 'question.status', {})) as QuestionStatusReply;
     if (s.state === 'answered') return answered(s);
@@ -489,12 +1079,90 @@ async function questionWait(
       ctx.io.err('The server has no question of this shift: run the command again.\n');
       return 1;
     }
+    const w = s.state === 'open' ? freeShiftWaitOf(s.wait) : null;
+    const key = w ? `${w.reason}|${w.since}` : null;
+    if (w && key !== shownWait)
+      ctx.io.out(
+        `The question ${freeShiftWaitSince(utcClock(w.since))}. ${FREE_SHIFT_WAIT_QUESTION_DETAIL}\n`,
+      );
+    shownWait = key;
     const left = Math.min(waitMs - (now() - started), s.remainingMs);
     // Only the manager's desk can answer (nobody up the chain is available), or time is up: park the card on it.
     if (s.state === 'unattended') return convert('owner_only');
     if (left <= 0) return convert('timeout');
     await sleep(Math.min(QUESTION_WAIT.pollSeconds * 1000, left));
   }
+}
+
+const TEST_RUN_USAGE =
+  'usage: aom test run <test file> [<test file>...] [--wait <duration>] [--no-wait] | aom test runs [<run id>]';
+/** How often `aom test run` asks for the result while it waits. */
+const TEST_RUN_POLL_MS = 15_000;
+
+/**
+ * `aom test run <file>...`: named test files of this shift's card, its committed branch merged onto the newest working
+ * branch, run in the sealed test box. Only files: the card and the repository come from the shift, the command from the
+ * project's confirmed suites. Waits for the result (exit 0 passed, 1 otherwise); the result is proof on the card.
+ * `aom test runs [<id>]` lists this card's runs (or one).
+ */
+async function testRun(ctx: AomContext, p: Parsed, sub: 'run' | 'runs'): Promise<number> {
+  const allowed = sub === 'run' ? ['wait', 'no-wait'] : [];
+  const extra = [...p.flags.keys()].filter((k) => !allowed.includes(k));
+  if (extra.length)
+    throw new UsageError(
+      `aom test ${sub} does not take --${extra.join(', --')}: it runs this card's own test files only. ${TEST_RUN_USAGE}`,
+    );
+  const say = (t: string) => ctx.io.out(t.endsWith('\n') ? t : `${t}\n`);
+  if (sub === 'runs') {
+    const id = p.positionals[1];
+    const r = (await rpc(ctx, 'test.files.status', id ? { runId: id } : {})) as {
+      runs?: AgentTestRunDto[];
+    } | null;
+    const runs = r?.runs ?? [];
+    if (!runs.length) say('No test runs on this card yet.');
+    for (const run of runs) say(agentTestRunText(run));
+    return 0;
+  }
+  const files = p.positionals.slice(1);
+  if (!files.length) throw new UsageError(TEST_RUN_USAGE);
+  const rawWait = one(p, 'wait');
+  const minutes =
+    rawWait === undefined || rawWait === 'true' ? AGENT_TEST_RUN_JOB_MINUTES : parseWaitDuration(rawWait);
+  if (minutes === null) throw new UsageError('--wait takes a duration like 10m, 90s or 1h');
+  const sent = (await rpc(ctx, 'test.files', { files })) as { runId: string; message?: string };
+  const short = `T-${sent.runId.slice(-8)}`;
+  if (one(p, 'no-wait') === 'true') {
+    say(
+      `Test run ${short} queued. Check it with \`aom test runs ${sent.runId}\`; the result goes on the card.`,
+    );
+    return 0;
+  }
+  say(`Test run ${short} queued. Waiting for the result (keep this command running).`);
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = ctx.now ?? Date.now;
+  const until = now() + Math.min(minutes, AGENT_TEST_RUN_JOB_MINUTES * 3) * 60_000;
+  let last: AgentTestRunDto | undefined;
+  for (;;) {
+    const r = (await rpc(ctx, 'test.files.status', { runId: sent.runId })) as {
+      runs?: AgentTestRunDto[];
+    } | null;
+    last = r?.runs?.[0] ?? last;
+    if (last && last.status !== 'queued' && last.status !== 'running') {
+      say(agentTestRunText(last));
+      return last.status === 'passed' ? 0 : 1;
+    }
+    const left = until - now();
+    if (left <= 0) break;
+    await sleep(Math.min(TEST_RUN_POLL_MS, left));
+  }
+  const where =
+    last?.status === 'running'
+      ? 'running'
+      : `still queued${last?.place != null ? ` (place ${last.place + 1})` : ''}`;
+  say(
+    `Test run ${short}: ${where}. The result will appear on the card; check it with \`aom test runs ${sent.runId}\`.`,
+  );
+  return 0;
 }
 
 const outcome = (outcomeId: string, note: string, data: Record<string, unknown> = {}): ShiftReport => ({
@@ -549,7 +1217,7 @@ function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
     json = JSON.parse(text);
   } catch {
     throw new UsageError(
-      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"..."}]}',
+      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"...","security":true,"neverRan":true}]} (security and neverRan are optional)',
     );
   }
   const parsed = RequirementChecklistSchema.safeParse(json);
@@ -561,6 +1229,32 @@ function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
         .join('; ')}`,
     );
   return { checklist: parsed.data };
+}
+
+/**
+ * `--checklist-file <json>` of `aom design-review`: one entry per acceptance criterion with its verdict
+ * (`[{ "criterion": "...", "verdict": "addressed|missing|unclear", "note": "..." }]`). Empty when absent.
+ */
+function designCriteria(ctx: AomContext, p: Parsed): DesignApprovalReviewData['criteria'] {
+  const file = one(p, 'checklist-file');
+  if (file === undefined) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(ctx.readFile(file));
+  } catch (e) {
+    throw new UsageError(
+      `cannot read --checklist-file ${file} as JSON (${(e as NodeJS.ErrnoException).code ?? 'invalid JSON'}): [{"criterion":"...","verdict":"addressed|missing|unclear","note":"..."}]`,
+    );
+  }
+  const parsed = DesignApprovalReviewSchema.shape.criteria.safeParse(json);
+  if (!parsed.success)
+    throw new UsageError(
+      `--checklist-file is not a criteria list: ${parsed.error.issues
+        .slice(0, 3)
+        .map((i) => `${i.path.join('.') || 'criteria'}: ${i.message}`)
+        .join('; ')}`,
+    );
+  return parsed.data;
 }
 
 /** `--risk low|medium|high --risk-file <md> [--qa-focus "<text>"]` of `aom review`: nothing when `--risk` is absent. */
@@ -668,7 +1362,7 @@ async function cardDraft(ctx: AomContext, p: Parsed, sub: 'create' | 'update' | 
 const REPORT_USAGE = `usage: aom report brief --summary-file <report.md>   # the CEO's analysis request (read-only)
        aom report mail-draft --text-file <reply.txt> [--subject "<subject>"]
        aom report mail-draft-fail --note "<why no reply can be written>"
-       aom report spec-card --file <fields.json>      # { "fields": { "<missing field key>": "<text>" } } | { "repo": "<name>", "fields": {...} } | { "split": [ { "title", "repo", "fields", "dependsOn" } ] }
+       aom report spec-card --file <fields.json>      # { "fields": { "<missing field key>": "<text>" } } | { "repo": "<name>", "fields": {...} } | { "split": [ { "title", "repo", "fields", "dependsOn": [1 | { "child": 1, "kind": "code|order" }] } ] } | { "confirm": true }
        aom report spec-card-fail --note "<why the card cannot be specified>"`;
 
 /**
@@ -1072,17 +1766,87 @@ async function investigationReport(
 const CEO_CONTROL_FLAGS = new Set(['reason', 'confidence', 'evidence', 'dry-run', 'key', 'json']);
 const camel = (k: string): string => k.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
 
-const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
+const BROWSER_SWITCHES = new Set(['text', 'full-page', 'no-attach', 'all']);
+/**
+ * One call of the runner's browser, shared by `aom browser` and the typed tool (`aom browser-mcp`): the shared pre-rpc
+ * checks (browser/params.ts), then the `browser` rpc. Throws the refusal; returns the result text.
+ */
+async function browserCall(ctx: AomContext, raw: Record<string, unknown>): Promise<string> {
+  const call = browserCallParams(raw);
+  if (!call.ok) throw new UsageError(call.error);
+  const r = await rpc(ctx, 'browser', call.params);
+  return typeof r === 'string' ? r : JSON.stringify(r, null, 2);
+}
+
+/** The typed browser tool of `aom browser-mcp`: every call is `browserCall`, a refusal is the message `aom browser` prints. */
+export function browserMcpServer(ctx: AomContext): BrowserMcpServer {
+  return new BrowserMcpServer({
+    call: async (args) => {
+      try {
+        return { ok: true, text: await browserCall(ctx, args) };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  });
+}
+
+/** `aom browser <op> ...`: the runner's browser tool (docs/RUNNER.md "Runner browser tool"); the runner answers it. */
+async function browserVerb(ctx: AomContext, p: Parsed): Promise<number> {
+  const [op, a, ...rest] = p.positionals;
+  // argv syntax only: the checks are browserCallParams'
+  const raw: Record<string, unknown> = { op, timeout: one(p, 'timeout') };
+  switch (op) {
+    case 'open':
+      raw.url = a;
+      break;
+    case 'click':
+    case 'wait':
+      raw.selector = a;
+      break;
+    case 'fill':
+    case 'type':
+      raw.selector = a;
+      // no word after the selector: absent; an empty word: present
+      if (rest.length > 0) raw[op === 'fill' ? 'value' : 'text'] = rest.join(' ');
+      break;
+    case 'press':
+      raw.key = a;
+      break;
+  }
+  if (op === 'snapshot') raw.asText = has(p, 'text');
+  if (op === 'wait') {
+    // `wait --text` with no value is the switch form: no text
+    const t = one(p, 'text');
+    if (t !== 'true') raw.text = t;
+  }
+  raw.name = one(p, 'name');
+  raw.fullPage = has(p, 'full-page');
+  raw.attach = !has(p, 'no-attach');
+  raw.all = has(p, 'all');
+  ctx.io.out(`${await browserCall(ctx, raw)}\n`);
+  return 0;
+}
+
+const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation|decision|ci <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
        aom ceo act <action> [--<param> <value>]... --reason "<why>" --confidence 0.0-1.0 [--evidence ledger:<id>|memory:<id>|signal:<id>|hr:<id>]... [--dry-run] [--key <k>]
        aom ceo act move-workstation --agent <name|id> --to <workstation>  |  act move-agents-off --from <workstation> --to <workstation>   (+ --reason "..." --confidence ...)
+       aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)
        aom ceo recommend --item <desk id> [--option <o1>|--text "..."] --reason "..." --confidence 0.0-1.0  |  --action <name> [--<param> <value>]... --reason "..." --confidence ...
+       aom ceo desk present --item <desk id> [--item <desk id>]...   (an owner turn: list Desk items for the owner, numbered, before they answer)
+       aom ceo desk waiting [--more]   (an owner turn, "what needs me?": the waiting items, most urgent first, numbered)
+       aom ceo desk decide --item <#n|card ref|id> --choice <yes|no|choice id> --words "<the owner's words for this item, with its number or ref>" [--note "<their instruction>"]
+       aom ceo desk clarify --item <..> [--item <..>]... --question "<..>" --option "<..>" --option "<..>"   (ask once)
+       aom ceo desk leave --item <..> --why unclear|owner_waits|needs_passkey|desk_only
+       aom ceo owner-word --message <the owner's message id> --item <desk id> --choice approve|reject|dismiss|acknowledge|answer|option:<id> --words "<the owner's exact words>" [--text "<answer to file>"] [--note "..."]   (an owner turn: carry out what the owner said; passkey items are refused with a link)
        aom ceo notify --kind needs_you|urgent|task_done --text "..." [--title "..."] [--task <id>] [--item <id>] [--request <devops request id>]
+       aom ceo delegate (--title "..." [--request "<owner's words>"] | --task <id>) --route devops|consult|card|repair|self|owner --why "<one line>" [route flags] --reason "..." --confidence <0-1> [--dry-run]
        aom ceo task create --title "..." [--request "..."] [--due <iso>] | task update --id <id> [--status s] [--note "..."] [--watch card:<id>]... | task list
        aom ceo memory propose --text "..." --source owner_chat|desk:<item id> [--kind rule|preference|fact] [--quote "..."]
        aom ceo review-reply --item <desk item id> --agree|--disagree --reflection "<what you got wrong and why>" --lesson "<rule for next time>" [--card-changes "<comments on the BA's proposed cards>"]   (a decision_review wake)
        aom ceo devops (--project KEY | --env NAME | --workstation <name>) --text "<what DevOps should do>" [--card <ref>] [--again <earlier request id>] [--wait <seconds>] [--reason "..." --confidence ...]
        aom ceo draft-cards --project KEY --file cards.json   (up to 10 draft cards from a JSON array; nothing is specified)
-       aom ceo correction record [--action <action id>] --text "<the owner's words>" --rule "<the rule, in his words>" [--undo]   (owner turns only)
+       aom ceo correction record [--action <action id>] [--decision <decision id>] --text "<the owner's words>" --rule "<the rule, in his words>" [--undo]   (owner turns only)
        aom ceo job start --kind <slug> [--why "<owner's words>"] | job log --kind <slug> --title "..." --summary "..." [--project KEY] [--command "<the main shell command it was done with>"] | job repeats   (work you did yourself instead of through the board)
        aom ceo topic list | topic propose [--from <note id>[,<note id>]] --area deploy|sandbox|auth|secrets|agent-loops|context-limits|cost|testing|review|integrations|other --question "<one generic question>" [--audience developer|ops|founder]   (a research topic for the Guildwise blog; the owner decides what is sent)
        aom ceo order invoke <order id> --wake <wake id> --why "<how this event falls under the order>" --confidence 0.0-1.0   (a wake)
@@ -1147,12 +1911,65 @@ function readCommands(text: string): string[] {
 const sleepOf = (ctx: AomContext) =>
   ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
+/** How often `aom maintenance benchmark-status --wait` asks for the run's state (each call answers at once). */
+const BENCHMARK_POLL_MS = 10_000;
+
+/** The flags of `aom ceo delegate` itself; every other flag is a param of the route's action. */
+const DELEGATE_FLAGS = new Set(['task', 'title', 'request', 'route', 'who', 'why', 'text-file']);
+
+/**
+ * `aom ceo delegate`: who does an owner's request. The route's own flags become its action's params (devops: the `devops`
+ * flags; consult: `--agent`, `--question`, ...; card: the `intake` flags; repair: `--action` plus that action's flags;
+ * owner: `--matter`, `--key`, `--question`; self: `--result`). The server posts the one-line route and follows it.
+ */
+export function delegateRpc(p: Parsed, text?: string): Record<string, unknown> {
+  const route = one(p, 'route');
+  const why = one(p, 'why');
+  if (!route || !why)
+    throw new UsageError(
+      '--route <devops|consult|card|repair|self|owner> and --why "<one line>" are required',
+    );
+  if (!one(p, 'task') && !one(p, 'title'))
+    throw new UsageError('--task <id> or --title "<request>" is required');
+  const rest = ceoParams(p, new Set([...CEO_CONTROL_FLAGS, ...DELEGATE_FLAGS]));
+  if (text !== undefined) rest.text = text;
+  let params: Record<string, unknown> = rest;
+  if (route === 'repair') {
+    const { action, ...actionParams } = rest;
+    params = { action, params: actionParams };
+  } else if (route === 'owner') {
+    const { matter, key, question } = rest;
+    params = { matter: { kind: matter, ...(key ? { key } : {}) }, question };
+  } else if (route === 'consult' && typeof rest.agent === 'string') params = { ...rest, agent: [rest.agent] };
+  return {
+    op: 'delegate',
+    ...(one(p, 'task') ? { task: one(p, 'task') } : {}),
+    ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+    ...(one(p, 'request') ? { request: one(p, 'request') } : {}),
+    route,
+    ...(one(p, 'who') ? { who: one(p, 'who') } : {}),
+    why,
+    params,
+    ...ceoReasonedOr(p, why),
+    dryRun: has(p, 'dry-run'),
+  };
+}
+
+async function ceoDelegate(ctx: AomContext, p: Parsed): Promise<number> {
+  const text = textFlag(ctx, p, 'text', false) as string | undefined;
+  const r = (await rpc(ctx, 'ceo', delegateRpc(p, text))) as { status?: string };
+  ceoPrint(ctx, p, r);
+  return r.status === 'refused' ? 1 : 0;
+}
+
 /**
  * `aom ceo devops ... [--wait <sec>]` (docs/design/ceo-front-door.md section 8): files the DevOps request through the `devops`
  * action; with `--wait` it works like a subagent: it polls the request every 10 seconds, prints the progress, and returns
  * the DevOps summary, or after the timeout "still running" (a task watch wakes the CEO when it finishes).
  */
 async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
+  // checked before the request is filed: a bad --wait files nothing
+  const waitMs = waitMsOf(p, { unit: 'seconds', dflt: 600, zeroOk: true });
   const text = textFlag(ctx, p, 'text', true) as string;
   const params = ceoParams(p, new Set([...CEO_CONTROL_FLAGS, 'wait', 'text-file']));
   params.text = text;
@@ -1167,10 +1984,9 @@ async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
   ceoPrint(ctx, p, r);
   if (r.status === 'refused') return 1;
   const requestId = r.result?.requestId;
-  if (!has(p, 'wait') || !requestId || r.status !== 'executed') return 0;
-  const waitSec = Number(one(p, 'wait')) > 0 ? Number(one(p, 'wait')) : 600;
+  if (waitMs === undefined || !requestId || r.status !== 'executed') return 0;
   const now = ctx.now ?? Date.now;
-  const deadline = now() + waitSec * 1000;
+  const deadline = now() + waitMs;
   let seen = 0;
   let last = '';
   for (;;) {
@@ -1178,21 +1994,22 @@ async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
       status?: string;
       summary?: string;
       progress?: string[];
+      commands?: string[];
+      reason?: string;
     };
     for (const line of (s.progress ?? []).slice(seen)) ctx.io.out(`DevOps: ${line}\n`);
     seen = s.progress?.length ?? seen;
     if (s.status && s.status !== last) {
       last = s.status;
-      if (s.status !== 'done' && s.status !== 'failed')
-        ctx.io.out(`DevOps request ${requestId}: ${s.status}\n`);
+      if (!isDevopsRequestTerminal(s.status)) ctx.io.out(`DevOps request ${requestId}: ${s.status}\n`);
     }
-    if (s.status === 'done') {
-      ctx.io.out(`DevOps is done: ${s.summary ?? 'no summary'}\n`);
-      return 0;
-    }
-    if (s.status === 'failed') {
-      ctx.io.out(`DevOps failed: ${s.summary ?? 'no summary'}\n`);
-      return 1;
+    if (isDevopsRequestTerminal(s.status)) {
+      const cmds = s.commands?.length ? `\nCommands:\n${s.commands.map((c) => `- ${c}`).join('\n')}` : '';
+      if (s.status === 'done') ctx.io.out(`DevOps is done: ${s.summary ?? 'no summary'}${cmds}\n`);
+      else if (s.status === 'cancelled')
+        ctx.io.out(`DevOps request cancelled: ${s.reason ?? s.summary ?? 'no reason given'}${cmds}\n`);
+      else ctx.io.out(`DevOps failed: ${s.summary ?? 'no summary'}${cmds}\n`);
+      return s.status === 'done' ? 0 : 1;
     }
     if (now() >= deadline) {
       ctx.io.out(`still running: request ${requestId}; I'll follow up\n`);
@@ -1370,6 +2187,31 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
     case 'act': {
       const action = args[0];
       if (!action) throw new UsageError(CEO_USAGE);
+      // `act file-doc --file <path>`: the runner reads and stages the file, then runs the action (ceo.file_doc).
+      if (action === 'file-doc') {
+        const file = one(p, 'file');
+        const title = one(p, 'title')?.trim();
+        if (!file || !title)
+          throw new UsageError(
+            'usage: aom ceo act file-doc --file <path> --title "<title>" [--tags a,b] [--card REF | --project KEY] --reason "<why>" --confidence <0-1>',
+          );
+        const tags = (one(p, 'tags') ?? '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+        const r = (await rpc(ctx, 'ceo.file_doc', {
+          path: resolvePath(file),
+          title,
+          tags,
+          ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
+          ...(one(p, 'project') ? { project: one(p, 'project') } : {}),
+          ...ceoReasoned(p),
+          ...(one(p, 'key') ? { key: one(p, 'key') } : {}),
+          dryRun: has(p, 'dry-run'),
+        })) as { status?: string };
+        ceoPrint(ctx, p, r);
+        return r.status === 'refused' ? 1 : 0;
+      }
       const r = (await rpc(ctx, 'ceo', {
         op: 'act',
         action,
@@ -1403,6 +2245,55 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       });
       ceoPrint(ctx, p, r);
       return (r as { status?: string }).status === 'refused' ? 1 : 0;
+    }
+    case 'owner-word': {
+      // The owner's word: carry out a Desk decision on the owner's own message (the server checks every part).
+      const item = one(p, 'item');
+      const choice = one(p, 'choice');
+      const words = one(p, 'words');
+      if (!item || !choice || !words) throw new UsageError(CEO_USAGE);
+      const r = (await rpc(ctx, 'ceo', {
+        op: 'owner_word',
+        item,
+        choice,
+        words,
+        ...(one(p, 'message') ? { message: one(p, 'message') } : {}),
+        ...(one(p, 'text') ? { text: one(p, 'text') } : {}),
+        ...(one(p, 'note') ? { note: one(p, 'note') } : {}),
+      })) as { status?: string; link?: string };
+      ceoPrint(ctx, p, r);
+      if (r.status === 'refused' && r.link && !has(p, 'json')) ctx.io.out(`${r.link}\n`);
+      return r.status === 'refused' ? 1 : 0;
+    }
+    case 'desk': {
+      // `desk present --item <id>...`: list Desk items for the owner in this conversation, numbered.
+      // `desk waiting|decide|clarify|leave`: the owner's Desk in the owner's own chat turn (the server checks every part).
+      const items = many(p, 'item');
+      const sub = args[0];
+      if (sub === 'present') {
+        if (!items.length) throw new UsageError(CEO_USAGE);
+        ceoPrint(ctx, p, await rpc(ctx, 'ceo', { op: 'desk_present', items }));
+        return 0;
+      }
+      if (sub !== 'waiting' && sub !== 'decide' && sub !== 'clarify' && sub !== 'leave')
+        throw new UsageError(CEO_USAGE);
+      if (sub !== 'waiting' && !items.length) throw new UsageError(CEO_USAGE);
+      const options = many(p, 'option');
+      const r = (await rpc(ctx, 'ceo', {
+        op: 'desk_chat',
+        sub,
+        ...(has(p, 'more') ? { more: true } : {}),
+        ...(items.length ? { items } : {}),
+        ...(one(p, 'choice') ? { choice: one(p, 'choice') } : {}),
+        ...(one(p, 'words') ? { words: one(p, 'words') } : {}),
+        ...(one(p, 'note') ? { note: one(p, 'note') } : {}),
+        ...(one(p, 'question') ? { question: one(p, 'question') } : {}),
+        ...(options.length ? { options } : {}),
+        ...(one(p, 'why') ? { why: one(p, 'why') } : {}),
+      })) as { status?: string; line?: string; text?: string };
+      if (has(p, 'json') || r.text) ceoPrint(ctx, p, r);
+      else ctx.io.out(`${r.line ?? JSON.stringify(r)}\n`);
+      return r.status === 'refused' ? 1 : 0;
     }
     case 'notify': {
       const kind = one(p, 'kind');
@@ -1481,6 +2372,8 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
     }
     case 'devops':
       return ceoDevops(ctx, p);
+    case 'delegate':
+      return ceoDelegate(ctx, p);
     case 'draft-cards': {
       const project = one(p, 'project');
       const file = one(p, 'file');
@@ -1510,6 +2403,7 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       const r = await rpc(ctx, 'ceo', {
         op: 'correction',
         ...(one(p, 'action') ? { action: one(p, 'action') } : {}),
+        ...(one(p, 'decision') ? { decision: one(p, 'decision') } : {}),
         text: textFlag(ctx, p, 'text', true) as string,
         rule: textFlag(ctx, p, 'rule', true) as string,
         remedy: has(p, 'undo') ? 'undo' : 'none',
@@ -1659,7 +2553,51 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
   }
 }
 
+/** `--from` / `--lines` of `aom file read`: a whole number in range, or a usage error. */
+function fileLineFlag(p: Parsed, key: string, dflt: number, max: number): number {
+  const raw = one(p, key);
+  if (raw === undefined) return dflt;
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw new UsageError(FILE_USAGE);
+  return n;
+}
+
+const FileRootsSchema = z.object({ roots: z.array(z.string().refine((r) => isAbsolute(r))).min(1) });
+
 const VERBS: Record<string, Verb> = {
+  /**
+   * GWP-652 `aom file read <path> [--from N] [--lines N] | aom file list [<dir>]`: reads inside the box this aom runs in, so
+   * the box's masks apply. The folders come only from the runner (`file.roots`), which names them only to a session that runs
+   * every command in the box with the shell limited to aom (the Codex CEO read box); everywhere else exit 2. Writes nothing.
+   */
+  file: async (ctx, p) => {
+    const [sub, target] = p.positionals;
+    if ((sub !== 'read' && sub !== 'list') || (sub === 'read' && !target)) throw new UsageError(FILE_USAGE);
+    if (sub === 'list' && (has(p, 'from') || has(p, 'lines'))) throw new UsageError(FILE_USAGE);
+    const o =
+      sub === 'read'
+        ? {
+            from: fileLineFlag(p, 'from', 1, Number.MAX_SAFE_INTEGER),
+            lines: fileLineFlag(p, 'lines', FILE_READ_MAX_LINES, FILE_READ_MAX_LINES),
+          }
+        : undefined;
+    let answer: unknown;
+    try {
+      answer = await rpc(ctx, 'file.roots');
+    } catch (err) {
+      if (err instanceof Error && err.message === FILE_ROOTS_UNAVAILABLE) throw new NotAvailable(err.message);
+      throw err;
+    }
+    const parsed = FileRootsSchema.safeParse(answer);
+    if (!parsed.success) throw new Error('the runner named no usable folders for aom file');
+    const cwd = ctx.cwd ?? process.cwd();
+    const r = o
+      ? readWindow(target as string, cwd, parsed.data.roots, o)
+      : listDir(target, cwd, parsed.data.roots);
+    if ('error' in r) throw new Error(r.error);
+    ctx.io.out(r.text);
+    return 0;
+  },
   /**
    * `aom deploy run <env> | trial --env <env> | status` (docs/design/ceo-front-door.md 9.6): the model's only deploy action is
    * to ASK Guildwise. It carries no credential and runs no deploy command: the server checks the approved recipe and the gate,
@@ -1668,15 +2606,16 @@ const VERBS: Record<string, Verb> = {
   deploy: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'probe') {
+      const P = SCAN_CLI_FLAGS['deploy probe'];
       // DevOps in a scan: fixed read-only probes, answered on this workstation (no ssh or docker command of its own)
       const r = (await rpc(ctx, 'deploy.probe', {
-        ...(has(p, 'local') ? { local: true } : {}),
-        ...(has(p, 'ssh-hosts') ? { sshHosts: true } : {}),
-        ...(one(p, 'host') ? { host: one(p, 'host') } : {}),
-        ...(one(p, 'target') ? { target: one(p, 'target') } : {}),
-        ...(many(p, 'compose-file').length ? { composeFile: many(p, 'compose-file') } : {}),
-        ...(many(p, 'dir').length ? { dir: many(p, 'dir') } : {}),
-        ...(many(p, 'url').length ? { url: many(p, 'url') } : {}),
+        ...(has(p, P.switches.local) ? { local: true } : {}),
+        ...(has(p, P.switches.sshHosts) ? { sshHosts: true } : {}),
+        ...(one(p, P.values.host) ? { host: one(p, P.values.host) } : {}),
+        ...(one(p, P.values.target) ? { target: one(p, P.values.target) } : {}),
+        ...(many(p, P.values.composeFile).length ? { composeFile: many(p, P.values.composeFile) } : {}),
+        ...(many(p, P.values.dir).length ? { dir: many(p, P.values.dir) } : {}),
+        ...(many(p, P.values.url).length ? { url: many(p, P.values.url) } : {}),
       })) as { ok?: boolean; error?: string };
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
       return r.ok === false ? 1 : 0;
@@ -1685,15 +2624,16 @@ const VERBS: Record<string, Verb> = {
       throw new UsageError(
         'usage: aom deploy run <env> [--project KEY] [--commit SHA] [--target NAME] | aom deploy trial --env <env> [--project KEY] | aom deploy status [--project KEY] [--run ID] | aom deploy probe --local | --ssh-hosts | --target <name> [--compose-file F] [--dir D] [--url U]',
       );
-    const env = p.positionals[1] ?? one(p, 'env');
+    const S = SCAN_CLI_FLAGS['deploy status'].values;
+    const env = p.positionals[1] ?? one(p, S.env);
     if (sub !== 'status' && !env) throw new UsageError(`aom deploy ${sub}: name the environment`);
     const params: Record<string, unknown> = {
       ...(env ? { env } : {}),
-      ...(one(p, 'project') ? { project: one(p, 'project') } : {}),
-      ...(one(p, 'commit') ? { commit: one(p, 'commit') } : {}),
-      ...(one(p, 'target') ? { target: one(p, 'target') } : {}),
-      ...(one(p, 'reason') ? { reason: one(p, 'reason') } : {}),
-      ...(one(p, 'run') ? { run: one(p, 'run') } : {}),
+      ...(one(p, S.project) ? { project: one(p, S.project) } : {}),
+      ...(one(p, S.commit) ? { commit: one(p, S.commit) } : {}),
+      ...(one(p, S.target) ? { target: one(p, S.target) } : {}),
+      ...(one(p, S.reason) ? { reason: one(p, S.reason) } : {}),
+      ...(one(p, S.run) ? { run: one(p, S.run) } : {}),
     };
     const r = (await rpc(ctx, `deploy.${sub}`, params)) as {
       message?: string;
@@ -1732,17 +2672,18 @@ const VERBS: Record<string, Verb> = {
    * The server checks the proposal against its schema and answers with what is wrong, so it can be fixed and sent again.
    */
   setup: async (ctx, p) => {
-    if (p.positionals[0] !== 'propose' || !one(p, 'file'))
-      throw new UsageError('usage: aom setup propose --area run|deploy --file <proposal.json>');
+    const F = SCAN_CLI_FLAGS['setup propose'].values;
+    if (p.positionals[0] !== 'propose' || !one(p, F.file))
+      throw new UsageError(`usage: aom setup propose --${F.area} run|deploy --${F.file} <proposal.json>`);
     let proposal: unknown;
     try {
-      proposal = JSON.parse(ctx.readFile(one(p, 'file') as string));
+      proposal = JSON.parse(ctx.readFile(one(p, F.file) as string));
     } catch (err) {
       throw new UsageError(
         `the proposal file is not valid JSON: ${err instanceof Error ? err.message : err}`,
       );
     }
-    const area = one(p, 'area');
+    const area = one(p, F.area);
     if (area !== undefined && proposal && typeof proposal === 'object')
       (proposal as Record<string, unknown>).area = area;
     const r = (await rpc(ctx, 'setup.propose', { proposal })) as { message?: string };
@@ -1792,10 +2733,41 @@ const VERBS: Record<string, Verb> = {
     await relay.serve(process.stdin, (l) => ctx.io.out(l));
     return 0;
   },
+  /** The typed browser tool: a stdio MCP server over the same calls as `aom browser` (see browser/mcp.ts). Not for the model to call. */
+  'browser-mcp': async (ctx) => {
+    const server = browserMcpServer(ctx);
+    await serveJsonRpcLines(
+      process.stdin,
+      (l) => ctx.io.out(l),
+      (m) => server.handle(m),
+    );
+    return 0;
+  },
+  // `aom doc file --file <path> --title "<t>" [--tags a,b] [--card <REF>]`: any stage; waits for the owner's approval.
+  doc: async (ctx, p) => {
+    const usage = 'usage: aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]';
+    if (p.positionals[0] !== 'file') throw new UsageError(usage);
+    const file = one(p, 'file');
+    const title = one(p, 'title')?.trim();
+    if (!file || !title) throw new UsageError(usage);
+    const card = one(p, 'card');
+    const tags = (one(p, 'tags') ?? '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const r = await rpc(ctx, 'doc.file', {
+      path: resolvePath(file),
+      title,
+      tags,
+      ...(card ? { card } : {}),
+    });
+    ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
+    return 0;
+  },
   card: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'create' || sub === 'update' || sub === 'specify') return cardDraft(ctx, p, sub);
-    // `aom card facts [REF]` (Lean Team v3): what the server knows (environment, dependencies merged, branch, stage, blockers).
+    // `aom card facts [REF]` (Lean Team v3): what the server knows (environment, dependencies merged, branch, stage, blockers, overlaps).
     if (sub === 'facts') {
       const r = await rpc(ctx, 'card.facts', p.positionals[1] ? { ref: p.positionals[1] } : {});
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
@@ -1807,8 +2779,20 @@ const VERBS: Record<string, Verb> = {
         ctx,
         'card.get',
         p.positionals[1] ? { ref: p.positionals[1] } : { linked: true },
-      )) as NonNullable<DevopsShift['card']> | undefined;
+      )) as
+        | (NonNullable<DevopsShift['card']> &
+            Partial<Pick<ShiftBrief, 'thread' | 'ownerNotes' | 'threadTotal'>>)
+        | undefined;
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      // Name `aom thread read` when the thread holds more than this prints (nothing when the server sent no total).
+      const more = r?.comments
+        ? r.commentsTotal === undefined
+          ? null
+          : threadMoreLine(r.commentsTotal, r.comments.length)
+        : r?.threadTotal === undefined
+          ? null
+          : threadMoreLine(r.threadTotal, (r.thread?.length ?? 0) + (r.ownerNotes?.notes.length ?? 0));
+      if (more) ctx.io.out(`${more}\n`);
       return 0;
     }
     if (sub === 'comment') {
@@ -1861,6 +2845,23 @@ const VERBS: Record<string, Verb> = {
       );
     return 0;
   },
+  // `aom thread read [--json]`: the card thread, read live from the server (newest messages, bodies in full).
+  thread: async (ctx, p) => {
+    if (p.positionals[0] !== 'read') throw new UsageError('usage: aom thread read [--json]');
+    const r = (await rpc(ctx, 'thread.read')) as {
+      messages: Parameters<typeof renderThreadMessage>[0][];
+      total?: number;
+    };
+    if (has(p, 'json')) {
+      ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      return 0;
+    }
+    const lines = r.messages.map(renderThreadMessage);
+    if (r.total !== undefined && r.total > r.messages.length)
+      lines.unshift(`The newest ${r.messages.length} of ${r.total} messages of the card thread:`);
+    ctx.io.out(`${lines.join('\n')}\n`);
+    return 0;
+  },
   // The platform architect triages a platform bug card: close it as invalid, or set the severity and the fix size.
   bug: async (ctx, p) => {
     if (p.positionals[0] !== 'triage')
@@ -1901,7 +2902,7 @@ const VERBS: Record<string, Verb> = {
         'usage: aom ledger search "<query>" [--scope all|feature|decision|standing_order]',
       );
     const result = await rpc(ctx, 'ledger.search', {
-      query: p.positionals[1],
+      query: freeText(p, 1),
       scope: one(p, 'scope') ?? 'all',
     });
     const entries = (result as { entries?: LedgerMatch[] } | null)?.entries;
@@ -1919,11 +2920,17 @@ const VERBS: Record<string, Verb> = {
   comment: async (ctx, p) => report(ctx, { kind: 'comment', note: textFlag(ctx, p, 'note', true) as string }),
   question: async (ctx, p) => {
     const rec = one(p, 'recommend');
+    const why = recommendWhy(p);
     const topic = one(p, 'topic');
     if (topic !== undefined && !(QUESTION_TOPICS as readonly string[]).includes(topic))
       throw new UsageError(`--topic must be one of ${QUESTION_TOPICS.join(', ')}`);
-    const wait = one(p, 'wait');
-    if (wait !== undefined && has(p, 'non-blocking'))
+    const waitMs = waitMsOf(p, {
+      unit: 'minutes',
+      dflt: QUESTION_WAIT.defaultMinutes,
+      max: QUESTION_WAIT.maxMinutes,
+      zeroOk: false,
+    });
+    if (waitMs !== undefined && has(p, 'non-blocking'))
       throw new UsageError(
         '--wait and --non-blocking cannot be used together: --wait already keeps you working',
       );
@@ -1936,6 +2943,7 @@ const VERBS: Record<string, Verb> = {
         })(),
       options: many(p, 'option'),
       ...(rec !== undefined ? { recommend: Number(rec) } : {}),
+      ...(why ? { recommendWhy: why } : {}),
       doing: one(p, 'doing') ?? '',
       blocking: !has(p, 'non-blocking'),
       force: has(p, 'force'),
@@ -1943,15 +2951,11 @@ const VERBS: Record<string, Verb> = {
       wait: false,
       converts: false,
     };
-    if (wait === undefined) return report(ctx, base);
-    return questionWait(
-      ctx,
-      base,
-      wait === 'true' ? QUESTION_WAIT.defaultMinutes : (parseWaitDuration(wait) ?? 0),
-    );
+    if (waitMs === undefined) return report(ctx, base);
+    return questionWait(ctx, base, waitMs / 60_000);
   },
   block: async (ctx, p) => {
-    const usage = 'usage: aom block --on dependency <card-ref> [--card <REF>]';
+    const usage = 'usage: aom block --on dependency <card-ref> [--kind code|order] [--card <REF>]';
     const on = one(p, 'on');
     if (on === undefined) throw new UsageError(usage);
     if (on !== 'dependency')
@@ -1960,8 +2964,12 @@ const VERBS: Record<string, Verb> = {
       );
     const ref = p.positionals[0];
     if (!ref) throw new UsageError(usage);
+    const kind = one(p, 'kind');
+    if (kind !== undefined && kind !== 'code' && kind !== 'order')
+      throw new UsageError(`--kind is code or order (got: ${kind}). ${usage}`);
     const r = (await rpc(ctx, 'card.depend', {
       on: ref,
+      ...(kind ? { kind } : {}),
       ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
     })) as { message?: string } | undefined;
     ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
@@ -2079,6 +3087,26 @@ const VERBS: Record<string, Verb> = {
     }
     throw new UsageError('usage: aom review approve|changes ...');
   },
+  /** Architect, design review stage: approve another architect's design, or send it back with at least one reason. */
+  'design-review': async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom design-review approve --note "<why it meets the card>" [--checklist-file <criteria.json>] | aom design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]';
+    const note = textFlag(ctx, p, 'note', false)?.trim();
+    const criteria = designCriteria(ctx, p);
+    if (sub === 'approve') {
+      if (!note) throw new UsageError(usage);
+      return report(ctx, outcome('approve', note, { criteria, note }));
+    }
+    if (sub === 'send-back') {
+      const reasons = cleanReasons(many(p, 'reason'));
+      if (reasons.length === 0)
+        throw new UsageError('a send-back needs at least one reason: --reason "<what is missing or wrong>"');
+      const text = note ?? reasons.join('; ');
+      return report(ctx, outcome('send_back', text, { reasons, criteria, ...(note ? { note } : {}) }));
+    }
+    throw new UsageError(usage);
+  },
   test: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'pass') {
@@ -2143,7 +3171,8 @@ const VERBS: Record<string, Verb> = {
       ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
       return 0;
     }
-    throw new UsageError('usage: aom test pass|fail|suite ...');
+    if (sub === 'run' || sub === 'runs') return testRun(ctx, p, sub);
+    throw new UsageError('usage: aom test pass|fail|suite|run|runs ...');
   },
   /** `aom env info|logs|restart|suites` (tester): the running environment of the card and the project's suites. */
   env: async (ctx, p) => {
@@ -2241,9 +3270,17 @@ const VERBS: Record<string, Verb> = {
       ctx.io.out(`${r.message ?? 'Done.'}\n`);
       return 0;
     }
-    const text = p.positionals[0] ?? one(p, 'text');
-    if (!text?.trim()) throw new UsageError('usage: aom devops "<what you need from the DevOps engineer>"');
-    const r = (await rpc(ctx, 'devops.request', { text })) as { requestId?: string; message?: string };
+    const text = freeText(p, 0) ?? one(p, 'text');
+    if (!text?.trim())
+      throw new UsageError(
+        'usage: aom devops "<what you need from the DevOps engineer>" [--repair <action> [--to <sha>] [--path <p>]... [--lock <name>] [--ref <ref>]]',
+      );
+    // GWP-597: a card agent may name the repair it wants for its card (DevOps decides and runs it with `aom repair`)
+    const repairAction = one(p, 'repair');
+    const r = (await rpc(ctx, 'devops.request', {
+      text,
+      ...(repairAction ? { repair: { action: repairAction, params: repairParamsOf(p) } } : {}),
+    })) as { requestId?: string; message?: string };
     ctx.io.out(
       `${r.message ?? 'Request sent to the DevOps engineer.'}${r.requestId ? ` (request ${r.requestId})` : ''}\n`,
     );
@@ -2370,11 +3407,12 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   'devops-question': async (ctx, p) => {
-    const text = one(p, 'text');
-    const reason = one(p, 'reason');
+    const Q = SCAN_CLI_FLAGS['devops-question'].values;
+    const text = one(p, Q.text);
+    const reason = one(p, Q.reason);
     if (!text || !reason)
       throw new UsageError(
-        'usage: aom devops-question --text "<question>" --reason "<what you checked, the options>"',
+        `usage: aom devops-question --${Q.text} "<question>" --${Q.reason} "<what you checked, the options>"`,
       );
     // The server tells a question from an approval by the "Question:" prefix of the action.
     return report(
@@ -2390,7 +3428,40 @@ const VERBS: Record<string, Verb> = {
    * The DevOps guard hook (a Claude Code PreToolUse hook on Bash, see devops/guard.ts): reads the hook input on stdin,
    * records the command through the runner and prints the permission decision. Not listed in `aom help`: agents never call it.
    */
-  'devops-guard': async (ctx) => {
+  'devops-guard': async (ctx, p) => {
+    if (has(p, 'shell-check')) {
+      // the guard shell of a DevOps box (see box/guard-shell.ts): the command raw on stdin, exit 0 runs it, 2 refuses it
+      const strict = loadGuardConfigStrict(ctx.env.AOM_DEVOPS_GUARD);
+      let command = '';
+      try {
+        command = ctx.readFile('-');
+      } catch {
+        command = '';
+      }
+      const r = await runGuardShellCheck({
+        command,
+        cfg: strict,
+        cwd: process.cwd(),
+        deps: {
+          ...(strict?.frozenBranches?.length || strict?.cardWorktreesRoot
+            ? { headBranch: gitHeadBranch }
+            : {}),
+          ...(strict?.appRepos?.length ? { originUrl: gitOriginUrl } : {}),
+        },
+        // a runner that does not answer in time refuses the command instead of hanging the agent
+        report: (entries) =>
+          withinMs(
+            rpc(ctx, 'devops.audit', { entries }).then(
+              () => true,
+              () => false,
+            ),
+            SHELL_CHECK_AUDIT_MS,
+            false,
+          ),
+      });
+      if (r.stderr) ctx.io.err(`${r.stderr}\n`);
+      return r.code;
+    }
     const guardCfg = loadGuardConfig(ctx.env.AOM_DEVOPS_GUARD);
     const r = await runGuardHook({
       stdin: ctx.readFile('-'),
@@ -2494,8 +3565,16 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   'devops-done': async (ctx, p) => {
-    const summary = textFlag(ctx, p, 'summary', true) as string;
-    return report(ctx, outcome('devops_done', summary, { summary, commands: many(p, 'command') }));
+    const D = SCAN_CLI_FLAGS['devops-done'].values;
+    const summary = textFlag(ctx, p, D.summary, true) as string;
+    // File form: a close line that names only files in the scratch folder is not asked about by a box shift in
+    // don't-ask mode (paths, $HOME, ~ and backticks on the line are).
+    const file = one(p, D.commandsFile);
+    const commands = [
+      ...many(p, D.command),
+      ...(file !== undefined ? readCommands(ctx.readFile(file)) : []),
+    ].slice(0, 200);
+    return report(ctx, outcome('devops_done', summary, { summary, commands }));
   },
   /** GWP-34: the request is no longer needed (already in place). A terminal report; nothing the request asks for runs. */
   'devops-not-needed': async (ctx, p) => {
@@ -2525,6 +3604,92 @@ const VERBS: Record<string, Verb> = {
       ...(keep?.trim() ? { keepBlockedUntil: keep.trim() } : {}),
     });
   },
+  /**
+   * GWP-614: `aom consult answer|decide|no-answer|clarify --text "..."` ends a consult shift (advice only);
+   * `aom consult ask --agent <name> --question "..."` and `aom consult show <id>` ask a colleague or follow up.
+   */
+  consult: async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom consult answer|decide|no-answer|clarify|agree --text "<text>" [--order <FIRST> <THEN>] [--share] | ask --question "<question>" [--agent <name> | --with <name> [--with <name>]...] [--about-card <REF>] [--about-branch <branch>] [--about-file <path>] [--topic <topic>] [--propose-order <FIRST> <THEN>] [--force] [--wait 5m] | reply --id <id> --text "<text>" | show <id>';
+    const ops: Record<string, 'answer' | 'decision' | 'no_answer' | 'clarify' | 'agree'> = {
+      answer: 'answer',
+      decide: 'decision',
+      'no-answer': 'no_answer',
+      clarify: 'clarify',
+      agree: 'agree',
+    };
+    const print = (r: unknown): number => {
+      ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      return 0;
+    };
+    const op = sub ? ops[sub] : undefined;
+    if (op) {
+      const order = consultOrderOf(p, 'order', usage);
+      return report(ctx, {
+        kind: 'consult',
+        op,
+        text: textFlag(ctx, p, 'text', op !== 'agree') ?? 'Agreed.',
+        ...(order ? { order } : {}),
+        // `--share`: an outcome others need goes to the ledger with a link to the consultation.
+        ...(has(p, 'share') ? { share: true } : {}),
+      });
+    }
+    if (sub === 'reply') {
+      const id = one(p, 'id');
+      const text = textFlag(ctx, p, 'text', true) as string;
+      if (!id || !text.trim()) throw new UsageError(usage);
+      return print(await rpc(ctx, 'consult.reply', { id, text: text.trim() }));
+    }
+    if (sub === 'ask') {
+      const agent = one(p, 'agent');
+      // GWP-644: `--with` is repeatable: two or more ask Ada for a group; one is today's `--agent`.
+      const withNames = [
+        ...new Set(
+          many(p, 'with')
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      ];
+      const question = textFlag(ctx, p, 'question', true) as string;
+      if (!question.trim()) throw new UsageError(usage);
+      if (agent && withNames.length > 0)
+        throw new UsageError('name the colleagues with --with or one with --agent, not both');
+      const proposeOrder = consultOrderOf(p, 'propose-order', usage);
+      const waitMs = waitMsOf(p, {
+        unit: 'minutes',
+        dflt: QUESTION_WAIT.defaultMinutes,
+        max: QUESTION_WAIT.maxMinutes,
+        zeroOk: false,
+      });
+      const params: Record<string, unknown> = { question: question.trim() };
+      if (agent) params.agent = agent;
+      else if (withNames.length === 1) params.agent = withNames[0];
+      else if (withNames.length > 1) params.with = withNames;
+      for (const [flag, key] of [
+        ['about-card', 'aboutCard'],
+        ['about-branch', 'aboutBranch'],
+        ['about-file', 'aboutFile'],
+        ['topic', 'topic'],
+      ] as const) {
+        const v = one(p, flag);
+        if (v?.trim()) params[key] = v.trim();
+      }
+      if (proposeOrder) params.proposeOrder = proposeOrder;
+      // `--force`: ask even when the ledger already has an entry that is practically the same question.
+      if (has(p, 'force')) params.force = true;
+      const asked = await rpc(ctx, 'consult.ask', params);
+      if (waitMs === undefined) return print(asked);
+      return consultWait(ctx, asked as { consultationId?: string }, waitMs / 60_000);
+    }
+    if (sub === 'show') {
+      const id = p.positionals[1];
+      if (!id) throw new UsageError(usage);
+      ctx.io.out(renderConsultShow((await rpc(ctx, 'consult.show', { id })) as ConsultShowWire));
+      return 0;
+    }
+    throw new UsageError(usage);
+  },
   escalate: async (ctx, p) => {
     const itemId = one(p, 'item');
     if (!itemId)
@@ -2545,9 +3710,10 @@ const VERBS: Record<string, Verb> = {
   batch: async (ctx, p) => {
     const sub = p.positionals[0];
     const usage =
-      'usage: aom batch done --note "<cards created>" | ask --text "<question>" [--option "<a>"]... [--recommend <n, from 0>] | skip --note "<why>" | fail --note "<why>"';
+      'usage: aom batch done --note "<cards created>" | ask --text "<question>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" | skip --note "<why>" | fail --note "<why>"';
     if (sub === 'ask') {
       const rec = one(p, 'recommend');
+      const why = recommendWhy(p);
       return report(
         ctx,
         outcome('batch_ask', one(p, 'text') ?? '', {
@@ -2558,6 +3724,7 @@ const VERBS: Record<string, Verb> = {
             })(),
           options: many(p, 'option'),
           ...(rec !== undefined ? { recommend: Number(rec) } : {}),
+          ...(why ? { why } : {}),
         }),
       );
     }
@@ -2731,7 +3898,7 @@ const VERBS: Record<string, Verb> = {
     const usage =
       'usage: aom fetch-pinned --url <https file URL> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file name>] [--checksums-sig <URL> [--key <name|fingerprint>]] | --mirror <the same file on a second host>) [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]';
     const url = one(p, 'url');
-    if (!url || p.positionals.length > 0) throw new UsageError(usage);
+    if (!url) throw new UsageError(usage);
     const num = (key: string, scale: number): number | undefined => {
       const v = one(p, key);
       if (v === undefined) return undefined;
@@ -2754,6 +3921,145 @@ const VERBS: Record<string, Verb> = {
     if (has(p, 'json')) ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
     else ctx.io.out(renderFetchPinned(r));
     return r.exitCode;
+  },
+  /**
+   * `aom maintenance containers`, `ci-rerun` and `vault-file ...` are routine upkeep (leftover test containers, CI re-run, a document into the project vault). `aom maintenance benchmark ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
+   * runs the review benchmark with the main sign-in, or puts back a tool folder a DevOps run changed.
+   */
+  maintenance: async (ctx, p) => {
+    const sub = p.positionals[0];
+    if (sub === 'containers') {
+      const r = (await rpc(ctx, 'maintenance.containers', has(p, 'dry-run') ? { dryRun: true } : {})) as {
+        message?: string;
+        removed?: Array<{ name: string; image: string; ageDays: number; ok: boolean; error?: string }>;
+      };
+      ctx.io.out(`${r.message ?? 'Done.'}\n`);
+      for (const x of r.removed ?? [])
+        ctx.io.out(
+          x.ok
+            ? `  ${x.name} (${x.image}, ${x.ageDays} days old)\n`
+            : `  ${x.name}: could not be removed (${x.error ?? 'failed'})\n`,
+        );
+      return (r.removed ?? []).some((x) => !x.ok) ? 1 : 0;
+    }
+    if (sub === 'ci-rerun') {
+      const params: Record<string, unknown> = {};
+      for (const k of ['card', 'env', 'repo', 'project', 'commit', 'branch']) {
+        const v = one(p, k);
+        if (v) params[k] = v;
+      }
+      const r = (await rpc(ctx, 'maintenance.ci_rerun', params)) as { message?: string };
+      ctx.io.out(`${r.message ?? 'CI re-run requested.'}\n`);
+      return 0;
+    }
+    if (sub === 'vault-file') {
+      const vaultUsage =
+        'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
+      if (!one(p, 'file') || !one(p, 'project') || !one(p, 'to')) throw new UsageError(vaultUsage);
+      const tags = String(one(p, 'tags') ?? '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const v = await rpc(ctx, 'maintenance.vault_file', {
+        file: resolvePath(one(p, 'file') as string),
+        project: one(p, 'project'),
+        to: one(p, 'to'),
+        ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+        ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
+        tags,
+      });
+      ctx.io.out(`${typeof v === 'string' ? v : JSON.stringify(v)}\n`);
+      return 0;
+    }
+    const usage =
+      'usage: aom maintenance containers [--dry-run] | ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>]) | vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes, at most 30, or a time like 90s>] | restore-points | restore --folder <full path> [--point <id>]';
+    let r: unknown;
+    if (sub === 'benchmark') {
+      const samples = one(p, 'samples');
+      r = await rpc(ctx, 'maintenance.benchmark.start', {
+        model: p.flags.get('model') ?? [],
+        ...(samples !== undefined ? { samples: Number(samples) } : {}),
+        ...(one(p, 'cases') ? { cases: one(p, 'cases') } : {}),
+        ...(one(p, 'commit') ? { commit: one(p, 'commit') } : {}),
+        ...(has(p, 'dry-run') ? { dryRun: true } : {}),
+      });
+    } else if (sub === 'benchmark-status' && p.positionals[1]) {
+      const runId = p.positionals[1];
+      const waitMs = waitMsOf(p, { unit: 'minutes', max: 30, zeroOk: true });
+      const now = ctx.now ?? Date.now;
+      const until = now() + (waitMs ?? 0);
+      // short calls only: a status that waits inside one call outlasts the 300 s header limit of the loopback fallback
+      for (;;) {
+        r = await rpc(ctx, 'maintenance.benchmark.status', { runId });
+        const left = until - now();
+        // the run is over only when its end steps (copy, scan) ran too: `ended: false` while they still run
+        const s = r as { state?: string; ended?: boolean } | null;
+        if ((s?.state !== 'running' && s?.ended !== false) || left <= 0) break;
+        await sleepOf(ctx)(Math.min(BENCHMARK_POLL_MS, left));
+      }
+    } else if (sub === 'restore-points') r = await rpc(ctx, 'maintenance.restore.list');
+    else if (sub === 'restore' && one(p, 'folder'))
+      r = await rpc(ctx, 'maintenance.restore', {
+        folder: one(p, 'folder'),
+        ...(one(p, 'point') ? { point: one(p, 'point') } : {}),
+      });
+    else throw new UsageError(usage);
+    ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+    return 0;
+  },
+  /**
+   * GWP-597 `aom repair <action>`: DevOps asks the runner for a named repair of the request's own card (worktree and
+   * branch). The runner checks it, backs up first, does it, audits it and reports; no free command is ever taken.
+   */
+  repair: async (ctx, p) => {
+    const R = SCAN_CLI_FLAGS.repair;
+    const action = p.positionals[0];
+    if (!action) throw new UsageError(REPAIR_USAGE);
+    if (action === 'status') {
+      const id = one(p, R.values.id);
+      if (!id) throw new UsageError(REPAIR_USAGE);
+      // a bare number counts in minutes (`--wait 10`, as the DevOps role text says); `--wait 90s` is a time
+      const waitMs = waitMsOf(p, { unit: 'minutes', max: 10, zeroOk: true, key: R.values.wait }) ?? 0;
+      const now = ctx.now ?? Date.now;
+      const sleep = ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+      const until = now() + waitMs;
+      for (;;) {
+        const s = (await rpc(ctx, 'devops.repair.status', { id })) as {
+          running?: boolean;
+          unknown?: boolean;
+          since?: string;
+          decision?: string;
+          report?: string;
+          error?: string;
+        };
+        if (s.running && now() < until) {
+          await sleep(Math.min(5000, until - now()));
+          continue;
+        }
+        if (s.running) {
+          ctx.io.out(`${id} is still running (since ${s.since}).\n`);
+          return 1;
+        }
+        if (s.unknown || s.error) {
+          ctx.io.out(
+            `${s.error ?? `This runner knows no running or finished repair ${id} (it may have restarted). A long repair cut short by a restart is put back with aom repair undo --id ${id}.`}\n`,
+          );
+          return 1;
+        }
+        ctx.io.out(`${s.report ?? JSON.stringify(s)}\n`);
+        return s.decision === 'done' || s.decision === 'nothing_to_do' ? 0 : 1;
+      }
+    }
+    const r = (await rpc(ctx, 'devops.repair', {
+      action,
+      params: repairParamsOf(p),
+      ...(has(p, R.switches.dryRun) ? { dryRun: true } : {}),
+    })) as { id?: string; decision?: string; report?: string; started?: boolean };
+    ctx.io.out(`${r.report ?? JSON.stringify(r)}\n`);
+    if (r.started) return 0;
+    if (r.id && r.decision && r.decision !== 'refused' && action !== 'list')
+      ctx.io.out(`Repair id: ${r.id}\n`);
+    return r.decision === 'done' || r.decision === 'nothing_to_do' ? 0 : 1;
   },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */
   toolchain: async (ctx, p) => {
@@ -2872,6 +4178,7 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   ceo: ceoVerb,
+  browser: browserVerb,
   backlog: backlogVerb,
   /**
    * `aom skill show <key> [--file <path>]` and `aom skill list [--kind skill|persona|playbook]`: the Capability Registry,
@@ -3165,13 +4472,14 @@ const VERBS: Record<string, Verb> = {
 
 export const USAGE = `usage: aom <verb> [options]
   card [--json]                              print the card and brief
+  file read <path> [--from <line>] [--lines <n>] | file list [<dir>]   CEO read box on Codex: read the project folders (read-only, inside the box; elsewhere use your file tools)
   ledger search "<query>" [--scope s]        search decisions and standing orders
   bug triage --invalid --reason "<why>" | --severity critical|degraded|minor [--size small|medium|large]   platform architect: close a platform bug card as invalid, or rate it (critical pauses the affected scope until it is fixed)
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
   comment --note "<text>"                    post a note without ending the shift
-  question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
-  card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers (look here before you ask)
-  block --on dependency <REF> [--card <REF>]   architect/planner/BA: this card waits for another card (only its design may run until that one has merged)
+  question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
+  card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers, open cards that change the same files (overlaps) (look here before you ask)
+  block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note
   group set <id> [--card <REF>] | group clear [--card <REF>]   planner/architect/BA: put an open card in a group (one builder works a group in order) or take it out
@@ -3180,7 +4488,9 @@ export const USAGE = `usage: aom <verb> [options]
   digest --file <json> [--note "<text>"] | --none   curator: post the digest (empty when nothing qualifies)
   review approve --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--qa-focus "<what a person should test>"] --note "<text>"
   review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
+  design-review approve --note "<why>" [--checklist-file <criteria.json>] | design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]   architect: review another architect's design (change nothing)
   test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]   tester: report one suite run (a pass after a failure counts as flaky)
+  test run <test file> [<test file>...] [--wait <duration>] [--no-wait] | test runs [<run id>]   run named test files of this card (committed branch merged onto the newest working branch) in the sealed test box; the result is proof on the card
   env info | logs <service> | restart | suites [propose ...]   tester: the running environment (use \`aom-env --timeout <min> -- <cmd>\` to reach it) and the project's suites
   e2e-change --path <spec> [--path <spec>]... --change "<what to change>"   planner/architect/reviewers: record a change to an existing E2E spec; the tester makes it in the Test stage
   test pass --evidence "<text>" [--command "<cmd>"]... [--e2e-change-made <n>]... [--e2e-change-not-made "<n>: <why>"]...
@@ -3196,6 +4506,7 @@ export const USAGE = `usage: aom <verb> [options]
   repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host <h>] --name <owner/repo | group/project | org/project/repo | workspace/repo> --private|--public --project <KEY> [--description "<t>"]   BA chat / DevOps: ask the project owner to create a repository on a git host (they approve on the desk; the runner creates it)
   git status [<provider>] | git connect <provider> [--host <h>]   DevOps: check or start this workstation's git host login (a browser login prints a URL and code for the user; a token is never typed by the agent)
   intake map --project <KEY> | intake unmapped --note "<why>"   BA intake: map the ticket, or ask the manager
+  thread read [--json]   the whole card thread, read live from the server (newest 200 messages)
   card show | card comment --note "<t>" | card update <REF> --json '{"fields":{...}}'   DevOps request filed for a card: read, comment on and update the fields of that one card (no other card)
   card create --json '<json>' | --file <draft.json|-> | card update <REF> --json '<json>' | --file <patch.json> | card specify <REF>   BA intake: draft cards
   outbound draft --kind <comment|resolution|decision> --body "<text>"   BA: draft the update for the card's ticket (the manager approves it)
@@ -3223,10 +4534,12 @@ export const USAGE = `usage: aom <verb> [options]
   report spec-card --file <json> | report spec-card-fail --note "<why>"   BA card task: write the missing fields of a draft card so it can be specified (terminal)
   deploy run <env> [--project KEY] [--commit SHA] [--target NAME] | deploy status [--project KEY]   ask for a deploy through the project's approved delivery recipe (the server decides who releases it; nothing runs here)
   deploy trial --env <env> [--project KEY] | recipe save --dir <scratch> --project KEY   DevOps, in a recipe request: trial a drafted recipe, save it into the project vault
+  maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<t>"] [--card REF]   DevOps, with the maintenance permission on: put a document into the project vault
   devops "<request>"                         ask this workstation's DevOps engineer (does not end your shift)
   devops-approval --action "<a>" --reason "<r>" [--command "<c>"]...   DevOps engineer: ask the manager
   devops-question --text "<q>" --reason "<r>"   DevOps engineer: ask a question (goes through the normal chain; you resume with the answer)
   devops-done --summary "<text>" [--command "<c>"]...                  DevOps engineer: request completed
+  devops-done --summary-file <path> [--commands-file <path>]            same, from files (one command per line)
   devops-not-needed --checked "<one line>" [--command "<c>"]...        DevOps engineer: the request is no longer needed (checked; nothing run)
   devops-still-needed --checked "<one line>"                           DevOps re-check of a held request: still needed (it keeps waiting)
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
@@ -3234,14 +4547,20 @@ export const USAGE = `usage: aom <verb> [options]
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
   fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file>] [--checksums-sig <URL>] | --mirror <URL>) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]   builder and DevOps: the runner downloads an upstream file outside your sandbox, checks it against the project's pinned keys or the publisher's checksums and prints its verified SHA-256. Exit 0 verified, 3 check failed, 4 download failed, 5 refused (an unknown key: raise a Desk question naming its fingerprint). Never ask the owner for a hash. --mirror: for upstreams with no signature or checksum file, the same file from a second listed host; prints the SHA-256 only when both agree. It proves the two hosts agree (not who published it) and never pins: a person approves the pin in the card thread
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
+  browser open <url> | snapshot [--text] | click <selector> | fill <selector> <value> | type <selector> <text> | press <key> | wait <selector> | wait --text "<text>" | screenshot [--name <n>] | console | status | close   Roles that run browsers: the runner's browser (see your instructions)
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
   deploy probe --local | --ssh-hosts | --target <name> [--dir D] [--compose-file F] [--url U]   DevOps, in a scan: fixed read-only look at Docker here or a server (names and shapes only)
+  repair <action> [--dry-run]   DevOps: a named repair of the card's worktree or branch (list, branch-restore, worktree-reattach, clean-stray-files, remove-stale-lock, remove-empty-ref, undo --id, status --id <id> [--wait <minutes>])
+  maintenance containers [--dry-run] | maintenance ci-rerun (--card REF | --env <env> | --repo <name>) [--project KEY]   DevOps, with the maintenance permission on: clean up leftover test containers, re-run CI
   setup propose --area run|deploy --file <proposal.json>   DevOps, in a "Scan with DevOps" request: submit the proposal (read-only scan; the user reviews it)
   runner restart [--reason "<why>"]          CEO owner turns and DevOps shifts: restart the runner after your reply
   runner status | logs [--kind ..] [--name ..] [--lines N] [--grep ..]   CEO owner turns: this workstation's status and logs, secrets masked
   run info | status | logs <svc> | step --name <n> -- <cmd> | service --name <n> --port http:5000:ENV_VAR --health <url> -- <cmd> | ready | fail --reason <t>   DevOps engineer of a "run this branch" request: the runner starts and supervises the services (see your instructions)
 `;
+
+/** Every verb `runAom` dispatches (each needs its `AOM_LOOSE_WORDS` entries). */
+export const AOM_VERBS: readonly string[] = Object.keys(VERBS);
 
 /** Runs the CLI; returns the exit code (0 ok, 1 error or rejected report, 2 not available). */
 export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
@@ -3256,7 +4575,9 @@ export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
     return 2;
   }
   try {
-    return await handler(ctx, parseArgs(rest, verb));
+    const parsed = parseArgs(rest, verb);
+    checkLooseWords(verb, parsed);
+    return await handler(ctx, parsed);
   } catch (err) {
     if (err instanceof NotAvailable) {
       ctx.io.err(`aom ${verb}: ${err.message}\n`);
@@ -3273,7 +4594,15 @@ export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
   }
 }
 
+/**
+ * Build-time flag (tsup.config.ts): `false` in the runner bundle, which inlines this module (the direct-model `aom` tool
+ * calls `runAom` in-process). There `import.meta.url` is the runner's own file, so the URL check below would be true and
+ * the runner binary would start as `aom`. Undefined from source and in the `aom` bundle.
+ */
+declare const __AOM_CLI_ENTRY__: boolean | undefined;
+
 const isEntry = (() => {
+  if (typeof __AOM_CLI_ENTRY__ === 'boolean' && !__AOM_CLI_ENTRY__) return false;
   try {
     return (
       process.argv[1] !== undefined && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href

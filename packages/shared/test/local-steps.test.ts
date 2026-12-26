@@ -201,3 +201,23 @@ describe('the devops.ceiling step is done on the approvals page, not by a comman
       expect(isDevopsRequestTerminal(s)).toBe(false);
   });
 });
+
+describe('setup offers: switch 7 next to the involvement level (read only)', () => {
+  const org = { orgId: '11111111-1111-4111-8111-111111111111', orgName: 'Acme', role: 'Admin' };
+  it('accepts devopsOutside, still accepts an entry without it, and drops only involvement on a bad value', () => {
+    const parse = (involvement: unknown) =>
+      SetupOffersWireSchema.parse({ orgs: [{ ...org, involvement }], repos: [] }).orgs[0];
+    expect(parse({ level: 'hands_off', ask: false, devopsOutside: 'ada' })?.involvement).toEqual({
+      level: 'hands_off',
+      ask: false,
+      devopsOutside: 'ada',
+    });
+    expect(parse({ level: 'check_ins', ask: false })?.involvement).toEqual({
+      level: 'check_ins',
+      ask: false,
+    });
+    const bad = parse({ level: 'check_ins', ask: false, devopsOutside: 'yes' });
+    expect(bad).toMatchObject(org);
+    expect(bad?.involvement).toBeUndefined();
+  });
+});

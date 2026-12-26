@@ -133,9 +133,9 @@ describe('AC2: both runs happen and one merged set is posted within the cap', ()
     // 7 distinct findings, cap 3 for 250 changed lines: the high one found by both, then the two mediums
     expect(body.findings).toHaveLength(3);
     expect(body.findings.map((f) => f.finding.title)).toEqual([
-      '[high] Null check missing on user',
-      '[medium] Unbounded loop',
-      '[medium] Race in cache refresh',
+      '[defect · high] Null check missing on user',
+      '[defect · medium] Unbounded loop',
+      '[defect · medium] Race in cache refresh',
     ]);
     expect(JSON.stringify(body).toLowerCase()).not.toMatch(/sonnet|opus|claude/);
     postedIds = body.findings.map((f) => f.findingId);

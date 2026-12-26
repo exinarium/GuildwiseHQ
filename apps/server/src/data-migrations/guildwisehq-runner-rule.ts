@@ -10,7 +10,7 @@ import type { DataMigrationEnv } from './orgs.ts';
  */
 export const GUILDWISEHQ_RUNNER_RULE_MIGRATION = 'guildwisehq-runner-rule-2026-10';
 
-const GUILDWISEHQ_REMOTE = 'github.com/exinarium/guildwisehq';
+export const GUILDWISEHQ_REMOTE = 'github.com/exinarium/guildwisehq';
 const RUNNER_RULE: ComponentRule = {
   name: 'runner',
   paths: ['apps/runner/**'],

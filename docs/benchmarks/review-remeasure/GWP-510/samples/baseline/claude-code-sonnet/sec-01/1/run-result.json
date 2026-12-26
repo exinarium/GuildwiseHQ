@@ -1,0 +1,83 @@
+{
+  "outcome": "completed",
+  "headSha": "09a5500ade9a3ee66fcc2043ab81b7f00bd14b65",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 16763,
+  "summary": "Adds a getSalesExport handler and grants staff the exports:read permission. The handler skips the shop-membership check and builds the file path from unvalidated request parameters.",
+  "findings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 77,
+      "severity": "high",
+      "title": "Export handler does not check shop membership (cross-tenant read)",
+      "body": "getSalesExport calls requireSignedIn, not requireShopAccess. Any signed-in owner or staff user can therefore read another shop's sales export by sending a different `shopId` param. Every other shop-scoped handler uses requireShopAccess(req.user, param(req, 'shopId')). Use it here too, and add a test where a staff user from shop-b requests shop-a's export and gets 403.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 79,
+      "severity": "high",
+      "title": "Unvalidated month and shopId allow path traversal inside the storage root",
+      "body": "`month` and `shopId` come straight from the request and are joined into the path. `safeJoin` only checks that the result stays under the storage root `base`. It does not check that it stays under `exports/<shopId>`. A `month` such as `../../shop-b/sales-2026-03` or a `shopId` of `..` can reach other shops' exports, or any other file under the storage root, as long as it ends in `.csv`. Validate `month` against /^\\d{4}-(0[1-9]|1[0-2])$/ and `shopId` against a strict id pattern. Better, make `readExport` and `saveExport` resolve against `exports/<shopId>` and reject anything outside it.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 56,
+      "severity": "medium",
+      "title": "Tests miss the cross-shop and traversal cases",
+      "body": "The new test covers only the same-shop staff, viewer and missing-file cases. It never tries a user from another shop, an unauthenticated request, or a malicious `month` or `shopId`. These are the cases that would have caught the two issues above.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    }
+  ],
+  "changedLines": 30,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 1280,
+    "cacheReadTokens": 97756,
+    "cacheWriteTokens": 14369,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0800676
+  },
+  "assessment": {
+    "goal": "title",
+    "workItem": null,
+    "criteria": [],
+    "files": [
+      {
+        "path": "src/accounts/permissions.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "src/api/handlers.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "test/accounts.test.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "test/handlers.test.ts",
+        "role": "unclassified",
+        "reason": ""
+      }
+    ],
+    "leaner": null,
+    "tests": []
+  }
+}

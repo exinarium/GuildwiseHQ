@@ -11,7 +11,7 @@ const configured = (def: JourneyDefinition, stepId: string): boolean => {
   if (!s) return false;
   if (s.kind === 'wait') return !!s.waitFor;
   if (s.kind === 'gate') return !!s.approver;
-  return s.kind === 'webhook_call';
+  return s.kind === 'webhook_call' || s.kind === 'pr_review';
 };
 
 /**
@@ -34,6 +34,10 @@ export async function enterServerStep(ctx: Ctx, instanceId: string, visit: numbe
         visit,
       ])) ||
       (await one(tx, 'SELECT 1 AS x FROM journey_webhook_calls WHERE instance_id=$1 AND visit=$2', [
+        instanceId,
+        visit,
+      ])) ||
+      (await one(tx, 'SELECT 1 AS x FROM pr_review_step_waits WHERE instance_id=$1 AND visit=$2', [
         instanceId,
         visit,
       ]));

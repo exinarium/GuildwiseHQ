@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { OFFBOARDING_GRACE_DAYS, type OffboardingReport, type OffboardingStep, streamId } from '@aom/shared';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import { orgScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { queueClear } from '../commands/org-provider-keys.ts';
 import { unlinkWorkstationIn } from '../commands/workstations.ts';
@@ -7,6 +8,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 
 /** What the offboarding of one member would touch, counted without changing anything (the removal dialog shows it). */
 export interface OffboardingFacts {
@@ -279,11 +281,21 @@ export async function runOffboardingIn(
 
   // 1. sessions + 2. tokens + push devices
   await exec(tx, 'DELETE FROM desk_action_tokens WHERE user_id=$1 AND org_id=$2', [userId, orgId]);
+  // answers held for their undo window are never sent for a person who left
+  await exec(
+    tx,
+    `UPDATE desk_pending_answers SET state='failed', settled_at=now(), reason='offboarded'
+      WHERE user_id=$1 AND org_id=$2 AND state='pending'`,
+    [userId, orgId],
+  );
+  // The person's watch answer key for this organization ends (every time, not only for the last organization).
+  await revokeWatchKeysOf(tx, userId, { orgId }, 'offboarded');
   const signOut = last;
   if (signOut) await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
   if (last) {
     await exec(tx, 'DELETE FROM pairing_codes WHERE user_id=$1 AND used_at IS NULL', [userId]);
     await exec(tx, 'DELETE FROM push_subscriptions WHERE user_id=$1', [userId]);
+    await revokeUserPasskeys(tx, userId);
   }
 
   // 4. org packs off their workstations (credentials and pending assignments go with them)

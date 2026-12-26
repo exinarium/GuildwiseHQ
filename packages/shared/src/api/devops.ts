@@ -6,6 +6,7 @@ import {
   DevOpsRequestOrigin,
   DevOpsRequestStatus,
 } from '../events/devops.ts';
+import { BaWaitSchema } from './board.ts';
 import { IsoTime } from './common.ts';
 
 export const DevOpsRequestDtoSchema = z.object({
@@ -47,8 +48,34 @@ export const DevOpsRequestDtoSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Ada closed the request she filed, with its outcome (owner's Card 71). */
+  closedByAda: z
+    .object({
+      at: IsoTime,
+      outcome: z.enum(['fixed', 'not_fixed', 'superseded', 'not_needed']),
+      note: z.string(),
+      byName: z.string(),
+    })
+    .nullable()
+    .optional(),
+  /** Repairs Ada ran herself for this request, with the ground the server measured. */
+  repairs: z
+    .array(
+      z.object({
+        ref: z.string(),
+        at: IsoTime,
+        action: z.string(),
+        ground: z.enum(['stuck', 'offline', 'devops_problem']),
+        why: z.string(),
+        decision: z.enum(['done', 'nothing_to_do', 'refused', 'failed_rolled_back', 'failed']).optional(),
+        report: z.string().optional(),
+      }),
+    )
+    .optional(),
   /** The runner reports this request as held for a local yes right now. */
   held: z.boolean().optional(),
+  /** Queued and next to start, but its workstation is at its shift limit, and since when. Absent otherwise. */
+  wait: BaWaitSchema.optional(),
   /** What the viewer may do (computed by the server from the status and the viewer's rights). */
   actions: z
     .object({ cancel: z.boolean(), retry: z.boolean(), retryBlocked: z.string().nullable() })

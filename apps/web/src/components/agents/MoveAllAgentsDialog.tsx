@@ -67,15 +67,18 @@ export function MoveAllAgentsDialog({
   source,
   onClose,
   onMoveOne,
+  initialTargetId,
 }: {
   source: MoveAllSource | null;
+  /** The target chosen first (Settings > Computers "Move its work to …"); the user can still pick another. */
+  initialTargetId?: string;
   onClose: () => void;
   /** Moves one blocked agent on its own (runtime and model can be changed there). */
   onMoveOne?: (agentId: string) => void;
 }) {
   const targets = useBulkMoveTargets(source?.id);
   const list = targets.data?.workstations ?? [];
-  const [pick, setPick] = useState('');
+  const [pick, setPick] = useState(initialTargetId ?? '');
   const [ack, setAck] = useState(false);
   const eff = pick || list[0]?.id || '';
   const station = list.find((w) => w.id === eff);

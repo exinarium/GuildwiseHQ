@@ -18,6 +18,8 @@ pnpm --filter @aom/runner dev -- --data-dir .dev/runner   # tsx src/cli.ts start
 
 From source (dev, vitest) the `aom` shim and the mock agent run through the tsx CLI, so no build is needed. When `dist/` is present next to the running bundle, plain `node dist/aom.mjs` is used.
 
+Before a tester's shift in a repository with an E2E suite, the runner builds the card worktree itself (the root `build` script of the detected stack, e.g. `pnpm run build`; run-step sandbox, no network, as the runner user). The stamp of what each build was made from is kept in `<data dir>/worktree-builds/` (outside the worktree, denied to agents). It rebuilds only when a tracked or changed file outside the E2E globs and `docs/` changed (and installs first when a manifest or lock file changed); otherwise the shift's progress says `Build up to date at <commit>`. A failed build rejects the shift as a worktree preparation problem (`worktree_failed`), never as a test result. Config: `e2eBuild` (default `true`), `e2eBuildTimeoutMin` (default 15).
+
 ## Data directory
 
 `--data-dir <path>`, else `$AOM_RUNNER_HOME`, else `~/.aom-runner` (Windows `%LOCALAPPDATA%\aom-runner`).

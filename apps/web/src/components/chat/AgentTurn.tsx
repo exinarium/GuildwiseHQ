@@ -1,7 +1,10 @@
+import type { DeskTurnData } from '@aom/shared';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ChatSegment, groupSegments, liveStatus, segmentsText } from '../../lib/chatSegments.ts';
 import { AgentAvatar } from '../Face.tsx';
+import { Button } from '../ui/Button.tsx';
+import { DeskTurnBlock } from './DeskTurnBlock.tsx';
 import { CopyButton, Markdown } from './Markdown.tsx';
 import { ToolGroup } from './ToolRow.tsx';
 
@@ -53,10 +56,13 @@ export function AgentTurn({
   at,
   model,
   live,
+  desk,
   testId = 'chat-message',
   ...rest
 }: {
   name: string;
+  /** What Ada did on the owner's Desk in this turn (read-back lines, the one question). */
+  desk?: DeskTurnData | null | undefined;
   agentId?: string | null | undefined;
   body: string;
   segments?: ChatSegment[] | null | undefined;
@@ -102,6 +108,7 @@ export function AgentTurn({
         ) : hasText ? (
           <Markdown text={body} />
         ) : null}
+        {desk && <DeskTurnBlock desk={desk} />}
         {live && <LiveStatus segments={segments ?? []} startedAt={live.startedAt} />}
       </div>
       {!live && (
@@ -119,22 +126,73 @@ export function UserBubble({
   body,
   at,
   queued,
+  failed,
+  notAnswered,
   testId = 'chat-message',
+  anchorId,
 }: {
   body: string;
   at?: string;
   queued?: boolean;
+  /** Ada gave up on this message (a key's chat): shown always, not only on hover. */
+  failed?: boolean;
+  /** The reply to this message was cut off and not retried (or the retry failed too): shown always, with "Send again". */
+  notAnswered?: {
+    resent: boolean;
+    /** Why the turn was cut off (from the marker in the thread, so it is still there after a reload). */
+    reason?: string | undefined;
+    onResend?: (() => void) | undefined;
+    disabled?: boolean | undefined;
+  };
   testId?: string;
+  /** The message id: the element is `#message-<id>`, the target of a decision's link to the owner's words. */
+  anchorId?: string;
 }) {
   return (
     <li
+      {...(anchorId ? { id: `message-${anchorId}` } : {})}
       data-testid={testId}
       data-author-kind="user"
+      {...(failed ? { 'data-failed': 'true' } : {})}
       className="group flex max-w-[88%] flex-col items-end gap-0.5 self-end md:max-w-[75%]"
     >
       <p className="rounded-[18px] rounded-br-[6px] bg-brand px-3.5 py-2 text-base whitespace-pre-wrap text-brand-fg [overflow-wrap:anywhere]">
         {body}
       </p>
+      {failed && (
+        <span data-testid="chat-message-failed" className="text-[11px] text-danger">
+          Not answered: Ada gave up
+        </span>
+      )}
+      {notAnswered && (
+        <span className="flex items-center gap-2 text-[11px] text-danger">
+          <span data-testid="chat-not-answered">This message was not answered</span>
+          {notAnswered.resent ? (
+            <span data-testid="chat-sent-again" className="text-subtle">
+              Sent again
+            </span>
+          ) : (
+            notAnswered.onResend && (
+              <Button
+                size="sm"
+                data-testid="chat-send-again"
+                disabled={notAnswered.disabled}
+                onClick={notAnswered.onResend}
+              >
+                Send again
+              </Button>
+            )
+          )}
+        </span>
+      )}
+      {notAnswered?.reason && (
+        <span
+          data-testid="chat-not-answered-reason"
+          className="text-right text-[11px] text-muted [overflow-wrap:anywhere]"
+        >
+          {notAnswered.reason}
+        </span>
+      )}
       <span className="flex items-center gap-1.5 text-[11px] text-subtle md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
         {queued && <span>Queued</span>}
         {at && <time dateTime={at}>{formatClock(at)}</time>}

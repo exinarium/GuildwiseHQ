@@ -7,6 +7,7 @@ import {
   instructionArgs,
   SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION,
   sessionEnv,
+  withBackendModel,
 } from '../src/adapters/claude-code.ts';
 import {
   buildDevopsChatSettings,
@@ -57,6 +58,33 @@ const input = (over: Partial<ShiftStartInput> = {}): ShiftStartInput => ({
   addDirs: [],
   maxShiftMinutes: 30,
   ...over,
+});
+
+describe('a backend session’s --model (GWP-560)', () => {
+  const modelOf = (i: ShiftStartInput) => {
+    const a = buildClaudeCommand(i, ClaudeRuntimeConfigSchema.parse({})).args;
+    return a[a.indexOf('--model') + 1];
+  };
+  const withModel = (model: string) => input({ agent: { ...input().agent, model } });
+
+  it('a backend session gets the backend’s own model id, for Bedrock and Vertex AI', () => {
+    expect(
+      modelOf(
+        withBackendModel(withModel('bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0'), {
+          model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+        }),
+      ),
+    ).toBe('us.anthropic.claude-haiku-4-5-20251001-v1:0');
+    expect(
+      modelOf(withBackendModel(withModel('vertex:claude-sonnet-4-6'), { model: 'claude-sonnet-4-6' })),
+    ).toBe('claude-sonnet-4-6');
+  });
+
+  it('without a backend session the input is returned as it is', () => {
+    const i = withModel('sonnet');
+    expect(withBackendModel(i, undefined)).toBe(i);
+    expect(modelOf(withBackendModel(i, undefined))).toBe('sonnet');
+  });
 });
 
 describe('claude command builder (ARCHITECTURE section 12.2)', () => {

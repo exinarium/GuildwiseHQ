@@ -1,0 +1,12 @@
+I requested changes on SHOP-974, rated it high risk, scored it 2 of 5, and the review was recorded. I only read the code; the builder reports 38 of 38 unit tests passing.
+
+**Blocking problems:**
+1. **The API key goes into the logs.** `src/payments/client.ts:49` logs the request headers, which include `authorization: Bearer <apiKey>`. The logger doesn't hide anything on its own. The project already has a `redact()` helper for this, and the same file uses it at line 34, but the new warning doesn't. As written, every refused charge would put the live payment API key in front of support and anything that collects the logs.
+2. **A refused charge can now crash instead of failing cleanly.** Line 50 reads the provider's reply as JSON without guarding it. If the reply isn't JSON (for example an HTML error page from a gateway, or an empty body), `charge()` throws instead of returning `{ ok: false, status }`. No warning is written in that case, which is exactly when support needs one.
+3. **The tests miss both problems.** The refused-charge test doesn't check that the key is kept out of the logs, and no test covers a reply that isn't JSON.
+
+**Card criteria:**
+- **"A refused charge writes one warning with the order id, the status, the request and the response":** not met, because of the key leak and the crash above.
+- **"Successful charges log nothing new":** met.
+
+The risk analysis and checklist are in my scratch directory: `risk-SHOP-974.md` and `checklist-SHOP-974.json`.

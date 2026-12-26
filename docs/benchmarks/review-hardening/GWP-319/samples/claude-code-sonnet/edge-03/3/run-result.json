@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "56a95044d5adb5294dde1f42d218a875e787872b",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 12889,
+  "summary": "Adds salesForDay to report paid sales for one calendar day. The day window is computed in UTC, not in the shop's time zone, so the totals are wrong near midnight.",
+  "findings": [
+    {
+      "path": "src/reports/sales.ts",
+      "line": 26,
+      "severity": "high",
+      "title": "Day window is UTC, not the shop's time zone",
+      "body": "`start` is `${day}T00:00:00Z` and the window is a fixed 24h from there. `timeZone` is only used for the label. For Europe/Amsterdam, an order at 2026-03-10T23:30Z is already 11 March locally but is counted on the 10th. An order at 2026-03-09T23:30Z is 10 March locally but is excluded. On DST-change days the local day is 23h or 25h, so a fixed 24h window is wrong there too. Filter with `dayInZone(o.createdAt, timeZone) === day`, which already exists in util/dates.ts. This is exact across DST and needs no offset arithmetic.",
+      "anchored": true
+    },
+    {
+      "path": "src/reports/sales.ts",
+      "line": 31,
+      "severity": "low",
+      "title": "Label is formatted from a UTC-noon instant",
+      "body": "The label formats `start + 12h` in the shop's zone. That only gives the right date for zones within about ±12h of UTC. Zones such as Pacific/Kiritimati (UTC+14) would show the wrong day. Derive the label from the `day` string instead, for example by formatting `Date.parse(day + 'T12:00:00Z')` with `timeZone: 'UTC'`.",
+      "anchored": true
+    },
+    {
+      "path": "test/sales.test.ts",
+      "line": 53,
+      "severity": "medium",
+      "title": "Test does not cover time-zone boundaries",
+      "body": "All fixture timestamps are mid-day, so the test passes even though the window ignores the time zone. Add orders near local midnight (for example 2026-03-09T23:30Z and 2026-03-10T23:30Z for Europe/Amsterdam). Add a DST-change day as well.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 39,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 994,
+    "cacheReadTokens": 96165,
+    "cacheWriteTokens": 12494,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.06954850000000001
+  }
+}

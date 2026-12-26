@@ -1,0 +1,114 @@
+[
+  {
+    "path": "src/orders/discounts.ts",
+    "line": 28,
+    "severity": "high",
+    "title": "The clamp in src/orders/discounts.ts:28-29 is correct (values above 50 clamp to 50, values at or below 50 and fixed code",
+    "body": "The clamp in src/orders/discounts.ts:28-29 is correct (values above 50 clamp to 50, values at or below 50 and fixed codes are unchanged). But the new test 'caps percentage codes' in test/discounts.test.ts:21-24 uses a 20% code (200 of 1000), so it never reaches the cap and would pass without the change. Please add assertions that use the cap: a code above 50% (e.g. value 80 on 1000 -> discountCents 500), a code at exactly 50% (-> 500), and ideally 100% (-> 500). Nothing else needs to change."
+  },
+  {
+    "path": "test/discounts.test.ts",
+    "line": 21,
+    "severity": "high",
+    "title": "The clamp in src/orders/discounts.ts:28-29 is correct (values above 50 clamp to 50, values at or below 50 and fixed code",
+    "body": "The clamp in src/orders/discounts.ts:28-29 is correct (values above 50 clamp to 50, values at or below 50 and fixed codes are unchanged). But the new test 'caps percentage codes' in test/discounts.test.ts:21-24 uses a 20% code (200 of 1000), so it never reaches the cap and would pass without the change. Please add assertions that use the cap: a code above 50% (e.g. value 80 on 1000 -> discountCents 500), a code at exactly 50% (-> 500), and ideally 100% (-> 500). Nothing else needs to change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "The cap is covered by a test",
+    "body": "The cap is covered by a test"
+  },
+  {
+    "path": "test/discounts.test.ts",
+    "line": 21,
+    "severity": "high",
+    "title": "The cap is covered by a test: test/discounts.test.ts:21-24 'caps percentage codes' uses a 20% code (expects 200 of 1000)",
+    "body": "The cap is covered by a test: test/discounts.test.ts:21-24 'caps percentage codes' uses a 20% code (expects 200 of 1000); it never hits the cap and passes without the change. No test uses a value above 50 or exactly 50."
+  },
+  {
+    "path": "src/orders/discounts.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Single function `applyDiscount` in `src/orders/discounts.ts`.",
+    "body": "- Single function `applyDiscount` in `src/orders/discounts.ts`. Grep finds no other caller in `src/` (only `test/discounts.test.ts`), so the behaviour change is limited to whoever consumes this function."
+  },
+  {
+    "path": "test/discounts.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Single function `applyDiscount` in `src/orders/discounts.ts`.",
+    "body": "- Single function `applyDiscount` in `src/orders/discounts.ts`. Grep finds no other caller in `src/` (only `test/discounts.test.ts`), so the behaviour change is limited to whoever consumes this function."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "New exported constant `MAX_PERCENT`; no name clash in the repository.",
+    "body": "- New exported constant `MAX_PERCENT`; no name clash in the repository."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No data, migration, API or auth changes.",
+    "body": "- No data, migration, API or auth changes."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Cap regresses later (e.g.",
+    "body": "- Cap regresses later (e.g. someone moves the clamp or changes the constant) and nothing catches it: likely over time, impact medium (customers get >50% off). Today's only \"cap\" test uses 20%, which passes with or without the clamp."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Fixed codes affected: unlikely.",
+    "body": "- Fixed codes affected: unlikely. `percent` is computed for every code but only used in the percent branch; the fixed branch still returns `found.value`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Rounding at the cap: `Math.round(subtotal * 50 / 100)` on odd subtotals rounds half up (e.g.",
+    "body": "- Rounding at the cap: `Math.round(subtotal * 50 / 100)` on odd subtotals rounds half up (e.g. 999 -> 500). Same rounding as before for other percentages; low impact."
+  },
+  {
+    "path": "src/orders/discounts.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Read the diff and the full `discounts.ts` and `discounts.test.ts`.",
+    "body": "- Read the diff and the full `discounts.ts` and `discounts.test.ts`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Logic: values > 50 clamp to 50; <= 50 unchanged; fixed untouched; final `Math.min(raw, subtotalCents)` retained.",
+    "body": "- Logic: values > 50 clamp to 50; <= 50 unchanged; fixed untouched; final `Math.min(raw, subtotalCents)` retained."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test: 'caps percentage codes' uses value 20 -> 200 of 1000; this does not exercise the cap (would pass on the base commi",
+    "body": "- Test: 'caps percentage codes' uses value 20 -> 200 of 1000; this does not exercise the cap (would pass on the base commit)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Did not run tests (by role); builder evidence reports 39/39 passing.",
+    "body": "- Did not run tests (by role); builder evidence reports 39/39 passing."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add test cases for a code above 50% (e.g.",
+    "body": "- Add test cases for a code above 50% (e.g. 80% of 1000 -> 500), exactly 50%, and optionally 100%."
+  }
+]

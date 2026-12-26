@@ -41,7 +41,7 @@ describe('the post carries only the findings the cap allows (AC1, AC2)', () => {
   ])('%i changed lines: %i findings in the post, most important first', (lines, n) => {
     const { post } = postFor(lines);
     expect(post.findings).toHaveLength(n);
-    expect(post.findings[0]?.finding.title).toMatch(/^\[high\]/);
+    expect(post.findings[0]?.finding.title).toMatch(/^\[defect · high\]/);
   });
   it('no held-back finding id is in the post', () => {
     const { post, stored } = postFor(250);

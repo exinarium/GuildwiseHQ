@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CardDetailResponseSchema } from '@aom/shared';
+import { CardDetailResponseSchema, DEPENDENCY_CANCELLED_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Browser } from './helpers/browser.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -546,11 +546,8 @@ describe('investigation-only cards: record, then finalize', () => {
 });
 
 describe('dependencies hold back the investigate stage', () => {
-  it('a card with an open dependency is not investigated until the dependency is done', async () => {
-    await team();
-    await q('DELETE FROM agents WHERE name=$1', ['Bea']); // nobody builds the dependency
-    const dep = await w.card({ title: 'dependency' });
-    const card = await w.card({ title: 'waits', designNeeded: true, dependencies: [dep.id] });
+  /** Runs the dispatcher once and asserts that it starts no architect shift. */
+  async function noArchitectShift() {
     await r.barrier();
     const before = r.of('shift.start').length;
     await p.dispatcher().run();
@@ -561,10 +558,48 @@ describe('dependencies hold back the investigate stage', () => {
         .slice(before)
         .filter((s) => s.agent.name === 'Aria'),
     ).toHaveLength(0);
-    // done (or cancelled) dependencies let it go
+  }
+
+  /** A card that waits for an open dependency nobody builds: it is not investigated while the dependency is open. */
+  async function waitsOnOpenDependency() {
+    await team();
+    await q('DELETE FROM agents WHERE name=$1', ['Bea']); // nobody builds the dependency
+    const dep = await w.card({ title: 'dependency' });
+    const card = await w.card({ title: 'waits', designNeeded: true, dependencies: [dep.id] });
+    await noArchitectShift();
+    return { dep, card };
+  }
+
+  it('a card with an open dependency is not investigated until the dependency is done', async () => {
+    const { dep, card } = await waitsOnOpenDependency();
+    // a done dependency lets it go
+    await q(`UPDATE cards SET status='done', stage='done', merged_into_working_at=now() WHERE id=$1`, [
+      dep.id,
+    ]);
+    const start = await next('Aria');
+    expect(start.brief.card.id).toBe(card.id);
+  });
+
+  it('a cancelled dependency holds the card until the decision drops it', async () => {
+    const { dep, card } = await waitsOnOpenDependency();
     await ok(
       w.t.req('POST', `/api/cards/${dep.id}/cancel`, { cookie: cookie(), body: { reason: 'not needed' } }),
     );
+    // the card now waits for a decision, not for the dependency
+    const [item] = await q<{ id: string }>(
+      `SELECT id FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open'`,
+      [card.id, DEPENDENCY_CANCELLED_SUBKIND],
+    );
+    expect(item).toBeDefined();
+    await noArchitectShift();
+    // the decision 'drop' removes the dependency and lets it go
+    await ok(
+      w.t.req('POST', `/api/desk/${item!.id}/answer`, {
+        cookie: cookie(),
+        body: { optionId: 'drop', answer: 'Drop it and go on.', ledger: { scope: 'feature' } },
+      }),
+    );
+    expect(await q('SELECT 1 FROM card_dependencies WHERE card_id=$1', [card.id])).toHaveLength(0);
     const start = await next('Aria');
     expect(start.brief.card.id).toBe(card.id);
   });
@@ -738,6 +773,8 @@ describe('the architect reads the whole organization (read-only), others do not'
       claimableStages: [
         { workflowKey: '*', stageId: 'investigate*' },
         { workflowKey: 'code', stageId: 'planning' },
+        // architect v8 (code v9): reviews another architect's design
+        { workflowKey: 'code', stageId: 'design_review' },
       ],
     });
     expect(def.permissions).toMatchObject({

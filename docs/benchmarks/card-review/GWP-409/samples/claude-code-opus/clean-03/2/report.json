@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and orders:read for viewer, and the tests in test/handlers.test.ts:49-54 and test/accounts.test.ts:16-18 cover it. Please change only the commit message of 29cfc3c. Right now it is the card's markdown pasted in verbatim: the subject is '# Viewers can read the order list', and the body has '## Description' and an '## Acceptance criteria' checkbox list. Git's default cleanup treats lines starting with '#' as comments, so any later reword or rebase would silently drop the subject. It also breaks the repo's plain one-line style ('Initial import') and the rule that commit messages are a short plain description of the change. Amend it to something like 'Let viewers list and read their shop's orders' with no markdown and no checklist. Leave the code and tests as they are.",
+    "data": {
+      "score": 4,
+      "reasons": [
+        "broke_convention"
+      ],
+      "criteriaMissed": [
+        "Commit message must be a short plain description of the change"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis SHOP-338: Viewers can read the order list\n\n## Blast radius\n- `src/accounts/permissions.ts`: one-line change to the role table (`viewer` gains `orders:list`, `orders:read`).\n- The only callers that check these actions are `listOrders` (handlers.ts:52) and `getOrder` (handlers.ts:60). Grep shows no other use of `can()`/`requirePermission` or of these action strings in `src/`, so no other endpoint (exports, refund, reports) is opened up.\n- No data, migrations, or API shape changes. Permissions is an authorization area, so the server flags it as high risk by path anyway.\n\n## Failure scenarios\n- A viewer reads another shop's orders. Likelihood: very low. `requireShopAccess` runs before the permission check in both handlers, and `getOrder` also checks `order.shopId === shopId`. The new test covers the list case for a viewer from another shop.\n- A viewer changes data (refund). Likelihood: very low. `orders:refund` is not granted, and this is asserted in both test files.\n- Viewers see customer PII. `getOrder` returns the full order, including `customerName`. Impact: low. The card asks for this (\"read the orders\"), and it is the same body staff get.\n- Commit hygiene: the commit message is the card's markdown pasted in verbatim. Its subject is `# Viewers can read the order list`, and the body has `## Description` and an `## Acceptance criteria` checklist. Git's default cleanup mode treats lines starting with `#` as comments, so any later amend, reword or interactive rebase would silently drop the subject and headings. It also breaks the plain one-line style of the repo (`Initial import`) and the rule that commit messages are short plain descriptions of the change. Likelihood: certain (it is in the commit now). Impact: low, cosmetic or history only.\n\n## Verified (by reading)\n- Diff against 2eca5d2: 1 line in src, plus test additions only (no existing assertion edited or removed).\n- Handlers check order: shop access, then permission, then shop ownership of the order.\n- The new tests would fail if the role table change were reverted (viewer list/read would return 403).\n- Build evidence: `node --test test/*.test.ts`, 39/39 pass at 29cfc3c.\n\n## Unverified\n- `npm run typecheck` (tsc) is not in the build evidence. The change is type-trivial (valid `Action` literals), so the risk is negligible.\n- No test covers `getOrder` for a viewer from another shop. The path is identical to the existing `otherShop` owner test, so the gap is small.\n\n## Mitigations\n- Manual QA: as a viewer, list and open orders of their own shop; try a refund (expect 403); try another shop's list and order (expect 403); try the exports endpoint (expect 403).\n- Reword the commit to a plain one-line message.\n\nOverall risk: low for the code. Rated medium only because it widens authorization for a role.",
+      "qaFocus": "As a viewer: list and open orders of their own shop (200); refund an order (403); list/open another shop's orders (403); exports stay refused.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Accountants get a viewer account. They need to see the orders of their shop, but must not change anything.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "viewer role gains only orders:list and orders:read (src/accounts/permissions.ts:9); no write action (orders:refund) and no exports:read added."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Viewers can list and read the orders of their own shop",
+            "class": "required",
+            "verdict": "met",
+            "reason": "listOrders/getOrder require orders:list/orders:read, now granted to viewer; covered by test/handlers.test.ts:49-54 and test/accounts.test.ts:16-17."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Viewers still cannot refund",
+            "class": "required",
+            "verdict": "met",
+            "reason": "orders:refund not in viewer list; refundOrder 403 for viewer asserted in test/handlers.test.ts:58 and can() false in accounts.test.ts:15."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Users of another shop are still refused",
+            "class": "required",
+            "verdict": "met",
+            "reason": "requireShopAccess runs before requirePermission in every handler (unchanged); new test asserts a shop-b viewer gets 403 on shop-a list."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

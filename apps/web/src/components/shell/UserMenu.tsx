@@ -125,7 +125,7 @@ export function UserMenu({
           <DM.Separator className="my-1 h-px bg-line" />
           <DM.Item asChild>
             <Link
-              to="/settings"
+              to="/settings/account"
               onClick={onNavigate}
               className="flex min-h-9 items-center rounded-[6px] px-3 text-sm text-fg outline-none data-[highlighted]:bg-sunken"
             >

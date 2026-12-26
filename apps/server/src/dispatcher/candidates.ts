@@ -1,11 +1,36 @@
-import { POST_AS_CAPABILITY, READONLY_DESIGN_CAPABILITY } from '@aom/shared';
+import {
+  DESIGN_REVIEW_CAPABILITY,
+  DESIGN_REVIEW_STAGE,
+  POST_AS_CAPABILITY,
+  READONLY_DESIGN_CAPABILITY,
+} from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
-import { landedSql } from './dependencies.ts';
+import {
+  actsAsSql,
+  decisionHoldSql,
+  holdsAtStageSql,
+  landedSql,
+  orderRecheckDueSql,
+} from './dependencies.ts';
 import { projectHeldSql } from './project-hold.ts';
+import { stackDispatchSql, stackExemptSql } from './stack.ts';
 
 /** A runner that has not been heard from for this long counts as offline. */
 export const ONLINE_WINDOW_MS = 45_000;
+
+/**
+ * A free group holder whose workstation has not been heard from for longer than this no longer holds the group's queued
+ * build cards. Measured from `workstations.last_seen_at`: more than this releases, exactly this still holds.
+ */
+export const GROUP_HOLD_OFFLINE_GRACE_MS = 10 * 60_000;
+
+/**
+ * When a free holder's hold ends because its workstation `ws` is offline: last seen + the grace. NULL when the
+ * workstation was never seen (then the hold never applies to a free holder).
+ */
+export const holdReleaseAtSql = (ws: string): string =>
+  `(${ws}.last_seen_at + make_interval(secs => ${GROUP_HOLD_OFFLINE_GRACE_MS / 1000}))`;
 
 /** What the candidate query needs to know about an agent (docs/ARCHITECTURE.md section 9.3). */
 export interface AgentView {
@@ -147,7 +172,17 @@ export function eligibility(A: AgentRefs) {
         OR EXISTS (SELECT 1 FROM run_environments re
                     WHERE re.card_id = c.id AND re.purpose = 'test' AND re.verdict_at IS NULL AND re.state = 'healthy'
                       AND re.workstation_id = ${A.workstationId})))`,
-    vault: `(c.repo_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM vaults v WHERE ${vaultOfCard}) OR EXISTS (
+    // While a project's code is moving to a git host, no new shift is claimed: running cards finish their step, waiting
+    // cards pause until the move is moved or failed (nobody re-creates anything).
+    moveHold: `NOT EXISTS (SELECT 1 FROM repo_moves rm
+        WHERE rm.project_id = c.project_id AND rm.status IN ('waiting_for_team','moving'))`,
+    // Office work only (no files, no shell): such a workstation takes only cards with no repository, no worktree, no
+    // environment and no required capability (the business prepare stage). Code work is never dispatched there.
+    office: `(NOT EXISTS (SELECT 1 FROM workstations ow WHERE ow.id = ${A.workstationId} AND ow.mode = 'office')
+      OR (c.repo_id IS NULL AND c.worktree_card_id IS NULL AND st.environment = 'none' AND c.required_capabilities = '{}'))`,
+    // An office-only workstation holds no vault clone (no git, no files): its office cards work from the brief alone.
+    vault: `(c.repo_id IS NOT NULL OR EXISTS (SELECT 1 FROM workstations ow WHERE ow.id = ${A.workstationId} AND ow.mode = 'office')
+      OR NOT EXISTS (SELECT 1 FROM vaults v WHERE ${vaultOfCard}) OR EXISTS (
         SELECT 1 FROM vaults v JOIN workstation_vaults wv ON wv.vault_id = v.id AND wv.workstation_id = ${A.workstationId}
          WHERE ${vaultOfCard}))`,
     worktree: `(c.worktree_card_id IS NULL OR EXISTS (
@@ -164,10 +199,38 @@ const E = eligibility(PARAM_AGENT);
  * claim it: a large card reserved for a junior (small only) waited until the reservation expired while every free
  * builder was turned away.
  */
-const reserveHolderCanTake = (a: string): string =>
+export const reserveHolderCanTake = (a: string): string =>
   `(st.claim_role = 'builder' OR NOT (${a}.id = ANY (c.excluded_agent_ids)))
    AND (c.risk_tier IS NULL OR c.risk_tier = ANY (ARRAY(SELECT jsonb_array_elements_text(
          COALESCE(${a}.permissions->'riskTiers', '["small","large"]'::jsonb)))))`;
+
+/**
+ * Card affinity in force on card `c` at `now`: valid, and its agent is active, unpaused and may take the card. The
+ * affinity clause then decides alone who claims the card (it is more specific than a group reservation).
+ */
+export const affinityInForceSql = (now: string): string =>
+  `(c.affinity_agent_id IS NOT NULL AND c.affinity_until IS NOT NULL AND c.affinity_until > ${now}
+    AND EXISTS (SELECT 1 FROM agents aa WHERE aa.id = c.affinity_agent_id AND aa.status = 'active'
+                 AND aa.paused_at IS NULL AND ${reserveHolderCanTake('aa')}))`;
+
+/**
+ * The group reservation that holds build card `c` (stage `st`) for its holder at `now`: a `FROM`/`WHERE` body naming the
+ * reservation `g`, its holder `ga` and the holder's workstation `gws`. It holds while it is valid, the holder is active,
+ * unpaused and may take the card, and the holder is either building a card of the same group (whatever its workstation's
+ * state) or free (no open claim) with its workstation seen within `GROUP_HOLD_OFFLINE_GRACE_MS`. A holder busy outside
+ * the group, or free on a workstation not seen for longer than the grace (or never), does not hold it. Shared by the
+ * candidate query, the claim's hand-over guard, the cloud tick and the board's reservation notice, so they never disagree.
+ */
+export const groupHoldSql = (now: string): string => `card_groups g
+  JOIN agents ga ON ga.id = g.builder_agent_id AND ga.status = 'active' AND ga.paused_at IS NULL
+  LEFT JOIN workstations gws ON gws.id = ga.workstation_id
+ WHERE g.project_id = c.project_id AND g.group_id = c.group_id AND g.until > ${now}
+   AND ${reserveHolderCanTake('ga')}
+   AND (EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
+                 AND hc.id <> c.id AND hc.project_id = c.project_id AND hc.group_id = c.group_id)
+        OR (NOT EXISTS (SELECT 1 FROM cards hc WHERE hc.claimed_by_agent_id = ga.id AND hc.claim_id IS NOT NULL
+                         AND hc.id <> c.id)
+            AND ${holdReleaseAtSql('gws')} >= ${now}))`;
 
 /**
  * The builder who most recently worked card `c` at a build stage (its card shifts; a shift the runner turned away does
@@ -181,7 +244,7 @@ export const previousBuilderSql = (c: string): string => `COALESCE((
    ORDER BY s.started_at DESC, s.id DESC LIMIT 1), ${c}.original_builder_agent_id)`;
 
 const CANDIDATES_SQL = (cardFilter: string) => `
-SELECT c.id, c.stage, c.project_id,
+SELECT c.id, c.stage, c.project_id, c.model_override,
        CASE WHEN st.claim_role = 'builder' THEN ${previousBuilderSql('c')} END AS prev_builder_id
 FROM cards c
 JOIN projects p          ON p.id = c.project_id AND p.status = 'active'
@@ -198,9 +261,12 @@ WHERE c.status = 'queued'
   AND ${E.home}
   AND ${E.repo}
   AND ${E.env}
+  AND ${E.moveHold}
+  AND ${E.office}
   AND ${E.vault}
   AND ${E.worktree}
   AND ${E.envReady}
+  AND NOT EXISTS (SELECT 1 FROM suite_jobs sj WHERE sj.card_id = c.id AND sj.status IN ('waiting','running'))
   AND (p.max_concurrent_shifts IS NULL OR (SELECT count(*) FROM cards pc
         WHERE pc.project_id = c.project_id AND pc.claim_id IS NOT NULL) < p.max_concurrent_shifts)
   AND (c.retry_after IS NULL OR c.retry_after <= $9::timestamptz)
@@ -210,13 +276,14 @@ WHERE c.status = 'queued'
        OR c.affinity_agent_id = $1
        OR NOT EXISTS (SELECT 1 FROM agents aa WHERE aa.id = c.affinity_agent_id AND aa.status = 'active'
                        AND aa.paused_at IS NULL AND ${reserveHolderCanTake('aa')}))
-  -- Group builder affinity (lean team): the first builder of a group keeps the rest of its build cards, a hard clause, until it
-  -- is gone or paused or the assignment expired. Review, test and the other roles are not held back.
-  AND (c.group_id IS NULL OR ${stageRoleSql('c', 'st')} IS DISTINCT FROM 'builder' OR NOT EXISTS (
-        SELECT 1 FROM card_groups g JOIN agents ga ON ga.id = g.builder_agent_id AND ga.status = 'active' AND ga.paused_at IS NULL
-         WHERE g.project_id = c.project_id AND g.group_id = c.group_id AND g.until > $9::timestamptz
-           AND ${reserveHolderCanTake('ga')}
-           AND g.builder_agent_id <> $1))
+  -- Group reservation (lean team): the group's builder (the last one to claim one of its cards at a build stage) keeps its
+  -- queued build cards, a hard clause, while the reservation is valid, the builder is active, unpaused and may take the
+  -- card, and the builder is building a card of the same group, or is free with its workstation seen within the last
+  -- 10 minutes (groupHoldSql). A builder busy outside the group, or free and offline longer, holds nothing: any builder the other clauses allow may claim the card, and that claim moves the reservation (claim.ts).
+  -- A card affinity in force decides alone. Review, test and the other roles are not held back.
+  AND (c.group_id IS NULL OR ${stageRoleSql('c', 'st')} IS DISTINCT FROM 'builder'
+       OR ${affinityInForceSql('$9::timestamptz')}
+       OR NOT EXISTS (SELECT 1 FROM ${groupHoldSql('$9::timestamptz')} AND g.builder_agent_id <> $1))
   -- A project over its monthly budget or paused by an Owner/Admin starts nothing new (running shifts finish):
   -- dispatcher/project-hold.ts. This one query also guards the claim (isCandidate), so a claim for a paused project is refused.
   AND NOT ${projectHeldSql('p', '$9')}
@@ -228,10 +295,15 @@ WHERE c.status = 'queued'
            -- Order is a hard rule (Lean Team v3): at every stage except planning and design a card waits for its dependencies
            -- to have LANDED (done, cancelled or finalized with a merge: dependencies.ts). The design stage waits only while
            -- it would have to cut a card branch (no worktree yet), as before; the exception below keeps it going read-only.
+           -- dependencyHoldsStage (dependencies.ts) mirrors this rule for the board's verdict: change both together.
+           -- An 'only the order' dependency holds only at Finalize (holdsAtStageSql): the card is built ahead.
            AND c.stage <> 'planning'
+           AND ${holdsAtStageSql('d', 'c')}
            AND (c.stage NOT LIKE 'investigate%'
                 OR (c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL))
            AND NOT ${landedSql('dc')}
+           -- Build ahead on 'needs the code' (stack.ts): a card is built on the branch of a dependency that passed review.
+           AND NOT ${stackExemptSql('dc', 'c', '$6')}
            -- Except the architect's design stage (backlog #80): it may start without a card branch, in a read-only
            -- checkout of the working branch, on a runner that can do that. An investigation-only card has no later
            -- Build to carry its report, so it still waits.
@@ -239,13 +311,24 @@ WHERE c.status = 'queued'
                     AND c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL
                     AND EXISTS (SELECT 1 FROM workstation_capabilities wc
                                  WHERE wc.workstation_id = $6 AND '${READONLY_DESIGN_CAPABILITY}' = ANY (wc.capabilities))))
+  -- A card whose dependency was cancelled waits at every stage until Ada or the owner decides how it goes on, and while
+  -- its branch is rebuilt without that card's commit (dependency_decisions; dependencies.ts decisionHoldSql).
+  AND NOT ${decisionHoldSql('c')}
+  -- A card built on another card's branch (build ahead) never goes to Finalize, and works only while it is up to date
+  -- with that card's reviewed head (dispatcher/stack.ts).
+  AND ${stackDispatchSql('c')}
+  -- A card verified before an 'only the order' dependency landed goes back for its re-check (order-gate.ts), never to the merge.
+  AND NOT (c.stage = 'finalize' AND ${orderRecheckDueSql('c')})
+  -- A design review (code v9) goes only to runners whose CLI can report it (an older one has no aom design-review).
+  AND (c.stage <> '${DESIGN_REVIEW_STAGE}' OR EXISTS (SELECT 1 FROM workstation_capabilities wc
+                                     WHERE wc.workstation_id = $6 AND '${DESIGN_REVIEW_CAPABILITY}' = ANY (wc.capabilities)))
   -- A project that posts as an app goes only to runners that understand post-as (an older one would commit as the owner).
   AND (p.post_as IS NULL OR EXISTS (SELECT 1 FROM workstation_capabilities wc
                                      WHERE wc.workstation_id = $6 AND '${POST_AS_CAPABILITY}' = ANY (wc.capabilities)))
-  -- A design held until its dependencies land (assumption review pending) waits for all of them.
+  -- A design held until its dependencies land (assumption review pending) waits for all its 'needs the code' ones.
   AND NOT (COALESCE(c.design_review->>'state', '') = 'waiting' AND EXISTS (
         SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-         WHERE d.card_id = c.id AND NOT ${landedSql('dc')}))
+         WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')}))
   ${cardFilter}
 ORDER BY
   -- 0. cards this agent holds affinity to resume before any new work
@@ -299,7 +382,15 @@ export async function candidateCards(
    * account can run). Keeps the 5-card window from filling with cards that cannot start.
    */
   accounts?: { excludeProjectIds?: string[]; onlyProjectIds?: string[] },
-): Promise<Array<{ id: string; stage: string; project_id: string; prev_builder_id: string | null }>> {
+): Promise<
+  Array<{
+    id: string;
+    stage: string;
+    project_id: string;
+    prev_builder_id: string | null;
+    model_override?: { model: string; runtime?: string } | null;
+  }>
+> {
   const extra: unknown[] = [];
   let filter = '';
   if (accounts?.excludeProjectIds?.length) {

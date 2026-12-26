@@ -14,7 +14,7 @@ import { useOrg } from '../../api/queries/orgs.ts';
 import { packHireMessage, useHirePackTeam, usePackTeam } from '../../api/queries/pack-team.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
 import { hireSkills, PackAgentSkills } from '../agents/PackAgentSkills.tsx';
 import { type Access, ProjectAccessEditor } from '../agents/ProjectAccess.tsx';
 import { SeatOptions } from '../agents/SeatOptions.tsx';
@@ -31,6 +31,7 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 
 type TeamAgent = PackTeamResponse['agents'][number];
 
@@ -181,6 +182,26 @@ export function HirePackTeamDialog({
   const unsandboxed = !!station && effectiveRuntimes.some((r) => isRuntimeUnsandboxed(station.runtimes, r));
   const unsandboxedRuntime =
     effectiveRuntimes.find((r) => !!station && isRuntimeUnsandboxed(station.runtimes, r)) ?? '';
+  // path-limited edit: the first ticked agent (architect, writer) that lands on a runtime with no working write limit
+  const writeLimits = station
+    ? ticked.map((a) => {
+        const seatRole = roleOf(rowOf(a).seat);
+        const rt = runtime || seatRole?.defaultModel.runtime || 'claude-code';
+        return {
+          name: a.name,
+          ...writeLimitCheck(
+            station.runtimes,
+            rt,
+            seatRole ? { roleKey: seatRole.key, permissions: seatRole.permissions } : undefined,
+          ),
+        };
+      })
+    : [];
+  const writeLimitBlocked = writeLimits.find((w) => w.problem);
+  const writeLimit = {
+    problem: writeLimitBlocked ? `${writeLimitBlocked.name}: ${writeLimitBlocked.problem}` : null,
+    unknown: !writeLimitBlocked && writeLimits.some((w) => w.unknown),
+  };
   const needsAck = unsandboxed || serverWantsAck;
   const ackKey = `${station?.id}:${effectiveRuntimes.join(',')}`;
   const acked = ackedFor === ackKey;
@@ -202,6 +223,7 @@ export function HirePackTeamDialog({
     accessOk &&
     !overLimit &&
     (!needsAck || acked) &&
+    !writeLimit.problem &&
     (!big || confirmBig);
 
   const setAll = (pick: (a: TeamAgent) => boolean) =>
@@ -544,6 +566,7 @@ export function HirePackTeamDialog({
               canAny
               idPrefix="teamhire"
             />
+            <WriteLimitNotice {...writeLimit} testId="team-write-limit" />
             {needsAck && station && (
               <div className="flex flex-col gap-2" data-testid="team-unsandboxed">
                 <SandboxWarning testId="team-sandbox-warning" role="alert" lead="Warning:">

@@ -99,6 +99,11 @@ export interface DelegateCaller {
   identity?: { name: string; email: string } | null | undefined;
   /** The caller is set to ask before pack scripts: its delegates ask through the caller too. */
   packScriptsGated?: boolean | undefined;
+  /**
+   * The caller agent's TMPDIR. A running delegate holds it, so the agent's scratch folder (where the delegate may
+   * work) is not cleaned under it, also after the caller has ended.
+   */
+  agentTmp?: string | undefined;
 }
 
 export interface DelegateDeps {
@@ -246,6 +251,11 @@ export class DelegateRunner {
     this.log = deps.log ?? nullLogger;
   }
 
+  /** How many delegates of this caller run now. */
+  runningOf(callerId: string): number {
+    return this.running.get(callerId)?.size ?? 0;
+  }
+
   /** The caller ended (or was cancelled): its delegates stop and its count is forgotten. */
   endCaller(callerId: string, reason = 'caller ended'): void {
     for (const r of this.running.get(callerId) ?? []) {
@@ -390,9 +400,12 @@ export class DelegateRunner {
     const agentId = delegateId; // one private sandbox per delegate, removed at the end
     let tmp: string | undefined;
     let releaseTmp: (() => void) | undefined;
+    // the child may work in the caller agent's scratch folder and outlive the caller: it holds the agent's TMPDIR too
+    let releaseCallerTmp: (() => void) | undefined;
     let unlockWork: (() => void) | undefined;
     const timeoutMs = this.deps.timeoutMs ?? timeoutSec * 1000;
     try {
+      if (caller.agentTmp) releaseCallerTmp = holdAgentTmp({ tmp: caller.agentTmp });
       if (works) unlockWork = await this.lockWork(caller.work?.cwd ?? `scratch:${caller.id}`);
       const sandbox = await ensureSandbox(
         this.deps.paths,
@@ -401,6 +414,9 @@ export class DelegateRunner {
         works && caller.work && caller.identity
           ? { name: caller.identity.name, email: caller.identity.email }
           : await resolveCommitIdentity(this.deps.paths.root),
+        undefined,
+        // its own fresh private sandbox, wiped at the end: no one else uses its scratch
+        { keepScratchGit: false },
       );
       tmp = sandbox.tmp;
       releaseTmp = holdAgentTmp(sandbox);
@@ -529,6 +545,7 @@ export class DelegateRunner {
       credential?.revoke();
       unlockWork?.();
       releaseTmp?.();
+      releaseCallerTmp?.();
       if (tmp) await cleanAgentTmp(tmp).catch(() => 0);
       await wipeAgent(this.deps.paths, agentId).catch(() => undefined);
     }

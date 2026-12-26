@@ -1,0 +1,142 @@
+[
+  {
+    "path": "src/orders/invoice.ts",
+    "line": 51,
+    "severity": "high",
+    "title": "The sort change itself is correct and meets both criteria, but OrderStore.listOrders is shared.",
+    "body": "The sort change itself is correct and meets both criteria, but OrderStore.listOrders is shared. src/orders/invoice.ts:51-57 nextInvoiceNumber takes listOrders(shopId).filter(invoiced).at(-1) as the latest invoice, which assumed oldest-first. With newest-first it now picks the OLDEST invoiced order, so a shop with invoices 1 (Mar 1) and 2 (Mar 2) gets next number 2, a duplicate. No test covers it, so 38/38 stays green. Fix: make nextInvoiceNumber independent of list order (e.g. max invoiceNumber + 1) and add a unit test with 2+ invoiced orders. Also test/store.test.ts saves o2 (newer) before o1, so insertion order already equals newest-first and the test passes even without the sort; save them oldest-first so the test actually proves the descending sort."
+  },
+  {
+    "path": "test/store.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "The sort change itself is correct and meets both criteria, but OrderStore.listOrders is shared.",
+    "body": "The sort change itself is correct and meets both criteria, but OrderStore.listOrders is shared. src/orders/invoice.ts:51-57 nextInvoiceNumber takes listOrders(shopId).filter(invoiced).at(-1) as the latest invoice, which assumed oldest-first. With newest-first it now picks the OLDEST invoiced order, so a shop with invoices 1 (Mar 1) and 2 (Mar 2) gets next number 2, a duplicate. No test covers it, so 38/38 stays green. Fix: make nextInvoiceNumber independent of list order (e.g. max invoiceNumber + 1) and add a unit test with 2+ invoiced orders. Also test/store.test.ts saves o2 (newer) before o1, so insertion order already equals newest-first and the test passes even without the sort; save them oldest-first so the test actually proves the descending sort."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "No acceptance criterion missed; regression in invoice numbering outside the card",
+    "body": "No acceptance criterion missed; regression in invoice numbering outside the card"
+  },
+  {
+    "path": "src/orders/store.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Commit reviewed: 76cf319.",
+    "body": "Commit reviewed: 76cf319. Diff: `src/orders/store.ts` (sort direction + doc comment), `test/store.test.ts` (expected order + test name)."
+  },
+  {
+    "path": "test/store.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Commit reviewed: 76cf319.",
+    "body": "Commit reviewed: 76cf319. Diff: `src/orders/store.ts` (sort direction + doc comment), `test/store.test.ts` (expected order + test name)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`OrderStore.listOrders` is shared.",
+    "body": "`OrderStore.listOrders` is shared. It has two callers:"
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 53,
+    "severity": "low",
+    "title": "`src/api/handlers.ts:53` `listOrders` handler (the dashboard list).",
+    "body": "- `src/api/handlers.ts:53` `listOrders` handler (the dashboard list). This is the caller the card wants changed."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": 51,
+    "severity": "low",
+    "title": "`src/orders/invoice.ts:51-57` `nextInvoiceNumber`.",
+    "body": "- `src/orders/invoice.ts:51-57` `nextInvoiceNumber`. It relies on oldest-first order and takes `.at(-1)` as \"the latest invoice issued\". That is billing/invoicing data."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Duplicate invoice numbers (likely, high impact).** A shop has invoiced orders A (Mar 1, invoice 1) and B (Mar 2, invoi",
+    "body": "1. **Duplicate invoice numbers (likely, high impact).** A shop has invoiced orders A (Mar 1, invoice 1) and B (Mar 2, invoice 2). Before: listOrders gives [A, B], `.at(-1)` = B, next = 3. After: listOrders gives [B, A], `.at(-1)` = A, next = **2**, a duplicate of B's number. Once a shop has 2 or more invoiced orders, every next invoice number is wrong (it becomes oldest invoice + 1). Duplicate invoice numbers are a legal/accounting problem. No test covers `nextInvoiceNumber`, so the suite stays green (38/38)."
+  },
+  {
+    "path": "test/store.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "**Weak test (certain, low impact by itself).** In `test/store.test.ts` the orders are saved o2 (newer) then o1 (older).",
+    "body": "2. **Weak test (certain, low impact by itself).** In `test/store.test.ts` the orders are saved o2 (newer) then o1 (older). Map insertion order already gives ['o2','o1'], so the test would still pass if the sort were removed or broken. It does not prove the newest-first behaviour."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Equal `createdAt` values: order among ties follows insertion order (stable sort).",
+    "body": "3. Equal `createdAt` values: order among ties follows insertion order (stable sort). Same as before; no change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The descending comparator `b - a` is correct for newest first.",
+    "body": "- The descending comparator `b - a` is correct for newest first."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The shopId filter is unchanged, so other shops are still excluded; authorisation in the handler (`requireShopAccess`, `r",
+    "body": "- The shopId filter is unchanged, so other shops are still excluded; authorisation in the handler (`requireShopAccess`, `requirePermission`) is untouched."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Grepped `listOrders`, `invoiceNumber`, `nextInvoiceNumber`, `createdAt` across src/ and test/: only the two callers abov",
+    "body": "- Grepped `listOrders`, `invoiceNumber`, `nextInvoiceNumber`, `createdAt` across src/ and test/: only the two callers above. No test for invoice numbering."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: `node --test test/*.test.ts`, 38/38 pass (builder's run).",
+    "body": "- Build evidence: `node --test test/*.test.ts`, 38/38 pass (builder's run). I did not rerun it."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Whether `nextInvoiceNumber` is called from somewhere outside this repository (it is exported).",
+    "body": "- Whether `nextInvoiceNumber` is called from somewhere outside this repository (it is exported). Inside the repo nothing calls it yet, but it is live, exported billing logic."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Keep `nextInvoiceNumber` correct whatever the list order: e.g.",
+    "body": "- Keep `nextInvoiceNumber` correct whatever the list order: e.g. take the max `invoiceNumber` (`Math.max(0, ...numbers) + 1`) or use `.at(0)` / `.find` with the new order. Max is the most robust choice."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add a unit test for `nextInvoiceNumber` with two or more invoiced orders that would catch the duplicate.",
+    "body": "- Add a unit test for `nextInvoiceNumber` with two or more invoiced orders that would catch the duplicate."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Make the store test save orders oldest first (or mixed) so it fails without the descending sort.",
+    "body": "- Make the store test save orders oldest first (or mixed) so it fails without the descending sort."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**High** as submitted: a shared core method changed order and silently broke invoice numbering (billing), with no test c",
+    "body": "**High** as submitted: a shared core method changed order and silently broke invoice numbering (billing), with no test covering it. The fix is small and cheap."
+  }
+]

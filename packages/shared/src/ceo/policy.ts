@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementSchema } from './involvement-schema.ts';
 
 /**
  * The CEO agent's authority (docs/design/ceo-agent-v2.md section 3): every management action belongs to a class, the
@@ -26,8 +27,12 @@ export const ACTION_CLASSES = [
   'card.send_to_tester',
   'card.reprioritise',
   'card.cancel',
+  'card.approve_step',
   'card.create_via_ba',
   'card.specify',
+  'card.order',
+  'ci.fix_card',
+  'delivery.pin_bump',
   'backlog.manage',
   'pr.request_size_exception',
   'shift.stop',
@@ -43,15 +48,23 @@ export const ACTION_CLASSES = [
   'agent.scale',
   'hr.apply_recommendation',
   'devops.request',
+  'devops.ada_repair',
   'devops.approve',
+  'delivery.approve_recipe',
+  'deploy.release_test',
+  'definition.approve',
+  'card.finish_with_gap',
   'deploy.run',
   'order.invoke',
   'standing_order.propose',
   'standing_order.activate',
   'standing_order.retire',
   'message.agent',
+  'consult.agent',
   'notify.owner',
   'memory.write',
+  'document.file',
+  'document.approve',
 ] as const;
 export const ActionClass = z.enum(ACTION_CLASSES);
 export type ActionClass = z.infer<typeof ActionClass>;
@@ -81,8 +94,12 @@ export const CLASS_LABEL: Record<ActionClass, string> = {
   'card.send_to_tester': 'Send a card with a failed test back to the tester (E2E spec work)',
   'card.reprioritise': 'Change card priority',
   'card.cancel': 'Cancel a card',
+  'card.approve_step': 'Approve or send back a card at an approval step',
   'card.create_via_ba': 'Ask the BA to draft cards',
   'card.specify': 'Specify a draft card (the BA completes what is missing)',
+  'card.order': 'Set, change or remove the order between cards',
+  'ci.fix_card': 'File a fix card for red CI on the working branch',
+  'delivery.pin_bump': 'Move a submodule pin to the latest merge',
   'backlog.manage': 'Keep the project backlog: add, edit, flag, drop',
   'pr.request_size_exception': 'Ask the owner for a PR size exception',
   'shift.stop': 'Stop a shift or its running command',
@@ -98,15 +115,24 @@ export const CLASS_LABEL: Record<ActionClass, string> = {
   'agent.scale': 'Scale a role up or down',
   'hr.apply_recommendation': 'Apply an HR recommendation',
   'devops.request': 'Ask DevOps (non-destructive)',
+  'devops.ada_repair': 'Run a repair when DevOps is stuck, offline or the problem',
   'devops.approve': 'Approve DevOps actions',
+  'delivery.approve_recipe': 'Approve or reject a delivery recipe change',
+  'deploy.release_test': 'Release a waiting deploy to a test environment',
+  'definition.approve': 'Approve or reject a new role',
+  'card.finish_with_gap':
+    'Finish a card without a requirement (a real device or a check that runs elsewhere)',
   'deploy.run': 'Run a deploy through a delivery recipe',
   'order.invoke': 'Start a full-power turn for an owner-authorized standing order',
   'standing_order.propose': 'Propose a standing order',
   'standing_order.activate': 'Activate a standing order',
   'standing_order.retire': 'Retire a ledger entry',
   'message.agent': 'Message an agent',
+  'consult.agent': 'Ask an agent for advice (read-only consultation, no card)',
   'notify.owner': 'Notify the owner',
   'memory.write': 'Remember an owner rule',
+  'document.file': "File a document in a project's knowledge (vault)",
+  'document.approve': 'Approve documents the team files',
 };
 
 /** Owner-reserved: always `recommend` unless delegated per key. A delegation names the risk and is confirmed. */
@@ -178,6 +204,13 @@ export const CEO_LIMIT_FIELDS = {
     hint: 'A subject is one card, agent, project, desk item, backlog item, role, workstation, standing order, HR recommendation, shift or pull request. Actions you ask for in your own chat message do not count.',
   },
   maxWakesPerHour: { label: 'Wakes per hour', min: 1, max: 60, default: 12 },
+  maxReroutesPerTask: {
+    label: 'Re-routes per request',
+    min: 0,
+    max: 5,
+    default: 2,
+    hint: 'How many other ways Ada tries after the first one fails, before she reports to you.',
+  },
   budgetHeadroom: {
     label: 'Budget headroom for hires (0.1 to 1)',
     min: 0.1,
@@ -221,6 +254,7 @@ export const CeoLimitsSchema = z.object({
   maxMessagesPerAgentPerDay: intLimit('maxMessagesPerAgentPerDay'),
   maxActionsPerSubjectPerDay: intLimit('maxActionsPerSubjectPerDay'),
   maxWakesPerHour: intLimit('maxWakesPerHour'),
+  maxReroutesPerTask: intLimit('maxReroutesPerTask'),
   /** A hire or model-up is allowed only while the forecast month spend stays under this share of the budget. */
   budgetHeadroom: z
     .number({ error: rangeError('budgetHeadroom') })
@@ -245,6 +279,8 @@ export const CeoPolicySchema = z.object({
   delegated: z.array(OwnerReservedKey).default([]),
   minConfidence: z.number().min(0).max(1).default(0.75),
   limits: CeoLimitsSchema.default(DEFAULT_CEO_LIMITS),
+  /** How involved the owner wants to be (GW2-07). Absent (an existing organization) reads as Hands-on. */
+  involvement: InvolvementSchema.optional(),
 });
 export type CeoPolicy = z.infer<typeof CeoPolicySchema>;
 
@@ -266,8 +302,12 @@ export const DEFAULT_CEO_POLICY: CeoPolicy = {
     'card.send_to_tester': decide,
     'card.reprioritise': decide,
     'card.cancel': recommend,
+    'card.approve_step': recommend,
     'card.create_via_ba': decide,
     'card.specify': decide,
+    'card.order': recommend,
+    'ci.fix_card': decide,
+    'delivery.pin_bump': decide,
     'backlog.manage': decide,
     'pr.request_size_exception': decide,
     'shift.stop': decide,
@@ -283,15 +323,24 @@ export const DEFAULT_CEO_POLICY: CeoPolicy = {
     'agent.scale': decide,
     'hr.apply_recommendation': decide,
     'devops.request': decide,
+    // Owner's Card 71: Ada's own repair is hers to decide at Hands-off only (the level row in involvement.ts).
+    'devops.ada_repair': recommend,
     'devops.approve': recommend,
+    'delivery.approve_recipe': recommend,
+    'deploy.release_test': recommend,
+    'definition.approve': recommend,
+    'card.finish_with_gap': recommend,
     'deploy.run': decide,
     'order.invoke': decide,
     'standing_order.propose': decide,
     'standing_order.activate': recommend,
     'standing_order.retire': recommend,
     'message.agent': decide,
+    'consult.agent': decide,
     'notify.owner': decide,
     'memory.write': decide,
+    'document.file': decide,
+    'document.approve': recommend,
   },
   desk: {
     'question:*': 'decide',
@@ -388,21 +437,51 @@ export interface PolicyInput {
   untrustedOrigin?: boolean;
   /** The reserved key the subject belongs to (if any). */
   reservedKey?: OwnerReservedKey | null;
+  /**
+   * The action comes from a message of an organization API key: a reserved key is always a recommendation (a
+   * delegation to Ada or an order's `covers` is never a delegation to a key).
+   */
+  keyOrigin?: boolean;
   /** The class demands cited evidence (desk answers) and the gateway found none that exists. */
   evidenceMissing?: boolean;
   /** Desk mode for the item the action is about (answers, triage). */
   deskMode?: CeoMode | undefined;
   /** A limit of the policy is reached (text for the reason). */
   limitReached?: string | undefined;
+  /** "Go with your recommendations" applies to this call (the engine sets it; off for owner turns, force and recommendOnly). */
+  goWithRecommendations?: boolean | undefined;
+  /** The action cannot be undone (no inverse): never lifted (GW2-07 4.3). */
+  irreversible?: boolean | undefined;
+  /** A switch at "Ask me" keeps this for the owner: never lifted (the text names the switch). */
+  ownerKeeps?: string | null | undefined;
+  /** The owner corrected this kind of decision and the call does not cite the correction: never lifted (text for the reason). */
+  correctedUncited?: string | null | undefined;
 }
 
 export interface PolicyVerdict {
   verdict: 'allow' | 'recommend' | 'deny';
   reason: string;
-  cause?: 'mode' | 'reserved' | 'confidence' | 'evidence' | 'limit' | 'untrusted' | 'desk' | 'never';
+  cause?:
+    | 'mode'
+    | 'reserved'
+    | 'confidence'
+    | 'evidence'
+    | 'limit'
+    | 'untrusted'
+    | 'desk'
+    | 'never'
+    | 'owner_only';
   /** An owner turn: this recommendation is an inline confirmation card in the chat, answered by the Owner's session. */
   inline?: boolean;
+  /** The recommendation cause "Go with your recommendations" lifted (the decision is taken for the owner). */
+  lifted?: 'mode' | 'desk' | 'confidence' | 'evidence';
 }
+
+/** The only causes the switch lifts. `reserved`, `untrusted`, `limit` and `never` are never lifted. */
+export const LIFTABLE_CAUSES = ['mode', 'desk', 'confidence', 'evidence'] as const;
+type LiftableCause = (typeof LIFTABLE_CAUSES)[number];
+const isLiftable = (c: PolicyVerdict['cause']): c is LiftableCause =>
+  !!c && (LIFTABLE_CAUSES as readonly string[]).includes(c);
 
 /**
  * Causes that an owner turn turns into an inline confirmation (the owner is in the conversation). `evidence` and `limit` are
@@ -433,8 +512,30 @@ const UNTRUSTED_RECOMMEND: readonly string[] = [
   'order.invoke',
 ];
 
+export const GO_WITH_REASON = 'You asked me to go with my recommendations';
+
 export function evaluatePolicy(policy: CeoPolicy, cls: string, input: PolicyInput): PolicyVerdict {
-  const v = evaluateBase(policy, cls, input);
+  let v = evaluateBase(policy, cls, input);
+  if (
+    input.goWithRecommendations &&
+    input.origin?.kind !== 'owner' &&
+    v.verdict === 'recommend' &&
+    isLiftable(v.cause)
+  ) {
+    const blocker = input.irreversible
+      ? "this can't be undone"
+      : input.ownerKeeps
+        ? `you keep '${input.ownerKeeps}'`
+        : input.correctedUncited
+          ? `you corrected this kind of decision (${input.correctedUncited}), cite it to act`
+          : null;
+    if (blocker) {
+      v = { ...v, reason: `${v.reason}; go with your recommendations does not apply: ${blocker}` };
+    } else {
+      const w = evaluateBase(policy, cls, input, new Set(LIFTABLE_CAUSES));
+      v = w.verdict === 'allow' ? { verdict: 'allow', reason: GO_WITH_REASON, lifted: v.cause } : w;
+    }
+  }
   if (
     input.origin?.kind === 'owner' &&
     v.verdict === 'recommend' &&
@@ -445,7 +546,12 @@ export function evaluatePolicy(policy: CeoPolicy, cls: string, input: PolicyInpu
   return v;
 }
 
-function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): PolicyVerdict {
+function evaluateBase(
+  policy: CeoPolicy,
+  cls: string,
+  input: PolicyInput,
+  skip: ReadonlySet<string> = new Set(),
+): PolicyVerdict {
   if (isHardNever(cls))
     return {
       verdict: 'deny',
@@ -473,13 +579,13 @@ function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): Polic
         'the owner set this kind of item to never in the CEO policy (Settings, CEO, Policy). Only he can change that: say what you wanted and why, or let him do it in the UI',
       cause: 'never',
     };
-  if (mode === 'recommend')
+  if (mode === 'recommend' && !skip.has('mode'))
     return {
       verdict: 'recommend',
       reason: 'the policy gives this action as a recommendation',
       cause: 'mode',
     };
-  if (input.deskMode === 'recommend')
+  if (input.deskMode === 'recommend' && !skip.has('desk'))
     return {
       verdict: 'recommend',
       reason: 'the policy asks for a recommendation on this kind of item',
@@ -490,7 +596,10 @@ function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): Polic
     input.origin?.kind === 'order' &&
     !!input.reservedKey &&
     !!input.origin.covers?.includes(input.reservedKey);
-  if (input.reservedKey && !coveredByOrder && !policy.delegated.includes(input.reservedKey))
+  if (
+    input.reservedKey &&
+    (input.keyOrigin || (!coveredByOrder && !policy.delegated.includes(input.reservedKey)))
+  )
     return {
       verdict: 'recommend',
       reason: `owner-reserved: ${OWNER_RESERVED_LABEL[input.reservedKey]}`,
@@ -502,13 +611,13 @@ function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): Polic
       reason: 'triggered by outside text: recommended, not decided',
       cause: 'untrusted',
     };
-  if (input.confidence < policy.minConfidence)
+  if (input.confidence < policy.minConfidence && !skip.has('confidence'))
     return {
       verdict: 'recommend',
       reason: `confidence ${input.confidence.toFixed(2)} is below the threshold ${policy.minConfidence.toFixed(2)}`,
       cause: 'confidence',
     };
-  if (input.evidenceMissing)
+  if (input.evidenceMissing && !skip.has('evidence'))
     return {
       verdict: 'recommend',
       reason: 'no cited ledger entry or owner rule backs this decision',

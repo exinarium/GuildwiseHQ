@@ -1,4 +1,9 @@
-import type { ServerToRunnerOf } from '@aom/shared';
+import {
+  type DevopsWork,
+  devopsWorkProblem,
+  type RuntimeEnvironment,
+  type ServerToRunnerOf,
+} from '@aom/shared';
 import { isReadOnlyScan } from '../devops/requests.ts';
 import { type ApprovedRequest, type ApprovedRequests, c2Resume } from './approved-requests.ts';
 import {
@@ -19,7 +24,8 @@ type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
  * test). The server can ask, never choose: nothing here reads a server field as a grant.
  *
  * - no local grant: refused (unchanged);
- * - a read-only scan: runs as today in its own read-only sandbox (stricter than the box), no hold;
+ * - a read-only scan: no hold; on Claude Code in its own read-only sandbox (stricter than the box); on a runtime with
+ *   `devopsScanInBox` (opencode) in the inner box with the guard shell, refused when the box cannot start here;
  * - a hygiene request: the fixed routine (`gateHygiene`: run, or one local yes);
  * - a conflict request (C3): one local yes, as today; release prep: exactly as before;
  * - an exact job approved locally (R2; under a new request id only through the B1 guard), or its resume within C2:
@@ -58,6 +64,18 @@ export interface RouteDeps {
    * only when everything else already passed, so it is asked last). Absent: never (the job goes into the box).
    */
   crossRequestOk?: (requestId: string, agentId: string) => boolean;
+  /**
+   * GWP-563: the agent's runtime runs read-only scans in the runner's inner box (`devopsScanInBox`): such a scan needs the
+   * box to start here. Absent or false (Claude Code): the scan runs in its own sandbox, as before.
+   */
+  scanInBox?: boolean;
+  /** GWP-566: this runtime runs a DevOps release prep in the runner's outer box (Claude Code, opencode). */
+  prepInBox?: boolean;
+  /**
+   * GWP-566: why the box, though it starts here, cannot be narrowed for a release prep (Claude Code on macOS), or null.
+   * `guildwise-runner setup` does not change it, so the refusal names no fix command.
+   */
+  prepBoxMissing?: string | null;
 }
 
 /**
@@ -106,10 +124,37 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
   const input = devopsShiftInput(msg);
   const base = gateDevopsShift(policy, input, deps.granted);
   if (base.action === 'refuse') return refuse(base);
-  // only DevOps request shifts are boxed; release prep keeps its own guard and local yes
+  // GWP-566: a DevOps release prep runs only in the runner's box: refused when the box cannot start here, before any yes
+  if (msg.kind === 'release_prep' && msg.agent.isDevops && deps.prepInBox) {
+    if (deps.boxMissing)
+      return {
+        route: 'refuse',
+        reason: prepBoxBrokenText(deps.boxMissing),
+        blocked: {
+          cause: 'box',
+          missing: deps.boxMissing,
+          command: localCommand(runnerCli(policy), 'setup'),
+        },
+      };
+    if (deps.prepBoxMissing) return { route: 'refuse', reason: prepBoxNarrowText(deps.prepBoxMissing) };
+  }
+  // the other shifts keep their own guard and local yes; release prep after it (in the box, the adapter narrows it)
   if (msg.kind !== 'devops')
     return base.action === 'hold' ? { route: 'hold', decision: base } : { route: 'asBefore' };
-  if (isReadOnlyScan(msg)) return { route: 'scan' };
+  if (isReadOnlyScan(msg)) {
+    // GWP-563: a scan in the runner's box is refused when the box cannot start here: never run outside it, never held
+    if (deps.scanInBox && deps.boxMissing)
+      return {
+        route: 'refuse',
+        reason: boxBrokenText(deps.boxMissing),
+        blocked: {
+          cause: 'box',
+          missing: deps.boxMissing,
+          command: localCommand(runnerCli(policy), 'setup'),
+        },
+      };
+    return { route: 'scan' };
+  }
   const hygiene = msg.devops?.hygiene;
   if (hygiene)
     return {
@@ -169,6 +214,75 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
     return d.action === 'refuse' ? refuse(d) : { route: 'hold', decision: d };
   }
   return { route: 'box' };
+}
+
+/**
+ * GWP-443: the DevOps work a route starts (`devopsWorkProblem`), or null for none judged by runtime: a refusal starts nothing,
+ * and the tidy-up routine runs no AI session. A hold of a DevOps request runs outside the inner box once approved.
+ */
+export function devopsWorkOfRoute(route: DevopsRoute, msg: Pick<ShiftStartMsg, 'kind'>): DevopsWork | null {
+  switch (route.route) {
+    case 'refuse':
+    case 'hygiene':
+      return null;
+    case 'box':
+      return 'box';
+    case 'scan':
+      return 'scan';
+    case 'outside':
+      return 'outer';
+    case 'asBefore':
+      return 'prep';
+    case 'hold':
+      return msg.kind === 'devops' ? 'outer' : 'prep';
+  }
+}
+
+/**
+ * GWP-443: why the agent's runtime and model cannot do the work this route starts, naming the guarantee, or null. Checked
+ * before anything is held, so the owner is never asked for a yes the runtime would refuse at start.
+ */
+export function devopsRouteProblem(
+  route: DevopsRoute,
+  msg: Pick<ShiftStartMsg, 'kind'> & { agent: { runtime: string; model: string } },
+  /** GWP-519: why the guard shell cannot run here, from the agent's adapter (only read for work outside the inner box). */
+  guardShellMissing: string | null = null,
+  /** GWP-509: where the agent's runtime runs here (Codex: `harness` and, GWP-650, its version), from its adapter. */
+  env: Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> = {},
+): string | null {
+  const work = devopsWorkOfRoute(route, msg);
+  return work
+    ? devopsWorkProblem(msg.agent.runtime, msg.agent.model, work, {
+        ...env,
+        ...(guardShellMissing ? { guardShellMissing } : {}),
+      })
+    : null;
+}
+
+/**
+ * GWP-519: the one outer rule (work outside the inner box): the runtime and model rule plus this computer's guard shell
+ * (`guardShellMissing` from the agent's adapter; fail closed). Routing, the backstop and every box message read it.
+ */
+export function devopsOuterProblem(
+  msg: { agent: { runtime: string; model: string } },
+  guardShellMissing: string | null,
+  /** GWP-509: where the agent's runtime runs here (Codex: `harness` and, GWP-650, its version), from its adapter. */
+  env: Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> = {},
+): string | null {
+  return devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer', {
+    ...env,
+    ...(guardShellMissing ? { guardShellMissing } : {}),
+  });
+}
+
+/** GWP-566: why a release prep is refused where the runner's box cannot start (it never runs outside the box). */
+export function prepBoxBrokenText(reason: string): string {
+  return `Release prep runs only in the runner's safety box, which cannot start on this computer: ${reason}. Nothing was run. Fix it, then run \`guildwise-runner setup\` again.`;
+}
+
+/** GWP-566: why a release prep is refused where the box starts but cannot be narrowed for it (macOS, for now). */
+export function prepBoxNarrowText(reason: string): string {
+  return `Release prep cannot run on this computer: ${reason}. Nothing was run. Run it from a Linux or WSL2 workstation.`;
 }
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */

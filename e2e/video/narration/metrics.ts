@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Metrics in the sidebar. Pick a range of seven, fourteen, thirty or ninety days, and narrow it to one project, or keep all projects.',
+        text: 'Open Metrics from Settings, under More pages. Pick a range of seven, fourteen, thirty or ninety days, and narrow it to one project, or keep all projects.',
       },
     ],
   },

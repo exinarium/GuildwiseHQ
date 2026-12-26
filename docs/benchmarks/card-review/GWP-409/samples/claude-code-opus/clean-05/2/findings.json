@@ -1,0 +1,135 @@
+[
+  {
+    "path": "src/orders/cart.ts",
+    "line": 34,
+    "severity": "high",
+    "title": "The implementation in src/orders/cart.ts:34-36 is correct.",
+    "body": "The implementation in src/orders/cart.ts:34-36 is correct. The problem is the test: in test/cart.test.ts:28-34 the test adds MUG-01 twice, and addLine merges those into one line (cart.ts:28-30). So the cart never holds more than one line and the 'all lines' criterion is never tested. An implementation that only reads the first line would still pass. Fix: add a case with at least two distinct lines, for example build the cart directly as { currency: 'EUR', lines: [{ sku: 'A', quantity: 2 }, { sku: 'B', quantity: 3 }] } and expect 5, or add a second active EUR product to the test catalogue. Keep the empty-cart assertion. Minor: the commit subject is '# Show the number of items in the cart' followed by the pasted ticket text and checklist. Please use a short plain description instead."
+  },
+  {
+    "path": "test/cart.test.ts",
+    "line": 28,
+    "severity": "high",
+    "title": "The implementation in src/orders/cart.ts:34-36 is correct.",
+    "body": "The implementation in src/orders/cart.ts:34-36 is correct. The problem is the test: in test/cart.test.ts:28-34 the test adds MUG-01 twice, and addLine merges those into one line (cart.ts:28-30). So the cart never holds more than one line and the 'all lines' criterion is never tested. An implementation that only reads the first line would still pass. Fix: add a case with at least two distinct lines, for example build the cart directly as { currency: 'EUR', lines: [{ sku: 'A', quantity: 2 }, { sku: 'B', quantity: 3 }] } and expect 5, or add a second active EUR product to the test catalogue. Keep the empty-cart assertion. Minor: the commit subject is '# Show the number of items in the cart' followed by the pasted ticket text and checklist. Please use a short plain description instead."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "cartItemCount adds up the quantities of all lines",
+    "body": "cartItemCount adds up the quantities of all lines"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "cartItemCount adds up the quantities of all lines: Implementation is correct, but the test only ever has one cart line (",
+    "body": "cartItemCount adds up the quantities of all lines: Implementation is correct, but the test only ever has one cart line (the second MUG-01 add merges into the first), so summing across lines is untested; a first-line-only implementation would pass."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 34,
+    "severity": "low",
+    "title": "Adds one new exported pure function `cartItemCount(cart)` in `src/orders/cart.ts:34-36`.",
+    "body": "- Adds one new exported pure function `cartItemCount(cart)` in `src/orders/cart.ts:34-36`. No existing function changed."
+  },
+  {
+    "path": "test/cart.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "No callers yet in `src/` (grep for `cartItemCount` finds only the definition and `test/cart.test.ts`).",
+    "body": "- No callers yet in `src/` (grep for `cartItemCount` finds only the definition and `test/cart.test.ts`). The till UI does not use it in this change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No data, persistence, API, security or config touched.",
+    "body": "- No data, persistence, API, security or config touched. No other module affected."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 28,
+    "severity": "low",
+    "title": "A later change to the helper (for example counting only the first line, or counting lines instead of quantities) would n",
+    "body": "- A later change to the helper (for example counting only the first line, or counting lines instead of quantities) would not be caught by the new test, because the test cart only ever holds one line: `addLine` merges the second `MUG-01` add into the first line (`cart.ts:28-30`). Likelihood: low today, medium over time. Impact: low (wrong badge number on the cart icon)."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 23,
+    "severity": "low",
+    "title": "Non-integer or negative quantities: `addLine` refuses them (`cart.ts:23`), so the sum stays a non-negative integer for c",
+    "body": "- Non-integer or negative quantities: `addLine` refuses them (`cart.ts:23`), so the sum stays a non-negative integer for carts built through `addLine`. Carts built by hand are not validated; same as `cartTotal`. Likelihood low, impact low."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Very large carts: O(n) reduce, no concern.",
+    "body": "- Very large carts: O(n) reduce, no concern."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Implementation sums `line.quantity` over all `cart.lines` with initial value 0, so an empty cart returns 0 and multi-lin",
+    "body": "- Implementation sums `line.quantity` over all `cart.lines` with initial value 0, so an empty cart returns 0 and multi-line carts return the sum. Correct."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": 45,
+    "severity": "low",
+    "title": "Style matches the module (exported function, `reduce` already used in `invoice.ts:45-46`).",
+    "body": "- Style matches the module (exported function, `reduce` already used in `invoice.ts:45-46`)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test file: the new test checks the empty cart (0) and a single merged line (3).",
+    "body": "- Test file: the new test checks the empty cart (0) and a single merged line (3). It never builds a cart with two or more lines; the test catalogue has only one active EUR product (`MUG-01`)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: `node --test test/*.test.ts`, 39 pass, 0 fail at 4c46c79 (builder evidence; not re-run).",
+    "body": "- Build evidence: `node --test test/*.test.ts`, 39 pass, 0 fail at 4c46c79 (builder evidence; not re-run)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Commit message subject is `# Show the number of items in the cart` followed by the pasted ticket text and an unchecked a",
+    "body": "- Commit message subject is `# Show the number of items in the cart` followed by the pasted ticket text and an unchecked acceptance checklist; not a short plain description."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Nothing material; tests not re-run by the reviewer (by design).",
+    "body": "- Nothing material; tests not re-run by the reviewer (by design)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add a test with at least two distinct lines (add a second active EUR product to the test catalogue, or build the cart li",
+    "body": "- Add a test with at least two distinct lines (add a second active EUR product to the test catalogue, or build the cart literal directly, e.g. `{ currency: 'EUR', lines: [{ sku: 'A', quantity: 2 }, { sku: 'B', quantity: 3 }] }` -> 5)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Manual QA: none needed beyond the unit test; there is no UI wiring in this change.",
+    "body": "- Manual QA: none needed beyond the unit test; there is no UI wiring in this change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "low",
+    "body": "low"
+  }
+]

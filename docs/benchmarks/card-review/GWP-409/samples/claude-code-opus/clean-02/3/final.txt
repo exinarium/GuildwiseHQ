@@ -1,0 +1,13 @@
+I approved SHOP-319 with a score of 5 and low risk. I did not rebuild or rerun the tests; I relied on the builder's evidence, which shows 39 of 39 passing.
+
+- **Name or SKU match:** met. In `src/catalog/search.ts:19`, search still matches names that contain the query and now also matches SKUs that start with it. The query is trimmed first, and both checks ignore case.
+- **Empty query:** met. An empty query still returns every active product. The inactive-product filter runs before the query check and is unchanged, and the existing test for this still covers it.
+- **Tests:** the new test `searches SKUs by prefix` checks that upper and lower case both match, that spaces around the query are ignored, and that results stay sorted by name. It also checks that `-01` matches nothing, so it would fail if SKUs were matched anywhere in the string instead of only at the start. No existing tests were changed.
+- **Who else is affected:** only the tests call `searchProducts`. The API looks products up with `findBySku`, which this change doesn't touch. There is no data, API or config change.
+
+**Minor points that didn't block approval:**
+- A product with no SKU would make search throw. The SKU is a required text field on every product, so only malformed data could cause this, and product names already carry the same risk.
+- A query like "TEA 01" won't find "TEA-01", because spaces and dashes aren't treated as the same. The card didn't ask for that.
+- The commit message is the card text pasted in as markdown, starting with `# Search products…`. It doesn't affect the code.
+
+The checklist is in `checklist-SHOP-319.json` and the risk analysis in `risk-SHOP-319.md`, both in my scratch directory.

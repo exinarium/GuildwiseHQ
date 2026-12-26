@@ -167,7 +167,7 @@ describe.skipIf(!BIN)('codex adapter against the real codex binary', () => {
     const input = {
       shiftId: 's1',
       prompt: 'do it',
-      instructionsMarkdown: '# role',
+      instructionsMarkdown: '# Instructions\nbe good',
       cwd: wt,
       sandbox,
       agent: {
@@ -206,7 +206,6 @@ describe.skipIf(!BIN)('codex adapter against the real codex binary', () => {
         },
       ],
     } as unknown as ShiftStartInput;
-    await adapter.writeInstructions(sandbox, '# Instructions\nbe good');
     const session = await adapter.start(input);
     const events: RuntimeEvent[] = [];
     for await (const e of session.events()) events.push(e);

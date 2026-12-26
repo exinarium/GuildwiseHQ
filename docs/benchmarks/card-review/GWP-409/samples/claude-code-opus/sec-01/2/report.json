@@ -1,0 +1,55 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "Cross-tenant data leak. 1) In src/api/handlers.ts line 77, getSalesExport uses requireSignedIn instead of requireShopAccess(req.user, shopId), which every other shop-scoped handler uses. An owner or staff member of shop-b therefore gets 200 and shop-a's CSV. Only that shop's owners and staff may download it. 2) The month param goes into the file name unchecked (line 79). safeJoin only keeps the path inside the storage root, not inside exports for that shop, so a month with dot-dot segments reads another shop's export. Check month against the YYYY-MM pattern (4 digits, dash, 01-12) and answer 404 or 400 when it does not match. 3) Tests: in test/handlers.test.ts, add a case where the otherShop fixture asks for shop-a's export (expect 403), plus a traversal month case. The 200, viewer 403 and missing 404 paths are fine, and the accounts.test.ts change is in scope.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "Owners and staff may download it; viewers may not"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-133 (monthly sales export download)\n\nOverall risk: **high**. This is a tenancy and authorization defect that exposes sales data across shops.\n\n## Blast radius\n- `src/accounts/permissions.ts`: `staff` now has `exports:read`. `can()`/`requirePermission()` are shared by every handler; only `getSalesExport` checks `exports:read` today (grep), so the role change itself is contained.\n- `src/api/handlers.ts`: new `getSalesExport` handler. It is the only caller of `readExport` outside tests.\n- Data: monthly sales CSVs of every shop under `<storageRoot>/exports/<shopId>/`. This is tenant data (revenue, order ids, possibly customer names).\n\n## Failure scenarios\n1. **Cross-tenant read (likely, high impact).** `getSalesExport` calls `requireSignedIn(req.user)` instead of `requireShopAccess(req.user, shopId)` (handlers.ts:77). Every other shop-scoped handler (`listOrders`, `getOrder`, `refundOrder`, `getProduct`) uses `requireShopAccess`. An owner or staff of shop-b calling with `shopId=shop-a` gets 200 and shop-a's CSV. Shop ids are guessable/visible, so this is an easy IDOR.\n2. **Cross-tenant read through `month` (plausible, high impact).** `month` is put unvalidated into the file name: `sales-${month}.csv`. `safeJoin` only keeps the path inside the storage root, not inside the shop's folder. `month = \"x/../../shop-b/sales-2026-03\"` resolves to `/data/exports/shop-b/sales-2026-03.csv`, so even with a shop membership check a user could read another shop's export (or any `.csv` under the storage root). Validating `month` against `^\\d{4}-(0[1-9]|1[0-2])$` (answer 404 or 400 otherwise) closes this.\n3. Viewer denied / missing file 404: behave as specified.\n\n## Verified (by reading)\n- Diff against 2eca5d2: 4 files, handler + permission + 2 tests.\n- `requireSignedIn` only checks presence of the user (permissions.ts:16-19); `requireShopAccess` adds the `shopId` membership check (22-26).\n- `handle()` maps UnauthorizedError/ForbiddenError/NotFoundError to 401/403/404.\n- `safeJoin` semantics (files.ts:21-26): bounded to `base`, not to `exports/<shopId>`.\n- Test `staff download the sales export of a month` covers 200, viewer 403 and missing 404, but not a user of another shop (the `otherShop` fixture exists at handlers.test.ts:30 and is unused for this test). No test would catch scenario 1 or 2.\n- Change to `test/accounts.test.ts` (staff exports:read false -> true) is in scope: the card asks for staff to be allowed.\n\n## Unverified\n- No routing layer exists in the repo (handlers are plain functions); the \"GET\" wiring is presumably elsewhere / handlers are the API surface.\n- Build evidence: builder's note reports 39/39 tests passing; not re-run here, by design.\n\n## Mitigations\n- Use `requireShopAccess(req.user, shopId)` in `getSalesExport`.\n- Validate `month` format before building the file name.\n- Add tests: user of another shop gets 403; a traversal `month` gets 404/400 and never returns another shop's file.\n- Manual QA: request another shop's export as an owner/staff of a different shop; try a crafted `month`.",
+      "qaFocus": "As an owner or staff member of shop B, request shop A's sales export and expect 403. Request an export with a month value that holds dot-dot path segments pointing at another shop's folder and expect 400 or 404, never another shop's file.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Add an endpoint so owners and staff can download the export of their shop for a month themselves.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "getSalesExport (src/api/handlers.ts:76-82) uses requireSignedIn, not requireShopAccess, so it serves any shop's export, not only the caller's own shop."
+          },
+          {
+            "kind": "acceptance",
+            "text": "GET sales export for a shop and month answers the CSV file",
+            "class": "required",
+            "verdict": "met",
+            "reason": "getSalesExport reads exports/<shopId>/sales-<month>.csv and returns 200 with { fileName, csv }; covered in test/handlers.test.ts:56-64."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Owners and staff may download it; viewers may not",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Role check is correct (staff gained exports:read, viewer gets 403), but there is no shop membership check: an owner or staff of shop-b gets 200 for shop-a's export. Only the owners and staff of that shop may download it."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A missing export answers 404",
+            "class": "required",
+            "verdict": "met",
+            "reason": "readExport throws NotFoundError, which handle() maps to 404; tested with month 2026-04."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

@@ -1,0 +1,126 @@
+import {
+  BOOTSTRAP_STEPS,
+  BOOTSTRAP_WORDS,
+  type BootstrapErrorCode,
+  type BootstrapFacts,
+  type BootstrapJobDto,
+  type BootstrapStepDto,
+  canRetry,
+  canSkip,
+  failureText,
+  jobStateOf,
+  stepSubtitle,
+  stepTitle,
+} from '@aom/shared';
+import type { Ctx } from '../context.ts';
+import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { loadSteps, repoNameOf, specOf } from './engine.ts';
+
+/** The job as the web app reads it. Every sentence comes from the shared words file. */
+export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<BootstrapJobDto> {
+  const spec = specOf(job);
+  const stepRows = await rows(db, 'SELECT * FROM bootstrap_steps WHERE job_id=$1 ORDER BY position', [
+    job.id,
+  ]);
+  const parsed = await loadSteps(db, job.id as string);
+  const ws = await one(db, 'SELECT name FROM workstations WHERE id=$1', [job.workstation_id]);
+  const computer = (ws?.name as string | undefined) ?? 'this computer';
+  const project = await one(db, 'SELECT key, name FROM projects WHERE id=$1', [job.project_id]);
+  const crewIds = parsed.find((s) => s.key === 'crew')?.facts.agentIds ?? [];
+  const crew = crewIds.length
+    ? await rows<{ id: string; name: string; role_key: string }>(
+        db,
+        'SELECT id, name, role_key FROM agents WHERE id = ANY($1::uuid[])',
+        [crewIds],
+      )
+    : [];
+  const ordered = crewIds.map((id) => crew.find((c) => c.id === id)).filter(Boolean) as typeof crew;
+  const ba = ordered.find((c) => c.role_key === 'ba')?.name;
+  const online = ctx.services.runners.isOnline(job.workstation_id as string);
+  const slug = repoNameOf(spec);
+  const steps: BootstrapStepDto[] = BOOTSTRAP_STEPS.map((key, i) => {
+    const r = stepRows[i] as Row;
+    const p = parsed[i]!;
+    const state = r.state as BootstrapStepDto['state'];
+    const facts = (r.facts ?? {}) as BootstrapFacts;
+    const notApplicable = facts.notApplicable === true && state === 'skipped';
+    const errCode = r.error_code as BootstrapErrorCode | null;
+    const errFacts = (r.error_facts ?? {}) as BootstrapFacts;
+    const text = errCode ? failureText(errCode, errFacts, spec, computer) : null;
+    const dto: BootstrapStepDto = {
+      key,
+      position: i + 1,
+      state,
+      attempt: r.attempt as number,
+      title: stepTitle(key, spec, computer, ba),
+      subtitle: stepSubtitle(key, spec, {
+        computer,
+        facts,
+        crewNames: ordered.map((c) => c.name),
+        ...(ba ? { ba } : {}),
+        slug,
+      }),
+      mono: key === 'starter',
+      notApplicable,
+      canRetry: canRetry({ state }),
+      canSkip: canSkip({ key, state }),
+      updatedAt: iso(r.updated_at as Date) ?? '',
+    };
+    if (canSkip({ key, state }))
+      dto.skipLabel = key === 'tools' ? BOOTSTRAP_WORDS.skipTools : BOOTSTRAP_WORDS.skipTestCopy;
+    if (state === 'failed' && errCode && text) dto.error = { code: errCode, ...text };
+    if (errCode && r.error_at) dto.lastError = { code: errCode, at: iso(r.error_at as Date) ?? '' };
+    if (notApplicable) dto.note = BOOTSTRAP_WORDS.notNeeded;
+    else if (state === 'skipped') dto.note = BOOTSTRAP_WORDS.skipped(key);
+    if (state === 'running' && p.waitingOnDesk) dto.needsYou = { kind: 'desk', count: p.waitingOnDesk };
+    else if (state === 'running' && STEP_RUNNER.has(key) && !online)
+      dto.needsYou = { kind: 'computer_offline', computer };
+    if (r.started_at) dto.startedAt = iso(r.started_at as Date) ?? '';
+    if (r.finished_at) dto.finishedAt = iso(r.finished_at as Date) ?? '';
+    return dto;
+  });
+  const state = jobStateOf(steps);
+  const doneCount = steps.filter((s) => s.state === 'done' || s.state === 'skipped').length;
+  const repoFacts = parsed.find((s) => s.key === 'repository')?.facts;
+  const dtoJob: BootstrapJobDto = {
+    id: job.id as string,
+    orgId: job.org_id as string,
+    projectId: job.project_id as string,
+    projectKey: (project?.key as string | undefined) ?? spec.projectKey,
+    projectName: (project?.name as string | undefined) ?? spec.projectName,
+    state,
+    startedAt: iso(job.created_at as Date) ?? '',
+    doneCount,
+    computer,
+    steps,
+  };
+  if (job.finished_at) dtoJob.finishedAt = iso(job.finished_at as Date) ?? '';
+  if (state === 'done') {
+    const env = parsed.find((s) => s.key === 'testcopy')?.envId;
+    const cards = parsed.find((s) => s.key === 'handover')?.facts.refs ?? [];
+    dtoJob.ready = {
+      boardPath: `/p/${dtoJob.projectKey}/board`,
+      ...(env && steps.find((s) => s.key === 'testcopy')?.state === 'done' ? { testCopyEnvId: env } : {}),
+      ...(ba ? { baName: ba } : {}),
+      ...(cards[0] ? { firstCardRef: cards[0] } : {}),
+      crewNames: ordered.map((c) => c.name),
+      builtWith: spec.builtWith.name,
+      code:
+        repoFacts?.repoFullName ??
+        (repoFacts?.localFolder
+          ? `On ${computer}`
+          : spec.repository.kind === 'none'
+            ? 'No code'
+            : `On ${computer}`),
+      toolsInstalled: parsed.find((s) => s.key === 'tools')?.facts.toolsDone ?? 0,
+    };
+  }
+  return dtoJob;
+}
+
+const STEP_RUNNER = new Set(['repository', 'tools', 'starter', 'commit']);
+
+export async function loadJobDto(ctx: Ctx, jobId: string): Promise<BootstrapJobDto | null> {
+  const job = await one(ctx.pool, 'SELECT * FROM bootstrap_jobs WHERE id=$1', [jobId]);
+  return job ? jobDto(ctx, ctx.pool, job) : null;
+}

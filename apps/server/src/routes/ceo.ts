@@ -2,23 +2,28 @@ import { randomUUID } from 'node:crypto';
 import {
   AnswerPermissionRequestSchema,
   AskIdParamsSchema,
+  applyInvolvement,
   CeoActionsQuerySchema,
   CeoChatResponseSchema,
   CeoIdParamsSchema,
   CeoTopicAcceptSchema,
   CeoTopicCheckSchema,
   CeoTopicRejectSchema,
+  ChooseFirstInvolvementRequestSchema,
   ConfirmTurnRequestSchema,
   CorrectCeoRequestSchema,
+  CorrectionOfferQuerySchema,
   CreateCeoMemoryRequestSchema,
   CreateCeoTaskRequestSchema,
   DEFAULT_CEO_POLICY,
   EditCorrectionRequestSchema,
+  involvementOf,
   MoveCeoRequestSchema,
   PatchCeoMemoryRequestSchema,
   PatchCeoTaskRequestSchema,
   PauseCeoRequestSchema,
   QueuedTurnDecisionSchema,
+  ResetCeoPolicyRequestSchema,
   ResolveRepeatRequestSchema,
   SetThreadModelRequestSchema,
   streamId,
@@ -36,8 +41,10 @@ import {
   updateCeoPolicy,
   updateCeoSettings,
 } from '../ceo/commands.ts';
+import { correctionOffer } from '../ceo/compensation.ts';
 import { editCorrection, listCorrections, recordCorrection, redoCorrection } from '../ceo/corrections.ts';
 import { ceoChatThread, moveCeo, newCeoChatThread } from '../ceo/home.ts';
+import { chooseFirstInvolvement } from '../ceo/involvement-setup.ts';
 import { listOpenRepeats } from '../ceo/jobs.ts';
 import {
   addOwnerRule,
@@ -94,7 +101,13 @@ export function ceoRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       const c = await loadCeo(ctx.pool, a.orgId);
       if (!c) throw notFound('this organization has no CEO');
-      return { policy: c.policy, defaults: DEFAULT_CEO_POLICY, canEdit: a.role === 'owner' };
+      return {
+        policy: c.policy,
+        defaults: DEFAULT_CEO_POLICY,
+        canEdit: a.role === 'owner',
+        involvement: involvementOf(c.policy),
+        effective: c.effectivePolicy,
+      };
     });
 
     app.put('/api/ceo/policy', { schema: { body: UpdateCeoPolicyRequestSchema } }, async (req) => {
@@ -103,17 +116,44 @@ export function ceoRoutes(ctx: Ctx) {
         ...(req.body.confirmDelegation ? { confirmDelegation: true } : {}),
         ...(req.body.note ? { note: req.body.note } : {}),
       });
-      return { policy, defaults: DEFAULT_CEO_POLICY, canEdit: true };
-    });
-
-    app.post('/api/ceo/policy/reset', async (req) => {
-      const a = await owner(req);
       return {
-        policy: await resetCeoPolicy(ctx, a.session.user, a.orgId),
+        policy,
         defaults: DEFAULT_CEO_POLICY,
         canEdit: true,
+        involvement: involvementOf(policy),
+        effective: applyInvolvement(policy),
       };
     });
+
+    app.post(
+      '/api/ceo/policy/reset',
+      { schema: { body: ResetCeoPolicyRequestSchema.nullish() } },
+      async (req) => {
+        const a = await owner(req);
+        const policy = await resetCeoPolicy(
+          ctx,
+          a.session.user,
+          a.orgId,
+          req.body?.confirmDelegation === false ? { confirmDelegation: false } : {},
+        );
+        return {
+          policy,
+          defaults: DEFAULT_CEO_POLICY,
+          canEdit: true,
+          involvement: involvementOf(policy),
+          effective: applyInvolvement(policy),
+        };
+      },
+    );
+
+    app.post(
+      '/api/ceo/involvement/first',
+      { schema: { body: ChooseFirstInvolvementRequestSchema } },
+      async (req) => {
+        const a = await owner(req);
+        return chooseFirstInvolvement(ctx, a.session.user.id, a.orgId, req.body);
+      },
+    );
 
     app.post('/api/ceo/pause', { schema: { body: PauseCeoRequestSchema.optional() } }, async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });
@@ -231,6 +271,16 @@ export function ceoRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       return recordCorrection(ctx, a.session.user, a.orgId, req.body);
     });
+
+    // The way back on offer for a decision that cannot be undone, looked up when the correction dialog opens.
+    app.get(
+      '/api/ceo/corrections/offer',
+      { schema: { querystring: CorrectionOfferQuerySchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        return { offer: await correctionOffer(ctx.pool, a.orgId, req.query) };
+      },
+    );
 
     app.get('/api/ceo/corrections', async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });
@@ -356,9 +406,21 @@ export function ceoRoutes(ctx: Ctx) {
     app.get('/api/ceo/memories', async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       // Admins see that memories exist, never their content (owner decision Q5).
-      const list = await listMemories(ctx, a.orgId, { includeRetired: true });
+      const kind = (req.query as { kind?: string } | undefined)?.kind;
+      const list = await listMemories(ctx, a.orgId, {
+        includeRetired: true,
+        ...(kind === 'decision' ? { kind } : {}),
+      });
       return {
-        memories: a.role === 'owner' ? list : list.map((m) => ({ ...m, text: '', quote: '' })),
+        memories:
+          a.role === 'owner'
+            ? list
+            : list.map((m) => ({
+                ...m,
+                text: '',
+                quote: '',
+                ...(m.corrections ? { corrections: m.corrections.map((c) => ({ ...c, rule: '' })) } : {}),
+              })),
         canView: a.role === 'owner',
       };
     });

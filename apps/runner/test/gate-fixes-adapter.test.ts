@@ -11,7 +11,7 @@ import { classifyCommand, type GuardConfig } from '../src/devops/guard.ts';
 import { scratchCloneNote } from '../src/git/scratch-clone.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -67,7 +67,8 @@ describe('F3: the outer box guard', () => {
   ) => {
     const t = tmp();
     const paths = runnerPaths(join(t, 'data'));
-    const adapter = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ sandbox: 'off' }), paths);
+    const cfg = ClaudeRuntimeConfigSchema.parse({ sandbox: 'off' });
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     const g = (
       adapter as unknown as {
         devopsGuard: (
@@ -161,10 +162,8 @@ describe('F4: a working @mention commits in the card worktree', () => {
     chmodSync(bin, 0o755);
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Ada');
-    const adapter = new ClaudeCodeAdapter(
-      ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' }),
-      paths,
-    );
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     process.env.AOM_CLAUDE_SMOKE = '1';
     const s = await adapter.startChat({
       chatId: 'c1',

@@ -4,7 +4,7 @@ import type { Cue, NarratedChapter } from './types.ts';
 export const INTRO: Cue[] = [
   {
     id: 'intro-1',
-    text: 'Help is at the bottom of the sidebar. It has the articles, the glossary and the blog.',
+    text: 'Help is under Settings, and in search. It has the articles, the glossary and the blog.',
   },
 ];
 
@@ -43,7 +43,7 @@ export const CHAPTERS: NarratedChapter[] = [
       },
       {
         id: 'c4-b',
-        text: 'And on the Help centre, you can take or replay the guided tour of the sidebar at any time.',
+        text: 'And on the Help centre, you can take or replay the guided tour of the app at any time.',
       },
     ],
   },

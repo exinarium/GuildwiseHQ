@@ -4,6 +4,7 @@ import { questionShiftCount } from '../src/commands/loop-breaker.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
 /** One question passed on from the architect to the BA is one question for the loop breaker, not one per hop. */
@@ -43,7 +44,7 @@ const ask = (shiftId: string, n: number) =>
     kind: 'question',
     topic: 'design',
     text: `Which layout does screen number ${n} use for its totals row, and why does it differ from the others?`,
-    options: [],
+    ...twoOptions(),
     doing: `building screen ${n}`,
     blocking: false,
     // the answers to earlier questions sit in the ledger and match the next question's wording

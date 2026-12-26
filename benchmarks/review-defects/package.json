@@ -1,0 +1,19 @@
+{
+  "name": "@aom/review-benchmark",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "checksum": "node --import tsx src/cli/checksum.ts",
+    "materialise": "node --import tsx src/cli/materialise.ts"
+  },
+  "dependencies": {
+    "@aom/shared": "workspace:*",
+    "zod": "^4.6.6"
+  }
+}

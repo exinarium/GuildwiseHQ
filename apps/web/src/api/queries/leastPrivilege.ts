@@ -1,5 +1,7 @@
 import {
   type DevopsCommandLogEntry,
+  type OrgMaintenanceResponse,
+  OrgMaintenanceResponseSchema,
   type OwnershipTransfer,
   OwnershipTransferSchema,
   type TwoFactorRecoveryStatus,
@@ -80,6 +82,16 @@ export function useWorkstationDevopsLog(workstationId: string, enabled = true) {
           `/workstations/${workstationId}/devops-audit?limit=200`,
         )
       ).entries,
+    enabled,
+  });
+}
+
+/** The maintenance permission per computer serving the organization (read-only; switched only on the computer). */
+export function useOrgMaintenance(enabled = true) {
+  return useQuery({
+    queryKey: ['org-maintenance'],
+    queryFn: async () =>
+      (await get<OrgMaintenanceResponse>('/org/maintenance', OrgMaintenanceResponseSchema)).computers,
     enabled,
   });
 }

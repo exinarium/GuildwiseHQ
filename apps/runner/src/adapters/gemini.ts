@@ -2,25 +2,59 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  type Stats,
   statSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, hostname, userInfo } from 'node:os';
+import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { type AgentPermissions, GEMINI_RUNTIME, runtimeRoleProblem } from '@aom/shared';
+import {
+  type AgentPermissions,
+  devopsUnboxedProblem,
+  GEMINI_RUNTIME,
+  isDevopsRole,
+  isPathLimitedEdit,
+  RUNTIME_GUARANTEES,
+  type RuntimeEnvironment,
+  runtimeRoleProblem,
+} from '@aom/shared';
 import { execa } from 'execa';
+import { KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
+import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
+import {
+  type HarnessBoxCli,
+  type HarnessModelRoute,
+  harnessDevopsRefusal,
+  launchHarnessDevopsBox,
+  modelRouteProblem,
+} from '../box/harness-devops-box.ts';
+import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
+import { launchMacScopedBox, macHiddenReads } from '../box/macos-launch.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  withWriteScope,
+} from '../sandbox/path-limited.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
+import { toolchainsRoot } from '../toolchain/user-install.ts';
+import { lookupBin } from './bin-lookup.ts';
+import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
 import {
   AOM_SESSIONS_DIR,
@@ -31,14 +65,21 @@ import {
 } from './claude-session-settings.ts';
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
-import { GeminiStreamParser, geminiUsageLimit, isGeminiAuthFailureText } from './gemini-stream-parser.ts';
 import {
+  GeminiStreamParser,
+  geminiSignInExit,
+  geminiUsageLimit,
+  isGeminiAuthFailureText,
+} from './gemini-stream-parser.ts';
+import { harnessBoxFor, probeHarnessBox } from './harness-box.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
+import {
+  BRIDGE_PORT,
   type HarnessLaunch,
   harnessTestServices,
   installDirsOf,
   type LaunchedHarness,
   launchInHarnessSandbox,
-  probeHarnessSandbox,
 } from './harness-session.ts';
 import type { LoginAccountRegistry } from './login-accounts.ts';
 import { withFileLock } from './login-lock.ts';
@@ -49,6 +90,7 @@ import type {
   RuntimeAdapter,
   RuntimeCapabilities,
   RuntimeSession,
+  ScopedVaultInput,
   ShiftStartInput,
 } from './types.ts';
 
@@ -60,6 +102,9 @@ import type {
  *   session by its id. Headless mode refuses a folder that is not trusted, hence `--skip-trust`.
  * - `GEMINI_CLI_HOME` is the root of its user folder (`<root>/.gemini`: settings, GEMINI.md, credentials, sessions, skills,
  *   policies); `<root>/.agents/skills` and `<root>/.gemini/skills` are its user-scope skills (Agent Skills, SKILL.md).
+ * - A system settings or defaults file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`) is skipped unless
+ *   its folder is owned by root; the user file `<root>/.gemini/settings.json` is read without that check (GWP-698). Without an
+ *   auth type in its settings the CLI guesses one from the environment and ends with exit code 41.
  * - The policy engine (`--admin-policy <file.toml>`, tier "admin", above user and workspace settings) allows, denies or asks per
  *   tool and per shell command prefix; in headless mode "ask" is a refusal. This is how a role without a shell is limited to `aom`.
  * - Its own sandbox (docker, podman, seatbelt, runsc) is not used: seatbelt is macOS only, the containers do not carry the `aom`
@@ -84,7 +129,8 @@ export function detectGemini(
   opts: { platform?: NodeJS.Platform; pathVar?: string; home?: string; blocked?: boolean } = {},
 ): string | undefined {
   if (cfg?.enabled === false) return undefined;
-  if ((opts.platform ?? process.platform) !== 'linux') return undefined;
+  const platform = opts.platform ?? process.platform;
+  if (platform !== 'linux' && platform !== 'darwin') return undefined;
   if (opts.blocked && !cfg?.bin) return undefined;
   return findBinary(cfg?.bin ?? 'gemini', opts.pathVar, opts.home);
 }
@@ -106,6 +152,7 @@ export function geminiMainFolder(
   return env.GEMINI_CLI_HOME ? join(env.GEMINI_CLI_HOME, '.gemini') : join(home, '.gemini');
 }
 const dotGemini = (ghome: string): string => join(ghome, '.gemini');
+const GEMINI_SHORT = RUNTIME_GUARANTEES[GEMINI_RUNTIME]?.short ?? 'Gemini CLI';
 
 /** The CLI's install folders (the bundle and its package), read-only inside the sandbox. */
 export function geminiInstallDirs(bin: string): string[] {
@@ -117,6 +164,426 @@ export function geminiInstallDirs(bin: string): string[] {
 export interface GeminiSettingsInput {
   /** The API key goes through the runner's proxy: the CLI is told to use a key (a dummy) and a local base URL. */
   auth: 'oauth-personal' | 'gemini-api-key';
+  /** GWP-570 (macOS): no pseudo-terminal shell (the Seatbelt box opens no pty); the CLI runs shell commands through a pipe. */
+  noInteractiveShell?: boolean;
+}
+
+/** GWP-710/GWP-720: no MCP server is granted to any session (normal or DevOps box); the CLI reads an empty allow-list as
+ * "allow all", so the allow-list (on argv and in the settings) holds this name, which no configured server has. */
+export const GEMINI_NO_MCP_SERVER = 'aom-no-mcp-server';
+
+/**
+ * GWP-654: the DevOps box's system settings (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, a read-only file the runner writes at every
+ * start; the same pins go into the box's user `settings.json`). They switch off what the CLI honours from a settings file:
+ * hooks, tool discovery and call commands, the MCP servers of the settings, the Gemma router's server and the variables of a
+ * `.env` file in the request folder.
+ *
+ * GWP-720: what these pins do NOT do, and what enforces it instead (Gemini CLI 0.65.0 and 0.74.1):
+ * - Extensions and MCP servers are kept off by argv (`buildGeminiCommand`): `-e none` and `--allowed-mcp-server-names` with
+ *   {@link GEMINI_NO_MCP_SERVER}, plus the `mcp_*` deny of the admin-tier `--admin-policy` (`geminiBoxPolicy`).
+ * - No extension, policy, command or `.env` a turn leaves survives the next start: the box reset (`geminiBoxKeepState`).
+ * - There is no `admin` key, and it must not come back: the CLI ignores `admin.*` from every settings file (only remote admin
+ *   controls count).
+ * - `mcp.allowed` is never `[]`: the CLI reads an empty list as "no limit".
+ */
+export function geminiBoxSystemSettings(): Record<string, unknown> {
+  return {
+    hooksConfig: { enabled: false },
+    hooks: {},
+    tools: { discoveryCommand: '', callCommand: '', sandbox: false },
+    mcp: { serverCommand: '', allowed: [GEMINI_NO_MCP_SERVER] },
+    mcpServers: {},
+    experimental: { gemmaModelRouter: { enabled: false, autoStartServer: false }, extensionReloading: false },
+    advanced: { ignoreLocalEnv: true },
+    // no effect on the CLI by itself (an empty list falls back to <home>/.gemini/policies, which the box reset empties at every
+    // start); kept so that the merge with the computer's settings (mergeUnderPins) drops a policyPaths set there
+    policyPaths: [],
+  };
+}
+
+const isPlainObject = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** `over` on top of `base`, object by object; an empty object or any other value in `over` replaces what `base` has. */
+function mergeSettings(
+  base: Record<string, unknown>,
+  over: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = out[k];
+    out[k] = isPlainObject(b) && isPlainObject(v) && Object.keys(v).length ? mergeSettings(b, v) : v;
+  }
+  return out;
+}
+
+/**
+ * GWP-665: the computer's own Gemini system settings file: `GEMINI_CLI_SYSTEM_SETTINGS_PATH` of the runner's own environment,
+ * else the platform's default (the box overrides that variable, so without the merge below the computer's file is not read).
+ */
+export function computerGeminiSystemSettingsPath(
+  parent: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string {
+  const own = parent.GEMINI_CLI_SYSTEM_SETTINGS_PATH;
+  if (own) return own;
+  if (platform === 'darwin') return '/Library/Application Support/GeminiCli/settings.json';
+  if (platform === 'win32') return 'C:\\ProgramData\\gemini-cli\\settings.json';
+  return '/etc/gemini-cli/settings.json';
+}
+
+/** JSON with comments and trailing commas (as the Gemini CLI reads its settings) to plain JSON text. */
+function stripJsonc(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    const n = text[i + 1];
+    if (inString) {
+      out += c;
+      if (c === '\\') {
+        out += n ?? '';
+        i++;
+      } else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') {
+      inString = true;
+      out += c;
+    } else if (c === '/' && n === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && n === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 1;
+    } else if (c === ',') {
+      // a trailing comma: the next non-space character closes the object or array
+      const rest = text.slice(i + 1).match(/^\s*(\S)/);
+      if (rest?.[1] !== '}' && rest?.[1] !== ']') out += c;
+    } else out += c;
+  }
+  return out;
+}
+
+/**
+ * GWP-665: the computer's Gemini system settings as an object (comments and trailing commas allowed), or null when the file is
+ * missing, unreadable, not JSON or not an object. `warn` gets one line naming the path on a parse error (never the content).
+ */
+export function readComputerGeminiSettings(
+  file: string,
+  warn?: (m: string) => void,
+): Record<string, unknown> | null {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const v: unknown = JSON.parse(stripJsonc(text));
+    return isPlainObject(v) ? v : null;
+  } catch {
+    warn?.(
+      `the computer's Gemini settings file ${file} could not be read as JSON; the box uses the runner's settings only`,
+    );
+    return null;
+  }
+}
+
+/**
+ * GWP-665: the computer's settings under the runner's pins: every key the runner sets wins (a primitive, an array or an EMPTY
+ * object replaces, so `hooks: {}` and `mcpServers: {}` drop the computer's hooks and servers; a non-empty object recurses, so
+ * `security.auth.enforcedType` stays next to the pinned `security.auth.selectedType`), and the computer's other keys are kept.
+ * The computer's `admin` keys pass through as they are (the runner pins none; the CLI ignores `admin.*` from files).
+ */
+export function mergeUnderPins(
+  computer: Record<string, unknown> | null,
+  pins: Record<string, unknown>,
+): Record<string, unknown> {
+  return computer ? mergeSettings(computer, pins) : pins;
+}
+
+/**
+ * GWP-654: the DevOps box's user `settings.json` (`home/.gemini/settings.json`, rewritten at every start): the agent's settings
+ * with the box pins of {@link geminiBoxSystemSettings} on top. The CLI skips a system settings file whose folder is not owned by
+ * root, which a file the runner writes never is, so the pins have to be in the user layer too; the workspace layer that could
+ * outrank them is hidden behind the tmpfs mask on `<cwd>/.gemini`.
+ */
+export function geminiBoxSettings(i: GeminiSettingsInput): Record<string, unknown> {
+  return mergeSettings(geminiSettings(i), geminiBoxSystemSettings());
+}
+
+/**
+ * GWP-654: what of a DevOps box's config dir survives a start on the Gemini CLI: only the saved chats
+ * (`home/.gemini/tmp/<project hash>/chats/`) and the project hash map (`home/.gemini/projects.json`) when a session is resumed.
+ * Never extensions, commands, policies, `.env` files, the Gemma router's binary or anything else in the box home.
+ */
+export function geminiBoxKeepState(resume?: string): KeepRule {
+  if (!resume || !GEMINI_SESSION_ID.test(resume)) return KEEP_NOTHING;
+  const chats = ['home', '.gemini', 'tmp', '*', 'chats'];
+  return (rel, isFile) => {
+    if (isFile)
+      return (
+        (rel.length === 3 && rel[0] === 'home' && rel[1] === '.gemini' && rel[2] === 'projects.json') ||
+        (rel.length === chats.length + 1 && chats.every((x, n) => x === '*' || rel[n] === x))
+      );
+    return rel.length <= chats.length && rel.every((x, n) => chats[n] === '*' || chats[n] === x);
+  };
+}
+
+/**
+ * GWP-654: the request folder's `.gemini` (the workspace layer), made a real, empty-able folder the DevOps box hides behind a
+ * tmpfs: a link or a file planted at that name is removed first (a mask on a link would land wherever it points). Returns it.
+ */
+export function workspaceGeminiDir(cwd: string): string {
+  const p = join(cwd, '.gemini');
+  try {
+    if (!lstatSync(p).isDirectory()) rmSync(p, { force: true });
+  } catch {
+    // not there yet
+  }
+  mkdirSync(p, { recursive: true, mode: 0o700 });
+  return p;
+}
+
+// ------------------------------------------------------------------------------------------------ the session home (GWP-710)
+
+/**
+ * GWP-710: what a normal session's Gemini home keeps across starts. Everything else under the home and its `.gemini` folder is
+ * removed at every start (a name the runner does not know is untrusted), and so is a link at any name.
+ */
+export const GEMINI_HOME_KEEP = {
+  root: {
+    /** `.gemini`: walked below. `aom-sessions`: the per-session folders, owned by the sweep, read-only in every box. */
+    dirs: ['.gemini', AOM_SESSIONS_DIR],
+    /** The runner's empty stand-in (the CLI reads `<home>/.env` even with `advanced.ignoreLocalEnv`); read-only in every box. */
+    files: ['.env'],
+    /** The runner's empty stand-in for the user agent skills; emptied at every start, read-only in every box. */
+    emptyDirs: ['.agents'],
+  },
+  gemini: {
+    files: [
+      // the runner's file and the mount point of every session's own settings: rewritten, never removed
+      'settings.json',
+      // the login copy (prepareLogin / harvestLogin)
+      'oauth_creds.json',
+      'gemini-credentials.json',
+      'google_accounts.json',
+      'installation_id',
+      // the project registry: a resumed session finds its `tmp/<id>` through it
+      'projects.json',
+      // the runner's empty stand-in, read-only in every box
+      '.env',
+    ],
+    /** A live session's instructions (a read-only bind in its box); a dead session's go with the sweep. */
+    filePatterns: [/^GEMINI\.aom-[^/]+\.md$/],
+    /**
+     * `tmp`: the chats and other session data, kept whole except `tmp/bin` (binaries the CLI downloads and runs, such as
+     * ripgrep; a session of the same agent that is still running loses them and the CLI falls back to its own search or
+     * downloads them again). `skills`: left to the skill lease.
+     */
+    dirs: ['tmp', 'skills'],
+    /** Kept as folders, their content removed at every start; read-only in every box (the CLI loads code from them). */
+    emptyDirs: ['extensions', 'commands', 'policies', 'agents'],
+  },
+} as const;
+
+/**
+ * The data files the CLI writes under a lock (proper-lockfile: the folder `<name>.lock`) through a temp file
+ * (`<name>.<id>.tmp`) renamed over it. Such a lock or temp file of a session that is starting now is kept; one older than
+ * {@link GEMINI_STALE_WRITE_MS} is a leftover and goes. Data only: the CLI loads no code from these names.
+ */
+const GEMINI_LOCKED_DATA = [
+  'projects.json',
+  'oauth_creds.json',
+  'gemini-credentials.json',
+  'google_accounts.json',
+  'installation_id',
+];
+export const GEMINI_STALE_WRITE_MS = 10 * 60_000;
+
+/** The kind a kept lock or temp name must have, or undefined when the name is none of them. */
+function lockedDataKind(name: string): 'dir' | 'file' | undefined {
+  for (const base of GEMINI_LOCKED_DATA) {
+    if (name === `${base}.lock`) return 'dir';
+    if (name.startsWith(`${base}.`) && /^[A-Za-z0-9_-]+\.tmp$/.test(name.slice(base.length + 1)))
+      return 'file';
+  }
+  return undefined;
+}
+
+const rmAll = (p: string): void => rmSync(p, { recursive: true, force: true });
+
+/** Empties a folder in place (GWP-654's reset with nothing kept: the folder itself stays, links inside are removed). */
+function emptyDirInPlace(p: string, st: Stats | undefined): void {
+  if (st && !st.isDirectory()) rmAll(p);
+  else if (st) resetBoxDir(p, KEEP_NOTHING);
+}
+
+/** Truncates a stand-in file in place (it may be a mount point of a live session: never removed or renamed). */
+function emptyFileInPlace(p: string, st: Stats | undefined): void {
+  if (st && !st.isFile()) rmAll(p);
+  else if (st && st.size > 0) truncateSync(p, 0);
+}
+
+const lstatOrUndefined = (p: string): Stats | undefined => {
+  try {
+    return lstatSync(p);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * GWP-710: resets a normal session's Gemini home before a start, by {@link GEMINI_HOME_KEEP}. Synchronous: two starts in this
+ * process never interleave with it. Never follows a link, and never removes or renames a path that is a mount point in a live
+ * session's box (the read-only overlays, the settings file, `.gemini` and `aom-sessions`): those are emptied in place.
+ */
+export function resetGeminiHome(ghome: string, now: number = Date.now()): void {
+  const root = GEMINI_HOME_KEEP.root;
+  for (const name of readdirSync(ghome)) {
+    const p = join(ghome, name);
+    const st = lstatOrUndefined(p);
+    if (!st) continue;
+    if ((root.dirs as readonly string[]).includes(name)) {
+      if (!st.isDirectory()) rmAll(p);
+    } else if ((root.files as readonly string[]).includes(name)) emptyFileInPlace(p, st);
+    else if ((root.emptyDirs as readonly string[]).includes(name)) emptyDirInPlace(p, st);
+    else rmAll(p);
+  }
+  const dir = dotGemini(ghome);
+  if (!lstatOrUndefined(dir)?.isDirectory()) return;
+  const g = GEMINI_HOME_KEEP.gemini;
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = lstatOrUndefined(p);
+    if (!st) continue;
+    if (name === '.env') emptyFileInPlace(p, st);
+    else if ((g.files as readonly string[]).includes(name) || g.filePatterns.some((r) => r.test(name))) {
+      // settings.json on Linux is a mount point and a regular file: writeIfChanged rewrites it
+      if (!st.isFile()) rmAll(p);
+    } else if ((g.emptyDirs as readonly string[]).includes(name)) emptyDirInPlace(p, st);
+    else if ((g.dirs as readonly string[]).includes(name)) {
+      if (!st.isDirectory()) rmAll(p);
+      else if (name === 'tmp') rmAll(join(p, 'bin'));
+    } else {
+      const kind = lockedDataKind(name);
+      const fresh = now - st.mtimeMs < GEMINI_STALE_WRITE_MS;
+      const keep = fresh && ((kind === 'dir' && st.isDirectory()) || (kind === 'file' && st.isFile()));
+      if (!keep) rmAll(p);
+    }
+  }
+}
+
+/**
+ * GWP-710: the paths every normal session's box shows read-only (folders and files), each a mount point the reset keeps.
+ * Not `skills/`: the skill lease removes that folder when no live session holds a skill (a mount on it would be detached), and
+ * a skill is instruction text the CLI does not run; the next start's lease removes what no live session holds.
+ */
+export function geminiHomeOverlays(ghome: string): { dirs: string[]; files: string[] } {
+  const dir = dotGemini(ghome);
+  return {
+    dirs: [...GEMINI_HOME_KEEP.gemini.emptyDirs.map((n) => join(dir, n)), join(ghome, '.agents')],
+    files: [join(dir, '.env'), join(ghome, '.env')],
+  };
+}
+
+/** GWP-710: creates the missing overlay mount points (empty folders and files). */
+export function ensureGeminiHomeOverlays(ghome: string): void {
+  const o = geminiHomeOverlays(ghome);
+  for (const d of o.dirs) if (!lstatOrUndefined(d)) mkdirSync(d, { recursive: true, mode: 0o700 });
+  for (const f of o.files) if (!lstatOrUndefined(f)) writeFileSync(f, '', { mode: 0o600 });
+}
+
+/**
+ * GWP-710: fail closed before a launch: the sandbox skips a missing path silently, which would leave the CLI's code folders
+ * writable. Each overlay must exist with its kind (never a link).
+ */
+export function assertGeminiHomeOverlays(ghome: string): string[] {
+  const o = geminiHomeOverlays(ghome);
+  const check = (p: string, dir: boolean): void => {
+    const st = lstatOrUndefined(p);
+    if (!st || (dir ? !st.isDirectory() : !st.isFile())) throw new Error(`gemini_home_overlay_missing: ${p}`);
+  };
+  for (const d of o.dirs) check(d, true);
+  for (const f of o.files) check(f, false);
+  return [...o.dirs, ...o.files];
+}
+
+/** GWP-710: what the CLI loads from `<cwd>/.gemini` and the runner hides from a normal session (docs/RUNNER.md). */
+export const GEMINI_WORKSPACE_MASKED = {
+  files: ['settings.json', '.env'],
+  dirs: ['commands', 'policies', 'agents', 'extensions'],
+} as const;
+
+/**
+ * GWP-710: per-entry masks for the repository's `.gemini` (never the whole folder: it is in a git worktree, and tracked files
+ * such as `styleguide.md` must stay). Only entries that exist are masked, and nothing is created in the worktree. A file gets
+ * a read-only stand-in from `<ownDir>/mask` (`{}` for the settings, an empty `.env`); a folder an empty tmpfs. A link, or an
+ * entry of the wrong kind, refuses the start: a mount would land on the link's target.
+ */
+export function geminiWorkspaceMasks(
+  cwd: string,
+  ownDir: string,
+): { fileBinds: Array<{ src: string; dest: string }>; maskDirs: string[]; present: string[] } {
+  const out = {
+    fileBinds: [] as Array<{ src: string; dest: string }>,
+    maskDirs: [] as string[],
+    present: [] as string[],
+  };
+  const ws = join(cwd, '.gemini');
+  const top = lstatOrUndefined(ws);
+  if (!top) return out;
+  if (top.isSymbolicLink())
+    throw new Error(
+      `gemini_workspace_config_link: ${ws} is a link; the Gemini CLI would load configuration through it`,
+    );
+  // a file named .gemini: the CLI loads nothing from it
+  if (!top.isDirectory()) return out;
+  const entry = (name: string, dir: boolean): Stats | undefined => {
+    const p = join(ws, name);
+    const st = lstatOrUndefined(p);
+    if (!st) return undefined;
+    if (st.isSymbolicLink())
+      throw new Error(
+        `gemini_workspace_config_link: ${p} is a link; the Gemini CLI would load configuration through it`,
+      );
+    if (dir ? !st.isDirectory() : !st.isFile())
+      throw new Error(`gemini_workspace_config_kind: ${p} is not a ${dir ? 'folder' : 'file'}`);
+    out.present.push(p);
+    return st;
+  };
+  for (const name of GEMINI_WORKSPACE_MASKED.files) {
+    if (!entry(name, false)) continue;
+    const mask = join(ownDir, 'mask');
+    mkdirSync(mask, { recursive: true, mode: 0o700 });
+    const src = join(mask, name === '.env' ? 'env' : name);
+    // `{}`, not an empty file: an empty settings file is a parse error
+    writeFileAtomic(src, name === 'settings.json' ? '{}\n' : '');
+    out.fileBinds.push({ src, dest: join(ws, name) });
+  }
+  for (const name of GEMINI_WORKSPACE_MASKED.dirs) if (entry(name, true)) out.maskDirs.push(join(ws, name));
+  return out;
+}
+
+/**
+ * GWP-710: the pins of a normal session's settings: GWP-654's box pins, with an allow-list that allows nothing (never `[]`).
+ * No hooks, no tool discovery or call command, no MCP server, no local `.env`.
+ */
+export function geminiSessionPins(): Record<string, unknown> {
+  return mergeSettings(geminiBoxSystemSettings(), {
+    hooksConfig: { enabled: false },
+    hooks: {},
+    tools: { discoveryCommand: '', callCommand: '' },
+    mcpServers: {},
+    mcp: { allowed: [GEMINI_NO_MCP_SERVER], serverCommand: '' },
+    advanced: { ignoreLocalEnv: true },
+  });
+}
+
+/** GWP-710: a normal session's settings: the agent's settings with {@link geminiSessionPins} on top. */
+export function geminiNormalSettings(i: GeminiSettingsInput): Record<string, unknown> {
+  return mergeSettings(geminiSettings(i), geminiSessionPins());
 }
 
 /** The agent's `settings.json` (user scope). Written at every session start, so nothing an earlier session wrote stays. */
@@ -134,18 +601,18 @@ export function geminiSettings(i: GeminiSettingsInput): Record<string, unknown> 
     context: { fileName: ['GEMINI.md', 'AGENTS.md'] },
     // a cloned repository's hooks would run commands outside the shell shim
     hooksConfig: { enabled: false },
-    // no MCP server of the repository
-    mcp: { allowed: [] },
-    tools: { sandbox: false },
+    // no MCP server of the repository (never [], which the CLI reads as "every server")
+    mcp: { allowed: [GEMINI_NO_MCP_SERVER] },
+    tools: { sandbox: false, ...(i.noInteractiveShell ? { shell: { enableInteractiveShell: false } } : {}) },
     skills: { enabled: true },
     ui: { hideBanner: true, hideTips: true },
   };
 }
 
 /**
- * GWP-77: splits the settings into the agent-wide user file (the same for every session, so a second session never changes it)
- * and the session's own layer (`GEMINI_CLI_SYSTEM_DEFAULTS_PATH`): the auth type and the instruction file names, the session's
- * own `GEMINI.aom-<key>.md` first. The merged result of one session equals the single file written before.
+ * GWP-77: splits the settings into the agent-wide part (the host's user file, the same for every session, so a second session
+ * never changes it) and the session's own part: the auth type and the instruction file names, the session's own
+ * `GEMINI.aom-<key>.md` first. GWP-698: the CLI reads the session's part only through its user file (`geminiSessionUserSettings`).
  */
 export function geminiSessionSettings(
   full: Record<string, unknown>,
@@ -164,15 +631,65 @@ export function geminiSessionSettings(
   };
 }
 
-/** Atomic, and not written when equal: running sessions watching the file see no change. */
+/**
+ * GWP-698: the session's whole user settings (the layer the CLI reads without root; it skips system settings and defaults files
+ * whose folder is not owned by root): the shared settings, the session's auth type, and its own instructions file first in
+ * `context.fileName`. Equal to the merge of `geminiSessionSettings`' two parts.
+ */
+export function geminiSessionUserSettings(
+  full: Record<string, unknown>,
+  instructionsName: string,
+): Record<string, unknown> {
+  const ctx = (full.context ?? {}) as { fileName?: string[] };
+  return { ...full, context: { ...ctx, fileName: [instructionsName, ...(ctx.fileName ?? [])] } };
+}
+
+/**
+ * Atomic, and not written when equal: running sessions watching the file see no change (and a bind over it in a running box
+ * stays attached). A link at the name is replaced, never followed.
+ */
 function writeIfChanged(file: string, text: string): void {
   try {
-    if (readFileSync(file, 'utf8') === text) return;
+    if (lstatSync(file).isFile() && readFileSync(file, 'utf8') === text) return;
   } catch {
     // missing: write it
   }
   writeFileAtomic(file, text);
 }
+
+/** The folder the CLI reads its system policies from (they outrank `--admin-policy`). */
+export function geminiSystemPoliciesDir(platform: NodeJS.Platform): string {
+  return platform === 'darwin'
+    ? '/Library/Application Support/GeminiCli/policies'
+    : '/etc/gemini-cli/policies';
+}
+
+/**
+ * GWP-698: the CLI ignores `--admin-policy` (the runner's role policy) when its system policies folder holds policy files. The
+ * runner then refuses to start it. null: no system policies.
+ */
+export function geminiSystemPoliciesProblem(
+  platform: NodeJS.Platform,
+  list: (dir: string) => string[] = (d) => readdirSync(d),
+): string | null {
+  const dir = geminiSystemPoliciesDir(platform);
+  let n: number;
+  try {
+    n = list(dir).filter((f) => f.endsWith('.toml')).length;
+  } catch {
+    return null; // no folder: no system policies
+  }
+  return n
+    ? `the Gemini CLI would ignore the runner's role policy: ${dir} holds system policies (${n} files); remove them or use another runtime`
+    : null;
+}
+
+/** The variables that would hand the CLI a settings layer or an auth type the runner did not choose for this session. */
+const GEMINI_SETTINGS_ENV = [
+  'GEMINI_CLI_SYSTEM_DEFAULTS_PATH',
+  'GEMINI_CLI_SYSTEM_SETTINGS_PATH',
+  'GEMINI_CLI_AUTH_OVERRIDE',
+] as const;
 
 export interface GeminiPolicyInput {
   perms: Pick<AgentPermissions, 'allowedTools' | 'deniedShellPatterns'>;
@@ -184,6 +701,9 @@ export interface GeminiPolicyInput {
 const q = (s: string): string => JSON.stringify(s);
 
 /** The tools that take a path or a command, for the rule that keeps the login files out of reach of file tool calls. */
+/** GWP-576: the Gemini CLI's shell tool, as the model ledger records it. */
+export const GEMINI_SHELL_TOOLS: readonly string[] = ['run_shell_command'];
+
 const GEMINI_PATH_TOOLS = [
   'read_file',
   'read_many_files',
@@ -257,6 +777,45 @@ export function geminiPolicy(i: GeminiPolicyInput): string {
   return out.join('\n');
 }
 
+/**
+ * GWP-509: the Gemini CLI's policy inside the DevOps box. The box is the boundary (its mounts, the fd grants, the egress, the
+ * guard shell in the outer box), so the CLI's own layer is opened as opencode's is: the shell (the role's denied prefixes stay)
+ * and the write tools. Never the web, a search, a question, memory or an MCP tool. No ask rule: an ask is a refusal headless.
+ */
+export function geminiBoxPolicy(
+  perms: Pick<AgentPermissions, 'allowedTools' | 'deniedShellPatterns'>,
+  roleKey: string,
+): string {
+  const out: string[] = [];
+  const rule = (lines: string[]): void => {
+    out.push(`[[rule]]\n${lines.join('\n')}\n`);
+  };
+  const prefixes = deniedShellPrefixes(perms, roleKey);
+  if (prefixes.length)
+    rule([
+      'toolName = "run_shell_command"',
+      `commandPrefix = [${prefixes.map(q).join(', ')}]`,
+      'decision = "deny"',
+      'priority = 900',
+      `denyMessage = ${q('not allowed for this agent')}`,
+    ]);
+  rule(['toolName = ["run_shell_command", "write_file", "replace"]', 'decision = "allow"', 'priority = 100']);
+  rule([
+    `toolName = [${['google_web_search', 'web_fetch'].map(q).join(', ')}]`,
+    'decision = "deny"',
+    'priority = 800',
+    `denyMessage = ${q('the DevOps safety box has no web tool')}`,
+  ]);
+  rule([
+    `toolName = [${['save_memory', 'ask_user', 'enter_plan_mode', 'exit_plan_mode'].map(q).join(', ')}]`,
+    'decision = "deny"',
+    'priority = 800',
+    `denyMessage = ${q('not available to an agent')}`,
+  ]);
+  rule(['toolName = "mcp_*"', 'decision = "deny"', 'priority = 800']);
+  return out.join('\n');
+}
+
 // ------------------------------------------------------------------------------------------------ command
 
 export interface GeminiCommandInput {
@@ -272,6 +831,20 @@ export interface GeminiCommandInput {
   /** `key`: the CLI is pointed at the runner's proxy route and given a dummy key. */
   auth: 'login' | 'key';
   bridgePort: number;
+  /** GWP-570 (macOS): the per-session route bearer the CLI sends instead of the fixed stand-in. */
+  keyStandIn?: string;
+  /**
+   * GWP-576 (the DevOps box): the audited model route (its prefix behind the bridge port) and the per-session bearer the CLI
+   * sends as its key, in place of the `/gemini` stand-in.
+   */
+  route?: { prefix: string; bearer: string };
+  /** GWP-654 (the DevOps box): the runner's read-only system settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`). */
+  systemSettings?: string;
+  /**
+   * GWP-710/GWP-720: the MCP servers the runner grants this session, on argv (it outranks every settings layer). Absent or
+   * empty means none: the placeholder {@link GEMINI_NO_MCP_SERVER} goes on argv, never an empty list.
+   */
+  allowedMcp?: string[];
 }
 
 /** A Gemini session id is a UUID. */
@@ -283,6 +856,7 @@ export function buildGeminiCommand(
   cfg: Pick<GeminiConfig, 'bin'>,
   parent: NodeJS.ProcessEnv = process.env,
 ): { bin: string; args: string[]; env: Record<string, string>; stdin: string } {
+  const mcpNames = (i.allowedMcp ?? []).map((n) => n.trim()).filter((n) => n && !n.includes(','));
   const args = [
     // the prompt arrives on stdin; the (empty) -p value only switches on headless mode
     '-p',
@@ -293,6 +867,13 @@ export function buildGeminiCommand(
     'yolo',
     // headless mode refuses a folder that is not trusted; the sandbox, not the trust check, is the boundary
     '--skip-trust',
+    // GWP-710/GWP-720, every session (normal or DevOps box): no extension loads, whatever a settings file or a planted
+    // extension says (admin.extensions.enabled in a file is ignored by the CLI); never an empty allow-list (the CLI reads an
+    // empty one as "every server")
+    '-e',
+    'none',
+    '--allowed-mcp-server-names',
+    (mcpNames.length ? mcpNames : [GEMINI_NO_MCP_SERVER]).join(','),
     `--model=${i.model}`,
     '--admin-policy',
     i.policyFile,
@@ -303,15 +884,19 @@ export function buildGeminiCommand(
   const provider: Record<string, string> = {};
   if (i.auth === 'key') {
     // the real key stays in the runner: the proxy adds it to the request
-    provider.GEMINI_API_KEY = 'aom-key-is-added-by-the-runner';
-    provider.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${i.bridgePort}/gemini`;
+    provider.GEMINI_API_KEY = i.route?.bearer ?? i.keyStandIn ?? 'aom-key-is-added-by-the-runner';
+    provider.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${i.bridgePort}${i.route?.prefix ?? '/gemini'}`;
   }
-  const env = agentEnv(i.sessionEnv, provider, parent, {
+  const env = agentEnv(i.sessionEnv, provider, parent);
+  // GWP-698: no settings layer or auth type from the parent or the session: the CLI reads the session's own user settings
+  for (const k of GEMINI_SETTINGS_ENV) delete env[k];
+  Object.assign(env, {
     GEMINI_CLI_HOME: i.ghome,
     // never the OS keychain: the login is a file in the agent's private home
     GEMINI_FORCE_FILE_STORAGE: 'true',
     NO_COLOR: '1',
     GEMINI_CLI_TRUST_WORKSPACE: 'true',
+    ...(i.systemSettings ? { GEMINI_CLI_SYSTEM_SETTINGS_PATH: i.systemSettings } : {}),
   });
   return { bin: cfg.bin, args, env, stdin: i.prompt };
 }
@@ -577,11 +1162,48 @@ function withAuthLock<T>(fn: () => T | Promise<T>): Promise<T> {
   return next;
 }
 
+/** GWP-698 (macOS): how long a CLI that never reports its start keeps the next session of its agent waiting. */
+export const GEMINI_START_LOCK_MS = 120_000;
+const startChains = new Map<string, Promise<void>>();
+
+/**
+ * GWP-698 (macOS): serialises the starts of one agent's sessions (per Gemini home), so each CLI reads its own session's user
+ * settings from the shared file. Resolves to the release (idempotent; also run after `GEMINI_START_LOCK_MS`).
+ */
+export async function geminiStartLock(
+  ghome: string,
+  limitMs: number = GEMINI_START_LOCK_MS,
+): Promise<() => void> {
+  const before = startChains.get(ghome) ?? Promise.resolve();
+  let release!: () => void;
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const chain = before.then(() => held);
+  startChains.set(ghome, chain);
+  await before;
+  let done = false;
+  const timer = setTimeout(() => free(), limitMs);
+  timer.unref?.();
+  function free(): void {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    release();
+    if (startChains.get(ghome) === chain) startChains.delete(ghome);
+  }
+  return free;
+}
+
 const LOGIN_FILES = ['gemini-credentials.json', 'oauth_creds.json'] as const;
 
 const expandHome = (p: string, home: string): string => (p.startsWith('~') ? join(home, p.slice(1)) : p);
 
 // ------------------------------------------------------------------------------------------------ the adapter
+
+/** GWP-570: why a Gemini login does not run on macOS. */
+export const MAC_GEMINI_LOGIN_REASON =
+  "On macOS the Gemini CLI runs only with a Google Gemini key: its Google sign-in cannot be kept from the agent's commands in the macOS sandbox. Add a Google Gemini key under Model providers.";
 
 export interface GeminiHost {
   platform?: NodeJS.Platform;
@@ -599,8 +1221,20 @@ export interface GeminiHost {
   extraArgs?: string[];
   /** Test hook: start the command without the sandbox (unit tests with a fake binary run where there is no bubblewrap). */
   launch?: (l: HarnessLaunch) => Promise<LaunchedHarness>;
+  /** Test hook (macOS): start the command without sandbox-exec (default: `launchMacScopedBox`). */
+  macLaunch?: typeof launchMacScopedBox;
   /** The named Google-login accounts of this workstation (S-A); absent: only the main login exists. */
   accounts?: LoginAccountRegistry;
+  /** Test hook: the DevOps safety box's probe (null: the box can start here). */
+  boxProbe?: () => string | null;
+  /** Test hook: why the DevOps guard shell cannot run here (null: it can). */
+  guardShellProbe?: () => string | null;
+  /** Test hook: the checked binary of a boxed start. */
+  boxedBin?: () => { path: string; real: string };
+  /** Test hook: the runner's PATH for the box's probe and the binary lookup. */
+  pathVar?: string;
+  /** Test hook: lists the CLI's system policies folder (default: the real folder). */
+  listSystemPolicies?: (dir: string) => string[];
 }
 
 export class GeminiAdapter implements RuntimeAdapter {
@@ -656,7 +1290,7 @@ export class GeminiAdapter implements RuntimeAdapter {
   /** Brings the registry's login state of every account in line with the files and the last sessions. */
   private syncAccounts(): void {
     const reg = this.host.accounts;
-    if (!reg || this.cfg.authMode === 'api_key') return;
+    if (!reg || this.effectiveAuthMode() === 'api_key') return;
     reg.poll();
     for (const a of reg.list()) {
       if (!a.hasLogin()) a.auth.markNone();
@@ -678,8 +1312,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       return { state: 'missing' };
     }
     // the main account also runs on the Google key when there is one (authMode auto/api_key)
-    const keyRuns = a.main && this.cfg.authMode !== 'login' && !!this.store?.holds('google');
-    if (this.cfg.authMode !== 'api_key' && a.auth.state !== 'ok' && !keyRuns)
+    const keyRuns = a.main && this.effectiveAuthMode() !== 'login' && !!this.store?.holds('google');
+    if (this.effectiveAuthMode() !== 'api_key' && a.auth.state !== 'ok' && !keyRuns)
       return { state: 'login', login: a.auth.state === 'none' ? 'none' : 'expired' };
     if (a.usage.state === 'limited')
       return {
@@ -702,7 +1336,9 @@ export class GeminiAdapter implements RuntimeAdapter {
     | { via: 'login' }
     | { via: 'key'; apiKey: string; source: 'org' | 'workstation' }
     | { via: 'none'; reason: string } {
-    const mode = this.cfg.authMode;
+    const mode = this.effectiveAuthMode();
+    if (this.cfg.authMode === 'login' && this.macKeyOnly())
+      return { via: 'none', reason: MAC_GEMINI_LOGIN_REASON };
     // An account the project chose: a named LOGIN account of this workstation when one has that name, else a named key
     // account (or `org`) of the Google key. A name that is neither selects nothing (the server only sends known names).
     const named = account && account !== 'main';
@@ -714,15 +1350,66 @@ export class GeminiAdapter implements RuntimeAdapter {
       return { via: 'key', apiKey: key.apiKey, source: key.source ?? 'workstation' };
     return {
       via: 'none',
-      reason:
-        mode === 'api_key'
+      reason: this.macKeyOnly()
+        ? MAC_GEMINI_LOGIN_REASON
+        : mode === 'api_key'
           ? 'Gemini has no API key on this workstation: add a Google Gemini key under Model providers'
           : 'Gemini is not signed in on this workstation: run `GEMINI_FORCE_FILE_STORAGE=true gemini` as the runner user and sign in with Google (or add a Google Gemini key under Model providers)',
     };
   }
 
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    return {
+      runtime: 'gemini' as const,
+      platform: this.platform(),
+      probe: () => this.sandboxProblem(),
+      ...(this.host.sandboxProbe ? { seatbeltProbe: this.host.sandboxProbe } : {}),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
+  }
+
   private sandboxProblem(): { ok: boolean; reason: string } {
-    return (this.host.sandboxProbe ?? (() => probeHarnessSandbox(this.host.platform)))();
+    const sb = (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
+    if (!sb.ok) return sb;
+    const policies = this.systemPoliciesProblem();
+    return policies ? { ok: false, reason: policies } : sb;
+  }
+
+  /** GWP-698: the CLI would ignore the role policy (`--admin-policy`) because the host has system policies. */
+  private systemPoliciesProblem(): string | null {
+    return geminiSystemPoliciesProblem(this.platform(), this.host.listSystemPolicies);
+  }
+
+  private assertPolicyRead(): void {
+    const problem = this.systemPoliciesProblem();
+    if (problem) throw new Error(problem);
+  }
+
+  /** GWP-625: why a woken CEO shift cannot get the read box here, or null. */
+  ceoReadBoxMissing(): string | null {
+    return harnessReadBoxMissing({
+      runtime: 'Gemini CLI',
+      platform: this.platform(),
+      probe: () => this.sandboxProblem(),
+    });
+  }
+
+  private platform(): NodeJS.Platform {
+    return this.host.platform ?? process.platform;
+  }
+
+  /** GWP-570: on macOS the Google sign-in cannot be kept from the agent's commands, so the CLI runs on a Google Gemini key only. */
+  private macKeyOnly(): boolean {
+    return this.platform() === 'darwin';
+  }
+
+  private effectiveAuthMode(): GeminiConfig['authMode'] {
+    return this.macKeyOnly() ? 'api_key' : this.cfg.authMode;
   }
 
   /** The Gemini CLI always runs in the harness box: its shell reaches the network through the runner's egress proxy only. */
@@ -735,9 +1422,9 @@ export class GeminiAdapter implements RuntimeAdapter {
     const sel = this.authSelection();
     this.syncAccounts();
     // availability only: a key of some organization counts, but a run uses it only for the organization it names
-    const keyHeld = this.cfg.authMode !== 'login' && !!this.store?.holds('google');
+    const keyHeld = this.effectiveAuthMode() !== 'login' && !!this.store?.holds('google');
     const reg = this.host.accounts;
-    const anyLogin = !!reg && this.cfg.authMode !== 'api_key' && reg.anyUsable();
+    const anyLogin = !!reg && this.effectiveAuthMode() !== 'api_key' && reg.anyUsable();
     const auth = sel.via === 'none' && !keyHeld && !anyLogin ? ('expired' as const) : ('ok' as const);
     const models = this.cfg.models.map((id) => ({ id, label: id }));
     let version = 'unknown';
@@ -778,7 +1465,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(sel.via !== 'none' || keyHeld
         ? { authVia: sel.via === 'login' ? ('login' as const) : ('key' as const) }
         : {}),
-      ...(reg && this.cfg.authMode !== 'api_key' ? { accounts: reg.infos() } : {}),
+      ...(reg && this.effectiveAuthMode() !== 'api_key' ? { accounts: reg.infos() } : {}),
       ...(reg?.main.usage.state === 'limited' && reg.main.usage.limitedUntil
         ? { usage: 'limited' as const, limitedUntil: reg.main.usage.limitedUntil }
         : {}),
@@ -791,6 +1478,209 @@ export class GeminiAdapter implements RuntimeAdapter {
    * `GEMINI.aom-<key>.md`; nothing shared is written, so an overlapping session of the same agent never sees them.
    */
   async writeInstructions(_sandbox: Pick<SandboxInfo, 'configDir'>, _markdown: string): Promise<void> {}
+
+  // -------------------------------------------------------------------------------------- DevOps safety box
+
+  /** GWP-509: the Google key a DevOps box's route carries (a login never enters the box), whatever `authMode` says. */
+  private devopsKey(
+    orgId?: string,
+    account?: string,
+  ): { apiKey: string; source: 'org' | 'workstation' } | null {
+    const named = account && account !== 'main' && !this.host.accounts?.get(account) ? account : undefined;
+    const k = this.store?.get('google', orgId, named);
+    return k?.apiKey ? { apiKey: k.apiKey, source: k.source ?? 'workstation' } : null;
+  }
+
+  /**
+   * GWP-509: why the DevOps safety box cannot start here for this agent (Linux, bubblewrap, the harness sandbox, the box itself,
+   * then a Google key the box's route can carry), or null. The runner parks a DevOps request whose box cannot start; it is
+   * never run outside the box.
+   */
+  boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
+    if ((this.host.platform ?? process.platform) !== 'linux') return 'the Gemini CLI runs only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    if (probe) return probe;
+    const policies = this.systemPoliciesProblem();
+    if (policies) return policies;
+    if (!agent) return null;
+    if (!this.devopsKey(agent.orgId, agent.account))
+      return 'the Gemini CLI has no Google Gemini key on this workstation for DevOps: add one under Workstations > Model providers (the safety box never holds a Google login or a key)';
+    // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
+    const why = modelRouteProblem(this.devopsModelRoute(agent));
+    if (why) return `the Gemini CLI cannot be carried by the runner's audited model route for DevOps: ${why}`;
+    return null;
+  }
+
+  /**
+   * GWP-576: the audited model route of a Gemini DevOps box: the `google` provider route (the session model's two generate
+   * paths, the Gemini request filter, the ledger reading `run_shell_command`), its key added outside the box.
+   */
+  private devopsModelRoute(agent: {
+    model: string;
+    orgId?: string | undefined;
+    account?: string | undefined;
+  }): HarnessModelRoute | { provider: string; problem: string } {
+    const key = this.devopsKey(agent.orgId, agent.account);
+    if (!key) return { provider: 'google', problem: 'no Google Gemini key on this workstation' };
+    return {
+      provider: 'google',
+      cred: {
+        kind: 'provider',
+        provider: 'google',
+        apiKey: key.apiKey,
+        baseUrl: this.host.upstream?.url ?? PROVIDER_UPSTREAMS.google,
+        model: agent.model,
+        source: key.source,
+      },
+      dialect: 'gemini',
+      shellTools: GEMINI_SHELL_TOOLS,
+    };
+  }
+
+  /** GWP-509: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
+  guardShellMissing(): string | null {
+    return (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
+  }
+
+  private guardShellEnv(): RuntimeEnvironment {
+    const missing = this.guardShellMissing();
+    return missing ? { guardShellMissing: missing } : {};
+  }
+
+  /** The gemini binary of a boxed start, looked up on the runner's own PATH and checked (as opencode's). */
+  private boxedBin(): { path: string; real: string } {
+    if (this.host.boxedBin) return this.host.boxedBin();
+    const r = lookupBin(this.cfg.bin, this.host.pathVar ?? process.env.PATH ?? '', {
+      forbiddenRoots: [
+        ...(this.paths ? [this.paths.root] : []),
+        toolchainsRoot(),
+        agentTmpRoot(),
+        tmpdir(),
+        '/tmp',
+        '/var/tmp',
+        '/dev/shm',
+      ],
+      uid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+    });
+    if (!r.ok) throw new Error(`could not start the Gemini CLI: ${r.reason}`);
+    return { path: r.path, real: r.real };
+  }
+
+  /** GWP-509: the Gemini CLI as the DevOps box launches it: a key through the route, never a login, skills or the owner's files. */
+  private boxCli(): HarnessBoxCli {
+    const route = (input: ShiftStartInput | ChatStartInput) => {
+      const key = this.devopsKey(input.orgId, input.account);
+      if (!key)
+        throw new Error('the safety box for DevOps cannot start on this computer: no Google Gemini key');
+      return key;
+    };
+    return {
+      runtime: GEMINI_RUNTIME,
+      short: GEMINI_SHORT,
+      bin: () => this.boxedBin(),
+      installDirs: (real) => geminiInstallDirs(real),
+      boxMissing: (agent) => this.boxMissing(agent),
+      guardShellEnv: () => this.guardShellEnv(),
+      modelRoute: (input) =>
+        this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId, account: input.account }),
+      keepState: (resume) => geminiBoxKeepState(resume),
+      command: (o) => {
+        this.assertPolicyRead();
+        // GWP-654: the system settings, read-only in the box. The CLI skips them where their folder is not owned by root (it
+        // never is here), so the same pins are in the user settings below, which the runner rewrites at every start
+        const systemSettings = join(o.roDir, 'gemini-system.json');
+        // GWP-665: the computer's system settings under the runner's pins (the runner wins on every key it sets), written to
+        // both layers: the user file is the one the CLI really reads here, and it is read-only for the turn
+        const merged = `${JSON.stringify(
+          mergeUnderPins(
+            readComputerGeminiSettings(
+              computerGeminiSystemSettingsPath(this.parentEnv(), process.platform),
+              (m) => (this.host.warn ?? ((x: string) => console.warn(`[gemini] ${x}`)))(m),
+            ),
+            geminiBoxSettings({ auth: 'gemini-api-key' }),
+          ),
+          null,
+          2,
+        )}\n`;
+        writeFileAtomic(systemSettings, merged);
+        // GWP-654: the request folder's workspace config (`.gemini`: settings, `.env`) is hidden behind an empty tmpfs; a link
+        // or file planted at that name is removed first, so the mask lands on a real folder inside the request folder
+        const workspace = workspaceGeminiDir(o.input.cwd);
+        const dir = dotGemini(o.boxHome);
+        const instructionsFile = join(dir, 'GEMINI.md');
+        const policyFile = join(o.configDir, 'aom-policy.toml');
+        // GWP-665: the user settings, the instructions and the policy file, read-only for the turn
+        const roOverlays = [
+          roOverlay(join(dir, 'settings.json'), merged),
+          roOverlay(instructionsFile, o.instructions),
+          roOverlay(policyFile, geminiBoxPolicy(o.input.agent.permissions, o.input.agent.roleKey)),
+        ];
+        const cmd = buildGeminiCommand(
+          {
+            prompt: o.chat ? (o.input as ChatStartInput).message : (o.input as ShiftStartInput).prompt,
+            model: o.input.agent.model,
+            ...(o.input.resumeSessionId ? { resumeSessionId: o.input.resumeSessionId } : {}),
+            includeDirs: [...new Set([...o.grantDirs, ...(o.input.readDirs ?? [])])],
+            policyFile,
+            sessionEnv: { ...this.sessionEnv(o.input), HOME: o.boxHome, TMPDIR: o.tmp },
+            ghome: o.boxHome,
+            auth: 'key',
+            bridgePort: BRIDGE_PORT,
+            // GWP-576: the audited route and its per-session bearer (never the key)
+            route: { prefix: o.plan.route.prefix, bearer: o.plan.bearer },
+            systemSettings,
+            // GWP-720: no allowedMcp: the box grants no MCP server (mcpServers: {} and the mcp_* deny of geminiBoxPolicy), so
+            // argv carries -e none and the placeholder allow-list
+          },
+          this.cfg,
+          this.parentEnv(),
+        );
+        return {
+          args: cmd.args,
+          env: cmd.env,
+          stdin: cmd.stdin,
+          files: [instructionsFile],
+          maskDirs: [workspace],
+          roOverlays,
+        };
+      },
+      session: (input, chat, ledger) => {
+        const parser = new GeminiStreamParser({
+          model: input.agent.model,
+          chat,
+          key: { source: route(input).source, provider: 'google' },
+        });
+        return {
+          parseLine: (l) => parser.parseLine(l),
+          usage: () => parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          exitError: () => (parser.resultError ? `gemini: ${parser.resultError}` : undefined),
+          failureText: (code, stderr) => geminiSignInExit(code, stderr, 'gemini-api-key'),
+          // GWP-576: the proxy's view (the upstream status, outside the box) first
+          authFailure: () => ledger.authFailed || parser.authFailure,
+          usageLimit: (stderr) =>
+            ledger.usageLimit() ??
+            geminiUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
+            geminiUsageLimit(stderr, this.host.now?.()),
+        };
+      },
+    };
+  }
+
+  private startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    return launchHarnessDevopsBox(this.boxCli(), input, chat, {
+      paths: this.paths,
+      realHome: this.realHome(),
+      toolchainPaths: this.cfg.toolchainPaths,
+      extraAllowedDomains: this.cfg.extraAllowedDomains,
+      endpoints: this.store?.endpoints() ?? [],
+      launch: this.host.launch,
+      ...(this.host.upstream
+        ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
+        : {}),
+      platform: this.host.platform,
+    });
+  }
 
   // -------------------------------------------------------------------------------------------- session
 
@@ -813,6 +1703,9 @@ export class GeminiAdapter implements RuntimeAdapter {
   /**
    * Writes the settings, policy, instructions and skills. GWP-77: what varies per session (the auth type, the instructions
    * file's name, the policy) lives in the session's own folder; the shared user settings are the same for every session.
+   * GWP-698: the CLI reads a settings layer without root only from its user file, so the session's WHOLE settings are in its
+   * own `settings.json`, shown read-only at the user file's path inside its box (Linux) or written there under the start lock
+   * (macOS). The host's shared file stays constant: it is the mount point.
    */
   private prepareHome(
     sandbox: SandboxInfo,
@@ -825,20 +1718,31 @@ export class GeminiAdapter implements RuntimeAdapter {
     ghome: string;
     policyFile: string;
     loginFiles: string[];
-    defaultsFile: string;
+    /** The session's whole user settings (`<own>/settings.json`). */
+    userSettingsFile: string;
+    /** Their text (macOS writes it to the shared user file under the start lock). */
+    userSettings: string;
     instructionsFile: string | undefined;
     lease: SkillLease;
   } {
     const ghome = geminiHomeOf(sandbox);
     const dir = dotGemini(ghome);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const split = geminiSessionSettings(
-      geminiSettings({ auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key' }),
-      geminiInstructionsName(own.key),
-    );
-    writeIfChanged(join(dir, 'settings.json'), `${JSON.stringify(split.shared, null, 2)}\n`);
-    const defaultsFile = join(own.dir, 'settings.json');
-    writeFileAtomic(defaultsFile, `${JSON.stringify(split.session, null, 2)}\n`);
+    // GWP-710: nothing an earlier session left that the CLI loads (extensions, commands, policies, agents, .env ...) survives.
+    // Synchronous from here to ensureGeminiHomeOverlays: no `await` may come between the reset and the overlays.
+    // (the files' own clock, not a test's: a lock's age is compared with its modification time)
+    resetGeminiHome(ghome);
+    const full = geminiNormalSettings({
+      auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key',
+      ...(this.macKeyOnly() ? { noInteractiveShell: true } : {}),
+    });
+    const split = geminiSessionSettings(full, geminiInstructionsName(own.key));
+    // Linux: the mount point of every session's own file (no session reads it); macOS rewrites it under the start lock
+    if (!this.macKeyOnly())
+      writeIfChanged(join(dir, 'settings.json'), `${JSON.stringify(split.shared, null, 2)}\n`);
+    const userSettings = `${JSON.stringify(geminiSessionUserSettings(full, geminiInstructionsName(own.key)), null, 2)}\n`;
+    const userSettingsFile = join(own.dir, 'settings.json');
+    writeFileAtomic(userSettingsFile, userSettings);
     // an earlier version's shared instructions would be read by every session as well
     rmSync(join(dir, 'GEMINI.md'), { force: true });
     let instructionsFile: string | undefined;
@@ -860,12 +1764,13 @@ export class GeminiAdapter implements RuntimeAdapter {
       skills: grantedSkills ?? [],
       warn: this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)),
     });
-    rmSync(join(ghome, '.agents'), { recursive: true, force: true });
+    // GWP-710: the read-only mount points (`.agents` is the reset's empty stand-in, no longer removed: it may be one)
+    ensureGeminiHomeOverlays(ghome);
     // The login copy is shared by the agent's sessions: a key session leaves it alone. Its auth type comes from its own
-    // settings layer (GEMINI_CLI_SYSTEM_DEFAULTS_PATH) and GEMINI_API_KEY; its egress cannot reach the OAuth hosts, and its
-    // shell does not see the login files (hiddenFromShell).
+    // user settings (GWP-698) and GEMINI_API_KEY; its egress cannot reach the OAuth hosts, and its shell does not see the
+    // login files (hiddenFromShell).
     const loginFiles = LOGIN_FILES.map((n) => join(dir, n));
-    return { ghome, policyFile, loginFiles, defaultsFile, instructionsFile, lease };
+    return { ghome, policyFile, loginFiles, userSettingsFile, userSettings, instructionsFile, lease };
   }
 
   /** In-process chain plus a lock folder beside the owner's login, so two runners or the owner's own CLI cannot interleave with us. */
@@ -942,13 +1847,13 @@ export class GeminiAdapter implements RuntimeAdapter {
     }, account);
   }
 
-  private sessionEnv(input: { env: Record<string, string> }, defaultsFile?: string): Record<string, string> {
+  private sessionEnv(input: { env: Record<string, string> }): Record<string, string> {
     // CLAUDE_CONFIG_DIR names a folder this agent has no use for
     const { CLAUDE_CONFIG_DIR: _c, ...rest } = input.env;
     return {
       ...rest,
-      // GWP-77: the session's own settings layer (the lowest: user, workspace and host system settings still win as before)
-      ...(defaultsFile ? { GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaultsFile } : {}),
+      // GWP-698: never a system settings layer: the CLI skips one whose folder is not owned by root (the session's own
+      // settings are its user file, see prepareHome)
       // git's background maintenance would take locks in the repository's `.git` root, which the sandbox keeps read-only
       GIT_CONFIG_COUNT: '2',
       GIT_CONFIG_KEY_0: 'maintenance.auto',
@@ -966,6 +1871,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       addDirs?: string[];
       readDirs?: string[];
       toolchainReadDirs?: string[];
+      scopedVaults?: ScopedVaultInput[];
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
@@ -999,9 +1905,12 @@ export class GeminiAdapter implements RuntimeAdapter {
       scratch: input.sandbox.scratch,
       tmp: input.sandbox.tmp,
       ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
-      writable: [ghome],
+      // GWP-710: `.gemini` bound on itself is a mount point in the box: it cannot be renamed or replaced from inside
+      writable: [ghome, dotGemini(ghome)],
       readonly,
       readDirs: input.readDirs ?? [],
+      // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       gitDirs,
       mayCommit,
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
@@ -1021,6 +1930,12 @@ export class GeminiAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      /** Path-limited edit: the only writable paths of the working folder. */
+      writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
+      /** GWP-625: a woken CEO's read box: the box's aom-only shim and no shell host (the clones come in `readDirs`). */
+      readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
     const sel = this.assertCanRun(input.orgId, input.account);
@@ -1063,35 +1978,67 @@ export class GeminiAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
+      readBox?: boolean;
     },
     sel: ReturnType<GeminiAdapter['assertCanRun']>,
     home: ReturnType<GeminiAdapter['prepareHome']>,
     own: OwnSessionDir,
     dropOwn: () => void,
   ): Promise<RuntimeSession> {
-    const { ghome, policyFile, defaultsFile } = home;
+    const { ghome, policyFile } = home;
     if (sel.via === 'login') await this.prepareLogin(ghome, input.account);
     const includeDirs = [
       ...new Set([...(('addDirs' in input ? input.addDirs : []) ?? []), ...(input.readDirs ?? [])]),
     ];
-    const cmd = buildGeminiCommand(
-      {
-        prompt: opts.prompt,
-        model: input.agent.model,
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        includeDirs,
-        policyFile,
-        sessionEnv: this.sessionEnv(input, defaultsFile),
-        ghome,
-        auth: sel.via,
-        bridgePort: 3128,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    if (this.host.extraArgs?.length)
-      cmd.args.splice(cmd.args.indexOf('--admin-policy'), 0, ...this.host.extraArgs);
+    // macOS: the CLI holds a per-session bearer for the route, never the key (the key stays in the runner's proxy)
+    const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
+    const bearer = seatbelt ? `aom-gemini-box-${randomBytes(24).toString('base64url')}` : undefined;
+    const cmdFor = (port: number): ReturnType<typeof buildGeminiCommand> => {
+      const c = buildGeminiCommand(
+        {
+          prompt: opts.prompt,
+          model: input.agent.model,
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          includeDirs,
+          policyFile,
+          sessionEnv: this.sessionEnv(input),
+          ghome,
+          auth: sel.via,
+          bridgePort: port,
+          ...(bearer ? { keyStandIn: bearer } : {}),
+          // GWP-710: the adapter grants no MCP server (its policy denies mcp_*)
+          allowedMcp: [GEMINI_NO_MCP_SERVER],
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      if (this.host.extraArgs?.length)
+        c.args.splice(c.args.indexOf('--admin-policy'), 0, ...this.host.extraArgs);
+      return c;
+    };
+    const cmd = cmdFor(3128);
     const loginPaths = LOGIN_FILES.map((n) => join(dotGemini(ghome), n));
+    // GWP-698: the user settings file the CLI reads (the only settings layer it takes without root)
+    const userFile = join(dotGemini(ghome), 'settings.json');
+    // GWP-710: the CLI's code-loading paths in the agent's home, read-only in this box (each must exist: fail closed)
+    const overlays = assertGeminiHomeOverlays(ghome);
+    // GWP-710: the repository's `.gemini` configuration is not loaded (its GEMINI.md and skills still are)
+    const ws = geminiWorkspaceMasks(input.cwd, own.dir);
+    if (seatbelt && ws.present.length)
+      throw new Error(
+        `gemini_workspace_config: ${ws.present.join(', ')}: the Gemini CLI would load this configuration of the repository, ` +
+          'and the macOS box cannot hide it; remove it from the working folder',
+      );
+    // macOS: Seatbelt cannot hide a file, so the names may not be created during the session either
+    const wsDeny = seatbelt
+      ? [
+          ...GEMINI_WORKSPACE_MASKED.files.map((n) => join(input.cwd, '.gemini', n)),
+          ...GEMINI_WORKSPACE_MASKED.dirs.map((n) => join(input.cwd, '.gemini', n)),
+        ]
+      : [];
     // A key session never reads the login copy, but its tokens are still redacted from anything it logs.
     if (sel.via === 'key') for (const p of loginPaths) if (existsSync(p)) registerGeminiLoginSecrets(p);
     const testServices = harnessTestServices(input, opts.roleKey, opts.chat);
@@ -1105,7 +2052,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
-      extraHosts: this.cfg.extraAllowedDomains,
+      extraHosts: opts.extraHosts ?? this.cfg.extraAllowedDomains,
       ...(this.store?.endpoints().length ? { privateEndpoints: this.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
       ...(sel.via === 'key'
@@ -1115,42 +2062,132 @@ export class GeminiAdapter implements RuntimeAdapter {
                 prefix: '/gemini',
                 upstream: this.host.upstream?.url ?? 'https://generativelanguage.googleapis.com',
                 headers: { 'x-goog-api-key': sel.apiKey },
+                ...(bearer ? { bearer } : {}),
               },
             ],
           }
         : {}),
-      sandbox: this.launchSpec(input, opts.readOnlyCwd, opts.mayCommit, ghome, [
-        own.dir,
-        ...(home.instructionsFile ? [home.instructionsFile] : []),
-      ]),
+      sandbox: {
+        ...this.launchSpec(input, opts.readOnlyCwd, opts.mayCommit, ghome, [
+          own.dir,
+          ...(home.instructionsFile ? [home.instructionsFile] : []),
+          // macOS: the user file itself, written under the start lock, is read-only in the box
+          ...(seatbelt ? [userFile] : []),
+          ...overlays,
+          ...wsDeny,
+        ]),
+        ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
+        // GWP-698 (bubblewrap): the session's own settings, read-only at the user file's path in this box only; GWP-710: the
+        // repository's settings and .env behind read-only stand-ins
+        ...(seatbelt ? {} : { fileBinds: [{ src: home.userSettingsFile, dest: userFile }, ...ws.fileBinds] }),
+        ...(ws.maskDirs.length ? { maskDirs: ws.maskDirs } : {}),
+      },
       // Both modes: a key session leaves the agent's login copy in place, so its shell must not see it either.
       hiddenFromShell: loginPaths.filter((p) => existsSync(dirname(p))),
+      // GEMINI_CLI_SYSTEM_DEFAULTS_PATH is no longer set (GWP-698); unset anyway, should an older environment carry it
       unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH'],
+      ...(opts.readBox ? { aomOnlyShell: true, replaceShell: true, noShellHosts: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
-    const harness: LaunchedHarness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
+    if (seatbelt && opts.readBox)
+      throw new Error("the read box needs the runner's bubblewrap box, not Seatbelt");
+    // GWP-698 (macOS): no mount namespace, so the session's settings go into the shared user file, and the next session of
+    // this agent waits until this CLI has read them (its first event, its exit, or a time limit)
+    const releaseStart = seatbelt ? await geminiStartLock(ghome) : () => undefined;
+    try {
+      if (seatbelt) writeFileAtomic(userFile, home.userSettings);
+      return await this.launchAndSpawn(
+        input,
+        opts,
+        sel,
+        launch,
+        cmd,
+        cmdFor,
+        ghome,
+        loginPaths,
+        dropOwn,
+        releaseStart,
+      );
+    } catch (err) {
+      releaseStart();
+      throw err;
+    }
+  }
+
+  private async launchAndSpawn(
+    input: ShiftStartInput | ChatStartInput,
+    opts: { chat: boolean },
+    sel: ReturnType<GeminiAdapter['assertCanRun']>,
+    launch: HarnessLaunch,
+    cmd: ReturnType<typeof buildGeminiCommand>,
+    cmdFor: (port: number) => ReturnType<typeof buildGeminiCommand>,
+    ghome: string,
+    loginPaths: string[],
+    dropOwn: () => void,
+    releaseStart: () => void,
+  ): Promise<RuntimeSession> {
+    const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
+    const signInType = sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key';
+    let harness: LaunchedHarness;
+    if (seatbelt) {
+      // macOS: the whole CLI in the runner's Seatbelt box. No second sandbox for the shell exists there, so nothing is
+      // hidden by a shim: the key is not in the box (route + bearer) and the login copies are masked outright.
+      const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+      const { hiddenFromShell: _h, unsetForShell: _u, cmd: _c, ...rest } = launch;
+      const accountFolders = this.host.accounts?.list().map((a) => a.folder) ?? [];
+      harness = await (this.host.macLaunch ?? launchMacScopedBox)({
+        ...rest,
+        wholeCli: true,
+        hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv(), [
+          this.loginDir(),
+          ...accountFolders,
+        ]),
+        home: this.realHome(),
+        masked: { files: [...loginPaths, join(dotGemini(ghome), 'google_accounts.json')] },
+        cmd: (port) => {
+          const c = cmdFor(port);
+          return { bin: c.bin, args: c.args, env: c.env };
+        },
+      });
+      (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
+        "started in the runner's Seatbelt box (sandbox-exec)",
+      );
+    } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new GeminiStreamParser({
       model: input.agent.model,
       chat: opts.chat,
       ...(sel.via === 'key' ? { key: { source: sel.source, provider: 'google' } } : {}),
     });
     return spawnSession({
+      otherBranchesFenced: true,
       bin: harness.command.bin,
       args: harness.command.args,
       cwd: input.cwd,
       env: harness.command.env,
       inheritEnv: false,
       input: cmd.stdin,
-      parseLine: (l) => parser.parseLine(l),
+      parseLine: (l) => {
+        const events = parser.parseLine(l);
+        // the CLI's `init` line comes after it read its settings and memory: the next session may write its own
+        if (events.some((e) => e.kind === 'session')) releaseStart();
+        return events;
+      },
       usage: () => parser.usage(),
       contextTokens: () => parser.contextTokens(),
       ...(input.logFile ? { logFile: input.logFile } : {}),
       exitError: () => (parser.resultError ? `gemini: ${parser.resultError}` : undefined),
-      authFailure: (stderr) => parser.authFailure || (sel.via === 'login' && isGeminiAuthFailureText(stderr)),
+      failureText: (code, stderr) => geminiSignInExit(code, stderr, signInType),
+      // GWP-698: an auth type the CLI could not use is the runner's configuration, never an expired login
+      authFailure: (stderr, code) =>
+        parser.authFailure ||
+        (sel.via === 'login' &&
+          geminiSignInExit(code ?? null, stderr, signInType)?.configError !== true &&
+          isGeminiAuthFailureText(stderr)),
       usageLimit: (stderr) =>
         geminiUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
         geminiUsageLimit(stderr, this.host.now?.()),
       onExit: async ({ code, authFailed, usageLimit }) => {
+        releaseStart();
         try {
           const k = input.account ?? 'main';
           if (authFailed && sel.via === 'login') {
@@ -1176,23 +2213,84 @@ export class GeminiAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.kind === 'ceo')
-      throw new Error('runtime_role_refused: DevOps and CEO shifts run on Claude Code');
+    if (input.devopsGuard || input.kind === 'devops' || isDevopsRole(input.agent)) {
+      // GWP-509: DevOps on the Gemini CLI runs only in the runner's safety box (the inner box, or the outer box with the guard
+      // shell), never in the plain harness sandbox; fails closed where the guard shell cannot run here
+      const refusal = harnessDevopsRefusal(GEMINI_RUNTIME, input, this.guardShellEnv());
+      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
+      return this.startBoxed(input, false);
+    }
+    if (isCeoSession(input)) {
+      // GWP-444: the CEO's restricted profile (aom-only shell, its scratch only, no web, no extra host)
+      const ceoOpts = (i: ShiftStartInput, readBox: boolean) => {
+        const ceo = harnessCeoProfile({ ...i, chat: false });
+        return {
+          prompt: i.prompt,
+          chat: false,
+          readOnlyCwd: false,
+          mayCommit: false,
+          perms: ceo.perms,
+          roleKey: i.agent.roleKey,
+          extraHosts: ceo.extraHosts,
+          ...(readBox ? { readBox } : {}),
+        };
+      };
+      // GWP-625: a woken CEO shift reads the project clones in the box; any failure starts today's restricted profile instead
+      if (isCeoReadBoxShift(input)) {
+        const why = this.ceoReadBoxMissing();
+        if (!why) {
+          try {
+            return await this.run(input, ceoOpts(input, true));
+          } catch (err) {
+            warnReadBox(err instanceof Error ? err.message : String(err));
+          }
+        } else warnReadBox(why);
+        input = ceoReadBoxFallback(input);
+      }
+      return this.run(input, ceoOpts(input, false));
+    }
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
-    return this.run(input, {
-      prompt: input.prompt,
-      chat: false,
-      readOnlyCwd: !edit,
-      mayCommit: edit && perms.mayCommit,
-      perms,
-      roleKey: input.agent.roleKey,
+    // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
+    const writeScope = harnessWriteScope({
+      pathLimited: edit && isPathLimitedEdit(input.agent),
+      ...this.pathLimitedInput(),
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });
+    return withWriteScope(
+      await this.run(input, {
+        prompt: input.prompt,
+        chat: false,
+        readOnlyCwd: !edit,
+        mayCommit: edit && perms.mayCommit,
+        perms,
+        roleKey: input.agent.roleKey,
+        ...(writeScope ? { writeScope } : {}),
+      }),
+      writeScope,
+    );
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'ceo' || input.agent.roleKey === 'devops')
-      throw new Error('runtime_role_refused: the DevOps and CEO chats run on Claude Code');
+    if (isDevopsRole(input.agent)) {
+      // GWP-509: a DevOps chat turn runs in the inner box; never in the plain harness sandbox
+      if (input.devopsBox !== true)
+        throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(GEMINI_RUNTIME)}`);
+      return this.startBoxed(input, true);
+    }
+    if (input.agent.roleKey === 'ceo') {
+      const ceo = harnessCeoProfile({ ...input, chat: true });
+      return this.run(input, {
+        prompt: input.message,
+        chat: true,
+        readOnlyCwd: true,
+        mayCommit: false,
+        perms: ceo.perms,
+        roleKey: input.agent.roleKey,
+        extraHosts: ceo.extraHosts,
+      });
+    }
     if (input.intake)
       throw new Error(
         'runtime_role_refused: the intake chat needs the Jira tool (MCP), which the Gemini CLI does not get',

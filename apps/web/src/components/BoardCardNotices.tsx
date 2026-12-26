@@ -1,5 +1,12 @@
-import { type BoardCard, HYGIENE_PROBLEM_LABEL, type HygieneProblemKind } from '@aom/shared';
+import {
+  type BoardCard,
+  FREE_SHIFT_WAIT_QUESTION_DETAIL,
+  freeShiftWaitSince,
+  HYGIENE_PROBLEM_LABEL,
+  type HygieneProblemKind,
+} from '@aom/shared';
 import { Link } from 'react-router';
+import { formatClockTime, formatDateTime } from '../lib/time.ts';
 import { CardNotice } from './CardNotice.tsx';
 
 const FIX = 'font-medium underline';
@@ -41,6 +48,16 @@ export function BlockedReasonNotice({
 }) {
   if (!reason) return null;
   const more = reason.others > 0 ? ` (and ${reason.others} more)` : '';
+  if (reason.wait)
+    // The question is with an agent, not on the desk: say why it is not answered yet.
+    return (
+      <CardNotice
+        testId="blocked-reason"
+        level="danger"
+        summary={`Blocked: ${reason.title}${more} (${freeShiftWaitSince(formatClockTime(reason.wait.since))})`}
+        detail={FREE_SHIFT_WAIT_QUESTION_DETAIL}
+      />
+    );
   const summary = `Blocked: ${reason.title}${more}`;
   if (reason.deskItemId && waitingIds?.includes(reason.deskItemId))
     return <CardNotice testId="blocked-reason" level="danger" summary={summary} />;
@@ -55,6 +72,40 @@ export function BlockedReasonNotice({
           Answer on the desk
         </Link>
       }
+    />
+  );
+}
+
+/** A queued build card held for its group's builder: who, and what that builder is doing. */
+export function GroupReservationNotice({ reservation }: { reservation: BoardCard['groupReservation'] }) {
+  if (!reservation) return null;
+  const { name, workingOn } = reservation;
+  const summary = workingOn
+    ? `Reserved for ${name}, who works on ${workingOn.ref} of the same group`
+    : reservation.online
+      ? `Reserved for ${name} (free, will be offered next)`
+      : reservation.waitsUntil
+        ? `Reserved for ${name}, who is offline. Waits until ${formatClockTime(reservation.waitsUntil)}, then any builder may take it.`
+        : `Reserved for ${name}, who is offline (until ${formatDateTime(reservation.until)} at the latest)`;
+  return (
+    <CardNotice
+      testId="group-reservation"
+      level="warning"
+      summary={summary}
+      detail={`The group's cards go to one builder in order. If ${name} starts other work, any builder who may take this card can claim it.`}
+    />
+  );
+}
+
+/** The card's BA task waits for a free shift: every BA that could work it is on a workstation at its shift limit. */
+export function BaWaitNotice({ wait }: { wait: BoardCard['baWait'] }) {
+  if (!wait) return null;
+  return (
+    <CardNotice
+      testId="ba-wait"
+      level="warning"
+      summary={`BA task ${freeShiftWaitSince(formatClockTime(wait.since))}`}
+      detail="The workstation of the BA is at its shift limit. Once the task has waited two minutes, it gets the next free shift before a new card."
     />
   );
 }

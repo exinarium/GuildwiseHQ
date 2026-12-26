@@ -6,6 +6,7 @@ import { ensureBusinessWorkflowsAtBoot } from './catalogue/business-workflows.ts
 import { createClock } from './clock.ts';
 import { publishServerVersion } from './commands/video-posts.ts';
 import { configWarnings, loadConfig } from './config.ts';
+import { prepareCopyListener } from './copy-address/boot.ts';
 import { runDataMigrations } from './data-migrations/index.ts';
 import { migrate } from './db/migrate.ts';
 import { createPool } from './db/pool.ts';
@@ -99,5 +100,8 @@ export async function startServer(extensions: ServerExtension[] = []): Promise<v
     });
   }
 
+  // The close hooks must be registered before listen (Fastify refuses hooks on a started instance).
+  const startCopy = prepareCopyListener(app, config);
   await app.listen({ port: config.port, host: config.host });
+  await startCopy?.();
 }

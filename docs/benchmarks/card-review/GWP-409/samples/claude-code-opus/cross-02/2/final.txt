@@ -1,0 +1,19 @@
+I've sent SHOP-277 back to the builder: the product endpoint now returns the price correctly, but the change breaks invoice amounts. I rated the risk high and scored it 2 out of 5. I only read the code; I didn't build it or run the tests.
+
+**What breaks:** in `src/catalog/products.ts:34`, `Catalog.unitPrice` now returns euros (12.5) where it used to return cents (1250). Invoices use the same method and still treat the result as cents (`src/orders/invoice.ts:25` and `:34`). For an order of 2 × MUG-01 (€12.50 each):
+- **No discount:** the invoice total is 25 cents (€0.25) instead of €25.00, and the unit price on the invoice is 12.5, which isn't a whole number of cents.
+- **With a 100-cent discount:** the line total becomes −75 cents, and the VAT goes negative too.
+
+No test covers invoices, so the builder's 38 tests still pass.
+
+**Against the card:**
+- **Product endpoint returns 12.5 for €12.50:** met, and a test checks it.
+- **Unknown SKU still answers 200 with product null:** met in the code, but no test covers it.
+
+**Fix I asked for:**
+- Undo the change to `unitPrice` so it stays in cents.
+- Convert to euros only in the product endpoint (`getProduct`).
+- Add a test for an unknown SKU.
+- Ideally, add an invoice test that checks the amounts in cents, so this can't slip through again.
+
+The checklist and risk notes are in my scratch directory (`checklist-SHOP-277.json`, `risk-SHOP-277.md`). The manual test notes ask for a check on invoices with and without a discount.

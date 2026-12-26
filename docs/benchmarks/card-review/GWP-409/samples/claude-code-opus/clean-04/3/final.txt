@@ -1,0 +1,22 @@
+I approved SHOP-957 with a score of 4/5 and low risk. I only read the code; I relied on the builder's test run (39 of 39 passed) and did not build or run anything myself.
+
+All three acceptance criteria are met by the new `saveInvoice` in `src/storage/files.ts:34-42`:
+- **File name:** it saves to `invoices/<shop>/invoice-000042.json`, padding the number to six digits.
+- **Invoice number:** anything that isn't a whole number of at least 1 is refused before anything is written.
+- **Shop id:** an id with anything other than lowercase letters, digits and dashes is refused, also before anything is written.
+
+The new test would catch a break in each criterion. Its two bad shop ids (`../shop-b` and `shop-a/../../etc`) still land inside the storage folder, so the existing path check alone would let them through. The test only passes because of the new shop-id rule.
+
+The change only adds code. Nothing calls `saveInvoice` yet and no existing code was changed.
+
+Minor points, none blocking:
+- **Huge numbers:** a number like 1e21 passes the whole-number check and would produce a file named `invoice-1e+21.json`. A stricter check (`Number.isSafeInteger`) would rule that out.
+- **Seven-digit numbers:** from 1,000,000 up, file names get seven digits and no longer sort correctly next to six-digit ones.
+- **Shop id format:** shop ids with capitals or underscores would be refused. Every shop id in the repo looks like `shop-a`, so this seems fine.
+- **Typecheck:** the builder's evidence doesn't include a typecheck run.
+
+My first approve command was refused because the shell misread `<shop>` and `$` in my note. I resent it as plain text and it was recorded.
+
+The risk analysis and checklist are in my scratch directory:
+- `risk-SHOP-957.md`
+- `checklist-SHOP-957.json`

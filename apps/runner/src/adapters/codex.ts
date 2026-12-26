@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -13,26 +15,69 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem } from '@aom/shared';
+import {
+  type AgentPermissions,
+  CODEX_DEVOPS_PROVEN_VERSIONS,
+  CODEX_DEVOPS_TOOL_FORM_REFUSED,
+  CODEX_RUNTIME,
+  codexRoleProblem,
+  devopsRuntimeProblem,
+  devopsUnboxedProblem,
+  devopsVersionProblem,
+  isDevopsRole,
+  isPathLimitedEdit,
+  pathLimitedEditRefusal,
+  RUNTIME_GUARANTEES,
+  type RuntimeEnvironment,
+} from '@aom/shared';
 import { execa } from 'execa';
+import { CodexLatch, codexResponseGate, type GateLedger } from '../box/codex-exec-gate.ts';
+import { KEEP_NOTHING, type KeepRule, resetBoxDir, roOverlay } from '../box/config-dir.ts';
+import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
+import { stripShellStartupEnv } from '../box/guard-shell.ts';
+import {
+  type HarnessBoxCli,
+  type HarnessModelRoute,
+  harnessDevopsRefusal,
+  launchHarnessDevopsBox,
+  modelRouteProblem,
+} from '../box/harness-devops-box.ts';
+import { PROVIDER_UPSTREAMS } from '../box/launch.ts';
+import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
+import { codexAomOnlyRequestFilter, codexDeclaredFunctions } from '../box/model-filter.ts';
+import { boxPath, pinGitCommandScope } from '../box/tool-pins.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
-import { protectedGitPaths, refFence } from '../git/harden.ts';
+import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { proxyEnv } from '../sandbox/harness-sandbox.ts';
-import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import { type EgressRoute, RouteCredentialError } from '../sandbox/egress-proxy.ts';
+import { guardShellPaths, proxyEnv, realShellPath } from '../sandbox/harness-sandbox.ts';
+import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  scopedLauncherFor,
+  withWriteScope,
+} from '../sandbox/path-limited.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
-import { lookupBin } from './bin-lookup.ts';
+import { toolchainsRoot } from '../toolchain/user-install.ts';
+import { type BinLookup, lookupBin } from './bin-lookup.ts';
+import { ceoReadBoxFallback, harnessReadBoxMissing, isCeoReadBoxShift, warnReadBox } from './ceo-read-box.ts';
 import {
   agentEnv,
   BRANCH_MOVING_DENIED,
   GIT_PUSH_DENIED,
+  homeSecretsOf,
   inside,
   STASH_REMOVING_DENIED,
+  scopedVaultHidden,
   shellDeny,
   toolchainReadPaths,
 } from './claude-policy.ts';
@@ -43,6 +88,7 @@ import {
   writeFileAtomic,
 } from './claude-session-settings.ts';
 import { CodexStreamParser, codexUsageLimit, isCodexAuthFailureText } from './codex-stream-parser.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
   type HarnessLaunch,
@@ -61,6 +107,7 @@ import type {
   RuntimeAdapter,
   RuntimeCapabilities,
   RuntimeSession,
+  ScopedVaultInput,
   ShiftStartInput,
 } from './types.ts';
 
@@ -218,6 +265,26 @@ export interface CodexProfileInput {
   dotnetShmDir?: string;
   /** pnpm 12's fixed lock folders under /tmp that passed `usablePnpmLockDirs` (Linux); writable. */
   pnpmLockDirs?: string[];
+  /**
+   * The OS the profile is enforced on (default `process.platform`). On Linux Codex builds a new bubblewrap per command from
+   * this fixed table: a branch deleted during the session would be re-created on the host as an empty mount point (GWP-480).
+   */
+  platform?: NodeJS.Platform;
+  /**
+   * Linux: the session runs inside the main-clone shield, which binds the other branches read-only once at its start
+   * (`branchRefFence`, sandbox/main-clone-shield.ts). GWP-538: off macOS the table keeps only the stable ref fence whether
+   * shielded or not (a per-command bind of a branch path plants empty files); without the shield the session reports
+   * `otherBranchesFenced: false` and the runner undoes other cards' branch changes at the end of the shift. macOS Seatbelt
+   * creates nothing: always the whole fence. Kept for the record; it no longer changes the table.
+   */
+  shielded?: boolean;
+  /** The owner's real home (default: the OS user's): its secret paths are denied even inside a folder the table opens. */
+  realHome?: string;
+  /**
+   * Card shifts: vault clones (in `readDirs`) of which the other projects' folders and the `.git` are denied
+   * (`scopedVaultHidden`); if that list cannot be made, the whole clone is denied (fail closed). Absent: as before.
+   */
+  scopedVaults?: ScopedVaultInput[];
 }
 
 /** `<repo>/.git/worktrees/<name>` of a linked worktree (read from its `.git` file), if `cwd` is one. */
@@ -263,6 +330,25 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
   // Reference repositories keep their secret files unreadable (the same names as read-only-dirs.ts). Matches are fixed when
   // the sandboxed process starts (docs): a file created later is not covered.
   for (const d of i.readDirs) for (const g of SECRET_FILE_GLOBS) set(join(d, '**', g), 'deny');
+  // GWP-658: a card shift's vault clone without the other projects' folders and its `.git` (a deny covers the subtree). A
+  // missing path needs nothing and a symbolic link is left alone (its target governs); a list that cannot be made denies
+  // the whole clone.
+  for (const v of i.scopedVaults ?? []) {
+    let deny: string[];
+    try {
+      deny = scopedVaultHidden(v, { strict: true }).filter((h) => {
+        try {
+          return !lstatSync(h).isSymbolicLink();
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw err;
+        }
+      });
+    } catch {
+      deny = [v.dir];
+    }
+    for (const h of deny) set(h, 'deny');
+  }
   // Git: a linked worktree commits into <repo>/.git/worktrees/<name>, objects, refs and logs; config and hooks stay read-only.
   const admin = gitAdminDirOf(i.cwd);
   for (const common of i.gitDirs) {
@@ -272,9 +358,13 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
         set(p, 'write');
     }
   }
-  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win)
+  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win). Off macOS only the part
+  // that never disappears during a session, shielded or not (GWP-538): Codex binds this table again for every command, and
+  // a sibling branch deleted during the session would come back as an empty file under refs/heads. The shield fences the
+  // other branches; without it the runner puts their changes back at the end of the shift (shifts/other-branches.ts).
   if (i.gitDirs.length)
-    for (const p of refFence(i.cwd)) fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
+    for (const p of (i.platform ?? process.platform) !== 'darwin' ? stableRefFence(i.cwd) : refFence(i.cwd))
+      fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
   // The same git paths the harness box and the claude policy keep read-only (git, run later outside the sandbox, reads them and
   // some of what they hold starts programs): the worktree's `.git` file and the admin dir's commondir, gitdir, config,
   // config.worktree and hooks. More specific than the writable admin dir / working folder above, so they win there; never
@@ -283,6 +373,10 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
     const abs = resolve(p);
     if (fs[abs] !== 'deny') fs[abs] = 'read';
   }
+  // A secret folder or file inside a folder opened above stays hidden (a deny beats the wider read or write).
+  const opened = Object.keys(fs).filter((k) => k.startsWith('/') && fs[k] !== 'deny');
+  for (const s of homeSecretsOf(i.realHome ?? homedir(), undefined, [i.sandbox.home]))
+    if (opened.some((o) => o !== s && inside(s, o))) fs[resolve(s)] = 'deny';
   return fs;
 }
 
@@ -448,6 +542,190 @@ export interface CodexHarnessCommandInput {
   /** `key`: Codex is pointed at the runner's proxy route and given a dummy key; the real one is added upstream. */
   auth: 'login' | 'key';
   bridgePort: number;
+  /**
+   * GWP-576 (the DevOps box): the audited model route (its prefix behind the bridge port) and the per-session bearer Codex
+   * sends as its key, in place of the `/openai` stand-in; and Codex pinned to plain function tools (CODEX_BOX_OVERRIDES).
+   */
+  route?: { prefix: string; bearer: string };
+  /** GWP-657: a session that may only run aom: the tools the aom-only gate does not offer are switched off. */
+  aomOnly?: true;
+  /**
+   * GWP-657: the base URL Codex sends its model calls to in login mode (the runner's gated route). Absent: login mode keeps
+   * Codex's own URL.
+   */
+  baseUrl?: string;
+}
+
+/**
+ * GWP-576: the `-c` overrides of a DevOps box: no JavaScript code mode, no freeform `apply_patch`, no `local_shell`, no web search.
+ * GWP-622: Codex models whose catalogue entry says code mode (`gpt-6-*`) ignore `features.code_mode` and still send their commands
+ * through the `exec` custom tool, so these overrides no longer keep Codex on plain function tools; the route's Codex profile and
+ * response gate (`box/codex-exec-gate.ts`) read that form. They stay for every other model. `--strict-config` refuses a key this
+ * Codex does not know (the start fails closed).
+ */
+export const CODEX_BOX_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  // Codex 0.163 knows these two; `features.local_shell` and `include_apply_patch_tool` stop it under --strict-config
+  ['features.code_mode', false],
+  ['features.apply_patch_freeform', false],
+  // GWP-622: the keys Codex 0.163 and 0.180 accept under --strict-config that switch off tools the box does not allow
+  ['features.multi_agent', false],
+  ['features.sleep_tool', false],
+  ['features.goals', false],
+];
+
+/**
+ * GWP-657: the `-c` overrides of a Codex session that may only run aom: the tools its gate would end an answer for (the
+ * `collaboration` and `clock` namespaces, the goal tools), proven under --strict-config on Codex 0.163.0 and 0.180.0.
+ */
+export const CODEX_AOM_ONLY_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  ['features.multi_agent', false],
+  ['features.sleep_tool', false],
+  ['features.goals', false],
+];
+
+/**
+ * GWP-657: a login session of a Codex session that may only run aom sends its model calls through the runner's gated route,
+ * which reads plain JSON only (a compressed body is refused with 415): request compression is switched off.
+ */
+export const CODEX_AOM_ONLY_LOGIN_OVERRIDES: ReadonlyArray<readonly [string, unknown]> = [
+  ['features.enable_request_compression', false],
+];
+
+/** GWP-657: the paragraph a Codex session that may only run aom adds to its instructions. */
+export const CODEX_AOM_ONLY_FORM_NOTE = `
+
+## Commands in this session
+This session may only run aom. Every command is checked before it runs. Run aom commands with
+\`tools.exec_command({cmd: "aom <command>"})\` (or the exec_command tool with \`{"cmd": "aom <command>"}\`), with no shell
+and no login argument, in plain top-level statements, for example
+\`const r = await tools.exec_command({cmd: "aom card"}); text(JSON.stringify(r));\`.
+Any other script or call is refused and not run.
+`;
+
+/** GWP-657: the bridge prefix a login session that may only run aom sends its model calls to. */
+export const CODEX_LOGIN_ROUTE = '/codex-login';
+
+/**
+ * GWP-657: the model routes of a Codex session that may only run aom: `base` itself (plain, for `/models` and the rest), its
+ * `<responses>` path behind the pass-through filter and the exec gate in `aom-only` mode (a fresh latch per answer, so a stop
+ * ends only that answer), and `<responses>/compact` plain (a JSON answer, which the gate would turn into a 502; Codex runs no
+ * call from it). The proxy picks the longest prefix.
+ */
+export function codexAomOnlyRoutes(
+  base: EgressRoute,
+  responses: string,
+  refused: (callId: string, why: string) => void,
+): EgressRoute[] {
+  const ledger: GateLedger = {
+    gated: () => {},
+    refused: (callId, _what, why) => refused(callId, why),
+  };
+  // the proxy strips a route's whole prefix, so the path after `base` goes into the upstream of the longer routes
+  const upstream = `${base.upstream.replace(/\/+$/, '')}${responses}`;
+  return [
+    base,
+    {
+      ...base,
+      prefix: `${base.prefix}${responses}`,
+      upstream,
+      requestFilter: codexAomOnlyRequestFilter(),
+      allowQuery: [''],
+      responseGate: (_status, _headers, sent) =>
+        codexResponseGate({
+          mode: 'aom-only',
+          ledger,
+          latch: new CodexLatch(),
+          declared: codexDeclaredFunctions(sent),
+        }),
+    },
+    { ...base, prefix: `${base.prefix}${responses}/compact`, upstream: `${upstream}/compact` },
+  ];
+}
+
+/**
+ * GWP-657: where a login session's model calls go and with which credential, from the session's `auth.json` (read on every
+ * request, so a token Codex refreshed is used): a ChatGPT sign-in to the ChatGPT Codex backend, a stored API key to the API.
+ * Unreadable: a refusal (the session cannot be gated, so it does not start).
+ */
+export function codexLoginUpstream(
+  authFile: string,
+  testUpstream?: string,
+): { upstream: string; token: string } | { refuse: string } {
+  const refuse = {
+    refuse: 'the login of this Codex session cannot be read, so the runner cannot check its commands',
+  };
+  let j: unknown;
+  try {
+    j = JSON.parse(readFileSync(authFile, 'utf8'));
+  } catch {
+    return refuse;
+  }
+  if (typeof j !== 'object' || j === null) return refuse;
+  const rec = j as { tokens?: { access_token?: unknown }; OPENAI_API_KEY?: unknown };
+  const access = rec.tokens?.access_token;
+  if (typeof access === 'string' && access)
+    return { upstream: testUpstream ?? 'https://chatgpt.com/backend-api/codex', token: access };
+  if (typeof rec.OPENAI_API_KEY === 'string' && rec.OPENAI_API_KEY)
+    return { upstream: testUpstream ?? 'https://api.openai.com/v1', token: rec.OPENAI_API_KEY };
+  return refuse;
+}
+
+/** GWP-622: the paragraph a Codex DevOps box adds to its instructions: the one script form the route accepts. */
+export const CODEX_EXEC_FORM_NOTE = `
+
+## Scripts in this box
+Every exec script is checked before it runs. Write plain top-level statements, for example
+\`const r = await tools.exec_command({cmd: "<the whole shell command>"}); text(JSON.stringify(r));\`.
+Write tool arguments out literally (no variables or \`\${}\` in them) and call only exec_command, write_stdin (with chars: "",
+to read more output), apply_patch, update_plan and view_image. Use no functions, loops, if or try. Any other script ends the shift.
+`;
+
+/** GWP-576: the shell tools a Codex request offers in the DevOps box (the ledger records each call as `proxy:requested`). */
+export const CODEX_SHELL_TOOLS: readonly string[] = ['shell', 'shell_command', 'exec_command'];
+
+/**
+ * GWP-576: the command of a Codex shell call for the ledger: a `command` string, a `cmd` string (unified exec), or a `command`
+ * argv joined shell-quoted.
+ */
+export function codexLedgerCommand(args: Record<string, unknown>): string | undefined {
+  const c = args.command ?? args.cmd;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c) && c.every((x) => typeof x === 'string'))
+    return (c as string[])
+      .map((x) => (/^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`))
+      .join(' ');
+  return undefined;
+}
+
+/** GWP-665: a Codex thread id (a UUID), or undefined for anything else (a resume id is never used as a path part unchecked). */
+export function codexThreadId(id: string | undefined): string | undefined {
+  return id !== undefined && /^[0-9A-Fa-f][0-9A-Fa-f-]{7,63}$/.test(id) ? id : undefined;
+}
+
+/**
+ * GWP-665: the rollout files of CODEX_HOME (`sessions/YYYY/MM/DD/rollout-<ts>-<thread id>.jsonl`, `rel` relative to CODEX_HOME):
+ * with `id`, only that thread's; without, every rollout. Never anything else: no `config.toml`, hooks, profiles, plugins, skills,
+ * rules, `AGENTS.md` or shell snapshots (the runner rewrites what it needs at every start).
+ */
+export function codexRolloutKeep(id?: string): KeepRule {
+  return (rel, isFile) => {
+    if (rel[0] !== 'sessions' || rel.length > 5) return false;
+    if (!isFile) return rel.length <= 4 && rel.slice(1).every((p) => /^\d{2,4}$/.test(p));
+    const name = rel[4];
+    if (rel.length !== 5 || name === undefined || !/^rollout-.*\.jsonl$/.test(name)) return false;
+    return id === undefined || name.endsWith(`-${id}.jsonl`);
+  };
+}
+
+/**
+ * GWP-665: what of the Codex box's config dir survives a start (`rel` relative to the config dir): the resumed thread's rollout
+ * under `codex/`, and nothing without a valid thread id.
+ */
+export function codexBoxKeepState(resume?: string): KeepRule {
+  const id = codexThreadId(resume);
+  if (id === undefined) return KEEP_NOTHING;
+  const inner = codexRolloutKeep(id);
+  return (rel, isFile) => rel[0] === 'codex' && (rel.length === 1 ? !isFile : inner(rel.slice(1), isFile));
 }
 
 /**
@@ -466,6 +744,8 @@ export function buildCodexHarnessCommand(
     ['sandbox_mode', 'danger-full-access'],
     ['shell_environment_policy', { inherit: 'none', set: i.shellEnv }],
     ['allow_login_shell', false],
+    // GWP-654: no notify command, whatever a config file says (Codex 0.163 and 0.180 accept it under --strict-config)
+    ['notify', []],
     ['web_search', i.web ? 'live' : 'disabled'],
     ['cli_auth_credentials_store', 'file'],
     ['analytics', { enabled: false }],
@@ -479,8 +759,13 @@ export function buildCodexHarnessCommand(
   // (login mode keeps the owner's own choice, a ChatGPT sign-in or a stored API key)
   if (i.auth === 'key') {
     overrides.push(['forced_login_method', 'api']);
-    overrides.push(['openai_base_url', `http://127.0.0.1:${i.bridgePort}/openai/v1`]);
+    overrides.push(['openai_base_url', `http://127.0.0.1:${i.bridgePort}${i.route?.prefix ?? '/openai'}/v1`]);
+  } else if (i.baseUrl) {
+    overrides.push(['openai_base_url', i.baseUrl]);
+    for (const [k, v] of CODEX_AOM_ONLY_LOGIN_OVERRIDES) overrides.push([k, v]);
   }
+  if (i.route) for (const [k, v] of CODEX_BOX_OVERRIDES) overrides.push([k, v]);
+  if (i.aomOnly && !i.route) for (const [k, v] of CODEX_AOM_ONLY_OVERRIDES) overrides.push([k, v]);
   if (i.effort && EFFORTS.includes(i.effort)) overrides.push(['model_reasoning_effort', i.effort]);
   const args = [
     'exec',
@@ -498,7 +783,7 @@ export function buildCodexHarnessCommand(
     args.push('resume', '--', i.resumeSessionId, '-');
   else args.push('--', '-');
   const provider: Record<string, string> =
-    i.auth === 'key' ? { CODEX_API_KEY: 'aom-key-is-added-by-the-runner' } : {};
+    i.auth === 'key' ? { CODEX_API_KEY: i.route?.bearer ?? 'aom-key-is-added-by-the-runner' } : {};
   return {
     bin: cfg.bin,
     args,
@@ -644,6 +929,110 @@ export interface CodexHost {
   launch?: (l: HarnessLaunch) => Promise<LaunchedHarness>;
   /** Test hook (harness sandbox): the self-test result. */
   harnessProbe?: () => { ok: boolean; reason: string };
+  /** Test hook (macOS path-limited edit): the Seatbelt box's self-test result (default: `probeMacScopedBox`). */
+  seatbeltProbe?: () => { ok: boolean; reason: string };
+  /** Test hook (macOS path-limited edit): start the command without sandbox-exec (default: `launchMacScopedBox`). */
+  macLaunch?: typeof launchMacScopedBox;
+  /** Linux, Codex's own profile: the `sandbox.mainCloneShield` switch (default `auto`). */
+  mainCloneShield?: 'auto' | 'off';
+  /** Test hook (main-clone shield): where bwrap is. */
+  shieldBwrap?: () => BinLookup;
+  /** Test hook (main-clone shield): the nested-bwrap self-test. */
+  shieldProbe?: (roots: string[], bwrap: string) => Promise<ShieldProbe>;
+  /** Test hook (DevOps box): the box's probe (null: the box can start here). */
+  boxProbe?: () => string | null;
+  /** Test hook (DevOps box): why the guard shell cannot run here (null: it can). */
+  guardShellProbe?: () => string | null;
+  /**
+   * Test hook (DevOps box): why the guard shell cannot be shown to cover every command Codex runs (null: it can). Default:
+   * `codexShellCoverage` with the runner user's login shell and the binary's version. It never lifts the version rule: the
+   * DevOps environment and the launch read the version from the binary itself.
+   */
+  shellCoverage?: () => string | null;
+  /** Test hook (DevOps box): the checked binary of a boxed start. */
+  boxedBin?: () => { path: string; real: string };
+  /** Test hook (DevOps box): the runner's PATH for the box's probe and the binary lookup. */
+  pathVar?: string;
+}
+
+const CODEX_SHORT = RUNTIME_GUARANTEES[CODEX_RUNTIME]?.short ?? 'Codex';
+
+/**
+ * GWP-650: the version in `codex --version` output: the first non-empty line must read `codex-cli <version>` (or `codex
+ * <version>`); the whole token is returned, so a pre-release (`0.163.0-alpha.2`) stays itself and is not a proven version.
+ */
+export function codexVersionToken(stdout: string): string | null {
+  const line = stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l !== '');
+  const m = line ? /^codex(?:-cli)?\s+(\S{1,60})$/.exec(line) : null;
+  return m?.[1] ?? null;
+}
+
+const binaryVersions = new Map<string, string | null>();
+
+/**
+ * GWP-650: the version of the codex binary at `real` (the file a box really starts), or null when it cannot be read (missing,
+ * not executable, a timeout, a failing exit or an output not in the normal form). Cached by the file's identity, so an upgrade
+ * in place is read again.
+ */
+export function codexBinaryVersion(real: string): string | null {
+  let key: string;
+  try {
+    const st = statSync(real);
+    key = `${real}\0${st.dev}\0${st.ino}\0${st.size}\0${st.mtimeMs}`;
+  } catch {
+    return null;
+  }
+  const hit = binaryVersions.get(key);
+  if (hit !== undefined) return hit;
+  let version: string | null;
+  try {
+    version = codexVersionToken(
+      execFileSync(real, ['--version'], {
+        timeout: 10_000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+      }),
+    );
+  } catch {
+    version = null;
+  }
+  binaryVersions.set(key, version);
+  return version;
+}
+
+/**
+ * GWP-509: why the runner's guard shell cannot be shown to sit in front of every command Codex starts in the DevOps outer box,
+ * or null. Codex runs commands through the runner user's login shell (`<shell> -c`), so a login shell the guard shell does not
+ * cover (zsh, fish) would bypass it. GWP-650: and only a Codex version whose real program was checked on a devbox to send every
+ * command through that shell (`CODEX_DEVOPS_PROVEN_VERSIONS`) is trusted: one proven version never proves another, and an
+ * unreadable version is refused. The guard is never assumed.
+ */
+export function codexShellCoverage(
+  loginShell: string,
+  covered: readonly string[] = guardShellPaths(),
+  real: string = realShellPath(),
+  /** The version of the Codex binary the box starts (null: unreadable); only the proven versions pass. */
+  version: string | null | undefined,
+): string | null {
+  const resolved = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const shell = loginShell.trim();
+  const ok =
+    shell !== '' &&
+    (covered.includes(shell) ||
+      resolved(shell) === resolved(real) ||
+      covered.some((c) => resolved(c) === resolved(shell)));
+  if (!ok)
+    return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
+  return devopsVersionProblem(CODEX_SHORT, CODEX_DEVOPS_PROVEN_VERSIONS, version ?? null);
 }
 
 const PROBE_TTL_MS = 10 * 60_000;
@@ -760,6 +1149,22 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   /**
+   * GWP-625/652: why a woken CEO cannot get the read box here, or null. Codex reads files only through its shell, which runs
+   * only aom in the read box: it reads through `aom file read|list` inside the runner's bubblewrap box (Linux), where the box's
+   * masks apply.
+   */
+  ceoReadBoxMissing(): string | null {
+    if (this.sandboxKind() !== 'harness')
+      return "Codex: the read box needs the runner's harness box, and Codex runs in its own sandbox here";
+    const platform = this.host.platform ?? process.platform;
+    return harnessReadBoxMissing({
+      runtime: 'Codex',
+      platform,
+      probe: () => (this.host.harnessProbe ?? (() => probeHarnessSandbox(platform)))(),
+    });
+  }
+
+  /**
    * Does Codex's sandbox work here? `codex sandbox -- true` under the same kind of profile the sessions use, in a scratch
    * CODEX_HOME. Cached for ten minutes. A failure is the reason shown to the owner (no bubblewrap, no user namespaces, ...).
    */
@@ -869,7 +1274,8 @@ export class CodexAdapter implements RuntimeAdapter {
       const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(r.stdout));
       if (r.exitCode !== 0 || !m)
         return this.unavailable(version, auth, 'unavailable', 'codex --version failed');
-      version = m[0];
+      // GWP-650: the whole token where the output has the normal form, so the server compares what the runner compares
+      version = codexVersionToken(String(r.stdout)) ?? m[0];
       const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
       const [x, y, z] = CODEX_MIN_VERSION;
       const old = a < x || (a === x && (b < y || (b === y && c < z)));
@@ -929,13 +1335,332 @@ export class CodexAdapter implements RuntimeAdapter {
 
   // -------------------------------------------------------------------------------------------- session
 
+  /** macOS, path-limited edit: the runner's Seatbelt box replaces Codex's own profile (it is never nested in it). */
+  private seatbeltScoped(pathLimited: boolean): boolean {
+    return pathLimited && scopedLauncherFor(this.host.platform ?? process.platform) === 'seatbelt';
+  }
+
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private async pathLimitedInput(pathLimited = true) {
+    const probed =
+      pathLimited && this.sandboxKind() === 'harness'
+        ? await this.probeSandbox()
+        : { ok: false, reason: 'not probed' };
+    return {
+      runtime: 'codex' as const,
+      platform: this.host.platform ?? process.platform,
+      codexSandbox: this.sandboxKind(),
+      probe: () => probed,
+      seatbeltProbe: () => this.seatbeltProbe(),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(await this.pathLimitedInput());
+  }
+
+  private seatbeltProbe(): { ok: boolean; reason: string } {
+    return this.host.seatbeltProbe?.() ?? probeMacScopedBox(this.host.platform ?? process.platform);
+  }
+
+  // -------------------------------------------------------------------------------------- DevOps safety box
+
+  /**
+   * GWP-509: where the DevOps rule sees Codex run: the runner's harness sandbox, or Codex's own sandbox. GWP-650: and the
+   * version of the binary a box would start (null when it cannot be read: refused).
+   */
+  devopsEnvironment(): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> {
+    return { harness: this.sandboxKind() === 'harness', runtimeVersion: this.devopsVersion() };
+  }
+
+  /** GWP-650: the version of the codex binary a DevOps box would start; null when it cannot be resolved or read. */
+  private devopsVersion(): string | null {
+    try {
+      return codexBinaryVersion(this.boxedBin().real);
+    } catch {
+      return null;
+    }
+  }
+
+  /** GWP-509: the OpenAI key a DevOps box's route carries (a ChatGPT login never enters the box), whatever `authMode` says. */
+  private devopsKey(orgId?: string): { apiKey: string; source: 'org' | 'workstation' } | null {
+    if (this.cfg.apiKey) return { apiKey: this.cfg.apiKey, source: 'workstation' };
+    const k = this.host.store?.get('openai', orgId);
+    return k?.apiKey ? { apiKey: k.apiKey, source: k.source ?? 'workstation' } : null;
+  }
+
+  /**
+   * GWP-509: why the DevOps safety box cannot start here for this agent, or null. Codex in its own sandbox: the shared refusal
+   * (fail closed for every caller); then bubblewrap and the box; then an OpenAI key the box's route can carry. The runner parks a
+   * DevOps request whose box cannot start; it never runs outside the box.
+   */
+  boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
+    if (this.sandboxKind() !== 'harness')
+      return devopsRuntimeProblem(CODEX_RUNTIME, { harness: false }) ?? 'Codex runs in its own sandbox here';
+    if ((this.host.platform ?? process.platform) !== 'linux')
+      return 'Codex runs in the safety box only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    if (probe) return probe;
+    if (!agent) return null;
+    if (!this.devopsKey(agent.orgId))
+      return 'Codex has no OpenAI key on this workstation for DevOps: add one under Workstations > Model providers or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
+    // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
+    const why = modelRouteProblem(this.devopsModelRoute(agent));
+    if (why) return `Codex cannot be carried by the runner's audited model route for DevOps: ${why}`;
+    return null;
+  }
+
+  /**
+   * GWP-576: the audited model route of a Codex DevOps box: the `openai` provider route (`/v1/responses` only, the Responses
+   * request filter, the ledger reading Codex's shell tools), its key added outside the box.
+   */
+  private devopsModelRoute(agent: {
+    model: string;
+    orgId?: string | undefined;
+  }): HarnessModelRoute | { provider: string; problem: string } {
+    const key = this.devopsKey(agent.orgId);
+    if (!key) return { provider: 'openai', problem: 'no OpenAI key on this workstation' };
+    return {
+      provider: 'openai',
+      cred: {
+        kind: 'provider',
+        provider: 'openai',
+        apiKey: key.apiKey,
+        baseUrl: this.host.upstream?.url ?? PROVIDER_UPSTREAMS.openai,
+        model: agent.model,
+        source: key.source,
+      },
+      dialect: 'openai-responses',
+      shellTools: CODEX_SHELL_TOOLS,
+      commandOf: codexLedgerCommand,
+      // GWP-622: Codex's `exec` custom tool is read by the route's Codex profile and response gate
+      codex: true,
+    };
+  }
+
+  /**
+   * GWP-509: why the DevOps guard shell cannot be put in front of every command Codex starts in the outer box, or null: the guard
+   * shell itself, then the login shell Codex starts commands with (`codexShellCoverage`). Fails closed.
+   */
+  guardShellMissing(): string | null {
+    const probe = (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
+    if (probe) return probe;
+    return (
+      this.host.shellCoverage ??
+      (() =>
+        codexShellCoverage(userInfo().shell ?? '', guardShellPaths(), realShellPath(), this.devopsVersion()))
+    )();
+  }
+
+  private devopsEnv(): RuntimeEnvironment {
+    const missing = this.guardShellMissing();
+    return { ...this.devopsEnvironment(), ...(missing ? { guardShellMissing: missing } : {}) };
+  }
+
+  /** The codex binary of a boxed start, looked up on the runner's own PATH and checked (as opencode's). */
+  private boxedBin(): { path: string; real: string } {
+    if (this.host.boxedBin) return this.host.boxedBin();
+    const r = lookupBin(this.cfg.bin, this.host.pathVar ?? process.env.PATH ?? '', {
+      forbiddenRoots: [
+        ...(this.paths ? [this.paths.root] : []),
+        toolchainsRoot(),
+        agentTmpRoot(),
+        tmpdir(),
+        '/tmp',
+        '/var/tmp',
+        '/dev/shm',
+      ],
+      uid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+    });
+    if (!r.ok) throw new Error(`could not start codex: ${r.reason}`);
+    return { path: r.path, real: r.real };
+  }
+
+  /** GWP-509: Codex as the DevOps box launches it: a key through the route, a fresh CODEX_HOME, never a login or `auth.json`. */
+  private boxCli(): HarnessBoxCli {
+    const key = (input: ShiftStartInput | ChatStartInput) => {
+      const k = this.devopsKey(input.orgId);
+      if (!k) throw new Error('the safety box for DevOps cannot start on this computer: no OpenAI key');
+      return k;
+    };
+    return {
+      runtime: CODEX_RUNTIME,
+      short: CODEX_SHORT,
+      bin: () => {
+        // GWP-650: the version of the binary that really starts, read again at launch (the early checks may be older)
+        const b = this.boxedBin();
+        const problem = devopsRuntimeProblem(CODEX_RUNTIME, {
+          harness: true,
+          runtimeVersion: codexBinaryVersion(b.real),
+        });
+        if (problem) throw new Error(`runtime_role_refused: ${problem}`);
+        return b;
+      },
+      installDirs: (real) => [...new Set([dirname(real), ...codexInstallDirs(real)])],
+      boxMissing: (agent) => this.boxMissing(agent),
+      guardShellEnv: () => this.devopsEnv(),
+      modelRoute: (input) => this.devopsModelRoute({ model: input.agent.model, orgId: input.orgId }),
+      // GWP-654, GWP-665: only the resumed thread's rollout survives a start (CODEX_HOME is rebuilt below)
+      keepState: (resume) => codexBoxKeepState(resume),
+      command: (o) => {
+        const codexHome = join(o.configDir, 'codex');
+        mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+        resetBoxDir(codexHome, codexRolloutKeep(codexThreadId(o.input.resumeSessionId)));
+        // GWP-665: the runner's files and the code folders read-only for the turn (an empty config.toml, so a planted one
+        // cannot even be created; an empty shell_snapshots, so no snapshot is sourced before a command)
+        const roOverlays = [
+          roOverlay(join(codexHome, 'AGENTS.md'), `${o.instructions}${CODEX_EXEC_FORM_NOTE}`),
+          roOverlay(join(codexHome, 'config.toml'), ''),
+          roOverlay(join(codexHome, 'shell_snapshots')),
+        ];
+        // the role's denied prefixes, defence in depth (the box and the guard are the boundary)
+        mkdirSync(join(codexHome, 'rules'), { recursive: true, mode: 0o700 });
+        writeFileSync(
+          join(codexHome, 'rules', 'aom.rules'),
+          codexRules(o.input.agent.permissions, o.input.agent.roleKey, true),
+          { mode: 0o600 },
+        );
+        roOverlays.push({ src: join(codexHome, 'rules'), dest: join(codexHome, 'rules') });
+        // GWP-665: Codex's commands get exactly this env (`shell_environment_policy.set`): the tool pins go here
+        const shellEnv: Record<string, string> = {
+          ...this.shellEnv(o.input),
+          ...proxyEnv(BRIDGE_PORT),
+          HOME: o.boxHome,
+          TMPDIR: o.tmp,
+          ...o.toolEnv,
+        };
+        pinGitCommandScope(shellEnv);
+        if (shellEnv.PATH !== undefined)
+          shellEnv.PATH = boxPath(shellEnv.PATH, [o.configDir, o.tmp, o.input.cwd]);
+        const cmd = buildCodexHarnessCommand(
+          {
+            prompt: o.chat ? (o.input as ChatStartInput).message : (o.input as ShiftStartInput).prompt,
+            cwd: o.input.cwd,
+            model: o.input.agent.model,
+            ...(o.input.agent.effort ? { effort: o.input.agent.effort } : {}),
+            ...(o.input.resumeSessionId ? { resumeSessionId: o.input.resumeSessionId } : {}),
+            shellEnv,
+            web: false,
+            codexHome,
+            auth: 'key',
+            bridgePort: BRIDGE_PORT,
+            // GWP-576: the audited route and its per-session bearer (never the key), and plain function tools only
+            route: { prefix: o.plan.route.prefix, bearer: o.plan.bearer },
+          },
+          this.cfg,
+          this.parentEnv(),
+        );
+        this.withExtra(cmd);
+        // GWP-665: at exit only the rollouts stay (resume needs them; the new thread's id is not known here)
+        return {
+          args: cmd.args,
+          env: cmd.env,
+          stdin: cmd.stdin,
+          files: [],
+          roOverlays,
+          resetAtExit: [{ dir: codexHome, keep: codexRolloutKeep() }],
+        };
+      },
+      session: (input, chat, ledger) => {
+        const parser = new CodexStreamParser({
+          model: input.agent.model,
+          chat,
+          key: { source: key(input).source, provider: 'openai' },
+        });
+        return {
+          parseLine: (l) => parser.parseLine(l),
+          usage: () => parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          exitError: () =>
+            ledger.refusal
+              ? `${CODEX_DEVOPS_TOOL_FORM_REFUSED}: ${ledger.refusal}`
+              : parser.resultError
+                ? `codex: ${parser.resultError}`
+                : undefined,
+          // GWP-576: the proxy's view (the upstream status, outside the box) first
+          authFailure: () => ledger.authFailed || parser.authFailure,
+          usageLimit: (stderr) =>
+            ledger.usageLimit() ??
+            codexUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
+            codexUsageLimit(stderr, this.host.now?.()),
+        };
+      },
+    };
+  }
+
+  private startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    return launchHarnessDevopsBox(this.boxCli(), input, chat, {
+      paths: this.paths,
+      realHome: this.realHome(),
+      toolchainPaths: this.cfg.toolchainPaths ?? [],
+      extraAllowedDomains: this.cfg.extraAllowedDomains ?? [],
+      endpoints: this.host.store?.endpoints() ?? [],
+      launch: this.host.launch,
+      ...(this.host.upstream
+        ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
+        : {}),
+      platform: this.host.platform,
+    });
+  }
+
   private assertRole(roleKey: string, isDevops: boolean | undefined, permissions: AgentPermissions): void {
     // Q68: a role without a shell runs only where the runner's harness sandbox makes the box's shell aom-only
-    const problem = codexRoleProblem(
-      { roleKey, isDevops: isDevops === true, permissions },
-      { harness: this.sandboxKind() === 'harness' },
-    );
+    // GWP-487: a path-limited role on macOS runs where the runner's Seatbelt box starts (`osWriteLimit`)
+    const role = { roleKey, isDevops: isDevops === true, permissions };
+    const seatbelt = !isDevops && this.seatbeltScoped(isPathLimitedEdit(role));
+    const problem = codexRoleProblem(role, {
+      harness: this.sandboxKind() === 'harness',
+      ...(seatbelt ? { osWriteLimit: this.seatbeltProbe().ok } : {}),
+    });
     if (problem) throw new Error(`codex_role_refused: ${problem}`);
+  }
+
+  /**
+   * GWP-444: the CEO's restricted profile, only in the runner's harness box (its bash is the aom-only shim). Codex in its own
+   * sandbox always gives a full shell, so the CEO is refused there naming that guarantee (the shared rule's text).
+   */
+  private async startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    const harness = this.sandboxKind() === 'harness';
+    const problem = codexRoleProblem(
+      { roleKey: input.agent.roleKey, permissions: input.agent.permissions },
+      { harness },
+    );
+    if (problem || !harness)
+      throw new Error(`codex_role_refused: ${problem ?? 'the CEO needs the runner sandbox here'}`);
+    let ceo: ReturnType<typeof harnessCeoProfile>;
+    try {
+      ceo = harnessCeoProfile({ ...input, chat });
+    } catch (err) {
+      // the adapter's own prefix, as for its other refusals
+      throw new Error(
+        String((err as Error).message).replace(/^runtime_role_refused:/, 'codex_role_refused:'),
+      );
+    }
+    const ceoOpts = (i: ShiftStartInput | ChatStartInput, readBox: boolean) => ({
+      prompt: 'message' in i ? i.message : i.prompt,
+      chat,
+      readOnlyCwd: chat,
+      mayCommit: false,
+      perms: ceo.perms,
+      roleKey: i.agent.roleKey,
+      extraHosts: ceo.extraHosts,
+      ...(readBox ? { readBox } : {}),
+    });
+    // GWP-652: a woken CEO shift reads the project clones through `aom file` in the box; any failure starts today's
+    // restricted profile instead. A chat never gets the read box.
+    if (!chat && 'kind' in input && isCeoReadBoxShift(input)) {
+      const why = this.ceoReadBoxMissing();
+      if (!why) {
+        try {
+          return await this.runHarness(input, ceoOpts(input, true));
+        } catch (err) {
+          warnReadBox(err instanceof Error ? err.message : String(err));
+        }
+      } else warnReadBox(why);
+      input = ceoReadBoxFallback(input);
+    } else if ('ceoReadBox' in input && input.ceoReadBox) input = ceoReadBoxFallback(input);
+    return this.runHarness(input, ceoOpts(input, false));
   }
 
   private async assertCanRun(account?: string): Promise<void> {
@@ -1051,9 +1776,11 @@ export class CodexAdapter implements RuntimeAdapter {
       addDirs?: string[];
       readDirs?: string[];
       toolchainReadDirs?: string[];
+      scopedVaults?: ScopedVaultInput[];
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
+    shielded = false,
   ): CodexProfileInput {
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
     const script = selfCommand('aom').at(-1);
@@ -1061,10 +1788,13 @@ export class CodexAdapter implements RuntimeAdapter {
     return {
       cwd: input.cwd,
       readOnlyCwd,
+      platform: this.host.platform ?? process.platform,
+      ...(shielded ? { shielded: true } : {}),
       sandbox: input.sandbox,
       gitDirs: gitCommonDirs(input.cwd),
       mayCommit,
       readDirs: input.readDirs ?? [],
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       addDirs: input.addDirs ?? [],
       toolchainReadPaths: toolchainReadPaths(
         [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
@@ -1179,8 +1909,49 @@ export class CodexAdapter implements RuntimeAdapter {
       );
   }
 
+  /**
+   * Codex's own profile on Linux: the command inside the main-clone shield (as Claude Code's sessions), built with the stable
+   * ref fence only (GWP-480). When the shield is off or cannot start, the command is built again with the whole fence in the
+   * profile, so the other branches stay read-only. Other platforms: the command as built.
+   */
+  private async shieldedProfiled(
+    cwd: string,
+    build: (shielded: boolean) => CodexCommand,
+  ): Promise<CodexCommand & { wrapped?: true }> {
+    const platform = this.host.platform ?? process.platform;
+    if (platform !== 'linux') return build(false);
+    const cmd = await shieldCommand(build(true), {
+      gitDirs: gitCommonDirs(cwd),
+      cwd,
+      mainCloneShield: this.host.mainCloneShield ?? 'auto',
+      sandboxMode: 'required',
+      platform,
+      ...(this.host.warn ? { warn: this.host.warn } : {}),
+      ...(this.host.shieldBwrap ? { bwrap: this.host.shieldBwrap } : {}),
+      ...(this.host.shieldProbe ? { probe: this.host.shieldProbe } : {}),
+    });
+    return cmd.wrapped ? cmd : build(false);
+  }
+
   private spawn(
-    cmd: CodexCommand,
+    cmd: CodexCommand & { wrapped?: true },
+    cwd: string,
+    parser: CodexStreamParser,
+    logFile: string | undefined,
+    codexHome: string,
+    cleanup?: () => Promise<void>,
+    account?: string,
+    own?: OwnSessionDir,
+  ): RuntimeSession {
+    // GWP-538: the other branches are fenced inside the shield (Linux) or by Seatbelt (macOS); never by the table alone
+    const fenced = !!cmd.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+    const session = this.spawnRaw(cmd, cwd, parser, logFile, codexHome, cleanup, account, own);
+    session.otherBranchesFenced = fenced;
+    return session;
+  }
+
+  private spawnRaw(
+    cmd: CodexCommand & { wrapped?: true },
     cwd: string,
     parser: CodexStreamParser,
     logFile: string | undefined,
@@ -1195,6 +1966,7 @@ export class CodexAdapter implements RuntimeAdapter {
       cwd,
       env: cmd.env,
       inheritEnv: false,
+      ...(cmd.wrapped ? { agentWrapped: true } : {}),
       input: cmd.stdin,
       parseLine: (l) => parser.parseLine(l),
       usage: () => parser.usage(),
@@ -1275,6 +2047,7 @@ export class CodexAdapter implements RuntimeAdapter {
       addDirs?: string[];
       readDirs?: string[];
       toolchainReadDirs?: string[];
+      scopedVaults?: ScopedVaultInput[];
     },
     readOnlyCwd: boolean,
     mayCommit: boolean,
@@ -1313,6 +2086,8 @@ export class CodexAdapter implements RuntimeAdapter {
         ...ownPaths,
       ],
       readDirs: input.readDirs ?? [],
+      // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       gitDirs: gitCommonDirs(input.cwd),
       mayCommit,
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
@@ -1337,12 +2112,24 @@ export class CodexAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      /** Path-limited edit: the only writable paths of the working folder. */
+      writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
+      /** GWP-652: the CEO read box (aom-only shell, no shell hosts, `aom file` granted). */
+      readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
-    const sb = await this.probeSandbox();
+    const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
+    const sb = seatbelt ? this.seatbeltProbe() : await this.probeSandbox();
     if (!sb.ok) throw new Error(`the Codex sandbox is unavailable: ${sb.reason}`);
     const sel = this.authSelection(input.orgId, input.account);
     if (sel.via === 'none') throw new Error(sel.reason);
+    // macOS has no second sandbox for the shell: the login file would be readable by the agent's commands
+    if (seatbelt && sel.via === 'login')
+      throw new Error(
+        `runtime_role_refused: ${pathLimitedEditRefusal("the login file cannot be kept from the agent's commands in the macOS sandbox; use an API key")}`,
+      );
     const { codexHome, own, files } = this.openSession(input, o.perms, o.roleKey, true);
     try {
       return await this.runHarnessIn(input, o, sel, codexHome, own, files);
@@ -1361,6 +2148,9 @@ export class CodexAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      writeScope?: WriteScope;
+      extraHosts?: string[];
+      readBox?: boolean;
     },
     sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
@@ -1368,25 +2158,87 @@ export class CodexAdapter implements RuntimeAdapter {
     files: ReturnType<CodexAdapter['prepareSessionHome']>,
   ): Promise<RuntimeSession> {
     await this.prepareLogin(codexHome, input.account);
-    const shellEnv = { ...this.shellEnv(input), ...proxyEnv(BRIDGE_PORT) };
-    const cmd = buildCodexHarnessCommand(
-      {
-        prompt: o.prompt,
-        cwd: input.cwd,
-        model: input.agent.model,
-        ...(input.agent.effort ? { effort: input.agent.effort } : {}),
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        shellEnv,
-        web: o.perms.allowedTools.includes('web'),
-        codexHome: own.dir,
-        auth: sel.via,
-        bridgePort: BRIDGE_PORT,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    this.withExtra(cmd);
+    const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
+    // macOS: the bridge's loopback port is reachable by other local processes, so the key route checks a stand-in of its own
+    const bearer = seatbelt ? `aom-codex-box-${randomBytes(24).toString('base64url')}` : undefined;
+    // Q68: no shell tool, or a chat: the box's shell runs `aom ...` and nothing else, whatever Codex's own rules say
+    const aomOnly = !o.perms.allowedTools.includes('shell') || o.chat;
+    // GWP-652: `aom file` reads with the box's masks only where every command runs in the box and the shell runs only aom
+    if (o.readBox && (!aomOnly || seatbelt))
+      throw new Error('codex_role_refused: the read box needs the aom-only shell in the runner box');
     const authFile = join(codexHome, 'auth.json');
+    // GWP-657: every model answer of a session that may only run aom passes the exec gate (aom-only mode)
+    const aomOnlyLogin =
+      aomOnly && !seatbelt && sel.via === 'login'
+        ? codexLoginUpstream(authFile, this.host.upstream?.url)
+        : undefined;
+    if (aomOnlyLogin && 'refuse' in aomOnlyLogin)
+      throw new Error(`codex_role_refused: ${aomOnlyLogin.refuse}`);
+    if (aomOnly && files.instructionsFile)
+      writeFileAtomic(
+        files.instructionsFile,
+        `${readFileSync(files.instructionsFile, 'utf8')}${CODEX_AOM_ONLY_FORM_NOTE}`,
+      );
+    const cmdFor = (port: number): CodexCommand => {
+      const shellEnv = { ...this.shellEnv(input), ...proxyEnv(port) };
+      // GWP-638: Codex sets these on every command it starts (shell_environment_policy), past the launch's own strip
+      if (aomOnly) stripShellStartupEnv(shellEnv);
+      const c = buildCodexHarnessCommand(
+        {
+          prompt: o.prompt,
+          cwd: input.cwd,
+          model: input.agent.model,
+          ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          shellEnv,
+          web: o.perms.allowedTools.includes('web'),
+          codexHome: own.dir,
+          auth: sel.via,
+          bridgePort: port,
+          ...(aomOnly ? { aomOnly: true as const } : {}),
+          ...(aomOnlyLogin ? { baseUrl: `http://127.0.0.1:${port}${CODEX_LOGIN_ROUTE}` } : {}),
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      if (bearer && sel.via === 'key') c.env.CODEX_API_KEY = bearer;
+      this.withExtra(c);
+      return c;
+    };
+    const cmd = cmdFor(BRIDGE_PORT);
+    const warn = this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`));
+    const gated = (r: EgressRoute, responses: string): EgressRoute[] =>
+      codexAomOnlyRoutes(r, responses, (callId, why) =>
+        warn(`codex aom-only gate: refused ${callId.slice(0, 80)}: ${why.slice(0, 300)}`),
+      );
+    const keyRoute: EgressRoute | undefined =
+      sel.via === 'key'
+        ? {
+            prefix: '/openai',
+            upstream: this.host.upstream?.url ?? 'https://api.openai.com',
+            headers: { authorization: `Bearer ${sel.apiKey}` },
+            ...(bearer ? { bearer } : {}),
+          }
+        : undefined;
+    const routes: EgressRoute[] | undefined = keyRoute
+      ? aomOnly && !seatbelt
+        ? gated(keyRoute, '/v1/responses')
+        : [keyRoute]
+      : aomOnlyLogin && 'upstream' in aomOnlyLogin
+        ? gated(
+            {
+              prefix: CODEX_LOGIN_ROUTE,
+              upstream: aomOnlyLogin.upstream,
+              headers: {},
+              dynamicHeaders: () => {
+                const r = codexLoginUpstream(authFile, this.host.upstream?.url);
+                if ('refuse' in r) throw new RouteCredentialError(r.refuse);
+                return { authorization: `Bearer ${r.token}` };
+              },
+            },
+            '/responses',
+          )
+        : undefined;
     const testServices = harnessTestServices(input, o.roleKey, o.chat);
     const launch: HarnessLaunch = {
       cliHosts: [
@@ -1396,41 +2248,58 @@ export class CodexAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
-      extraHosts: this.cfg.extraAllowedDomains ?? [],
+      extraHosts: o.extraHosts ?? this.cfg.extraAllowedDomains ?? [],
       ...(this.host.store?.endpoints().length ? { privateEndpoints: this.host.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
-      ...(sel.via === 'key'
-        ? {
-            routes: [
-              {
-                prefix: '/openai',
-                upstream: this.host.upstream?.url ?? 'https://api.openai.com',
-                headers: { authorization: `Bearer ${sel.apiKey}` },
-              },
-            ],
-          }
-        : {}),
-      sandbox: this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, own.dir, [
-        ...(files.instructionsFile ? [files.instructionsFile] : []),
-        files.rulesDir,
-        // written by the runner before the launch: the next start trusts it to know which skills this session holds
-        join(own.dir, SKILLS_MANIFEST),
-      ]),
+      ...(routes ? { routes } : {}),
+      sandbox: {
+        ...this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, own.dir, [
+          ...(files.instructionsFile ? [files.instructionsFile] : []),
+          files.rulesDir,
+          // written by the runner before the launch: the next start trusts it to know which skills this session holds
+          join(own.dir, SKILLS_MANIFEST),
+        ]),
+        ...(o.writeScope ? { writeScope: o.writeScope } : {}),
+      },
       hiddenFromShell: sel.via === 'login' ? [authFile, join(own.dir, 'auth.json')] : [],
       unsetForShell: ['CODEX_API_KEY', 'CODEX_HOME'],
       // Codex starts `/bin/bash` by its absolute path: the masking shell is mounted over the box's bash
       replaceShell: true,
-      // Q68: no shell tool, or a chat: the box's shell runs `aom ...` and nothing else, whatever Codex's own rules say
-      ...(!o.perms.allowedTools.includes('shell') || o.chat ? { aomOnlyShell: true as const } : {}),
+      ...(aomOnly ? { aomOnlyShell: true as const } : {}),
+      // GWP-652: the read box's shell reaches no host of the workstation's list
+      ...(o.readBox ? { noShellHosts: true as const } : {}),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
-    const harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
+    let harness: LaunchedHarness;
+    if (seatbelt) {
+      // no shell shim on macOS: a role that needs the aom-only shell is refused (fail closed), the login was refused above;
+      // Codex's own `shell_environment_policy` (inherit none) keeps its key variable from the commands it starts
+      if (launch.aomOnlyShell)
+        throw new Error(
+          `runtime_role_refused: ${pathLimitedEditRefusal('a shell limited to aom cannot be enforced in the macOS sandbox')}`,
+        );
+      const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+      const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
+      harness = await (this.host.macLaunch ?? launchMacScopedBox)({
+        ...rest,
+        hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv(), [
+          codexMainFolder(this.cfg, this.realHome(), this.parentEnv()),
+          ...(this.host.accounts?.list().map((a) => a.folder) ?? []),
+        ]),
+        home: this.realHome(),
+        cmd: (port) => {
+          const c = cmdFor(port);
+          return { bin: c.bin, args: c.args, env: c.env };
+        },
+      });
+    } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new CodexStreamParser({
       model: input.agent.model,
       chat: o.chat,
       ...(sel.via === 'key' ? { key: { source: sel.source, provider: 'openai' } } : {}),
     });
-    return this.spawn(
+    // GWP-538: the harness box binds every ref fence read-only, so no other branch can change
+    const session = this.spawn(
       { ...cmd, bin: harness.command.bin, args: harness.command.args, env: harness.command.env },
       input.cwd,
       parser,
@@ -1440,58 +2309,86 @@ export class CodexAdapter implements RuntimeAdapter {
       input.account,
       own,
     );
+    session.otherBranchesFenced = true;
+    // GWP-652: the folders `aom file` may read; the runner names them only to this session
+    if (o.readBox) session.inBoxReadRoots = [input.cwd, ...(input.readDirs ?? [])];
+    return session;
   }
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.kind === 'ceo')
-      throw new Error('codex_role_refused: DevOps and CEO shifts run on Claude Code');
+    if (input.devopsGuard || input.kind === 'devops' || isDevopsRole(input.agent)) {
+      // GWP-509: DevOps on Codex runs only in the runner's safety box, in its harness sandbox (never Codex's own sandbox):
+      // the inner box, or the outer box with the guard shell; fails closed where the guard shell cannot cover Codex's shell
+      const refusal = harnessDevopsRefusal(CODEX_RUNTIME, input, this.devopsEnv());
+      if (refusal) throw new Error(`codex_role_refused: ${refusal}`);
+      return this.startBoxed(input, false);
+    }
+    if (isCeoSession(input)) return this.startCeo(input, false);
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
-    if (this.sandboxKind() === 'harness')
-      return this.runHarness(input, {
-        prompt: input.prompt,
-        chat: false,
-        readOnlyCwd: !edit,
-        mayCommit: edit && perms.mayCommit,
-        perms,
-        roleKey: input.agent.roleKey,
-      });
+    // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee. Codex's own profile is
+    // not proven to keep writes inside the allowed paths, so it is refused here before any profile is built.
+    const pathLimited = edit && isPathLimitedEdit(input.agent);
+    const writeScope = harnessWriteScope({
+      pathLimited,
+      ...(await this.pathLimitedInput(pathLimited)),
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
+    });
+    // macOS: a path-limited session runs in the runner's Seatbelt box, never in Codex's own profile
+    if (this.sandboxKind() === 'harness' || (writeScope && this.seatbeltScoped(true)))
+      return withWriteScope(
+        await this.runHarness(input, {
+          prompt: input.prompt,
+          chat: false,
+          readOnlyCwd: !edit,
+          mayCommit: edit && perms.mayCommit,
+          perms,
+          roleKey: input.agent.roleKey,
+          ...(writeScope ? { writeScope } : {}),
+        }),
+        writeScope,
+      );
+    // never reached for a path-limited session (refused above), checked again: no unconfined launch
+    if (writeScope) throw new Error('codex_role_refused: path-limited edit needs the runner sandbox');
     await this.assertCanRun(input.account);
     const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
     try {
       await this.prepareLogin(codexHome, input.account);
-      return this.startProfiled(input, perms, edit, codexHome, own);
+      return await this.startProfiled(input, perms, edit, codexHome, own);
     } catch (err) {
       own.remove();
       throw err;
     }
   }
 
-  private startProfiled(
+  private async startProfiled(
     input: ShiftStartInput,
     perms: AgentPermissions,
     edit: boolean,
     codexHome: string,
     own: OwnSessionDir,
-  ): RuntimeSession {
-    const profile = this.profile(input, !edit, edit && perms.mayCommit);
-    const cmd = buildCodexCommand(
-      {
-        prompt: input.prompt,
-        cwd: input.cwd,
-        model: input.agent.model,
-        ...(input.agent.effort ? { effort: input.agent.effort } : {}),
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        shellEnv: this.shellEnv(input),
-        profile,
-        web: perms.allowedTools.includes('web'),
-        codexHome: own.dir,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    this.withExtra(cmd);
+  ): Promise<RuntimeSession> {
+    const cmd = await this.shieldedProfiled(input.cwd, (shielded) => {
+      const c = buildCodexCommand(
+        {
+          prompt: input.prompt,
+          cwd: input.cwd,
+          model: input.agent.model,
+          ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          shellEnv: this.shellEnv(input),
+          profile: this.profile(input, !edit, edit && perms.mayCommit, shielded),
+          web: perms.allowedTools.includes('web'),
+          codexHome: own.dir,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      this.withExtra(c);
+      return c;
+    });
     return this.spawn(
       cmd,
       input.cwd,
@@ -1505,8 +2402,15 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'ceo' || input.agent.roleKey === 'devops')
-      throw new Error('codex_role_refused: the DevOps and CEO chats run on Claude Code');
+    if (isDevopsRole(input.agent)) {
+      // GWP-509: a DevOps chat turn runs in the inner box (harness sandbox only); never anywhere else
+      if (input.devopsBox !== true || this.sandboxKind() !== 'harness')
+        throw new Error(
+          `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, this.devopsEnvironment())}`,
+        );
+      return this.startBoxed(input, true);
+    }
+    if (input.agent.roleKey === 'ceo') return this.startCeo(input, true);
     if (input.intake)
       throw new Error(
         'codex_role_refused: the intake chat needs the Jira tool (MCP), which Codex does not get',
@@ -1525,33 +2429,39 @@ export class CodexAdapter implements RuntimeAdapter {
     const { codexHome, own } = this.openSession(input, input.agent.permissions, input.agent.roleKey, false);
     try {
       await this.prepareLogin(codexHome, input.account);
-      return this.startChatProfiled(input, codexHome, own);
+      return await this.startChatProfiled(input, codexHome, own);
     } catch (err) {
       own.remove();
       throw err;
     }
   }
 
-  private startChatProfiled(input: ChatStartInput, codexHome: string, own: OwnSessionDir): RuntimeSession {
+  private async startChatProfiled(
+    input: ChatStartInput,
+    codexHome: string,
+    own: OwnSessionDir,
+  ): Promise<RuntimeSession> {
     // A chat reads: its working folder is read-only (a card's worktree, or the scratch folder of a session turn).
     const readDirs = [...new Set([...(input.readDirs ?? [])])];
-    const profile = this.profile({ ...input, readDirs }, true, false);
-    const cmd = buildCodexCommand(
-      {
-        prompt: input.message,
-        cwd: input.cwd,
-        model: input.agent.model,
-        ...(input.agent.effort ? { effort: input.agent.effort } : {}),
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        shellEnv: this.shellEnv(input),
-        profile,
-        web: input.agent.permissions.allowedTools.includes('web'),
-        codexHome: own.dir,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    this.withExtra(cmd);
+    const cmd = await this.shieldedProfiled(input.cwd, (shielded) => {
+      const c = buildCodexCommand(
+        {
+          prompt: input.message,
+          cwd: input.cwd,
+          model: input.agent.model,
+          ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          shellEnv: this.shellEnv(input),
+          profile: this.profile({ ...input, readDirs }, true, false, shielded),
+          web: input.agent.permissions.allowedTools.includes('web'),
+          codexHome: own.dir,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      this.withExtra(c);
+      return c;
+    });
     return this.spawn(
       cmd,
       input.cwd,

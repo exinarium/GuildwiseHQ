@@ -7,6 +7,9 @@ export const MIN_EFFORT_BY_ROLE: Readonly<Record<string, string>> = { reviewer: 
 
 const EFFORT_LADDER = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+/** The effort levels from lowest to highest (the names agents, overrides and the runtimes use). */
+export const EFFORT_LEVELS: readonly string[] = EFFORT_LADDER;
+
 const effortRank = (effort: string | null | undefined): number => {
   const i = EFFORT_LADDER.indexOf((effort ?? '').toLowerCase());
   // An unset effort means the role default, which is not below any protected minimum.

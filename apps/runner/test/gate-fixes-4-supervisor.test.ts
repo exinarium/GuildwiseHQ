@@ -299,7 +299,7 @@ describe('Rework 2 (gate O6): a hand commit on the local main while a real build
 });
 
 describe('Rework 3: a hand commit on the local main during a review shift', () => {
-  it('the review verdict is accepted (a WARN), never commits_on_other_branch', async () => {
+  it('GWP-358: the review verdict is refused (readonly_ref_changed) and main is put back', async () => {
     const c = capture();
     const seen: Record<string, { status: number; json: any }> = {};
     let stage = 'build';
@@ -332,10 +332,12 @@ describe('Rework 3: a hand commit on the local main during a review shift', () =
     });
     await h!.runShift({ stage: 'build' });
     stage = 'review';
+    const mainBefore = sh(h!.repo.clone, 'git', ['rev-parse', 'refs/heads/main']);
     await h!.runShift({ stage: 'review' });
-    expect(seen.review?.status).toBe(200);
-    expect(
-      c.warn.some((l) => /main gained commits during the shift .*its role cannot edit or commit/.test(l)),
-    ).toBe(true);
+    // owner decision (GWP-358): a read-only shift may not move a ref, the owner's hand commit included; the runner puts it back
+    expect(seen.review?.status).toBe(422);
+    expect(JSON.stringify(seen.review?.json)).toMatch(/readonly_ref_changed/);
+    expect(JSON.stringify(seen.review?.json)).not.toMatch(/commits_on_other_branch/);
+    expect(sh(h!.repo.clone, 'git', ['rev-parse', 'refs/heads/main'])).toBe(mainBefore);
   });
 });

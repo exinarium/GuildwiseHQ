@@ -1,5 +1,6 @@
 import {
   type AddRepoRequest,
+  type CiComparisonReport,
   type ConvertPreview,
   ConvertPreviewSchema,
   type ConvertProjectRequest,
@@ -17,6 +18,8 @@ import {
   ProjectsResponseSchema,
   type PublicationDto,
   PublicationsResponseSchema,
+  type RegressionScope,
+  type RegressionScopeReport,
   type SetArchitectSettingsRequest,
   type SetClaudeAccountRequest,
   type SetPostMergeKnownFailuresRequest,
@@ -207,11 +210,38 @@ export function useSetFullSuite(id: string) {
   });
 }
 
+/** "What the regression runs": the whole scope is sent at once. */
+export function useSetRegressionScope(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (scope: RegressionScope) =>
+      put<ProjectDetailResponse>(`/projects/${id}/regression-scope`, { scope }),
+    onSuccess: (detail) => {
+      // the panel's stored scope is the server's value at once
+      if (detail?.project) qc.setQueryData(['project', id], detail);
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
 /** "Run the full unit suites after each merge" switch. */
 export function useSetPostMergeUnits(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (enabled: boolean) => put(`/projects/${id}/post-merge-units`, { enabled }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+/** "Test before the merge" (the merge check) switch; only the project owner may change it. */
+export function useSetMergeCheck(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => put(`/projects/${id}/merge-check`, { enabled }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['project', id] });
       qc.invalidateQueries({ queryKey: ['projects'] });
@@ -314,13 +344,71 @@ export function useSetDesignGate(id: string) {
   });
 }
 
+/** One regression suite job as the owner sees it (`GET /projects/:id/suite-runs`). */
+export interface SuiteRunView {
+  id: string;
+  cardId: string;
+  cardRef: string;
+  status: 'waiting' | 'running' | 'done' | 'timed_out' | 'not_run' | 'lost' | 'cancelled';
+  verdict: 'passed' | 'failed' | 'incomplete' | 'no_suite' | null;
+  commit: string | null;
+  attempt: number;
+  reason: string | null;
+  /** What the failures were compared with in CI on the same commit (GWP-385). */
+  ciComparison?: CiComparisonReport | null;
+  progress: {
+    phase?: string;
+    batch?: { seq: number; of: number; targets: string[] };
+    counts?: SuiteCountsView;
+  } | null;
+  summary: {
+    wallMs: number;
+    counts: SuiteCountsView;
+    batches: Array<{
+      seq: number;
+      targets: string[];
+      runsIn: 'sandbox' | 'docker';
+      status: string;
+      durationMs: number;
+      reason: string | null;
+    }>;
+    notRun: Array<{ what: string; reason: string; tests: number }>;
+    excluded?: Array<{ name: string; reason: string }>;
+    /** What "What the regression runs" left out (absent from an older runner). */
+    scopeReport?: RegressionScopeReport;
+  } | null;
+  queuedAt: string;
+  finishedAt: string | null;
+}
+export interface SuiteCountsView {
+  passed: number;
+  failed: number;
+  skipped: number;
+  notRun: number;
+  timedOut: number;
+  total: number;
+}
+
+/** The latest regression suite jobs of the project: refetched while one waits or runs. */
+export function useSuiteRuns(id: string) {
+  return useQuery({
+    queryKey: ['project', id, 'suite-runs'],
+    queryFn: () => get<{ runs: SuiteRunView[] }>(`/projects/${id}/suite-runs`),
+    refetchInterval: (q) =>
+      q.state.data?.runs?.some((r) => r.status === 'waiting' || r.status === 'running') ? 15_000 : false,
+  });
+}
+
 /** lean team: the manual full E2E suite run on the working branch (the automatic run after every merge is off). */
 export function useRunFullSuite(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (repoId?: string) =>
       post<{ cardId: string; ref: string }>(`/projects/${id}/full-suite`, repoId ? { repoId } : {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['board'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['board'] });
+      qc.invalidateQueries({ queryKey: ['project', id, 'suite-runs'] });
+    },
   });
 }
 
@@ -513,5 +601,19 @@ export function useResumeProject(id: string) {
   return useMutation({
     mutationFn: () => post(`/projects/${id}/resume`, {}),
     onSuccess: () => invalidateAfterLifecycle(qc, id),
+  });
+}
+
+/** "Connect GitHub" on code kept on a computer: push the whole history to GitHub and switch the project over. */
+export function useMoveRepoToHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { projectId: string; repoId: string; name?: string }) =>
+      post(`/projects/${v.projectId}/repos/${v.repoId}/move-to-host`, {
+        provider: 'github',
+        visibility: 'private',
+        ...(v.name ? { name: v.name } : {}),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['project'] }),
   });
 }

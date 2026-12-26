@@ -20,19 +20,24 @@ import { AppIdentityError, inContext } from '../git/identity.ts';
 import type { GitAuth } from '../git/worktrees.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { wipeAgent } from '../sandbox/sandbox.ts';
+import { type BenchmarkKeep, liveBenchmarkLeases } from './benchmark-lease.ts';
 import { postPrNotice } from './notice.ts';
 import { postPrReview } from './post.ts';
-import { resolveReplayBase } from './replay-base.ts';
+import { resolveRangeHeads, resolveReplayBase } from './replay-base.ts';
 import { GitHubReviewPoster } from './review-poster.ts';
 import { disposeReviewerRun, prepareReviewerRun } from './reviewer-sandbox.ts';
 import type { ReviewerTokenStore } from './reviewer-tokens.ts';
-import { runPrReview } from './run.ts';
+import { type FetchedIntent, type ReviewerRenderers, runPrReview } from './run.ts';
 
 export interface PrReviewCommandsEnv {
   paths: RunnerPaths;
   adapters: Map<string, RuntimeAdapter>;
   tokens: ReviewerTokenStore;
-  forgeEnv: ForgeEnv;
+  /**
+   * The git host credentials. null: this run has no git host (the review benchmark): heads come from replay commits and
+   * the description from the payload; nothing is read from a host.
+   */
+  forgeEnv: ForgeEnv | null;
   /** The owner's clone of a repository by normalized remote url. */
   findRepo: (remoteUrlNormalized: string) => Promise<{ localPath: string; remoteUrl: string } | undefined>;
   /** The clone's own git login (never given to the reviewer). */
@@ -41,6 +46,8 @@ export interface PrReviewCommandsEnv {
   sandboxState: (adapter: RuntimeAdapter) => SandboxState;
   fetch: typeof fetch;
   log: (line: string) => void;
+  /** Measurement only: a pinned earlier reviewer prompt. Production leaves it unset. */
+  renderers?: ReviewerRenderers;
   /**
    * The credentials of one payload's "post as" plan: without a plan (or for a repository not on an app) exactly
    * `forgeEnv`/`gitAuth`; a repository on an app fetches, reads heads and posts reviews with its installation token.
@@ -49,6 +56,23 @@ export interface PrReviewCommandsEnv {
     forgeEnv: ForgeEnv;
     auth: GitAuth;
     actorFor(url: string): AppActor | null;
+  };
+}
+
+/** The pull request description and closing issue, read from the git host with the run's forge env. */
+export function forgeIntent(
+  forgeEnv: ForgeEnv,
+  findRepo: PrReviewCommandsEnv['findRepo'],
+): (p: PrReviewRunPayload) => Promise<FetchedIntent> {
+  return async (p) => {
+    const repo = await findRepo(p.remoteUrlNormalized);
+    const hit = repo ? forgeForUrl(forgeEnv, repo.remoteUrl) : undefined;
+    if (!hit?.forge.changeIntent) return { prBody: { state: 'unavailable' }, issue: null };
+    const got = await hit.forge.changeIntent(hit.repo, String(p.prNumber));
+    return {
+      prBody: got.body.trim() ? { state: 'present', text: got.body } : { state: 'empty' },
+      issue: got.issue,
+    };
   };
 }
 
@@ -167,6 +191,7 @@ export class PrReviewCommands {
       };
     return runPrReview(
       {
+        ...(e.renderers ? { renderers: e.renderers } : {}),
         adapter,
         paths: e.paths,
         log: e.log,
@@ -186,6 +211,17 @@ export class PrReviewCommands {
               auth: e.gitAuth,
             });
           }
+          if (p.range) {
+            // a merged or requested commit range on a branch: read from git, not from a pull request
+            return resolveRangeHeads({
+              repoPath: repo.localPath,
+              branch: p.range.branch,
+              baseSha: p.range.baseSha,
+              headSha: p.range.headSha,
+              auth: e.gitAuth,
+            });
+          }
+          if (!e.forgeEnv) throw new Error('this run has no git host: only a replay can be reviewed');
           const hit = forgeForUrl(e.forgeEnv, repo.remoteUrl);
           if (!hit?.forge.changeHeads) throw new Error('this git host cannot be reviewed yet');
           try {
@@ -196,6 +232,8 @@ export class PrReviewCommands {
             throw err;
           }
         },
+        // same scope and credentials as `heads`; a run with no git host reads the description from the payload only
+        ...(e.forgeEnv ? { intent: forgeIntent(e.forgeEnv, e.findRepo) } : {}),
         prepare: (spec, ctx) =>
           prepareReviewerRun(
             {
@@ -211,6 +249,25 @@ export class PrReviewCommands {
             { requireToken: !payload.offline && !onApp },
           ),
         dispose: disposeReviewerRun,
+        // a follow-up reads the replies on its earlier findings (with the same identity that posted them)
+        ...(payload.previous && !payload.offline
+          ? {
+              thread: async (p: PrReviewRunPayload) => {
+                const ids = new Set(p.previous?.findings.flatMap((f) => (f.commentId ? [f.commentId] : [])));
+                if (ids.size === 0) return [];
+                const actor = scope?.actorFor(p.remoteUrlNormalized) ?? null;
+                const poster = new GitHubReviewPoster({ fetch: e.fetch, tokens: e.tokens, actor });
+                const list = await poster.listReviewComments({
+                  remoteUrlNormalized: p.remoteUrlNormalized,
+                  prNumber: p.prNumber,
+                });
+                return list
+                  .filter((c) => c.in_reply_to_id !== null && ids.has(c.in_reply_to_id))
+                  .slice(0, 50)
+                  .map((c) => ({ inReplyTo: c.in_reply_to_id as number, author: c.user, body: c.body }));
+              },
+            }
+          : {}),
       },
       payload,
     );
@@ -223,15 +280,21 @@ export class PrReviewCommands {
   }
 }
 
-/** Removes `agents/pr-review-<runId>` folders no live run owns (a crash left them). Returns how many it removed. */
+/**
+ * Removes `agents/pr-review-<runId>` folders no live run and no live review benchmark lease owns (a crash left them).
+ * Returns how many it removed.
+ */
 export async function sweepPrReviewAgents(
   paths: RunnerPaths,
   liveRunIds: Iterable<string> = [],
+  leases: () => Pick<BenchmarkKeep, 'runIds'> = () => liveBenchmarkLeases(paths),
 ): Promise<number> {
-  const keep = new Set([...liveRunIds].map((id) => `pr-review-${id}`));
   const root = dirname(paths.agentDir('pr-review-x'));
+  // list FIRST, read the leases AFTER: a benchmark names a run in its lease before its agent folder exists
+  const names = await readdir(root).catch(() => [] as string[]);
+  const keep = new Set([...liveRunIds, ...leases().runIds].map((id) => `pr-review-${id}`));
   let removed = 0;
-  for (const name of await readdir(root).catch(() => [] as string[])) {
+  for (const name of names) {
     if (!name.startsWith('pr-review-') || keep.has(name)) continue;
     await wipeAgent(paths, name).catch(() => undefined);
     removed++;

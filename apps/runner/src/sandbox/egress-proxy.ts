@@ -2,11 +2,13 @@ import { timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { chmodSync, rmSync } from 'node:fs';
 import {
+  type ClientRequest,
   createServer as createHttpServer,
   request as httpRequest,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type Server,
+  type ServerResponse,
 } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP, connect as netConnect, type Socket } from 'node:net';
@@ -55,12 +57,22 @@ export interface EgressRoute {
    */
   allowPaths?: string[];
   /**
-   * quiet-approvals S10: the per-session bearer the runner issued. A request must present it (`x-api-key` or
-   * `authorization: Bearer`); it is never sent upstream. The route dies with the proxy at the session's end (revoked).
+   * quiet-approvals S10: the per-session bearer the runner issued. A request must present it (`x-api-key`,
+   * `authorization: Bearer` or, GWP-564, the Google SDK's `x-goog-api-key`); it is never sent upstream. The route dies with the proxy at the session's end (revoked).
    */
   bearer?: string;
-  /** quiet-approvals S10: headers computed per request (a login token the runner keeps fresh outside every box). */
-  dynamicHeaders?: () => Record<string, string> | null;
+  /**
+   * GWP-560: the one header the session's bearer must arrive in. Unset: `x-api-key`, `authorization: Bearer` or
+   * `x-goog-api-key` (as before; the Anthropic, gateway, Vertex and Gemini routes). Set: only that header is read, and a
+   * request that also carries another bearer header is refused (401). Never sent upstream either way.
+   */
+  bearerHeader?: 'x-api-key' | 'authorization';
+  /**
+   * quiet-approvals S10: headers computed per request (a login token the runner keeps fresh outside every box). GWP-522: may
+   * be async (a token minted on demand); a `RouteCredentialError` becomes a 502 with its message, any other throw a 502 with a
+   * fixed text. Null: no credential here (503).
+   */
+  dynamicHeaders?: () => Record<string, string> | null | Promise<Record<string, string> | null>;
   /**
    * runner-bare-bin (B1, B4, S9): the route rebuilds every request from a checked value. The body is buffered, parsed with
    * `strictParse` and given to the filter with the client's headers; the filter returns the value to forward and the upstream
@@ -72,16 +84,48 @@ export interface EgressRoute {
     headers: IncomingHttpHeaders,
     path: string,
   ) => { body: JsonValue; headers: Record<string, string> } | { refuse: string };
+  /**
+   * GWP-564: the exact query strings a filtered route forwards (`''` is none); the query is rebuilt from this list, never
+   * forwarded raw. Absent: `DEFAULT_ALLOW_QUERY` (the Anthropic route's).
+   */
+  allowQuery?: readonly string[];
   /** runner-bare-bin: the largest request body a filtered route buffers (default 32 MiB); over it: 413. */
   maxRequestBytes?: number;
   /** runner-bare-bin (B2): sees each checked request and tees each upstream response (outside the box). */
   observe?: RouteObserver;
   /**
+   * GWP-622: checks the model's streamed answer before the box gets it (filtered routes only; absent on every other route). It
+   * is called once per upstream 200 response; the gate holds what it cannot yet vouch for, and a refusal ends the answer with
+   * `response.failed`. Unlike an observer, a gate that throws is a refusal.
+   */
+  responseGate?: (status: number, headers: IncomingHttpHeaders, sent: JsonValue) => ResponseGate;
+  /**
    * runner-bare-bin (S6): headers the auth mode needs, added after everything else; an `anthropic-beta` here is appended to the
    * filtered list instead of replacing it.
    */
   requiredHeaders?: Record<string, string>;
+  /**
+   * The upstream auth headers computed over the exact request sent, after the filter (AWS SigV4, or a key read per request).
+   * Applied last, over `strictStringify(body)`; filtered routes only (a route with it and no `requestFilter` is refused at
+   * start). Null or a throw: no credential here (503, a fixed text; the error is never shown or logged). GWP-561: it may be
+   * async (keys fetched and renewed on demand); a `RouteCredentialError` becomes a 502 with its message.
+   */
+  signRequest?: (r: {
+    method: string;
+    url: URL;
+    body: Buffer;
+    headers: Record<string, string>;
+  }) => Record<string, string> | null | Promise<Record<string, string> | null>;
 }
+
+/** GWP-622: one response's gate: raw bytes in, the bytes to send on now (whole events, in order) or a refusal out. */
+export interface ResponseGate {
+  write(chunk: Buffer): { forward: Buffer[] } | { refuse: string };
+  end(): { forward: Buffer[] } | { refuse: string };
+}
+
+/** The query strings a filtered route forwards when it names none: none, or Claude Code's `?beta=true`. */
+export const DEFAULT_ALLOW_QUERY: readonly string[] = ['', '?beta=true'];
 
 /** runner-bare-bin (B2): the model ledger's view of a filtered route. Errors it throws are caught and never break the pipe. */
 export interface RouteObserver {
@@ -131,6 +175,12 @@ export interface EgressProxyOptions {
    * Never read by the private-endpoint or org credential checks. Empty by default.
    */
   testServices?: string[];
+  /**
+   * Loopback ports (`127.0.0.1` / `localhost`) a CONNECT or plain http request may reach while they are in the set, asked on
+   * every request (the macOS browser box: the shift's environment ports, which have no forwards there). Absent: no such
+   * ports (every other caller). `[::1]` is not accepted.
+   */
+  loopbackPorts?: () => ReadonlySet<number>;
   /**
    * quiet-approvals Rework 2 (REVIEW B4): exact `host:port` entries reached by NAME on any port, only at a public address:
    * the name is resolved at every connect and a private, loopback, link-local or CGNAT answer is refused (no rebinding).
@@ -255,6 +305,20 @@ export function testServiceListed(host: string, port: number, entries: readonly 
   return entries.includes(testServiceDomain({ host: h, port }));
 }
 
+const LOOPBACK_V4 = '127.0.0.1';
+
+/** True when `host` is 127.0.0.1 or localhost and `port` is in the live `loopbackPorts()` set (false when absent). */
+export function loopbackPortOpen(
+  host: string,
+  port: number,
+  loopbackPorts: (() => ReadonlySet<number>) | undefined,
+): boolean {
+  if (!loopbackPorts || !validPort(port)) return false;
+  const h = host.trim().toLowerCase();
+  if (h !== LOOPBACK_V4 && h !== 'localhost') return false;
+  return loopbackPorts().has(port);
+}
+
 const guarded = (f: () => void): void => {
   try {
     f();
@@ -262,6 +326,92 @@ const guarded = (f: () => void): void => {
     // an observer error never breaks the response pipe
   }
 };
+
+/**
+ * GWP-622: the answer of a route with a response gate. The upstream answer must be an identity-encoded event stream (anything
+ * else is a 502: fail closed); the observer still gets the raw upstream bytes; the gate's output is what the box receives. A
+ * refusal (or a gate that throws) drops everything held, ends the answer with one `response.failed` event, and cuts the upstream.
+ * GWP-650: the box always gets the upstream status (a 429 or 500 event stream stays a 429 or 500, also when it is refused).
+ */
+export function gatedResponse(
+  gateOf: NonNullable<EgressRoute['responseGate']>,
+  upRes: IncomingMessage,
+  res: ServerResponse,
+  up: ClientRequest,
+  sink: { write(chunk: Buffer): void; end(): void } | undefined,
+  fail: (code: number, text: string) => void,
+  /** GWP-650: the request body as the route sent it upstream (the gate reads which tools it offered). */
+  sent: JsonValue = null,
+): void {
+  // GWP-650: the answer keeps the upstream status: an error answer is never turned into a 200
+  const status = upRes.statusCode ?? 502;
+  const ct = String(upRes.headers['content-type'] ?? '');
+  const enc = String(upRes.headers['content-encoding'] ?? '').toLowerCase();
+  if (!ct.includes('text/event-stream') || (enc && enc !== 'identity')) {
+    upRes.resume();
+    up.destroy();
+    fail(502, "the runner's Codex route takes streamed responses only");
+    return;
+  }
+  let gate: ResponseGate | undefined;
+  let done = false;
+  const refuseNow = (why: string): void => {
+    if (done) return;
+    done = true;
+    if (!res.headersSent) res.writeHead(status, { 'content-type': 'text/event-stream' });
+    res.write(
+      `event: response.failed\ndata: ${JSON.stringify({
+        type: 'response.failed',
+        response: { status: 'failed', error: { code: 'runner_refused', message: why.slice(0, 500) } },
+      })}\n\n`,
+    );
+    res.end();
+    up.destroy();
+    upRes.destroy();
+  };
+  const apply = (r: { forward: Buffer[] } | { refuse: string }): void => {
+    if ('refuse' in r) refuseNow(r.refuse);
+    else for (const b of r.forward) res.write(b);
+  };
+  const safe = (f: () => { forward: Buffer[] } | { refuse: string }): void => {
+    try {
+      apply(f());
+    } catch {
+      refuseNow('the runner could not check this response');
+    }
+  };
+  try {
+    gate = gateOf(status, upRes.headers, sent);
+  } catch {
+    refuseNow('the runner could not check this response');
+    return;
+  }
+  const g = gate;
+  const headers = { ...upRes.headers };
+  delete headers['content-length'];
+  res.writeHead(status, headers);
+  upRes.on('data', (c: Buffer) => {
+    if (done) return;
+    guarded(() => sink?.write(c));
+    safe(() => g.write(c));
+  });
+  upRes.on('end', () => {
+    if (done) return;
+    guarded(() => sink?.end());
+    safe(() => g.end());
+    if (!done) {
+      done = true;
+      res.end();
+    }
+  });
+  // an answer cut off upstream: what is still held is never sent
+  upRes.on('close', () => {
+    if (!done) {
+      done = true;
+      res.end();
+    }
+  });
+}
 
 function observeResponse(
   o: RouteObserver,
@@ -277,6 +427,34 @@ function observeResponse(
 const inFlight = new WeakMap<EgressRoute, number>();
 const routeBytes = new WeakMap<EgressRoute, number>();
 
+/** GWP-522: a model credential the route could not get; its message is safe to show (it never holds a secret). */
+export class RouteCredentialError extends Error {}
+
+/** GWP-522: the 502 of a credential the route could not get, with its (safe) reason, also written to stderr. */
+function routeCredentialFailure(why: string): { fail: number; text: string } {
+  process.stderr.write(`model route credential: ${why.slice(0, 200)}\n`);
+  return { fail: 502, text: `the runner's model route could not get the model credential: ${why}` };
+}
+
+/**
+ * GWP-522: a route's per-request credential headers, awaited. Null is 503 (no credential here); a `RouteCredentialError` is a
+ * 502 that names its reason; any other failure a 502 with a fixed text (its message is never shown).
+ */
+async function routeCredentialHeaders(
+  route: EgressRoute,
+): Promise<{ headers: Record<string, string> } | { fail: number; text: string }> {
+  let extra: Record<string, string> | null;
+  try {
+    extra = (await route.dynamicHeaders?.()) ?? null;
+  } catch (err) {
+    return routeCredentialFailure(
+      err instanceof RouteCredentialError ? err.message : 'the model credential could not be read',
+    );
+  }
+  if (!extra) return { fail: 503, text: 'no credential for the model on this computer' };
+  return { headers: extra };
+}
+
 /**
  * runner-bare-bin (B4, S8, S9): admission, buffering, the strict parse and the filter of one request on a filtered route. Every
  * failure is a status: 503 (busy), 415 (encoding or type), 400 (query, JSON), 413 (too big, the connection closed), 403 (the
@@ -289,7 +467,7 @@ async function filterRequest(
   target: URL,
 ): Promise<
   | { fail: number; text: string; close?: boolean }
-  | { body: Buffer; headers: Record<string, string>; observe?: RouteObserver }
+  | { body: Buffer; sent: JsonValue; headers: Record<string, string>; observe?: RouteObserver }
 > {
   const filter = route.requestFilter as NonNullable<EgressRoute['requestFilter']>;
   const n = inFlight.get(route) ?? 0;
@@ -316,9 +494,10 @@ async function filterRequest(
     ?.trim()
     .toLowerCase();
   if (ct !== 'application/json') return { fail: 415, text: 'content-type must be application/json' };
-  if (target.search !== '' && target.search !== '?beta=true') return { fail: 400, text: 'query not allowed' };
-  // the query is rebuilt, never forwarded raw
-  target.search = target.search === '?beta=true' ? '?beta=true' : '';
+  const query = (route.allowQuery ?? DEFAULT_ALLOW_QUERY).find((q) => q === target.search);
+  if (query === undefined) return { fail: 400, text: 'query not allowed' };
+  // the query is rebuilt from the route's own list, never forwarded raw
+  target.search = query;
   const max = route.maxRequestBytes ?? 32 * 1024 * 1024;
   const declared = Number(req.headers['content-length'] ?? Number.NaN);
   if (Number.isFinite(declared) && declared > max)
@@ -380,9 +559,9 @@ async function filterRequest(
   const out: Record<string, string> = { ...r.headers };
   for (const [k, v] of Object.entries(route.headers)) out[k.toLowerCase()] = v;
   if (route.dynamicHeaders) {
-    const extra = route.dynamicHeaders();
-    if (!extra) return { fail: 503, text: 'no credential for the model on this computer' };
-    for (const [k, v] of Object.entries(extra)) out[k.toLowerCase()] = v;
+    const extra = await routeCredentialHeaders(route);
+    if ('fail' in extra) return extra;
+    for (const [k, v] of Object.entries(extra.headers)) out[k.toLowerCase()] = v;
   }
   for (const [k0, v] of Object.entries(route.requiredHeaders ?? {})) {
     const k = k0.toLowerCase();
@@ -399,11 +578,66 @@ async function filterRequest(
   }
   out['content-length'] = String(body.length);
   out['accept-encoding'] = 'identity';
+  if (route.signRequest) {
+    let signed: Record<string, string> | null;
+    try {
+      signed = await route.signRequest({
+        method: req.method ?? 'POST',
+        url: target,
+        body,
+        headers: { ...out },
+      });
+    } catch (err) {
+      if (err instanceof RouteCredentialError) return routeCredentialFailure(err.message);
+      signed = null;
+    }
+    if (!signed) return { fail: 503, text: 'no credential for the model on this computer' };
+    for (const [k, v] of Object.entries(signed)) out[k.toLowerCase()] = v;
+  }
   if (route.observe?.request) {
     const o = route.observe;
     guarded(() => o.request?.(r.body, target.pathname));
   }
-  return { body, headers: out, ...(route.observe ? { observe: route.observe } : {}) };
+  return { body, sent: r.body, headers: out, ...(route.observe ? { observe: route.observe } : {}) };
+}
+
+/**
+ * GWP-560: the bearer a request presents on a route, or null (refused). Without `bearerHeader`: `x-api-key` first, then
+ * `authorization: Bearer`, then (GWP-564) `x-goog-api-key` (as before). With it: only that header, and null when another
+ * bearer header (`x-api-key`, `authorization` or `x-goog-api-key`) is present too.
+ */
+export function presentedBearer(
+  route: Pick<EgressRoute, 'bearerHeader'>,
+  h: IncomingHttpHeaders,
+): string | null {
+  const key = typeof h['x-api-key'] === 'string' ? h['x-api-key'] : undefined;
+  const auth = h.authorization;
+  const bearer = /^Bearer (.+)$/.exec(String(auth ?? ''))?.[1] || undefined;
+  const goog = typeof h['x-goog-api-key'] === 'string' ? h['x-goog-api-key'] : undefined;
+  const googPresent = h['x-goog-api-key'] !== undefined;
+  if (route.bearerHeader === 'x-api-key') return auth === undefined && !googPresent ? (key ?? null) : null;
+  if (route.bearerHeader === 'authorization')
+    return h['x-api-key'] === undefined && !googPresent ? (bearer ?? null) : null;
+  return key ?? bearer ?? goog ?? null;
+}
+
+/** GWP-560: the bearer headers a request carries, for the deny line: names and the auth scheme only, never a value. */
+export function bearerHeadersPresent(h: IncomingHttpHeaders): string {
+  const out: string[] = [];
+  if (h['x-api-key'] !== undefined) out.push('x-api-key');
+  if (h.authorization !== undefined) {
+    // a scheme only when the value has one ("<scheme> <credentials>"); a bare token is never logged, not even in part
+    const value = String(h.authorization);
+    const scheme = /\s/.test(value)
+      ? (value
+          .split(/\s/, 1)[0]
+          ?.replace(/[^A-Za-z0-9-]/g, '')
+          .slice(0, 20) ?? '')
+      : '';
+    out.push(`authorization(${scheme})`);
+  }
+  if (h['x-goog-api-key'] !== undefined) out.push('x-goog-api-key');
+  return out.length ? out.join(',') : 'none';
 }
 
 /** Starts the proxy on a Unix socket (mode 0600). The caller closes it when the session ends. */
@@ -419,6 +653,10 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
   const portOk = (p: number): boolean => (o.allowedPorts ? o.allowedPorts.includes(p) : ALLOWED_PORTS.has(p));
   const sockets = new Set<Socket>();
   const routes = [...(o.routes ?? [])].sort((a, b) => b.prefix.length - a.prefix.length);
+  // a signed route always forwards the rebuilt body it signed, never the client's bytes
+  for (const r of routes)
+    if (r.signRequest && !r.requestFilter)
+      throw new Error(`the route ${r.prefix} signs requests but has no request filter`);
   const testServices = canonicalTestServices(o.testServices ?? []);
 
   const server: Server = createHttpServer((req, res) => {
@@ -443,7 +681,10 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     let privateOk = false;
     let routeHit = false;
     let testHit: string | undefined;
-    let filtered: { body: Buffer; headers: Record<string, string>; observe?: RouteObserver } | undefined;
+    let filtered:
+      | { body: Buffer; sent: JsonValue; headers: Record<string, string>; observe?: RouteObserver }
+      | undefined;
+    let gateOf: EgressRoute['responseGate'];
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
     for (const k of ['host', 'connection', 'proxy-connection', 'keep-alive', 'transfer-encoding', 'upgrade'])
@@ -482,9 +723,11 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         return fail(403, 'path not allowed');
       }
       if (route.bearer !== undefined) {
-        const given =
-          (typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : undefined) ??
-          (/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] || undefined);
+        const given = presentedBearer(route, req.headers);
+        if (given === null && route.bearerHeader)
+          process.stderr.write(
+            `deny model route ${route.prefix}: bearer expected in ${route.bearerHeader}; present: ${bearerHeadersPresent(req.headers)}\n`,
+          );
         const a = Buffer.from(given ?? '');
         const b = Buffer.from(route.bearer);
         if (a.length !== b.length || !timingSafeEqual(a, b)) return fail(401, 'not this session');
@@ -495,9 +738,9 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         delete headers[k];
       for (const [k, v] of Object.entries(route.headers)) headers[k.toLowerCase()] = v;
       if (route.dynamicHeaders) {
-        const extra = route.dynamicHeaders();
-        if (!extra) return fail(503, 'no credential for the model on this computer');
-        for (const [k, v] of Object.entries(extra)) headers[k.toLowerCase()] = v;
+        const extra = await routeCredentialHeaders(route);
+        if ('fail' in extra) return fail(extra.fail, extra.text);
+        for (const [k, v] of Object.entries(extra.headers)) headers[k.toLowerCase()] = v;
       }
       if (route.requestFilter) {
         const r = await filterRequest(route, req, res, target);
@@ -506,6 +749,7 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
           return fail(r.fail, r.text);
         }
         filtered = r;
+        gateOf = route.responseGate;
       }
     } else {
       try {
@@ -519,6 +763,11 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         testServiceListed(target.hostname, Number(target.port || 80), testServices)
       )
         testHit = normaliseTestServiceHost(target.hostname);
+      else if (
+        target.protocol === 'http:' &&
+        loopbackPortOpen(target.hostname, Number(target.port || 80), o.loopbackPorts)
+      )
+        testHit = LOOPBACK_V4;
       const listed = endpointListed(target.hostname, Number(target.port || 80), o.privateEndpoints ?? []);
       const port = Number(target.port || 80);
       if (!testHit && o.refuseHost?.(target.hostname)) {
@@ -566,8 +815,18 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         servername: target.hostname,
       },
       (upRes) => {
-        res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+        const status = upRes.statusCode ?? 502;
         const sink = filtered?.observe ? observeResponse(filtered.observe, upRes) : undefined;
+        // every success answer, and any answer that claims to be an event stream, goes through the gate
+        if (
+          gateOf &&
+          ((status >= 200 && status < 300) ||
+            String(upRes.headers['content-type'] ?? '').includes('text/event-stream'))
+        ) {
+          gatedResponse(gateOf, upRes, res, up, sink, fail, filtered?.sent ?? null);
+          return;
+        }
+        res.writeHead(status, upRes.headers);
         if (sink) {
           upRes.on('data', (c: Buffer) => guarded(() => sink.write(c)));
           upRes.on('end', () => guarded(() => sink.end()));
@@ -610,6 +869,8 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     // through the test hook, never through the private-address check, which would refuse loopback).
     if (hp && testServiceListed(hp.host, hp.port, testServices))
       return tunnel(normaliseTestServiceHost(hp.host), hp.port);
+    // An environment port of the macOS browser box, while the environment still allows it (asked on every request).
+    if (hp && loopbackPortOpen(hp.host, hp.port, o.loopbackPorts)) return tunnel(LOOPBACK_V4, hp.port);
     if (hp && o.refuseHost?.(hp.host)) {
       deny(hp.host);
       return refuse('403 Forbidden');

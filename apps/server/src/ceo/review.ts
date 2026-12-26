@@ -16,6 +16,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { IS_CEO_DECISION_SQL } from '../queries/desk.ts';
 import { carrierProject } from './carrier.ts';
+import { decisionOfAction } from './decision-memory.ts';
 import { CEO_REVIEW_FINAL_TASK_NAME, citedBy, clip, decisionOf, proposedRuleOf } from './decisions.ts';
 import { addMemoryIn } from './memory.ts';
 import { loadCeo } from './state.ts';
@@ -311,7 +312,9 @@ export async function recordLesson(
       `When deciding "${clip(d.question, 160)}", the right decision is: ${clip(corr.text ?? '', 300)}`
     ).slice(0, 700);
     const lesson = `Lesson (owner correction, ${withoutCeo ? 'recorded without the CEO' : 'discussed with the BA'}): ${rule}`;
+    const about = d.actionId ? await decisionOfAction(tx, item.org_id, d.actionId) : undefined;
     const memoryId = await addMemoryIn(ctx, tx, {
+      ...(about ? { about: about.id as string } : {}),
       orgId: item.org_id,
       kind: 'rule',
       scope: d.class ? `desk:${d.class}` : 'org',

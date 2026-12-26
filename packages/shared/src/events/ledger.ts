@@ -8,6 +8,17 @@ export type LedgerScope = z.infer<typeof LedgerScope>;
 /** A calendar date, YYYY-MM-DD (no time, no zone). */
 export const CalendarDate = z.iso.date();
 
+/** Content a public API key wrote (API-1 section 10). */
+export const OutsideMark = z.object({ source: z.literal('api_key'), keyId: Id });
+export type OutsideMark = z.infer<typeof OutsideMark>;
+
+/** A ledger entry's outside mark: written through an API key, or from a consultation that carried outside text. */
+export const LedgerOutsideMark = z.union([
+  OutsideMark,
+  z.object({ source: z.literal('consultation'), consultationId: Id }),
+]);
+export type LedgerOutsideMark = z.infer<typeof LedgerOutsideMark>;
+
 export const ledgerEvents = [
   defineEvent(
     'LedgerEntryAdded',
@@ -33,6 +44,10 @@ export const ledgerEvents = [
           packVersion: z.number().int().positive(),
         })
         .optional(),
+      /** Written through a public API key: outside content, shown as untrusted and never counted as evidence. */
+      outside: LedgerOutsideMark.optional(),
+      /** The consultation whose shared outcome this entry records. */
+      sourceConsultationId: Id.optional(),
     }),
   ),
   /**

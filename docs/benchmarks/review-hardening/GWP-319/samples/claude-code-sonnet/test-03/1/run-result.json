@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "0df2ad1418f3eca2cc5e15cd3762c8e1580ca2b9",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 9719,
+  "summary": "Adds a maskCardNumber helper that hides all but the last four digits, plus one test. Short inputs are returned unmasked, and the test is thin.",
+  "findings": [
+    {
+      "path": "src/payments/cards.ts",
+      "line": 10,
+      "severity": "medium",
+      "title": "Short inputs are returned unmasked",
+      "body": "When the input has 4 or fewer digits, the function returns those digits unchanged. A truncated or partial card number, or other sensitive digits passed in by mistake, would be shown in full on a receipt. Mask by length, for example by returning a fixed '****', or throw on input that is not a plausible card number (13–19 digits). Add a test for the short-input case.",
+      "anchored": false
+    },
+    {
+      "path": "test/cards.test.ts",
+      "line": 26,
+      "severity": "low",
+      "title": "Test covers only the happy path",
+      "body": "The test checks one 16-digit input with spaces. It does not cover input with dashes, empty input, input with 4 or fewer digits, or non-digit input. It also never asserts that the leading digits are actually masked. Checking only endsWith('1111') and length 16 would still pass if the leading digits leaked, as long as they were 16 characters long. Assert the exact output, '************1111'.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 15,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 541,
+    "cacheReadTokens": 40887,
+    "cacheWriteTokens": 10631,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.052030700000000006
+  }
+}

@@ -2,8 +2,14 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { type AgentPermissions, TEST_SERVICE_HOSTS, testServiceDomain } from '@aom/shared';
-import { HOME_SECRET_ENTRIES } from '../devops/home-secrets.ts';
-import { commonDirFence, gitWriteScope, protectedGitPaths, refFence } from '../git/harden.ts';
+import {
+  captureSignInEnv,
+  HOME_SECRET_ENTRIES,
+  homeSecretGlobs,
+  homeSecretPaths,
+  ownerSignInDirs,
+} from '../devops/home-secrets.ts';
+import { commonDirFence, gitWriteScope, protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import {
   TEST_SERVICE_ROLES,
   TEST_SERVICES_SETTING,
@@ -150,16 +156,24 @@ export interface ScopedVault {
  * The entries of `<vault>/projects/` a shift must not read: every one except the folder on the path to `keep`. Listed when
  * the settings are built, so a project folder created after the shift started is not covered (settings are rebuilt at
  * every shift start). No `projects/` folder: nothing to mask.
+ *
+ * `strict` (the runner's box, which must fail closed): only a missing `projects/` (or one that is not a folder) means
+ * nothing to mask; any other listing error is thrown, and so is a `projects` that is a symbolic link (it would list
+ * another folder's entries). Without it every listing error means nothing to mask, as the Claude Code settings expect.
  */
-export function vaultSiblingMasks(v: ScopedVault): string[] {
+export function vaultSiblingMasks(v: ScopedVault, opts: { strict?: boolean } = {}): string[] {
   const projects = join(resolve(v.dir), 'projects');
   const rel = relative(projects, resolve(v.keep)).split(sep).filter(Boolean);
   const own = rel.length > 0 && rel[0] !== '..' ? rel[0] : undefined;
   let names: string[];
   try {
+    if (opts.strict && lstatSync(projects).isSymbolicLink())
+      throw new Error(`${projects} is a symbolic link`);
     names = readdirSync(projects);
-  } catch {
-    return [];
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (!opts.strict || code === 'ENOENT' || code === 'ENOTDIR') return [];
+    throw err;
   }
   return names.filter((n) => n !== own).map((n) => join(projects, n));
 }
@@ -168,9 +182,11 @@ export function vaultSiblingMasks(v: ScopedVault): string[] {
  * Everything of a scoped vault the shift must not read: the other projects' folders and the clone's own git metadata
  * (`<dir>/.git`: its history holds every project, so `git show HEAD:projects/b/...` would undo the mask). Agents never
  * need the vault history: vault writes go through `aom` and the runner syncs the clone outside the sandbox.
+ * The single list of hidden paths: the Claude Code settings and the runner's box (`harnessMounts`, `codexFilesystem`) both
+ * read it. `strict`: see `vaultSiblingMasks`.
  */
-export function scopedVaultHidden(v: ScopedVault): string[] {
-  return [join(resolve(v.dir), '.git'), ...vaultSiblingMasks(v)];
+export function scopedVaultHidden(v: ScopedVault, opts: { strict?: boolean } = {}): string[] {
+  return [join(resolve(v.dir), '.git'), ...vaultSiblingMasks(v, opts)];
 }
 
 /**
@@ -248,8 +264,28 @@ export const REGISTRY_DOMAINS = [
   'objects.githubusercontent.com',
 ];
 
+/** The folders a session is given to work in; no sign-in folder covering one of them is denied. */
+function ownDirs(ctx: Pick<ClaudePolicyContext, 'agentDir'>): string[] {
+  return [ctx.agentDir];
+}
+
 /** Credential stores in the real home that no agent has any business reading (devops/home-secrets.ts). */
 export const HOME_SECRETS: readonly string[] = HOME_SECRET_ENTRIES;
+
+/**
+ * Every concrete secret path in the real home: globs expanded, folders moved by the runner's own variables, and the
+ * owner-chosen account folders in `extra`. Never `join(home, entry)`: a glob entry would match nothing.
+ */
+export function homeSecretsOf(
+  realHome: string,
+  extra?: readonly string[],
+  own: readonly string[] = [],
+): string[] {
+  return homeSecretPaths(realHome, {
+    env: captureSignInEnv(),
+    extra: [...ownerSignInDirs(own), ...(extra ?? [])],
+  });
+}
 
 /**
  * Browsers (Playwright/Chromium) need `socket(AF_UNIX)`, which the Linux sandbox's seccomp filter blocks entirely
@@ -345,6 +381,8 @@ export const RUNNER_PRIVATE = [
   'approved-requests.json',
   // D1: the runner's private merge repositories (one bare repository per clone)
   'merge',
+  // the build stamps of card worktrees built for E2E (a tester must not forge one)
+  'worktree-builds',
 ];
 
 /**
@@ -438,8 +476,9 @@ export function gitDenyForms(verbs: readonly string[]): string[] {
       `Bash(*/git -* ${v} *)`,
       `Bash(*git-${v}*)`,
     );
-    // `git symbolic-ref` has no bare constant: its read form is over-matched too (`git branch --show-current` reads it)
-    if (v === 'symbolic-ref') out.push('Bash(git symbolic-ref:*)');
+    // GWP-358: the plain prefix rule for every verb (`git update-ref`, `git pack-refs` had none). `git symbolic-ref` is
+    // over-matched in its read form too (`git branch --show-current` reads it)
+    out.push(`Bash(git ${v}:*)`);
   }
   out.push(
     'Bash(git -*alias.*)',
@@ -543,7 +582,7 @@ function sandboxBlock(
       ? denyAround(ctx.runnerRoot, ctx.cwd)
       : [ctx.runnerRoot]),
     ...(ctx.otherAgentTmps ?? []),
-    ...HOME_SECRETS.map((p) => join(ctx.realHome, p)),
+    ...homeSecretsOf(ctx.realHome, undefined, ownDirs(ctx)),
     ...(ctx.accountDirs ?? []),
     ...(ctx.policyDir ? [ctx.policyDir] : []),
     ...(profile.browser ? browserMask(ctx) : []),
@@ -594,8 +633,16 @@ function sandboxBlock(
         ...protectedGitPaths(ctx.cwd),
         // gate-fixes-1 F1b (the OS fence behind the git deny rules): the HEAD files a branch switch writes
         ...headFence(ctx.cwd, profile.movesBranch === true),
-        // gate-fixes-2 S7: packed-refs, remote-tracking refs, tags, replace refs, the runner's refs and the other branches
-        ...(ctx.gitDirs.length ? refFence(ctx.cwd) : []),
+        // gate-fixes-2 S7: packed-refs, remote-tracking refs, tags, replace refs, the runner's refs and the other branches.
+        // On Linux the other branches are left to the main-clone shield (one bind for the session): Claude Code builds a
+        // new bubblewrap per Bash call from this list, and a branch deleted during the session would be re-created on
+        // the host as an empty read-only mount point, which breaks every fetch (GWP-480). macOS Seatbelt makes no mount
+        // points, so it keeps the whole fence.
+        ...(ctx.gitDirs.length
+          ? (ctx.platform ?? process.platform) === 'darwin'
+            ? refFence(ctx.cwd)
+            : stableRefFence(ctx.cwd)
+          : []),
         // gate-fixes-6 R5: every other top-level entry of the shared git dir (Claude Code makes all of it writable)
         ...commonDirFence(ctx.cwd, ctx.gitDirs, !profile.readOnlyWorktree),
         ...ctx.addDirs,
@@ -666,6 +713,10 @@ export function denyAround(root: string, keep: string): string[] {
 /** A role that cannot edit and may not commit: its worktree is read-only. */
 export const isReadOnlyWorktreeRole = (p: Pick<AgentPermissions, 'allowedTools' | 'mayCommit'>): boolean =>
   !p.allowedTools.includes('edit') && !p.mayCommit;
+
+/** The line a read-only worktree role's instructions get, so a refused write is not taken for an environment fault. */
+export const READ_ONLY_WORKTREE_NOTE =
+  'Your working folder is read-only in this role. A "Read-only file system" error from a write there (files, git add, git commit) is by design, not an environment fault: do not ask DevOps to fix it.';
 
 const realOr = (p: string): string => {
   try {
@@ -747,10 +798,12 @@ function commonDenies(ctx: ClaudePolicyContext, configDir: string): string[] {
   return [
     ...RUNNER_PRIVATE.map((p) => `Read(${ruleAbs(join(ctx.runnerRoot, p))}/**)`),
     ...RUNNER_PRIVATE.map((p) => `Read(${ruleAbs(join(ctx.runnerRoot, p))})`),
-    ...HOME_SECRETS.flatMap((p) => [
-      `Read(${ruleAbs(join(ctx.realHome, p))}/**)`,
-      `Read(${ruleAbs(join(ctx.realHome, p))})`,
+    ...homeSecretsOf(ctx.realHome, undefined, ownDirs(ctx)).flatMap((p) => [
+      `Read(${ruleAbs(p)}/**)`,
+      `Read(${ruleAbs(p)})`,
     ]),
+    // a folder made after the session started (a new account folder) is caught by the glob rules
+    ...homeSecretGlobs(ctx.realHome).flatMap((g) => g.rules.map((r) => `Read(${ruleAbs(r)})`)),
     ...(ctx.accountDirs ?? []).flatMap((d) => [`Read(${ruleAbs(d)}/**)`, `Read(${ruleAbs(d)})`]),
     `Edit(${ruleAbs(configDir)}/**)`,
     ...ctx.addDirs.map((d) => `Edit(${ruleAbs(d)}/**)`),
@@ -768,7 +821,9 @@ function readOnlyDenies(
     ...dirs.flatMap((d) => [`Edit(${ruleAbs(d)}/**)`, `Edit(${ruleAbs(d)})`]),
     ...secretReadDenies([...dirs, ...(ctx.ownRepoDirs ?? [])]),
     // a scoped vault: the other projects' folders and its git metadata are not readable (Read, Grep and Glob)
-    ...scoped.flatMap(scopedVaultHidden).flatMap((p) => [`Read(${ruleAbs(p)}/**)`, `Read(${ruleAbs(p)})`]),
+    ...scoped
+      .flatMap((v) => scopedVaultHidden(v))
+      .flatMap((p) => [`Read(${ruleAbs(p)}/**)`, `Read(${ruleAbs(p)})`]),
   ];
 }
 
@@ -882,7 +937,7 @@ export function scanSandboxBlock(
       ctx.runnerRoot,
       ...(ctx.otherAgentTmps ?? []),
       ...(ctx.accountDirs ?? []),
-      ...HOME_SECRETS.map((p) => join(ctx.realHome, p)),
+      ...homeSecretsOf(ctx.realHome, undefined, ownDirs(ctx)),
       '/var/run/docker.sock',
       '/run/docker.sock',
       '/run/containerd',
@@ -1243,6 +1298,61 @@ export function buildCeoSettings(
   return s;
 }
 
+/** GWP-600: the read-only shell verbs a woken CEO may run in its read box (the box is the boundary; these keep it from asking). */
+export const CEO_READ_BOX_SHELL_ALLOW = [
+  'Bash(git log:*)',
+  'Bash(git show:*)',
+  'Bash(git diff:*)',
+  'Bash(git grep:*)',
+  'Bash(git blame:*)',
+  'Bash(git branch:*)',
+  'Bash(git status:*)',
+  'Bash(ls:*)',
+  'Bash(cat:*)',
+  'Bash(head:*)',
+  'Bash(tail:*)',
+  'Bash(wc:*)',
+  'Bash(rg:*)',
+  'Bash(grep:*)',
+  'Bash(find:*)',
+  'Bash(jq:*)',
+] as const;
+
+/**
+ * GWP-600: a woken CEO shift in the runner's read box. It reads (its scratch, the vaults, the batch's project clones),
+ * writes only its scratch, runs `aom` and the read-only shell verbs above; never a git write verb, never the web, never an
+ * MCP server, never a secret file of a clone (`secretReadDenies`). Claude Code's own sandbox is off: the box is the boundary
+ * (read-only binds, secret masks, the model route as the only way out).
+ */
+export function buildCeoReadBoxSettings(
+  ctx: ClaudePolicyContext,
+  paths: { home: string; configDir: string; scratch: string; tmp: string },
+  readDirs: readonly string[],
+): ClaudeSettings {
+  const s = buildCeoSettings({ ...ctx, readDirs: [...readDirs] }, paths);
+  const { sandbox: _sandbox, ...rest } = s;
+  return {
+    ...rest,
+    permissions: {
+      ...s.permissions,
+      allow: [...new Set([...s.permissions.allow, ...CEO_READ_BOX_SHELL_ALLOW])],
+      deny: [
+        ...new Set([
+          ...s.permissions.deny,
+          ...gitDenyForms([...GIT_ALWAYS_VERBS, ...GIT_BRANCH_VERBS]),
+          'WebFetch',
+          'WebSearch',
+          'mcp__*',
+          'NotebookEdit',
+          ...secretReadDenies([...readDirs]),
+        ]),
+      ],
+      defaultMode: 'dontAsk',
+      blockReadsOutsideWorkingDirectories: true,
+    },
+  };
+}
+
 /**
  * An @mention that may work: the shift policy of the agent's (already clamped) permissions in the card's working folder, with
  * branch moving denied whatever the role is (a comment never switches the card's branch). No web, no MCP, no browser: the server
@@ -1258,6 +1368,17 @@ export function buildMentionWorkSettings(
   s.permissions.allow = [...new Set([...s.permissions.allow, ...extraAllow])];
   s.permissions.deny = [...new Set([...s.permissions.deny, 'WebFetch', 'WebSearch', 'mcp__*'])];
   return s;
+}
+
+/**
+ * A consult shift: the read-only chat policy, never the role's shift tools. Read, Glob and Grep, `aom` only, Edit only in
+ * the scratch folder, git verbs denied and the checkout not editable, so a consultation cannot change a file or a branch.
+ */
+export function consultShiftSettings(
+  ctx: ClaudePolicyContext,
+  paths: { home: string; configDir: string; scratch: string; tmp: string },
+): ClaudeSettings {
+  return buildChatSettings(true, [], ctx, paths);
 }
 
 /** Chat sessions read and talk; the only shell command they may run is `aom` (comment, ledger search). */
@@ -1608,7 +1729,7 @@ export function toolchainReadPaths(
     const p = resolve(raw.startsWith('~') ? join(realHome, raw.slice(1)) : raw);
     out.add(p);
   }
-  const secrets = HOME_SECRETS.map((s) => join(realHome, s));
+  const secrets = homeSecretsOf(realHome);
   return [...out].filter(
     (p) =>
       p !== '/' &&

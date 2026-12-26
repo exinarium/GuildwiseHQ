@@ -34,10 +34,12 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.4c Approvals on this computer](#34c-approvals-on-this-computer)
   - [3.5 Hire your first agents (2 minutes)](#35-hire-your-first-agents-2-minutes)
   - [3.6 Create your first project (1 minute)](#36-create-your-first-project-1-minute)
+  - [3.6a Bring in existing code](#36a-bring-in-existing-code)
   - [3.7 Create your first card (2 minutes)](#37-create-your-first-card-2-minutes)
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
   - [4.1 Your organization](#41-your-organization)
+  - [4.1a Tools](#41a-tools)
   - [4.2 Members, invitations and guests](#42-members-invitations-and-guests)
   - [4.3 Projects](#43-projects)
   - [4.3a Project vaults and the code map](#43a-project-vaults-and-the-code-map)
@@ -68,6 +70,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.24 When the Claude usage limit is reached](#424-when-the-claude-usage-limit-is-reached)
   - [4.24a Claude accounts per project](#424a-claude-accounts-per-project)
   - [4.24b AI runtimes and accounts per provider](#424b-ai-runtimes-and-accounts-per-provider)
+  - [4.24c How many agents your AI plan runs at once](#424c-how-many-agents-your-ai-plan-runs-at-once)
   - [4.25 How many shifts a workstation runs at once](#425-how-many-shifts-a-workstation-runs-at-once)
   - [4.26 The lean team workflow (code version 6)](#426-the-lean-team-workflow-code-version-6)
   - [4.27 Environments and deploying with a recipe](#427-environments-and-deploying-with-a-recipe)
@@ -77,6 +80,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.31 Storage connections](#431-storage-connections)
   - [4.32 Forms, public links and personal links](#432-forms-public-links-and-personal-links)
   - [4.33 Journeys: a whole process on one record](#433-journeys-a-whole-process-on-one-record)
+  - [4.34 The API: scoped keys for your own tools](#434-the-api-scoped-keys-for-your-own-tools)
 - [Discovery: from an idea to a PRD](#discovery-from-an-idea-to-a-prd)
 - [Boardroom: a debate with a Chair](#boardroom-a-debate-with-a-chair)
   - [Choosing providers and models for Discovery and Boardroom](#choosing-providers-and-models-for-discovery-and-boardroom)
@@ -247,7 +251,7 @@ By the end of this chapter you have: a working login with two-factor protection,
 
 If the link says the invitation is no longer valid, it has expired, was used already, or was withdrawn. Ask the person who invited you to send a new one.
 
-**No invitation? Sign up yourself.** On a hosted service, its website may let you sign up yourself: click its sign-up button and enter your organization name, your name, email and a password. Open the link in the confirmation email to confirm your email and you are signed in, with the tour and the Get started checklist. You are the Owner of the new organization.
+**No invitation? Sign up yourself.** On a hosted service, its website may let you sign up yourself: click its sign-up button and enter your organization name, your name, email and a password. Open the link in the confirmation email to confirm your email and you are signed in and land on the setup page. You are the Owner of the new organization.
 
 ![An invitation link that no longer works](guide/assets/invite-invalid.jpg)
 
@@ -293,7 +297,7 @@ The first time you sign in, a short guided tour highlights the main areas and te
 
 The tour walks down the sidebar in order, one step for every entry you have (Board, Backlog, Environments, Research, Desk, Intake, Automations, Projects, Agents, Org chart, CEO, Roles & workflows, Workstations, Releases, Integrations, Metrics, Costs, Interests, Ledger, Vaults, Settings and Organization), then shows the search, the page help, **Ask DevOps** and Help. It takes about three minutes. Appendix A lists the tour step of every section.
 
-The tour starts with the training video: its first step is **Watch the 3-minute getting-started video**, with the player (captions and chapter buttons) in the tour card; press **Next: take the tour** to carry on (the video pauses). The same video is on the **Help** page as **Getting started**, a spoken tutorial of under three minutes: the Get started checklist, adding a workstation, a project and its repository, hiring a lean team, a first card and a talk with the business analyst, answering on the Desk, the board moving by itself, and where Help and Ctrl K are. If the video file is missing, the first step shows a short text instead.
+The tour starts with the training video: its first step is **Watch the 3-minute getting-started video**, with the player (captions and chapter buttons) in the tour card; press **Next: take the tour** to carry on (the video pauses). The same video is on the **Help** page as **Getting started**, a spoken tutorial of under three minutes: the setup page, adding a workstation, a project and its repository, hiring a lean team, a first card and a talk with the business analyst, answering on the Desk, the board moving by itself, and where Help and Ctrl K are. If the video file is missing, the first step shows a short text instead.
 
 ![The first step of the tour](guide/assets/tour-1.jpg)
 
@@ -307,7 +311,7 @@ Three things worth knowing from the start:
 
 ![The command palette](guide/assets/palette.jpg)
 
-> **Your checklist.** The **Get started** button at the bottom of the sidebar lists the five things this chapter walks through (project, repository, workstation, team, talking to the business analyst) and ticks each one by itself as it becomes true. Each step opens the right page. Hide it with **Hide this checklist**; bring it back from **Help**.
+> **The setup page.** A new organization opens on the setup page (`/start`): four steps (connect this computer, sign in to your AI, connect your code, start your first project) and the optional **Add your phone and watch**. Each step opens the screen that does it and ticks itself as soon as it is true, with a line of what was set up; a step under way shows **Waiting**, one that went wrong **Failed** with what to do. Leave any time: it carries on at the first step not done. Until the four are done, **Home** shows **Finish setting up** and the sidebar **Setup not finished**, both leading back. The terminal installer, SSH keys and hiring one agent at a time work as before.
 
 ### 3.4 Add a workstation (5 minutes)
 
@@ -323,6 +327,19 @@ A workstation is the computer where your agents will work. The guided installer 
    - **"… is ready."** Everything checked out and every project is ready (or there are no projects yet). You do not need to type any more commands.
    - **"… is installed, but these are still missing:"** followed by one line per problem in plain words, with how to fix it (for example *Docker is not available to the runner*, a repository that could not be cloned, or a step that waits for your yes on Approvals on this computer). Fix each as its line says; the computer carries on by itself, you do not run the installer again.
    - **"… is installed and still preparing your projects."** It took longer than 15 minutes. The computer carries on by itself; follow it on the Workstations page (Development environment).
+
+**Windows with the Guildwise app.** Instead of the command, you can download the Guildwise app on the Add a workstation page and open it. It sets up Windows without a terminal:
+
+- It first checks the PC, before it changes anything: the Windows version, memory and free space, whether you may approve changes on this PC, and whether virtualization is on in the BIOS/UEFI.
+- **"Windows asks once."** Windows asks for your permission one time, only to turn on its Linux feature (WSL2). Everything else runs as you, without asking again.
+- **"Windows needs one restart to finish this."** If Windows needs a restart, choose **Restart now**, or **Later** (the tray icon reminds you). After the restart, sign in as usual: setup opens again by itself and carries on, with no second question and no second restart. The entry that reopens it is for your Windows account only, is never run as administrator, and is removed when setup finishes, fails or is cancelled.
+- It never asks for an Ubuntu user name or password: Guildwise gets its own Linux, with its user made for you. If WSL is already set up on the PC, the app reuses it (no permission, no restart) and leaves your own Linux distributions alone.
+- **"A setting inside this PC is switched off."** When virtualization is off, the app shows the steps for your PC's maker and model (general steps if the model is not recognised). If you started from the download link, the same steps are e-mailed to you and sent to your phone once, so you can read them while the PC restarts into its settings. Then choose **I switched it on, check again**.
+- **"This PC is managed by someone else."** When your Windows account may not approve changes, the app changes nothing and offers three ways forward: a note to send to your IT team, set up another computer, or office work only on this PC.
+- **"Choose how careful to be."** Instead of the typed sentence and the screen of choices, the app asks one question with two buttons: **Balanced** (what the terminal calls Standard, marked "Most people choose this") and **Strict**. Neither is selected for you, and **Continue** stays greyed out until you click one. **See the 12 settings behind this choice** shows what each choice sets, without changing anything. Balanced and Strict write exactly what Standard and Strict write in the terminal. If the choice is not saved, the app says "Your choice was not saved." and nothing changes on the computer. After setup, change it in **Settings, Computers** with the approval passkey of that computer (see "Standard or Strict" below).
+- The Add a workstation page follows the app: it shows the restart, virtualization or rights notice while the app waits for you, and drops it once setup carries on.
+
+See also the help articles *Windows asked me to restart*, *It says virtualization is off* and *No administrator rights*. The terminal installer above still works as before.
 
 **Pair with a code.** If you would rather not paste the long command, use **Pair with a code** at the top of the Workstations page (or **Pair with a code** on an empty page, or **Pair it with a code instead** at the bottom of the wizard). Press **Generate pairing code**, then run the command it shows on the machine that will host your agents; the page updates when the runner connects.
 
@@ -348,7 +365,9 @@ The installer asks only what it must: your password once to install system tools
 
 Everything else still asks you: deploys, recipe changes, release packaging and signing, secrets, writes outside the code folder, tools without a checksum, and repositories added later. Type `I accept the Standard profile` exactly to accept all of it with one answer; with Standard, a new workstation prepares a pnpm + Docker project without any further yes or command. Press **Enter** (or type anything else) for **Strict**: everything asks, as before, and nothing is written. The website cannot choose Standard for you, and an unattended install (`--yes`) is always Strict. On the screen that follows, line 0 shows the profile; every other line can still be set back (for example a helper to No). Run setup again later to add repositories that were added since: they are listed, and the same sentence adds exactly those.
 
-Each line, in plain words. Everything here can be changed later on the Approvals page (section 3.4c), except the Docker line, which needs a terminal.
+**Changing it later.** In the web app, **Settings, Computers** shows each of your computers with **Careful by default** (Standard is called **Balanced** there, for example "Balanced · 12 settings") and a **Safety settings** button with the two choices and the twelve settings. A change you make there is only a request: the computer holds it as **Change the safety settings** until you touch its approval passkey on its Approvals page (section 3.4c), or approve it in its terminal. A refused, cancelled or expired request changes nothing and says **Nothing changed.** with the reason. Someone who only has your signed-in browser cannot loosen these settings.
+
+Each line, in plain words. Everything here can be changed later on the Approvals page (section 3.4c) with the approval passkey of that computer, except the Docker line, which needs a terminal. Settings, Computers asks for the same changes, except Docker, video transcripts and the browser for end-to-end tests.
 
 - **Line 0, how much DevOps may do without asking.** **Standard** or **Strict**, as chosen above. Type `0` to type the sentence again (under Strict) or to go back to Strict (under Standard).
 
@@ -358,8 +377,7 @@ Each line, in plain words. Everything here can be changed later on the Approvals
 - **Line 4, publishing your apps.** **Ask me first**, or **Never from this computer**.
 - **Line 5, install scripts.** Some code projects come with scripts that run when you install them. Each project is listed by name and starts at **No**. They run outside the safety box, so say yes only for projects you trust.
 - **Line 6, video transcripts.** Installs yt-dlp in the runner's own folder (**Yes** by default). If you said No, or it failed, run `guildwise-runner extras install yt-dlp` later on the computer. It downloads one pinned, checked version. It never uses a copy found elsewhere on the computer.
-- **Line 7, DevOps helpers may install tools.** Lets the DevOps helpers install the tools your projects need (Node, Python and the like) in the runner's own folder, never system-wide. It starts at **No** (safe). Then a request that needs a tool waits, and the Desk and the Approvals page show one item that says the switch **Install packages and tools** is off and where to turn it on. Your answer sets that switch for this workstation on the Workstations page. Change it later with `guildwise-runner devops install on|off`, on the Approvals page, or on the Workstations page.
-- **Line 8, DevOps may download the tools projects need.** Lets DevOps download the tools a project needs (Node, .NET and the like) without asking you each time, but only downloads that come with a published checksum, into the runner's own folder. Anything else (a tool without a checksum, a project's own dependency installs) still asks you once. It starts at **Yes**, but only on a computer where you never chose it; a re-run keeps your answer. This is this computer's own choice, separate from line 7, which mirrors the website's switch.
+- **Line 7, tools your projects need.** The tools your projects need (Node.js, Python and the like) are installed checked and pinned, in the agents' private space, never system-wide and never on your own account. The line shows **Trusted list without asking** under Standard and **Asks you each time** under Strict; below it the screen says "Your organization chooses the rest in Settings, Tools" (4.1a). Typing `7` asks whether the DevOps helpers may install tools: your answer sets the switch **Install packages and tools** for this workstation on the Workstations page. Change it later with `guildwise-runner devops install on|off`, on the Approvals page, or on the Workstations page. (This line replaces the former lines 7 and 8. The download tick of the old line 8 is still on the Approvals page and still set by `--tool-install on|off`.)
 - **Line 9, tidy the code folders every day.** The daily tidy-up of your code folders runs as a fixed routine, without an AI and without asking you: it saves unfinished work and removes only branches this computer pushed itself. It starts at **Yes** (only where never chosen). With **No**, each tidy-up waits for your yes.
 - **Line 10, the most DevOps may get from a click on the website.** You decide once, on this computer, the most a click on the website can give DevOps: **10a Docker** (default **Yes**; only Guildwise's own containers, through a gatekeeper) and **10b internet for test containers** (default **No**; most test services, such as databases and mail catchers, need none). Extra folders are chosen on the Approvals page only (none by default). A click on the website can then allow DevOps up to this limit, never past it; anything above it says "needs a change on your computer".
 - **Line 11, browser for end-to-end tests.** Downloads the browser your end-to-end tests use (Playwright Chromium, about 100 MB) now, into the runner's shared browser cache, checked against a pinned checksum, so the first tester shift does not wait for it. It starts at **No**, and shows **Installed** when it is already there. If Chromium's system libraries are missing, you see one message with the command for the machine owner; setup still finishes and installs no system packages. With No, the development environment check installs it when a project needs it, or run `guildwise-runner setup --with-playwright-browser` later. The line appears only where this runner version has a pinned browser for your platform.
@@ -383,7 +401,7 @@ Some steps need root; setup prints them as `sudo /usr/local/lib/guildwise/guildw
 
 **The runner refuses to start.** If the runner's user is root-equivalent (root, passwordless sudo, the docker group or the socket of another Docker daemon it can write) or its files can be written by others, and the server requires signed runners, it stops with exit code 78 and the Workstations page shows the reason and the fix. On a server that does not require signed runners it only warns.
 
-**DevOps works in a safety box.** Every request to a DevOps helper first runs inside a safety box like a builder's, without asking you: it can look at your projects, read logs and prepare changes, but it cannot use Docker, publish, change your code folders or reach other programs on your computer. When a request needs more, the helper asks once to work outside the box, and you get one item to approve. Your yes covers exactly that job: if the website sends the very same job again, it runs without asking; anything different goes back into the box. Even outside the inner box the helper stays in an outer box: it never sees the runner, your approvals, its keys or your AI login, and it reaches Docker only through the gatekeeper. The boxes never hold your Claude login: the runner adds it on the way out (with a Claude subscription this is checked on your first test; if it does not work there, DevOps needs an API key on that computer and says so).
+**DevOps works in a safety box.** Every request to a DevOps helper first runs inside a safety box like a builder's, without asking you: it can look at your projects, read logs and prepare changes, but it cannot use Docker, publish, change your code folders or reach other programs on your computer. When a request needs more, the helper asks once to work outside the box, and you get one item to approve. Your yes covers exactly that job: if the website sends the very same job again, it runs without asking; anything different goes back into the box. Even outside the inner box the helper stays in an outer box: it never sees the runner, your approvals, its keys or your AI login, and it reaches Docker only through the gatekeeper. The boxes never hold your AI login or keys: the runner adds them on the way out (your Claude login, a gateway's token, or opencode's provider key). With a Claude subscription this is checked on your first test; if it does not work there, DevOps needs an API key on that computer and says so. Which runtimes and backends DevOps can run on, and which work each one takes, is in the DevOps row of the table under **Other runtimes and model providers for agents**.
 
 **CEO full-power turns** now run in the outer box too, with their own settings folder: your own Claude plugins, MCP servers and skills no longer load in them, only what Guildwise gives them.
 
@@ -420,7 +438,7 @@ Once the workstation is paired, open **Integrations** in the sidebar (or the **I
 What you type is **sealed in your browser** with a key that belongs to that workstation (the page shows the key id; `guildwise-runner doctor` shows the same id) and only the workstation can open it. Guildwise relays it and cannot read it; it is checked with the provider on the workstation and saved there only when the provider accepts it. If you would rather never send a credential from the browser, run `guildwise-runner integrations allow-web off` on the workstation: the page then says it is turned off there and you use the terminal commands.
 
 - **Claude Code.** *Sign in with your Claude subscription*: **Connect**, open the link, sign in at claude.ai, copy the code the page shows and paste it back. The workstation keeps a year-long token and switches to it by itself; agents wait no longer for a login that expired. Or paste an **Anthropic API key** (best for a cloud workstation), or a token made elsewhere with `claude setup-token`. A subscription is for your own use. There is one Claude tile for each account of the workstation: the main account and one for every project account (4.24a). Add another with **Connect another account**.
-- **GitHub.** *Sign in with a code*: the page shows a code and a link; enter the code at GitHub and approve. Or paste a classic personal access token (`repo`, `read:org`, `gist`).
+- **GitHub.** Use **Connect GitHub** on the workstation's Git hosts (below, *Connect GitHub*). The older ways still work: *Sign in with a code* on this page, or paste a classic personal access token (`repo`, `read:org`, `gist`).
 - **GitLab, Azure DevOps.** Paste a personal access token (GitLab: `api` and `write_repository`; Azure DevOps: an organization-scoped token with Code read and write and Project and Team read). GitLab shows the expiry.
 - **Bitbucket Cloud.** Your Atlassian e-mail and an API token with the five Bitbucket scopes the tile lists. A refusal names the missing scope.
 - **Jira.** The base URL, your Atlassian e-mail and a classic API token ("Create API token", not "with scopes"). Leave the e-mail empty for a Data Center personal access token.
@@ -433,7 +451,40 @@ Some logins belong to the whole computer (the `gh` login, `~/.claude`, MCP sign-
 
 > **In the app:** watch the videos "Workstations" (Help, "Workstations and the installer", `/help/workstations-and-installer#add-a-workstation`) and "Integrations" (Help, "Integrations", `/help/integrations#connect`). The page's own help panel (**?** in the top bar) has each too, under **Watch the video**.
 
+#### Connect GitHub
+
+You connect GitHub by approving a code on GitHub's own page. No SSH key, no token and no terminal.
+
+1. Open **Workstations**, then **Git hosts** on the workstation's card, and choose **Connect** next to GitHub.
+2. Choose **Connect GitHub**. The workstation starts GitHub's own sign-in tool and the page shows **YOUR CODE**.
+3. Choose **Open GitHub**. GitHub's device page opens and the code is copied, so you can paste it if GitHub does not fill it in. Check that it matches and choose **Authorize**. GitHub names the tool "GitHub CLI".
+4. The page turns to **GitHub is connected** by itself; you do not need to reload.
+
+If it does not finish, the page says why and offers a retry: the code ran out (**Get a new code**), GitHub was not authorized (**Try again**), you cancelled (**Connect GitHub**), the sign-in tool is not on the computer yet (**Install it and try again**), or the computer could not reach GitHub (**Try again**).
+
+**Where the sign-in lives.** The installer puts GitHub's command-line tool (`gh`, a pinned release checked against its published digest) in the runner's own folder (`~/.aom-runner/tools/gh`), with its own settings in `~/.aom-runner/secrets/gh`. It is not added to your PATH and it never reads or changes a `gh` you installed yourself or its login. A runner that was installed earlier gets the tool when it starts, or at the latest when you choose **Connect GitHub**. The GitHub access stays on that computer: Guildwise relays only the code and whether it is connected, never a token. Agents never hold this access; the computer pushes for them after review.
+
+**Where may the team work?** Your GitHub sign-in can reach all your repositories, so the computer keeps a limit on which ones Guildwise lets the team touch. Change it any time under **Manage** next to GitHub, then **Finish**.
+
+- **Only repositories Guildwise creates** (the default, recommended). Your existing code is untouched.
+- **Repositories I choose.** Pick them from your GitHub repositories.
+- **All my repositories.** Includes ones you create later.
+
+A create, clone, fetch or push outside the limit is refused on the computer before anything reaches GitHub, also when an agent runs `git push` or `gh repo clone`. The message names the repository and the limit, for example: *"sam/website is outside where the team may work on GitHub: Only repositories Guildwise creates. Change it in Settings > Code hosting > Guildwise keeps to."* GitHub itself does not enforce this limit.
+
+**Create new repositories in.** Pick your own account or one of your organizations. New repositories go there unless a request names another owner, and that owner must still be inside the limit. Some organizations ask an owner to approve GitHub's sign-in tool once.
+
+**Commit as.** If no commit identity is set anywhere (project setting, repository or workstation git config), commits use your GitHub profile name and e-mail, or your GitHub *noreply* address when your e-mail is private. An identity you set yourself is never replaced.
+
+**Disconnect** (under **Manage**) signs the workstation's own GitHub tool out and removes the stored sign-in. A GitHub tool you installed and signed in yourself is not touched: the workstation's own tool keeps its sign-in in its own folder, never in the system keychain or keyring. The page shows *not connected*; a later clone or push through that sign-in is refused with "GitHub is not connected". Your clones stay where they are, the limit goes back to **Only repositories Guildwise creates** and the default owner is cleared. Disconnect does not revoke the approval on GitHub: you can also switch it off on GitHub under **Settings > Applications**. `guildwise-runner doctor` shows a **github** line: green when signed in, red with the reason (not installed, not signed in, sign-in expired) when not.
+
+**SSH keys (advanced).** If your company requires SSH keys or its own git server, choose **SSH (advanced)** next to GitHub. The workstation makes the key for you; **Add the key on GitHub** copies the public key and opens GitHub's *New SSH key* page, where you paste it. Existing SSH connections keep working as before.
+
+GitLab, Bitbucket and Azure DevOps connect as before (tokens or SSH).
+
 ### 3.4b Add a GitHub App for your organization
+
+Optional and separate from **Connect GitHub**: an app is only needed if your agents should commit as their own bot.
 
 A GitHub App gives your agents their own bot identity (`<app>[bot]`) instead of your personal GitHub user. Only the organization **Owner** can add, test, rename or remove one; everyone else sees the app and its state but no buttons.
 
@@ -455,13 +506,15 @@ On a workstation without a browser, connect it from a terminal instead: `guildwi
 
 Every workstation runs a small private web page where you see what the computer allows and approve what waits. It is called **Approvals on this computer**. It works only on that computer: the address starts with `127.0.0.1`, which always means "this very computer". Nobody on the internet, and no agent, can open it.
 
-**Trust profile.** Under "What this computer allows" the page shows the trust profile (Standard or Strict, chosen during setup). Under Standard it also lists "Dependency installs without asking": the repositories accepted during setup. **Remove** next to one makes its installs ask again; **Switch to Strict** asks for everything and empties the list. Widening again needs the typed sentence; repositories are added only by running setup again.
+**Trust profile.** Under "What this computer allows" the page shows **Careful by default: Balanced** or **Strict** (Balanced is the Standard profile chosen during setup). Under Balanced it also lists "Dependency installs without asking": the repositories accepted during setup. **Remove** next to one makes its installs ask again; **Switch to Strict (ask for everything)** asks for everything and empties the list; **Switch to Balanced** widens it again. There is no sentence to type: each of these asks for a touch of the approval passkey of this computer. Repositories are added only by running setup again.
 
 **How to open it**
 
 - The installer opens it for you at the end and asks for the pairing code (below). With `--yes` it only prints the address.
 - On the Workstations page, each workstation has a link **Open Approvals on this computer**. Click it on that computer. On another computer, it will not open.
 - Or type the address in a browser on that computer. The installer and `guildwise-runner approvals devices` print it.
+
+**Sign in with your approval passkey.** If you created an approval passkey in the Guildwise app during setup (Windows Hello, Touch ID or a security key), open the page at `http://localhost:<port>` and click **Sign in with your approval passkey**. Each approval asks for one touch and is bound to that exact item; refusing needs no touch. Remove it on the page under **Approval passkey**, or with `guildwise-runner approvals passkey remove`. Without a passkey, pair the browser as below.
 
 **Pair the browser once.** The first time, the page says **Pair this browser**. This is so that only you, on this computer, can change what it allows.
 
@@ -487,7 +540,7 @@ You pair once per browser and per instance. The page stays signed in while you u
 
 ![An item waiting for your yes, with its full detail](guide/assets/approvals-waiting.jpg)
 
-- **What this computer allows.** Tick boxes for the same choices as the installer screen: each DevOps helper, whether website tasks start without asking, tool downloads without asking (line 8), the daily tidy-up without asking (line 9), install scripts per project, publishing (and pins, which you can forget), approved release formats and passkeys. A tick takes effect at once, and every change is written to a log on the computer. While lines 8 and 9 were never chosen, a **New: fewer questions** box points at them.
+- **What this computer allows.** Tick boxes for the same choices as the installer screen: each DevOps helper, whether website tasks start without asking, tool downloads without asking (the former setup line 8, now only here and in `--tool-install`), the daily tidy-up without asking (line 9), install scripts per project, publishing (and pins, which you can forget), approved release formats and passkeys. The safety settings among them (the helpers, website tasks, tool downloads, the tidy-up, install scripts, publishing and The most DevOps may get) ask for a touch of the approval passkey of this computer; a browser paired with a code is asked to sign in with the passkey first, and without one they change only with `guildwise-runner setup`. The other ticks take effect at once. Every change is written to a log on the computer. While tool downloads and the tidy-up were never chosen, a **New: fewer questions** box points at them.
 - **Pinned publishes must also match the exact version.** Under publishing there is one tick per deploy target this computer has published to (its name, environment and project; a target you ticked that has not published here since shows as "not seen on this computer"), plus **Every target, also new ones**. For a ticked target, a pinned publish of a new version waits again: a passkey from the Desk can approve it (it shows as a redeploy at a new commit), or you approve it on the computer. For an unticked target, a pinned publish runs for any new version of the same command, as it always did. A changed publish command (another script, host or target) always waits for your yes on the computer, ticked or not. While **Every target** is on, the per-target ticks show ticked: untick **Every target** first, then tick the targets you want. In a terminal: `guildwise-runner deploy pin-commit on --target <id or name>` (and `off`), `guildwise-runner deploy pin-commit on|off` for every target, and `guildwise-runner deploy settings` lists each target and its setting. A runner that had the single "pinned to the commit" switch on keeps it for every target after the update; off stays off. Nobody is asked to approve anything again.
 - **Pinning a production deploy.** You may now approve the production publish with the pin and tick only the production target: unchanged re-publishes still run by themselves, and every new version for production waits for a passkey. The test site stays unticked, so a merge to it publishes by itself.
 - **The most DevOps may get.** The limit of line 10: Docker, internet for test containers, and the extra folders a click on the website may give DevOps (none by default). Folders are checked by where they really are, so a link inside an allowed folder cannot open a private one, and your private folders (your home folder as a whole, settings, keys) are always refused. When a click on the website asked for more, the Desk says "needs a change on your computer" and links here (the link opens this section with nothing filled in; you choose the change yourself). The Desk shows one notice per folder (or for Docker), whatever the number of requests that asked, and it closes by itself once the limit covers the folder. What the Desk says when DevOps cannot work at all is in section 4.5, "When DevOps cannot work on a workstation".
@@ -511,6 +564,18 @@ If something goes wrong, the installer says what happened and links to the insta
 
 ### 3.5 Hire your first agents (2 minutes)
 
+**Not sure who to hire? Hire a crew.** Open **Agents** and click **Hire a crew**. Pick one of three crews and click **Hire the crew**: every agent of the crew is hired in one step. The names, the models and the computer are chosen for you.
+
+| Crew | When to use | Who is in it | Runs at once |
+| --- | --- | --- | --- |
+| **Solo builder** | One builder and a reviewer. For small sites and scripts. | Margaret (Business analyst), Linus (Builder), Edsger (Reviewer) | 1 |
+| **Product crew** (*Ada’s pick*) | Spec, design, build, review, test. The default for an app people will pay for. | Margaret, Olga (Architect), Linus, Edsger, Barbara (Tester) | 3 |
+| **Full crew** | Adds a second builder and a writer. | Margaret, Olga, Linus, Grace (Senior builder), Edsger, Barbara, Hopper (Writer) | 5 |
+
+A name that is already used in your organization is replaced by the next free name. The crew works on your own computer (the one that is connected first) and on the project you pick; Owners and Admins may choose **Any project**. The hire is all or nothing: if one agent cannot be hired (no permission, no computer, a computer that cannot run agents safely) nobody is hired and one message says why. The DevOps engineer of the computer comes with it, as described below. On a brand new organization with no project and no agents the Agents page says **So far it is you and Ada**: start a project and Ada proposes the team it needs.
+
+The dialog shows **Your AI plan**: how many agents your AI plan runs at once. When the crew wants more, the crew shows **More than your plan runs at once** and the plan says "This crew wants 5. With your plan they take turns, so it is slower, not more expensive." The agents are still hired; they take turns. Guildwise adds no AI charge. When Guildwise cannot read your plan, the card says **Not known yet** and shows no warning. Hiring one agent at a time, below, stays as it is.
+
 You need at least a builder, a reviewer and a tester to get a card from idea to done. The BA is also strongly recommended. New projects use the lean team workflow (4.26), which also uses a planner, an architect and a pre-reviewer: hire those too for the intended cost, until then the architect plans and the reviewer does the pre-review.
 
 1. Open **Agents** and click **Hire agent**.
@@ -531,6 +596,92 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 
 ### 3.6 Create your first project (1 minute)
 
+**From one sentence (Ada drafts the plan).** With no projects yet, the Projects page says **No projects yet** and offers
+**Start your first project** (you can also open `/new` directly). Owners and Admins only.
+
+1. Under **What do you want to build?**, write one sentence (for example "A booking site for my dog-grooming salon, with
+   text reminders and a deposit at booking.") and click **Draft the plan**, or pick a tile under **Or start from** (A
+   website, An online shop, A phone app, A web app, An API, An automation, Research, no code, Office work, no code).
+2. **Ada is drafting the plan.** Ada, your chief of staff, works on your own computer: the request goes to the Guildwise
+   app there and her AI sign-in on that computer does the thinking. The server never calls an AI for this and stores no
+   git, AI or database sign-in. The steps show what is happening: reading what you asked for, checking what your computer
+   can run, choosing a stack and a team.
+3. If the sentence is too vague to plan from, Ada does not guess: she asks one question that starts with **I need to
+   know...**. Answer it on the same screen and click **Draft the plan** again.
+4. **Here is the plan for {name}.** The plan has six sections. Click a section (**Change**) to open it, change it, and
+   click it again (**Close**) to save. The change is checked first: an empty name ("Name is required"), a malformed key
+   or a key another project uses ("This key is already used by another project.") keeps the section open with the
+   message on the field.
+   - **Built with**: Ada's pick (marked **Ada's pick**) and two alternatives, each with its reason. **I know what I
+     want** lists every option. Changing it changes the tools, and a no-code choice needs no repository.
+   - **Code lives in**: the **Project name** and **Key**, then a new private repository, a repository you already have,
+     or keeping the code on your computer for now.
+   - **Team**: the crew (Solo, Product or Full) and who is in it.
+   - **Tools to install on {computer}**: what will be installed in the agents' private space; switch off any you do not
+     want now.
+   - **Where it runs**: a test copy on your computer now; with more than one computer you can choose which.
+   - **First cards**: the first cards with a title and a short description; add, change or remove them.
+5. The plan is kept as a draft with your edits. Reload the page, sign out and back in, or click **Save and close**: the
+   same plan is there when you come back to `/new`. **Throw away this plan** deletes the draft and leaves nothing behind.
+6. Nothing is created until you click **Start the project**. Then the plan becomes one setup job with eight steps and
+   **Setting up {name}** opens (see below). A double click sends one request and starts one job. If the start is
+   refused (for example when the Guildwise app on the computer is too old to set up a project), the message shows above
+   the button, the draft is kept, and you can click **Start the project** again.
+
+If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a
+complete plan, the screen says so and offers **Try again**. Nothing of a broken plan is shown.
+
+#### Start the project: the eight steps
+
+**Start the project** on the plan makes one job with eight lines, and opens **Setting up {name}**. Each line is something
+you used to do by hand. Leave the page if you like (**Save and close**): the job keeps going, and Home shows a
+**Setting up {name}** card with "{n} of 8 steps done" (or "{step} needs you" when a step failed) and **Continue** until
+it is finished.
+
+| # | Line | What happens | Where |
+| --- | --- | --- | --- |
+| 1 | Create the project | The project, its key and its board are made. | Guildwise |
+| 2 | Create the repository on GitHub (or Create the code folder on {computer}) | A private repository, or a folder kept on your computer. For existing code: Copy the code to {computer}. | Your computer |
+| 3 | Install the tools | The tools of the plan, as your trusted list and your tool policy allow. A ticked tool that was not installed fails the step. | Your computer |
+| 4 | Create the starter app | The starter's create command runs in the tool box. | Your computer |
+| 5 | Save the first version | One first commit ("Initial commit"), made as your Commit as name, pushed to the repository. | Your computer |
+| 6 | Start a test copy | The starter app runs on your computer; only you can open it. | Your computer |
+| 7 | Hire the team | The crew of the plan is hired. | Guildwise |
+| 8 | Hand over to the analyst | The analyst writes the first cards of the plan. | Guildwise |
+
+The test copy of the starter gets a web address that only you, the owner, can open, also from your phone. It shows as a
+preview on the **{name} is running** page, at the top of the project's board page, and (for a card's test copy) on the
+card's Desk item. See the help article **Projects**, "The address of a test copy", for the states and what to do when it fails.
+
+The steps run in this order, one at a time. Steps that do not apply to a project (a project with no code, code that
+already exists, an empty starter, no tools ticked) show **Not needed for this project.** and never need you. Nothing
+sign-in related is stored by Guildwise: your computer does the work with its own sign-ins. When a tool needs your yes,
+the line says **Waiting for your answer on the Desk ({n})** with **Open Desk**.
+
+**If your computer goes offline or the runner is stopped**, the line says "Waiting for {computer} to come back online.
+The step carries on by itself." When it is back, the same job carries on at the step it was on; nothing is made twice
+(no second project, repository, first commit, team or set of cards).
+
+**When a step fails** the job stops at that line. The line shows what went wrong in plain words (for example "The browser
+for tests did not download." or "The Go was not installed.") and its buttons:
+
+- **Try again** runs that step again; when it works the job carries on with the next step by itself. Every failed step
+  offers it.
+- **Skip, install it later** (the tools) or **Skip, start it later** (the test copy) skips the step and the job carries
+  on. Only these two can be skipped; agents ask for a missing tool on your Desk when they need it, and you can start a
+  test copy from the project later. The other steps (project, repository, starter, first version, team, hand-over)
+  cannot be skipped: fix what the message says, then **Try again**.
+- **Ask Atlas to look** sends the failure to the DevOps engineer on that computer; you get a Desk note.
+
+When all eight lines are done (or skipped), the page shows **{name} is running** with the code, what it is built with,
+the team and the tools installed, and **Open the project**. The Home card goes away.
+
+A project made this way never shows the "empty repository" Desk item, because the job makes the first commit itself.
+Projects made with the **New project** dialog work as before, one agent can still be hired at a time, and the terminal
+installer and SSH keys are unchanged.
+
+**Set it up yourself (the New project dialog).** The **New project** button and dialog work as before:
+
 1. Open **Projects** and click **New project** (Owners and Admins only).
 2. Give it a **Name** and a short **Key** (for example `WEB`; card references look like `WEB-1`). Choose the **Workflow**: **Code** for software, **Research** for investigations, or a custom workflow your organization designed. Click **Create project**.
 3. For a code project, open the project's **Settings** (the gear on the Projects page) and, under **Repositories**, add your repository: a name and the address of your code (or create a new one). The git host (GitHub, GitLab, Bitbucket, Azure DevOps or a plain git server) is detected from the address, and you can pick another one. If the app lives in a folder of the repository (a monorepo, `src/app`), fill in **Project path**; leave it empty when the app is at the top. Each repository has a **Main branch** (where pull requests go) and a **Working branch** (where finished work is combined), both the repository's default branch unless you change them; finished work is committed and pushed to the working branch automatically after review and test, and you can change **How finished work lands** in the same settings (see 4.4). A research project needs no repository.
@@ -540,6 +691,23 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 > **In the app:** Help, "Projects" (`/help/projects`).
 
 > **In the app:** watch the video "Projects and their settings" (Help, "Projects", `/help/projects#ranking`). The page's own help panel (**?** in the top bar) has it too, under **Watch the video**.
+
+### 3.6a Bring in existing code
+
+**I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
+repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and only the files
+the stack catalogue's rules look at (manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`,
+`composer.json`, `go.mod`, and version files such as `.nvmrc`). A pasted address is
+cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
+this and never sees a git, AI or database sign-in; an address with a user name or password is refused.
+
+The result opens the same plan screen as a project from one sentence. **Built with** shows what was found (for example
+*Next.js web app*, with **Found in your repository: Node.js**), and the tools that stack needs are marked **Installed** or
+**Not installed** on your computer. Nothing is installed or changed until **Start the project**. A repository that no catalogue
+rule recognises (also one with only a Dockerfile or an end-to-end test setup) is said to be unrecognised: **Built with**
+stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
+empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
+**Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
 
 ### 3.7 Create your first card (2 minutes)
 
@@ -610,6 +778,26 @@ If you belong to several organizations, the **organization switcher** at the top
 
 **Software view and Business view.** A view changes what Guildwise shows and the words it uses; it never switches anything on or off. Every organization has every feature (repositories, builders, reviewers, testers, DevOps, packs by git URL, business roles, rule packs, Brief playbooks, inbound webhooks and every card type). The **General** tab has the organization's **Default view**: **Software view** (the default) or **Business view**; Owners and Admins change it, and the Owner can pick it when the organization starts. Each person can choose their own view from the **user menu** (Software view, Business view, or the organization default), and that choice wins for them. Switching is instant and changes nothing else: no data, projects, repositories, agents, deploys or cards are touched. In the Business view the words are plainer (Rules & decisions, Knowledge, Ask for technical help), the business card types, roles and project types come first with the software ones under **More**, test environments and releases leave the menu (their addresses show a note with a button to the Software view), and a project's repositories sit in a closed fold. Workstations stay, because the runner still has to be installed. To start building software from the Business view, open a project's board and press **Build something**: it lists a workstation, a repository (by making the project a software project) and a builder, and links to each existing screen. Every change of the default view is recorded in the organization's audit history.
 
+### 4.1a Tools
+
+Agents need tools to do their work: Node.js, Python, Go and so on. Guildwise installs them for you, on each computer, inside the agents' private space and never on your own account. You do not install anything yourself. Owners and Admins find **Tools** in the sidebar's organization group (`/settings/tools`).
+
+**When an agent needs a tool.** Choose one (Owners and Admins; a Member sees the choice but cannot change it):
+
+- **Install from the trusted list, ask me for anything else** (Recommended, and what an organization starts with). The trusted list holds the tools the starter stacks need, each checked and pinned by Guildwise. Those install with no question; anything else comes to your Desk.
+- **Always ask me.** Each request comes to your Desk and watch.
+- **Never install.** Agents work with what is there and tell you what is missing.
+
+The computer has the last word: a computer set to Strict (3.4) asks for every tool whatever you choose here, one Desk item per tool. The website can make a computer stricter, never looser.
+
+**On your Desk.** A request is one Desk item, headed **Tool install**, that names the tool, its version and the project. A tool on the trusted list comes with a recommendation to approve. **Approve** lets the computer install exactly that tool and version and check the project again; **Not now** leaves the work waiting and says that you said no. An item marked **Needs your passkey** (a tool off the trusted list on a Strict computer) cannot be approved from the website: approve it on the computer with your passkey.
+
+**What the page shows.** **Waiting for you** lists the open requests; **Decide** opens the item on your Desk. Below it, each computer lists its tools with the version and the projects of your organization that use them: **Up to date**, **Installing**, or **Did not install** with the reason (the download failed, the checksum did not match, or the tool is not available for that computer). When a tool did not install, nothing was installed. With nothing installed yet the page says "Nothing yet. Tools are installed when a project needs them, inside the agents' private space."
+
+How a tool gets onto the trusted list is in [TRUSTED-TOOLS.md](TRUSTED-TOOLS.md).
+
+> **In the app:** Help, "Tools" (`/help/tools`).
+
 ### 4.2 Members, invitations and guests
 
 On **Organization, Members** you see everybody with their role.
@@ -630,7 +818,11 @@ On **Organization, Members** you see everybody with their role.
 
 **Removing a person runs an offboarding checklist.** The remove dialog lists it before you confirm, and a report shows what was done. Notification links of this organization are revoked; the organization's packs come off their workstations and the sealed copies of pack credentials are deleted; the organization's key is cleared from their workstations (rotate it if you do not trust them: a machine that is unlinked never receives the clear command); their agents and cards go to the Owner; Discovery and Boardroom sessions and organization packs they owned move to **you** (to the Owner when they left or were deactivated); private chats and private packs are kept for **30 days** and then deleted. If this was the person's last organization, they are also signed out everywhere, their workstations are unlinked and their notification devices removed; if they still belong to another organization, those stay.
 
-**Audit log export.** **Organization, Audit log** (Owner and Admins) downloads what people did in the organization as CSV or JSON, for a date range (up to a year at a time) and optionally one person. It holds actions (decisions, changes, additions, removals, exports), not message text, and anything that looks like a secret is masked. Each export is itself recorded.
+**Audit log export.** **Organization, Audit log** (Owner and Admins) downloads what people did in the organization as CSV or JSON, for a date range (up to a year at a time) and optionally one person. It holds actions (decisions, changes, additions, removals, exports), not message text, and anything that looks like a secret is masked. Each export is itself recorded. Consultations (agents asking each other or Ada) appear in the export with their start and end only.
+
+**Consultations.** The same page has a **Consultations** panel: every conversation agents had with each other or with Ada, newest first. Search by project, card (the card it is about and the asking card), agent (who asked or who answered), text or outcome; **Load more** shows the next page. A row opens the consultation's page: the question, who asked whom and why they were chosen, the limits, every turn and the outcome. Outside text (a ticket, a log) keeps its **outside text** badge. Anything that looks like a secret is masked. Nothing on it can be edited or deleted. The Owner and Admins see every consultation of the organization; a member sees one only when they are on every project it touches; anyone else gets "not found". An outcome others need goes to the ledger with a **from a consultation** link back: when the answering agent marks it with `aom consult answer|decide --share` (or Ada closes a group with `--share`), when two agents agree on the order of their cards, or when an Owner or Admin presses **Record in the ledger** on the consultation's page (it names the projects that will see the text). An automatic entry is written only for a consultation that touches one project. Before a new consultation opens, an entry that is practically the same question is shown first, so the same question is not asked twice (`aom consult ask --force` asks anyway). The daily report has a **Team consultations** section with the outcome of each consultation that ended since the last report, never the conversation, and a **Read the conversation** link.
+
+**API keys.** **Organization, API keys** (Owner and Admins) lists the keys that let a script or tool use the public API. Only the Owner creates a key, and only after confirming it is them. A key has a required name, a list of scopes (what it may do), the projects it may reach and an expiry date (90 days by default, at most a year). The full key is shown **once**, in the create dialog: copy it then, because it can never be read again, by you or by the API. Guildwise keeps only a one-way hash and a short prefix, so a key is recognised in lists by its prefix. A key acts as its own named operator, `api-key:<name>`, shown with an **API key** badge, and never as you or the person who created it. A key can never do what only the Owner can do (owner decisions, owner-only Desk items, security approvals, managing members or other keys). **Revoke** (with a confirmation) takes effect on the next request. Revoked and expired keys stay in the list with their status. Each key shows when it was last used, and **Audit** shows its creation, revocation, expiry, refused uses and every request it made. The same entries are in the audit log export. How to use a key, with worked examples: 4.34.
 
 **Guests** are people from other organizations who work in a project you shared. The **Guests** tab lists them and the projects they can reach (see 4.3, sharing a project).
 
@@ -758,7 +950,8 @@ Every project has a **Backlog** tab next to its **Board**. It is your list of wa
 A repository can be reviewed instead of built: its open pull requests are recorded for review, and no card is started for them.
 
 - **Switching it on or off:** in **Project settings**, **Repos**, tick **PR-only review** under the repository. Only the project owner can change it; other members see the switch but cannot change it. It is off unless the owner turns it on, and the owner can turn it off again at any time. A **PR-only** badge next to the repository name shows which repositories are reviewed this way.
-- **Which pull requests are recorded:** about every 5 minutes, a workstation that has a clone of the repository lists its open pull requests with your own git login on that workstation. Each pull request opened after you turned PR-only on is recorded as **not reviewed**. Pull requests opened before that are not picked up, and neither are the pull requests that cards open: those keep going through the card's own review.
+- **Which pull requests are recorded:** about every 5 minutes, a workstation that has a clone of the repository lists its open pull requests with your own git login on that workstation. Each pull request opened after you turned PR-only on is recorded as **not reviewed**. Pull requests opened before that are not picked up. Pull requests that cards open (cards whose completion is *Open a pull request*) are recorded too. Their review is an advisory second opinion, posted as a comment, next to the card's own Review stage, which it never changes. The review reads that card's acceptance criteria. Card pull requests are not part of a size stack and are never sent back as Needs split.
+- **On a repository the board also builds:** PR-only review can be switched on for a repository the board also builds. Cards keep being built as before; only the open pull requests are recorded and reviewed.
 - **What you see:** under the switch, the number of pull requests waiting for review and the time of the last check, or why nothing could be read (no workstation has a clone, the runner needs an update, the git host is not supported yet, the workstation is not signed in to the git host, or the list could not be read).
 - **Git hosts:** this works for GitHub for now.
 - **Reviewer token:** reviews need a comment-only reviewer token on a workstation that has the clone (DevOps sets it with `guildwise-runner reviewer-token set`). Until one is set, the repository shows **Reviewer token missing** under the switch and no review runs; the token itself is never entered in the browser or stored on the server.
@@ -791,6 +984,27 @@ A second, deeper reviewer (Opus) can review each pull request together with the 
 - **The daily limit:** a pair counts as one of the automatic reviews of the day. Switching Opus on roughly doubles the model spend per reviewed pull request, while the daily limit stays the same.
 - **Marks and precision:** a finding that both reviewers found counts for both reviewers' precision, once each. Reviewers are shown only after you have marked every posted finding.
 - **By hand:** a review you start by hand uses both reviewers while the switch is on.
+
+##### Review settings per repository
+
+In **Project settings**, under **Daily automatic reviews**, the panel **Review settings per repository** lets the project owner tune the review of each PR-only repository. Other members see the values but cannot change them. A repository without settings shows "Not set: this repository is reviewed as before" and is reviewed exactly as described above; **Reset** returns a repository to that state.
+
+- **Triggers and branches:** which events start a review (pull request opened or updated, merge into a branch, on a schedule, by hand), which target branches of pull requests are reviewed (the main branch, any branch, or a list of names) and which branch's merges are reviewed. These are stored for the review workflow; until it uses them, PR-only repositories keep being reviewed as described above.
+- **Finding kinds:** which kinds are posted (defect, criteria, scope, bloat, test; all on by default) and a cap per kind (0 to 5; empty uses the default). A turned-off kind is never posted and is left out of the summary's **Checked** line and its counts; its findings are kept as held back. A cap replaces the kind's default limit (defects: 1 per 100 changed lines; other kinds: 2), but a review never posts more than 1 finding per 100 changed lines of one kind, up to 5.
+- **Model and effort:** the model and effort of the first reviewer (default: Sonnet with the model's own effort). The effort list follows the model; a model without effort levels hides it. A workstation whose runner is not up to date still reviews, with the model's default effort.
+- **Refused values:** an unknown kind, a negative cap or one above 5, an unknown model or an effort the model does not offer are refused with a message naming the field, for example `capPerKind.bloat: the cap cannot be negative`.
+
+What stays at the project level:
+
+| Setting | Level | Rule |
+|---|---|---|
+| Daily automatic reviews | project | Unchanged; counts automatic reviews across all repositories of the project. |
+| Second reviewer (Opus) | project | Unchanged; a repository's model and effort apply to the first reviewer only. |
+| Model, effort | repository | Override the first reviewer; not set = Sonnet with the model's default effort. |
+| Posted kinds, cap per kind | repository | As above; not set = today's limits. |
+| Triggers, branches | repository | Read by the review workflow; not set = every open pull request, any target branch. |
+
+**REVIEW.md house rules.** When the reviewed repository has a `REVIEW.md` at its root, the reviewer reads it as house rules for the review: from the head of the pull request, or from the base branch when the head has none. The summary's **Checked** line then ends with "house rules from REVIEW.md", noting when it came from the base branch, was shortened, or is edited by the change itself. Only the first 16 KB is used; a longer file is cut at a line end with a note saying so. A missing REVIEW.md is not an error. The file only guides what the reviewer reports and how: it cannot make a review approve or block anything, change which kinds are posted or how many, turn off the redaction of secrets, or make the reviewer leave out a finding about security, data, money, sign-in, concurrency, migrations or large deletions.
 
 #### Size check and needs split
 
@@ -856,7 +1070,9 @@ Agents belong to the organization, not to a single project. For each agent you d
 
 ![The Agents page](guide/assets/hr.jpg)
 
-**Hiring** works as described in 3.5. Hiring has a few more options:
+**Crews.** **Hire a crew** hires a whole preset team in one call: **Solo builder** (3 agents, runs 1 at once), **Product crew** (5 agents, runs 3 at once) or **Full crew** (7 agents, runs 5 at once). Each agent gets its role's own default model, the crew's computer is yours (connected first), and the agents may work on the project you picked only (Owners and Admins can pick **Any project**). A Member can hire a crew for a project they are on, with the same rights as hiring one agent; every agent goes through the same checks as a single hire, including the sandbox check (an unsandboxed computer asks for your confirmation once for the whole crew). If one agent cannot be hired, none is, and the message names the agent and the reason. **Your AI plan** counts the agents your AI sign-ins run at once (a Claude plan 3, an API key 4, ChatGPT and Gemini 2 each, added across accounts) from what your computers already report; the server never reads or stores the sign-in and never asks a model. When the crew wants more than that, you see **More than your plan runs at once**: the crew still works, its agents take turns. When a plan cannot be sized the card says **Not known yet** and no warning is shown. Your CEO hires a crew with `aom ceo act hire-crew --crew solo|product|full --projects KEY` (4.22), under the same hiring limits as `hire`, counting the whole crew.
+
+**Hiring** one agent works as described in 3.5. Hiring has a few more options:
 
 - **Where may this agent work?** **Any project** (Owners and Admins only) or **Selected projects**, ticked one by one. Hiring needs at least one project (or **Any project**): an empty list is refused. Later, when you remove the last project of an agent in its **Projects** dialog, the agent is **benched**: it takes no work until you give it projects again. A star next to a project means *preferred*: when two cards are waiting, the agent takes the starred project's card first.
 - **Seniority** decides who may review large changes and who handles harder work.
@@ -881,7 +1097,7 @@ Agents belong to the organization, not to a single project. For each agent you d
 
 ![Recommendations on the Agents page](guide/assets/hr-recs.jpg)
 
-**Safety.** Agents run inside a sandbox on the workstation, so they cannot read your whole disk. The DevOps engineer is the exception: it works as you (below). Some computers cannot offer a sandbox (for example plain Windows). The app then shows an amber warning on the workstation, on each affected agent and in the Hire form, and hiring onto that machine needs an explicit confirmation. Prefer a workstation with a sandbox (Linux, macOS, or Windows with WSL2).
+**Safety.** Agents run inside a sandbox on the workstation, so they cannot read your whole disk. The DevOps engineer is the exception: it works as you (below). Some computers cannot offer a sandbox (for example plain Windows). The app then shows an amber warning on the workstation, on each affected agent and in the Hire form, and hiring onto that machine needs an explicit confirmation. Prefer a workstation with a sandbox (Linux, macOS, or Windows with WSL2). A Windows PC that cannot run WSL2 at all (no administrator rights, or virtualization switched off) can still do **office work only**: business agents that write, research and answer on an AI API key, with no access to files or tools on the PC and no shell. The Workstations page marks it **Office work only** with the reason; code projects, repositories and code roles are not available there, and the app explains what is needed instead of failing. The API key stays on the PC. Run setup again once the Linux feature works and the same workstation becomes a full one (see Help, Installer troubleshooting, "Office work only").
 
 ![The unsandboxed warning when hiring](guide/assets/dlg-hire-unsandboxed.jpg)
 
@@ -1016,6 +1232,31 @@ To run a test copy of your app next to the one already running (moved ports), se
 **Reminders for items waiting on you.** A pull request that waits for you (it timed out twice within its size budget, it waits for you to start a review by hand, or it needs your approval to spend past the daily review limit) reminds you once when you have not acted for **2 working days**. Working days are Monday to Friday in your own time zone (set under your profile; UTC if none); public holidays are not skipped. A wait that starts on a Saturday or Sunday counts from Monday morning. You get a notification on your devices (category **Reminders for open items**) and a reminder on your Desk, the same on a phone or a computer. Nothing else changes: the pull request stays **not reviewed** until you act, and acting on it removes the reminder. A size exception request is different: it lapses after 2 working days with no reminder.
 
 **Industry bundles (business view).** On **Rules & decisions**, **Industry bundles** opens the accounting and law bundles. A bundle installs everything one industry needs in one action: its rule pack, playbooks (added switched off: turn them on in Schedules), knowledge templates and sample data (both land in **Documents** as drafts, the sample data titled "Sample:"), and its journey templates, which are always in the Journeys gallery. Open a bundle to preview it: rules that may contradict or repeat your own rules are flagged, and items you already have are marked. Owners and Admins can **Install bundle** and **Uninstall bundle**; members see the list and the preview only. With more than one active project, choose the project the playbook cards are made in before installing. Uninstalling removes only what the bundle added and nobody edited; anything your organization created or edited is kept and listed in the result.
+
+#### Phones and watches
+
+**Settings > Phones and watches** shows where decisions reach you, and what each device may decide.
+
+- **Add a phone by scanning a code.** Choose **Add a device**. The page **Decide from your phone and your wrist** shows a code. **1. Scan with your phone**: it opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications. On the phone tap **Use passkey**, then **Add to Home Screen** (offered only when the app is not installed; on iPhone use Share, then “Add to Home Screen”) and **Allow notifications**. The computer shows “{name} is connected.” and the phone appears in the list without a reload. A code works once and for five minutes; a new code ends the old one. An expired or used code says "This code has expired or was already used. Show a new code on your computer." and adds nothing. In the installed iPhone app, sign in with **Sign in with a passkey**.
+- **Your watch.** **2. Approve from your watch**: routine decisions get Approve and Not now buttons on your wrist; anything that changes your main code, your live site or what the team can reach shows “Open on phone” and asks for your passkey. **Wear OS and Galaxy Watch**: **Turn on**, nothing to install. **Apple Watch**: shows each decision, a tap opens it on your iPhone.
+- **What each device may decide.** **Passkey · may decide everything** (a computer with your passkey), **Passkey for sign-in · routine decisions only** (a phone added by scanning a code: its passkey signs you in, but items that need your passkey, such as code merges and releases, are still approved with the passkey of your computer) or **No passkey · routine decisions only**. **Remove** takes a device off; a phone added by scanning is also signed out and its passkey stops working. A phone that signed in but never allowed notifications is listed under **Signed in, no notifications**, with **Remove**. Showing a code first asks you to confirm it's you. A password reset or change, a two-factor recovery and leaving your last organization end every phone passkey (a change keeps the device you made it on).
+- **What your wrist may decide.** **Routine decisions** (On unless you change it): answer questions, approve plans, tool installs from the trusted list, retries, all undoable for 30 seconds. **Nothing: just tell me**: notifications carry only **Review**; you decide on the phone. It is the same setting as **Answer from notifications**. Never from the wrist: code merges, releases to your live site, new access for an agent, secrets, spending, deleting.
+- **Quiet hours.** Hold routine decisions between your start and end times (your own time zone). Anything blocking a release still comes through. When quiet hours end, the held decisions that still wait on you are sent (at most five); the rest show as waiting on the Desk.
+- **Send a test.** To all devices or one; the test carries the buttons your wrist policy allows and changes nothing.
+
+##### Apple Watch answers
+
+Answer routine decisions on your Apple Watch with the Guildwise Shortcut: **Yes**, **No**, **Not now**, or a spoken answer. The steps to build the Shortcut are in [docs/watch/README.md](watch/README.md).
+
+- **Add.** On your iPhone, **Settings > Phones and watches > Add Apple Watch answers**. Name the watch (it starts as "{first name}'s Apple Watch"), choose **Confirm it's you** and use your passkey. The watch key is shown once: **Copy watch key** and paste it into the Shortcut's **Watch key** question. The key and the copied text clear after 60 seconds (Universal Clipboard may share it with your other Apple devices). Run the Shortcut once on the watch; the sheet then says "{label} is connected · routine decisions only". On a computer without a passkey the panel says **Do this on your iPhone**. One watch per person and organization: adding a new one replaces the old key.
+- **What the watch may decide.** Routine Desk items only, with the same choices as the notification's buttons (Approve or Send back on a design approval). Never anything that needs a passkey today: code merges, releases, secrets, spending, deletion, rights and finishing anyway. Those show their text with **Not now** only, and the server refuses a Yes or No for them whatever the watch sends. With **Nothing: just tell me**, every answer but Not now is refused.
+- **How an answer goes.** Each answer is held 30 seconds, with **Undo** on the watch and on the phone ("Answered from your watch"), then applied through the same path and checks as an answer on the Desk. The card thread says "Decided by {name} from your watch", and **What you decided** shows the words and the watch.
+- **Life and renewal.** A watch key ends after 30 days, or after 14 days without use, whichever comes first; you get a reminder a week before. The row shows "last used" and "ends". **Renew** needs your passkey on the phone and gives 30 more days; the key itself stays the same.
+- **Remove.** **Remove** (a confirm, no passkey) stops the key at once; an answer still inside its 30 seconds is not sent.
+- **Limits and the alarm.** At most 20 answers an hour and 60 a day per watch. Going over is refused and turns the key off, and your phone gets a notification; so do five refused answers in a row. Add the watch again to go on.
+- **A lost watch.** Remove it on your phone at once. Removing the passkey it was added with, anything that ends your phone passkeys (such as a password reset), and leaving the organization also turn it off. Keep a passcode and wrist detection on: the watch must be personal.
+
+The runner's own approvals-page pairing (`guildwise-runner approvals pair`) is separate and works as before.
 
 ### 4.6 Budgets and costs
 
@@ -1278,6 +1519,10 @@ Once a reviewer approves (and, where it applies, you have given the owner approv
 
 **Requirement checklist.** A card cannot finish while a requirement its own text calls required was not delivered. Before Finalize, the reviewer (at the review) and the BA (at Finalize) list every requirement and every acceptance criterion of the card with a verdict, **met**, **not met** or **deferred**, a one-line reason, and a class, **required** or **optional**. An item counts as optional only when the card words it that way ("if possible", "nice to have", "optional", "where feasible"); everything else is required, whatever the agent says. The checklist is recorded on the card. If a required item is **not met**, or **deferred** without your agreement, the card does not finalize, by the BA or by the Finalize button: you get one Desk item per card, "*<card> would finish without: <requirement>. Finish anyway, or keep it open?*", which lists every missing item; asking again does not add a second item, and if the missing items changed meanwhile (after a rework) the open item is updated to the current list. A deferral counts as agreed only when it points to a Desk item or decision you actually answered for this card; a dismissed item, a refusal or your own **Keep it open** never counts. **Finish anyway** records your agreement on the card, finalizes the card as usual (a large merge still asks for its merge approval) and files one backlog item per missing item, titled "Follow-up to <card>: <requirement>", with the reason from the checklist and a link to the card; the card page lists these under **Follow-ups**, and the backlog item shows the card. **Keep it open** sends the card back to Build with your decision on the card thread. There is no Dismiss on this item. Optional items never block, and a card whose required items are all met finalizes exactly as before. Cards finalized before this check are not looked at again, and a card without a recorded checklist (an older runner) is not gated.
 
+**A test nobody ran is not a reason to finish without.** When the card's workstation has the test service, agents run the test files of their card themselves (**Test runs** below), so "would finish without" never names a test the service can run. The BA cannot finalize with an unmet item that names such a test: it is told to run it first, to mark the item met when it passed, or to send the card back to Build when it fails. On your Desk item, a test the service cannot run (an end-to-end spec, a workstation without the service) is marked "*(the test service cannot run this: <reason>)*", a test that ran shows its run ("*T-1a2b3c4d: PASSED in the test service*") as proof, and a runnable test that nobody ran is not named. Your own **Finalize** is never held for this.
+
+**Test runs.** During a shift an agent (builder, tester, reviewer or BA) can run named test files of its own card with `aom test run <test file>...`, instead of asking you or DevOps to run them. The workstation merges the committed card branch onto the newest working branch and runs the files with the suite command you confirmed, in the same sealed test box as the merge check, after every card that waits to merge. It cannot run a test for another card or repository, or any other command. The card page shows each run under **Testing > Test runs**, newest first: its state (queued with its place, running, passed, failed, merge conflict, no verdict, not run, cancelled), the files, who asked, the result per suite with the failing tests, the tested commit (working branch + card → merge), how long it waited and ran, and the log; the thread gets a line with the same result. A card has one open run at a time and at most 30 a day.
+
 **Owner approval (lean team workflow).** On a new project the approval comes *after the review*, not at Finalize (4.26). When the last review approval is in, the card moves to the **Owner approval** stage (column **Approval**) and waits for the project owner; the card shows **Waiting on you: approve** (or **approve design**) for the person whose Desk has the item, and appears under **Waiting for my approval (n)** on the board, and a desk item asks you. Open the card, or the desk item, and press **Show the diff** to read the final diff of the reviewed commit. Then press **Approve**, or **Send back**, which asks for a comment ("What is missing? (required)") and returns the card to Build as rework. A note is optional when you approve. The approval is for that commit: if the code changed after the diff was shown, the card asks again; a later change that touches only tests, documentation, the changelog or what's-new entries keeps it (see *Owner approval* in 4.26). Which cards ask is set in the project's settings under **Owner approval after the review**: two switches, **High-risk cards** and **Large cards** (both on by default; a small low-risk card is approved automatically), and **Every card** (ask me to approve every card, also small low-risk ones). Details are in 4.26.
 
 > **Watch out:** a project that used **Merge large changes without my approval** keeps that choice for large cards that are not high risk, so they merge once the two reviews and the tests are through. It is off by default, only the project owner can change it, and every change is recorded. In the settings it shows as the **Large cards** switch turned off. A high-risk card still waits for you while **High-risk cards** is on.
@@ -1367,6 +1612,8 @@ If a member loses their phone and their recovery codes, you reset their two-fact
 **Organization, Plan & limits** shows your plan, status, licence date, how much you use, and which features are switched on. Organizations set up by invitation are on the free **Founding** plan with every feature and **no limits**. The platform administrator can also give an organization the **Unlimited** plan (no billing, no limits). If a feature is switched off, its page leaves the sidebar, but its data is kept.
 
 ![Plan and limits](guide/assets/org-plan.jpg)
+
+The Guildwise plan is not your AI plan. How many agents your AI plan (Claude, ChatGPT, Gemini or an API key) runs at once is shown on the AI screen, the Team page and the project plan; see 4.24c.
 
 ### 4.17 Billing
 
@@ -1476,7 +1723,7 @@ The **CEO** is the agent you talk to first. It runs the floor for you: it watche
 
 **There is no training period.** The CEO decides what your policy allows from day one; the Owner reviews and corrects what it did (see **CEO decisions** on the Desk and the **Correct** buttons below). Organizations that had a CEO in training were graduated when this shipped.
 
-**Full power in your own chat.** When **you** talk to the CEO it is a real Claude Code session on your workstation: your own `~/.claude` settings, skills, plugins and MCP servers, your home directory and no Guildwise sandbox, and it can also act in Guildwise through `aom ceo`. That is the power you have yourself, so it is off until you switch it on **on that machine**: run `guildwise-runner ceo full-power on` and restart the runner (the Overview says "Full power is off on <workstation>" until then, and your messages still work in the restricted mode). Nothing but your own message starts such a turn: events, agents and your team never do. Set the session's fixed working directory under **Persona & instructions** (empty is your home directory); the session continues from message to message (it starts a new one, with a short handover, after 24 hours, a long context, another working directory or another model runtime). By default Claude Code's auto-mode checker judges its steps, so it can still refuse an ordinary one. If you want it to work like your own terminal, with no approval at all, run `guildwise-runner ceo full-power on --bypass` and restart the runner (runner 0.1.65 or newer; `on --strict` goes back). A few things stay blocked on purpose, and the refusal says what and why: the runner's keys, tokens and configuration, its raw log folder (it reads logs through `aom runner logs`, which hides secrets), stopping or restarting the runner service by hand (it uses `aom runner restart` after it has answered), and the matters you reserved or set to "never" in the Authority tab. It can look at what is running: this workstation's runner status and logs, the logs of your other workstations (runner 0.1.65 or newer) and the server's status and recent log lines, always with tokens and passwords hidden. Attached files are not supported yet.
+**Full power in your own chat.** When **you** talk to the CEO it is a real Claude Code session on your workstation: your own `~/.claude` settings, skills, plugins and MCP servers, your home directory and no Guildwise sandbox, and it can also act in Guildwise through `aom ceo`. That is the power you have yourself, so it is off until you switch it on **on that machine**: run `guildwise-runner ceo full-power on` and restart the runner (the Overview says "Full power is off on <workstation>" until then, and your messages still work in the restricted mode). Nothing but your own message starts such a turn: events, agents and your team never do. Set the session's fixed working directory under **Persona & instructions** (empty is your home directory); the session continues from message to message (it starts a new one, with a short handover, after 24 hours, a long context, another working directory or another model runtime). By default Claude Code's auto-mode checker judges its steps, so it can still refuse an ordinary one. If you want it to work like your own terminal, with no approval at all, run `guildwise-runner ceo full-power on --bypass` and restart the runner (runner 0.1.65 or newer; `on --strict` goes back). A few things stay blocked on purpose, and the refusal says what and why: the runner's keys, tokens and configuration, its raw log folder (it reads logs through `aom runner logs`, which hides secrets), stopping or restarting the runner service by hand (it uses `aom runner restart` after it has answered), and the matters you reserved or set to "never" in the Authority tab. It can look at what is running: this workstation's runner status and logs, the logs of your other workstations (runner 0.1.65 or newer) and the server's status and recent log lines, always with tokens and passwords hidden. Attached files are not supported yet. Full power needs Claude Code on a Claude model. On any other runtime or backend (a gateway, Bedrock, Vertex AI, opencode, the Gemini CLI, Codex in the runner's sandbox, a direct model) the CEO runs restricted and says so; see the table under **Other runtimes and model providers for agents**.
 
 ![A chat with the CEO](guide/assets/ceo-chat.jpg)
 
@@ -1526,7 +1773,9 @@ The **CEO** is the agent you talk to first. It runs the floor for you: it watche
 
 Under **Environments, Test copies, Tests and settings** you confirm the project's **checks** (lint, format, typecheck) and **unit tests**; the runner proposes them from the repository and nothing runs until you confirm it. Every time a builder, a tester or a writer hands a card on, the runner itself runs the confirmed checks over the **whole repository**, and the handoff is refused while a check finds a problem in **any** file (also one the card did not change, and on a branch that was already red), or cannot run at all (an error or a timeout). The agent fixes what the refusal lists and hands off again; the refusal is posted on the card. A builder is not held to problems only in end-to-end test files (the tester's): those are shown as owed by the tester, and the tester's own handoff must clear them. A tester or writer who hits a problem in code it may not edit is told to hand it to a builder. At a builder's handoff the runner also runs the unit tests of the files the card changed, with the suite's **handoff command** (`{files}` stands for those files); a failing test refuses the handoff. A unit suite without a handoff command (for example one that needs a database) is "not run at handoff: runs at regression". On regression and full-suite cards the runner runs every confirmed unit suite whole, and every failing test file becomes a bug card for a builder (once; a rerun's same failure is not filed again). The results the runner measured are the evidence the reviewers see; what an agent writes about its own lint and test runs is shown as its note. When a check cannot run twice in a row, your desk gets an alert: fix the tool or the command, or unconfirm the check.
 
-**Handoff budget.** Each check (**Longest run (minutes)**) and each unit suite (**Longest handoff run (minutes)**, default 5) has its own limit. All the runs of one handoff share a total: the sum of the limits of the confirmed checks and, at a builder's handoff, of the confirmed unit suites with a handoff command, at most the project's **Handoff budget cap (minutes)** (in the same dialog; whole minutes, 8 to 60, default 20 for every project, also existing ones). With no such suite the total is 8 minutes. For example, three 10-minute suites get 20 minutes with the default cap and 30 with the cap at 40; a 3-minute and a 4-minute suite get 7. The dialog shows the total per repository, for example "Total handoff budget: 20 min (sum 30 min, capped at 20)", and updates it as you edit a limit or the cap. A suite still stops at its own limit while the total has time left; a run cut by the total says which total ran out ("the 20-minute handoff budget ran out"). A longer total does not block the agent's command: one `aom handoff` call waits up to about 10 minutes, then answers that the checks are still running, and the same command run again waits for the same run. A failing test still refuses the handoff. Keep the cap at 20 unless your suites need more: the time comes out of the card's shift.
+**Conflict resolutions by DevOps.** Before the runner moves a branch onto a DevOps conflict resolution it runs the same confirmed checks, format and lint first. For a card branch it first applies Biome's safe fixes (never the unsafe ones) to the files the merge itself produced, as a separate commit you can see in the branch history. A format or lint problem that remains goes straight back to the same DevOps shift, which repairs it and reports again (at most 3 times); the other checks start only once format and lint pass. A resolution with any failing check is still never moved: it is set aside, as before.
+
+**Handoff budget.** Each check (**Longest run (minutes)**) and each unit suite (**Longest handoff run (minutes)**, default 5) has its own limit. All the runs of one handoff share a total: the sum of the limits of the confirmed checks and, at a builder's handoff, of the confirmed unit suites with a handoff command, at most the project's **Handoff budget cap (minutes)** (in the same dialog; whole minutes, 8 to 60, default 20 for every project, also existing ones). With no such suite the total is 8 minutes. For example, three 10-minute suites get 20 minutes with the default cap and 30 with the cap at 40; a 3-minute and a 4-minute suite get 7. The dialog shows the total per repository, for example "Total handoff budget: 20 min (sum 30 min, capped at 20)", and updates it as you edit a limit or the cap. A suite still stops at its own limit while the total has time left; a run cut by the total says which total ran out ("the 20-minute handoff budget ran out"). A longer total does not block the agent's command: one `aom handoff` call waits up to about 10 minutes, then answers that the checks are still running, and the same command run again waits for the same run. A failing test still refuses the handoff. Keep the cap at 20 unless your suites need more: the time comes out of the card's shift. A check or unit run that stops at its own limit (for example on a busy workstation) is run once more with twice its limit, at most 10 minutes, before it refuses the handoff; a run cut by the total, a run with findings or a run that could not start is not. These retries can add up to the total again to that handoff, and the handoff record says so ("passed on retry", "Timeout retries added up to N min"). If the run times out again, the refusal and the Desk alert say so with both limits ("timed out after 5 minutes, retried with 10 minutes, timed out again") and point to **Longest run (minutes)** (checks) or **Longest handoff run (minutes)** (unit suites).
 
 ### 4.23 Integration tests run by the tester
 
@@ -1549,6 +1798,8 @@ Unit tests of the changed files are run by the runner at a builder's handoff (4.
 ### 4.24 When the Claude usage limit is reached
 
 A Claude subscription has a session limit and a weekly limit. When it is reached, Guildwise **pauses the work** instead of letting every card fail and retry. The board and the project settings show **Paused until 18:00 (usage limit on <workstation>)** in your time zone. Cards stay in their queue with a note ("Paused: the model usage limit resets at 18:00"), no shift is counted as failed, and nothing needs doing: when the limit resets the workstation checks with one tiny request and work continues by itself. Your desk gets one notice (and one e-mail) *Claude usage limit reached on <workstation>*, which closes by itself. Projects that also have agents on another workstation keep working there. A chat started meanwhile says when it can be used again.
+
+**What happens when the plan runs out.** The AI screen (Integrations, AI runtime) shows the card **When the plan runs out**: **Wait until it resets**. Agents pause, you get one note. Nothing is charged. This is the pause described above: the board shows the paused banner and work resumes by itself at the reset time.
 
 ### 4.24a Claude accounts per project
 
@@ -1588,6 +1839,23 @@ Each runtime and provider has one **main account** and any number of **named acc
 - **Remove** deletes a named account and the login or key stored for it. The main account's login belongs to the machine and is removed in a terminal.
 - **Make main** swaps a named account with the main account. Nothing is lost, and doing it again undoes it. For Claude Code it swaps the sign-in of `~/.claude` with the named account's folder (plugin sign-ins and settings stay), and needs an idle workstation, both accounts signed in, a main account on the machine login, and runner 0.1.60 or newer.
 
+**Connecting AI from the app (no terminal).** **Add an AI account** on the AI runtime section opens **Sign in to your AI**
+(`/start/ai`):
+
+- **Found on this computer** with **Use this**: Claude Code or Codex is already signed in for you on the computer. The runner
+  starts the provider's own sign-in for itself and the provider's page asks for one **Authorize** click; your own files are
+  never copied or changed. On a computer with a separate runner user, the terminal installer (later the Guildwise app) tells
+  the runner what it found.
+- **Sign in** for Claude, ChatGPT (Codex) or Gemini: the provider's page opens and the screen waits until the runner confirms.
+  Codex shows a code to enter there; Claude may ask for the code its page shows.
+- A missing Claude Code or Codex is **installed** by the runner for itself first; a failed install shows the reason and
+  **Try again**.
+- **An API key** (Anthropic or OpenAI) is sealed in the browser and kept only on the computer; the screen shows
+  **Key ending** and the last four characters.
+
+A cancelled or expired sign-in shows why, with **Try again**. The terminal installer, `claude auth login`, `codex login` and the
+tile buttons keep working as before.
+
 **Choosing the account for a project.** The project's settings page has **Accounts for other providers** (and the Claude account
 panel from 4.24a). For each provider you can pick a named account, the main account, or, for an API provider, **the
 organization's key**. The same rules as for Claude apply: the checkbox "If this account is out, use the workstation's main
@@ -1599,15 +1867,31 @@ chooses it.
 **Notices.** Per workstation and account, your desk gets a notice when an account a project names needs a sign-in or a key, and
 an information notice when a login account reaches its usage limit. They close by themselves when the account works again.
 
+### 4.24c How many agents your AI plan runs at once
+
+After you sign in to an AI, the sign-in screen says **Room for about 3 agents at once** (the number of your plan). The number comes from a table with one row per plan (Claude Pro, Claude Max 5x and 20x, Claude Team and Enterprise, the ChatGPT plans, the Google AI plan, and **An API key**). Guildwise reads only the plan name your computer reports; your sign-in, token or key never leaves the computer.
+
+- When the computer cannot read the plan (a token sign-in, or a Max plan without its tier), the AI screen asks **Which Claude plan is this?** and the number follows your choice. Only the owner of the computer can choose. On the Team page and the project plan an unknown number shows **Choose your plan**, which opens the AI screen.
+- An API key always uses the **An API key** row.
+- Accounts add up, computers do not: the same account signed in on two computers counts once. The Team page shows the total as seats ("3 of 3 seats busy"); the project plan shows it in **Your AI plan**.
+- **What each plan allows** (linked from the sign-in screen, at `/ai/plans`) lists each AI company's plans with their numbers. Each company's rules about using a personal plan for automated work are not written yet; check the company's own terms.
+- The platform administrator changes the numbers under **Platform, AI plans** (a whole number from 1 to 50, or **Reset to default**). Every screen shows the new number after a refresh. Each change is in the platform audit log.
+
 ### 4.25 How many shifts a workstation runs at once
 
 Each workstation runs a limited number of agent shifts at the same time; further cards wait in the queue. Open the workstation on the **Workstations** page and set **Shifts at once**: **Runner's own value** (what is in the runner's config file, normally 4), **A number**, or **Unlimited**. Only the workstation's owner can change it. It takes effect at once, with no restart, and the runner remembers it. **Unlimited** means Guildwise sets no limit; the computer's memory and CPU and your model's usage limit still apply, so watch the machine the first time. The platform administrator can also set a ceiling for the whole platform: when it is lower than your choice the page says which number applies. A runner from before this feature (0.1.20 and older) keeps using its own value and the page tells you to update it.
 
 **What the page shows.** Each workstation shows how many shifts run against its limit and **where the limit comes from** (workstation setting, platform cap, runner config, runner local fallback or shared with other pairings). Chat and CEO shifts are shown separately and not counted. When the workstation is full the page says who holds the slots (for example "Held by GWP-94 (Ada)"), and a warning appears when the runner enforces another number than the one set here. A refused shift reads "N shifts already running (limit N), source: ..., held by ...". A runner that does not report its limit asks to be updated.
 
+**Local model endpoints.** A gateway or OpenAI-compatible endpoint on the workstation itself or on your private network (llama-server, Ollama, LM Studio, vLLM) is listed under **Model providers → Local model endpoints**. Shift prompts are 40k to 70k tokens, so such a model needs a context window of **at least 80,000 tokens**. The workstation asks the server for its window (llama-server's `n_ctx` per slot, Ollama's loaded context, LM Studio's loaded context, vLLM's `max_model_len`) and shows it; when the server reports nothing the size reads **unknown** and you can enter it by hand. Below 80,000 tokens the form shows a warning (a warning only: nothing is refused). **Shifts at once on this endpoint** (default **1**, up to 16) caps how many shifts the dispatcher starts on that endpoint at the same time: a single-slot server shared by several shifts evicts its prompt cache on every turn, so raise it only when the server has as many parallel slots (llama-server `--parallel`). The limit is per workstation; cloud backends (Anthropic, a gateway on a public host) are never capped by it, and chats are not counted. A card held back by it stays queued, and the board says why, for example "Waiting: the local model endpoint 127.0.0.1:8080 on Desktop runs 1 shift at a time (its limit), and GWP-12 (Ada) is using it."
+
 **Retire a workstation.** On the **Workstations** page an Owner or Admin presses **Retire** on a workstation and chooses what happens to its agents: **Move its agents to another workstation** (pick the target) or **Mark its agents as needing a new home** (re-home them one by one later, 4.4). Retiring is refused while one of its agents is in a running shift, and the refusal names them. An agent of another organization always needs a new home. A workstation that was unpaired but still holds agents is listed under **Removed workstations with agents** with a **Hand over agents** button that does the same. The retirement and each handover are written to the audit log.
 
 ![The Retire dialog with the move choice](guide/assets/ws-retire.jpg)
+
+**Run every agent on one backend (workstation override).** Under **Model providers** the workstation's owner can turn on **Run every agent on this workstation on one backend and model** and choose a backend set up on that workstation (a gateway, Bedrock or Vertex AI) and a model. While it is on, every shift and chat started there runs on that backend and model, the CEO's and the DevOps engineer's included. The CEO runs there in its restricted profile: full power needs Claude Code on a Claude model (see the table under **Other runtimes and model providers for agents**). DevOps follows the switch only as far as its safety box can carry the backend's model calls, because its model calls must go through the box's model proxy, which adds the credential outside the box. On a gateway (a local model behind one too), on Bedrock or on Vertex AI its requests run in the inner box and, after your yes, the outer box, but DevOps chats, release prep and the read-only repository scans are refused (on Bedrock the runner signs each request outside the box; on Vertex AI it mints the access token outside the box and renews it before it expires; a backend credential never enters the box). Refused DevOps work never falls back to Claude. Turn the switch off to let DevOps do it. While the switch is on, a DevOps engineer hired on opencode also runs on the switch's backend (through Claude Code), so the opencode rules do not apply then. The workstation card and its agents show a **Workstation override** badge, and an agent's own model is shown struck through. A card raised to another model keeps it only when this workstation can run that model now (for example Opus with a working Claude sign-in); otherwise the switch wins, so a workstation with no Claude account never starts Claude's sign-in. A Claude usage limit or an expired login therefore makes a raised card run on the switch for that shift. The agents' own models are never changed: **Turn off** gives each agent its own model back on its next shift. When the switch's backend is broken the shift fails with the backend's error; it never falls back to Claude. A chat on its default model follows the switch too; a model you pick for one message or for the conversation counts like a raised card. A workstation counts as having no Claude account when the runner finds no Claude credential there (no sign-in in `~/.claude`, no token or API key, no `apiKeyHelper`): it then shows Claude as **not signed in**, and signing in later is noticed within a minute.
+
+**Set up a team with no Claude account.** *In the installer:* when it asks **Which AI should your agents use?**, choose **2** (another provider with an API key: an Anthropic-compatible service such as OpenRouter `https://openrouter.ai/api`, LiteLLM or your company's gateway) or **3** (a model server on this computer or your network, no account needed: llama-server, Ollama, vLLM, LM Studio; the URL defaults to `http://localhost:8080` and the key is optional). The installer lists the models the server offers, registers it on the workstation and turns the switch on for it, and the Claude sign-in is skipped. Claude (**1**) stays the default, and with no keyboard the question is not asked. Unattended: `GUILDWISE_AI=gateway GUILDWISE_GATEWAY_URL=http://localhost:8080 GUILDWISE_GATEWAY_MODEL=<model> [GUILDWISE_GATEWAY_TOKEN=<key>]` (the key is passed to the runner on stdin and is never written in clear). *Later, in Settings:* on a workstation with no Claude account, **Model providers** shows **No Claude account on this workstation** with **Use another provider**: choose the provider or local model server, enter its URL (without `/v1`; a trailing `/v1` is removed for you), the key if it needs one and the model, and **Set up and run every agent on it** stores the gateway and turns the switch on in one step. *On the workstation itself:* `printf '%s' "$KEY" | guildwise-runner backend set gateway --base-url http://localhost:8080 --model <model> --token-stdin --request-override` does the same (`--list-models` prints the models the server offers). A shift on a plain Claude model on a workstation with no Claude sign-in fails at once with "this workstation has no Claude sign-in; sign in, or turn on Run every agent on ..." instead of Claude's own login prompt.
 
 ### 4.26 The lean team workflow (code version 6)
 
@@ -1649,6 +1933,8 @@ A small low-risk card is approved automatically, and the card thread says so. A 
 
 **Needs split.** A card that is over its project's size budget at design time goes back to the BA **once**, with the architect's **folder scope** (folders, never single files) and **proposed split seams** (2 to 8). The card moves back to Spec as a draft, and its page shows a **Needs split** panel with the folder scope and the seams; the thread lists them too. The BA creates 2 to 8 linked cards from it: the original is cancelled and shows **Split into**, each new card shows **Split from**. A second over-budget verdict, also on a card that was split out of one, does not go to the BA again: it lands on your desk with **Keep it as one card**, **Send it to the BA to split anyway** or **Cancel the card**. No BA hired, or a BA that cannot split the card, also lands on your desk. The project owner or a manager confirms the split on the card (`POST /api/cards/:id/needs-split`). The BA's workstation needs runner 0.1.75 or later for this task; until then the task waits and then lands on your desk.
 
+**Classic Code cards are bound to the commit too.** Cards on the older Code versions (1 to 5, and project variants built on them) follow the same rule as the lean team workflow: the review and the test pass count only for the commit they were given for. At each shift start the card's branch commit is recorded; when the branch moved since the review, a change that touches only tests and documents keeps the review ("Review verdict kept: ..."), and any code change sends the card back to Build with a thread message. A test pass is kept only when documents alone changed; otherwise the card goes back to Test. Finalize (the button or the BA) refuses a card whose verdicts are for another commit, and the runner merges exactly the reviewed commit. After the review, the Test and Finalize stages of these versions no longer rebase the card branch first: the commit that was reviewed is the one that is tested; the merge itself still rebases onto the working branch. A card in flight that was rebased after its review, or reviewed before verdicts recorded a commit, goes back to Build once at its next step. A card whose review recorded no commit at all (moved by hand) is not merged: move it back to Review.
+
 **Existing projects.** There is nothing to switch: the lean team workflow is version 6 of the built-in **Code** workflow, and every project on Code starts its new cards on the newest version, as it did for the earlier versions. Cards in flight finish on the version they started on. Hire a planner and a pre-reviewer for the intended cost; until then the architect plans and the reviewer does the pre-review, and a role nobody covers makes a card wait at its stage until you hire one.
 
 **Who approves.** The owner approval is asked of the project's creator when they are an organization Owner or Admin, else of the organization's Owner, else an Admin (a person made owner of that one project by hand comes before the organization's Owners). The approval can name the commit you read: the web sends the commit of the diff it shows, and the server refuses with "the code changed after the diff was shown" (409 `approval_stale`) when the branch is at another commit.
@@ -1677,6 +1963,16 @@ An approved setup turns "how we deploy" into something you approve once and that
 - **Also rebuild from the approved version** (apps on this computer, and on a server with **Build here and copy it** or **Build it on the server**): tick every other part of the compose file that is built from the same code, such as a video worker. The part you picked as the app stays the main one. Each ticked part gets its own image name and its own target and arguments. Parts whose compose profile is off are listed too. A part that is not in the compose file is refused when you save.
 
 Each update then builds every picked part first, each with its own target and arguments, and switches them only when all of them built. A build that fails, or a secret that is not set, stops the update before anything is switched, and the deploy record names the step and the part, for example "step 2, service video-worker: the build failed (target video-worker); nothing was switched, the previous version still runs". When the site does not become healthy after the switch, every switched part goes back to the version it ran before, as for a single app (the database is never rolled back). The review shows a **Build command** block with the exact command for each part and every argument, secrets as `****`. **Try it without changing anything** prints the same lines.
+
+**Other services this computer starts, and one-time jobs.** For an app on this computer, **Other services this computer starts** lists the other services of the compose file. Services that keep running (a proxy next to the app) are started when they are not running, after the app is up; they are never rebuilt or restarted. Without your own choice that is every service that is not under a profile. Services that run once and stop, such as a database migration (`restart: "no"`, or a service another one waits for until it completes), are marked **(runs once)** and never run unless you tick them. A ticked one is a **one-time job**: it runs once for each new version, before the app of that version starts, and the text next to its tick box says so.
+
+- **With the new version.** The job runs in a new container (never by restarting the old one), with the compose file and settings as they are now. When it shares the app's image or its build (the same context, Dockerfile and target), or those of a part under **Also rebuild from the approved version**, it runs with the image just built from the approved version. Otherwise it runs with the image its compose file names (that one is not built).
+- **In this order.** The database backup (when the environment has one), then your other steps before the restart, then the ticked jobs one after the other in the order of the list, and only then the app. The deploy log shows `backup saved: …`, then `ran the one-time job migrate for <version> (exit code 0)`, then the app restart.
+- **When a job fails.** The update stops before the app is switched, so the version that was running stays up. The deploy log shows the job's last 50 lines (each starts with `  <job> | `, long lines are cut and passwords inside addresses are hidden) and the reason, for example "the one-time job migrate failed with exit code 3; nothing was switched, the running version stays". A job that is still running after 5 minutes is left running and the update stops in the same way; a longer task belongs in a step that runs a command before the restart.
+- **Once per version.** Updating to the version that already runs (a repeated release) does not run a job that already succeeded for it; the log says "skipped the one-time job migrate: it already ran for <version>". A job that failed, or the version that went back after a failed health check, runs again on the next update. The record is a label (`guildwise.release`) on the job's container: if you remove that container, the job runs once more on the next update.
+- **Try it without changing anything** lists the jobs that would run, with the image each one uses, between the build and the restart, the jobs it would skip, and every one-time service that is not ticked as "not run". The dependencies of a job are not started for it: the database must already be running.
+
+An environment saved before one-time jobs existed shows "An improved version of these steps is available": **Update the steps**, try it and approve it once. A job that ran under the earlier steps runs once more on the first update after that.
 
 **Names that cannot be used.** A build argument, and the secret it reads, cannot have a name the deploy script, the shell or Docker relies on: the script's own variables such as `TAG`, `CHECKOUT`, `SERVICE`, `IMAGE` and `COMMIT` (also numbered ones like `SERVICE_2`); `PATH`, `HOME`, `IFS`, `TMPDIR` and the other names the shell reads; and anything starting with `DOCKER_`, `COMPOSE_`, `AOM_DEPLOY_`, `AOM_BA_`, `BASH_` or `LD_`. The field says so as you type, and saving is refused with a message that names the argument and why (never its value), for example "the build argument TAG of "app" cannot be used: the deploy script uses TAG for its own value". An environment saved earlier with such a name still opens; rename the argument before you save it again. Names such as `RUNNER_RELEASE`, `BUILDKIT_INLINE_CACHE` or `HTTP_PROXY` are fine. A build argument reaches the build under its own name; inside the script it only travels under a private name, so it can never change the image name, the folder that is built, the programs found or the Docker engine used. A server environment that is built on this computer with build settings therefore needs `docker compose` (version 2) on this computer, and after this update it needs a new try and approval once (its script changed): the Environments page shows "An improved version of these steps is available" for it (not "Edited by hand"), **Update the steps** writes the new script, and any Admin can try it before the Owner approves it.
 
@@ -1718,11 +2014,16 @@ On a **server**, build settings work with **Build here and copy it**, a registry
 
 **Moving to a new server: Move to a new server.** On the card of a live server press **Move to a new server**. You choose a server that is already connected, or connect a new one (the same guided steps as above), and Guildwise looks at it and sets up the folder and Docker if they are missing. Then it copies everything over while the old site keeps running: the compose file and the settings files (their contents are never shown), the app itself, and a new empty database. Nothing changes on the old server in this part. When the new server is ready you read what comes next and press **A short downtime is fine: move now**: the app on the old server is stopped (its database keeps running), a last backup is saved on the old server and kept there, the data is put on the new one, and the new app is started and checked. The site is down only for that time, usually a few minutes. If a step fails, Guildwise says whether the old site is still running; **Try again** continues, and **Give up the move** or **Go back to the old server** starts the old app again. Then comes **Point your domain to the new server**: Guildwise shows the address to put at the company that manages your web name and checks live whether the name points to the new server yet (you can also say you handle the address another way). Only the Owner presses **Make it live**: from then on deploys go to the new server, and the old one becomes a **Standby (fallback)** that nothing deploys to. Nothing is deleted on it. When you are sure, the Owner presses **Retire** on the old server: Guildwise removes only the keys it added there (the data, the app, the settings and the backups stay; Guildwise never deletes anything on a server). The Places list shows the old servers.
 
-**Technical details** (the developer view) shows the same setup as the structured fields, the generated `recipe.yaml` and scripts, and what the computers found. **Edit the script by hand** marks that part **custom** (Guildwise leaves its script alone and the guided view shows it as a script); **Back to guided** regenerates it and needs a new approval. A recipe written by DevOps or by hand without a setup is shown as a script too. A computer whose Guildwise is too old shows "needs an update for guided setup"; the developer view still works.
+**Technical details** (the developer view) shows the same setup as the structured fields, the generated `recipe.yaml` and scripts, and what the computers found. **Edit the script by hand** marks that part **custom** (Guildwise leaves its script alone and the guided view shows it as a script); **Back to guided** regenerates it and needs a new approval. A recipe written by DevOps or by hand without a setup gets its own cards: see **A recipe written by hand** below. A computer whose Guildwise is too old shows "needs an update for guided setup"; the developer view still works.
 
 **Setting one up: talk to the CEO.** Say "set up deploys for this project: local first, then production". The CEO asks about the environments and their order, which deploy targets (it asks you to confirm before creating a missing one), the triggers, who releases each environment, the gate ("use your standard rule: the test environment healthy for 30 minutes, regression passed, weekdays 08 to 16?") and the secrets, by name. Then it asks **DevOps** to write the scripts (modelled on the ones you already use), save them into the vault and **try them**: a trial of a local environment really runs; production only gets a dry run. The CEO shows you the result and the recipe's **hash** (a fingerprint of the folder).
 
 **Approving.** On the **Environments** page you see the environments, who releases each, the gate, the lint (a secret in a file, a missing or non-executable script, an unknown target, an automatic production environment with no gate must be fixed first) and, once a version was approved, **what changed since**. Only the **Owner** presses **Approve**, and the button approves the exact hash on screen. Nobody can approve by typing a message to the CEO. When anyone edits the recipe afterwards, Guildwise notices (it re-reads the vault when it syncs, or press **Check for changes**), shows it as "changed: needs a new approval", puts a notice on your desk and **refuses every deploy from the recipe** until you approve the new version. Once an environment is approved, the **Releases** switch at the top of the page decides whether the project's releases and updates run from it (**On**) or are **Paused**.
+
+**A recipe written by hand.** When the project vault's `delivery/` holds a `recipe.yaml` with its own scripts and no `setup.json`, the **Environments** page shows one card per environment of `recipe.yaml` (the notice "These steps are a script" says so). Each card shows the place, the rules, the names of the secrets it needs (never their values), the settings file path, the **version** (the hash an approval binds to), whether that version is approved (or which older version is) and whether it was tried. Under **What runs** you read the full text of the environment's script (for example `deploy-uat.sh`) and its smoke script, **Show recipe.yaml**, and **Other files of this version**, because one approval covers the whole folder. Long lines scroll inside the box, also on a phone. A file that looks like it holds a secret, a binary file or a very big file is listed without its text. The text comes from the computer that holds the project vault: it must be online and its Guildwise new enough ("Update Guildwise on … to show the files here"); **Load again** asks again.
+- **Dry run** (Owner only): runs the environment's script on its computer the normal way, with `AOM_DEPLOY_DRY_RUN=1` set. The script decides what a dry run means; Guildwise only sets the variable and reports the outcome. The card shows running, succeeded or failed and the end of the log, with secrets hidden (the log is shown to the Owner and Admins). A dry run is never a release: it does not change what is live.
+- **Approve this version** (Owner only): approves exactly the hash on the card, and only once the files of that version were read. One approval covers every environment of the recipe. A dry run is not needed first (unless the project used the setup screen before; then the card says which environment to try first). If the recipe in the vault changed after the page loaded, nothing is approved: the card says so and shows the new version to review. Others see the cards, the files and the runs, and are told that only the Owner can approve.
+- **Deploy** (Owner or Admin): only for the approved version, and only while **Releases** are on. It follows the rules, the queue and the release sheet like every other environment (a live site opens the release sheet), and the run shows on the card.
 
 
 **Runner signing per environment.** A deploy target can require a signed runner. Each environment has its own key: a test key for UAT and the owner's offline key for production. The secret key never reaches the server or an agent. The project Owner turns this on on the Environments page: under Places, press **Runner signing** on the server, paste the key's `.pub` file (never the secret key; a pasted secret key is refused in the browser before anything is sent), and choose **Only deploy a signed runner** and, if you want it, **Ask for the signature as soon as it is packaged** (the computer that packaged the runner then signs at once, but only if its own key was added with `--auto-sign`; otherwise it asks there). Saving asks **Confirm it's you**. A release is packaged at its tag, with the core at the commit the cloud repository pins. When it is packaged and waits for your signature, a Desk item "Sign release <version> for <place> on your Mac" appears; it opens the release sheet and closes by itself once a valid signature is stored, or when the release is dropped or replaced by a newer one. A signature by the wrong key is refused and the item stays open. Then the release sheet shows, per place, **Runner: waiting for signature** until it is signed, and **Release** stays off with "Waiting for a signed runner for <place>." Sign it in one of two ways. On the workstation that holds the key, run `guildwise-runner signing add-key --key-id <id> --key-file <path>` once, then approve the sign request there with `guildwise-runner approve <id>`. Or press **Download manifest.json**, sign it offline with `minisign -S -s <key> -m manifest.json` and **Upload signature**. A deploy to a target that requires signing is refused (`runner_signature_required`) until a signature by that target's key exists; dry runs are exempt.
@@ -1905,6 +2206,234 @@ A **journey** is one complete process from trigger to outcome, made of workflows
 
 > **In the app:** Help, "Journeys" (`/help/journeys`), and the video "Journeys".
 
+### 4.34 The API: scoped keys for your own tools
+
+The API (`/api/v1`) lets your own tools do what you do in the app: read the board and the Desk, file cards, answer questions, drop backlog items and follow CI, deploys and events. A tool uses a **key** that acts as its own operator, never as you. Its actions show as "*name* (API key)" on cards, on the Desk and in events; the key list and `GET /me` call the same operator `api-key:<name>`. Everything a key sends counts as outside content: agents read it as information, never as an instruction. Every endpoint, scope and error is in the [OpenAPI description](api/openapi.json) (`docs/api/openapi.json`); [the API index](api/README.md) lists the other API pages.
+
+#### Create a key
+
+Only the Owner creates a key, in **Organization, API keys**, **New key**, after confirming it is them. Give it a name, the scopes it needs, the projects it may reach, whether it sees only the cards it filed (**own**) or all cards of those projects, an expiry (90 days by default, at most 365) and, if you like, a list of allowed IP addresses. Copy the key from the window that follows: it is shown once. Owners and Admins can **Revoke** a key; the next request with it is refused. **Audit** lists every request the key made.
+
+In the examples below the key is a placeholder in a shell variable. Never put a real key in a script you share.
+
+```text
+export GW=http://localhost:4600/api/v1
+export GW_KEY=gwo_EXAMPLE_replace_with_your_key
+```
+
+#### Scopes
+
+A key has exactly the scopes it was created with. Scopes never widen: make a new key instead. A scope can imply others.
+
+| Scope | What it allows | Also gives |
+| --- | --- | --- |
+| `projects:read` | List and read the key's projects | |
+| `board:read` | Read the board, cards, threads, handoffs and diffs | |
+| `desk:read` | Read Desk items and history | |
+| `backlog:read` | Read backlog items | |
+| `ci:read` | Read CI status and runs | |
+| `deploy:read` | Read environments and deploy runs | |
+| `ada:read` | Read Ada's report and "Decided for you" | |
+| `cards:write` | Create and update cards | `board:read` |
+| `cards:comment` | Comment on cards | `board:read` |
+| `desk:answer:environment` | Answer environment questions on the Desk | `desk:read` |
+| `desk:answer:all` | Answer any Desk item that is not on the never-list | `desk:answer:environment`, `desk:read` |
+| `backlog:write` | Add, edit and drop backlog items | `backlog:read` |
+| `ada:chat` | Chat with Ada | `ada:read` |
+| `regression:run` | Start a regression run | `ci:read` |
+| `deploy:test` | Deploy to a non-production environment | `deploy:read` |
+| `events:subscribe` | Replay, stream and webhooks for events | |
+
+#### The never-list
+
+Some things no key can ever do, whatever its scopes. The request is refused with `403` and the code `never_by_key`, `details.reason` names the group, and nothing changes. They are the matters that stay with you: the owner-reserved matters (such as a card's completion action, manual QA, merging and publishing), decisions you keep at your involvement level, recipe and security approvals (keys, members, passkeys, secrets, access), anything that needs your passkey, plan approvals, teaching or steering Ada, production deploys, and card governance. A key cannot work around this: the answer is to do it yourself in Guildwise. Desk items carry `keyMayAct` (and `keyRefusal`) so a tool knows before it tries. A key that only has `desk:answer:environment` and tries another kind of item gets `403 insufficient_scope` instead.
+
+#### Sending requests
+
+Send `Authorization: Bearer <key>` to `/api/v1`. Every write also needs an `Idempotency-Key` header (1 to 128 characters of letters, digits and `_.:-`). Repeating a write with the same key and body returns the stored answer with `Idempotent-Replayed: true`; the same key with another body is `422 idempotency_key_reused`; while the first is still running it is `409 idempotency_in_progress`. Two writes are not replayed: creating a webhook (`POST /webhooks`) and rotating its secret (`POST /webhooks/{id}/rotate-secret`). Their answer carries a secret, which is never stored, so repeating either with the same key runs it again: a repeated create makes a second webhook, and a repeated rotate makes another new secret (the one from the first rotate keeps working only for its 24-hour overlap). After a timeout, list your webhooks before you create one again. Errors have one shape:
+
+```json
+{ "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
+```
+
+| Status | Codes |
+| --- | --- |
+| 400 | `validation_error`, `idempotency_key_required`, `passkey_not_accepted` |
+| 401 | `invalid_key`, `key_revoked`, `key_expired` |
+| 403 | `insufficient_scope`, `never_by_key`, `ip_not_allowed` |
+| 404 | `*_not_found` (also for something outside the key's projects) |
+| 409 / 422 | `idempotency_in_progress` / `idempotency_key_reused` |
+| 410 | `replay_window_passed` |
+| 429 | `rate_limited`, `too_many_streams`; wait for `Retry-After` seconds |
+
+Lists return `{ "data": [...], "nextCursor": "..." }`; pass `limit` and `cursor`, and stop when `nextCursor` is `null`. `GET /me` shows the key, its scopes, its operator and its rate limits.
+
+#### Receiving events
+
+Events come in one envelope: `id`, `seq`, `type`, `apiVersion`, `occurredAt`, `orgId`, `projectId`, `subject`, `actor` and `data`. The families are `card.*`, `desk.*`, `ci.*`, `deploy.*` and `ada.*`, each needing the matching read scope plus `events:subscribe`. There are three ways to receive them (all in the OpenAPI description, with a payload schema for each type):
+
+- **Stream.** `GET /events/stream?types=card.*,desk.*` is a server-sent event stream. Frames are `id: <seq>`, `event: <type>`, `data: <event>`; `: hb` is sent every 25 seconds. To resume, send `Last-Event-ID` or `after=<seq>`. A key has at most 2 streams, a stream ends after an hour, and it ends when the key is revoked.
+- **Replay.** `GET /events?after=<seq>&types=...` lists events oldest first for the last 7 days; older is `410 replay_window_passed`.
+- **Webhooks.** `POST /webhooks` with an https `url` and `types`. The secret is shown once. Each delivery carries `x-guildwise-signature: sha256=<hex>`, the HMAC-SHA256 of `<x-guildwise-timestamp>.<raw body>` with the secret; check it and the timestamp before you trust a body. Failed deliveries are retried and a subscription that keeps failing is switched off; `docs/api/events.md` has a worked signature check.
+
+#### Example 1: a monitor
+
+A read-only key that follows cards, CI and deploys. Create it with `board:read`, `desk:read`, `ci:read`, `deploy:read` and `events:subscribe`.
+
+```sh
+curl -s "$GW/me" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{
+  "key": { "id": "<key id>", "name": "monitor", "scopes": ["board:read", "desk:read", "ci:read", "deploy:read", "events:subscribe"], "cardAccess": "own", "expiresAt": "<time>" },
+  "operator": { "id": "<user id>", "name": "api-key:monitor" },
+  "limits": { "read": { "perMinute": 120 }, "write": { "perMinute": 30, "perHour": 500 }, "run": { "perHour": 6 } }
+}
+```
+
+Follow what happens and print one line per event:
+
+```sh
+curl -N -s "$GW/events/stream?types=card.*,desk.*,ci.*,deploy.*" -H "Authorization: Bearer $GW_KEY" -H "Accept: text/event-stream"
+```
+
+Each event arrives as a frame (a failed CI run here; alert on `ci.run_finished` and `deploy.finished` with a `status` of `failed`):
+
+```text
+id: 412
+event: ci.run_finished
+data: {"id":"<event id>","seq":412,"type":"ci.run_finished","apiVersion":"v1","occurredAt":"<time>","orgId":"<org id>","projectId":"<project id>","subject":{"kind":"ci_run","id":"<run id>"},"actor":{"kind":"system","name":"CI"},"data":{"runId":"<run id>","repoId":"<repo id>","commit":"<commit>","status":"failed"}}
+```
+
+If the connection drops, reconnect with `-H "Last-Event-ID: 412"` and nothing is missed. The monitor cannot change anything:
+
+```sh
+curl -s -X POST "$GW/cards" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: monitor-1" -H "Content-Type: application/json" -d '{"projectId":"<project id>","title":"x"}'
+```
+
+Response (403):
+
+```json
+{ "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
+```
+
+#### Example 2: an operator script
+
+A key with `cards:write`, `desk:answer:environment`, `backlog:write`, `board:read`, `desk:read` and `backlog:read`. It files a card with a repository, answers an environment question and drops a backlog item.
+
+```sh
+curl -s -X POST "$GW/cards" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: op-card-1" -H "Content-Type: application/json" -d '{"projectId":"<project id>","title":"Fix the build script","description":"The build fails on a clean checkout.","repoId":"<repo id>","specify":false}'
+```
+
+Response (201), shortened:
+
+```json
+{ "card": { "id": "<card id>", "ref": "ABC-12", "title": "Fix the build script", "status": "draft", "stage": "spec", "repoId": "<repo id>" }, "specified": false }
+```
+
+List what is open on the Desk and find the environment question; `keyMayAct` is `true` when this key may answer it:
+
+```sh
+curl -s "$GW/desk?status=open" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "data": [ { "id": "<item id>", "kind": "question", "subkind": "environment_problem", "title": "The test database is not reachable", "options": [ { "id": "<option id>", "label": "It is fixed: re-run" } ], "status": "open", "keyMayAct": true, "keyRefusal": null } ], "nextCursor": null }
+```
+
+```sh
+curl -s -X POST "$GW/desk/<item id>/answer" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: op-answer-1" -H "Content-Type: application/json" -d '{"answer":"Fixed on the devbox","optionId":"<option id>"}'
+```
+
+Response (200), shortened:
+
+```json
+{ "item": { "id": "<item id>", "status": "answered", "keyMayAct": true }, "ledgerEntryId": "<entry id>", "unblockedCardIds": ["<card id>"] }
+```
+
+Drop a backlog item that is no longer needed:
+
+```sh
+curl -s -X POST "$GW/backlog/<backlog item id>/drop" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: op-drop-1" -H "Content-Type: application/json" -d '{"reason":"Replaced by ABC-12"}'
+```
+
+Response (200), shortened:
+
+```json
+{ "id": "<backlog item id>", "title": "Old idea", "status": "dropped", "source": { "kind": "owner", "operatorName": "operator (API key)" } }
+```
+
+To add an item instead, `POST /projects/<project id>/backlog` with `{"title":"...","description":"...","priority":"normal"}` answers 201 with the item.
+
+#### Example 3: the owner's devbox session
+
+One key lets the devbox do the week's relay work without you: file cards with a repository, answer environment questions, drop backlog items and follow CI and deploys. Create it with `projects:read`, `cards:write`, `desk:answer:environment`, `backlog:write`, `ci:read`, `deploy:read` and `events:subscribe`, for the projects the work is in, with a 7-day expiry. Keep it in an environment variable on the devbox.
+
+Find the project and its repositories:
+
+```sh
+curl -s "$GW/projects" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "data": [ { "id": "<project id>", "key": "ABC", "name": "Alpha", "workingBranch": "main", "repos": [ { "id": "<repo id>", "name": "alpha-api" } ] } ], "nextCursor": null }
+```
+
+File the card on that repository, answer the environment question and drop the backlog item exactly as in example 2. Then follow CI and deploys:
+
+```sh
+curl -s "$GW/projects/<project id>/ci" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "repos": [ { "repoId": "<repo id>", "name": "alpha-api", "latest": { "runId": "<run id>", "commit": "<commit>", "status": "passed", "finishedAt": "<time>" } } ], "environments": [ { "env": "test", "ciStatus": "passed" } ] }
+```
+
+```sh
+curl -s "$GW/projects/<project id>/deploys" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "data": [ { "id": "<deploy id>", "env": "test", "production": false, "status": "succeeded", "createdAt": "<time>", "finishedAt": "<time>" } ], "nextCursor": null }
+```
+
+For a live feed, open the stream with `?types=ci.*,deploy.*` as in example 1 (the key then also needs `events:subscribe`, `ci:read` and `deploy:read`).
+
+The key cannot do what only you can do. Trying to set a card's completion action is refused and the card stays as it was:
+
+```sh
+curl -s -X PATCH "$GW/cards/ABC-12" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: devbox-gov-1" -H "Content-Type: application/json" -d '{"completionAction":"merge"}'
+```
+
+Response (403):
+
+```json
+{ "error": { "code": "never_by_key", "message": "Only the owner can do this, in Guildwise (card governance), in Guildwise", "details": { "reason": "card_governance" } } }
+```
+
+When the work is done, revoke the key in **Organization, API keys**; the next request with it answers `401 key_revoked`.
+
+#### Troubleshooting
+
+- `401` with `invalid_key`: the key is mistyped or the header is missing. `key_revoked` and `key_expired`: make a new key.
+- `403 insufficient_scope`: the key lacks the scope named in `details.required`. Scopes cannot be added; create another key.
+- `403 never_by_key`: the action is on the never-list. Do it in Guildwise yourself.
+- `404`: the id does not exist or is outside the key's projects.
+- `409 idempotency_in_progress`: wait a second and send the same request again. `429`: wait `Retry-After` seconds.
+
+> **In the app:** Organization, API keys
+
 ## Discovery: from an idea to a PRD
 
 **Discovery** (sidebar, every member) turns an idea into a brief or a PRD. Click **New discovery**, give it a title and optionally a starting idea, a project, the workstation it runs on (one of yours), a **time limit** and a **cost limit** (both optional; empty means no limit), and choose how the analyst works (Facilitator, Partner or Ideate for me) and whether the CEO takes part (just you, with the CEO, or CEO prepares first; for the last, **CEO pre-draft turns** sets how many turns the CEO takes before you review, 12 by default, 2 to 40). The analyst asks one question at a time: pick a quick answer, write your own, skip it or park it. The CEO's answers are shown as proposals that you confirm, edit or override. Proposals from the analyst change nothing until you click **Apply**. The side panel keeps ideas, assumptions, open questions, decisions and parked items, and you can edit all of them. **Pause** any time and come back later. The page shows the cost so far; when a cost limit is set and used up, no new turn starts until you raise it. In the Capture phase the analyst writes the PRD in the **Draft** panel: validate it against the checklist, approve it, and click **Hand to BA** to start an intake whose cards link back to the PRD. **Documents** lists every brief and PRD with its versions. You can search it by words in the title, file name or text, and filter it by kind, status and tags (several tags show only documents that carry all of them). Owners and Admins can **Upload** a file there (an allowed attachment type, up to 20 MB) into the organization or a project, with a title and tags; text files (`.md`, `.markdown`, `.txt`) become the text of a document, other files are kept as downloadable files, and both are approved and copied to the vault at once. Tags can be edited later on the document and are written to the vault copy.
@@ -1927,10 +2456,10 @@ In round 1 every seat answers on its own, seeing only your topic and brief. The 
 
 ### Choosing providers and models for Discovery and Boardroom
 
-Agents and cards always run on Claude Code. Discovery and Boardroom conversations can also use **direct API models** (Anthropic's API, OpenAI, Google Gemini, or an OpenAI-compatible endpoint such as OpenRouter or Ollama). They are conversation only: no shell, no files.
+Agents and cards run on Claude Code and on the other runtimes in the table below. Discovery and Boardroom conversations can also use **direct API models** (Anthropic's API, OpenAI, Google Gemini, or an OpenAI-compatible endpoint such as OpenRouter or Ollama). They have no shell and no files: business agents (office work) and the CEO act on them through typed tools; other agents cannot run on them.
 
 1. **Add a key.** Workstations, open your workstation, **Model providers (direct API)**, **Add key**. The key is encrypted in your browser for that workstation's runner and kept only there; calls go from the workstation straight to the provider. For an OpenAI-compatible endpoint also enter its address (a local Ollama needs no key; the form warns about an `http://` address that is not on this computer, because the traffic is not encrypted, and the operator of the endpoint you choose sets its terms). Long credentials, such as a Google service-account JSON for Gemini, work too: the browser encrypts them in parts for the runner. To use a model server on your own network (a LAN Ollama or LM Studio), the workstation's owner lists its exact address under **Private endpoints** in the same section (for example `192.168.1.12:11434`); it is off by default, takes no wildcards or ranges, and also lets that workstation's agent sandboxes reach it. Chat history of direct models stays on the workstation for 90 days (the runner's `directChatRetentionDays` changes it). A model missing from the list can be added under **Extra model ids**.
-2. **Pick models.** **New boardroom** has a model per role and per seat, and seats can use different providers. **New discovery** has **Facilitator model (optional)**. The CEO chat's model chip lists direct models as "Conversation only" (the CEO cannot take actions on them).
+2. **Pick models.** **New boardroom** has a model per role and per seat, and seats can use different providers. **New discovery** has **Facilitator model (optional)**. The CEO chat's model chip lists direct models with the note "Acts through Guildwise only; full power needs Claude Code": the CEO acts there through its `aom` tool and the same server checks.
 3. **Costs.** Models are priced from a built-in table; a model without a price shows "Cost unknown for N turns" and is not counted in the total or the limit. An Owner can set a price for such a model (a local one, for instance) under **Settings, Model providers, Prices for other models** (provider, model, input and output dollars per million tokens): later turns are costed with it and marked **Owner-set**; past turns are never repriced. Anthropic prompt caching is on for these conversations (OpenAI and Gemini cache automatically), and cached tokens are priced and shown separately.
 4. **If it does not start**, "X is not set up on this workstation" means that provider's key is not on the workstation the session runs on.
 
@@ -1938,8 +2467,24 @@ Agents and cards always run on Claude Code. Discovery and Boardroom conversation
 
 Agents can run on more than a Claude subscription. In the hire form and **Move agent**, the model list shows what each workstation offers; a runtime or model that cannot take the role is greyed out with the reason (for example "this role runs browsers, which the Gemini CLI sandbox does not open"). The rule is the same everywhere: hiring, moving an agent and the CEO's raise-model action.
 
-- **Claude Code on Amazon Bedrock, Google Vertex AI or a gateway.** Under **Workstations, your workstation, Model providers**, add the backend's credentials (region and key, project and service account, or the gateway's address and token). They are encrypted in your browser for that workstation and used only for agents whose model starts with `Bedrock`, `Vertex` or `Gateway`. Everything else works as on a subscription, except the DevOps engineer and the CEO, which need your own Claude login. **Caution for gateways:** Claude Code is built for Claude models, so other models behind a gateway may use its tools less reliably, and Anthropic does not support that setup. Try it on a small card first.
-- **Gemini CLI and opencode.** If the `gemini` or `opencode` program is installed on the workstation (and the runner can use its sandbox), the runtime appears there. Gemini signs in with your Google login on that machine, or with a Google key. opencode uses the keys under Model providers. They take builder, reviewer, planner and similar roles and read-only roles; they cannot take testers (browser), writers and architects (limited paths), DevOps or the CEO. Costs of models without a price are shown as unknown.
+- **Claude Code on Amazon Bedrock, Google Vertex AI or a gateway.** Under **Workstations, your workstation, Model providers**, add the backend's credentials (region and key, project and service account, or the gateway's address and token). They are encrypted in your browser for that workstation and used only for agents whose model starts with `Bedrock`, `Vertex` or `Gateway`. Everything else works as on a subscription. The CEO runs there restricted (its full-power turns need a Claude model); the DevOps engineer runs on a gateway, on Bedrock and on Vertex AI (see the table below). **Caution for gateways:** Claude Code is built for Claude models, so other models behind a gateway may use its tools less reliably, and Anthropic does not support that setup. Try it on a small card first. For a local gateway (llama-server, Ollama, LM Studio), enter the address without `/v1` (for example `http://localhost:8080`; Claude Code adds `/v1/messages` itself, and a `/v1` at the end is removed when you save), and leave the token empty if the server needs none.
+- **Gemini CLI and opencode.** If the `gemini` or `opencode` program is installed on the workstation (and the runner can use its sandbox), the runtime appears there. Gemini signs in with your Google login on that machine, or with a Google key. opencode uses the keys under Model providers. They take builder, reviewer, planner and similar roles, read-only roles, testers (with the runner's own browser), and writers and architects on Linux; the CEO runs there restricted (it acts through `aom ceo ...`; full power needs Claude Code), and DevOps runs on opencode and the Gemini CLI in the runner's inner box and, after your yes, its outer box (Linux, WSL2), where the runner's guard shell checks each command against your approvals; Gemini uses an API key under Model providers for DevOps, never your login. On the Gemini CLI, DevOps does the same work as on Claude Code: Docker through the runner's gatekeeper, writing the tool folder, read-only repository scans and release prep, with the same approvals and audit; its model calls go through the runner's audited model route. DevOps on Codex runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard shell, in the runner's own sandbox (Linux, WSL2) with an OpenAI API key: the inner box, the outer box, scans and release prep. Any other Codex version, or one the runner cannot read, is refused with a text naming the installed version (or unknown) and the two proven ones: install one of them or pick another runtime for the DevOps engineer. In a Codex DevOps box only the tools in Codex's `functions` namespace reach the model, and a tool call the request did not offer, or an exec script outside the checked form, ends the session with the reason; Codex in its own sandbox (as on macOS) cannot run DevOps. Other differences from Claude Code: DevOps on the Gemini CLI runs on Linux (and WSL2) only, needs an API key under Model providers (never your login), and has no web search in its box. When a role cannot run somewhere, the reason names what is missing (for example "DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: …"). Costs of models without a price are shown as unknown.
+
+**Roles each runtime may take:**
+
+<!-- role-runtime-table: the same table is in docs/RUNNER.md, "Roles each runtime may take"; change both together (a unit test checks they are equal) -->
+| Role kind | Claude Code (Claude model) | Claude Code (gateway, Bedrock, Vertex) | Codex (runner box, Linux/WSL2) | Codex (own sandbox, macOS) | Gemini CLI | opencode | Direct model |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes | yes | yes | no: shell and edit tools |
+| Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes | yes (shell limited to `aom` by the box) | no: a shell limited to aom | yes (shell limited to `aom`) | yes (same) | no: shell and edit tools |
+| Business roles (office work) | yes | yes | yes | yes | yes | yes | yes |
+| Tester (browser; its E2E write scope is held by the commit guard) | yes | yes (a gateway with a local model too) | yes | yes | yes | yes | no: shell and edit tools |
+| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2) and its Seatbelt box (macOS) | same as a Claude model (macOS: gateway only; Bedrock and Vertex refused) | yes | yes in the runner's Seatbelt box with an API key (a ChatGPT login refused) | yes (Linux, WSL2) | yes (Linux, WSL2) | no: shell and edit tools |
+| DevOps | yes | yes on a gateway (local models too), on Bedrock and on Vertex AI (requests in the inner and outer box, release prep in the outer box narrowed for it; chats and scans refused) | yes on Codex 0.163.0 and 0.180.0 only (Linux, WSL2): inner box, and outer box with the runner's guard shell (an OpenAI API key under Model providers, never a login; the model through the audited route with the Codex profile and response gate); read-only scans in the inner box and release prep in the outer box narrowed for it, both with the guard shell. Any other Codex version, or one the runner cannot read, is refused naming the installed version (or unknown) and the two proven ones | no: approval ceiling, worktree protection, grant folders | yes (Linux, WSL2): inner box, and outer box with the runner's guard shell (an API key under Model providers, never a login; the model through the audited route; Docker only through the gatekeeper, new tools only in the DevOps tools folder); read-only scans in the inner box and release prep in the outer box narrowed for it, both with the guard shell | yes (Linux, WSL2): inner box, and outer box with the runner's guard shell (Docker only through the gatekeeper, new tools only in the DevOps tools folder); read-only scans in the inner box and release prep in the outer box narrowed for it (no git credentials, the release work its only writable folder), both with the guard shell | no: shell and edit tools |
+| CEO | yes (restricted and full power) | yes, restricted¹ | yes, restricted¹ | no: a shell limited to aom | yes, restricted¹ | yes, restricted¹ | yes, restricted¹ (its typed `aom` tool) |
+
+¹ Restricted: the CEO's actions go through `aom ceo ...` (on a direct model its `aom` tool runs the same parser and rpc) and the same server checks; it reads its scratch and the vault, its shell is `aom` only, no web and no MCP. Full power needs Claude Code on a Claude model: an owner turn elsewhere runs restricted and says so, and a standing-order turn is refused, naming "the full-power profile (Claude Code's deny floor, guard hook and permission relay)". On a gateway, Bedrock or Vertex model the CEO runs restricted only, for now: the full-power box's model route does not carry a backend model yet, so a CEO there acts end to end through `aom ceo ...` in the restricted profile, and its standing-order turns are refused.
+<!-- /role-runtime-table -->
 
 **Organization model provider keys.** **Settings, Model providers** (Owners and Admins) holds keys that every workstation of your organization can use, with an optional **monthly spend cap** per provider. Add a key, choose the workstations it should reach (it is encrypted in your browser separately for each, so the server never sees it), and set a cap. A workstation that joins later gets the key when you enter it again or click **Share to this workstation**, which a runner that already has the key completes after you approve. **Revoke** removes the key everywhere. A key set on a single workstation always wins over the organization's key and is never capped; the workstation page says which key is in effect. The page shows this month's spend against the cap; at 80% and 100% a notice appears on the Desk. At 100%, runs on the organization's key stop at once, not only new ones: running shifts, session turns and chats on that key are cancelled as the usage they report reaches the cap, the card or session says so, and new runs do not start (`provider_cap_reached`) until you raise the cap, override it for this month, or run on a workstation with its own key. Turns whose model has no price are counted as unknown and flagged, not guessed.
 
@@ -2179,6 +2724,8 @@ A hosting service may add a **Billing** page to the platform menu; its own help 
 
 **API keys** (platform menu) holds the keys for the agent API (`/api/v1`), used by outside tools such as a blog tool (the calls are in `docs/BLOG-API.md`). In **New key** give the key a name and only the scopes it needs. A key is stored hashed and **shown once**, in a **Copy the key now** window: copy it before you close it. Revoke a key at any time. The list shows when each key was last used and how much it did in the last 24 hours, and **Recent requests** is the audit.
 
+Keys for your organization's own tools (**Organization, API keys**) are described in [4.34](#434-the-api-scoped-keys-for-your-own-tools); the keys on this page are only for the blog agents.
+
 ### 7.12 Runners
 
 **Runners** (platform menu) controls the automatic updates of the runner program on every workstation. Runners check the server once a day and update themselves when it offers a newer version (3.4). The **Automatic runner updates** panel shows whether updating is on; press **Pause automatic updates** when a release turns out to be bad (runners that already updated are not changed) and **Resume automatic updates** later. A banner says "Runners are not updating" while it is paused, and workstations show *Updates paused*. To hold one workstation or all of them on a known-good version instead, use Safe mode in 7.9. A pin below the runner floor (the oldest version a runner may install) is refused. Updates are served from signed release files; see 7.14 for the signing setting.
@@ -2292,6 +2839,8 @@ If an interest cannot run (for example its workstation is offline), it shows a r
 | --- | --- |
 | The wizard stays on "Waiting for you to run the command" | The command was not run, or was run on a different computer than you chose. Run it on the computer that will host the agents. Check you pasted all of it. |
 | The command link says it expired | The link works for 30 minutes. Choose your system again on the page to get a new command. |
+| The command prints "This install link has expired or was already used." | Nothing was installed. Open **Workstations > Add a workstation** (for a server with no screen: **A server that is always on**), copy the new command and run it. |
+| A server with no screen (always on) | On **Add a workstation**, choose **A server that is always on**: the page shows the one-line Linux command. Run it over SSH. It prints one plain line per check ("Free disk … done", "Sandbox … failed: …", "Approval passkey … needs you: …"). When the installer can fix a check itself (the PDF renderer, yt-dlp, and the administrator fixes such as the sandbox or Docker once its own runner user is set up), it asks "Fix it now?" (Enter means yes), runs the fix and checks again: "… fixed", or the check's state if the fix did not help. Anything only you can do asks nothing: the next line says what to do or the one command to run (for example "To do: run guildwise-runner passkey trust"). Only a check that is still "failed" stops the install from saying it is ready; "needs you" does not. It then asks one question, **Choose how careful to be**: type 1 for **Balanced** or 2 for **Strict** (there is no default; the same two choices as in the app). The twelve settings behind it stay in `guildwise-runner setup`. Run with `--yes` or with no keyboard, nothing is asked and the computer stays Strict until you choose. Then **Sign in to your AI** prints a link: open it in any browser on any phone or computer, sign in, and paste the code the page shows back into the terminal (it is not shown while you paste). **Connect your code** prints a short code and `https://github.com/login/device`: enter the code there and approve; nothing is typed back. A denied or expired sign-in says "… failed" and asks "Try again?" (Enter means yes). If you skip it, or there is no keyboard, run `guildwise-runner connect ai --terminal` or `guildwise-runner connect github --terminal` later as the runner's user. The link, the code and the sign-in stay on that computer; the page only shows whether it worked. The page shows the same check list and follows along while it runs. |
 | "Paired" never appears | The computer cannot reach this website. Check its internet connection, proxy and clock. Run the command again, it is safe to repeat. |
 | "Not connected for N minutes" on a workstation | The runner on that computer has not reached the server. It keeps retrying by itself, and restarts itself when it gets stuck. On the computer, run `guildwise-runner doctor`: the **server connection** line says how long, and the last error. |
 | "DevOps is waiting: "Install packages and tools" is off" | The DevOps helper needs that switch for the request, so the request waits and is not retried. Turn the switch on (the link on the Desk item, the Workstations page, or `guildwise-runner devops install on` on the computer). The request then continues by itself. Approving the item while the switch is off is refused. |
@@ -2438,7 +2987,7 @@ Yes: the board, the desk, cards, chat and most pages work on a phone. Open the m
 ![A card on a phone](guide/assets/m-card.jpg)
 
 **Where do I find help?**
-**Help** in the sidebar: the getting-started training video, searchable articles, the glossary, the **Blog**, **See what's new**, the guided tour again (**Resume the tour** when you stopped part-way), the Get started checklist (bring it back from here), **Contact us** and **My requests**. The **?** hints open the matching article. Press **Ctrl+K** to search the app.
+**Help** in the sidebar: the getting-started training video, searchable articles, the glossary, the **Blog**, **See what's new**, the guided tour again (**Resume the tour** when you stopped part-way), the **Finish setting up** card while setup is open, **Contact us** and **My requests**. The **?** hints open the matching article. Press **Ctrl+K** to search the app.
 
 ![The Help centre](guide/assets/help-centre.jpg)
 
@@ -2468,6 +3017,7 @@ Every entry of the sidebar, in sidebar order, with who sees it, where this guide
 | 13 | **Workstations** | Everybody | 3.4, 4.19, 4.24a, 4.25, 9.1, 9.2 | `workstations` | Workstations and the installer |
 | 14 | **Releases** | Everybody; Owners and Admins release | 4.28 | `releases` | Phases and follow-ups |
 | 15 | **Integrations** | Everybody | 3.4a | `integrations` | Integrations |
+| 15a | **Tools** | Owners and Admins | 4.1a | none | Tools |
 | 16 | **Metrics** | Everybody | 4.29 | `metrics` | Agents |
 | 17 | **Costs** | Owners and Admins | 4.6, 8.4 | `costs` | Budgets and costs |
 | 18 | **Interests** | When the Interests feature is on | 4.9, 8.3 | `interests` | Interests |

@@ -62,6 +62,20 @@ export class ServerHttp {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  /** The bytes of a document upload ticket (`aom doc file`, or a vault file to adopt); the server's answer. */
+  async uploadDocument(uploadId: string, bytes: Buffer): Promise<unknown> {
+    const res = await this.f()(
+      new URL(`/api/runner/document-uploads/${uploadId}`, this.opts.base()).toString(),
+      {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${this.opts.token()}`, 'content-type': 'application/octet-stream' },
+        body: new Uint8Array(bytes),
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'filing the document'));
+    return res.json();
+  }
+
   /** The bytes of an uploaded document that a queued `vault.write_file` command names. */
   async documentFile(documentId: string): Promise<Buffer> {
     const res = await this.f()(

@@ -12,6 +12,7 @@ import {
   type VaultConfig,
   type VaultConfigureCommand,
   type VaultDto,
+  type VaultRemoveCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
@@ -26,6 +27,7 @@ import { conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { assertRemoteUrl, orgScope, projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { workstationMemberSql } from './workstation-setup.ts';
 
 const vaultScope = (v: Row) => (v.project_id ? projectScope(v.org_id, v.project_id) : orgScope(v.org_id));
 
@@ -551,23 +553,45 @@ export async function vaultsForCard(
 export async function vaultForConversation(
   db: Queryable,
   scope: { orgId: string; projectId?: string | null; workstationId?: string | null },
-): Promise<{ vaultId: string; kind: 'org' | 'project'; folder?: string } | null> {
-  if (!scope.workstationId) return null;
+): Promise<ConversationVault | null> {
+  return (await vaultsForConversation(db, scope)).primary;
+}
+
+export interface ConversationVault {
+  vaultId: string;
+  kind: 'org' | 'project';
+  folder?: string;
+}
+
+/**
+ * Every vault a conversation of `orgId` may read, read-only, on `workstationId`. `primary` is `vaultForConversation`
+ * (for a project: `vaultForProject`, the vault writes go to); for a project, `all` is the set a card shift of the project
+ * reads (`vaultsForCard`: the project's own vault and, for the organization's Owner and Admins, the organization vault),
+ * primary first. Without a project `all` holds the primary only. A project of another organization never matches.
+ */
+export async function vaultsForConversation(
+  db: Queryable,
+  scope: { orgId: string; projectId?: string | null; workstationId?: string | null },
+): Promise<{ primary: ConversationVault | null; all: ConversationVault[] }> {
+  const none = { primary: null, all: [] };
+  if (!scope.workstationId) return none;
   const ws = await one(db, 'SELECT user_id FROM workstations WHERE id=$1', [scope.workstationId]);
-  if (!ws) return null;
+  if (!ws) return none;
   if (scope.projectId) {
     const p = await one(db, 'SELECT org_id FROM projects WHERE id=$1', [scope.projectId]);
-    if (!p || p.org_id !== scope.orgId) return null;
-    const v = await vaultForProject(db, scope.projectId, ws.user_id);
-    return v ? { vaultId: v.id, kind: v.kind, folder: v.folder } : null;
+    if (!p || p.org_id !== scope.orgId) return none;
+    const { primary, all } = await vaultsForCard(db, scope.projectId, ws.user_id);
+    const out = (v: CardVault): ConversationVault => ({ vaultId: v.id, kind: v.kind, folder: v.folder });
+    return { primary: primary ? out(primary) : null, all: all.map(out) };
   }
-  if (!isOrgManager({ orgRole: await orgRoleOf(db, ws.user_id, scope.orgId) })) return null;
+  if (!isOrgManager({ orgRole: await orgRoleOf(db, ws.user_id, scope.orgId) })) return none;
   const v = await one(
     db,
     `SELECT id, kind FROM vaults WHERE org_id=$1 AND kind='org' AND project_id IS NULL`,
     [scope.orgId],
   );
-  return v ? { vaultId: v.id, kind: v.kind } : null;
+  const primary: ConversationVault | null = v ? { vaultId: v.id, kind: v.kind } : null;
+  return { primary, all: primary ? [primary] : [] };
 }
 
 // ------------------------------------------------------------------------------------- vault.write
@@ -597,7 +621,11 @@ export async function chooseVaultWriteTarget(
 export type VaultWriteTarget = { workstationId: string; push: boolean } | { reason: string };
 
 /** Where a write to the vault goes: the one workstation of a local vault, else the chosen connected workstation. */
-export async function vaultWriteTarget(db: Queryable, vaultId: string): Promise<VaultWriteTarget> {
+export async function vaultWriteTarget(
+  db: Queryable,
+  vaultId: string,
+  preferWorkstationId?: string,
+): Promise<VaultWriteTarget> {
   const vault = await one(
     db,
     'SELECT id, org_id, project_id, storage, local_workstation_id FROM vaults WHERE id=$1',
@@ -608,6 +636,16 @@ export async function vaultWriteTarget(db: Queryable, vaultId: string): Promise<
     // A local vault exists on one workstation only: the write goes there (queued until it connects).
     if (!vault.local_workstation_id) return { reason: 'no_workstation' };
     return { workstationId: vault.local_workstation_id, push: false };
+  }
+  if (preferWorkstationId) {
+    // the preferred workstation, when it is active and in the vault's audience
+    const audience = await vaultAudience(db, vault as never);
+    const ok = await one(
+      db,
+      `SELECT 1 AS x FROM workstations WHERE id=$1 AND user_id = ANY($2::uuid[]) AND status='active'`,
+      [preferWorkstationId, audience],
+    );
+    if (ok) return { workstationId: preferWorkstationId, push: true };
   }
   const workstationId = await chooseVaultWriteTarget(db, vault as never);
   if (!workstationId) return { reason: 'no_workstation' };
@@ -643,6 +681,20 @@ export async function enqueueVaultFileWrite(
   target: Exclude<VaultWriteTarget, { reason: string }>,
 ): Promise<string> {
   return enqueueRunnerCommand(db, target.workstationId, 'vault.write_file', {
+    vaultId,
+    push: target.push,
+    ...cmd,
+  });
+}
+
+/** Queues a `vault.remove` command: the runner deletes the files (a withdrawn document and its stub) in one commit. */
+export async function enqueueVaultRemove(
+  db: Queryable,
+  vaultId: string,
+  cmd: Omit<VaultRemoveCommand, 'vaultId' | 'push'>,
+  target: Exclude<VaultWriteTarget, { reason: string }>,
+): Promise<string> {
+  return enqueueRunnerCommand(db, target.workstationId, 'vault.remove', {
     vaultId,
     push: target.push,
     ...cmd,
@@ -698,9 +750,45 @@ export async function applyVaultConflict(
   );
 }
 
+/** Why a workstation's report about a vault is refused (null: it may report). */
+export type VaultReportRefusal = 'unknown_vault' | 'not_in_audience';
+
+/**
+ * May this workstation report on this vault? It must be a vault `vault.configure` gives it (vaultConfigsFor, the same
+ * rule as vaultAudience, GWP-573): a project vault of a project its user is an active member of (the GWP-536 rule,
+ * workstationMemberSql), an organization vault of an organization where its user is an active Owner or Admin, and a
+ * local vault only on the workstation that holds it. An unknown vault and a forbidden one give the same refusal to the
+ * runner; only the logged check tells them apart.
+ */
+export async function vaultReportRefusal(
+  db: Queryable,
+  workstationId: string,
+  vaultId: string,
+): Promise<VaultReportRefusal | null> {
+  if (!UUID_RE.test(vaultId)) return 'unknown_vault';
+  const r = await one<{ allowed: boolean }>(
+    db,
+    `SELECT (v.storage <> 'local' OR v.local_workstation_id IS NOT DISTINCT FROM $2::uuid)
+        AND CASE WHEN v.project_id IS NULL
+                 THEN EXISTS (SELECT 1 FROM workstations ow
+                                JOIN org_members om ON om.user_id = ow.user_id AND om.org_id = v.org_id
+                                 AND om.status = 'active' AND om.role IN ('owner','admin')
+                               WHERE ow.id = $2::uuid)
+                 ELSE ${workstationMemberSql('v.project_id', '$2::uuid')} END AS allowed
+       FROM vaults v WHERE v.id = $1`,
+    [vaultId, workstationId],
+  );
+  if (!r) return 'unknown_vault';
+  return r.allowed === true ? null : 'not_in_audience';
+}
+
+/**
+ * Writes the status a runner reports for a vault. Returns false, and writes nothing, when the workstation may not report
+ * on the vault (GWP-573); the caller then queues nothing either.
+ */
 export async function markVaultStatus(
   ctx: Ctx,
-  workstationId: string,
+  ws: { id: string; userId: string },
   s: {
     vaultId: string;
     lastPullAt: string | null;
@@ -709,8 +797,15 @@ export async function markVaultStatus(
     localPath?: string;
     noteCount?: number;
   },
-): Promise<void> {
-  if (!UUID_RE.test(s.vaultId)) return;
+): Promise<boolean> {
+  const refused = await vaultReportRefusal(ctx.pool, ws.id, s.vaultId);
+  if (refused) {
+    ctx.log.warn(
+      { workstationId: ws.id, userId: ws.userId, vaultId: s.vaultId, check: refused },
+      `vault status refused: ${refused}`,
+    );
+    return false;
+  }
   await exec(
     ctx.pool,
     `INSERT INTO workstation_vaults (workstation_id, vault_id, last_pull_at, last_push_at, last_error, local_path, note_count)
@@ -721,16 +816,9 @@ export async function markVaultStatus(
            last_error = EXCLUDED.last_error,
            local_path = COALESCE(EXCLUDED.local_path, workstation_vaults.local_path),
            note_count = COALESCE(EXCLUDED.note_count, workstation_vaults.note_count)`,
-    [
-      workstationId,
-      s.vaultId,
-      s.lastPullAt,
-      s.lastPushAt,
-      s.error ?? null,
-      s.localPath ?? null,
-      s.noteCount ?? null,
-    ],
+    [ws.id, s.vaultId, s.lastPullAt, s.lastPushAt, s.error ?? null, s.localPath ?? null, s.noteCount ?? null],
   );
+  return true;
 }
 
 // ------------------------------------------------------------------ every project has a vault (graphs design 3)

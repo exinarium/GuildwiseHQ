@@ -333,7 +333,7 @@ describe('the run checks the target commit before filing bugs (P3)', () => {
     const run = (await regression('web')).cards[0];
     await p.run(
       'Tess',
-      failWith('Target mismatch: 9f8e7d6 (tests abc123)\nBug: Search returns nothing\nnone'),
+      failWith('Target mismatch: 9f8e7d6 (tests abc1234)\nBug: Search returns nothing\nnone'),
     );
     expect(await q(`SELECT 1 FROM cards WHERE card_type='bug' AND parent_card_id=$1`, [run.id])).toHaveLength(
       0,
@@ -346,8 +346,8 @@ describe('the run checks the target commit before filing bugs (P3)', () => {
     expect(failed).toHaveLength(1);
     expect(failed[0].targetMismatch).toEqual({
       deployedCommit: '9f8e7d6',
-      testedCommit: 'abc123',
-      line: 'Target mismatch: 9f8e7d6 (tests abc123)',
+      testedCommit: 'abc1234',
+      line: 'Target mismatch: 9f8e7d6 (tests abc1234)',
     });
     const items = (await desk()).items.filter((i: any) => i.subkind === 'regression_target_mismatch');
     expect(items).toHaveLength(1);

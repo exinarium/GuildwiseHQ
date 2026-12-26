@@ -43,7 +43,7 @@ export async function findMissingDevopsPairs(db: Queryable): Promise<MissingDevo
     `SELECT om.org_id, om.user_id, count(*)::int AS missing
        FROM org_members om
        JOIN organizations o ON o.id = om.org_id
-       JOIN workstations w ON w.user_id = om.user_id AND w.status = 'active'
+       JOIN workstations w ON w.user_id = om.user_id AND w.status = 'active' AND w.mode <> 'office'
                           AND ${wsServesOrgSql('w', 'om.org_id')}
       WHERE om.status = 'active' AND o.status IN ('trial','active')
         AND NOT EXISTS (SELECT 1 FROM agents a

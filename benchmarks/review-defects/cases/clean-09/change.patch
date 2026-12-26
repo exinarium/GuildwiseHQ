@@ -1,0 +1,42 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index 0b8f5c6..f49d76d 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -25,3 +25,8 @@ export function applyDiscount(
+   const raw = found.kind === 'percent' ? Math.round((subtotalCents * found.value) / 100) : found.value;
+   return { ok: true, discountCents: Math.min(raw, subtotalCents) };
+ }
++
++/** The codes that can be used at `now`, in their original order. */
++export function activeCodes(codes: readonly DiscountCode[], now: Date): DiscountCode[] {
++  return codes.filter((c) => now >= c.validFrom && now < c.validUntil);
++}
+diff --git a/test/discounts.test.ts b/test/discounts.test.ts
+index c28f1fb..1268e2e 100644
+--- a/test/discounts.test.ts
++++ b/test/discounts.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { applyDiscount, type DiscountCode } from '../src/orders/discounts.ts';
++import { activeCodes, applyDiscount, type DiscountCode } from '../src/orders/discounts.ts';
+ 
+ const window = { validFrom: new Date('2026-01-01T00:00:00Z'), validUntil: new Date('2026-02-01T00:00:00Z') };
+ const codes: DiscountCode[] = [
+@@ -26,3 +26,16 @@ test('refuses unknown, early and expired codes', () => {
+   });
+   assert.deepEqual(applyDiscount(codes, 'FIVEOFF', 4000, window.validUntil), { ok: false, reason: 'expired' });
+ });
++
++test('lists the codes that can be used now', () => {
++  const spring: DiscountCode = {
++    code: 'SPRING',
++    kind: 'fixed',
++    value: 200,
++    validFrom: window.validUntil,
++    validUntil: new Date('2026-03-01T00:00:00Z'),
++  };
++  const all = [...codes, spring];
++  assert.deepEqual(activeCodes(all, now).map((c) => c.code), ['WINTER10', 'FIVEOFF']);
++  assert.deepEqual(activeCodes(all, window.validUntil).map((c) => c.code), ['SPRING']);
++});

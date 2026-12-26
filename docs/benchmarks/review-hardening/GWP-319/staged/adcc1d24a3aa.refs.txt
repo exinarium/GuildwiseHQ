@@ -1,0 +1,11 @@
+## host.git for-each-ref
+6738c00d0eef847c516a9558054b3d21c26ef8cc commit	refs/heads/main
+09a5500ade9a3ee66fcc2043ab81b7f00bd14b65 commit	refs/pull/1/head
+
+## clone for-each-ref
+6738c00d0eef847c516a9558054b3d21c26ef8cc commit	refs/heads/main
+6738c00d0eef847c516a9558054b3d21c26ef8cc commit	refs/remotes/origin/HEAD
+6738c00d0eef847c516a9558054b3d21c26ef8cc commit	refs/remotes/origin/main
+
+## clone status
+## main...origin/main

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProviderAccountPromotePayloadSchema } from '../accounts/provider-accounts.ts';
+import { MaintenanceActionSchema } from '../api/least-privilege.ts';
 import {
   AppAdoptPayloadSchema,
   AppConnectPayloadSchema,
@@ -8,6 +9,7 @@ import {
   AppTestPayloadSchema,
 } from '../apps/index.ts';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
+import { BootstrapStepPayloadSchema } from '../bootstrap/protocol.ts';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';
 import {
   PackAuthorSavePayloadSchema,
@@ -23,6 +25,7 @@ import {
   ProjectCapabilitiesReportSchema,
 } from '../capabilities/pack-wire.ts';
 import { CapabilityMetaSchema } from '../capabilities/parse.ts';
+import { DesignReviewBriefSchema } from '../cards/design-approval.ts';
 import {
   E2E_CHANGES_PER_CARD_MAX,
   E2eChangeEntrySchema,
@@ -38,13 +41,15 @@ import {
 import { PriorityScaleSchema } from '../cards/priority.ts';
 import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
+import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
-import { CeoOrderSpecSchema, ToolCountsSchema } from '../ceo/turns.ts';
+import { CeoOrderSpecSchema, CeoTurnProfile, ToolCountsSchema } from '../ceo/turns.ts';
 import {
   AccountKeySchema,
   ClaudeAccountEnsurePayloadSchema,
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
+import { ConsultationPart, ConsultShiftSchema } from '../consultations/index.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
 import { CI_LOG_FETCH_MAX_BYTES, CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
@@ -62,6 +67,7 @@ import {
   DeployExecPayloadSchema,
   DeployScriptsPayloadSchema,
   DeploySecretSetPayloadSchema,
+  RecipeFilesPayloadSchema,
   RecipeInspectPayloadSchema,
   RecipeWritePayloadSchema,
 } from '../delivery/protocol.ts';
@@ -73,6 +79,7 @@ import {
   SudoKeySchema,
 } from '../devops/environment.ts';
 import { DevopsShiftSchema } from '../devops/index.ts';
+import { RepairAuditSchema } from '../devops/repair.ts';
 import { Usage } from '../events/define.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { GuardViolation, ShiftKind } from '../events/shift.ts';
@@ -84,6 +91,7 @@ import {
   ForgeKindSchema,
   ForgeReposPayloadSchema,
   GitConnectionsSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   RepoAccessPayloadSchema,
 } from '../forge/index.ts';
@@ -93,7 +101,7 @@ import {
   OrgGraphScopeSchema,
   ShiftContextMetricsSchema,
 } from '../graph/index.ts';
-import { SWEEP_QUERY_MAX_PATHS, WorktreesSweepPayloadSchema } from '../hygiene/index.ts';
+import { HygieneSpecSchema, SWEEP_QUERY_MAX_PATHS, WorktreesSweepPayloadSchema } from '../hygiene/index.ts';
 import { PROTOCOL_VERSION, uuidv7 } from '../ids.ts';
 import { IntakeContextSchema, QuestionShiftSchema } from '../intake/index.ts';
 import {
@@ -101,6 +109,7 @@ import {
   IntegrationCancelPayloadSchema,
   IntegrationConnectPayloadSchema,
   IntegrationInputPayloadSchema,
+  IntegrationInstallPayloadSchema,
   IntegrationRequestPayloadSchema,
   IntegrationSessionMsgSchema,
   IntegrationStatusSchema,
@@ -119,8 +128,12 @@ import {
   ProviderKeySetPayloadSchema,
   ReportedProviderSchema,
 } from '../models/direct.ts';
+import { ReportedEndpointSchema } from '../models/local-endpoints.ts';
 import { PrivateEndpointsSetSchema } from '../models/private-endpoints.ts';
+import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
 import { BaTaskShiftSchema, BranchCheckMergedPayloadSchema } from '../phases/index.ts';
+import { PreflightReportSchema } from '../preflight/index.ts';
+import { RepoInspectPayloadSchema } from '../projects/repo-inspection.ts';
 import { LocalTestServiceSchema } from '../projects/test-services.ts';
 import { RELAY_BODY_HARD_MAX_BYTES, RELAY_RESPONSE_MAX_BYTES, RelayKindSchema } from '../relay/index.ts';
 import { ReleaseDocsPrepPayloadSchema } from '../release/docs-prep-dto.ts';
@@ -132,8 +145,10 @@ import {
   CommitAsSchema,
   ComponentRuleSchema,
   ComponentRulesSchema,
+  RepoCreateLocalPayloadSchema,
   RepoCreatePayloadSchema,
   RepoIdentityFactSchema,
+  RepoMoveToHostPayloadSchema,
 } from '../repo/index.ts';
 import { AppAccessCheckPayloadSchema, PostAsPlanSchema, TrackerAppSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
@@ -145,6 +160,7 @@ import {
 } from '../review/pr-review.ts';
 import { ReviewerTokenFactSchema } from '../review/reviewer-run.ts';
 import { Seniority } from '../roles/schema.ts';
+import { AgentTestRunPayloadSchema } from '../runs/agent-test-run.ts';
 import {
   CHECKS_MAX,
   EnvSecretClearPayloadSchema,
@@ -154,6 +170,12 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import {
+  MergeCheckCancelPayloadSchema,
+  MergeCheckLandPayloadSchema,
+  MergeCheckProgressPayloadSchema,
+  MergeCheckRunPayloadSchema,
+} from '../runs/merge-check-commands.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
@@ -166,6 +188,7 @@ import {
   RunStopPayloadSchema,
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
+import { SafetyRequestPayloadSchema, SafetyStateSchema as SafetyStatePayloadSchema } from '../safety.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
 import { localCommandOk } from '../security/local-steps.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
@@ -186,14 +209,25 @@ import {
 } from '../storage/index.ts';
 import { FinalizeExecutePayloadSchema } from '../testing/index.ts';
 import {
+  SuiteBatchStatusSchema,
+  SuiteCountsSchema,
+  SuiteJobPayloadSchema,
+  SuiteJobProgressPayloadSchema,
+  SuiteJobVerdictSchema,
+  SuiteNotRunSchema,
+} from '../testing/suite-job.ts';
+import {
   VaultConfigureCommandSchema,
   VaultIdSchema,
   VaultMergeCommandSchema,
   VaultMoveCommandSchema,
+  VaultReadFileCommandSchema,
+  VaultRemoveCommandSchema,
   VaultWriteCommandSchema,
   VaultWriteFileCommandSchema,
 } from '../vaults/index.ts';
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
+import { DiskLimitsWireSchema, DiskStatusPayloadSchema } from './disk.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
 import {
   ApprovalDenyPayloadSchema,
@@ -248,6 +282,13 @@ export const RuntimeInfoSchema = z.object({
   sandbox: SandboxStateSchema.optional(),
   sandboxReason: z.string().optional(),
   /**
+   * Path-limited edit (the architect, the writer): whether the runner's own write limit was proven to start on this computer
+   * for this runtime, by the same check a shift start makes. `not_working` comes with the refusal text in `writeLimitReason`.
+   * Absent from older runners and from runtimes without the check (direct-model, mock): read as `unknown`.
+   */
+  writeLimit: z.enum(['proven', 'not_working', 'unknown']).optional(),
+  writeLimitReason: z.string().max(500).optional(),
+  /**
    * The runtime's login: `expired` when its sign-in no longer works (Claude Code: "OAuth session expired"); such a
    * runtime is also reported `available: false` so nothing is dispatched to it. Absent from older runners.
    */
@@ -280,6 +321,12 @@ export const RuntimeInfoSchema = z.object({
    * Absent from older runners.
    */
   privateEndpoints: z.array(z.string().max(120)).max(20).optional(),
+  /**
+   * Direct-model runtime: the LOCAL model endpoints (this machine or a private network) the stored gateway and OpenAI-compatible
+   * credentials point at, with what uses each and the context window the server reports. Cloud endpoints are never listed. Absent
+   * from older runners.
+   */
+  endpoints: z.array(ReportedEndpointSchema).max(20).optional(),
   /** Claude Code: the backends (Bedrock, Vertex, a gateway) that have a credential on this workstation, with their models. */
   backends: z.array(ReportedBackendSchema).max(5).optional(),
   /** Gemini CLI and opencode: the models this workstation offers (the Gemini built-ins plus the owner's extras; opencode's own list). */
@@ -349,6 +396,28 @@ export const WorktreeSpecSchema = z.object({
   path: z.string().optional(),
   /** The repository's main branch: a missing working branch is created from it (absent: the default branch). */
   mainBranch: z.string().optional(),
+  /**
+   * Build ahead: the card is built on another card's branch (its base card), which passed review but has not landed.
+   * `create` cuts the card branch at `baseSha`; every shift checks that the card branch contains it.
+   */
+  stack: z
+    .object({
+      baseCardRef: z.string(),
+      baseBranch: z.string(),
+      baseSha: z.string().min(7).max(64),
+      /** The base card landed: the branch must contain origin's working tip instead (the conflict build). */
+      landed: z.boolean().optional(),
+      /**
+       * The conflict build of a stacked card: the base card's recorded head the builder merges (its content is trusted
+       * for the builder end-to-end rule). Absent: not a conflict build, its target is the working branch, or an older
+       * server.
+       */
+      mergeOnto: z
+        .string()
+        .regex(/^[0-9a-f]{40,64}$/)
+        .optional(),
+    })
+    .optional(),
 });
 export type WorktreeSpec = z.infer<typeof WorktreeSpecSchema>;
 
@@ -360,7 +429,17 @@ export const ShiftBriefSchema = z.object({
     stageLabel: z.string(),
     doneCriteria: z.string(),
     outcomes: z.array(
-      z.object({ id: z.string(), label: z.string(), kind: z.enum(['success', 'failure']), data: z.string() }),
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        kind: z.enum(['success', 'failure']),
+        data: z.string(),
+        /**
+         * Which verdict this outcome is (the server's `verdictKindOf`): a review or test verdict is bound to the card
+         * branch head. `null`: not a verdict. Absent: an older server (the runner decides by the stage id).
+         */
+        verdict: z.enum(['review', 'test']).nullable().optional(),
+      }),
     ),
     maxShiftMinutes: z.number().int().positive(),
   }),
@@ -401,6 +480,8 @@ export const ShiftBriefSchema = z.object({
         status: z.string(),
         /** The dependency's work is in the working branch (merged at Finalize, or done): it counts as satisfied. */
         landed: z.boolean().optional(),
+        /** 'code' (needs the code) or 'order' (only the order: the card is built now and merges after it). */
+        kind: z.enum(['code', 'order']).optional(),
       }),
     ),
     /** Files attached to the card: the runner copies them into a read-only folder next to the shift. */
@@ -415,6 +496,8 @@ export const ShiftBriefSchema = z.object({
         source: z.literal('email'),
         /** `webhook`: the text came from an incoming webhook, not an e-mail (older runners still say "e-mail"). */
         kind: z.enum(['email', 'webhook']).optional(),
+        /** What the untrusted block is labelled with (`API key "<name>"`); absent: derived from `kind`. */
+        label: z.string().max(120).optional(),
         fields: z.array(z.string()),
         title: z.boolean().default(true),
         from: z.string().optional(),
@@ -442,6 +525,26 @@ export const ShiftBriefSchema = z.object({
     /** M3: `PROJECT.md` from the card's vault, filled in by the runner (the site holds no vault content). */
     projectDoc: z.string().optional(),
   }),
+  /**
+   * Consultations about this card (asked from its shifts or by Ada): pending advice never blocks the card; the agent works
+   * on what does not depend on it. Each part keeps its kind (org text or untrusted).
+   */
+  consultations: z
+    .array(
+      z.object({
+        id: z.string(),
+        status: z.string(),
+        question: z.array(ConsultationPart).max(50),
+        outcome: z.string().optional(),
+        reason: z.string().optional(),
+        answer: z.array(ConsultationPart).max(50).optional(),
+        answeredBy: z.string().optional(),
+        /** An agreed file order: whether it was applied, and why not (GWP-649). */
+        order: z.object({ applied: z.boolean(), reason: z.string().max(500).optional() }).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** Builder test runs not run without an environment (`BuilderTestsNotRun`): the reviewer and the tester must know. */
   testGaps: z
     .array(
@@ -582,6 +685,8 @@ export const ShiftBriefSchema = z.object({
       at: z.iso.datetime(),
     }),
   ),
+  /** A design review shift (code v9 `design_review`): what the reviewing architect checks. */
+  designReview: DesignReviewBriefSchema.optional(),
   /** Last 30 thread messages. */
   thread: z.array(
     z.object({
@@ -591,13 +696,45 @@ export const ShiftBriefSchema = z.object({
       at: z.iso.datetime(),
       /** The message is e-mail text from an outside sender (rendered as untrusted content). */
       untrusted: z.boolean().optional(),
+      /** Where untrusted text came from: an e-mail (the default) or a public API key. */
+      untrustedSource: z.enum(['email', 'api_key']).optional(),
+      /** The body was shortened to fit the thread window. */
+      cut: z.boolean().optional(),
     }),
   ),
+  /** Notes from the owner (project owner, organisation Owner/Admin) and Ada since this stage last ran. */
+  ownerNotes: z
+    .object({
+      notes: z.array(
+        z.object({
+          authorName: z.string(),
+          role: z.enum(['owner', 'ada']),
+          body: z.string(),
+          at: z.iso.datetime(),
+          /** The body was cut at the per-note limit. */
+          cut: z.boolean().optional(),
+        }),
+      ),
+      /** Older notes left out by the section limit. */
+      omitted: z.number().int().nonnegative(),
+    })
+    .optional(),
+  /** How many messages the whole card thread holds (the prompt says when it shows fewer). */
+  threadTotal: z.number().int().nonnegative().optional(),
   /** Ledger standing orders (M2), org + project. */
   standingOrders: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
   /** Ledger entries linked to the card. */
   ledger: z
-    .array(z.object({ id: z.string(), scope: z.string(), title: z.string(), body: z.string() }))
+    .array(
+      z.object({
+        id: z.string(),
+        scope: z.string(),
+        title: z.string(),
+        body: z.string(),
+        /** Written through a public API key: outside content, rendered inside an untrusted block. */
+        untrusted: z.boolean().optional(),
+      }),
+    )
     .default([]),
   /** How many entries the card has in all when `ledger` holds only the newest few (the prompt points at `aom ledger search`). */
   ledgerTotal: z.number().int().optional(),
@@ -662,6 +799,13 @@ export const ShiftBriefSchema = z.object({
       detect: z.boolean().default(false),
       units: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
       detectUnits: z.boolean().optional(),
+      /**
+       * A tester only: the repository's confirmed unit suites, used only to run the handoff guard tests (`HANDOFF_GUARDS`)
+       * in them, never a related run. Absent: an older server (the tester's guards are then skipped, no unit suite).
+       */
+      guardSuites: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+      /** The handoff guard tests present in the card's repository (names), filled by the runner at shift start. */
+      guards: z.array(z.string().max(50)).max(10).optional(),
       /** The project's handoff budget cap in minutes (absent: an older server; the runner uses the default of 20). */
       handoffBudgetCapMin: z.number().int().min(1).max(HANDOFF_BUDGET_CAP_MAX_MIN).optional(),
     })
@@ -671,6 +815,37 @@ export const ShiftBriefSchema = z.object({
    * each whole, in the background, and reports the results itself (`test.suite` with `measured`). Absent: none.
    */
   regressionUnits: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+  /**
+   * A suite card's tester shift after the runner's suite job finished: the job's result. The suite has already run; the
+   * tester reads the results (`AOM_SUITE_RESULTS`) and does not rerun it. Absent: no job (the old flow).
+   */
+  suiteJob: z
+    .object({
+      jobId: z.uuid(),
+      status: z.string().max(30),
+      verdict: SuiteJobVerdictSchema,
+      commit: z.string().max(64).nullable(),
+      counts: SuiteCountsSchema,
+      batches: z
+        .array(
+          z.object({
+            seq: z.number().int().min(0),
+            targets: z.array(z.string().max(120)).max(200),
+            runsIn: z.enum(['sandbox', 'docker']),
+            status: SuiteBatchStatusSchema,
+            reason: z.string().max(500).nullable(),
+            counts: SuiteCountsSchema,
+          }),
+        )
+        .max(400),
+      notRun: z.array(SuiteNotRunSchema).max(200),
+      resultsSha256: z.string().max(64).nullable().optional(),
+      /** The "Excluded" section of the regression report (What the regression runs), one line per entry. */
+      excluded: z.array(z.string().max(500)).max(200).optional(),
+    })
+    .optional(),
+  /** A suite card without a job: the parts the setting leaves out (the server's rows), for the note. */
+  suiteScopeExcluded: z.array(z.string().max(500)).max(200).optional(),
   /**
    * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
    * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).
@@ -807,6 +982,12 @@ export const ChatContextSchema = z.object({
   mcpServers: z.array(z.string()).optional(),
   /** The knowledge vault this chat may read (read-only; absent: none for this workstation). */
   vault: ChatVaultSchema.optional(),
+  /**
+   * Every knowledge vault this chat may read (read-only): for a project, the set a card shift of the project reads (its
+   * own vault and, on an Owner's or Admin's workstation, the organization vault). `vault` stays the first and the one
+   * writes go to. Absent (an older server): the runner reads `[vault]`.
+   */
+  vaults: z.array(ChatVaultSchema).max(4).optional(),
   /** The project's code graph for this conversation (read-only `aom graph` verbs). Absent: none. */
   graph: GraphScopeSchema.optional(),
   /** Set for the owner's chat with the CEO: persona, standing instructions, rules and the policy in words. */
@@ -1008,11 +1189,15 @@ export const RepoListPrsPayloadSchema = z.object({
   forge: ForgeKindSchema.optional(),
   /** The project's "post as" plan (absent: no app selected, today's credentials). */
   postAs: PostAsPlanSchema.optional(),
+  /** Also read the heads of these branches (the PR review merge trigger and schedule; `pr-list:2` runners). */
+  branches: z.array(z.string().min(1).max(200)).max(10).optional(),
 });
 export type RepoListPrsPayload = z.infer<typeof RepoListPrsPayloadSchema>;
 
 /** Announced by a runner that understands `repo.list_prs`. */
 export const PR_LIST_CAPABILITY = 'pr-list:1';
+/** Announced by a runner that also answers the branch heads asked for in `repo.list_prs`. */
+export const PR_LIST_CAPABILITY_2 = 'pr-list:2';
 
 /**
  * `repo.commit_status`: sets a commit status (for example the hard size check, context `size-budget`) on a commit of the
@@ -1276,6 +1461,30 @@ export const RepoBumpSubmodulePayloadSchema = z.object({
 });
 export type RepoBumpSubmodulePayload = z.infer<typeof RepoBumpSubmodulePayloadSchema>;
 
+/**
+ * Ada runs a repair herself (owner's Card 71): only when the server measured that DevOps is stuck, offline or the problem.
+ * The card is built by the server from its card row, never from Ada's params. At most once: never run twice on a retry.
+ */
+export const RepairRunPayloadSchema = z.object({
+  repairRef: z.uuid(),
+  orgId: z.uuid(),
+  requestId: z.uuid().optional(),
+  action: z.string().min(1).max(60),
+  params: z.record(z.string(), z.unknown()),
+  card: z.object({
+    ref: z.string().min(1).max(60),
+    projectKey: z.string().min(1).max(40),
+    branch: z.string().min(1).max(250),
+    worktreePath: z.string().min(1).max(1000),
+    remoteUrlNormalized: z.string().min(1).max(1000),
+    workingBranch: z.string().max(250).optional(),
+  }),
+  by: z.object({ kind: z.literal('ceo'), agentId: z.uuid(), name: z.string().max(200) }),
+  ground: z.enum(['stuck', 'offline', 'devops_problem']),
+  why: z.string().max(500),
+});
+export type RepairRunPayload = z.infer<typeof RepairRunPayloadSchema>;
+
 export const RepoBumpSubmoduleResultSchema = z.object({
   ok: z.boolean(),
   /** D's head after the bump (the new pin commit, or the current head when nothing had to change). */
@@ -1317,6 +1526,20 @@ export const OrgFolderStateSchema = z.object({
 export type OrgFolderState = z.infer<typeof OrgFolderStateSchema>;
 /** Upper bound of the folders the runner offers in the picker. */
 export const MAX_ORG_FOLDER_CANDIDATES = 200;
+
+/**
+ * `housekeeping.run`: the runner's routine housekeeping (working branch sync, removal of finished cards' branches and
+ * worktrees) without a DevOps agent shift. Only sent to a runner that announced `HOUSEKEEPING_CAPABILITY`.
+ */
+export const HousekeepingRunPayloadSchema = z.object({
+  runId: z.uuid(),
+  trigger: z.enum(['schedule', 'card_finalized', 'manual']),
+  cardId: z.uuid().optional(),
+  spec: HygieneSpecSchema,
+  /** The workstation's app identity for the pushes and deletes on origin; null: origin of app repositories is left alone. */
+  postAs: PostAsPlanSchema.nullable().default(null),
+});
+export type HousekeepingRunPayload = z.infer<typeof HousekeepingRunPayloadSchema>;
 
 /**
  * `repo.sync` ("Sync now"): fetch the repository's working branch and fast-forward it when that is safe (nothing is
@@ -1428,8 +1651,15 @@ export type ShiftLimitSetting = z.infer<typeof ShiftLimitSettingSchema>;
 export const UNLIMITED_SHIFTS = 100_000;
 /** Announced in `hello.capabilities` by a runner that keeps a shift going after `shift.report.result{continueShift}`. */
 export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
+/** Announced by a runner that knows the consultation routing flags, the group stances and `aom consult reply` (GWP-615). */
+export const CONSULT_CHAIN_CAPABILITY = 'consult-chain:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
+/** Announced by a runner that names the capacity limit with every refusal caused by one (`shift.rejected.atLimit`). */
+export const REJECT_LIMIT_CAPABILITY = 'reject-limit:1';
+/** The capacity limits a runner names in `shift.rejected.atLimit`: the shift limit (also the CEO and consultation slots) and the disk-space hold. */
+export const SHIFT_REJECT_LIMITS = ['shifts', 'disk'] as const;
+export type ShiftRejectLimit = (typeof SHIFT_REJECT_LIMITS)[number];
 /** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */
 export const HELD_DENY_CAPABILITY = 'approvals.deny';
 /**
@@ -1468,10 +1698,11 @@ export const SHIFT_LIMIT_SOURCE_LABEL: Record<ShiftLimitSource, string> = {
 };
 /**
  * Shift kinds that take no slot of the workstation's shift limit: chat turns (owner chat, CEO owner/order turns and
- * @mention work) and the CEO shift (it has its own slot, one at a time). The runner, the dispatcher and the
- * Workstations page all count with this one rule.
+ * @mention work), the CEO shift (it has its own slot, one at a time) and consult shifts (a small reserved capacity of
+ * their own, `slotsPerWorkstation`, capped by CONSULT_SLOTS_HARD_MAX). The runner, the dispatcher and the Workstations
+ * page all count with this one rule.
  */
-export const SHIFT_KINDS_OUTSIDE_LIMIT = ['chat', 'ceo'] as const;
+export const SHIFT_KINDS_OUTSIDE_LIMIT = ['chat', 'ceo', 'consult'] as const;
 export function takesShiftSlot(kind: string): boolean {
   return !(SHIFT_KINDS_OUTSIDE_LIMIT as readonly string[]).includes(kind);
 }
@@ -1496,6 +1727,87 @@ export type ShiftCapacity = z.infer<typeof ShiftCapacitySchema>;
  * a detached, read-only checkout of the working branch). The server offers an unlanded-dependency design only to these.
  */
 export const READONLY_DESIGN_CAPABILITY = 'design-ro:1';
+/** A runner that builds a card on another card's branch (build ahead on 'needs the code'). */
+export const STACK_CAPABILITY = 'stack:1';
+
+/**
+ * `card.restack` (build ahead): the runner updates the branch of a card built on another card's branch. `from` is the
+ * base commit the card branch was built on; only the commits after it (the card's own) are replayed. `onto` is the base
+ * card's new head (still stacked; the runner trusts it only when it recorded that card's branch at or after it) or the
+ * working branch (the base card landed; origin's tip is used). The base card's branch is never written.
+ */
+export const CardRestackPayloadSchema = z.object({
+  cardId: z.uuid(),
+  ref: z.string(),
+  projectKey: z.string(),
+  projectId: z.uuid().optional(),
+  repoId: z.uuid(),
+  remoteUrlNormalized: z.string(),
+  branchName: z.string(),
+  workingBranch: z.string(),
+  from: z.string().min(7).max(64),
+  onto: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('card'),
+      ref: z.string(),
+      branch: z.string(),
+      sha: z.string().min(7).max(64),
+    }),
+    z.object({ kind: z.literal('working') }),
+  ]),
+  commitAs: CommitAsSchema.nullable().optional(),
+  postAs: PostAsPlanSchema.optional(),
+  signOff: z.boolean().optional(),
+});
+export type CardRestackPayload = z.infer<typeof CardRestackPayloadSchema>;
+
+/** `command.result.result` of `card.restack`. */
+export const CardRestackResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    outcome: z.enum(['up_to_date', 'rebased', 'merged']),
+    headFrom: z.string(),
+    headTo: z.string(),
+    /** The commit the card branch now sits on: the base card's head, or origin's working tip. */
+    onto: z.string(),
+    treeSame: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), conflict: z.literal(true), conflictedFiles: z.array(z.string()) }),
+  z.object({ ok: z.literal(false), busy: z.literal(true) }),
+  z.object({
+    ok: z.literal(false),
+    error: z.string(),
+    rebaseError: RebaseErrorInfoSchema.optional(),
+  }),
+]);
+export type CardRestackResult = z.infer<typeof CardRestackResultSchema>;
+
+/**
+ * `card.rebuild` (a cancelled dependency): the runner rebuilds the branch of a card built on the cancelled card's branch on
+ * origin's working branch without that card's commit `withoutSha` (only the card's own commits after it are replayed). On
+ * a conflict the branch starts again from the working branch and the old head is kept under a local backup ref; the card's
+ * own commits are listed as `kept`. The branch never keeps `withoutSha`: the runner verifies it.
+ */
+export const CardRebuildPayloadSchema = CardRestackPayloadSchema.omit({ onto: true }).extend({
+  decisionId: z.uuid(),
+  withoutSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+});
+export type CardRebuildPayload = z.infer<typeof CardRebuildPayloadSchema>;
+
+/** `command.result.result` of `card.rebuild`. */
+export const CardRebuildResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    outcome: z.enum(['rebased', 'reset']),
+    headFrom: z.string(),
+    headTo: z.string(),
+    /** The card's own commits (subjects) to redo after a reset. */
+    kept: z.array(z.string()),
+  }),
+  z.object({ ok: z.literal(false), busy: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+export type CardRebuildResult = z.infer<typeof CardRebuildResultSchema>;
 
 export const RunnerCommandNameSchema = z.enum([
   'agent.wipe',
@@ -1505,16 +1817,22 @@ export const RunnerCommandNameSchema = z.enum([
   'vault.write',
   'vault.write_file',
   'vault.move',
+  'vault.read_file',
+  'vault.remove',
   'vault.merge',
   'finalize.execute',
   'outbound.post',
   'repo.create',
+  'repo.create_local',
+  'repo.move_to_host',
   'branch.check_merged',
   'worktrees.sweep',
+  'housekeeping.run',
   'integration.run',
   'delivery.send',
   'journey.webhook.call',
   'repo.clone',
+  'bootstrap.step',
   'env.ensure',
   'repo.initial_commit',
   'rights.verify',
@@ -1522,7 +1840,9 @@ export const RunnerCommandNameSchema = z.enum([
   'env.secret.clear',
   'git.status',
   'forge.repos',
+  'repo.inspect',
   'git.ssh',
+  'github.access',
   'repo.access',
   'repo.open_pr',
   'repo.release_facts',
@@ -1530,6 +1850,13 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.commit_status',
   'repo.list_merged_prs',
   'pr_review.run',
+  /** Build ahead: update a card built on another card's branch onto that card's new head, or onto the working branch. */
+  'card.restack',
+  /** A cancelled dependency: rebuild a card's branch on the working branch without the cancelled card's commit. */
+  'card.rebuild',
+  /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
+  'project.plan',
+  'project.plan.cancel',
   'pr_review.cancel',
   'devops.cancel',
   /** A DevOps request reached a terminal status: stop and remove the containers it started. */
@@ -1541,8 +1868,13 @@ export const RunnerCommandNameSchema = z.enum([
   'release.docs_prep',
   'release.publish',
   'repo.bump_submodule',
+  /** Ada runs a named repair of a card branch or worktree (owner's Card 71). */
+  'repair.run',
   'org.folder',
   'toolchain.remove',
+  'tool.install',
+  'tool.decline',
+  'tool.retry',
   'repo.sync',
   'run.start',
   'run.stop',
@@ -1554,6 +1886,7 @@ export const RunnerCommandNameSchema = z.enum([
   'integration.cancel',
   'integration.test',
   'integration.remove',
+  'integration.install',
   'storage.connect',
   'storage.auth.begin',
   'storage.auth.cancel',
@@ -1568,14 +1901,19 @@ export const RunnerCommandNameSchema = z.enum([
   'app.sync',
   'app.access_check',
   'shifts.limit',
+  /** The owner changed the disk limits (`disk-guard:1`): apply them at once. */
+  'disk.limits',
   'runner.pin',
   'runner.update.check',
+  /** Run the preflight checks now and send a `preflight.report` ("Check again" on Settings). */
+  'preflight.check',
   'runner.diagnostics',
   'graph.index',
   'graph.update',
   'graph.org',
   'recipe.inspect',
   'deploy.scripts',
+  'recipe.files',
   'deploy.exec',
   'deploy.secret.set',
   'deploy.probe',
@@ -1584,6 +1922,13 @@ export const RunnerCommandNameSchema = z.enum([
   'ci.write',
   'ci.run',
   'postmerge.run',
+  'testrun.request',
+  'testrun.cancel',
+  'mergecheck.run',
+  'mergecheck.cancel',
+  'mergecheck.land',
+  'suite.run',
+  'suite.cancel',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1611,6 +1956,8 @@ export const RunnerCommandNameSchema = z.enum([
   'approval.passkey',
   // A24: refuse a held item from the web (never approves)
   'approval.deny',
+  // A6: a proposed change of the safety settings; the runner holds it for the approval passkey of that computer
+  'safety.request',
   'release.sign',
   // W14 (R30): package the runner for a deploy target with its public key before it is signed
   'release.prepare',
@@ -1640,6 +1987,8 @@ export const CommandPayloadSchemas = {
   'vault.write': VaultWriteCommandSchema,
   'vault.write_file': VaultWriteFileCommandSchema,
   'vault.move': VaultMoveCommandSchema,
+  'vault.read_file': VaultReadFileCommandSchema,
+  'vault.remove': VaultRemoveCommandSchema,
   'vault.merge': VaultMergeCommandSchema,
   'agent.wipe': z.object({ agentId: z.uuid() }),
   'worktree.remove': z.object({
@@ -1652,12 +2001,16 @@ export const CommandPayloadSchemas = {
   'finalize.execute': FinalizeExecutePayloadSchema,
   'outbound.post': OutboundPostPayloadSchema,
   'repo.create': RepoCreatePayloadSchema,
+  'repo.create_local': RepoCreateLocalPayloadSchema,
+  'repo.move_to_host': RepoMoveToHostPayloadSchema,
   'branch.check_merged': BranchCheckMergedPayloadSchema,
   'worktrees.sweep': WorktreesSweepPayloadSchema,
+  'housekeeping.run': HousekeepingRunPayloadSchema,
   'integration.run': IntegrationRunPayloadSchema,
   'delivery.send': DeliverySendPayloadSchema,
   'journey.webhook.call': JourneyWebhookCallPayloadSchema,
   'repo.clone': RepoClonePayloadSchema,
+  'bootstrap.step': BootstrapStepPayloadSchema,
   'env.ensure': EnvEnsurePayloadSchema,
   'repo.initial_commit': RepoInitialCommitPayloadSchema,
   'rights.verify': RightsVerifyPayloadSchema,
@@ -1665,7 +2018,9 @@ export const CommandPayloadSchemas = {
   'env.secret.clear': EnvSecretClearPayloadSchema,
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
+  'repo.inspect': RepoInspectPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
+  'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,
   'repo.open_pr': RepoOpenPrPayloadSchema,
   'repo.release_facts': RepoReleaseFactsPayloadSchema,
@@ -1673,6 +2028,8 @@ export const CommandPayloadSchemas = {
   'repo.commit_status': RepoCommitStatusPayloadSchema,
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
+  'card.restack': CardRestackPayloadSchema,
+  'card.rebuild': CardRebuildPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
   'devops.closed': z.object({
     requestId: z.uuid(),
@@ -1697,8 +2054,12 @@ export const CommandPayloadSchemas = {
   'release.docs_prep': ReleaseDocsPrepPayloadSchema,
   'release.publish': ReleasePublishPayloadSchema,
   'repo.bump_submodule': RepoBumpSubmodulePayloadSchema,
+  'repair.run': RepairRunPayloadSchema,
   'org.folder': OrgFolderCommandSchema,
   'toolchain.remove': z.object({ name: z.string().min(1).max(80) }),
+  'tool.install': z.object({ requestId: z.uuid() }),
+  'tool.decline': z.object({ requestId: z.uuid() }),
+  'tool.retry': z.object({ toolId: z.string().min(1).max(80), projectId: z.uuid() }),
   'repo.sync': RepoSyncPayloadSchema,
   'run.start': RunStartPayloadSchema,
   'run.stop': RunStopPayloadSchema,
@@ -1710,6 +2071,7 @@ export const CommandPayloadSchemas = {
   'integration.cancel': IntegrationCancelPayloadSchema,
   'integration.test': IntegrationRequestPayloadSchema,
   'integration.remove': IntegrationRequestPayloadSchema,
+  'integration.install': IntegrationInstallPayloadSchema,
   'storage.connect': StorageConnectPayloadSchema,
   'storage.auth.begin': StorageAuthBeginPayloadSchema,
   'storage.auth.cancel': StorageAuthCancelPayloadSchema,
@@ -1730,6 +2092,8 @@ export const CommandPayloadSchemas = {
     /** Additive: where `maxConcurrentShifts` comes from (`ShiftLimitSource`, a string on the wire). */
     source: WireShiftLimitSourceSchema.optional(),
   }),
+  /** The owner's disk limits in bytes (null: not chosen); see `DiskLimitsWireSchema`. */
+  'disk.limits': DiskLimitsWireSchema,
   /**
    * Safe mode (platform team): run exactly this runner version (an older one too: a rollback), or null to follow the
    * latest release again. The same value rides on `welcome.runnerPin`; a runner without the `runner-pin:1` capability
@@ -1738,6 +2102,7 @@ export const CommandPayloadSchemas = {
   'runner.pin': z.object({ version: z.string().max(40).nullable() }),
   /** "Check for updates" on the Workstations page: run the updater's check now instead of at the next timer. */
   'runner.update.check': z.object({}),
+  'preflight.check': z.object({}).strict(),
   /** The CEO's full-power owner turn reads this runner's logs and status (read-only, masked; runner 0.1.65+). */
   'runner.diagnostics': RunnerDiagnosticsRequestSchema,
   /** Project graphs: index a repository into the project vault / bring the graph up to a merge commit (docs/design/project-graphs.md). */
@@ -1749,6 +2114,8 @@ export const CommandPayloadSchemas = {
   'recipe.inspect': RecipeInspectPayloadSchema,
   /** The project's own deploy script: list the vault's script files, or read one (read-only). */
   'deploy.scripts': DeployScriptsPayloadSchema,
+  /** The text of `delivery/` for review on the Environments page (read-only). */
+  'recipe.files': RecipeFilesPayloadSchema,
   'deploy.exec': DeployExecPayloadSchema,
   'deploy.secret.set': DeploySecretSetPayloadSchema,
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */
@@ -1760,6 +2127,16 @@ export const CommandPayloadSchemas = {
   'ci.run': CiRunPayloadSchema,
   /** The full unit suites of one repository after a merge (`post-merge-units:1`). */
   'postmerge.run': PostMergeRunPayloadSchema,
+  /** Named test files of a card, asked for by an agent in a shift, through the merge-check service (`agent-test-run:1`). */
+  'testrun.request': AgentTestRunPayloadSchema,
+  'testrun.cancel': z.object({ runId: z.uuid() }),
+  /** The merge-check queue (`merge-check:1`, `merge-check-land:1`): run a job in the service, cancel it, land the tested chain. */
+  'mergecheck.run': MergeCheckRunPayloadSchema,
+  'mergecheck.cancel': MergeCheckCancelPayloadSchema,
+  'mergecheck.land': MergeCheckLandPayloadSchema,
+  /** The whole end-to-end suite of a regression, in batches, in a test copy (`suite-job:1`). */
+  'suite.run': SuiteJobPayloadSchema,
+  'suite.cancel': z.object({ jobId: z.uuid() }),
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -1774,6 +2151,7 @@ export const CommandPayloadSchemas = {
   'approval.passkey': ApprovalPasskeyPayloadSchema,
   /** A24: refuse a held item from the web. The runner only ever sets it to denied; the server cannot approve. */
   'approval.deny': ApprovalDenyPayloadSchema,
+  'safety.request': SafetyRequestPayloadSchema,
   /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
   'release.sign': ReleaseSignPayloadSchema,
   /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */
@@ -1998,6 +2376,62 @@ export const MAX_TOOLCHAINS = 64;
 export const ToolchainsReportSchema = msg('toolchains.report', {
   toolchains: z.array(ToolchainInfoSchema).max(MAX_TOOLCHAINS),
 });
+/** Announced in `hello.capabilities` by runners that send `preflight.report` and answer `preflight.check`. */
+export const PREFLIGHT_CAPABILITY = 'preflight:1';
+/**
+ * The preflight check records (the same list as `guildwise-runner doctor --json`, details redacted), sent a minute after
+ * `welcome`, every few hours and after a `preflight.check` command.
+ */
+export const PreflightReportMsgSchema = msg('preflight.report', {
+  ...PreflightReportSchema.shape,
+  checkedAt: z.iso.datetime(),
+});
+export type PreflightReportMsg = z.infer<typeof PreflightReportMsgSchema>;
+/** Announced in `hello.capabilities` by a runner with the tool manager (trusted list, per-tool Desk requests). */
+export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
+/** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */
+export const TOOL_POLICY_FEATURE = 'tool-policy:1';
+/**
+ * `tool.request` (acked): the runner asks on the Desk before installing a tool. No URL and no path: the server only
+ * names the tool; the runner installs only a request it raised itself.
+ */
+export const ToolRequestSchema = msg('tool.request', {
+  requestId: z.uuid(),
+  projectId: z.uuid(),
+  orgId: z.uuid(),
+  cardId: z.uuid().optional(),
+  agentId: z.uuid().optional(),
+  shiftId: z.uuid().optional(),
+  toolId: z.string().min(1).max(80),
+  label: z.string().min(1).max(80),
+  version: z.string().max(40),
+  sizeBytes: z.number().int().min(0),
+  onList: z.boolean(),
+  needsPasskey: z.boolean(),
+  why: z.string().max(300).optional(),
+}).strict();
+export const InstalledToolInfoSchema = z
+  .object({
+    toolId: z.string().min(1).max(80),
+    label: z.string().min(1).max(80),
+    version: z.string().max(40),
+    source: z.enum(['trusted', 'approved', 'found']),
+    projectIds: z.array(z.uuid()).max(50),
+    state: z.enum(['installed', 'installing', 'failed']),
+    failure: z
+      .object({
+        code: z.enum(['download_failed', 'checksum_failed', 'unsupported']),
+        percent: z.number().int().min(0).max(100).optional(),
+      })
+      .optional(),
+  })
+  .strict();
+export type InstalledToolInfo = z.infer<typeof InstalledToolInfoSchema>;
+export const MAX_TOOLS_REPORTED = 100;
+/** Sent after `welcome` and on change (not acked): what the tool manager has installed on this computer. */
+export const ToolsReportSchema = msg('tools.report', {
+  tools: z.array(InstalledToolInfoSchema).max(MAX_TOOLS_REPORTED),
+});
 /** Announced in `hello.capabilities` by runners that execute session turns (`chat.start.session`). */
 export const SESSION_TURNS_CAPABILITY = 'session-turns:1';
 /** Announced in `welcome.features` by servers that accept `capabilities.report`. */
@@ -2054,6 +2488,13 @@ export const ReposReportSchema = msg('repos.report', {
 });
 /** Announced in `welcome.features` by a server that parks DevOps work on a `devops_blocked` rejection and reads `devops.state`. */
 export const DEVOPS_PARK_FEATURE = 'devops-park:1';
+/** A6: announced in `welcome.features` by a server that stores `safety.state` for Settings > Computers. */
+export const SAFETY_STATE_FEATURE = 'safety-state:1';
+/**
+ * Announced in `welcome.features` by a server that stores `devops.audit` entries of kind `maintenance` (with `orgId`)
+ * and the `maintenance` field of `safety.state`. A runner sends neither to a server without it.
+ */
+export const MAINTENANCE_FEATURE = 'maintenance:1';
 /** Announced in `hello.capabilities` by a runner that sends `devops.state`. */
 export const DEVOPS_STATE_CAPABILITY = 'devops-state:1';
 /** The causes a runner reports today. The wire field is a plain string so a newer runner's cause does not fail parsing. */
@@ -2074,6 +2515,11 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
   shiftId: z.uuid(),
   reason: ShiftRejectReasonSchema,
   detail: z.string().optional(),
+  /**
+   * Additive (`reject-limit:1`): the refusal is a capacity limit doing its work (the workstation is full), not a fault.
+   * A string on the wire so a limit named later still parses on an older server; the known values are SHIFT_REJECT_LIMITS.
+   */
+  atLimit: z.string().min(1).max(40).optional(),
   /** With `reason: 'devops_blocked'` (or `internal` from a runner that does not know the server parks): what is missing. */
   devopsBlocked: DevopsBlockedSchema.optional(),
   /**
@@ -2135,6 +2581,8 @@ export const ShiftStartedSchema = msg('shift.started', {
   runtimeSessionId: z.string().optional(),
   /** The paths changed between `prepare.approvalDiffFrom` and the shift's start commit (absent: not asked, or an older runner). */
   approvalDiff: ApprovalDiffSchema.optional(),
+  /** The paths changed between each `prepare.verdictDiffFrom` commit and the shift's start commit. */
+  verdictDiffs: z.array(ApprovalDiffSchema).max(3).optional(),
   worktree: z
     .object({
       path: z.string(),
@@ -2144,6 +2592,11 @@ export const ShiftStartedSchema = msg('shift.started', {
       headSha: z.string(),
       /** lean team: the runner rebased (or merged) the card branch onto its base before the shift; the commit moved with it. */
       rebased: z.boolean().optional(),
+      /**
+       * Build ahead: the runner verified that the card branch was cut from (or contains) its base card's commit
+       * (`WorktreeSpec.stack`); absent on an unstacked card and from older runners.
+       */
+      stackedOn: z.object({ baseCardRef: z.string(), baseSha: z.string().min(7).max(64) }).optional(),
     })
     .optional(),
   /** The working branch did not exist: the runner created it from `from` (the default branch) and pushed it. */
@@ -2222,22 +2675,36 @@ export const RunnerErrorSchema = msg('runner.error', {
   context: z.string().max(200).optional(),
 });
 /** One DevOps shell command seen by the guard hook (allowed or refused); batched. */
-export const DevopsAuditEntrySchema = z.object({
-  at: z.iso.datetime(),
-  /** The DevOps shift or chat the command ran in. */
-  sessionRef: z.string().max(100),
-  kind: z.enum(['shift', 'chat']),
-  /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
-  shiftKind: z.enum(['devops', 'release_prep']).optional(),
-  decision: z.enum(['allowed', 'refused']),
-  /** The rule that refused it, or the class an allowed command fell in. */
-  rule: z.string().max(80),
-  command: z.string().max(2000),
-  /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
-  target: z.string().max(4000).optional(),
-  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
-  targetIsDir: z.boolean().optional(),
-});
+export const DevopsAuditEntrySchema = z
+  .object({
+    at: z.iso.datetime(),
+    /** The DevOps shift or chat the command ran in (`maintenance` for a switch of the maintenance permission). */
+    sessionRef: z.string().max(100),
+    /** `maintenance`: done under, or a switch of, the maintenance permission (only to a server with MAINTENANCE_FEATURE). */
+    kind: z.enum(['shift', 'chat', 'maintenance', 'repair']),
+    /** The organization of a `maintenance` entry (required there). */
+    orgId: z.uuid().optional(),
+    /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
+    shiftKind: z.enum(['devops', 'release_prep']).optional(),
+    decision: z.enum(['allowed', 'refused']),
+    /** The rule that refused it, or the class an allowed command fell in. */
+    rule: z.string().max(80),
+    command: z.string().max(2000),
+    /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
+    target: z.string().max(4000).optional(),
+    /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+    targetIsDir: z.boolean().optional(),
+    /** A `maintenance` entry of an action done under the permission (written by the runner itself, never by the hook). */
+    maintenance: MaintenanceActionSchema.optional(),
+    /** GWP-597: a `repair` entry of a named repair action (written by the runner itself, only to a server with REPAIR_FEATURE). */
+    repair: RepairAuditSchema.optional(),
+  })
+  .refine((e) => e.kind !== 'maintenance' || !!e.orgId, {
+    message: 'a maintenance entry names its organization',
+  })
+  .refine((e) => e.kind !== 'repair' || (!!e.orgId && !!e.repair), {
+    message: 'a repair entry names its organization and carries its record',
+  });
 export type DevopsAuditEntry = z.infer<typeof DevopsAuditEntrySchema>;
 export const DevopsAuditSchema = msg('devops.audit', { entries: z.array(DevopsAuditEntrySchema).max(200) });
 /**
@@ -2401,6 +2868,23 @@ export const ChatActivitySchema = msg('chat.activity', {
 });
 /** Announced in `welcome.features` by servers that accept `chat.activity` (an older server would log and drop it). */
 export const CHAT_ACTIVITY_FEATURE = 'chat-activity:1';
+/**
+ * Announced in `hello.capabilities` by runners that send a `chat.activity` tool segment for every tool call of a chat turn,
+ * before its result (the server can then tell that a turn used no tool that changes the machine).
+ */
+export const CHAT_ACTIVITY_CAPABILITY = 'chat-activity-tools:1';
+/**
+ * The profile the runner runs a CEO owner turn in (GWP-729), sent once after it chose the profile and before the turn's
+ * first tool can run. Best effort, not acked, never awaited: a report that is lost or arrives after the turn's first tool
+ * leaves the profile unknown on the server (unknown counts as "may have used local tools").
+ */
+export const ChatProfileSchema = msg('chat.profile', {
+  chatId: z.string(),
+  threadId: z.uuid(),
+  profile: CeoTurnProfile,
+});
+/** Announced in `welcome.features` by servers that accept `chat.profile`. A runner sends it to no other. */
+export const CHAT_PROFILE_FEATURE = 'chat-profile:1';
 /** Announced in `welcome.features` by servers that accept `run.usage` (live usage of a running shift or chat turn, for the provider caps). */
 export const RUN_USAGE_FEATURE = 'run-usage:1';
 /** Announced by servers that ack a final `run.status` (stopped/failed); the runner then sends final statuses through its outbox. */
@@ -2431,6 +2915,10 @@ export const ChatDoneSchema = msg('chat.done', {
   usage: Usage,
   /** Runtime session to `--resume` on the next message of this conversation. */
   runtimeSessionId: z.string().optional(),
+  /** The context size after the turn (what the next message resumes on top of); the server rotates a long session on it. */
+  contextTokens: z.number().int().nonnegative().optional(),
+  /** False: a resume was asked for but the session was not on this workstation, so a new one started from `history`. */
+  resumed: z.boolean().optional(),
   /** CEO owner and order turns: what the session used (the server's off-board job backstop reads it). */
   toolCounts: ToolCountsSchema.optional(),
   /** The turn ran in the restricted profile although it asked for full power (`full_power_off`). */
@@ -2495,6 +2983,16 @@ export const PostMergeProgressSchema = msg('postmerge.progress', {
   runId: z.uuid(),
   phase: z.enum(['started', 'waiting', 'resumed']),
 });
+/** An agent's test run waits in the merge-check queue (place) or runs (best effort, not acked). */
+export const TestRunProgressSchema = msg('testrun.progress', {
+  runId: z.uuid(),
+  state: z.enum(['queued', 'running']),
+  position: z.number().int().min(0).nullable(),
+});
+/** The merge-check service started a queued job (best effort, not acked). */
+export const MergeCheckProgressSchema = msg('mergecheck.progress', MergeCheckProgressPayloadSchema.shape);
+/** A regression suite job started, planned its batches, or began or finished one (best effort, not acked). */
+export const SuiteJobProgressSchema = msg('suite.progress', SuiteJobProgressPayloadSchema.shape);
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -2506,6 +3004,34 @@ export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSch
  */
 export const DevopsInstallLocalSchema = msg('devops.install.local', { on: z.boolean() });
 /**
+ * GWP-462: the person at the workstation chose a non-Claude backend in the installer (`guildwise-runner backend set
+ * gateway --request-override`). The server turns the workstation's "run every agent on" switch on for it, only when no
+ * switch is set yet; a request id it already applied is ignored. No secret: ids only. Not acked.
+ */
+export const WorkstationOverrideLocalSchema = msg('workstation.override.local', {
+  override: WorkstationModelOverrideSchema,
+  requestId: z.string().min(1).max(64),
+});
+/**
+ * The Owner's first answer to "How involved do you want to be?", given at a computer (the desktop app or the terminal
+ * installer) and relayed by its runner. The server applies it only while nobody has chosen, and only from an active
+ * computer serving the organization whose user is the Owner; the answer is `involvement.choice.result`.
+ */
+export const InvolvementChoiceSchema = msg('involvement.choice', {
+  choiceId: z.uuid(),
+  orgId: z.uuid(),
+  level: InvolvementLevel,
+  kinds: z.partialRecord(InvolvementKind, SwitchValue).optional(),
+  goWithRecommendations: z.boolean().optional(),
+});
+export const InvolvementChoiceResultSchema = msg('involvement.choice.result', {
+  choiceId: z.uuid(),
+  applied: z.boolean(),
+  level: InvolvementLevel,
+});
+/** Announced in `welcome.features` by a server that accepts `involvement.choice`. A runner sends it to no other. */
+export const INVOLVEMENT_CHOICE_FEATURE = 'involvement-choice:1';
+/**
  * A20: the DevOps preconditions of this workstation as the runner reads them now: the (organisation, DevOps engineer)
  * pairs that hold the grant and, per runtime, why the DevOps box cannot start here (null: it can). Sent on welcome and
  * whenever it changes; the server resumes parked DevOps work from it. Not acked.
@@ -2514,6 +3040,10 @@ export const DevopsStateSchema = msg('devops.state', {
   grants: z.array(z.object({ orgId: z.uuid(), agentId: z.uuid() })).max(500),
   boxes: z.array(z.object({ runtime: z.string().max(40), missing: z.string().max(300).nullable() })).max(20),
 });
+/** A6: the twelve safety settings and the preset of this computer, sent on welcome and when they change. Not acked. */
+export const SafetyStateMsgSchema = msg('safety.state', SafetyStatePayloadSchema.shape);
+/** Free space on the runner's drive and whether it holds new shifts (`disk-guard:1`; only to a server with the feature). */
+export const DiskStatusSchema = msg('disk.status', DiskStatusPayloadSchema.shape);
 /** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
@@ -2544,6 +3074,8 @@ export const WelcomeSchema = msg('welcome', {
     .optional(),
   /** Additive: what this server understands beyond the base protocol (`CHAT_ACTIVITY_FEATURE`). */
   features: z.array(z.string()).optional(),
+  /** Additive (`disk-guard:1`): the owner's disk limits for this workstation (absent: an older server). */
+  diskLimits: DiskLimitsWireSchema.optional(),
   /**
    * 1.10.0 (R21, R27): "Only signed runners" is on here. The runner caches it and then refuses to start when its user is
    * root-equivalent, whatever its local `startupRefusal` says (the server may narrow, never widen).
@@ -2555,7 +3087,7 @@ export const WelcomeSchema = msg('welcome', {
 export const ShiftStartSchema = msg('shift.start', {
   shiftId: z.uuid(),
   claimId: z.uuid(),
-  kind: z.enum(['card', 'question', 'devops', 'ba_task', 'ceo', 'release_prep']),
+  kind: z.enum(['card', 'question', 'devops', 'ba_task', 'ceo', 'release_prep', 'consult']),
   /** The Claude account this shift runs on; absent = 'main'. Only sent to runners with CLAUDE_ACCOUNTS_CAPABILITY. */
   account: z.object({ key: AccountKeySchema }).optional(),
   agent: AgentRuntimeSpecSchema,
@@ -2573,6 +3105,11 @@ export const ShiftStartSchema = msg('shift.start', {
       .string()
       .regex(/^[0-9a-f]{7,64}$/)
       .optional(),
+    /** lean team: the reviewed and tested commits; the runner reports the paths changed since each in `shift.started.verdictDiffs`. */
+    verdictDiffFrom: z
+      .array(z.string().regex(/^[0-9a-f]{7,64}$/))
+      .max(3)
+      .optional(),
   }),
   /** The organization the shift belongs to (the runner resolves the organization source folder with it). */
   orgId: z.uuid().optional(),
@@ -2581,6 +3118,8 @@ export const ShiftStartSchema = msg('shift.start', {
   devops: DevopsShiftSchema.optional(),
   /** M7: for `kind: 'question'` the desk item to answer or escalate (the brief then carries the card in question). */
   question: QuestionShiftSchema.optional(),
+  /** GWP-614: for `kind: 'consult'` the consultation to answer (read-only; the brief carries the subject or a placeholder card). */
+  consultation: ConsultShiftSchema.optional(),
   /** Phases: for `kind: 'ba_task'` the background task (phase report, follow-up briefs, ...); the brief carries a placeholder card. */
   baTask: BaTaskShiftSchema.optional(),
   /** Release prep: for `kind: 'release_prep'` the prep task (a new video script, ...); the brief carries a placeholder card. */
@@ -2635,6 +3174,8 @@ export const ShiftReportResultSchema = msg('shift.report.result', {
   reportId: z.uuid(),
   accepted: z.boolean(),
   error: z.string().optional(),
+  /** A stable reason code of a refusal (for example `verdict_head_missing`). */
+  code: z.string().optional(),
   /** Shown to the agent on acceptance (e.g. what happened to its question). */
   message: z.string().optional(),
   /** Ledger entries that matched a question (duplicate check). */
@@ -2683,6 +3224,18 @@ export const ChatStartSchema = msg('chat.start', {
    * (corrections first, rules, preferences, tasks), later turns a short delta. `handover` starts a new session with a summary.
    */
   briefDelta: z.string().optional(),
+  /**
+   * Sent with a turn that asks to resume (`resumeSessionId`): the full first-turn context (rules, corrections, open tasks,
+   * Desk list, handover). The runner uses it instead of `briefDelta` when that session is not on this workstation, so a new
+   * session never starts with only the short delta.
+   */
+  briefFresh: z.string().optional(),
+  /**
+   * The conversation so far (oldest first, without the message this turn answers), rendered by `renderConversationHistory`
+   * with its trim rule. The runner puts it before the message only when it starts a new session (no `resumeSessionId`, or
+   * that session is not on this workstation); a resumed session already has it.
+   */
+  history: z.string().max(200_000).optional(),
   /** Order turns: the authorization the runner checks again (mark and hash) before it starts. */
   order: CeoOrderSpecSchema.optional(),
   /**
@@ -2713,6 +3266,21 @@ export const ChatStartSchema = msg('chat.start', {
 export const TokenRotatedSchema = msg('token.rotated', { token: z.string().min(1) });
 /** A browser started (or stopped) following the logs of a run environment: the runner sends `run.log` only meanwhile. */
 export const RunFollowSchema = msg('run.follow', { envId: z.uuid(), follow: z.boolean() });
+/**
+ * Owner-only copy addresses: the server asks the runner for one pipe to a copy's port. The runner checks that the
+ * environment is live and the port is its own, then dials back `/api/runner/copy-dial/<dialId>` (not through the queue:
+ * a dial that nobody answers in seconds is dropped, never sent again).
+ */
+export const CopyDialSchema = msg('copy.dial', {
+  dialId: z.uuid(),
+  envId: z.uuid(),
+  port: z.number().int().min(1).max(65535),
+});
+/** The runner would not or could not open the pipe. */
+export const CopyDialFailedSchema = msg('copy.dial.failed', {
+  dialId: z.uuid(),
+  reason: z.enum(['not_live', 'port_refused', 'connect_failed']),
+});
 export const ChatCancelSchema = msg('chat.cancel', { chatId: z.string() });
 export const CommandSchema = msg('command', {
   commandId: z.string(),
@@ -2762,6 +3330,22 @@ export const RelayResponseSchema = msg('relay.response', {
     .base64()
     .max(Math.ceil(RELAY_RESPONSE_MAX_BYTES / 3) * 4)
     .optional(),
+});
+
+/**
+ * Runner to server: a git host delivery arrived at a `github_webhook` integration. Only a wake-up: the server maps the
+ * repository name to its own configured repositories and lists their pull requests now; it never trusts the delivery's
+ * content (no number, head or range is taken from it).
+ */
+export const RelayForgeHintSchema = msg('relay.forge_hint', {
+  integrationId: z.uuid(),
+  provider: z.literal('github'),
+  event: z.enum(['pull_request', 'push', 'ping']),
+  /** `owner/name` exactly as the delivery says. */
+  repo: z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/),
+  /** push only: the branch (refs/heads/ stripped). */
+  branch: z.string().min(1).max(255).optional(),
+  deliveryId: z.string().max(80).optional(),
 });
 
 // ---------------------------------------------------------------- deploy commit probe
@@ -3070,6 +3654,9 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   OrgFoldersReportSchema,
   McpServersReportSchema,
   ToolchainsReportSchema,
+  PreflightReportMsgSchema,
+  ToolRequestSchema,
+  ToolsReportSchema,
   CapabilitiesReportSchema,
   PacksReportMsgSchema,
   ProjectCapabilitiesReportMsgSchema,
@@ -3096,6 +3683,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   RunReplayFailedMsgSchemaWire,
   ChatDeltaSchema,
   ChatActivitySchema,
+  ChatProfileSchema,
   RunUsageSchema,
   ChatDoneSchema,
   ChatErrorSchema,
@@ -3105,9 +3693,13 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   DeployProgressSchema,
   CiProgressSchema,
   PostMergeProgressSchema,
+  TestRunProgressSchema,
+  MergeCheckProgressSchema,
+  SuiteJobProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
+  RelayForgeHintSchema,
   RepoCommitProbeResultSchema,
   RepoCiReadResultSchema,
   CiLogFetchResultSchema,
@@ -3122,8 +3714,13 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageDirectReportSchema,
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
+  WorkstationOverrideLocalSchema,
+  InvolvementChoiceSchema,
   DevopsStateSchema,
+  SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
+  DiskStatusSchema,
+  CopyDialFailedSchema,
   AckSchema,
 ]);
 export type RunnerToServer = z.infer<typeof RunnerToServerSchema>;
@@ -3141,11 +3738,13 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   CommandSchema,
   TokenRotatedSchema,
   RunFollowSchema,
+  CopyDialSchema,
   RelayServeResultSchema,
   RelayRequestSchema,
   RepoCommitProbeSchema,
   RepoCiReadSchema,
   CiLogFetchSchema,
+  InvolvementChoiceResultSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,
@@ -3179,6 +3778,7 @@ export const RUNNER_ACKED_TYPES: ReadonlySet<string> = new Set<RunnerToServerTyp
   'chat.error',
   'command.result',
   'vault.conflict',
+  'tool.request',
   'run.plan.saved',
   'run.replay.failed',
   'integration.session',

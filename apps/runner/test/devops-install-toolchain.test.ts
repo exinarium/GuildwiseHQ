@@ -3,7 +3,12 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSy
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TreePins } from '../src/box/tool-box.ts';
-import { findPackageManager, runDependencyChange, type ToolGate } from '../src/devops/dependency-install.ts';
+import {
+  findPackageManager,
+  runDependencyChange,
+  type ToolGate,
+  vulnerablePackageManager,
+} from '../src/devops/dependency-install.ts';
 import { ensurePolicyKey } from '../src/policy/integrity.ts';
 import { type ExecOptions, type Executor, realExecutor } from '../src/toolchain/exec.ts';
 import { toolchainHash } from '../src/toolchain/registry.ts';
@@ -277,6 +282,92 @@ describe.skipIf(!bwrapOk)('PREREVIEW 1: the install runs the checked real path o
     expect(argv.slice(4, 6)).toEqual([realpathSync(nodeReal), n.npmCli]);
   });
 });
+
+describe('GHSA-jg5c-8mvg-5wph: the package manager found is checked before it runs', () => {
+  it('a vulnerable pnpm is refused naming 12.10.0; a safe or unknown one, and other tools, are not', () => {
+    const mk = (version: string | null): string => {
+      const d = realpathSync(tmp('aom-pm-'));
+      if (version) writeFileSync(join(d, 'package.json'), JSON.stringify({ name: 'pnpm', version }));
+      writeFileSync(join(d, 'pnpm'), '#!/bin/sh\n', { mode: 0o755 });
+      return join(d, 'pnpm');
+    };
+    const old = mk('12.8.1');
+    expect(vulnerablePackageManager('pnpm', old)).toBe(
+      `pnpm 12.8.1 has a known vulnerability (GHSA-jg5c-8mvg-5wph, pnpm 12.0.0 to 12.9.x); Guildwise needs 12.10.0 or newer (${old}): run aom toolchain ensure pnpm, or check the environment again on the Desk`,
+    );
+    expect(vulnerablePackageManager('pnpm', mk('12.30.1'))).toBeNull();
+    expect(vulnerablePackageManager('pnpm', mk(null))).toBeNull();
+    expect(vulnerablePackageManager('npm', old)).toBeNull();
+  });
+});
+
+describe.skipIf(!bwrapOk)(
+  'GHSA-jg5c-8mvg-5wph: `aom devops install pnpm` never runs a vulnerable pnpm',
+  () => {
+    /** A Guildwise tool folder with pnpm `version` (the native binary layout), linked into its bin. */
+    function toolFolderPnpm(version: string): { bin: string; real: string } {
+      const root = realpathSync(tmp('aom-tc-'));
+      const dir = join(root, 'pnpm', version);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'pnpm', version }));
+      writeFileSync(join(dir, 'pnpm'), '#!/bin/sh\n', { mode: 0o755 });
+      mkdirSync(join(root, 'bin'));
+      symlinkSync(join(dir, 'pnpm'), join(root, 'bin', 'pnpm'));
+      writeFileSync(join(root, 'bin', 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`, { mode: 0o755 });
+      return { bin: join(root, 'bin'), real: join(dir, 'pnpm') };
+    }
+
+    async function install(version: string) {
+      const t = toolFolderPnpm(version);
+      const dir = tmp('aom-ws-');
+      writeFileSync(join(dir, 'package.json'), '{"name":"toy","private":true}\n');
+      const calls: string[][] = [];
+      const exec: Executor = {
+        run: async (cmd, args, opts) => {
+          if (args.includes('--unshare-all')) return realExecutor.run(cmd, args, opts);
+          calls.push(args);
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
+      };
+      const r = await runDependencyChange({
+        dir,
+        repo: 'github.com/o/r',
+        change: { tool: 'pnpm', action: 'install', packages: [] },
+        exec,
+        scriptsAllowed: false,
+        runnerRoot: tmp(),
+        realHome: tmp(),
+        cacheRoot: tmp(),
+        tmpRoot: tmp(),
+        parentEnv: { PATH: '/nonexistent' },
+        toolchainDirs: [t.bin],
+        brewDirs: [],
+        toolGate: () => ({ waiting: [], treeOk: () => true, guardedRootOf: () => null }),
+      });
+      return { r, calls, t };
+    }
+
+    it('pnpm 12.8.1 is refused with the version Guildwise needs; nothing runs', async () => {
+      const { r, calls, t } = await install('12.8.1');
+      expect(r).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('Guildwise needs 12.10.0 or newer'),
+      });
+      expect((r as { error: string }).error).toContain(t.real);
+      expect((r as { error: string }).error).toContain('aom toolchain ensure pnpm');
+      expect(calls).toEqual([]);
+    });
+
+    it('the upgraded pnpm runs: its native binary directly (not through Node)', async () => {
+      const { calls, t } = await install('12.30.1');
+      expect(calls).toHaveLength(1);
+      const args = calls[0] as string[];
+      const argv = args.slice(args.indexOf('--') + 1);
+      expect(argv).toContain(t.real);
+      expect(argv[argv.indexOf(t.real) + 1]).toBe('install');
+    });
+  },
+);
 
 describe.skipIf(!bwrapOk)('a builder gets npm through DevOps once DevOps registered the toolchain', () => {
   let h: Harness | undefined;

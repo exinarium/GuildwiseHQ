@@ -26,6 +26,7 @@ import {
 import { withCardModel } from '../src/runner-gateway/brief.ts';
 import { act, appoint, graduate, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { designer, emptyScopeRole } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { seed } from './helpers/seed.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -34,6 +35,8 @@ let w: World;
 let r: FakeRunner;
 let shiftId: string;
 let ceoAgentId: string;
+// a custom role no harness runtime can confine (edit with an empty write scope): the refusal path of the runtime check
+const SCOPED_ROLE = 'scoped-ceo-auth';
 
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false', AOM_MOCK_UI: 'true' } });
@@ -41,6 +44,7 @@ beforeAll(async () => {
   await w.hire('Bea', 'builder', 'junior', { model: 'sonnet' });
   await w.hire('Dennis', 'tester', 'senior', { model: 'sonnet' });
   await w.hire('Grace', 'ba', 'senior', { model: 'sonnet' });
+  await designer(w).publish('roles', emptyScopeRole(SCOPED_ROLE));
   ceoAgentId = await appoint(w);
   await graduate(w);
   await wakeNow(w);
@@ -178,28 +182,52 @@ describe('card.raise_model', () => {
     const none = result(await act(r, shiftId, 'raise-model', codex, { key: 'rm-cx-0' }));
     expect(none.status).toBe('refused');
     expect(none.message).toMatch(/Codex|agent/);
-    // a role the Codex sandbox cannot confine (the tester drives a browser) is refused with the reason
-    const tester = await w.hire(`Tess${Math.random().toString(36).slice(2, 6)}`, 'tester', 'senior');
-    await q('UPDATE cards SET last_agent_id=$2 WHERE id=$1', [card.id, tester.id]);
+    // a role the Codex sandbox cannot confine (edit with an empty write scope) is refused with the reason
+    const scoped = await w.hire(`Sam${Math.random().toString(36).slice(2, 6)}`, SCOPED_ROLE, 'senior');
+    await q('UPDATE cards SET last_agent_id=$2 WHERE id=$1', [card.id, scoped.id]);
     const res = result(await act(r, shiftId, 'raise-model', codex, { key: 'rm-cx-1' }));
     expect(res.status).toBe('refused');
     expect(res.message).toMatch(/cannot run on Codex/);
     expect((await cardRow(card.id)).model_override).toBeNull();
+    // the tester runs on Codex (its write scope is held by the runner's commit guard)
+    const tester = await w.hire(`Tess${Math.random().toString(36).slice(2, 6)}`, 'tester', 'senior');
+    await q('UPDATE cards SET last_agent_id=$2 WHERE id=$1', [card.id, tester.id]);
+    const lifted = result(await act(r, shiftId, 'raise-model', codex, { key: 'rm-cx-2' }));
+    expect(lifted.status).toBe('executed');
+    expect((await cardRow(card.id)).model_override).toMatchObject({ model: 'gpt-6-luna', runtime: 'codex' });
+    await q(`UPDATE agents SET status='retired' WHERE id = ANY($1::uuid[])`, [[scoped.id, tester.id]]);
   });
 
   it('applies the same role check to the Gemini CLI and opencode, and lets a role they can confine through', async () => {
     const card = await w.card({ title: 'Gemini for whom?' });
-    const tester = await w.hire(`Tess${Math.random().toString(36).slice(2, 6)}`, 'tester', 'senior');
-    await q('UPDATE cards SET last_agent_id=$2 WHERE id=$1', [card.id, tester.id]);
-    for (const [runtime, model, name] of [
+    const scoped = await w.hire(`Sam${Math.random().toString(36).slice(2, 6)}`, SCOPED_ROLE, 'senior');
+    await q('UPDATE cards SET last_agent_id=$2 WHERE id=$1', [card.id, scoped.id]);
+    const runtimes = [
       ['gemini', 'gemini-2.5-pro', 'Gemini CLI'],
       ['opencode', 'openai/gpt-5', 'opencode'],
-    ] as const) {
+    ] as const;
+    for (const [runtime, model, name] of runtimes) {
       const res = result(
         await act(r, shiftId, 'raise-model', { card: card.ref, model, runtime }, { key: `rm-${runtime}` }),
       );
       expect(res.status).toBe('refused');
       expect(res.message).toContain(`cannot run on ${name}`);
+    }
+    // the tester runs on both (its own card: the CEO decides at most a few actions per card a day)
+    const testerCard = await w.card({ title: 'Gemini for the tester' });
+    const tester = await w.hire(`Tess${Math.random().toString(36).slice(2, 6)}`, 'tester', 'senior');
+    await q('UPDATE cards SET last_agent_id=$2 WHERE id=$1', [testerCard.id, tester.id]);
+    for (const [runtime, model] of runtimes) {
+      const res = result(
+        await act(
+          r,
+          shiftId,
+          'raise-model',
+          { card: testerCard.ref, model, runtime },
+          { key: `rm-${runtime}-tester` },
+        ),
+      );
+      expect(res.status).toBe('executed');
     }
     // a builder can run there (shell, edit, no browser)
     const builder = await w.hire(`Bob${Math.random().toString(36).slice(2, 6)}`, 'builder', 'senior');
@@ -225,7 +253,9 @@ describe('card.raise_model', () => {
       ),
     );
     expect(bedrock.status).toBe('executed');
-    await q(`UPDATE agents SET status='retired' WHERE id = $1`, [builder.id]);
+    await q(`UPDATE agents SET status='retired' WHERE id = ANY($1::uuid[])`, [
+      [builder.id, scoped.id, tester.id],
+    ]);
   });
 });
 
@@ -288,6 +318,38 @@ describe('stop-loss goes to the CEO', () => {
     const fourth = await raiseStopLoss(card.id);
     expect(fourth).toMatchObject({ routed_to: 'manager', triage: 'none', status: 'open' });
     expect(await deskIds()).toContain(fourth.id);
+  });
+
+  it('refuses the CEO answer and the CEO move on the 4th stop-loss; the owner can still answer it', async () => {
+    const card = await w.card({ title: 'Cap is hard' });
+    for (let i = 0; i < CEO_STOP_LOSS_ARBITRATIONS; i++) {
+      const item = await raiseStopLoss(card.id);
+      result(await act(r, shiftId, 'answer', { item: item.id, option: 'o1' }, { key: `hard-${i}` }));
+    }
+    const budgetBefore = await stopLossBudget(ctx().pool, await cardRow(card.id));
+    const fourth = await raiseStopLoss(card.id);
+    expect(fourth.status).toBe('open');
+    const ans = result(
+      await act(r, shiftId, 'answer', { item: fourth.id, option: 'o1' }, { key: 'hard-ans' }),
+    );
+    expect(ans.status).toBe('refused');
+    expect(JSON.stringify(ans)).toContain('only the owner can let it go on');
+    const mv = result(await act(r, shiftId, 'move', { card: card.ref, to: 'review' }, { key: 'hard-move' }));
+    expect(mv.status).toBe('refused');
+    const still = (await q(`SELECT status FROM desk_items WHERE id=$1`, [fourth.id]))[0]!;
+    expect(still.status).toBe('open');
+    expect(await ceoStopLossArbitrations(ctx().pool, card.id)).toBe(CEO_STOP_LOSS_ARBITRATIONS);
+    expect(await stopLossBudget(ctx().pool, await cardRow(card.id))).toEqual(budgetBefore);
+    // the owner decides: accepted, one more extension
+    await ok(
+      w.t.req('POST', `/api/desk/${fourth.id}/answer`, {
+        cookie: w.owner.cookie,
+        body: { answer: 'go on', optionId: 'o1' },
+      }),
+    );
+    expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [fourth.id]))[0]!.status).toBe('answered');
+    const after = await stopLossBudget(ctx().pool, await cardRow(card.id));
+    expect(after.buildPasses).toBe(budgetBefore.buildPasses + 1);
   });
 
   it('counts the CEO moving the card (which dismisses the stop-loss) as an arbitration: the 4th goes to the owner', async () => {

@@ -37,6 +37,7 @@ import * as grants from './grants.ts';
 import { GROUP_ID, type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
 import { groupDetail, groupsOf, type HeldGroupView } from './held-groups.ts';
 import { POLICY_KEY_FILE, sealMarkerFor } from './integrity.ts';
+import { MAINTENANCE_WORDS, maintenanceSince, switchMaintenance } from './maintenance.ts';
 import { PasskeyStore } from './passkey-store.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor } from './schema.ts';
 import { recordSharedDocker, type SharedDockerDeps, sharedDockerProbe } from './shared-docker.ts';
@@ -380,6 +381,44 @@ export function devopsRevoke(d: PolicyCliDeps, orgId: string): Policy {
   return p;
 }
 
+/** `guildwise-runner maintenance list`: the maintenance permission per organization on this computer. */
+export function maintenanceList(d: PolicyCliDeps): void {
+  const p = d.store.get();
+  const offers = d.offers?.() ?? [];
+  const on = Object.keys(p.devops.maintenance ?? {});
+  if (!offers.length && !on.length) {
+    d.out(`${MAINTENANCE_WORDS.title}: no organization is offered on this computer yet.`);
+    return;
+  }
+  for (const o of offers) {
+    const since = maintenanceSince(p, o.orgId);
+    d.out(
+      `${o.orgName}  organization ${o.orgId}  ${MAINTENANCE_WORDS.title}: ${since ? MAINTENANCE_WORDS.valueOn(since) : MAINTENANCE_WORDS.valueOff}`,
+    );
+  }
+  for (const org of on)
+    if (!offers.some((o) => o.orgId.toLowerCase() === org))
+      d.out(`organization ${org} (not offered by the server now)  ${MAINTENANCE_WORDS.title}: on`);
+}
+
+/** `guildwise-runner maintenance on|off <organization-id>`: the terminal is the runner user at this keyboard. */
+export function maintenanceSwitch(d: PolicyCliDeps, value: string, orgId: string): boolean {
+  if ((value !== 'on' && value !== 'off') || !UUID.test(orgId))
+    throw new Error(
+      'use: maintenance <on|off> <organization-id> (`guildwise-runner maintenance list` shows the ids)',
+    );
+  const on = value === 'on';
+  const { changed } = switchMaintenance(d.store, orgId, on, { method: 'cli' }, null, d.now ?? Date.now);
+  const org = d.offers?.().find((o) => o.orgId.toLowerCase() === orgId.toLowerCase())?.orgName ?? orgId;
+  if (!changed) d.out(`${MAINTENANCE_WORDS.title} for ${org} is already ${value}.`);
+  else if (on) {
+    d.out(`${MAINTENANCE_WORDS.title} for ${org}: on.`);
+    d.out(MAINTENANCE_WORDS.bounds(org));
+    d.out(MAINTENANCE_WORDS.off);
+  } else d.out(`${MAINTENANCE_WORDS.title} for ${org}: off. It stops at once.`);
+  return changed;
+}
+
 /** p8: `devops write-folders list`: the remembered write folders per organization and DevOps engineer. */
 export function writeFoldersList(d: PolicyCliDeps): void {
   const p = d.store.get();
@@ -672,6 +711,22 @@ export function registerPolicyCommands(
     .command('deny <id>')
     .description('refuse a held command')
     .action(run((id: string) => deny(make(), id)));
+
+  const maintenance = program
+    .command('maintenance')
+    .description('the maintenance permission per organization on this computer (off by default)');
+  maintenance
+    .command('list')
+    .description('whether the maintenance permission is on, per organization')
+    .action(run(() => maintenanceList(make())));
+  maintenance
+    .command('on <organization-id>')
+    .description('let DevOps do routine upkeep for that organization on this computer, every action logged')
+    .action(run((org: string) => maintenanceSwitch(make(), 'on', org)));
+  maintenance
+    .command('off <organization-id>')
+    .description('switch the maintenance permission off for that organization (at once)')
+    .action(run((org: string) => maintenanceSwitch(make(), 'off', org)));
 
   const devops = program.command('devops').description('local DevOps grants (R18-S)');
   devops

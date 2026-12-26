@@ -1,0 +1,2 @@
+===REVIEW-JSON===
+{"summary":"Adds a `setQuantity` function that sets the quantity of an existing cart line. It validates the quantity as a positive integer, the same check `addLine` uses. A test covers the success case and both failure cases. I found no defects.","findings":[]}

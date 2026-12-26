@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import {
   cardRow,
   DIFF_LARGE,
@@ -145,7 +146,7 @@ describe('BA finalize', () => {
     await ok(
       w.t.req('POST', `/api/desk/${item.id}/resolve`, {
         cookie: w.owner.cookie,
-        body: { resolution: 'approved' },
+        body: { resolution: 'approved', ...(await passkeyFor(w, item.id)) },
       }),
     );
     const cmd = await nextCommand(from);

@@ -1,93 +1,218 @@
-import { createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { CARD_ATTACHMENTS_DIR, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import {
+  CARD_ATTACHMENTS_DIR,
+  type ClaudeAccountInfo,
+  DEVOPS_BOX_BACKENDS,
+  devopsGuaranteeProblem,
+  isPathLimitedEdit,
+  MAIN_ACCOUNT,
+  pathLimitedEditRefusal,
+  type Usage,
+} from '@aom/shared';
 import { execa } from 'execa';
 import type { z } from 'zod';
 import { probeBwrap } from '../box/bwrap.ts';
-import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from '../box/config-dir.ts';
+import {
+  type BoxLevel,
+  boxConfigDir,
+  CLAUDE_BOX_RO_DIRS,
+  claudeBoxRoOverlays,
+  resetBoxConfigDir,
+  writeBoxSettings,
+} from '../box/config-dir.ts';
+import {
+  type BoxDockerGate,
+  boxGrantLines,
+  cardWorktreeRoots,
+  devopsGrantExtraDeny,
+  devopsGuardConfig,
+  guardFileFor,
+  isDevopsPrep,
+  type OpenedGrants,
+  type OpenedToolchainWrite,
+  openBoxGrants,
+  openOuterToolchainWrite,
+  PREP_WRITE_TEXT,
+  pathSpellings,
+  releasePrepBoxProblem,
+  startBoxDockerGate,
+  writeDevopsGuardFile,
+} from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
+import { type GrantContext, openNamedFolder } from '../box/folder-check.ts';
+import { guardCommandWords, writeStartupFreeShell } from '../box/guard-shell.ts';
 import {
-  type GrantContext,
-  type OpenedFolder,
-  openCheckedFolder,
-  openGrantFolder,
-  openNamedFolder,
-} from '../box/folder-check.ts';
-import { recordGrantFolder } from '../box/grant-record.ts';
-import {
+  type BedrockBoxAuth,
   type BoxPlanInput,
+  bedrockModelCredential,
+  bedrockRequestKeys,
+  bedrockSourceFailure,
   boundDirsOf,
+  boxedBackendEnv,
   boxedClaudeEnv,
   boxSandbox,
   boxWorkDirs,
+  gatewayModelCredential,
   MODEL_UPSTREAM,
   type ModelCredential,
+  type ModelProxyPlan,
   modelProxyPlan,
+  vertexModelCredential,
 } from '../box/launch.ts';
-import { launchMacBox, macBoxMissing } from '../box/macos-launch.ts';
+import {
+  launchMacBox,
+  launchMacScopedBox,
+  macBoxMissing,
+  macCeoReadBoxReads,
+  macGitPointers,
+  macHiddenReads,
+  probeMacScopedBox,
+} from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
+import { type BoxModelAudit, boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
-import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
+import { sealBoxEnv } from '../box/tool-pins.ts';
+import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL } from '../browser/mcp.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
+import { alwaysPathRefusal, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
 import {
-  alwaysPathRefusal,
-  classifyCommand,
-  deleteRootsFor,
-  type GuardConfig,
-  grantFolder,
-  pathSpellingReason,
-  realBase,
-} from '../devops/guard.ts';
-import type { ProviderStore } from '../direct/store.ts';
+  AwsCredentialError,
+  type AwsCredentialSource,
+  type AwsSourceDeps,
+  bedrockCredentialSource,
+} from '../direct/aws-credentials.ts';
+import { type FetchFn, GoogleTokenError, parseServiceAccount } from '../direct/google-sa.ts';
+import type { BackendConfig, ProviderStore } from '../direct/store.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
-import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { harnessMounts, realShellPath, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  scopedLauncherFor,
+} from '../sandbox/path-limited.ts';
+import { type WriteScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
+  backendModelAccess,
+  closeScopedConfigDir,
+  directModelAccess,
+  openScopedConfigDir,
+  type ScopedModelAccess,
+  scopedClaudeEnv,
+  scopedClaudeSandbox,
+} from './claude-scoped-box.ts';
+import {
   BRIDGE_PORT,
+  harnessTestServices,
   launchInHarnessSandbox,
   probeDevopsBox,
   probeHarnessSandbox,
   SHELL_DOMAINS,
 } from './harness-session.ts';
 
-/** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
-export function cardWorktreeRoots(worktrees: string): string[] {
-  const out: string[] = [];
-  try {
-    for (const p of readdirSync(worktrees, { withFileTypes: true }))
-      if (p.isDirectory())
-        for (const c of readdirSync(join(worktrees, p.name), { withFileTypes: true }))
-          if (c.isDirectory()) out.push(join(worktrees, p.name, c.name));
-  } catch {
-    // no worktrees yet
-  }
-  return out;
+/** Path-limited edit: can the runner's sandbox start here (bubblewrap, then the harness sandbox's own self-test)? */
+export function scopedBoxProbe(platform: NodeJS.Platform): { ok: boolean; reason: string } {
+  const b = probeBwrap();
+  return b.ok ? probeHarnessSandbox(platform) : { ok: false, reason: b.reason };
 }
+
+/** GWP-443: the backend part of a boxed session's environment (model pins only); the backend's credential never enters. */
+function boxedBackendSessionEnv(
+  env: Record<string, string>,
+  bk: { env: Record<string, string> },
+): Record<string, string> {
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  return boxedBackendEnv(bk.env);
+}
+
+/**
+ * Cloud credential variables that never enter a box (GWP-521, GWP-522 for Google; defence in depth: none is ever put there).
+ * `AWS_CONTAINER_*` by prefix.
+ */
+const BOX_CLOUD_CREDENTIAL_ENV = [
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'AWS_PROFILE',
+  'AWS_DEFAULT_PROFILE',
+  'AWS_ROLE_ARN',
+  'AWS_ROLE_SESSION_NAME',
+  'AWS_SHARED_CREDENTIALS_FILE',
+  'AWS_CONFIG_FILE',
+  'AWS_WEB_IDENTITY_TOKEN_FILE',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'GOOGLE_OAUTH_ACCESS_TOKEN',
+  'CLOUDSDK_AUTH_ACCESS_TOKEN',
+  'CLOUDSDK_AUTH_ACCESS_TOKEN_FILE',
+  'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE',
+];
+
+/**
+ * The environment of a boxed Claude Code (the Linux and the macOS box alike): the command's, the model through the route
+ * (`boxedClaudeEnv`), `extra` (the Docker gatekeeper), no Claude credential, a backend session's model pins, the plan's own
+ * variables last, and no cloud credential whatever came before.
+ */
+export function boxedModelEnv(
+  cmdEnv: Record<string, string>,
+  plan: ModelProxyPlan,
+  port: number,
+  bk?: { env: Record<string, string> },
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const env: Record<string, string> = { ...cmdEnv, ...boxedClaudeEnv(plan, port), ...extra };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  if (bk) Object.assign(env, boxedBackendSessionEnv(env, bk));
+  Object.assign(env, plan.env);
+  for (const k of Object.keys(env))
+    if (BOX_CLOUD_CREDENTIAL_ENV.includes(k) || k.startsWith('AWS_CONTAINER_')) delete env[k];
+  return env;
+}
+
+/** GWP-443: the refusal of a DevOps session on a backend model that would not run in the runner-built box. */
+export const devopsBackendUnboxed = (what: string): string =>
+  devopsGuaranteeProblem(
+    ['approval', 'worktrees', 'grants'],
+    `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
+  );
+
+export { ceoReadBoxFallback } from './ceo-read-box.ts';
+
+import { ceoReadBoxFallback, isCeoReadBoxShift } from './ceo-read-box.ts';
+
+/** The agent a box is judged for (its model picks the credential the proxy carries). */
+type BoxAgent = { model: string; orgId?: string; account?: string };
+
+type BackendSession = NonNullable<ReturnType<ClaudeCodeAdapter['backendSession']>>;
+
+/** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
+export { cardWorktreeRoots } from '../box/devops-launch.ts';
 
 /** The fallback message (S10): this computer has no credential the model proxy can carry for boxed DevOps work. */
 export const NEEDS_API_KEY =
@@ -103,6 +228,7 @@ import {
   userNugetPackages,
 } from '../sandbox/sandbox.ts';
 import { SHIFT_ENV_POINTER, sessionEnvDirOf } from '../session/shift-credential.ts';
+import { copySessionTranscript } from '../sessions/registry.ts';
 import { selfCommand } from '../shims.ts';
 import { detectionRoots } from '../toolchain/registry.ts';
 import { versionAtLeast } from '../toolchain/version.ts';
@@ -128,6 +254,7 @@ import {
 } from './claude-backend.ts';
 import {
   agentEnv,
+  buildCeoReadBoxSettings,
   buildCeoSettings,
   buildChatSettings,
   buildDevopsBoxSettings,
@@ -136,6 +263,7 @@ import {
   buildShiftSettings,
   type ClaudePolicyContext,
   type ClaudeSettings,
+  consultShiftSettings,
   DEPLOY_ASK_ALLOW,
   DEVOPS_INHERITED_ENV,
   forRunnerBox,
@@ -289,6 +417,22 @@ export function hookPrefix(configDir: string, env: Record<string, string | undef
   const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
   const file = env[SHIFT_ENV_POINTER];
   return `cd ${quote(configDir)} && ${file ? `${SHIFT_ENV_POINTER}=${quote(file)} ` : ''}`;
+}
+
+/**
+ * The typed browser tool's `mcp.json` entry (docs/RUNNER.md "Typed tool"): the runner's own `aom browser-mcp`, started by
+ * Claude Code like the guard hooks (`hookPrefix`: the config dir and the session env file's path). Never the shift token:
+ * only the env file's path is written, and the file is the session's 0600 one.
+ */
+export function browserMcpServerEntry(
+  configDir: string,
+  env: Record<string, string | undefined>,
+): Record<string, { command: string; args: string[] }> {
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  const aom = [...selfCommand('aom'), 'browser-mcp'].map(quote).join(' ');
+  return {
+    [BROWSER_MCP_SERVER]: { command: '/bin/sh', args: ['-c', `${hookPrefix(configDir, env)}exec ${aom}`] },
+  };
 }
 
 /**
@@ -452,6 +596,17 @@ export function instructionArgs(
   else if (versionAtLeast(cliVersion, SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION))
     args.push('--system-prompt-snapshot', 'off');
   return args;
+}
+
+/**
+ * A backend session's `--model` (GWP-560): the backend's own model id (`bedrock:<id>` and `vertex:<id>` give `<id>`), never
+ * the prefixed name, which Bedrock and Vertex AI do not know. Unchanged without a backend session.
+ */
+export function withBackendModel<T extends { agent: { model: string } }>(
+  input: T,
+  bk?: { model: string },
+): T {
+  return bk ? { ...input, agent: { ...input.agent, model: bk.model } } : input;
 }
 
 /** The exact argv/env of docs/ARCHITECTURE.md section 12.2. Pure; unit tested. */
@@ -704,43 +859,12 @@ export function accountClaudeConfig(base: ClaudeConfig, credential: AccountCrede
 /** `RuntimeInfoSchema.accounts` allows 20. */
 const MAX_REPORTED_ACCOUNTS = 20;
 
-/** The folder of the per-session DevOps guard files inside an agent's config dir. */
-export const GUARD_DIR = 'devops-guard';
-/** Guard files older than this are removed when a new one is written (a running session has a fresh file). */
-const GUARD_FILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-/** The guard file of one session: no two sessions of an agent share one (`kind` is 'shift' or 'chat'). */
-export function guardFileFor(configDir: string, kind: 'shift' | 'chat', sessionRef: string): string {
-  const safe = /^[A-Za-z0-9-]{1,80}$/.test(sessionRef)
-    ? sessionRef
-    : createHash('sha256').update(sessionRef).digest('hex').slice(0, 32);
-  return join(configDir, GUARD_DIR, `${kind}-${safe}.json`);
-}
-
-/** Removes guard files (and the legacy shared `devops-guard.json`) that are over a day old. Never throws. */
-function pruneGuardFiles(configDir: string, now: number = Date.now()): void {
-  const old = (f: string): boolean => {
-    try {
-      return now - statSync(f).mtimeMs > GUARD_FILE_MAX_AGE_MS;
-    } catch {
-      return false;
-    }
-  };
-  try {
-    const legacy = join(configDir, 'devops-guard.json');
-    if (old(legacy)) rmSync(legacy, { force: true });
-    const folder = join(configDir, GUARD_DIR);
-    for (const name of readdirSync(folder)) {
-      const f = join(folder, name);
-      if (name.endsWith('.json') && old(f)) rmSync(f, { force: true });
-    }
-  } catch {
-    // a prune that fails must not stop a start
-  }
-}
+export { GUARD_DIR, guardFileFor } from '../box/devops-launch.ts';
 
 export class ClaudeCodeAdapter implements RuntimeAdapter {
   readonly id = 'claude-code';
+  /** Serves the typed browser tool when the supervisor asks (`ShiftStartInput.browserMcp`). */
+  readonly browserMcp = true as const;
 
   constructor(
     private readonly cfg: ClaudeConfig,
@@ -772,12 +896,43 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       providers?: ProviderStore;
       /** Test hook (runner-bare-bin [A11]): the model upstream of the boxes' route (a fake API on 127.0.0.1). */
       modelUpstream?: string;
-      /** Test hook: the boxes' egress proxy may reach loopback (the fake API). Never passed by registry.ts. */
-      proxyTest?: { allowPrivate: true; resolve?: (host: string) => Promise<string> };
+      /**
+       * Test hook: the boxes' egress proxy may reach loopback (the fake API), and `onDeny` sees each refusal as it happens.
+       * Never passed by registry.ts.
+       */
+      proxyTest?: {
+        allowPrivate: true;
+        resolve?: (host: string) => Promise<string>;
+        onDeny?: (host: string) => void;
+      };
       /** Test hook (B6): what each boxed model request used, refused or stripped; it never changes the verdict. */
       modelCapture?: ModelCapture;
       /** Test hook (gate-fixes-3 B-1): runs right after the outer box's writer entry is added, before the pins are read. */
       afterToolchainWriter?: () => void;
+      /** Test hook: the sandbox probe of a path-limited session (default: bubblewrap and the harness sandbox). */
+      scopedProbe?: () => { ok: boolean; reason: string };
+      /** Test hook: the checked Claude Code binary of a path-limited session (default: `boxedBin`). Never passed by registry.ts. */
+      scopedBin?: () => { path: string; real: string };
+      /** Test hook: the harness launch of a path-limited session (default: `launchInHarnessSandbox`). */
+      launch?: typeof launchInHarnessSandbox;
+      /** Test hook: the Seatbelt probe of a path-limited session on macOS (default: `probeMacScopedBox`). */
+      seatbeltProbe?: () => { ok: boolean; reason: string };
+      /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
+      macLaunch?: typeof launchMacScopedBox;
+      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, the real sandbox-exec). Never passed by registry.ts. */
+      macBoxMissing?: () => string | null;
+      /**
+       * Test hook (GWP-522): the fetch a boxed Vertex route mints its access token with, and a token endpoint other than Google's
+       * (a fake on 127.0.0.1). Never passed by registry.ts.
+       */
+      googleToken?: { fetch: FetchFn; allowTokenUri?: boolean; now?: () => number };
+      /** Test hook (GWP-560): the header a boxed Bedrock route takes its bearer in (default `BEDROCK_BOX_AUTH`). Never passed by registry.ts. */
+      bedrockAuth?: BedrockBoxAuth;
+      /**
+       * Test hook (GWP-561): how a Bedrock profile or role source gets its keys (a fake AWS CLI, a fake STS on 127.0.0.1, a
+       * clock). Never passed by registry.ts.
+       */
+      awsCredentials?: Omit<AwsSourceDeps, 'sessionRef'>;
     } = {},
   ) {
     this.registry =
@@ -804,6 +959,18 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return a;
   }
 
+  /**
+   * GWP-462: a plain Claude model on the main account of a workstation with no Claude sign-in at all fails here, before
+   * `claude` is spawned, with a clear reason, instead of Claude's own "Not logged in · Please run /login".
+   */
+  assertClaudeSignIn(bk: unknown, account: ClaudeAccount): void {
+    // positive evidence only: a configured token or key, one in the environment, an apiKeyHelper or the machine login
+    if (bk || !account.main || account.mainHoldsCredential()) return;
+    throw new Error(
+      'claude_not_signed_in: this workstation has no Claude sign-in; sign in, or turn on "Run every agent on this workstation on one backend and model" under Workstations',
+    );
+  }
+
   /** The command inside the main-clone shield when it applies (sandbox/main-clone-shield.ts); DevOps outside a box is never shielded. */
   private shielded<C extends { bin: string; args: string[] }>(
     cmd: C,
@@ -813,6 +980,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (devops) return Promise.resolve(cmd);
     return shieldCommand(cmd, {
       gitDirs: gitDirsOf(cwd),
+      cwd,
       mainCloneShield: this.cfg.mainCloneShield,
       sandboxMode: this.cfg.sandbox,
     });
@@ -879,10 +1047,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * quiet-approvals [B2] (fail closed): a DevOps request inside the box needs the OS sandbox this platform provides,
    * whatever the runner's sandbox mode says; otherwise it does not start (the runner holds it as `devops.task`).
    */
-  boxMissing(): string | null {
+  boxMissing(agent?: BoxAgent): string | null {
     // macOS: the boxes are Seatbelt profiles applied by the runner (S5)
     if (this.host.platform === 'darwin')
-      return macBoxMissing() ?? (this.modelCredential() ? null : NEEDS_API_KEY);
+      return (this.host.macBoxMissing ?? macBoxMissing)() ?? this.boxModelMissing(agent);
     const missing = sandboxMissing(this.host.platform, this.host.pathVar);
     if (missing) return missing;
     const bw = probeBwrap();
@@ -892,11 +1060,32 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // gate-fixes-5 (S5): the DevOps box itself, with its read-only root (also the CEO full-power turn)
     const db = probeDevopsBox(this.host.platform);
     if (!db.ok) return db.reason;
-    return this.modelCredential() ? null : NEEDS_API_KEY;
+    return this.boxModelMissing(agent);
   }
 
-  private assertBox(): void {
-    const missing = this.boxMissing();
+  /**
+   * GWP-443: the model the box's proxy can carry for this agent: a backend model needs that backend set up here (a gateway
+   * today; the others name the guarantees), any other model this computer's Claude credential.
+   */
+  private boxModelMissing(agent?: BoxAgent): string | null {
+    const b = agent ? backendOfModel(agent.model) : null;
+    if (!b) return this.modelCredential() ? null : NEEDS_API_KEY;
+    if (!DEVOPS_BOX_BACKENDS.includes(b.backend))
+      return `the safety box cannot carry a ${b.backend} credential yet (it never enters the box)`;
+    // an ARN (an application inference profile) has a `/` the route's path check refuses
+    if (b.backend === 'bedrock' && b.model.includes('/'))
+      return 'the safety box carries Bedrock model and inference profile ids, not ARNs, for now';
+    const cfg = this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account);
+    if (!cfg)
+      return `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
+    // GWP-522: checked offline (no token is minted before routing)
+    if (b.backend === 'vertex' && !parseServiceAccount(cfg.fields.serviceAccountJson))
+      return 'the Vertex AI service account key on this workstation cannot be used';
+    return null;
+  }
+
+  private assertBox(agent?: BoxAgent): void {
+    const missing = this.boxMissing(agent);
     if (missing) throw new Error(`the safety box for DevOps cannot start on this computer: ${missing}`);
   }
 
@@ -1030,17 +1219,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   ): { command: string; file: string; cfg: GuardConfig } | undefined {
     const cfg = this.guardConfigFor(guard, kind, sandbox, dockerRoute, toolchainWrite, grants);
     if (!cfg) return undefined;
-    const file = guardFileFor(configDir, kind, cfg.sessionRef);
-    pruneGuardFiles(configDir);
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+    const file = writeDevopsGuardFile(configDir, cfg, kind);
     return { command: this.guardCommand(), file, cfg };
   }
 
-  /** The hook command of the DevOps guard. */
+  /** The hook command of the DevOps guard (GWP-665: started without the variables that make node load other code). */
   private guardCommand(): string {
     const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
-    return `${[...selfCommand('aom'), 'devops-guard'].map(quote).join(' ')}`;
+    return guardCommandWords(selfCommand('aom')).map(quote).join(' ');
   }
 
   /** gate-fixes-5: the DevOps guard's configuration (pure: nothing is written). See `devopsGuard`. */
@@ -1052,69 +1238,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     toolchainWrite?: ToolchainWrite | null,
     grants?: { dirs: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
   ): GuardConfig | undefined {
-    if (!guard || !this.paths) return undefined;
-    // the guard's Docker bit can only lower the access: it is on only where a socket will be there
-    const access = guard.access
-      ? {
-          ...guard.access,
-          allowDocker:
-            guard.access.allowDocker &&
-            (dockerRoute === undefined || (dockerRoute.kind === 'outer' && dockerRoute.docker)),
-        }
-      : undefined;
-    // T10: where the session writes without the paths switch; with installs on, also the toolchain folders
-    const writeRoots = [
-      ...(sandbox ? [sandbox.home, sandbox.scratch, sandbox.tmp] : []),
-      tmpdir(),
-      '/tmp',
-      '/var/tmp',
-      // gate-fixes-3 (N3): the outer box never binds the detection roots writable, so its guard does not offer them
-      ...(guard.access?.allowInstall && dockerRoute?.kind !== 'outer' ? detectionRoots(this.realHome()) : []),
-      ...(toolchainWrite ? this.spellings(toolchainWrite.dir) : []),
-      // gate-fixes-6: every folder the box opened read-write, once or Always (the fds of the bind plan, nothing else)
-      ...(grants?.dirs ?? []).flatMap((g) => this.spellings(g)),
-    ];
-    const cfg: GuardConfig = {
-      sessionRef: guard.sessionRef,
+    return devopsGuardConfig({
+      paths: this.paths,
+      realHome: this.realHome(),
+      guard,
       kind,
-      deleteRoots: deleteRootsFor(this.paths.root),
-      home: this.realHome(),
-      protectedBranches: guard.protectedBranches ?? [],
-      approvedCommands: guard.approvedCommands ?? [],
-      ...(guard.readOnlyScan ? { readOnlyScan: true } : {}),
-      ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
-      frozenBranches: guard.frozenBranches ?? [],
-      ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
-      ...(guard.identityEmail ? { identityEmail: guard.identityEmail } : {}),
-      // uat-runner-fixes-3 finding 2: never a write or commit in a card worktree (runner configuration, not the prompt)
-      cardWorktreesRoot: this.paths.worktrees,
-      ...(guard.installScriptsOff ? { installScriptsOff: true } : {}),
-      // T2: the shell never touches the local approval settings, and runs only the read-only runner CLI verbs
-      policyRoot: localPolicyDir(),
-      ...(access ? { access, writeRoots } : {}),
-      ...(dockerRoute?.kind === 'outer' ? { dockerSwitchOnly: true } : {}),
-      ...(guard.dockerUnavailable ? { dockerUnavailable: guard.dockerUnavailable } : {}),
-      ...(toolchainWrite
-        ? {
-            toolchainWrite: {
-              roots: this.spellings(toolchainWrite.root),
-              dirs: this.spellings(toolchainWrite.dir),
-              pinned: toolchainWrite.pinned.flatMap((p) => this.spellings(p)),
-            },
-          }
-        : {}),
-      secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(this.paths?.root ?? '', d)),
-      auditFile: join(this.paths.logs, 'devops-audit.jsonl'),
-      ...(grants
-        ? {
-            pathGrant: {
-              ...grants.pathGrant,
-              ...(grants.dirs.length ? { granted: grants.dirs.flatMap((g) => this.spellings(g)) } : {}),
-            },
-          }
-        : {}),
-    };
-    return cfg;
+      ...(sandbox ? { sandbox } : {}),
+      ...(dockerRoute ? { dockerRoute } : {}),
+      ...(toolchainWrite !== undefined ? { toolchainWrite } : {}),
+      ...(grants ? { grants } : {}),
+    });
   }
 
   /**
@@ -1122,19 +1255,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * own install (both spellings).
    */
   private grantExtraDeny(): string[] {
-    const out = new Set<string>();
-    try {
-      out.add(dirname(dirname(realpathSync(process.execPath))));
-    } catch {
-      /* no node path */
-    }
-    const script = selfCommand('aom').at(-1);
-    if (script) {
-      const d = dirname(script);
-      // a source checkout runs src/aom/aom-cli.ts: its install is the package folder
-      out.add(d.endsWith(`${'/'}src${'/'}aom`) ? dirname(dirname(d)) : d);
-    }
-    return [...out].flatMap((p) => [p, realBase(p)]).filter((p, i, a) => a.indexOf(p) === i);
+    return devopsGrantExtraDeny();
   }
 
   /**
@@ -1149,80 +1270,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     cfg: GuardConfig | undefined,
     ctx: GrantContext,
     alwaysPaths: readonly string[] = input.devopsGuard?.access?.allowedPaths ?? [],
-  ): {
-    once: Array<OpenedFolder & { writable: boolean }>;
-    always: Array<OpenedFolder & { writable: boolean }>;
-    refused: Array<{ g: string; reason: string }>;
-    existed: string[];
-  } {
-    const MAX_GRANTS = 16;
-    const once: string[] = [];
-    const derive: GuardConfig | undefined = cfg
-      ? { ...cfg, approvedCommands: [], writeRoots: [...(cfg.writeRoots ?? [])] }
-      : undefined;
-    for (const c of derive ? (input.devopsGuard?.approvedCommands ?? []) : []) {
-      if (!derive) break;
-      for (let i = 0; i < 8; i++) {
-        let v: ReturnType<typeof classifyCommand>;
-        try {
-          v = classifyCommand(c, derive, input.cwd, {});
-        } catch {
-          break;
-        }
-        if (v.decision !== 'refused' || v.rule !== 'paths' || !v.target) break;
-        const g = grantFolder(v.target, !!v.targetIsDir);
-        if (once.includes(g)) break;
-        once.push(g);
-        derive.writeRoots?.push(g);
-      }
-    }
-    // p3 card 8: the `--write` folders of a locally approved outside run (outer box only: `cfg` is its guard config)
-    for (const w of cfg ? (input.onceWriteFolders ?? []) : []) {
-      if (!isAbsolute(w)) continue;
-      const g = resolve(w);
-      if (!once.includes(g)) once.push(g);
-    }
-    const always = alwaysPaths.filter((p) => isAbsolute(p)).map((p) => resolve(p));
-    const inside = (c: string, p: string) => c === p || c.startsWith(`${p}/`);
-    const all = [...new Set([...always, ...once])].sort((a, b) => a.length - b.length);
-    const picked: string[] = [];
-    for (const g of all) if (!picked.some((p) => inside(g, p))) picked.push(g);
-    const out = {
-      once: [] as Array<OpenedFolder & { writable: boolean }>,
-      always: [] as Array<OpenedFolder & { writable: boolean }>,
-      refused: [] as Array<{ g: string; reason: string }>,
-      existed: [] as string[],
-    };
-    for (const [i, g] of picked.entries()) {
-      if (i >= MAX_GRANTS) {
-        out.refused.push({ g, reason: `more than ${MAX_GRANTS} folders in one request` });
-        continue;
-      }
-      const existed = existsSync(g);
-      const r = openGrantFolder(g, ctx);
-      if (!r.ok) {
-        out.refused.push({ g, reason: r.reason });
-        process.stderr.write(`WARN DevOps box: ${r.reason}\n`);
-        continue;
-      }
-      // review 22-3: recorded before the box can write it; a folder that cannot be recorded is not opened
-      if (this.paths) {
-        try {
-          recordGrantFolder(this.paths.root, r.folder.real);
-        } catch (err) {
-          r.folder.close();
-          out.refused.push({ g, reason: `could not record the folder (${String(err)})` });
-          continue;
-        }
-      }
-      if (existed) out.existed.push(g);
-      // an Always folder covering a once folder makes it Always
-      (always.some((a) => inside(g, a) || inside(a, g)) ? out.always : out.once).push({
-        ...r.folder,
-        writable: true,
-      });
-    }
-    return out;
+  ): OpenedGrants {
+    return openBoxGrants(input, cfg, ctx, alwaysPaths, this.paths?.root);
   }
 
   /**
@@ -1271,22 +1320,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   /** gate-fixes-5: the runner's lines on the write grants, added to the session's instructions. */
-  private grantLines(
-    g: ReturnType<ClaudeCodeAdapter['openGrants']> | undefined,
-    boxHome: string,
-    unavailable?: string,
-  ): string {
-    const lines: string[] = [
-      `- In this box \`~\` and $HOME are your private box home (${boxHome}), not ${this.realHome()}: write outside the box only by the full path, and never report a write through \`~\` as done. /tmp is private to this shift and does not persist (it is gone when the shift ends); /var/tmp cannot be written here. Everything outside the folders listed here is read-only.`,
-    ];
-    if (unavailable)
-      lines.push(`- Writing outside the box: ${unavailable}; such writes fail, never report them as done.`);
-    for (const f of [...(g?.always ?? []), ...(g?.once ?? [])])
-      lines.push(`- On the real disk for this request: ${f.real} (write it by its full path).`);
-    for (const r of g?.refused ?? [])
-      lines.push(`- Not opened: ${r.g}: ${r.reason}. Writes there fail; never report them as done.`);
-    for (const e of g?.existed ?? []) lines.push(`- ${e} exists already: use \`mkdir -p\`, not \`mkdir\`.`);
-    return `\n\n## Writing on this computer (from the runner)\n${lines.join('\n')}\n`;
+  private grantLines(g: OpenedGrants | undefined, boxHome: string, unavailable?: string): string {
+    return boxGrantLines(g, boxHome, this.realHome(), unavailable);
   }
 
   /**
@@ -1294,90 +1329,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * and under the home the guard resolves `~` with.
    */
   private spellings(p: string): string[] {
-    const out = new Set([resolve(p)]);
-    try {
-      out.add(realpathSync(p));
-    } catch {
-      /* not there yet */
-    }
-    const rel = relative(accountHome(), p);
-    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) out.add(join(this.realHome(), rel));
-    return [...out];
-  }
-
-  /**
-   * gate-fixes-3 (c, B1, S4, S6): the outer box's toolchain write, Linux only. Makes `<tcRoot>` (recursively) and
-   * `<tcRoot>/devops` (never recursively), checks both are real folders owned by this account and not group- or
-   * other-writable, and opens by checked fd, in bind order:
-   * 1. `devops` read-write;
-   * 2. each `devops/<tool>` that holds a pinned version, read-write on itself (a mount point: it cannot be renamed);
-   * 3. each pinned `devops/<tool>/<version>` read-only (a mount point: it cannot be renamed, deleted or written).
-   * Any refusal drops the whole grant (fail closed) and returns null.
-   */
-  private openToolchainWrite(
-    tw: ToolchainWrite | null | undefined,
-    nl: { home: string; policyRoot: string; worktrees: string; runnerRoot: string },
-  ): { write: ToolchainWrite; folders: Array<OpenedFolder & { writable: boolean }> } | null {
-    if (!tw || (this.host.platform ?? process.platform) !== 'linux') return null;
-    const folders: Array<OpenedFolder & { writable: boolean }> = [];
-    const fail = (why: string): null => {
-      for (const f of folders.splice(0)) f.close();
-      process.stderr.write(`WARN DevOps box: no write in the tool folder: ${why}\n`);
-      return null;
-    };
-    const uid = process.geteuid?.();
-    const checkDir = (p: string): string | null => {
-      try {
-        const st = lstatSync(p);
-        if (!st.isDirectory()) return `${p} is not a real folder`;
-        if (uid !== undefined && st.uid !== uid) return `${p} belongs to another account`;
-        if ((st.mode & 0o022) !== 0) return `${p} is writable by others`;
-        return null;
-      } catch {
-        return `${p} cannot be checked`;
-      }
-    };
-    try {
-      mkdirSync(tw.root, { recursive: true, mode: 0o700 });
-      try {
-        mkdirSync(tw.dir, { mode: 0o700 });
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      }
-    } catch (err) {
-      return fail(String(err));
-    }
-    const why = checkDir(tw.root) ?? checkDir(tw.dir);
-    if (why) return fail(why);
-    let realRoot: string;
-    try {
-      realRoot = realpathSync(tw.root);
-    } catch {
-      return fail(`${tw.root} cannot be resolved`);
-    }
-    const open = (p: string, writable: boolean): string | null => {
-      const want = join(realRoot, relative(tw.root, p));
-      const bad = checkDir(p);
-      if (bad) return bad;
-      const r = openCheckedFolder(p, [realRoot], nl);
-      if (!r.ok) return r.reason;
-      if (r.folder.real !== want) {
-        r.folder.close();
-        return `${p} is really ${r.folder.real}`;
-      }
-      folders.push({ ...r.folder, writable });
-      return null;
-    };
-    const pinned = [...new Set(tw.pinned.map((p) => resolve(p)))].filter(
-      (p) => dirname(dirname(p)) === resolve(tw.dir),
-    );
-    const tools = [...new Set(pinned.map((p) => dirname(p)))];
-    const firstErr =
-      open(tw.dir, true) ??
-      tools.reduce<string | null>((e, t) => e ?? (existsSync(t) ? open(t, true) : null), null) ??
-      pinned.reduce<string | null>((e, p) => e ?? (existsSync(p) ? open(p, false) : null), null);
-    if (firstErr) return fail(firstErr);
-    return { write: { ...tw, pinned }, folders };
+    return pathSpellings(p, this.realHome());
   }
 
   /** A start that failed after the guard file was written leaves nothing behind. */
@@ -1653,17 +1605,29 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * the backend is not set up here. The credential reaches only this agent's claude process.
    */
   private backendSession(
-    agent: { model: string; roleKey: string; isDevops?: boolean },
+    agent: {
+      model: string;
+      roleKey: string;
+      isDevops?: boolean;
+      workstationOverride?: { backend: string; model: string } | undefined;
+    },
     sessionRef: string,
     orgId?: string,
     /** The project's account for this backend (S-A): a named account of this workstation, or `org`. Absent: main. */
     account?: string,
+    /**
+     * GWP-522: a session in the runner-built box. Its Vertex key is never written to a file: the box's model route mints the
+     * access token from `config` in runner memory.
+     */
+    o: { boxed?: boolean } = {},
   ):
     | {
         model: string;
         backend: NonNullable<ReturnType<typeof backendOfModel>>['backend'];
         source: 'org' | 'workstation';
         env: Record<string, string>;
+        /** The credential at session start (the region and endpoint of a boxed Bedrock route come from it). */
+        config: BackendConfig;
         cleanup: () => void;
       }
     | undefined {
@@ -1679,7 +1643,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers (or ask an Owner or Admin to share the organization's)`,
       );
     let vertexKeyFile: string | undefined;
-    if (b.backend === 'vertex')
+    if (b.backend === 'vertex' && !o.boxed)
       vertexKeyFile = writeVertexKey(
         this.paths?.secrets ?? join(homedir(), '.aom-runner', 'secrets'),
         sessionRef,
@@ -1690,8 +1654,102 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       backend: b.backend,
       source: cred.source,
       env: backendProcessEnv(cred, b.model, vertexKeyFile ? { vertexKeyFile } : {}),
+      config: cred,
       cleanup: () => removeVertexKey(vertexKeyFile),
     };
+  }
+
+  /**
+   * GWP-443: the credential the box's model proxy adds (never put into the box): the backend's for a backend model (a gateway
+   * today), else this computer's Claude credential. A backend the box cannot carry is refused, naming the guarantees.
+   */
+  private boxCredential(input: ShiftStartInput, bk?: BackendSession): ModelCredential {
+    if (bk) {
+      // GWP-521: the key material is read again from the store for each request (temporary credentials); GWP-561: a profile
+      // or role source gets and renews its keys in runner memory, per session
+      if (bk.backend === 'bedrock')
+        return bedrockModelCredential(
+          bk.config,
+          bk.model,
+          () => this.host.providers?.getBackend('bedrock', input.orgId, input.account),
+          this.bedrockSource(bk.config, input.shiftId, 'could not start the DevOps box on Bedrock'),
+        );
+      // GWP-522: the access token is minted and refreshed from the service account in runner memory, per session
+      if (bk.backend === 'vertex') {
+        const g = this.host.googleToken;
+        return vertexModelCredential(bk.config, bk.model, g?.fetch ?? ((url, init) => fetch(url, init)), {
+          ...(g?.allowTokenUri ? { allowTokenUri: true } : {}),
+          ...(g?.now ? { now: g.now } : {}),
+        });
+      }
+      const gw = bk.backend === 'gateway' ? gatewayModelCredential(bk.env, bk.source) : null;
+      if (!gw)
+        throw new Error(
+          `runtime_role_refused: ${devopsGuaranteeProblem(['approval', 'worktrees', 'grants'], `the runner's safety box cannot carry a ${bk.backend} credential yet, and it never enters the box: use a Claude model or a gateway`)}`,
+        );
+      return gw;
+    }
+    const cred = this.modelCredential(input.account);
+    if (!cred) throw new Error(NEEDS_API_KEY);
+    return cred;
+  }
+
+  /**
+   * GWP-522: `boxCredential`, with a Vertex access token minted once before the box starts, so a refused or unreachable key
+   * fails the start with a clear reason (fail closed) instead of every model call.
+   */
+  private async boxCredentialReady(input: ShiftStartInput, bk?: BackendSession): Promise<ModelCredential> {
+    const cred = this.boxCredential(input, bk);
+    if (cred.kind === 'vertex')
+      try {
+        await cred.tokens.token();
+      } catch (err) {
+        const why = err instanceof GoogleTokenError ? err.message : 'the access token could not be minted';
+        throw new Error(`could not start the DevOps box on Vertex AI: ${why}`);
+      }
+    // GWP-561: a profile or role source gets its first keys before the box starts (an expired SSO login fails the start)
+    if (cred.kind === 'bedrock' && cred.renewing)
+      try {
+        await bedrockRequestKeys(cred);
+      } catch (err) {
+        throw new Error(`could not start the DevOps box on Bedrock: ${(err as Error).message}`);
+      }
+    return cred;
+  }
+
+  /**
+   * GWP-561: the renewing source of a Bedrock credential (an AWS profile or a role), or null for stored keys. A source that
+   * cannot be built fails the start with `what`, naming the source.
+   */
+  private bedrockSource(cfg: BackendConfig, sessionRef: string, what: string): AwsCredentialSource | null {
+    try {
+      return bedrockCredentialSource(cfg, { ...this.host.awsCredentials, sessionRef });
+    } catch (err) {
+      throw new Error(
+        `${what}: Bedrock credentials: ${err instanceof AwsCredentialError ? err.message : 'the credential source cannot be used'}`,
+      );
+    }
+  }
+
+  /**
+   * GWP-561: an unboxed or path-limited Bedrock session on a profile or role source gets the source's keys once, at its start,
+   * in its process env (as stored keys are); they are not renewed during the session. A failing source fails the start.
+   */
+  private async bedrockStartKeys(bk: BackendSession | undefined, sessionRef: string): Promise<void> {
+    if (bk?.backend !== 'bedrock') return;
+    const source = this.bedrockSource(bk.config, sessionRef, 'could not start on Bedrock');
+    if (!source) return;
+    try {
+      const keys = await source.credentials();
+      bk.env = backendProcessEnv(bk.config, bk.model, { bedrockKeys: keys });
+    } catch (err) {
+      throw new Error(`could not start on Bedrock: ${bedrockSourceFailure(source, err)}`);
+    }
+  }
+
+  /** The usage of a boxed session, from the proxy's ledger; a backend session's is stamped as its unboxed one is. */
+  private boxUsage(u: Usage, bk?: BackendSession): Usage {
+    return bk ? stampBackendUsage(u, { backend: bk.backend, model: bk.model, source: bk.source }) : u;
   }
 
   /** The runtime configuration of a backend session: no Claude token of this workstation reaches it. */
@@ -1704,21 +1762,94 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (realClaudeBlocked()) throw new RealClaudeBlockedError();
     // The DevOps engineer runs without the OS sandbox, so a missing bwrap/socat does not stop it. A scan is the exception:
     // it runs inside the sandbox or not at all (fail closed, whatever the runner's sandbox mode says).
-    if (input.devopsBox) this.assertBox();
+    // the box is judged for the agent's own model: a backend model needs that backend here, not this computer's Claude key
+    if (input.devopsBox)
+      this.assertBox({
+        model: input.agent.model,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+        ...(input.account ? { account: input.account } : {}),
+      });
     else if (input.agent.isDevops && input.devopsGuard?.readOnlyScan === true) this.assertScanSandbox();
     else if (!input.agent.isDevops) this.assertCanRun();
+    // path-limited edit (architect, writer): the runner's sandbox with a write scope, or a refusal naming the guarantee
+    // (never an unconfined start); decided before any credential file is written
+    const scope = this.pathLimitedScope(input);
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
-    const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account);
+    // GWP-443: a DevOps engineer on a backend model runs only in the runner-built box (its request shifts), never outside it
+    if (
+      (input.agent.isDevops || input.agent.roleKey === 'devops') &&
+      backendOfModel(input.agent.model) &&
+      !(input.agent.isDevops && input.boxRequestId)
+    )
+      throw new Error(`runtime_role_refused: ${devopsBackendUnboxed('this DevOps shift')}`);
+    const boxed = !!(input.agent.isDevops && input.boxRequestId);
+    const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account, { boxed });
+    this.assertClaudeSignIn(bk, account);
     // The Vertex key file exists from here on: whatever fails before the process runs (and so before its exit hook can remove
     // the file) removes it.
     try {
-      return await this.startShiftSession(input, account, bk);
+      // GWP-561: a boxed session's route gets the keys itself; any other gets them once, now
+      if (!boxed) await this.bedrockStartKeys(bk, input.shiftId);
+      // GWP-600: a woken CEO shift reads in the runner's read box; any failure starts today's restricted profile instead
+      if (isCeoReadBoxShift(input)) {
+        try {
+          return await this.startCeoReadBox(input, account, bk);
+        } catch (err) {
+          process.stderr.write(
+            `WARN CEO read box: ${err instanceof Error ? err.message : String(err)}; the shift runs restricted\n`,
+          );
+          input = ceoReadBoxFallback(input);
+        }
+      }
+      return await this.startShiftSession(input, account, bk, scope ?? undefined);
     } catch (err) {
       bk?.cleanup();
       this.dropGuardFile(input, 'shift', input.devopsGuard?.sessionRef);
       throw err;
     }
+  }
+
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    const platform = this.host.platform ?? process.platform;
+    return {
+      runtime: 'claude-code' as const,
+      platform,
+      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
+      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
+  }
+
+  /**
+   * Path-limited edit (docs/RUNNER.md): the write scope of an architect's or writer's card shift, or a thrown
+   * `runtime_role_refused: path-limited edit cannot be enforced on this workstation: <reason>` (macOS, no working sandbox, a
+   * scope too large). Null for every other session (unchanged).
+   */
+  pathLimitedScope(
+    input: Pick<ShiftStartInput, 'agent' | 'cwd' | 'kind' | 'writeScopeGlobs' | 'devopsBox' | 'boxRequestId'>,
+  ): WriteScope | null {
+    const a = input.agent;
+    const platform = this.host.platform ?? process.platform;
+    return harnessWriteScope({
+      pathLimited:
+        !a.isDevops &&
+        !input.devopsBox &&
+        !input.boxRequestId &&
+        input.kind !== 'devops' &&
+        input.kind !== 'ceo' &&
+        a.permissions.allowedTools.includes('edit') &&
+        isPathLimitedEdit(a),
+      ...this.pathLimitedInput(),
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? a.permissions.writableGlobs ?? [],
+      warn: (m) => process.stderr.write(`WARN path-limited edit: ${m}\n`),
+    });
   }
 
   /**
@@ -1747,15 +1878,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   /** runner-bare-bin (B2): the session's model ledger, and the route options that feed it. */
   private modelRoute(
     serverTools: 'none' | 'web_search',
-    audit?: {
-      sink: NonNullable<ShiftStartInput['boxAudit']>;
-      sessionRef: string;
-      shiftKind: 'devops' | 'release_prep';
-    },
+    audit?: BoxModelAudit,
   ): { ledger: ModelLedger; upstream: string; opts: Parameters<typeof modelProxyPlan>[2] } {
-    const ledger = new ModelLedger(
-      audit ? { audit: audit.sink, sessionRef: audit.sessionRef, shiftKind: audit.shiftKind } : {},
-    );
+    const ledger = new ModelLedger(ledgerAuditOptions(audit));
     return {
       ledger,
       upstream: this.host.modelUpstream ?? MODEL_UPSTREAM,
@@ -1763,6 +1888,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         serverTools,
         observe: ledger.observer(),
         ...(this.host.modelCapture ? { capture: this.host.modelCapture } : {}),
+        ...(this.host.bedrockAuth ? { bedrockAuth: this.host.bedrockAuth } : {}),
       },
     };
   }
@@ -1782,24 +1908,40 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return file && existsSync(file) ? { kind: 'login', credentialsFile: file } : null;
   }
 
+  /** GWP-566: throws when a DevOps release prep cannot get the outer box narrowed for it (never runs it elsewhere). */
+  private refusePrepOutsideBox(input: ShiftStartInput): void {
+    const problem = releasePrepBoxProblem(input);
+    if (problem) throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], problem)}`);
+  }
+
   /**
    * quiet-approvals phase B (D7 (b)): a DevOps session in a box the runner builds (inner: the builder-like profile; outer:
    * the DevOps profile), Claude Code's own sandbox off, a fresh config dir per level and request (S9), the model through
    * the proxy (S10). Fails closed: no bubblewrap, no harness sandbox or no credential the proxy can carry throws.
    */
-  private async startBoxedSession(input: ShiftStartInput, account: ClaudeAccount): Promise<RuntimeSession> {
+  private async startBoxedSession(
+    input: ShiftStartInput,
+    account: ClaudeAccount,
+    /** A backend model (a gateway): its model calls go through the box's model route, its credential never into the box. */
+    bk?: BackendSession,
+  ): Promise<RuntimeSession> {
     const level: BoxLevel = input.devopsBox ? 'inner' : 'outer';
+    // GWP-566: a release prep: the outer box without credentials, grants, tool folder or Docker; backstop before anything opens
+    const prep = isDevopsPrep(input) ? input.releasePrepBox : undefined;
+    if (isDevopsPrep(input)) this.refusePrepOutsideBox(input);
     // runner-bare-bin: the binary first, before any config dir, guard, Docker proxy or launch
     const bin = this.boxedBin();
-    if (this.host.platform === 'darwin') return this.startMacBoxedSession(input, account, level, bin);
+    if (this.host.platform === 'darwin') {
+      // GWP-584: a release prep gets the Seatbelt profile narrowed for it (no git sign-in, no write to the `.git` pointer)
+      return this.startMacBoxedSession(input, account, level, bin, bk, prep);
+    }
     const bw = probeBwrap();
     if (!bw.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${bw.reason}`);
     const hs = probeHarnessSandbox(this.host.platform);
     if (!hs.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${hs.reason}`);
     const db = probeDevopsBox(this.host.platform);
     if (!db.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${db.reason}`);
-    const cred = this.modelCredential(input.account);
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
     const configDir = boxConfigDir(agentDir, level, requestId);
@@ -1812,6 +1954,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     rmSync(guardDir, { recursive: true, force: true });
     const launchDir = `${configDir}.launch`;
     rmSync(launchDir, { recursive: true, force: true });
+    // GWP-665: the runner's read-only folder beside the config dir (the startup-free shell, the tool config files), per start
+    const roDir = `${configDir}.ro`;
+    rmSync(roDir, { recursive: true, force: true });
     // REVIEW S2 (R5-B1 rule 4): a Desk folder grant inside the ceiling is bound by the fd the runner checked
     const nl = {
       home: this.realHome(),
@@ -1821,32 +1966,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     };
     // gate-fixes-3 (B1, REVIEW B-1): the writer entry FIRST, then the pinned subroots read fresh. Under the writer lock,
     // `toolchain approve` either sees this entry and refuses, or pinned before it and that pin is read here (read-only).
-    let writerAdded = false;
-    const dropWriter = () => {
-      if (!writerAdded) return;
-      writerAdded = false;
-      try {
-        removeToolchainWriter(localPolicyDir(), input.shiftId);
-      } catch {
-        /* cleared at the next runner start */
-      }
-    };
-    let tcw: ReturnType<ClaudeCodeAdapter['openToolchainWrite']> = null;
-    if (level === 'outer' && input.toolchainWrite && (this.host.platform ?? process.platform) === 'linux') {
-      try {
-        addToolchainWriter(localPolicyDir(), input.shiftId);
-        writerAdded = true;
-        this.host.afterToolchainWriter?.();
-        const pinned = new TreePins(localPolicyDir(), () => {}, {
-          toolchainsRoot: input.toolchainWrite.root,
-        }).pinnedSubroots();
-        tcw = this.openToolchainWrite({ ...input.toolchainWrite, pinned }, nl);
-      } catch (err) {
-        process.stderr.write(`WARN DevOps box: no write in the tool folder: ${String(err)}\n`);
-        tcw = null;
-      }
-      if (!tcw) dropWriter();
-    }
+    const tcw: OpenedToolchainWrite | null =
+      level === 'outer' && !prep
+        ? openOuterToolchainWrite(input.toolchainWrite, {
+            platform: this.host.platform ?? process.platform,
+            shiftId: input.shiftId,
+            policyDir: localPolicyDir(),
+            nl,
+            ...(this.host.afterToolchainWriter ? { afterWriter: this.host.afterToolchainWriter } : {}),
+          })
+        : null;
+    const dropWriter = () => tcw?.release();
     const closeTc = () => {
       for (const f of tcw?.folders.splice(0) ?? []) f.close();
     };
@@ -1861,7 +1991,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     let policyCtx: ReturnType<ClaudeCodeAdapter['policy']>;
     try {
       let pathGrant: NonNullable<GuardConfig['pathGrant']> | undefined;
-      if (level === 'outer') {
+      if (prep) {
+        // GWP-566: no grant folder; the release work (the cwd) is the box's only writable work folder, never recorded
+        pathGrant = { roots: [], boxHome, deny: this.grantExtraDeny(), unavailable: PREP_WRITE_TEXT };
+      } else if (level === 'outer') {
         const extraDeny = this.grantExtraDeny();
         pathGrant = {
           roots: (input.ceilingRoots ?? []).flatMap((r) => this.spellings(r)),
@@ -1941,7 +2074,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (level === 'outer' || grants)
         input = {
           ...input,
-          instructionsMarkdown: `${input.instructionsMarkdown}${this.grantLines(grants, boxHome)}`,
+          instructionsMarkdown: `${input.instructionsMarkdown}${this.grantLines(grants, boxHome, prep ? PREP_WRITE_TEXT : undefined)}`,
         };
     } catch (err) {
       for (const f of opened.splice(0)) f.close();
@@ -1952,7 +2085,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // R4-B2: Docker only through the gatekeeper; its socket sits in a runner-owned folder, read-only in the box.
     // devops-box-access: Docker and the Desk folders start before the settings (the plan binds them); from here until the
     // spawn, a throw closes both.
-    let docker: { proxy: DockerProxy; dir: string; socket: string } | undefined;
+    let docker: BoxDockerGate | undefined;
     const closeFds = () => {
       for (const f of opened.splice(0)) f.close();
       closeTc();
@@ -1961,36 +2094,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (!docker) return;
       const d = docker;
       docker = undefined;
-      await d.proxy.close().catch(() => undefined);
-      rmSync(d.dir, { recursive: true, force: true });
+      await d.close();
     };
     let launch: Awaited<ReturnType<typeof launchInHarnessSandbox>> | undefined;
     try {
-      if (level === 'outer' && input.dockerGate) {
-        const gdir = mkdtempSync(join(tmpdir(), 'aom-dk-'));
-        chmodSync(gdir, 0o755);
-        const socket = join(gdir, 'docker.sock');
-        const bindRoots = [input.cwd];
-        // REVIEW S5: a card worktree is only ever bound read-only into a container
-        const roBindRoots = cardWorktreeRoots(join(root, 'worktrees'));
-        try {
-          const proxy = await startDockerProxy({
-            socketPath: socket,
-            upstream: input.dockerGate.upstream,
-            policy: {
-              instance: input.dockerGate.instance,
-              bindRoots,
-              roBindRoots,
-              containerEgress: input.dockerGate.containerEgress,
-              ...(input.dockerGate.owner ? { owner: input.dockerGate.owner } : {}),
-            },
-          });
-          docker = { proxy, dir: gdir, socket };
-        } catch (err) {
-          rmSync(gdir, { recursive: true, force: true });
-          throw err;
-        }
-      }
+      // REVIEW S5: a card worktree is only ever bound read-only into a container (devops-launch.ts)
+      if (level === 'outer' && input.dockerGate)
+        docker = await startBoxDockerGate(input.dockerGate, {
+          cwd: input.cwd,
+          worktrees: join(root, 'worktrees'),
+        });
       // gate-fixes-5: the write grant fds (opened above) come first, after the path mounts; gate-fixes-3 (R2-3, S6): the toolchain fds come after every Desk folder grant, so a later grant covering the tool
       // folder can never re-open a pinned version read-write (bubblewrap applies the fd binds in this order)
       if (tcw) opened.push(...tcw.folders.splice(0));
@@ -2017,6 +2130,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(input.resumeSessionId ? { keepSession: input.resumeSessionId } : {}),
       });
       mkdirSync(join(configDir, 'home'), { recursive: true, mode: 0o700 });
+      mkdirSync(roDir, { mode: 0o700 });
       // devops-box-access: the plan first (its folders exist now), then the settings list exactly what it binds
       const planInput: BoxPlanInput = {
         level,
@@ -2036,12 +2150,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         plumbingReadPaths: [
           ...(guard ? [guardDir] : []),
           ...(launchFile ? [launchDir] : []),
+          roDir,
           ...(docker ? [docker.dir] : []),
           ...(input.boxReadOnly ?? []),
         ],
         claudeBin: bin.real,
         toolchainReadDirs: policyCtx.toolchainReadPaths ?? [],
-        cloneDirs: input.readDirs ?? [],
+        // GWP-566: release prep reads its clone (the worktree's objects and admin dir) read-only
+        cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prep ? [prep.clone] : [])])],
         ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
         ...(level === 'outer'
           ? {
@@ -2049,6 +2165,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
                 devopsTools: join(root, 'devops-tools'),
                 cardWorktrees: join(root, 'worktrees'),
                 realHome: this.realHome(),
+                ...(prep ? { releasePrep: true as const } : {}),
               },
             }
           : {}),
@@ -2060,26 +2177,30 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
       );
       writeBoxSettings(configDir, settings);
+      // GWP-665: the runner's files (settings.json, mcp.json, CLAUDE.md) and the code folders (shell snapshots, skills,
+      // plugins, ...) read-only for the turn: no command changes what Claude Code reads or sources before the next Bash call
+      const sealedPlan = { ...boxPlan, roOverlays: claudeBoxRoOverlays(configDir) };
       // B1: web search only where the session's settings allow it (the outer box); B2: the ledger outside the box
       const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
       const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
       const boxSb = { ...input.sandbox, configDir, home: join(configDir, 'home'), tmp };
       // devops-box-access: no --add-dir; the settings list the folders (the box's own, never a separate list)
       const cmd = buildClaudeCommand(
-        { ...input, sandbox: boxSb, addDirs: [], readDirs: [] },
+        { ...withBackendModel(input, bk), sandbox: boxSb, addDirs: [], readDirs: [] },
         this.noClaudeToken(this.liveFor(account)),
         launchFile ? { launchSettings: launchFile } : {},
       );
-      const env: Record<string, string> = {
-        ...cmd.env,
-        ...boxedClaudeEnv(plan, BRIDGE_PORT),
-        ...(docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {}),
-      };
-      delete env.ANTHROPIC_API_KEY;
-      delete env.CLAUDE_CODE_OAUTH_TOKEN;
-      Object.assign(env, plan.env);
+      const env = boxedModelEnv(cmd.env, plan, BRIDGE_PORT, bk, docker ? docker.env : {});
       // REVIEW S3: git over ssh goes through the egress proxy too (only to the project's own remotes and deploy targets)
-      if (level === 'outer') env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
+      // GWP-566: release prep never pushes and has no ssh path at all
+      if (level === 'outer' && !prep) env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
+      sealBoxEnv(env, {
+        roDir,
+        boxHome,
+        shell: writeStartupFreeShell(roDir, realShellPath()),
+        writable: [configDir, tmp, input.cwd],
+        keepPath: level === 'outer' ? [join(root, 'devops-tools')] : [],
+      });
       launch = await launchInHarnessSandbox({
         routes: [plan.route],
         // S5: no direct line to any model service; the model only through the route
@@ -2105,7 +2226,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(level === 'outer' && input.outerEgress?.privateEndpoints.length
           ? { privateEndpoints: input.outerEgress.privateEndpoints }
           : {}),
-        sandbox: boxPlan,
+        sandbox: sealedPlan,
         // the install is bound by its real folder: start it by its checked real path (a ~/.local/bin link is not in the box)
         cmd: { bin: bin.real, args: cmd.args, env },
       });
@@ -2116,6 +2237,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
       const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
       const session = spawnSession({
+        otherBranchesFenced: true,
         bin: l.command.bin,
         args: l.command.args,
         cwd: input.cwd,
@@ -2125,7 +2247,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
         parseLine: (line) => parser.parseLine(line),
         // B2, S6: usage, login and limits from the proxy's ledger, never from what the box prints
-        usage: () => mr.ledger.usage(),
+        usage: () => this.boxUsage(mr.ledger.usage(), bk),
         authFailure: () => mr.ledger.authFailed,
         usageLimit: () => mr.ledger.usageLimit(),
         contextTokens: () => parser.contextTokens(),
@@ -2134,6 +2256,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         onExit: async () => {
           // the box's launch file and settings are per request: gone with the session (the transcript stays for --resume)
           rmSync(launchDir, { recursive: true, force: true });
+          rmSync(roDir, { recursive: true, force: true });
           rmSync(join(configDir, 'settings.json'), { force: true });
           // S5: what the box asked for and was refused (host names only), for the owner's diagnosis
           const denied = l.proxy.denied();
@@ -2143,18 +2266,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             );
           // the per-session bearer dies with the proxy (revoked at the session's end)
           await l.cleanup();
+          bk?.cleanup();
           await releaseWriters();
-          if (tcw) {
-            try {
-              removeToolchainWriter(localPolicyDir(), input.shiftId);
-            } catch {
-              /* cleared at the next runner start */
-            }
-          }
-          if (dk) {
-            await dk.proxy.close().catch(() => undefined);
-            rmSync(dk.dir, { recursive: true, force: true });
-          }
+          tcw?.release();
+          await dk?.close();
         },
       });
       // the session owns Docker and the launch from here (closed in onExit)
@@ -2172,6 +2287,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       await launch?.cleanup();
       await closeDocker();
       dropWriter();
+      rmSync(roDir, { recursive: true, force: true });
       throw err;
     } finally {
       // the child holds its own copies of the fds after spawn
@@ -2179,23 +2295,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
   }
 
-  /** runner-bare-bin (S7): the ledger's audit sink of a boxed DevOps shift (absent without one). */
-  private auditOf(input: ShiftStartInput):
-    | {
-        sink: NonNullable<ShiftStartInput['boxAudit']>;
-        sessionRef: string;
-        shiftKind: 'devops' | 'release_prep';
-      }
-    | undefined {
-    if (!input.boxAudit) return undefined;
-    return {
-      sink: input.boxAudit,
-      sessionRef: input.shiftId,
-      shiftKind:
-        input.devopsGuard?.shiftKind === 'release_prep' || input.kind === 'release_prep'
-          ? 'release_prep'
-          : 'devops',
-    };
+  /** runner-bare-bin (S7): the ledger's audit sink of a boxed DevOps shift (absent without one); shared with opencode. */
+  private auditOf(input: ShiftStartInput): BoxModelAudit | undefined {
+    return boxAuditOf(input);
   }
 
   /** quiet-approvals S5: the same session on macOS, in the Seatbelt profile of its level (unit-tested; Mac QA required). */
@@ -2204,11 +2306,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     account: ClaudeAccount,
     level: BoxLevel,
     bin: { path: string; real: string },
+    bk?: BackendSession,
+    /** GWP-584: a DevOps release prep: its worktree and the clone it reads (outer level only). */
+    prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
-    const missing = macBoxMissing();
+    const missing = (this.host.macBoxMissing ?? macBoxMissing)();
     if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
-    const cred = this.modelCredential(input.account);
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
     const configDir = boxConfigDir(agentDir, level, requestId);
@@ -2221,7 +2325,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const launchDir = `${configDir}.launch`;
     rmSync(launchDir, { recursive: true, force: true });
     // gate-fixes-5: no write grant on macOS yet: the guard refuses such a write clearly (never a silent ghost)
-    const unavailable = 'writing outside the box is not available on macOS yet';
+    const unavailable = prep ? PREP_WRITE_TEXT : 'writing outside the box is not available on macOS yet';
     const guard =
       level === 'outer'
         ? this.devopsGuard(
@@ -2281,6 +2385,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     });
     const home = join(configDir, 'home');
     mkdirSync(home, { recursive: true, mode: 0o700 });
+    // GWP-665: the runner's read-only folder beside the config dir (the startup-free shell, the tool config files)
+    const roDir = `${configDir}.ro`;
+    rmSync(roDir, { recursive: true, force: true });
+    mkdirSync(roDir, { mode: 0o700 });
     // devops-box-access: the plan first; the settings list what the profile lets the session read (Seatbelt checks the
     // resolved path, so a folder that exists is a folder it shows)
     const planInput: BoxPlanInput = {
@@ -2289,16 +2397,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       configDir,
       tmp,
       aomReadPaths: policyCtx.aomReadPaths,
-      plumbingReadPaths: [...(guard ? [guardDir] : []), ...(launchFile ? [launchDir] : [])],
+      plumbingReadPaths: [...(guard ? [guardDir] : []), ...(launchFile ? [launchDir] : []), roDir],
       claudeBin: bin.real,
       toolchainReadDirs: policyCtx.toolchainReadPaths ?? [],
-      cloneDirs: input.readDirs ?? [],
+      cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prep ? [prep.clone] : [])])],
       ...(level === 'outer'
         ? {
             outer: {
               devopsTools: join(root, 'devops-tools'),
               cardWorktrees: join(root, 'worktrees'),
               realHome: this.realHome(),
+              ...(prep ? { releasePrep: true as const } : {}),
             },
           }
         : {}),
@@ -2308,10 +2417,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       configDir,
       withBoxWorkDirs(rb.settings, boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)),
     );
+    // GWP-665: as the Linux overlays, by a Seatbelt write deny (path-based: a recreated name matches again)
+    const sealed = claudeBoxRoOverlays(configDir).map((o) => o.dest);
+    const denyWrite = {
+      files: sealed.filter((p) => !CLAUDE_BOX_RO_DIRS.some((d) => p === join(configDir, d))),
+      dirs: sealed.filter((p) => CLAUDE_BOX_RO_DIRS.some((d) => p === join(configDir, d))),
+    };
     const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const cmd = buildClaudeCommand(
-      { ...input, sandbox: { ...input.sandbox, configDir, home, tmp }, addDirs: [], readDirs: [] },
+      {
+        ...withBackendModel(input, bk),
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
       this.noClaudeToken(this.liveFor(account)),
       launchFile ? { launchSettings: launchFile } : {},
     );
@@ -2340,6 +2460,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         home: this.realHome(),
         readPaths: [...sb.readonly, ...sb.readDirs],
         writePaths: [sb.cwd, sb.home, sb.tmp, ...sb.writable],
+        denyWrite,
+        ...(prep ? { releasePrep: { gitPointers: macGitPointers(input.cwd) } } : {}),
         ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
       },
       routes: [plan.route],
@@ -2347,14 +2469,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       allowedHosts: [...this.cfg.extraAllowedDomains],
       cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
     });
-    const env: Record<string, string> = {
-      ...launch.command.env,
-      ...boxedClaudeEnv(plan, launch.port),
-      ...(docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {}),
-    };
-    delete env.ANTHROPIC_API_KEY;
-    delete env.CLAUDE_CODE_OAUTH_TOKEN;
-    Object.assign(env, plan.env);
+    const env = boxedModelEnv(
+      launch.command.env,
+      plan,
+      launch.port,
+      bk,
+      docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {},
+    );
+    // GWP-665: the tool pins and the startup-free bash (Claude Code on macOS would start zsh, which reads ~/.zshenv)
+    sealBoxEnv(env, {
+      roDir,
+      boxHome: home,
+      shell: writeStartupFreeShell(roDir, '/bin/bash'),
+      writable: [configDir, tmp, input.cwd],
+      keepPath: level === 'outer' ? [join(root, 'devops-tools')] : [],
+    });
     const parser = new ClaudeStreamParser();
     const session = spawnSession({
       bin: launch.command.bin,
@@ -2364,7 +2493,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       inheritEnv: false,
       ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
       parseLine: (l) => parser.parseLine(l),
-      usage: () => mr.ledger.usage(),
+      usage: () => this.boxUsage(mr.ledger.usage(), bk),
       authFailure: () => mr.ledger.authFailed,
       usageLimit: () => mr.ledger.usageLimit(),
       contextTokens: () => parser.contextTokens(),
@@ -2372,8 +2501,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
       onExit: async () => {
         rmSync(launchDir, { recursive: true, force: true });
+        rmSync(roDir, { recursive: true, force: true });
         rmSync(join(configDir, 'settings.json'), { force: true });
         await launch.cleanup();
+        bk?.cleanup();
         if (docker) {
           await docker.proxy.close().catch(() => undefined);
           rmSync(docker.dir, { recursive: true, force: true });
@@ -2387,9 +2518,33 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     input: ShiftStartInput,
     account: ReturnType<ClaudeCodeAdapter['account']>,
     bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
+    /** Path-limited edit: the whole claude process runs in the runner's sandbox with this write scope. */
+    scope?: WriteScope,
   ): Promise<RuntimeSession> {
     // quiet-approvals phase B: a DevOps request session runs in the box the runner builds (fail closed)
-    if (input.boxRequestId && input.agent.isDevops && !bk) return this.startBoxedSession(input, account);
+    // GWP-443: a backend DevOps session goes into the same box (its model calls through the box's route); a backend the box
+    // cannot carry is refused there, naming the guarantees, never run outside the box
+    // GWP-566: a DevOps release prep runs only in the outer box narrowed for it; one that cannot get it is refused
+    if (isDevopsPrep(input)) this.refusePrepOutsideBox(input);
+    if (input.boxRequestId && input.agent.isDevops) return this.startBoxedSession(input, account, bk);
+    // path-limited edit: the box gets a config dir of its own, never the agent's shared one (other sessions' transcripts and
+    // settings, a chat's private login copy); only its own transcript goes back to the agent's dir when the session ends
+    let closeScoped = () => {};
+    // the session id Claude reports in its stream (bound once the parser exists): the one transcript that leaves the box
+    let ownSession: () => string | undefined = () => undefined;
+    if (scope) {
+      const agentConfigDir = input.sandbox.configDir;
+      const scopedDir = openScopedConfigDir({
+        agentDir: dirname(input.sandbox.home),
+        agentConfigDir,
+        sessionRef: input.shiftId,
+        cwd: input.cwd,
+        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+      });
+      const cwd = input.cwd;
+      closeScoped = () => closeScopedConfigDir(scopedDir, agentConfigDir, { cwd, sessionId: ownSession() });
+      input = { ...input, sandbox: { ...input.sandbox, configDir: scopedDir } };
+    }
     const dir = input.sandbox.configDir;
     await mkdir(dir, { recursive: true });
     const guard =
@@ -2418,16 +2573,28 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     const settings = input.devopsBox
       ? buildDevopsBoxSettings(input.agent.permissions, this.policy(input, input.cwd, false), input.sandbox)
-      : buildShiftSettings(
-          input.agent.permissions,
-          {
-            ...this.policy(input, input.cwd, false, guard?.command, input.devopsGuard?.readOnlyScan === true),
-            ...(ownRepoDirs.length ? { ownRepoDirs } : {}),
-          },
-          input.sandbox,
-          input.agent.roleKey,
-          input.agent.isDevops,
-        );
+      : input.kind === 'consult'
+        ? // A consultation is advice only: the read-only chat policy (Read/Glob/Grep, `aom` only, Edit only in scratch,
+          // git verbs denied, the checkout's repository metadata read-only), whatever the role's own tools are.
+          consultShiftSettings(this.policy(input, input.cwd, true), input.sandbox)
+        : buildShiftSettings(
+            input.agent.permissions,
+            {
+              ...this.policy(
+                input,
+                input.cwd,
+                false,
+                guard?.command,
+                input.devopsGuard?.readOnlyScan === true,
+              ),
+              ...(ownRepoDirs.length ? { ownRepoDirs } : {}),
+            },
+            input.sandbox,
+            input.agent.roleKey,
+            input.agent.isDevops,
+          );
+    // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
+    if (scope) delete settings.sandbox;
     if (settings.sandbox)
       for (const d of shadowedWrites(settings.sandbox.filesystem, input.cwd))
         process.stderr.write(
@@ -2435,10 +2602,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         );
     const own = this.openSessionSettings(dir, input.shiftId);
     let lease: SkillLease | undefined;
-    // the lease goes after the own dir: its manifest is gone, so only what no live session holds is removed
+    // the lease goes after the own dir: its manifest is gone, so only what no live session holds is removed; safe to call twice
+    // (a failed start runs it from the catch below and may have run it from the exit hook already)
+    let ended = false;
     const end = () => {
+      if (ended) return;
+      ended = true;
       own.remove();
       lease?.release();
+      closeScoped();
     };
     try {
       input = this.prepareSkills(dir, own.dir, input, settings, (l) => {
@@ -2446,6 +2618,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       });
       input = this.prepareSubagents(dir, own.dir, input, settings);
       if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+      // the typed browser tool: one allow rule and one runner server; grants, deny rules and the sandbox stay as they are
+      const browserTool =
+        input.browserMcp && !input.agent.isDevops ? browserMcpServerEntry(dir, input.env) : undefined;
+      if (browserTool)
+        settings.permissions.allow = [...new Set([...settings.permissions.allow, BROWSER_MCP_TOOL])];
       const sessionSettings = this.writeSessionSettings(dir, own, settings);
       // A read-only worktree (reviewer): Claude Code's sandbox must find its protected dotfile names already there.
       const dropPlaceholders = settings.sandbox?.filesystem.denyWrite.includes(input.cwd)
@@ -2455,10 +2632,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         own.dir,
         input.agent.permissions.allowedTools,
         input.agent.isDevops ? undefined : input.mcpServers,
+        undefined,
+        browserTool,
       );
       const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
-      if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
+      // A path-limited box never holds the Claude login either: the model route adds it outside the box.
+      if (bk || scope) rmSync(join(dir, '.credentials.json'), { force: true });
       else await this.linkCredentials(dir, used, account.key);
 
       const cmd = buildClaudeCommand(
@@ -2485,16 +2665,179 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
-      const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
+      ownSession = () => parser.sessionId;
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
+      if (scope) {
+        return await this.spawnScoped(input, { cmd, dir, ownDir: own.dir, scope, bk, parser, hooks, end });
+      }
       // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
-      return spawnSession({
-        bin: shielded.bin,
-        args: shielded.args,
-        ...(shielded.wrapped ? { agentWrapped: true } : {}),
+      // GWP-538: other cards' branches are fenced only inside the shield (Linux) or by Seatbelt (macOS)
+      const otherBranchesFenced = !!shielded.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+      return Object.assign(
+        spawnSession({
+          bin: shielded.bin,
+          args: shielded.args,
+          ...(shielded.wrapped ? { agentWrapped: true } : {}),
+          cwd: input.cwd,
+          env: cmd.env,
+          inheritEnv: false,
+          ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+          parseLine: (l) => parser.parseLine(l),
+          usage: () =>
+            bk
+              ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
+              : parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          nativeSubagentUsage: () =>
+            input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
+          logFile: input.logFile,
+          exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+          ...hooks,
+          onExit: async (r) => {
+            try {
+              await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
+            } finally {
+              dropPlaceholders();
+              releaseRepo();
+              bk?.cleanup();
+              if (guard) rmSync(guard.file, { force: true });
+              end();
+            }
+          },
+        }),
+        { otherBranchesFenced },
+      );
+    } catch (err) {
+      end();
+      throw err;
+    }
+  }
+
+  /**
+   * Path-limited edit on Linux (and macOS: the same plan in the runner's Seatbelt box; Bedrock and Vertex refused there): the
+   * whole claude process in the runner's harness sandbox. The working folder is read-only
+   * except the write scope; the model through an egress-proxy route (direct Anthropic and gateways, local models included),
+   * Bedrock and Vertex by their own hosts with the credential kept from the commands claude starts. Fails closed.
+   */
+  private async spawnScoped(
+    input: ShiftStartInput | ChatStartInput,
+    s: {
+      cmd: ClaudeCommand;
+      dir: string;
+      ownDir: string;
+      scope: WriteScope;
+      bk: ReturnType<ClaudeCodeAdapter['backendSession']>;
+      parser: ClaudeStreamParser;
+      hooks: Partial<ReturnType<ClaudeCodeAdapter['sessionHooks']>>;
+      end: () => void;
+      /** A chat in the box: no test services; a read-only mention's shell runs only `aom` and never commits. */
+      chat?: { aomOnlyShell: boolean };
+    },
+  ): Promise<RuntimeSession> {
+    const { cmd, bk, parser, hooks } = s;
+    const platform = this.host.platform ?? process.platform;
+    const seatbelt = scopedLauncherFor(platform) === 'seatbelt';
+    // macOS has no second sandbox for the shell: a signing backend's credential would be readable by the agent's commands
+    if (seatbelt && bk && bk.backend !== 'gateway') {
+      bk.cleanup();
+      throw new Error(
+        `runtime_role_refused: ${pathLimitedEditRefusal("the backend credential cannot be kept from the agent's commands in the macOS sandbox")}`,
+      );
+    }
+    const bin = this.host.scopedBin?.() ?? this.boxedBin();
+    // the model access for a given bridge port (macOS: the port is known only once the bridge listens; the same stand-in)
+    let accessFor: (port: number) => ScopedModelAccess;
+    if (bk) {
+      const nonce = randomBytes(24).toString('base64url');
+      accessFor = (port) =>
+        backendModelAccess({ backend: bk.backend, source: bk.source, env: bk.env, bridgePort: port, nonce });
+    } else {
+      const cred = this.modelCredential(input.account);
+      if (!cred)
+        throw new Error(
+          `runtime_role_refused: ${pathLimitedEditRefusal('no Claude credential the runner can carry to the model was found here')}`,
+        );
+      const mr = this.modelRoute('none');
+      const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
+      accessFor = (port) => directModelAccess(plan, port);
+    }
+    const access = accessFor(BRIDGE_PORT);
+    const policy = this.policy(input, input.cwd, false);
+    const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+    const nuget = userNugetPackages(this.realHome());
+    const linux = platform === 'linux';
+    const sandbox = scopedClaudeSandbox({
+      cwd: input.cwd,
+      writeScope: s.scope,
+      sandbox: input.sandbox,
+      ownDir: s.ownDir,
+      claudeBin: bin.real,
+      aomReadPaths: policy.aomReadPaths.length ? policy.aomReadPaths : [this.paths?.bin ?? join(root, 'bin')],
+      toolchainReadDirs: policy.toolchainReadPaths ?? [],
+      readonly: [
+        ...(('addDirs' in input ? input.addDirs : undefined) ?? []),
+        ...cardAttachmentDirs(input.sandbox),
+        ...access.hiddenFiles,
+      ],
+      readDirs: input.readDirs ?? [],
+      // a card shift: Claude's own sandbox is off here, so the box masks the other projects' vault folders and its `.git`
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
+      gitDirs: gitDirsOf(input.cwd),
+      // a read-only mention never commits
+      mayCommit:
+        (!s.chat || ('work' in input && input.work === true)) &&
+        input.agent.permissions.allowedTools.includes('edit') &&
+        input.agent.permissions.mayCommit,
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      ...(nuget ? { nugetFallbackDir: nuget } : {}),
+      ...(linux ? { linux: { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() } } : {}),
+    });
+    const testServices = harnessTestServices(input, input.agent.roleKey, !!s.chat);
+    const common = {
+      // macOS: the Seatbelt box refuses this (it has no second sandbox for the shell); `chatScope` never sends it there
+      ...(s.chat?.aomOnlyShell ? { aomOnlyShell: true } : {}),
+      routes: access.routes,
+      cliHosts: access.cliHosts,
+      extraHosts: this.cfg.extraAllowedDomains,
+      ...(this.host.providers?.endpoints().length
+        ? { privateEndpoints: this.host.providers.endpoints() }
+        : {}),
+      ...(testServices ? { testServices } : {}),
+      ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
+      ...(access.hiddenFiles.length ? { hiddenFromShell: access.hiddenFiles } : {}),
+      ...(access.unsetForShell.length ? { unsetForShell: access.unsetForShell } : {}),
+      sandbox,
+    };
+    const launch = seatbelt
+      ? await (this.host.macLaunch ?? launchMacScopedBox)({
+          ...common,
+          // reads: everything but the runner's data and the owner's secrets (re-opened where the plan mounts them)
+          hiddenReads: macHiddenReads(
+            root,
+            this.realHome(),
+            process.env,
+            this.registry.list().flatMap((a) => (a.configDir ? [a.configDir] : [])),
+          ),
+          home: this.realHome(),
+          // the install is bound by its real folder: start it by its checked real path
+          cmd: (port) => ({ bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, accessFor(port)) }),
+        })
+      : await (this.host.launch ?? launchInHarnessSandbox)({
+          ...common,
+          // the install is bound by its real folder: start it by its checked real path
+          cmd: { bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, access) },
+        });
+    // a start that fails after the launch (the log folder, the process arguments) releases the launch's proxy and temp folder
+    // here; the callers' catch releases the rest (own settings, lease, scoped config dir, the backend key)
+    try {
+      const session = spawnSession({
+        otherBranchesFenced: true,
+        bin: launch.command.bin,
+        args: launch.command.args,
         cwd: input.cwd,
-        env: cmd.env,
+        env: launch.command.env,
         inheritEnv: false,
         ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
         parseLine: (l) => parser.parseLine(l),
@@ -2503,27 +2846,30 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
             : parser.usage(),
         contextTokens: () => parser.contextTokens(),
-        nativeSubagentUsage: () =>
-          input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
         logFile: input.logFile,
         exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
         ...hooks,
         onExit: async (r) => {
           try {
-            await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
+            await hooks.onExit?.(r);
           } finally {
-            dropPlaceholders();
-            releaseRepo();
+            await launch.cleanup();
             bk?.cleanup();
-            if (guard) rmSync(guard.file, { force: true });
-            end();
+            s.end();
           }
         },
       });
+      // the scope the box was started with: a merge of main mid-shift that conflicts outside it is undone
+      return Object.assign(session, { writeScope: s.scope });
     } catch (err) {
-      end();
+      await launch.cleanup();
       throw err;
     }
+  }
+
+  /** The chat's transcript is in the agent's config dir (copied next to `cwd` when it was kept under another folder). */
+  hasSession(input: { sandbox: { configDir: string }; cwd: string; sessionId: string }): boolean {
+    return copySessionTranscript(input.sandbox.configDir, input.sessionId, input.cwd) !== 'missing';
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
@@ -2561,20 +2907,81 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
+    // GWP-443: a DevOps chat is not put into the runner-built box on a backend model yet: refused, naming the guarantees
+    if ((input.agent.isDevops || input.agent.roleKey === 'devops') && backendOfModel(input.agent.model))
+      throw new Error(`runtime_role_refused: ${devopsBackendUnboxed('a DevOps chat')}`);
+    // path-limited edit: an architect's or writer's chat in the card worktree runs in the runner's box as its shifts do (or is
+    // refused as they are); decided before any credential file is written
+    const scope = this.chatScope(input, devops);
     const bk = this.backendSession(input.agent, input.chatId, input.orgId, input.account);
+    this.assertClaudeSignIn(bk, account);
     // see `start`: the Vertex key file is removed when anything fails before the process runs
     try {
+      // GWP-561: a chat is never boxed: a profile or role source gives its keys once, now
+      await this.bedrockStartKeys(bk, input.chatId);
       // REVIEW B1: the command gets the split folders too (as `start` does): the own main clone is never an `--add-dir`
       // (Claude Code opens an added directory writable, GWP-86); the git dir stays one
       const cmdInput = workPolicy
         ? { ...chatInput, readDirs: [...new Set([...workPolicy.readDirs, ...gitDirsOf(input.cwd)])] }
         : chatInput;
-      return await this.startChatSession(input, cmdInput, devops, account, bk, workPolicy);
+      return await this.startChatSession(
+        input,
+        cmdInput,
+        devops,
+        account,
+        bk,
+        workPolicy,
+        scope ?? undefined,
+      );
     } catch (err) {
       bk?.cleanup();
       this.dropGuardFile(input, 'chat', input.devopsGuard?.sessionRef);
       throw err;
     }
+  }
+
+  /**
+   * Path-limited edit (docs/RUNNER.md): the write scope of an architect's or writer's chat in the card worktree, which then runs
+   * in the runner's box as its shifts do. A working mention gets its writable globs; a read-only mention an empty scope (the
+   * worktree is read-only, its shell runs only `aom`). On macOS a working mention runs in the Seatbelt box; a read-only mention
+   * keeps its unboxed path there (the Seatbelt box cannot limit the shell to `aom`). Where the box cannot be enforced, a working
+   * mention is refused as a shift is (`runtime_role_refused: ...`) and a read-only mention keeps its unboxed path (it writes
+   * nothing). Null for every other chat (unchanged).
+   */
+  chatScope(
+    input: Pick<
+      ChatStartInput,
+      'agent' | 'cwd' | 'sandbox' | 'work' | 'readOnly' | 'devopsBox' | 'reviewRun' | 'intake'
+    >,
+    devops = input.agent.isDevops === true && input.devopsBox !== true,
+  ): WriteScope | null {
+    const a = input.agent;
+    const work = input.work === true;
+    const inWorktree = work || (input.readOnly && resolve(input.cwd) !== resolve(input.sandbox.scratch));
+    if (
+      devops ||
+      a.isDevops ||
+      input.devopsBox ||
+      a.roleKey === 'ceo' ||
+      input.reviewRun ||
+      input.intake ||
+      !inWorktree ||
+      !isPathLimitedEdit(a)
+    )
+      return null;
+    const platform = this.host.platform ?? process.platform;
+    const e = pathLimitedEnforcement(this.pathLimitedInput());
+    if (e.kind === 'refused') {
+      if (work) throw new Error(`runtime_role_refused: ${e.reason}`);
+      return null;
+    }
+    // macOS: the Seatbelt box cannot limit the shell to `aom`, so a read-only mention keeps its unboxed path there too
+    if (!work) return e.kind === 'seatbelt' ? null : { dirs: [], files: [] };
+    const s = writeScopeFor(input.cwd, a.permissions.writableGlobs ?? [], {
+      warn: (m) => process.stderr.write(`WARN path-limited edit: ${m}\n`),
+    });
+    if (!s.ok) throw new Error(`runtime_role_refused: ${pathLimitedEditRefusal(s.reason)}`);
+    return s.scope;
   }
 
   private async startChatSession(
@@ -2585,7 +2992,27 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
     /** gate-fixes-1 F4: a working mention's policy folders (its git dir and own main clone left out); see `startChat`. */
     workPolicy?: { readDirs: string[]; ownRepoDirs: string[] },
+    /** Path-limited edit: the whole claude process runs in the runner's sandbox with this write scope (`chatScope`). */
+    scope?: WriteScope,
   ): Promise<RuntimeSession> {
+    // as a shift's: the box gets a config dir of its own (a unique one per start, so a second turn of the same chat never
+    // removes it), and only its own transcript goes back to the agent's dir when the session ends
+    let closeScoped = () => {};
+    let ownSession: () => string | undefined = () => undefined;
+    if (scope) {
+      const agentConfigDir = input.sandbox.configDir;
+      const scopedDir = openScopedConfigDir({
+        agentDir: dirname(input.sandbox.home),
+        agentConfigDir,
+        sessionRef: `chat-${input.chatId}-${randomBytes(4).toString('hex')}`,
+        cwd: input.cwd,
+        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+      });
+      const cwd = input.cwd;
+      closeScoped = () => closeScopedConfigDir(scopedDir, agentConfigDir, { cwd, sessionId: ownSession() });
+      input = { ...input, sandbox: { ...input.sandbox, configDir: scopedDir } };
+      chatInput = { ...chatInput, sandbox: { ...chatInput.sandbox, configDir: scopedDir } };
+    }
     const dir = input.sandbox.configDir;
     await mkdir(dir, { recursive: true });
     const guard = devops ? this.devopsGuard(dir, input.devopsGuard, 'chat', input.sandbox) : undefined;
@@ -2640,6 +3067,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
                   this.policy(chatInput, input.cwd, true),
                   input.sandbox,
                 );
+    // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
+    if (scope) delete chatSettings.sandbox;
     if (input.work && chatSettings.sandbox)
       for (const d of shadowedWrites(chatSettings.sandbox.filesystem, input.cwd))
         process.stderr.write(
@@ -2647,9 +3076,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         );
     const own = this.openSessionSettings(dir, input.chatId);
     let lease: SkillLease | undefined;
+    // safe to call twice (a failed start runs it from the catch below and may have run it from the exit hook already)
+    let ended = false;
     const end = () => {
+      if (ended) return;
+      ended = true;
       own.remove();
       lease?.release();
+      closeScoped();
     };
     try {
       // A review run grants no MCP server, but Claude Code still needs the (empty) file the command points at.
@@ -2675,7 +3109,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             chatSettings,
           );
       const sessionSettings = this.writeSessionSettings(dir, own, chatSettings);
-      if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
+      // a path-limited box never holds the Claude login: the model route adds it outside the box
+      if (bk || scope) rmSync(join(dir, '.credentials.json'), { force: true });
       else await this.linkCredentials(dir, used, account.key);
       const chatInputFinal = guard ? { ...withSkills, env: input.env } : withSkills;
       const cmd = buildClaudeChatCommand(
@@ -2691,7 +3126,24 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
-      const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
+      ownSession = () => parser.sessionId;
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
+      if (scope)
+        // a working mention's git dir is bound writable for the commit: never a read-only folder of the box as well (GWP-86)
+        return await this.spawnScoped(
+          workPolicy ? { ...chatInputFinal, readDirs: workPolicy.readDirs } : chatInputFinal,
+          {
+            cmd,
+            dir,
+            ownDir: own.dir,
+            scope,
+            bk,
+            parser,
+            hooks,
+            end,
+            chat: { aomOnlyShell: input.work !== true },
+          },
+        );
       // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = gitDirsOf(input.cwd).length ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
@@ -2730,6 +3182,182 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
   }
 
+  /** GWP-600: why a woken CEO shift cannot get the read box here (the box itself, this computer's Claude credential), or null. */
+  ceoReadBoxMissing(): string | null {
+    if (realClaudeBlocked()) return 'Claude Code cannot start here';
+    try {
+      this.boxedBin();
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    return this.boxMissing();
+  }
+
+  /**
+   * GWP-600: the plan input of a woken CEO shift's read box: the outer level narrowed by `ceoRead` (no git credentials, no
+   * tool folder, no card worktrees folder), the shift's scratch as the working folder, the batch's project clones read-only
+   * (secret files masked by the box), the vaults read-only, `aom` and the shift's own credential folder. Pure.
+   */
+  ceoReadBoxPlanInput(
+    input: Pick<ShiftStartInput, 'sandbox' | 'readDirs' | 'env' | 'cwd'>,
+    o: { configDir: string; tmp: string; bin: string; root: string; aomReadPaths: string[] },
+  ): BoxPlanInput {
+    return {
+      level: 'outer',
+      requestDir: input.sandbox.scratch,
+      configDir: o.configDir,
+      tmp: o.tmp,
+      aomReadPaths: o.aomReadPaths,
+      claudeBin: o.bin,
+      toolchainReadDirs: [],
+      cloneDirs: [...new Set(input.readDirs ?? [])],
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      outer: {
+        devopsTools: join(o.root, 'devops-tools'),
+        cardWorktrees: join(o.root, 'worktrees'),
+        realHome: this.realHome(),
+        ceoRead: true,
+      },
+    };
+  }
+
+  /**
+   * GWP-600: a woken CEO shift in the runner's read box (docs/RUNNER.md "CEO read box"). The box is the boundary: read-only
+   * binds, secret masks, and the model route (no web search) plus the IPC socket as the only way out; no extra host. A backend
+   * model is not carried yet (it throws, and the caller starts today's restricted profile).
+   */
+  private async startCeoReadBox(
+    input: ShiftStartInput,
+    account: ReturnType<ClaudeCodeAdapter['account']>,
+    bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
+  ): Promise<RuntimeSession> {
+    if (bk) throw new Error('the read box does not carry a backend model yet');
+    const bin = this.boxedBin();
+    const missing = this.boxMissing();
+    if (missing) throw new Error(missing);
+    const cred = this.modelCredential(input.account);
+    if (!cred) throw new Error(NEEDS_API_KEY);
+    const agentDir = dirname(input.sandbox.home);
+    const root = this.paths?.root ?? dirname(dirname(agentDir));
+    const configDir = boxConfigDir(agentDir, 'outer', `ceo-${input.shiftId}`);
+    const tmp = join(input.sandbox.tmp, `ceo-${input.shiftId}`);
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    mkdirSync(input.sandbox.scratch, { recursive: true, mode: 0o700 });
+    const policyCtx = this.policy(input, input.sandbox.scratch, false);
+    const settings = buildCeoReadBoxSettings(
+      policyCtx,
+      { ...input.sandbox, configDir },
+      input.readDirs ?? [],
+    );
+    resetBoxConfigDir(configDir, {
+      settings,
+      mcp: { mcpServers: {} },
+      instructions: input.instructionsMarkdown,
+      ...(input.resumeSessionId ? { keepSession: input.resumeSessionId } : {}),
+    });
+    const home = join(configDir, 'home');
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const planInput = this.ceoReadBoxPlanInput(input, {
+      configDir,
+      tmp,
+      bin: bin.real,
+      root,
+      aomReadPaths: policyCtx.aomReadPaths,
+    });
+    const sb = boxSandbox(planInput);
+    const darwin = this.host.platform === 'darwin';
+    const bound = new Set(darwin ? [] : boundDirsOf(sb));
+    writeBoxSettings(
+      configDir,
+      withBoxWorkDirs(
+        settings,
+        darwin
+          ? boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)
+          : boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+      ),
+    );
+    // no web search, no extra host: the model route and the IPC socket only
+    const mr = this.modelRoute('none', this.auditOf(input));
+    const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
+    const cmd = buildClaudeCommand(
+      {
+        ...input,
+        cwd: input.sandbox.scratch,
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
+      this.noClaudeToken(this.liveFor(account)),
+      {},
+    );
+    const parser = new ClaudeStreamParser();
+    const common = {
+      parseLine: (l: string) => parser.parseLine(l),
+      usage: () => mr.ledger.usage(),
+      authFailure: () => mr.ledger.authFailed,
+      usageLimit: () => mr.ledger.usageLimit(),
+      contextTokens: () => parser.contextTokens(),
+      logFile: input.logFile,
+      exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+    };
+    if (darwin) {
+      const launch = await launchMacBox({
+        profile: {
+          level: 'outer',
+          home: this.realHome(),
+          // the clones' secret files are denied as the Linux box masks them (Bash reads them, not only the built-in tools)
+          ...macCeoReadBoxReads(sb),
+          writePaths: [sb.cwd, home, tmp, ...sb.writable],
+          gitCredentials: false,
+          ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+        },
+        routes: [plan.route],
+        allowedHosts: [],
+        cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
+      });
+      return spawnSession({
+        bin: launch.command.bin,
+        args: launch.command.args,
+        cwd: sb.cwd,
+        env: boxedModelEnv(launch.command.env, plan, launch.port, undefined, {}),
+        inheritEnv: false,
+        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+        ...common,
+        onExit: async () => {
+          rmSync(join(configDir, 'settings.json'), { force: true });
+          await launch.cleanup();
+        },
+      });
+    }
+    const env = boxedModelEnv(cmd.env, plan, BRIDGE_PORT, undefined, {});
+    const launch = await (this.host.launch ?? launchInHarnessSandbox)({
+      routes: [plan.route],
+      cliHosts: [],
+      extraHosts: [],
+      ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
+      sandbox: sb,
+      cmd: { bin: bin.real, args: cmd.args, env },
+    });
+    try {
+      return spawnSession({
+        bin: launch.command.bin,
+        args: launch.command.args,
+        cwd: sb.cwd,
+        env: launch.command.env,
+        inheritEnv: false,
+        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+        ...common,
+        onExit: async () => {
+          rmSync(join(configDir, 'settings.json'), { force: true });
+          await launch.cleanup();
+        },
+      });
+    } catch (err) {
+      await launch.cleanup();
+      throw err;
+    }
+  }
+
   /** The CEO's full-power turn (see `buildClaudeOwnerTurnCommand`). Needs no OS sandbox. */
   async startOwnerTurn(input: OwnerTurnInput): Promise<RuntimeSession> {
     if (realClaudeBlocked()) throw new RealClaudeBlockedError();
@@ -2742,15 +3370,28 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       throw new Error(`the safety box for a full-power turn cannot start on this computer: ${missing}`);
     const cred = this.modelCredential();
     if (!cred) throw new Error(NEEDS_API_KEY);
-    const configDir = join(input.turnDir, 'config');
-    resetBoxConfigDir(configDir, { settings: {}, mcp: { mcpServers: {} } });
+    // An owner conversation keeps its config dir (the transcript) and the PATH of its working folder between turns; the
+    // secrets (token, floor, guard, brief) stay in the per-turn dir.
+    const keep = input.conversationDir ?? input.turnDir;
+    const configDir = join(keep, 'config');
+    // only the transcript being resumed survives the reset: settings, hooks, agents and instructions are rebuilt each turn
+    resetBoxConfigDir(configDir, {
+      settings: {},
+      mcp: { mcpServers: {} },
+      ...(input.resumeSessionId ? { keepSession: input.resumeSessionId } : {}),
+    });
     const home = join(configDir, 'home');
     mkdirSync(home, { recursive: true, mode: 0o700 });
     // Rework 1 (REVIEW B2): the turn works in its own empty folder; never the real home. A folder the server names (its
-    // cwd, its added folders) is mounted read-only, by its real location, only when not on the never-list
-    const work = join(input.turnDir, 'work');
+    // cwd, its added folders) is mounted read-only, by its real location, only when not on the never-list.
+    // The folder's path is stable (the transcript key) but its content is not: an earlier turn's .claude/, .mcp.json or
+    // CLAUDE.md would load as project configuration, so it is emptied every turn.
+    const work = join(keep, 'work');
     const tmp = join(input.turnDir, 'tmp');
-    for (const d of [work, tmp]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of [work, tmp]) {
+      rmSync(d, { recursive: true, force: true });
+      mkdirSync(d, { recursive: true, mode: 0o700 });
+    }
     const root = this.paths?.root ?? dirname(dirname(input.turnDir));
     const nl = {
       home: this.realHome(),
@@ -2928,12 +3569,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * `mcp:<name>` permission for them (both are required). The full server configuration comes from this workstation's
    * plugins (it never travelled through the server) and is written readable by the runner user only. The BA's intake
    * chat keeps its configured Jira MCP file; granted servers are added to it. `dir` is the session's own folder (GWP-77).
+   * `runnerServers` are the runner's own servers (the typed browser tool): added after the plugin servers, never in `used`.
    */
   writeMcpConfig(
     dir: string,
     allowedTools: readonly string[],
     granted: readonly string[] | undefined,
     base?: string,
+    runnerServers?: Record<string, unknown>,
   ): PluginMcpServer[] {
     let doc: { mcpServers: Record<string, unknown> } = { mcpServers: {} };
     if (base) {
@@ -2946,6 +3589,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     const want = this.mcpWant(allowedTools, granted);
     if (want) Object.assign(doc.mcpServers, want.mcpServers);
+    if (runnerServers) Object.assign(doc.mcpServers, runnerServers);
     const path = join(dir, 'mcp.json');
     writeFileSync(path, `${JSON.stringify(doc)}\n`, { mode: 0o600 });
     try {
@@ -3057,8 +3701,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     configDir: string,
     parser: ClaudeStreamParser,
     account: ClaudeAccount,
+    /** False for a path-limited box: its config dir never held the login, so nothing in it is copied back. */
+    harvest = true,
   ): Pick<Parameters<typeof spawnSession>[0], 'authFailure' | 'usageLimit' | 'onExit'> {
-    const paths = account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
+    const paths = harvest && account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
     return {
       authFailure: (stderr) => parser.authFailure || isAuthFailureText(stderr),
       usageLimit: (stderr) =>

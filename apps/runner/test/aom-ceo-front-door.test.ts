@@ -201,6 +201,27 @@ describe('aom ceo (front door verbs)', () => {
     expect(clock).toBe(20_000);
   });
 
+  it('devops --wait ends on cancelled with exit 1 and prints the reason and the commands', async () => {
+    let clock = 0;
+    const t = await cli(
+      {},
+      (req) =>
+        (req.params as { op: string }).op === 'act'
+          ? { status: 'executed', message: 'sent', result: { requestId: 'r7' } }
+          : { status: 'cancelled', reason: 'no longer needed', commands: ['docker ps'] },
+      {
+        sleep: async (ms) => {
+          clock += ms;
+        },
+        now: () => clock,
+      },
+    );
+    expect(await t.run('ceo', 'devops', '--text', 'fix env', '--wait', '600')).toBe(1);
+    const out = t.out.join('');
+    expect(out).toContain('DevOps request cancelled: no longer needed');
+    expect(out).toContain('- docker ps');
+  });
+
   it('devops --wait gives up after the timeout: still running, it will follow up', async () => {
     let clock = 0;
     const t = await cli(

@@ -7,9 +7,9 @@ export const SHORTCUTS: Array<{ keys: string[]; label: string; group: 'General' 
   { group: 'General', keys: ['?'], label: 'Show this list' },
   { group: 'Go to', keys: ['g', 'b'], label: 'Board' },
   { group: 'Go to', keys: ['g', 'd'], label: 'Your desk' },
-  { group: 'Go to', keys: ['g', 'a'], label: 'Agents' },
+  { group: 'Go to', keys: ['g', 'a'], label: 'Team' },
   { group: 'Go to', keys: ['g', 'p'], label: 'Projects' },
-  { group: 'Go to', keys: ['g', 'w'], label: 'Workstations' },
+  { group: 'Go to', keys: ['g', 'w'], label: 'Computers' },
   { group: 'Go to', keys: ['g', 'i'], label: 'Interests' },
   { group: 'Create', keys: ['n'], label: 'New card' },
 ];

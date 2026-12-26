@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { DESK_DEFAULT_NOTE } from '../desk/choices.ts';
+import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
 import { IsoTime } from './common.ts';
 
 /**
@@ -78,6 +80,8 @@ export const CardApprovalSchema = z.object({
   /** The viewer may approve or send back (the approver, the organization's Owner and Admins, the project owner). */
   canAct: z.boolean(),
   deskItemId: z.uuid().nullable(),
+  /** Set exactly when approving needs a passkey bound to the card's version. */
+  passkeyApproval: DeskPasskeyApprovalSchema.nullable().optional(),
   /** lean team: the owner approval's review information (absent for an approval step of the older workflows). */
   review: ApprovalReviewInfoSchema.optional(),
   /** code v7: the design gate shows the existing design report instead of a diff. */
@@ -106,8 +110,18 @@ export const ApprovalApproveRequestSchema = z.object({
    * (409 `approval_stale`) and nothing is approved. Absent: only the commit the approval was asked for is checked.
    */
   sha: z.string().trim().min(4).max(64).optional(),
+  /** The signed passkey assertion, when the approval needs one (`CardApproval.passkeyApproval`). */
+  passkey: DeskPasskeyAssertionSchema.optional(),
 });
 export type ApprovalApproveRequest = z.infer<typeof ApprovalApproveRequestSchema>;
 /** `POST /api/cards/:id/approval/send-back`: the comment is required; the earlier step reads it as a review comment. */
-export const ApprovalSendBackRequestSchema = z.object({ comment: z.string().trim().min(1).max(10000) });
+/** The comment is optional: without one the server records a fixed default (no answer needs free text). */
+export const ApprovalSendBackRequestSchema = z.object({
+  comment: z
+    .string()
+    .trim()
+    .max(10000)
+    .optional()
+    .transform((v) => v || DESK_DEFAULT_NOTE.sendBack),
+});
 export type ApprovalSendBackRequest = z.infer<typeof ApprovalSendBackRequestSchema>;

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
 import { CardBacklogItem } from '../backlog/index.ts';
+import { DependencyKind } from '../cards/dependency-kind.ts';
+import { DesignApprovalDtoSchema } from '../cards/design-approval.ts';
 import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
@@ -20,7 +22,7 @@ import { CardChangesSchema } from '../events/card.ts';
 import { CardMcpUsageSchema } from '../mcp/index.ts';
 import { StoredDesignSizingSchema } from '../projects/size-verdict.ts';
 import { CardApprovalSchema } from './approval.ts';
-import { WorkabilitySchema } from './board.ts';
+import { BaWaitSchema, WorkabilitySchema } from './board.ts';
 import { IsoTime } from './common.ts';
 import { SpendBriefSchema } from './costs.ts';
 import { CardQaSchema } from './qa.ts';
@@ -34,6 +36,9 @@ export const LeanCardDtoSchema = z.object({
   groupId: z.string().nullable(),
   cardBrief: z.string().nullable(),
   headSha: z.string().nullable(),
+  /** The commits the review approval and the test pass were given for (null: none yet, or they lapsed). */
+  reviewedSha: z.string().nullable().optional(),
+  testedSha: z.string().nullable().optional(),
   /** Computed by the server from the paths of the diff; an agent cannot lower it. */
   highRisk: z.boolean(),
   highRiskPaths: z.array(z.string()),
@@ -151,6 +156,14 @@ export const CardDtoSchema = z.object({
       stage: z.string().optional(),
       /** Its work is in the working branch (merged at Finalize), even while the card is in Manual QA or an approval step. */
       landed: z.boolean().optional(),
+      /** Who set this order and when (absent for orders older than the record). */
+      addedBy: z
+        .object({ kind: z.enum(['user', 'agent', 'system']), name: z.string().nullable() })
+        .nullable()
+        .optional(),
+      addedAt: IsoTime.nullable().optional(),
+      /** 'code' (needs the code) or 'order' (only the order); absent on older responses, read as 'code'. */
+      kind: DependencyKind.optional(),
     }),
   ),
   /** Backlog items this card will close (they drop when it finishes). Only on the card detail, never on board lists. */
@@ -167,6 +180,8 @@ export const CardDtoSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Design approval by another architect or Ada (code v9): who approved, and the last send-back with its reasons. */
+  designApproval: DesignApprovalDtoSchema.nullable().optional(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
   finalizedAt: IsoTime.nullable(),
@@ -337,12 +352,22 @@ export const CardDetailResponseSchema = z.object({
   canSendToBa: z.boolean().optional(),
   /** Only on the response of "Send to BA": what became of the draft (queued for the BA, or why not). */
   baNotice: z.string().optional(),
+  /** Present while the card's queued BA task waits for a free shift (every BA's workstation is at its limit), and since when. */
+  baWait: BaWaitSchema.optional(),
   /** Only on the response of a move: it was accepted, but something will keep the card from running (unlanded dependencies). */
   moveNotice: z.string().optional(),
   diffStats: DiffStats.nullable().optional(),
   /** Open desk items blocking this card (M2). */
   blockers: z
-    .array(z.object({ deskItemId: z.uuid(), title: z.string(), keepBlockedUntil: z.string().optional() }))
+    .array(
+      z.object({
+        deskItemId: z.uuid(),
+        title: z.string(),
+        keepBlockedUntil: z.string().optional(),
+        /** The question is routed to an agent whose workstation is at its shift limit: it waits for a free shift. */
+        wait: BaWaitSchema.optional(),
+      }),
+    )
     .default([]),
   /** A24: workstations this card waits on for an approval. */
   waitingOnWorkstations: z.array(WaitingOnWorkstationSchema).optional(),
@@ -422,6 +447,8 @@ export const CreateCardRequestSchema = z.object({
   mergeMainFirst: z.boolean().nullable().optional(),
   priority: z.number().int().min(1).max(9).optional(),
   dependencies: z.array(z.uuid()).optional(),
+  /** The kind of named dependencies ('code' when absent); every key must be in `dependencies`. */
+  dependencyKinds: z.record(z.uuid(), DependencyKind).optional(),
   /** Specify immediately; if required fields are missing the card stays draft and the response lists them. */
   specify: z.boolean().optional(),
   /**

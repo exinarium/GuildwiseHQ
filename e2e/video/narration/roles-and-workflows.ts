@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Roles and workflows in the sidebar. The Roles tab lists your custom roles and the built-in ones.',
+        text: 'Open Roles and workflows from Settings, under More pages. The Roles tab lists your custom roles and the built-in ones.',
       },
       {
         id: 'c1-b',

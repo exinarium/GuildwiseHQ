@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  INSTALLABLE_RUNTIMES,
   IntegrationKindIdSchema,
   IntegrationPromptSchema,
   IntegrationStatusSchema,
@@ -11,7 +12,7 @@ import { IsoTime } from './common.ts';
 /** One request or sign-in session of the Integrations page (`integration_requests`). Never holds a secret. */
 export const IntegrationRequestDtoSchema = z.object({
   id: z.string(),
-  op: z.enum(['connect', 'session', 'test', 'remove']),
+  op: z.enum(['connect', 'session', 'test', 'remove', 'install']),
   kind: IntegrationKindIdSchema,
   instance: z.string(),
   method: z.string().nullable(),
@@ -90,6 +91,13 @@ export const IntegrationActionRequestSchema = z.object({
   instance: z.string().max(200),
 });
 export type IntegrationActionRequest = z.infer<typeof IntegrationActionRequestSchema>;
+
+/** `POST .../install`: install a missing AI runtime (Claude Code or Codex) for the runner user. */
+export const IntegrationInstallRequestSchema = z.object({
+  requestId: z.uuid(),
+  kind: z.enum(INSTALLABLE_RUNTIMES),
+});
+export type IntegrationInstallRequest = z.infer<typeof IntegrationInstallRequestSchema>;
 
 export const IntegrationRequestAcceptedSchema = z.object({ id: z.string(), state: z.string() });
 export type IntegrationRequestAccepted = z.infer<typeof IntegrationRequestAcceptedSchema>;

@@ -123,3 +123,13 @@ export async function type(page: Page, target: Locator, text: string, pauseMs = 
   await target.pressSequentially(text, { delay: 70 });
   await sleep(pauseMs);
 }
+
+/**
+ * Opens a page that is no longer in the sidebar the way a viewer does: the Settings entry, then the page's link under
+ * "More pages" (`settings-link-<id>`, the id of the entry in the navigation). Project pages (Board, Backlog,
+ * Research, Environments) need a project open first.
+ */
+export async function openFromSettings(page: Page, id: string, pauseMs = 500): Promise<void> {
+  await click(page, page.getByTestId('nav-settings'));
+  await click(page, page.getByTestId(`settings-link-${id}`), pauseMs);
+}

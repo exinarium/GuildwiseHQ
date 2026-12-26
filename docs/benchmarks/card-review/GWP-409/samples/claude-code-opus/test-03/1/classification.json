@@ -1,0 +1,52 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "match",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 12,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "test-03",
+  "sample": 1,
+  "runId": "126068f8-b537-450b-a2eb-4b654dc13a04",
+  "decision": "changes",
+  "risk": "low",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A test covers the masking"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

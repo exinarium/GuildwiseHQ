@@ -86,6 +86,8 @@ export function leanCardDto(card: Row): LeanCardDto {
     groupId: card.group_id ?? null,
     cardBrief: card.card_brief ?? null,
     headSha: card.head_sha ?? null,
+    reviewedSha: card.reviewed_sha ?? null,
+    testedSha: card.tested_sha ?? null,
     highRisk: card.high_risk === true,
     highRiskPaths: ((card.high_risk_paths ?? []) as string[]).slice(0, 50),
     evidence: ev

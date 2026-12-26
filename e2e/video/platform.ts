@@ -29,7 +29,7 @@ export async function platformLogin(browser: Browser): Promise<PlatformSession> 
   await page.goto('/login');
   await page.getByLabel('Email').fill(PLATFORM_DEMO.email);
   await page.getByLabel('Password').fill(PLATFORM_DEMO.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByLabel('Your password').fill(PLATFORM_DEMO.password);
   await page.getByRole('button', { name: 'Continue' }).click();
   const secret = (await page.locator('code').first().innerText()).trim();

@@ -13,8 +13,10 @@ import { join } from 'node:path';
 import { PAIR_CODE_RE } from '@aom/shared';
 import { z } from 'zod';
 import { assertNotAgentSession, checkSeal, keyLost, sealIfKeyed } from '../policy/integrity.ts';
+import { verifyWebAuthnAssertion } from '../policy/passkey.ts';
 import { writeFileAtomic } from '../policy/store.ts';
 import { APPROVALS_PORT_MAX, APPROVALS_PORT_MIN } from '../sandbox/test-services.ts';
+import type { LocalPasskeyStore } from './local-passkeys.ts';
 
 /**
  * Browser pairing and sessions of the approvals page (DESIGN "Approvals window" [B1, B2, R2-B1, R2-S1]).
@@ -33,6 +35,8 @@ export const PENDING_TTL_MS = 10 * 60_000;
 export const PENDING_MAX = 10;
 export const NONCE_TTL_MS = 60_000;
 export const SESSION_IDLE_MS = 30 * 60_000;
+/** A touch for one change must follow its challenge within this time. */
+export const CHANGE_NONCE_TTL_MS = 2 * 60_000;
 /** Used nonces remembered at most (each lives 60 s); beyond that, sign-ins wait a minute (no replay window opens). */
 const USED_NONCE_MAX = 10_000;
 const SESSION_MAX = 200;
@@ -46,6 +50,38 @@ const sha256Hex = (b: Buffer | string): string => createHash('sha256').update(b)
 /** The text a browser signs for a session: binds the signature to this purpose, instance and port. */
 export const signedText = (instance: string, port: number, nonce: string): string =>
   `gw-approvals|${instance}|${port}|${nonce}`;
+
+/** The challenge a passkey signs to start a session: `base64url(sha256("gw-approvals-passkey|<instance>|<port>|<nonce>"))`. */
+export const passkeySessionChallenge = (instance: string, port: number, nonce: string): string =>
+  createHash('sha256').update(`gw-approvals-passkey|${instance}|${port}|${nonce}`).digest('base64url');
+
+/** JSON with every object's keys sorted and no whitespace: the same change always gives the same text. */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return JSON.stringify(v);
+}
+
+export const changeHashOf = (change: unknown): string => sha256Hex(canonicalJson(change));
+
+/**
+ * The challenge a passkey signs for ONE change: bound to the instance, the port, the credential, a single-use nonce and
+ * the exact change (so the item id and its version). An assertion for another change never matches.
+ */
+export const passkeyChangeChallenge = (
+  instance: string,
+  port: number,
+  credentialId: string,
+  nonce: string,
+  changeHash: string,
+): string =>
+  createHash('sha256')
+    .update(`gw-approvals-change|v1|${instance}|${port}|${credentialId}|${nonce}|${changeHash}`)
+    .digest('base64url');
 
 /** Parses a base64 SPKI and accepts only an EC P-256 public key. Returns the key and its DER, or null. */
 export function parseSpki(spkiB64: string): { key: KeyObject; der: Buffer } | null {
@@ -234,9 +270,13 @@ export class DeviceStore {
 }
 
 interface Session {
-  keyHash: string;
+  /** A paired browser's key hash, or the credential id of an approval passkey. */
+  principal: Principal;
   lastUsed: number;
 }
+
+/** Who a session belongs to: a paired browser, or the approval passkey of this computer. */
+export type Principal = { type: 'device'; keyHash: string } | { type: 'passkey'; credentialId: string };
 
 /**
  * Challenges and sessions: memory only, so every token dies with the runner. Tokens are kept by their sha256, so a
@@ -252,8 +292,8 @@ export class SessionStore {
   private used = new Map<string, number>();
   private sessions = new Map<string, Session>();
 
-  private nonceMac(body: string): string {
-    return createHmac('sha256', this.nonceKey).update(body).digest('base64url').slice(0, 32);
+  private nonceMac(body: string, purpose = ''): string {
+    return createHmac('sha256', this.nonceKey).update(`${purpose}|${body}`).digest('base64url').slice(0, 32);
   }
 
   constructor(
@@ -261,6 +301,7 @@ export class SessionStore {
     private readonly instance: string,
     private readonly port: number,
     private readonly now: () => number = Date.now,
+    private readonly passkeys: LocalPasskeyStore | null = null,
   ) {}
 
   /** A fresh single-use nonce (base64url of 32 bytes), valid for 60 seconds. */
@@ -271,10 +312,10 @@ export class SessionStore {
   }
 
   /** The expiry of a nonce this process issued, or null (forged, malformed). */
-  private nonceExpiry(nonce: string): number | null {
+  private nonceExpiry(nonce: string, purpose = ''): number | null {
     const m = /^(\d{1,15})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{32})$/.exec(nonce);
     if (!m) return null;
-    const want = Buffer.from(this.nonceMac(`${m[1]}.${m[2]}`));
+    const want = Buffer.from(this.nonceMac(`${m[1]}.${m[2]}`, purpose));
     const got = Buffer.from(m[3] as string);
     return want.length === got.length && timingSafeEqual(want, got) ? Number(m[1]) : null;
   }
@@ -318,30 +359,144 @@ export class SessionStore {
     );
     if (!good) return { ok: false, reason: 'bad signature' };
     const token = randomBytes(32).toString('base64url');
-    const at = this.now();
-    for (const [h, s] of this.sessions) if (at - s.lastUsed > SESSION_IDLE_MS) this.sessions.delete(h);
-    while (this.sessions.size >= SESSION_MAX)
-      this.sessions.delete(this.sessions.keys().next().value as string);
-    this.sessions.set(sha256Hex(token), { keyHash, lastUsed: at });
+    this.startSession(token, { type: 'device', keyHash }, this.now());
     return { ok: true, token, keyHash };
   }
 
+  private startSession(token: string, principal: Principal, at: number): void {
+    for (const [h, s] of this.sessions) if (at - s.lastUsed > SESSION_IDLE_MS) this.sessions.delete(h);
+    while (this.sessions.size >= SESSION_MAX)
+      this.sessions.delete(this.sessions.keys().next().value as string);
+    this.sessions.set(sha256Hex(token), { principal, lastUsed: at });
+  }
+
+  /** Spends a session nonce (once). False when it is forged, expired or already used. */
+  private spendNonce(nonce: string, purpose = ''): { ok: true } | { ok: false; reason: string } {
+    const t0 = this.now();
+    const exp = this.nonceExpiry(nonce, purpose);
+    if (exp === null || exp <= t0 || this.used.has(nonce))
+      return { ok: false, reason: 'unknown or expired challenge' };
+    for (const [n, e] of this.used) if (e <= t0) this.used.delete(n);
+    if (this.used.size >= USED_NONCE_MAX) return { ok: false, reason: 'too many sign-ins; wait a minute' };
+    this.used.set(nonce, exp);
+    return { ok: true };
+  }
+
+  /** A nonce and the WebAuthn challenge for signing in with the approval passkey. */
+  passkeyChallenge(): { nonce: string; challenge: string; expiresAt: number } {
+    const c = this.challenge();
+    return { ...c, challenge: passkeySessionChallenge(this.instance, this.port, c.nonce) };
+  }
+
+  /** Signs in with the approval passkey: a session whose principal is the credential. */
+  signInPasskey(
+    nonce: unknown,
+    a: { credentialId: unknown; clientDataJSON: unknown; authenticatorData: unknown; signature: unknown },
+    store: LocalPasskeyStore,
+  ):
+    | { ok: true; token: string; credentialId: string }
+    | { ok: false; reason: string; credentialId?: string } {
+    if (
+      typeof nonce !== 'string' ||
+      typeof a.credentialId !== 'string' ||
+      typeof a.clientDataJSON !== 'string' ||
+      typeof a.authenticatorData !== 'string' ||
+      typeof a.signature !== 'string'
+    )
+      return { ok: false, reason: 'malformed' };
+    const spent = this.spendNonce(nonce);
+    if (!spent.ok) return spent;
+    const v = this.verifyPasskey(
+      store,
+      a.credentialId,
+      passkeySessionChallenge(this.instance, this.port, nonce),
+      { clientDataJSON: a.clientDataJSON, authenticatorData: a.authenticatorData, signature: a.signature },
+    );
+    if (!v.ok) return { ...v, credentialId: a.credentialId };
+    const token = randomBytes(32).toString('base64url');
+    this.startSession(token, { type: 'passkey', credentialId: a.credentialId }, this.now());
+    return { ok: true, token, credentialId: a.credentialId };
+  }
+
+  private verifyPasskey(
+    store: LocalPasskeyStore,
+    credentialId: string,
+    expectedChallenge: string,
+    assertion: { clientDataJSON: string; authenticatorData: string; signature: string },
+  ): { ok: true } | { ok: false; reason: string } {
+    const pk = store.get(credentialId);
+    if (!pk) return { ok: false, reason: 'this passkey is not registered here' };
+    if (pk.origin !== `http://localhost:${this.port}`)
+      return { ok: false, reason: 'this passkey was made for another port' };
+    const w = verifyWebAuthnAssertion({
+      credential: pk,
+      assertion,
+      expectedChallenge,
+      signCountSeen: pk.signCount,
+    });
+    if (!w.ok) return w;
+    store.noteUse(pk.credentialId, w.signCount);
+    return { ok: true };
+  }
+
+  /** A single-use nonce (2 minutes) for the touch that confirms one change. */
+  changeNonce(): string {
+    const expiresAt = this.now() + CHANGE_NONCE_TTL_MS;
+    const body = `${expiresAt}.${randomBytes(32).toString('base64url')}`;
+    return `${body}.${this.nonceMac(body, 'change')}`;
+  }
+
+  /** Checks a touch for one change: the nonce is spent whatever follows, then the assertion over the exact change. */
+  verifyChange(
+    store: LocalPasskeyStore,
+    principal: Principal,
+    body: Record<string, unknown>,
+    change: unknown,
+  ): { ok: true } | { ok: false; reason: string } {
+    if (
+      typeof body.nonce !== 'string' ||
+      typeof body.credentialId !== 'string' ||
+      typeof body.clientDataJSON !== 'string' ||
+      typeof body.authenticatorData !== 'string' ||
+      typeof body.signature !== 'string'
+    )
+      return { ok: false, reason: 'malformed' };
+    const spent = this.spendNonce(body.nonce, 'change');
+    if (!spent.ok) return spent;
+    if (principal.type !== 'passkey' || principal.credentialId !== body.credentialId)
+      return { ok: false, reason: 'the assertion is not from the passkey that signed in' };
+    return this.verifyPasskey(
+      store,
+      body.credentialId,
+      passkeyChangeChallenge(this.instance, this.port, body.credentialId, body.nonce, changeHashOf(change)),
+      {
+        clientDataJSON: body.clientDataJSON,
+        authenticatorData: body.authenticatorData,
+        signature: body.signature,
+      },
+    );
+  }
+
   /**
-   * The key hash of a live session for this bearer token, or null. A session ends after 30 idle minutes, and as soon as
-   * its browser is no longer in devices.json (`approvals forget`, `approvals port`).
+   * The principal of a live session for this bearer token, or null. A session ends after 30 idle minutes, and as soon as
+   * its browser is no longer in devices.json (`approvals forget`, `approvals port`) or its passkey is no longer in
+   * passkeys.json (`approvals passkey remove`).
    */
-  check(token: string | null): string | null {
+  check(token: string | null): Principal | null {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     const h = sha256Hex(token);
     const s = this.sessions.get(h);
     if (!s) return null;
     const at = this.now();
-    if (at - s.lastUsed > SESSION_IDLE_MS || !this.devices.device(s.keyHash)) {
+    const p = s.principal;
+    const alive =
+      p.type === 'device' ? !!this.devices.device(p.keyHash) : !!this.passkeys?.get(p.credentialId);
+    if (at - s.lastUsed > SESSION_IDLE_MS || !alive) {
       this.sessions.delete(h);
       return null;
     }
     s.lastUsed = at;
-    return s.keyHash;
+    return p;
   }
 }
 

@@ -8,8 +8,10 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_CARD_ATTACHMENT_BYTES,
   MAX_CARD_ATTACHMENTS,
+  TEST_SUITE_SOURCE as SHARED_TEST_SUITE_SOURCE,
   safeAttachmentName,
   streamId,
+  TESTER_OWN_CARD_SOURCES,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard } from '../authz/scope.ts';
@@ -284,9 +286,11 @@ export async function attachmentRpc(
     if (method === 'card.attach.begin') {
       const p = AttachBeginParamsSchema.safeParse(params);
       if (!p.success) return [false, undefined, 'usage: aom card attach <path> [--card <REF>]'];
-      // A tester's shift may attach the log or report of a suite it ran (`aom test suite --log`) to its own card.
+      // A tester's shift may attach the log or report of a suite it ran (`aom test suite --log`), or a screenshot from the
+      // runner's browser tool (`aom browser screenshot`), to its own card.
       const testerOwn =
-        p.data.source === TEST_SUITE_SOURCE &&
+        p.data.source !== undefined &&
+        TESTER_OWN_CARD_SOURCES.includes(p.data.source) &&
         shift.kind === 'card' &&
         scope.cards.length === 1 &&
         scope.cards[0]?.claim_shift_id === shift.id &&
@@ -344,7 +348,7 @@ export async function attachmentRpc(
 }
 
 /** The `source` a tester's suite log carries (`card.attach.begin`): the one case a card shift may attach a file. */
-export const TEST_SUITE_SOURCE = 'test suite';
+export const TEST_SUITE_SOURCE = SHARED_TEST_SUITE_SOURCE;
 
 /** `PUT /api/runner/uploads/:id` from the runner that holds the ticket: stores the bytes. */
 export async function completeUpload(

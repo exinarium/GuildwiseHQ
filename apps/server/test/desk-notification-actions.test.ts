@@ -50,6 +50,7 @@ async function subscribe(user: { cookie: string }) {
   expect(r.status).toBe(201);
 }
 
+/** A routine approval (a plan rule): a plain approval without a sub-kind is passkey-level and gets Review / Not now. */
 async function approval(over: Record<string, unknown> = {}) {
   const deskItemId = randomUUID();
   await ctx().store.append([
@@ -57,7 +58,14 @@ async function approval(over: Record<string, unknown> = {}) {
       streamId: streamId.desk(deskItemId),
       event: {
         type: 'DeskItemCreated',
-        payload: { deskItemId, kind: 'approval', title: 'Ship the thing?', body: 'Details', ...over },
+        payload: {
+          deskItemId,
+          kind: 'approval',
+          subkind: 'taste_rule',
+          title: 'Ship the thing?',
+          body: 'Details',
+          ...over,
+        },
       } as never,
       actor: { kind: 'system', id: null } as never,
       scope: { orgId: owner.id, projectId: null, audience: 'org' },

@@ -72,6 +72,56 @@ export type RunHygieneResponse = z.infer<typeof RunHygieneResponseSchema>;
 /** Runner -> server (`worktrees.query`): which of these card worktrees still belong to a live card? */
 export const SWEEP_QUERY_MAX_PATHS = 2000;
 
+// ------------------------------------------------------------------------------------- routine housekeeping
+
+/** Why a worktree removal was refused (the runner's removal guard, git/worktree-guard.ts). */
+export const RemovalRule = z.enum([
+  'outside_roots',
+  'held_by_shift',
+  'card_not_finished',
+  'uncommitted',
+  'status_unreadable',
+  'unpushed',
+  'origin_unreadable',
+  'protected',
+]);
+export type RemovalRule = z.infer<typeof RemovalRule>;
+
+/** Why routine housekeeping left something alone. */
+export const HousekeepingSkipRule = z.union([
+  RemovalRule,
+  z.enum([
+    'sync_conflict',
+    'sync_diverged',
+    'pr_open',
+    'pr_declined_unmerged',
+    'not_runner_branch',
+    'deferred_shift_running',
+    'error',
+  ]),
+]);
+export type HousekeepingSkipRule = z.infer<typeof HousekeepingSkipRule>;
+
+/** One thing routine housekeeping did not do, and why. `needsPerson`: it becomes a DevOps request (or a Desk item). */
+export const HousekeepingSkipSchema = z.object({
+  kind: z.enum(['worktree', 'branch', 'sync']),
+  cardId: z.uuid().optional(),
+  ref: z.string().max(40).optional(),
+  branch: z.string().max(300).optional(),
+  path: z.string().max(1000).optional(),
+  /** The project repository the worktree belongs to (a card worktree lives outside its clone). */
+  repoId: z.uuid().optional(),
+  /** The clone the worktree belongs to, when the runner could not name its repository. */
+  repoPath: z.string().max(1000).optional(),
+  rule: HousekeepingSkipRule,
+  detail: z.string().max(400),
+  needsPerson: z.boolean(),
+});
+export type HousekeepingSkip = z.infer<typeof HousekeepingSkipSchema>;
+
+/** Runner capability: the runner takes `housekeeping.run` (routine branch sync and worktree removal, no agent shift). */
+export const HOUSEKEEPING_CAPABILITY = 'housekeeping.v1';
+
 export const WorktreeSweepResultSchema = z.object({
   /** Why nothing was swept (server unreachable, messages still in the outbox, ...). */
   skipped: z.string().optional(),
@@ -79,10 +129,24 @@ export const WorktreeSweepResultSchema = z.object({
   /** Worktrees of live cards (or of a running shift), left alone. */
   kept: z.number().int().nonnegative().default(0),
   removed: z.array(z.string()).default([]),
+  /** The removed git worktrees with the clone (and repository, when known) each belonged to. */
+  removedWorktrees: z
+    .array(
+      z.object({
+        path: z.string().max(1000),
+        repoPath: z.string().max(1000).optional(),
+        repoId: z.uuid().optional(),
+        branch: z.string().max(300).optional(),
+      }),
+    )
+    .max(500)
+    .optional(),
   /** Dead card, uncommitted changes: reported and not deleted. */
   dirty: z
     .array(z.object({ path: z.string(), branch: z.string().nullable(), files: z.array(z.string()) }))
     .default([]),
+  /** Worktrees the removal guard refused (held by a shift, unpushed commits, unreadable status ...). */
+  refused: z.array(HousekeepingSkipSchema).max(200).optional(),
   emptyDirsRemoved: z.array(z.string()).default([]),
   /** Repositories `git worktree prune` ran in. */
   pruned: z.number().int().nonnegative().default(0),
@@ -109,7 +173,7 @@ export function summarizeSweep(r: WorktreeSweepResult): string {
 // ------------------------------------------------------------------------------------- hygiene request
 
 /** `branch_confirmed`: the manager just named the working branch of a repository with uncommitted changes. */
-export const HygieneTrigger = z.enum(['schedule', 'manual', 'branch_confirmed']);
+export const HygieneTrigger = z.enum(['schedule', 'manual', 'branch_confirmed', 'card_finalized']);
 export type HygieneTrigger = z.infer<typeof HygieneTrigger>;
 
 /** One project repository on the workstation, as the DevOps engineer receives it. */
@@ -157,6 +221,10 @@ export type HygieneRepoSpec = z.infer<typeof HygieneRepoSpecSchema>;
 export const HygieneSpecSchema = z.object({
   trigger: HygieneTrigger,
   repos: z.array(HygieneRepoSpecSchema),
+  /** The runner's routine housekeeping does the git work: a DevOps hygiene request then only does the containers. */
+  gitByRunner: z.boolean().optional(),
+  /** A run after this card was finalized. */
+  focusCardId: z.uuid().optional(),
 });
 export type HygieneSpec = z.infer<typeof HygieneSpecSchema>;
 
@@ -213,6 +281,8 @@ export const HygieneRepoResultSchema = z.object({
       }),
     )
     .default([]),
+  /** What was left alone and why (a refused worktree removal, a kept branch, a sync conflict). */
+  skipped: z.array(HousekeepingSkipSchema).max(200).optional(),
   /**
    * gate-fixes-2 F6a: local steps that waited because a card shift runs in the clone (fixed strings: `stash unsaved
    * edits`, `migrate saved-work branches`, `realign rewritten <wb>`, `update <wb> from origin`, `worktree prune`). The
@@ -279,6 +349,11 @@ export const HygieneContainersSchema = z.object({
         image: z.string().max(300),
         requestId: z.string().max(80).optional(),
         reason: z.string().max(300),
+        /** The run (test) environment the container belonged to, when hygiene removed it for that environment. */
+        envId: z.string().max(80).optional(),
+        cardRef: z.string().max(40).optional(),
+        /** The published ports the removal freed. */
+        ports: z.array(z.string().max(60)).max(20).optional(),
       }),
     )
     .max(100)
@@ -293,12 +368,34 @@ export const HygieneContainersSchema = z.object({
         state: z.string().max(40),
         ports: z.array(z.string().max(60)).max(20),
         labels: z.record(z.string(), z.string().max(300)),
-        why: z.enum(['unlabelled', 'request_ended', 'keep_expired']),
+        why: z.enum(['unlabelled', 'request_ended', 'keep_expired', 'run_env_ended']),
         detail: z.string().max(300),
       }),
     )
     .max(100)
     .default([]),
+  /** Leftover test containers removed under the maintenance permission (absent when it is off). */
+  maintenance: z
+    .object({
+      removed: z
+        .array(
+          z.object({
+            id: z.string().max(80),
+            name: z.string().max(200),
+            image: z.string().max(300),
+            ageDays: z.number().int().min(0),
+            requestId: z.string().max(80).optional(),
+            envId: z.string().max(80).optional(),
+            cardRef: z.string().max(40).optional(),
+            ok: z.boolean(),
+            error: z.string().max(300).optional(),
+          }),
+        )
+        .max(100)
+        .default([]),
+      refused: z.string().max(300).optional(),
+    })
+    .optional(),
 });
 export type HygieneContainers = z.infer<typeof HygieneContainersSchema>;
 
@@ -308,12 +405,35 @@ export const HygieneReportSchema = z.object({
 });
 export type HygieneReport = z.infer<typeof HygieneReportSchema>;
 
+/** What started a routine housekeeping run. */
+export const HousekeepingTrigger = z.enum([
+  'schedule',
+  'card_finalized',
+  'manual',
+  'local_sweep',
+  'local_sync',
+]);
+export type HousekeepingTrigger = z.infer<typeof HousekeepingTrigger>;
+
+/** The answer to `housekeeping.run`, and the audit record of one run. */
+export const HousekeepingResultSchema = z.object({
+  runId: z.uuid(),
+  trigger: HousekeepingTrigger,
+  cardId: z.uuid().optional(),
+  startedAt: z.iso.datetime(),
+  finishedAt: z.iso.datetime(),
+  report: HygieneReportSchema,
+  sweep: WorktreeSweepResultSchema.optional(),
+  error: z.string().max(400).optional(),
+});
+export type HousekeepingResult = z.infer<typeof HousekeepingResultSchema>;
+
 /** The request text a hygiene run shows on its thread and to the DevOps engineer. */
 export function renderHygieneRequest(spec: HygieneSpec, workstationName: string): string {
   const lines = [
     `Repository hygiene on ${workstationName} (${spec.trigger === 'schedule' ? 'scheduled' : spec.trigger === 'branch_confirmed' ? 'the working branch was just confirmed' : 'started by the manager'}).`,
     '',
-    'For each repository below: fetch and pull, store uncommitted edits in a stash entry (never pushed, no branch; secret-looking files are skipped; nothing lands on the working branch), push unpushed commits the runner made or you made while no agent session ran (anything else shows as NOT PUSHED), and remove merged branches of finished cards. While a card shift runs in a clone, its local branch moves, stashes and pruning wait for the next run; fetching, conflict checks and pushes still run. Run `aom hygiene run`: it does exactly that, refuses to commit or push to a repository whose working branch is not confirmed, logs what it did and ends this request.',
+    'For each repository below: fetch and pull, store uncommitted edits in a stash entry (never pushed, no branch; secret-looking files are skipped; nothing lands on the working branch), push unpushed commits the runner made or you made while no agent session ran (anything else shows as NOT PUSHED), and remove merged branches of finished cards. While a card shift runs in a clone, its local branch moves, stashes and pruning wait for the next run; fetching, conflict checks and pushes still run. The runner does this on its own as a fixed routine: it refuses to commit or push to a repository whose working branch is not confirmed, logs what it did and ends this request.',
     '',
     ...spec.repos.map(
       (r) =>

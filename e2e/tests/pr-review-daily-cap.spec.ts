@@ -131,3 +131,66 @@ test('AC3: a manual trigger skips the cap; a member cannot trigger; an unknown P
   expect([200, 201, 409], await res.text()).toContain(res.status());
   if (res.status() === 409) expect(await res.text()).toContain('reviewer_not_ready');
 });
+
+// GWP-389: per-repository review settings (API and panel).
+test('repo settings API: unset by default, invalid values refused with a message, valid ones saved, reset, member refused', async () => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  const url = `/api/projects/${projectId}/repos/${repoId}/pr-review-settings`;
+  const first = await admin.get(url);
+  expect(first.status(), await first.text()).toBe(200);
+  expect((await first.json()).stored ?? null).toBeNull();
+
+  const valid = {
+    triggers: { pullRequest: true, merge: false, schedule: false, manual: true },
+    scheduleCron: null,
+    pullRequestBranches: 'default',
+    mergeBranch: 'default',
+    postedKinds: ['defect', 'criteria', 'scope', 'test'],
+    capPerKind: { test: 1 },
+    model: null,
+    effort: null,
+  };
+  for (const bad of [
+    { ...valid, postedKinds: ['defect', 'nonsense'] },
+    { ...valid, capPerKind: { test: -1 } },
+    { ...valid, model: 'no-such-model' },
+  ]) {
+    const r = await admin.put(url, { data: { settings: bad } });
+    expect(r.status(), await r.text()).toBe(400);
+    expect((await r.text()).length).toBeGreaterThan(10);
+  }
+  const ok = await admin.put(url, { data: { settings: valid } });
+  expect(ok.status(), await ok.text()).toBe(200);
+  const got = await (await admin.get(url)).json();
+  expect(got.stored.postedKinds).toEqual(['defect', 'criteria', 'scope', 'test']);
+  expect(got.stored.capPerKind.test).toBe(1);
+
+  const guest = await apiAs(GUEST.email, GUEST.password);
+  const denied = await guest.put(url, { data: { settings: null } });
+  expect([403, 404]).toContain(denied.status());
+
+  const reset = await admin.put(url, { data: { settings: null } });
+  expect(reset.status(), await reset.text()).toBe(200);
+  expect((await (await admin.get(url)).json()).stored ?? null).toBeNull();
+});
+
+test('repo settings panel: shows not set, saves a change, refuses a bad cap with a message, resets', async ({
+  browser,
+}) => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  const page = await (await browser.newContext({ storageState: await admin.storageState() })).newPage();
+  await page.goto(`/projects/${projectId}/settings`);
+  await expect(page.getByTestId('pr-review-repo-unset')).toBeVisible();
+  await page.getByTestId('pr-review-kind-bloat').uncheck();
+  await page.getByTestId('pr-review-cap-test').fill('9');
+  await page.getByTestId('pr-review-repo-save').click();
+  await expect(page.getByTestId('pr-review-repo-problem')).toBeVisible();
+  await page.getByTestId('pr-review-cap-test').fill('1');
+  await page.getByTestId('pr-review-repo-save').click();
+  await expect(page.getByTestId('pr-review-repo-reset')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('pr-review-kind-bloat')).not.toBeChecked();
+  await expect(page.getByTestId('pr-review-cap-test')).toHaveValue('1');
+  await page.getByTestId('pr-review-repo-reset').click();
+  await expect(page.getByTestId('pr-review-repo-unset')).toBeVisible();
+});

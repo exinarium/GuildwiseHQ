@@ -3,9 +3,12 @@ import { cloudTick } from '../cloud/tick.ts';
 import { autoPublishDue } from '../commands/blog.ts';
 import { blogDigestTick } from '../commands/blog-digest.ts';
 import { evaluateAllBudgets } from '../commands/budgets.ts';
+import { sweepDesignReviewers } from '../commands/design-approval.ts';
+import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
+import { fireDueHousekeeping } from '../commands/housekeeping.ts';
 import { fireDueHygiene } from '../commands/hygiene.ts';
 import { sweepIntegrations } from '../commands/integrations.ts';
 import { deliverDueInterests, fireDueInterests } from '../commands/interest-runs.ts';
@@ -37,7 +40,15 @@ import { governanceTick } from '../governance/offboarding.ts';
 import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
+import {
+  disableQuietFailingWebhooks,
+  fanOutWebhooks,
+  kickWebhookSender,
+  pruneApiWebhookDeliveries,
+} from '../public-api/events/webhook-delivery-jobs.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
+import { releaseAdviceWaits, releaseHeldPushes } from '../push/notifier.ts';
+import { fireDuePrReviewSchedules } from '../review/branch-heads.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
 import { compositionJobWatch } from '../video/composition-jobs.ts';
@@ -68,7 +79,10 @@ export class Scheduler {
   start(): void {
     this.timer = setInterval(() => {
       void this.run().catch(() => {});
-      if (this.ctx.config.hygieneSchedule) void this.runHygiene().catch(() => {});
+      if (this.ctx.config.hygieneSchedule) {
+        void this.runHygiene().catch(() => {});
+        void this.runHousekeeping().catch(() => {});
+      }
     }, TICK_MS);
     this.timer.unref();
     this.licensingTimer = setInterval(() => void this.runMaintenance().catch(() => {}), MAINTENANCE_MS);
@@ -85,14 +99,29 @@ export class Scheduler {
     this.unsubscribe = this.ctx.store.subscribe(() => this.kickTriggers());
     void this.runMaintenance().catch((err) => this.ctx.log.error({ err }, 'maintenance tick failed'));
     void this.run().catch((err) => this.ctx.log.error({ err }, 'scheduler failed'));
-    if (this.ctx.config.hygieneSchedule)
+    if (this.ctx.config.hygieneSchedule) {
       void this.runHygiene().catch((err) => this.ctx.log.error({ err }, 'hygiene scheduler failed'));
+      void this.runHousekeeping().catch((err) =>
+        this.ctx.log.error({ err }, 'housekeeping scheduler failed'),
+      );
+    }
   }
 
   /** The workstations' repository hygiene jobs that are due (their own cadence, default daily). Returns the request ids. */
   runHygiene(): Promise<string[]> {
     if (this.stopped) return Promise.resolve([]);
     const next = this.chain.then(() => fireDueHygiene(this.ctx));
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  /**
+   * Routine repository housekeeping that is due (the workstation's hygiene cadence; no DevOps engineer needed).
+   * Returns the workstations a run was queued for.
+   */
+  runHousekeeping(): Promise<string[]> {
+    if (this.stopped) return Promise.resolve([]);
+    const next = this.chain.then(() => fireDueHousekeeping(this.ctx));
     this.chain = next.catch(() => {});
     return next;
   }
@@ -123,6 +152,12 @@ export class Scheduler {
       // Owners of workstations the signed-runner sweep unlinked get one reinstall mail, once mail works (R21).
       await mailRunnerReinstallNotices(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'runner reinstall mails failed'),
+      );
+      await pruneApiWebhookDeliveries(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'webhook delivery retention failed'),
+      );
+      await disableQuietFailingWebhooks(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'quiet webhook switch-off failed'),
       );
       // Failed sign-ins older than 90 days (R2); at most once a day.
       await pruneLoginFailures(this.ctx).catch((err) =>
@@ -190,6 +225,10 @@ export class Scheduler {
       await sweepStuckStops(this.ctx).catch((err) => this.ctx.log.error({ err }, 'stuck stop sweep failed'));
       // PR-only repositories: ask a workstation with the clone for the open pull requests (throttled per repository).
       await pollPrOnlyRepos(this.ctx).catch((err) => this.ctx.log.error({ err }, 'PR-only polling failed'));
+      // PR review schedules: a due schedule requests a review of the merge branch since its last scheduled review.
+      await fireDuePrReviewSchedules(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'PR review schedules failed'),
+      );
       // The hard size check: the commit status of every open pull request is posted by a workstation with the status token.
       await deliverSizeStatuses(this.ctx).catch((err) => this.ctx.log.error({ err }, 'size statuses failed'));
       // Pull requests sent back for size: the author is told on the pull request.
@@ -218,6 +257,10 @@ export class Scheduler {
       await publishPendingDocuments(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'document publishing failed'),
       );
+      // Ada's staged files: expired tickets and bytes, and bytes already filed, are deleted.
+      await sweepStagedDocumentFiles(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'staged document sweep failed'),
+      );
       await weeklyBriefingTick(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'weekly briefing failed'),
       );
@@ -225,6 +268,18 @@ export class Scheduler {
       await governanceTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'governance tick failed'));
       // Follow-up and chase: open desk items past the organization's window nudge their owner (once per window).
       await followUpSweep(this.ctx).catch((err) => this.ctx.log.error({ err }, 'follow-up sweep failed'));
+      // A design waiting for a review nobody can take any more (the other architect left) goes to Ada.
+      await sweepDesignReviewers(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'design reviewer sweep failed'),
+      );
+      // Routine decisions held in quiet hours go out when the person's quiet hours end.
+      await releaseHeldPushes(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'held push release failed'),
+      );
+      // Decision pushes that waited for the CEO's advice go out when the wait runs out, with or without it.
+      await releaseAdviceWaits(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'advice wait release failed'),
+      );
       // Owner-pending items: the owner is reminded once after 2 working days without acting (the item's state is kept).
       await ownerPendingSweep(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'owner-pending reminders failed'),
@@ -268,6 +323,9 @@ export class Scheduler {
     await sweepJourneys(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journeys failed'));
     await journeyTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journey waits failed'));
     await sweepEventTriggers(this.ctx).catch((err) => this.ctx.log.error({ err }, 'event triggers failed'));
+    // Outgoing webhooks (API-5): fan-out is DB-only; the sender runs detached, so a slow receiver holds nothing up.
+    await fanOutWebhooks(this.ctx).catch((err) => this.ctx.log.error({ err }, 'webhook fan-out failed'));
+    void kickWebhookSender(this.ctx);
     await sweepIntegrations(this.ctx).catch((err) => this.ctx.log.error({ err }, 'integration sweep failed'));
     await sweepFormsOffline(this.ctx).catch((err) =>
       this.ctx.log.error({ err }, 'offline form links failed'),

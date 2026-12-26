@@ -51,15 +51,17 @@ export async function createTask(
   ctx: Ctx,
   orgId: string,
   input: {
+    /** A caller that must know the id before the task exists (a delegation opens the task and its first route at once). */
+    id?: string | undefined;
     title: string;
     request?: string | undefined;
     threadId?: string | undefined;
     due?: string | undefined;
-    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent'; id: string }> | undefined;
+    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent' | 'consultation'; id: string }> | undefined;
     by: { kind: 'ceo'; agentId: string } | { kind: 'owner'; userId: string };
   },
 ): Promise<string> {
-  const taskId = randomUUID();
+  const taskId = input.id ?? randomUUID();
   await ctx.store.append([
     {
       streamId: streamId.ceoTask(taskId),
@@ -92,7 +94,7 @@ export async function updateTask(
     status?: CeoTaskStatus | undefined;
     note?: string | undefined;
     title?: string | undefined;
-    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent'; id: string }> | undefined;
+    watch?: Array<{ kind: 'card' | 'devops' | 'desk' | 'agent' | 'consultation'; id: string }> | undefined;
     due?: string | null | undefined;
   },
   by: 'ceo' | 'owner' | 'system',
@@ -122,6 +124,42 @@ export async function updateTask(
   ]);
   // A finished task tells the owner (once).
   if (patch.status === 'done' && cur.status !== 'done') {
+    // A delegated request: Ada's result also reaches the chat the owner asked in, as her message.
+    if (actor.kind === 'agent' && patch.note && cur.thread_id) {
+      const last = await one(
+        ctx.pool,
+        'SELECT id, attempt FROM ceo_delegations WHERE task_id=$1 ORDER BY attempt DESC LIMIT 1',
+        [taskId],
+      );
+      if (last)
+        await ctx.store.append([
+          {
+            streamId: streamId.thread(String(cur.thread_id)),
+            event: {
+              type: 'ThreadMessagePosted',
+              payload: {
+                threadId: String(cur.thread_id),
+                messageId: randomUUID(),
+                authorKind: 'agent',
+                authorAgentId: actor.id,
+                kind: 'chat',
+                body: patch.note,
+                data: {
+                  delegation: {
+                    id: String(last.id),
+                    taskId,
+                    attempt: last.attempt,
+                    status: 'done',
+                    final: true,
+                  },
+                },
+              },
+            },
+            actor: agentActor(actor.id),
+            scope: orgScope(orgId),
+          },
+        ]);
+    }
     const ceo = await loadCeo(ctx.pool, orgId);
     if (ceo)
       await notifyOwner(ctx, orgId, {

@@ -14,7 +14,7 @@ import { observeCi } from '../src/delivery/ci-checks.ts';
 import { envLabelOf, refreshCiBlockNotice } from '../src/delivery/ci-gate.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
 import { requestDeployRun } from '../src/delivery/runs.ts';
-import { ciBlockedRepos } from '../src/queries/desk.ts';
+import { ciBlockedRepos, getDeskDto } from '../src/queries/desk.ts';
 import { keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { type DeliveryWorld, deliveryWorld, P5_RECIPE_YAML, parseFixture } from './helpers/delivery.ts';
@@ -206,6 +206,34 @@ describe('GET /api/desk for a ci_blocked item', () => {
     await setSetup(null);
     await refreshCiBlockNotice(ctx(), d.w.projectId, 'local');
     expect((await ciItem()).title).toContain(': local is blocked: CI fails in');
+  });
+
+  it('recommends the open fix card of the failing streak, and nothing once it is cancelled or absent', async () => {
+    expect((await ciItem()).data.fixCards).toBeUndefined();
+    let streak = (
+      await q(`SELECT streak_id FROM ci_streaks WHERE project_id=$1 AND env='local' AND closed_at IS NULL`, [
+        d.w.projectId,
+      ])
+    )[0]?.streak_id as string | undefined;
+    if (!streak) {
+      streak = randomUUID();
+      await q(`INSERT INTO ci_streaks (streak_id, project_id, env, opened_at) VALUES ($1,$2,'local',now())`, [
+        streak,
+        d.w.projectId,
+      ]);
+    }
+    const card = await d.w.card({ title: 'Fix CI: unit tests' });
+    const ref = (await q('SELECT ref FROM cards WHERE id=$1', [card.id]))[0]!.ref as string;
+    await q(
+      `INSERT INTO ci_fix_cards (streak_id, project_id, env, card_id, created_at) VALUES ($1,$2,'local',$3,now())`,
+      [streak, d.w.projectId, card.id],
+    );
+    const item = await ciItem();
+    expect(item.data.fixCards).toEqual([{ ref, title: 'Fix CI: unit tests', status: expect.any(String) }]);
+    const single = await getDeskDto(ctx().pool, d.w.owner.id, item.id);
+    expect(single?.data?.fixCards).toHaveLength(1);
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [card.id]);
+    expect((await ciItem()).data.fixCards).toBeUndefined();
   });
 
   it('leaves the data of other subkinds as before', async () => {

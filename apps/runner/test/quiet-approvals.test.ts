@@ -1,6 +1,13 @@
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DevopsShiftSchema, PROTOCOL_VERSION, ShiftBriefSchema, ShiftStartSchema, uuidv7 } from '@aom/shared';
+import {
+  ConsultShiftSchema,
+  DevopsShiftSchema,
+  PROTOCOL_VERSION,
+  ShiftBriefSchema,
+  ShiftStartSchema,
+  uuidv7,
+} from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { sessionEnv } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings } from '../src/adapters/claude-policy.ts';
@@ -16,7 +23,7 @@ import {
 } from '../src/policy/approved-requests.ts';
 import { approve, type PolicyCliDeps } from '../src/policy/cli.ts';
 import { canonicalJson } from '../src/policy/deploy-pin.ts';
-import { routeDevopsShift } from '../src/policy/devops-route.ts';
+import { prepBoxNarrowText, routeDevopsShift } from '../src/policy/devops-route.ts';
 import { gateCommand, gateEnvEnsure, gateHygiene } from '../src/policy/gate.ts';
 import {
   BOOKKEEPING,
@@ -25,6 +32,7 @@ import {
   heldVersion,
   IDENTITY,
   JOB_KEY_FIELDS,
+  jobProjection,
   REBIND_FROM_APPROVED,
   REBIND_FROM_NEXT,
   r2Key,
@@ -54,6 +62,19 @@ import { makeDevopsStart, serverShapedRedispatch } from './vault-fixtures.ts';
 cleanupTmp();
 const quiet = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const ORG = '0190a000-0000-7000-8000-000000000001';
+// a schema-valid consultation (GWP-614): the whole object is in the job key
+const CONSULT = ConsultShiftSchema.parse({
+  id: '0190a000-0000-7000-8000-0000000000c1',
+  question: [{ kind: 'text', text: 'Is the cache key stable?' }],
+  turns: [],
+  askedBy: 'Kate',
+  subject: { project: 'TOY' },
+  deadlineAt: '2026-11-25T07:00:00.000Z',
+  roundsLeft: 3,
+  depth: 0,
+  maxDepth: 2,
+  slots: 1,
+});
 
 const policyOf = (over: Partial<Policy> = {}): Policy =>
   PolicySchema.parse({ ...DEFAULT_POLICY, setupDone: true, ...over });
@@ -458,6 +479,90 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
     expect(routeDevopsShift(policyOf(), extra, deps({ approved: store })).route).toBe('box');
   });
 
+  it('GWP-563: a scan of a runtime that runs scans in the box is refused when the box cannot start (cause box, never held)', () => {
+    const scan = devopsMsg({}, { scanKind: 'run_scan' });
+    const r = routeDevopsShift(policyOf(), scan, deps({ scanInBox: true, boxMissing: 'bubblewrap too old' }));
+    expect(r.route).toBe('refuse');
+    if (r.route !== 'refuse') throw new Error('unreachable');
+    expect(r.reason).toContain('bubblewrap too old');
+    expect(r.blocked?.cause).toBe('box');
+    expect(r.blocked?.missing).toBe('bubblewrap too old');
+    // the box starts: the scan runs (no hold)
+    expect(routeDevopsShift(policyOf(), scan, deps({ scanInBox: true })).route).toBe('scan');
+    // Claude Code (no scanInBox): the scan keeps its own sandbox whatever the box says
+    expect(routeDevopsShift(policyOf(), scan, deps({ boxMissing: 'bubblewrap too old' })).route).toBe('scan');
+    expect(
+      routeDevopsShift(policyOf(), scan, deps({ scanInBox: false, boxMissing: 'x', boxBroken: true })).route,
+    ).toBe('scan');
+  });
+
+  it('GWP-566: a DevOps release prep is refused when the box cannot start (cause box, never held); otherwise as before', () => {
+    const prep = { ...devopsMsg(), kind: 'release_prep' };
+    const r = routeDevopsShift(policyOf(), prep, deps({ prepInBox: true, boxMissing: 'bubblewrap too old' }));
+    expect(r.route).toBe('refuse');
+    if (r.route !== 'refuse') throw new Error('unreachable');
+    expect(r.reason).toBe(
+      "Release prep runs only in the runner's safety box, which cannot start on this computer: bubblewrap too old. Nothing was run. Fix it, then run `guildwise-runner setup` again.",
+    );
+    expect(r.blocked?.cause).toBe('box');
+    expect(r.blocked?.missing).toBe('bubblewrap too old');
+    // auto: refused as well, never run without the box
+    expect(
+      routeDevopsShift(policyOf({ devopsRequests: 'auto' }), prep, deps({ prepInBox: true, boxMissing: 'x' }))
+        .route,
+    ).toBe('refuse');
+    // the box starts: held for the local yes, or as before with auto
+    expect(routeDevopsShift(policyOf(), prep, deps({ prepInBox: true })).route).toBe('hold');
+    expect(
+      routeDevopsShift(policyOf({ devopsRequests: 'auto' }), prep, deps({ prepInBox: true })).route,
+    ).toBe('asBefore');
+  });
+
+  it('GWP-566: a release prep whose box cannot be narrowed here is refused before any yes, with the reason', () => {
+    // a sample reason for a runtime whose box cannot narrow itself (the routing hook stays for such a runtime)
+    const NO_NARROWING = 'this box cannot narrow itself for release prep here';
+    const prep = { ...devopsMsg(), kind: 'release_prep' };
+    for (const devopsRequests of ['ask', 'auto'] as const) {
+      const r = routeDevopsShift(
+        policyOf({ devopsRequests }),
+        prep,
+        deps({ prepInBox: true, prepBoxMissing: NO_NARROWING }),
+      );
+      expect(r.route).toBe('refuse');
+      if (r.route !== 'refuse') throw new Error('unreachable');
+      expect(r.reason).toBe(prepBoxNarrowText(NO_NARROWING));
+      expect(r.reason).toContain(NO_NARROWING);
+      expect(r.reason).toContain('Nothing was run');
+      // `setup` cannot fix it: no box step, no setup command
+      expect(r.blocked).toBeUndefined();
+    }
+    // another DevOps shift on the same computer is routed as before
+    expect(routeDevopsShift(policyOf(), devopsMsg(), deps({ prepBoxMissing: NO_NARROWING })).route).toBe(
+      'box',
+    );
+    // a release prep of another agent is not narrowed (as before)
+    const other = { ...prep, agent: { ...prep.agent, isDevops: false } };
+    expect(
+      routeDevopsShift(policyOf(), other, deps({ prepInBox: true, prepBoxMissing: NO_NARROWING })).route,
+    ).not.toBe('refuse');
+  });
+
+  it('GWP-584: the Claude Code adapter has no release prep gap on macOS or Linux', async () => {
+    const { ClaudeCodeAdapter } = await import('../src/adapters/claude-code.ts');
+    const { ClaudeRuntimeConfigSchema } = await import('../src/config.ts');
+    const { runnerPaths } = await import('../src/paths.ts');
+    const on = (platform: NodeJS.Platform) =>
+      new ClaudeCodeAdapter(
+        ClaudeRuntimeConfigSchema.parse({ bin: '/usr/bin/true' }),
+        runnerPaths(join(tmp('aom-prep-mac-'), 'data')),
+        { home: '/home/owner', platform } as never,
+      );
+    const mac = on('darwin');
+    const linux = on('linux');
+    for (const a of [mac, linux])
+      expect((a as { prepBoxMissing?: () => string | null }).prepBoxMissing?.() ?? null).toBeNull();
+  });
+
   it('a scan keeps its read-only sandbox (no hold); conflict work runs in the box (S7); release prep is as before', () => {
     expect(routeDevopsShift(policyOf(), devopsMsg({}, { scanKind: 'run_scan' }), deps()).route).toBe('scan');
     const card = devopsMsg({}, { conflictCard: { ref: 'TOY-1', branch: 'aom/toy-1' } });
@@ -700,7 +805,8 @@ describe('setup rows 8 and 9', () => {
       }),
     ).toMatchObject({ ceilingDocker: false, containerEgress: true });
     const text = renderScreen(fresh).join('\n');
-    expect(text).toMatch(/ 8 {2}DevOps may download the tools projects need .+ Yes/);
+    expect(text).toMatch(/ 7 {2}Tools your projects need .+ Asks you each time/);
+    expect(text).not.toMatch(/ 8 {2}DevOps may download/);
     expect(text).toMatch(/ 9 {2}Tidy the code folders every day .+ Yes/);
     expect(text).toMatch(/10a {2}Docker .+ Yes/);
     expect(text).toMatch(/10b {2}Internet for test containers .+ No/);
@@ -816,6 +922,86 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     expect(store.match(lost)?.requestId).toBe(m.devops.requestId);
   });
 
+  it('devops.origin: a shift start that differs only in origin gets another key and does not reuse the earlier approval', () => {
+    const base = realShaped();
+    const m = { ...base, devops: { ...base.devops, origin: 'card' } };
+    const other = { ...base, devops: { ...base.devops, origin: 'conflict' } };
+    expect(ShiftStartSchema.safeParse(m).success).toBe(true);
+    expect(ShiftStartSchema.safeParse(other).success).toBe(true);
+    expect(r2Key(other)).not.toBe(r2Key(m));
+    expect(r2Key({ ...m })).toBe(r2Key(m));
+    const store = recorded(m);
+    expect(store.match(m)?.requestId).toBe(m.devops.requestId);
+    expect(store.match(other)).toBeUndefined();
+  });
+
+  it('devops.platformGuard: an approval given with the guard is reused only with the same guard (GWP-596)', () => {
+    const base = realShaped();
+    const guarded = { ...base, devops: { ...base.devops, platformGuard: true } };
+    const off = { ...base, devops: { ...base.devops, platformGuard: false } };
+    const none = base; // no platformGuard: a request that is not for the platform project
+    for (const m of [guarded, off, none]) expect(ShiftStartSchema.safeParse(m).success).toBe(true);
+    // the same guard: same key, reused, also when the server re-sends it as a new request
+    expect(r2Key({ ...guarded, devops: { ...guarded.devops } })).toBe(r2Key(guarded));
+    const store = recorded(guarded);
+    expect(store.match(guarded)?.requestId).toBe(guarded.devops.requestId);
+    expect(store.match(serverShapedRedispatch(guarded, 'newRequest'))?.requestId).toBe(
+      guarded.devops.requestId,
+    );
+    // another guard value, or no guard at all: another key, not reused, in both directions
+    expect(r2Key(off)).not.toBe(r2Key(guarded));
+    expect(r2Key(none)).not.toBe(r2Key(guarded));
+    expect(store.match(off)).toBeUndefined();
+    expect(store.match(none)).toBeUndefined();
+    expect(recorded(none).match(guarded)).toBeUndefined();
+    expect(recorded(off).match(guarded)).toBeUndefined();
+  });
+
+  it('devops.repair: a yes covers only the same repair action with the same parameters (GWP-598)', () => {
+    const base = realShaped();
+    const withRepair = (repair: unknown) => ({ ...base, devops: { ...base.devops, repair } });
+    const cases = [
+      {
+        approved: withRepair({ action: 'branch-restore', params: { to: 'abc1234' } }),
+        same: withRepair({ action: 'branch-restore', params: { to: 'abc1234' } }),
+        others: {
+          'another action': withRepair({ action: 'worktree-reattach', params: {} }),
+          'other parameters': withRepair({ action: 'branch-restore', params: { to: 'def5678' } }),
+          'no parameter': withRepair({ action: 'branch-restore', params: {} }),
+          'no repair': base,
+        },
+      },
+      {
+        approved: withRepair({ action: 'remove-stale-lock', params: { lock: 'index' } }),
+        same: withRepair({ action: 'remove-stale-lock', params: { lock: 'index' } }),
+        others: {
+          'another action': withRepair({ action: 'list', params: {} }),
+          'other parameters': withRepair({ action: 'remove-stale-lock', params: { lock: 'head' } }),
+          'no parameter': withRepair({ action: 'remove-stale-lock', params: {} }),
+          'no repair': base,
+        },
+      },
+    ];
+    for (const { approved, same, others } of cases) {
+      for (const m of [approved, same, ...Object.values(others)])
+        expect(ShiftStartSchema.safeParse(m).success).toBe(true);
+      // the identical repair: one key, reused, also when the server re-sends it as a new request
+      expect(r2Key(same)).toBe(r2Key(approved));
+      const store = recorded(approved);
+      expect(store.match(approved)?.requestId).toBe(approved.devops.requestId);
+      expect(store.match(same)?.requestId).toBe(approved.devops.requestId);
+      expect(store.match(serverShapedRedispatch(approved, 'newRequest'))?.requestId).toBe(
+        approved.devops.requestId,
+      );
+      // another action, other parameters or no repair: another key, not reused, in both directions
+      for (const [name, other] of Object.entries(others)) {
+        expect(r2Key(other), name).not.toBe(r2Key(approved));
+        expect(store.match(other), name).toBeUndefined();
+        expect(recorded(other).match(approved), name).toBeUndefined();
+      }
+    }
+  });
+
   it('each field family that decides what the job may do changes the key (one change per family)', () => {
     const m = realShaped();
     const k = r2Key(m);
@@ -835,6 +1021,9 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
           },
         ],
       }),
+      'devops.origin': d({ origin: 'ceo' }),
+      'devops.platformGuard': d({ platformGuard: true }),
+      'devops.repair': d({ repair: { action: 'list', params: {} } }),
       'history author': d({ history: [{ ...m.devops.history[0], authorName: 'Mallory' }] }),
       allowInstall: d({ access: { ...m.devops.access, allowInstall: true } }),
       allowDocker: d({ access: { ...m.devops.access, allowDocker: true } }),
@@ -860,6 +1049,7 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
       kind: { ...m, kind: 'release_prep' },
       maxShiftMinutes: { ...m, maxShiftMinutes: 31 },
       postAs: { ...m, postAs: { repos: [] } },
+      consultation: { ...m, consultation: CONSULT },
     };
     for (const [family, body] of Object.entries(changed))
       expect(r2Key(body), `a change of ${family} must ask again`).not.toBe(k);
@@ -1293,40 +1483,71 @@ describe('p3 card 4 (T4a): a CEO request with the same jobRef is the same job, w
     expect(r2Key(plain)).not.toBe(k);
   });
 
+  // the pinned body of the key tests below: a devops shift start without a jobRef or a consultation
+  const fixed = {
+    v: 1,
+    id: '0190a000-0000-7000-8000-0000000000f1',
+    type: 'shift.start',
+    ts: '2026-11-29T06:00:01.000Z',
+    shiftId: '0190a000-0000-7000-8000-0000000000f2',
+    claimId: '0190a000-0000-7000-8000-0000000000f3',
+    kind: 'devops',
+    orgId: ORG,
+    agent: { agentId: '0190a000-0000-7000-8000-0000000000f4', name: 'Atlas', roleKey: 'devops' },
+    brief: {
+      shift: { id: '0190a000-0000-7000-8000-0000000000f2', kind: 'devops' },
+      card: { id: '0190a000-0000-7000-8000-0000000000f5', ref: 'DEVOPS', title: 'look at the logs' },
+      project: { id: '0190a000-0000-7000-8000-0000000000f5', key: 'DEVOPS' },
+    },
+    devops: {
+      requestId: '0190a000-0000-7000-8000-0000000000f5',
+      threadId: '0190a000-0000-7000-8000-0000000000f5',
+      summary: 'look at the logs',
+      requestedBy: { kind: 'user', id: 'u1', name: 'Pieter' },
+      workstationName: 'Studio',
+      access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+      history: [
+        { authorName: 'Pieter', kind: 'comment', body: 'look at the logs', at: '2026-11-29T06:00:00.000Z' },
+        { authorName: 'system', kind: 'system', body: 'lost', at: '2026-11-29T06:01:00.000Z' },
+      ],
+    },
+  };
+  // computed with the 1.10.0 runner (core 02e9fd4a) for this exact body
+  const V2 = '50b7b47d0851566edd2f59c66532acb1602857287df0bed1e5f3038009e8ac04';
+
   it('pin: without a jobRef (or with a non-uuid one) the v2 key is byte-identical to before', () => {
-    const fixed = {
-      v: 1,
-      id: '0190a000-0000-7000-8000-0000000000f1',
-      type: 'shift.start',
-      ts: '2026-11-29T06:00:01.000Z',
-      shiftId: '0190a000-0000-7000-8000-0000000000f2',
-      claimId: '0190a000-0000-7000-8000-0000000000f3',
-      kind: 'devops',
-      orgId: ORG,
-      agent: { agentId: '0190a000-0000-7000-8000-0000000000f4', name: 'Atlas', roleKey: 'devops' },
-      brief: {
-        shift: { id: '0190a000-0000-7000-8000-0000000000f2', kind: 'devops' },
-        card: { id: '0190a000-0000-7000-8000-0000000000f5', ref: 'DEVOPS', title: 'look at the logs' },
-        project: { id: '0190a000-0000-7000-8000-0000000000f5', key: 'DEVOPS' },
-      },
-      devops: {
-        requestId: '0190a000-0000-7000-8000-0000000000f5',
-        threadId: '0190a000-0000-7000-8000-0000000000f5',
-        summary: 'look at the logs',
-        requestedBy: { kind: 'user', id: 'u1', name: 'Pieter' },
-        workstationName: 'Studio',
-        access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
-        history: [
-          { authorName: 'Pieter', kind: 'comment', body: 'look at the logs', at: '2026-11-29T06:00:00.000Z' },
-          { authorName: 'system', kind: 'system', body: 'lost', at: '2026-11-29T06:01:00.000Z' },
-        ],
-      },
-    };
-    // computed with the 1.10.0 runner (core 02e9fd4a) for this exact body
-    const V2 = '50b7b47d0851566edd2f59c66532acb1602857287df0bed1e5f3038009e8ac04';
     expect(r2Key(fixed)).toBe(V2);
     expect(r2Key({ ...fixed, devops: { ...fixed.devops, jobRef: 'not-a-uuid' } })).toBe(V2);
     expect(r2Key({ ...fixed, devops: { ...fixed.devops, jobRef: 42 } })).toBe(V2);
+  });
+
+  it('GWP-642 pin: without a consultation the key is still V2; with one, the key is the whole consultation', () => {
+    // an absent (or undefined) consultation adds nothing to the projection: existing approvals stay valid
+    expect(r2Key({ ...fixed, consultation: undefined })).toBe(V2);
+    expect(jobProjection({ ...fixed, consultation: undefined })).not.toHaveProperty('consultation');
+    const k = r2Key({ ...fixed, consultation: CONSULT });
+    expect(k).not.toBe(V2);
+    // the same consultation (an identical copy) gives the same key: an approval covers the repeat
+    expect(r2Key({ ...fixed, consultation: structuredClone(CONSULT) })).toBe(k);
+    // any change of the consultation asks again: its id, question, a new turn, or the round budget
+    const changes = [
+      { ...CONSULT, id: '0190a000-0000-7000-8000-0000000000c2' },
+      { ...CONSULT, question: [{ kind: 'text', text: 'Is it stable under load?' }] },
+      {
+        ...CONSULT,
+        turns: [
+          {
+            round: 0,
+            role: 'answerer',
+            kind: 'answer',
+            author: 'Atlas',
+            parts: [{ kind: 'text', text: 'yes' }],
+          },
+        ],
+      },
+      { ...CONSULT, roundsLeft: 2 },
+    ];
+    for (const c of changes) expect(r2Key({ ...fixed, consultation: c })).not.toBe(k);
   });
 
   it('a reworded repeat runs the APPROVED body: the route takes only the dispatch ids and the request id from the new message', () => {

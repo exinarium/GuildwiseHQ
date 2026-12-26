@@ -92,7 +92,8 @@ export function rebaseConflictEvents(
       streamId: streamId.card(card.id),
       event: {
         type: 'RebaseConflict',
-        payload: { cardId: card.id, stage, baseBranch, conflictedFiles: [...files] },
+        // realConflict marks the cause: a build pass caused only by this conflict is not counted (stop-loss cardUsage).
+        payload: { cardId: card.id, stage, baseBranch, conflictedFiles: [...files], realConflict: true },
       },
       actor: runnerActor(workstationId),
       scope: projectScope(card.org_id, card.project_id),

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { matchStarters, type StarterId } from '@aom/shared';
 import { STACKS } from './stacks.ts';
 import type { Detection, Platform, RepoView } from './types.ts';
 
@@ -63,6 +64,14 @@ export function viewOf(root: string, platform: Platform = process.platform as Pl
       }
     },
   };
+}
+
+/**
+ * The starters of the shared catalogue a repository was made from (declarative rules, no per-framework code), in
+ * catalogue order. `detectStacks` is unchanged: this adds the framework level on top of the runtime level.
+ */
+export function identifyStarters(repo: RepoView): StarterId[] {
+  return matchStarters(repo);
 }
 
 /** The stacks a repository uses, most specific first (a MAUI project is not also reported as plain .NET). */

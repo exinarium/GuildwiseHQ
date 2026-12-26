@@ -31,6 +31,7 @@ import { sealOrg, sealWs } from './seal-helpers.ts';
  * the base URL, and that the sandbox keeps the guarantees of docs/RUNNER.md with the CLI's own tools.
  */
 const ORG = '11111111-1111-4111-8111-111111111111';
+const OTHER_ORG = '22222222-2222-4222-8222-222222222222';
 const BIN = process.env.AOM_GEMINI_REAL_BIN;
 let root = '';
 const servers: Server[] = [];
@@ -116,13 +117,15 @@ async function setup(
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
   const put = async (source: 'org' | undefined, key: string) =>
-    store.set({
-      provider: 'google',
-      keyId: keys.publicKey.keyId,
-      ...(source ? { source, orgId: ORG, generation: 1 } : {}),
-      ciphertext: source ? await sealOrg(keys, ORG, 'google', key) : await sealWs(keys, 'google', key),
-      models: [],
-    });
+    expect(
+      store.set({
+        provider: 'google',
+        keyId: keys.publicKey.keyId,
+        ...(source ? { source, orgId: ORG, generation: 1 } : {}),
+        ciphertext: source ? await sealOrg(keys, ORG, 'google', key) : await sealWs(keys, 'google', key),
+        models: [],
+      }),
+    ).toMatchObject({ stored: true });
   if (opts.orgKey) await put('org', 'AIza-ORG-KEY-never-in-sandbox');
   if (opts.ownKey) await put(undefined, 'AIza-OWN-KEY-never-in-sandbox');
   const ownerHome = join(dir, 'owner-home');
@@ -144,8 +147,9 @@ async function setup(
   const sock = join(dir, 'ipc', 'ipc.sock');
   const ipc = createNetServer((c) => c.end('pong')).listen(sock);
   const nodeBin = dirname(process.execPath);
-  const run = async (perms: object, roleKey = 'builder', chat = false) => {
-    await adapter.writeInstructions(sb, '# Instructions\nBe brief. INSTRUCTIONS-MARKER\n');
+  // every product start names the organization of the shift: the org key of ORG is only for sessions of ORG
+  const run = async (perms: object, roleKey = 'builder', chat = false, over: { orgId?: string } = {}) => {
+    const orgId = 'orgId' in over ? over.orgId : ORG;
     const agent = {
       agentId: A,
       name: 'Gem',
@@ -172,11 +176,13 @@ async function setup(
           agent,
           env,
           readOnly: true,
+          ...(orgId ? { orgId } : {}),
         } as never)
       : await adapter.start({
           shiftId: 's1',
           prompt: 'do the work',
-          instructionsMarkdown: '',
+          // the instructions travel in the start input (writeInstructions writes nothing for this runtime)
+          instructionsMarkdown: '# Instructions\nBe brief. INSTRUCTIONS-MARKER\n',
           cwd: wt,
           sandbox: sb,
           agent,
@@ -192,6 +198,7 @@ async function setup(
               },
             },
           ],
+          ...(orgId ? { orgId } : {}),
         } as never);
     const ev: RuntimeEvent[] = [];
     for await (const e of s.events()) ev.push(e);
@@ -367,5 +374,108 @@ describe.skipIf(!BIN || !bwrapOk)('the Gemini CLI adapter against the real gemin
     // the owner's file is untouched when nothing refreshed
     expect(JSON.parse(readFileSync(owner, 'utf8')).access_token).toBe('ya29.fake-access');
     w.ipc.close();
+  }, 240_000);
+
+  it('does not give an organization key to a session of another organization', async () => {
+    resetHarnessProbe();
+    const w = await setup('o', [{ text: 'must not be asked' }], { orgKey: true });
+    try {
+      // the key is held, for its own organization (so the refusal below is the scoping, not a missing key)
+      expect(w.adapter.authSelection(ORG)).toMatchObject({ via: 'key', source: 'org' });
+      expect(w.adapter.authSelection(OTHER_ORG)).toMatchObject({ via: 'none' });
+      await expect(w.run(BUILDER, 'builder', false, { orgId: OTHER_ORG })).rejects.toThrow(/no API key/);
+      expect(w.api.seen).toEqual([]);
+    } finally {
+      w.ipc.close();
+    }
+  }, 120_000);
+
+  it('gives sessions of one agent, running at the same time, each its own instructions and sign-in type', async () => {
+    resetHarnessProbe();
+    // sessions A and B: the organization key, against the one fake Gemini API (extra calls get its default reply)
+    const w = await setup('e', [], { orgKey: true });
+    // session C: the owner's Google login (as in the login test). Its token is fake, so the CLI refuses it (exit 41);
+    // what it can still show is that the CLI read C's own sign-in type while A and B ran with the key.
+    writeFileSync(
+      join(w.ownerHome, '.gemini', 'oauth_creds.json'),
+      JSON.stringify({
+        access_token: 'ya29.fake-access',
+        refresh_token: '1//fake-refresh',
+        scope: 'https://www.googleapis.com/auth/cloud-platform',
+        token_type: 'Bearer',
+        expiry_date: Date.now() + 3_600_000,
+      }),
+    );
+    const login = new GeminiAdapter(
+      GeminiRuntimeConfigSchema.parse({ bin: BIN, authMode: 'login' }) as never,
+      w.paths,
+      w.store,
+      { home: w.ownerHome, parent: { PATH: process.env.PATH ?? '' } },
+    );
+    expect(login.authSelection(ORG).via).toBe('login');
+    const worktree = (n: string) => {
+      const d = join(w.dir, n);
+      mkdirSync(d, { recursive: true });
+      spawnSync('git', ['init', '-q', '-b', 'main', d]);
+      return d;
+    };
+    const wtB = worktree('wt-b');
+    const wtC = worktree('wt-c');
+    const agent = {
+      agentId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+      name: 'Gem',
+      roleKey: 'builder',
+      seniority: 'senior',
+      runtime: 'gemini',
+      model: 'gemini-2.5-pro',
+      skills: [],
+      permissions: BUILDER,
+      isDevops: false,
+    };
+    const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: w.sb.home };
+    const session = async (adapter: GeminiAdapter, shiftId: string, cwd: string, mark: string) => {
+      const s = await adapter.start({
+        shiftId,
+        prompt: 'say hello',
+        instructionsMarkdown: `# Instructions\nSession ${shiftId}. ${mark}\n`,
+        cwd,
+        sandbox: w.sb,
+        agent,
+        env,
+        addDirs: [],
+        maxShiftMinutes: 3,
+        orgId: ORG,
+      } as never);
+      const ev: RuntimeEvent[] = [];
+      for await (const e of s.events()) ev.push(e);
+      return ev;
+    };
+    const [evA, evB, evC] = await Promise.all([
+      session(w.adapter, 'sA', w.wt, 'MARK-A'),
+      session(w.adapter, 'sB', wtB, 'MARK-B'),
+      session(login, 'sC', wtC, 'MARK-C'),
+    ]);
+    try {
+      // A and B: the org key (gemini-api-key sign-in), each with its own instructions only
+      expect(evA.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      expect(evB.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      const calls = w.api.seen.filter((s) => s.url.includes('streamGenerateContent'));
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      expect(calls.every((s) => s.key === 'AIza-ORG-KEY-never-in-sandbox')).toBe(true);
+      for (const c of calls) expect(c.body.includes('MARK-A')).not.toBe(c.body.includes('MARK-B'));
+      expect(calls.some((c) => c.body.includes('MARK-A'))).toBe(true);
+      expect(calls.some((c) => c.body.includes('MARK-B'))).toBe(true);
+      expect(calls.some((c) => c.body.includes('MARK-C'))).toBe(false);
+      // C: the CLI tried the Google account sign-in from C's own settings (not "no auth type", not another session's)
+      expect(evC.at(-1)).toMatchObject({ kind: 'exit', code: 41 });
+      const err = (evC.at(-1) as { error?: string }).error ?? '';
+      expect(err).toContain('did not accept the Google account sign-in');
+      expect(err).not.toMatch(
+        /found no auth type|auth type it cannot use|Invalid auth method|Please set an Auth method/i,
+      );
+      expect(err).not.toContain('AIza-ORG-KEY');
+    } finally {
+      w.ipc.close();
+    }
   }, 240_000);
 });

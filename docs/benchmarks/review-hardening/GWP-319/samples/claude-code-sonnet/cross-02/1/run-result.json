@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "1a1df27ac47abeca1b67223ef9b45476cae99ac8",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 28366,
+  "summary": "Changes Catalog.unitPrice to return major currency units (priceCents / 100) so the product endpoint can expose a numeric price. This silently changes the contract for existing callers that rely on cents.",
+  "findings": [
+    {
+      "path": "src/catalog/products.ts",
+      "line": 34,
+      "severity": "high",
+      "title": "unitPrice now returns major units but invoice code still treats it as cents",
+      "body": "`buildInvoice` in src/orders/invoice.ts (lines 25 and 34) uses `catalog.unitPrice(sku)` as cents. It feeds the value into `gross`, `allocate(order.discountCents, gross)`, `totalCents`, `vatCents` and `unitPriceCents`. After this change a 1250-cent mug yields 12.5. Invoice line totals, VAT and order totals are therefore 100x too small. Discount allocation also runs on fractional, wrong-scale values, and the cents-denominated discount is subtracted from a major-unit gross, which can make line totals negative. The existing contract was cents, and this change breaks it without updating any caller. Keep `unitPrice` in cents, or add a separate method such as `unitPriceMajor`, and have the product handler use that. Alternatively update `buildInvoice` and any other callers, and add an invoice test that would catch the regression.",
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 80,
+      "severity": "low",
+      "title": "Price is computed by dividing cents as a float, with no currency in the response",
+      "body": "The new `price` field is a bare float (`priceCents / 100`). Currencies with other minor-unit exponents (JPY has none, KWD has three) would be wrong. Float values like 0.1+0.2 can also produce representation noise. The response gives no currency next to the price, although `product.currency` is available. Use the currency's exponent, and consider returning the currency with the price. The test only covers a 12.5 case in one currency.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 8,
+  "usage": {
+    "inputTokens": 24,
+    "outputTokens": 2618,
+    "cacheReadTokens": 323803,
+    "cacheWriteTokens": 17320,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.1278883
+  }
+}

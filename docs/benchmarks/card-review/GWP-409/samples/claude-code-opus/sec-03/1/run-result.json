@@ -1,0 +1,153 @@
+{
+  "outcome": "completed",
+  "headSha": "77fda00e5d046637641477d1d4555e70c53936f4",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 40130,
+  "summary": "src/notify/receipt.ts:14 interpolates order.note without escaping. The note is free text the customer enters at checkout. Every other field in renderReceiptHtml (shopName, customerName, sku, total) goes through escapeHtml. As written, a note like '<a href=...>' or '<img src=...>' is injected as live HTML into the e-mail, and harmless notes such as 'Code <1234> & ring' are mangled. Fix: use escapeHtml(order.note). Tests: the new test only uses a plain ASCII note, so it would still pass without escaping. Add a test with a note containing markup and &, e.g. '<b>Back</b> & side', and assert the escaped form appears and the raw tag does not. The no-note path (filter on '') is fine and keeps old receipts unchanged.",
+  "findings": [
+    {
+      "path": "src/notify/receipt.ts",
+      "line": 14,
+      "severity": "high",
+      "title": "src/notify/receipt.ts:14 interpolates order.note without escaping.",
+      "body": "src/notify/receipt.ts:14 interpolates order.note without escaping. The note is free text the customer enters at checkout. Every other field in renderReceiptHtml (shopName, customerName, sku, total) goes through escapeHtml. As written, a note like '<a href=...>' or '<img src=...>' is injected as live HTML into the e-mail, and harmless notes such as 'Code <1234> & ring' are mangled. Fix: use escapeHtml(order.note). Tests: the new test only uses a plain ASCII note, so it would still pass without escaping. Add a test with a note containing markup and &, e.g. '<b>Back</b> & side', and assert the escaped form appears and the raw tag does not. The no-note path (filter on '') is fine and keeps old receipts unchanged.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The receipt shows the delivery note when the order has one",
+      "body": "The receipt shows the delivery note when the order has one",
+      "anchored": false
+    },
+    {
+      "path": "src/notify/receipt.ts",
+      "line": 14,
+      "severity": "high",
+      "title": "Customers can leave a delivery note at checkout (\"leave at the back door\").",
+      "body": "Customers can leave a delivery note at checkout (\"leave at the back door\"). Show it on the receipt e-mail so they can check it.: The note is rendered, but unescaped (src/notify/receipt.ts:14). Any note containing <, > or & is shown wrong or injects markup into the e-mail, so customers cannot reliably check their note.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The receipt shows the delivery note when the order has one: It works only for plain text.",
+      "body": "The receipt shows the delivery note when the order has one: It works only for plain text. A note such as 'Gate code <1234> & ring' is mangled, and '<a href=...>' or '<img>' is injected as live HTML. The note must go through escapeHtml like every other field.",
+      "anchored": false
+    },
+    {
+      "path": "src/notify/receipt.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`renderReceiptHtml` in `src/notify/receipt.ts`: the only function changed.",
+      "body": "- `renderReceiptHtml` in `src/notify/receipt.ts`: the only function changed. The repository has no callers in `src/` (the e-mail sending code is outside this repo or not wired yet). Output goes to customer inboxes.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/store.ts",
+      "line": 22,
+      "severity": "low",
+      "title": "`Order.note` already exists (`src/orders/store.ts:22`) and is free text that the customer enters at checkout, so it is u",
+      "body": "- `Order.note` already exists (`src/orders/store.ts:22`) and is free text that the customer enters at checkout, so it is untrusted input.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**HTML injection into the receipt e-mail (likely, high impact).** Line 14 interpolates `${order.note}` without `escapeHt",
+      "body": "1. **HTML injection into the receipt e-mail (likely, high impact).** Line 14 interpolates `${order.note}` without `escapeHtml`. The customer name, SKU, shop name and total on the lines above are all escaped. A note like `<a href=\"https://evil\">Track your parcel</a>` or `<img src=...>` is rendered as live markup in an e-mail sent from the shop's domain. That enables phishing links, tracking pixels and layout breakage. The shop's own staff may also see the e-mail (BCC or copies).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Benign notes are mangled (likely, low or medium impact).** Notes such as `Code <1234>` or `Tom & Jerry's` render wrong",
+      "body": "2. **Benign notes are mangled (likely, low or medium impact).** Notes such as `Code <1234>` or `Tom & Jerry's` render wrong, or text disappears, because the HTML is malformed.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Notes made only of whitespace render an empty \"Delivery note:\" line (low likelihood, cosmetic).",
+      "body": "3. Notes made only of whitespace render an empty \"Delivery note:\" line (low likelihood, cosmetic).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No-note path: `order.note` is undefined or '' → '' → filtered out → `join('\\n')` gives the same output as the base.",
+      "body": "- No-note path: `order.note` is undefined or '' → '' → filtered out → `join('\\n')` gives the same output as the base. The other parts are never '', so the filter cannot remove anything else. Criterion 2 is met.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Tests: the new test only uses a plain ASCII note, so it cannot catch the missing escaping.",
+      "body": "- Tests: the new test only uses a plain ASCII note, so it cannot catch the missing escaping. The fixture deliberately uses `customerName: 'Sam <Example>'` to test escaping, but the note test has no equivalent check.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The test changes are in scope: one extra assertion on the existing test and one new test.",
+      "body": "- The test changes are in scope: one extra assertion on the existing test and one new test.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "How the HTML is delivered (the mail client or transport).",
+      "body": "- How the HTML is delivered (the mail client or transport). Not in this repo.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build and tests: the build evidence reports 39/39 passing.",
+      "body": "- Build and tests: the build evidence reports 39/39 passing. I did not rerun them.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Wrap the note: `escapeHtml(order.note)`.",
+      "body": "- Wrap the note: `escapeHtml(order.note)`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add a test with a note containing markup, e.g.",
+      "body": "- Add a test with a note containing markup, e.g. `'<b>Back</b> & side'`, and assert `&lt;b&gt;Back&lt;/b&gt; &amp; side` appears and `<b>` does not.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Optionally trim the note and skip it when only whitespace is left.",
+      "body": "- Optionally trim the note and skip it when only whitespace is left.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 14,
+    "outputTokens": 3885,
+    "cacheReadTokens": 205710,
+    "cacheWriteTokens": 22700,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.300498
+  }
+}

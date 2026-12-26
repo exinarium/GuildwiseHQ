@@ -17,6 +17,7 @@ import {
 } from '../src/release/ship-stuck.ts';
 import { enqueueRunnerCommand } from '../src/runner-gateway/commands-queue.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, markOnline, ok, type World } from './helpers/world.ts';
 
@@ -74,12 +75,10 @@ async function proposeAndApprove(cookie = w.owner.cookie) {
   );
   await reconcileReleaseProposal(w.t.app.ctx, w.repoId, 'manual');
   const item = await shipItem();
+  const release = { version: '1.4.0', components: [{ name: 'runner', level: 'patch' }], factsHeadSha: HEAD };
   const res = await w.t.req('POST', `/api/desk/${item.id}/resolve`, {
     cookie,
-    body: {
-      resolution: 'approved',
-      release: { version: '1.4.0', components: [{ name: 'runner', level: 'patch' }], factsHeadSha: HEAD },
-    },
+    body: { resolution: 'approved', release, ...(await passkeyFor(w, item.id, { cookie, release })) },
   });
   return { item, res };
 }

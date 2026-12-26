@@ -6,6 +6,7 @@ import {
 } from '@aom/shared';
 import { runAction } from '../ceo/engine.ts';
 import { ceoCallContext } from '../ceo/gateway.ts';
+import { workstationMaintenanceOn } from '../commands/runner-telemetry.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { gateAction } from '../governance/gates.ts';
@@ -194,7 +195,14 @@ export async function deployRpc(
     [shift.id],
   );
   const c = (req?.context ?? {}) as { requestKind?: string; ownerTurn?: boolean; projectKey?: string };
-  if (c.requestKind !== 'recipe' || c.ownerTurn !== true)
+  // The maintenance permission (GW2-07): a recipe save outside a recipe request, only when the runner says this
+  // computer has it on and the computer's own reported state agrees. Trials never.
+  const viaMaintenance =
+    method === 'recipe.save' &&
+    params.maintenance === true &&
+    !!shift.workstation_id &&
+    (await workstationMaintenanceOn(ctx.pool, shift.workstation_id as string, orgId));
+  if (!viaMaintenance && (c.requestKind !== 'recipe' || c.ownerTurn !== true))
     return [
       false,
       undefined,

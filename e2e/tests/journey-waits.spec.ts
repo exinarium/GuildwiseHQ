@@ -2,11 +2,11 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths } from '../support/env.ts';
-import { pairRunner, startRunner } from '../support/runner.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
+import { approveHeld, pairRunner, startRunner } from '../support/runner.ts';
 import { saveJourneyInDesigner } from '../support/ui.ts';
 
 // Journey waits, gates and webhooks: a wait configured in the designer shows its deadline on the instance; a timeout runs
@@ -14,6 +14,9 @@ import { saveJourneyInDesigner } from '../support/ui.ts';
 // desk or the instance and follows its approve or reject handoff, also after an escalation; an inbound hook with a bad
 // signature is refused with 401 and nothing of the payload is kept, a signed one starts a journey on a new or matched
 // record; an outbound call is sent by the workstation, retried with backoff and its final result shown on the instance.
+// A private or loopback target the workstation's owner has not listed is refused at once (a final failure that follows the
+// failed handoff, never retried); the retry cases list the test receiver as the owner would, which needs the owner's local
+// approval and so is left out of agent sessions.
 // Standalone: its own user, organization, project and mock runner. The server's test clock is moved forward (minutes and
 // hours, never across a day) to make deadlines due.
 test.describe.configure({ mode: 'serial' });
@@ -55,6 +58,7 @@ type Call = {
   status: string;
   attempts: number;
   lastHttpStatus: number | null;
+  lastError: string | null;
   nextAttemptAt: string | null;
 };
 
@@ -87,6 +91,24 @@ const openDeskItems = (instanceId: string) =>
     "SELECT id, subkind, status FROM desk_items WHERE status='open' AND data->>'instanceId'=$1",
     [instanceId],
   );
+
+/**
+ * The Desk lists its items; an item's details show only once it is open (the first item opens by itself, which one that is
+ * depends on what earlier tests left on the Desk). Opens the item and returns the detail pane.
+ */
+const openOnDesk = async (itemId: string): Promise<Locator> => {
+  await page.goto('/desk');
+  const row = page.getByTestId(`desk-card-${itemId}`);
+  await row.click();
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  return page.getByTestId('desk-item-pane');
+};
+/** The id of the one open Desk item of this kind that belongs to the instance. */
+const deskItemOf = async (instanceId: string, subkind: string): Promise<string> => {
+  const items = (await openDeskItems(instanceId)).filter((d) => d.subkind === subkind);
+  expect(items, `one open ${subkind} item of the instance on the Desk`).toHaveLength(1);
+  return items[0]!.id;
+};
 
 const createJourney = async (definition: Record<string, unknown>): Promise<string> => {
   const r = await api.post('/api/journeys', { data: { projectId, definition } });
@@ -279,9 +301,14 @@ test('timeouts: escalate asks the desk, remind sends a reminder then cancels, go
   await expect(page.getByTestId(`wait-${escWait.id}`).getByTestId('wait-events')).toContainText(
     'Timed out: asked on the desk',
   );
-  await page.goto('/desk');
-  await expect(page.getByTestId('journey-escalation-desk-item')).toBeVisible();
-  await expect(page.getByText('"docs" for Eve Escalate timed out. What should happen?')).toBeVisible();
+  const escPane = await openOnDesk(await deskItemOf(esc, 'journey_wait_escalated'));
+  await expect(escPane.getByTestId('journey-escalation-desk-item')).toBeVisible();
+  // the Desk shows the item's title in its row and, with the item open, as the detail heading
+  await expect(
+    page
+      .getByTestId('desk-row-title')
+      .filter({ hasText: '"docs" for Eve Escalate timed out. What should happen?' }),
+  ).toBeVisible();
   // the desk buttons themselves are checked in the last test; continue from the instance page here
   await page.goto(`/journeys/instances/${esc}`);
   await page.getByTestId(`wait-${escWait.id}`).getByRole('button', { name: 'Continue now' }).click();
@@ -368,8 +395,13 @@ test('a gate shows on the desk: approve follows the approved handoff, reject (wi
   expect((await openDeskItems(yes)).map((d) => d.subkind)).toEqual(['journey_gate']);
 
   // both gates show on the desk (the desk buttons are checked in the last test); approve from the instance page
+  // the Desk lists both items; only the open one shows its gate panel
   await page.goto('/desk');
-  await expect(page.getByTestId('journey-gate-desk-item')).toHaveCount(2);
+  for (const inst of [yes, no])
+    for (const d of await openDeskItems(inst))
+      await expect(page.getByTestId(`desk-card-${d.id}`)).toBeVisible();
+  const gatePane = await openOnDesk(await deskItemOf(yes, 'journey_gate'));
+  await expect(gatePane.getByTestId('journey-gate-desk-item')).toHaveCount(1);
   await page.goto(`/journeys/instances/${yes}`);
   await page.getByTestId('instance-waits').getByRole('button', { name: 'Approve' }).click();
   await instanceAt(yes, 'lease', 'open');
@@ -416,9 +448,8 @@ test('a gate whose deadline passed is escalated and can still be decided; no des
   expect((await openDeskItems(inst)).length).toBeGreaterThanOrEqual(1);
 
   // the escalation is on the desk (a gate is never just continued); extend the deadline, then approve on the instance page
-  await page.goto('/desk');
-  const esc = page.getByTestId('journey-escalation-desk-item');
-  await expect(esc).toHaveCount(1);
+  const deskPane = await openOnDesk(await deskItemOf(inst, 'journey_wait_escalated'));
+  await expect(deskPane.getByTestId('journey-escalation-desk-item')).toHaveCount(1);
   const ext = await api.post(`/api/journey-waits/${w.id}/extend`, {
     data: { duration: { amount: 1, unit: 'days' } },
   });
@@ -572,7 +603,69 @@ const callDef = (path: string) => ({
   ],
 });
 
+test('outbound webhook: a private target the owner has not listed is refused at once, recorded as failed and follows the failed handoff', async () => {
+  const id = await createJourney(callDef('/private'));
+  const inst = await start(id, 'Pia Private');
+  await tick();
+  const refused = await waitFor(
+    'the call to be refused',
+    async () => (await waitsOf(inst)).calls[0] as Call,
+    (c) => c?.status === 'failed',
+  );
+  expect(refused.attempts).toBe(1);
+  expect(refused.lastHttpStatus).toBeNull();
+  expect(refused.nextAttemptAt).toBeNull();
+  expect(refused.lastError ?? '').toMatch(/private network/);
+  await instanceAt(inst, 'manual', 'open');
+  expect(received.filter((r) => r.path === '/private')).toHaveLength(0);
+  await page.goto(`/journeys/instances/${inst}`);
+  const card = page.getByTestId(`call-${refused.id}`);
+  await expect(card.getByText('failed', { exact: true })).toBeVisible();
+  await expect(card).toContainText('1 attempt');
+  await expect(card).toContainText('private network');
+
+  // no automatic retry: the same policy would refuse every try, and the wait does not crash
+  await advance(2 * MIN);
+  await page.waitForTimeout(1_500);
+  const later = (await waitsOf(inst)).calls[0] as Call;
+  expect(later.status).toBe('failed');
+  expect(later.attempts).toBe(1);
+  await instanceAt(inst, 'manual', 'open');
+  expect(received.filter((r) => r.path === '/private')).toHaveLength(0);
+});
+
+test('setup: the owner lists the test receiver as a private endpoint', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+  const endpoint = `127.0.0.1:${new URL(receiverUrl).port}`;
+  const put = await api.put(`/api/workstations/${workstationId}/private-endpoints`, {
+    data: { endpoints: [endpoint] },
+  });
+  expect(put.status(), await put.text()).toBe(202);
+  // provider.endpoints.set is always held on the workstation for the owner's local yes
+  const hold = await waitFor(
+    'the hold of the private endpoint list',
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT hold_id FROM workstation_holds WHERE workstation_id=$1 AND kind='provider.endpoints' AND closed_at IS NULL`,
+        [workstationId],
+      ),
+    (r) => r.length >= 1,
+    60_000,
+  );
+  approveHeld(HOME, hold[0]!.hold_id);
+  await waitFor(
+    'the endpoint on the workstation',
+    async () =>
+      (await (await api.get(`/api/workstations/${workstationId}/providers`)).json()) as {
+        privateEndpoints?: string[];
+      },
+    (p) => (p.privateEndpoints ?? []).includes(endpoint),
+    30_000,
+  );
+});
+
 test('outbound webhook: a failed call is retried after the backoff, and the success shows on the instance', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const id = await createJourney(callDef('/flaky'));
   const inst = await start(id, 'Fay Flaky');
   await tick();
@@ -610,6 +703,7 @@ test('outbound webhook: a failed call is retried after the backoff, and the succ
 });
 
 test('outbound webhook: a call that keeps failing ends as failed on the instance and follows the failed handoff', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const id = await createJourney(callDef('/down'));
   const inst = await start(id, 'Dora Down');
   await tick();
@@ -706,7 +800,7 @@ test('the desk buttons of a gate and of an escalated wait act on the journey', a
   await instanceAt(inst, 'approval', 'waiting');
   const gate = (await waitsOf(inst)).waits[0] as Wait;
   const desk = (await (await api.get('/api/desk')).json()) as {
-    items: Array<{ subkind: string | null; data?: unknown }>;
+    items: Array<{ id: string; subkind: string | null; data?: unknown }>;
   };
   const gateItems = desk.items.filter((i) => i.subkind === 'journey_gate');
   expect(gateItems, 'one open gate on the desk').toHaveLength(1);
@@ -718,8 +812,8 @@ test('the desk buttons of a gate and of an escalated wait act on the journey', a
       instanceId: inst,
     });
 
-  await page.goto('/desk');
-  const card = page.getByTestId('journey-gate-desk-item');
+  const gateDeskPane = await openOnDesk(item!.id);
+  const card = gateDeskPane.getByTestId('journey-gate-desk-item');
   await expect(card).toHaveCount(1);
   await expect.soft(card.getByRole('link', { name: 'Open the journey' })).toBeVisible({ timeout: 5_000 });
   await card.getByTestId('journey-gate-approve').click();
@@ -741,8 +835,8 @@ test('the desk buttons of a gate and of an escalated wait act on the journey', a
     async () => (await waitsOf(late)).waits[0] as Wait,
     (x) => x?.status === 'escalated',
   );
-  await page.goto('/desk');
-  const esc = page.getByTestId('journey-escalation-desk-item');
+  const lateDeskPane = await openOnDesk(await deskItemOf(late, 'journey_wait_escalated'));
+  const esc = lateDeskPane.getByTestId('journey-escalation-desk-item');
   await expect(esc).toHaveCount(1);
   await expect(esc.getByTestId('journey-wait-continue')).toHaveCount(0);
   await esc.getByTestId('journey-wait-extend').click();

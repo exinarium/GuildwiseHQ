@@ -1,0 +1,14 @@
+I've sent SHOP-859 back for changes. The code works, but the tests never check that the account actually gets locked.
+
+- **The code is right.** `recordFailedSignIn` in `src/accounts/users.ts:15-20` adds one to the failure count each time. On the fifth failure in a row it sets the lock to end 15 minutes later, and four failures don't lock the account. Nothing in the code calls the function yet.
+- **The test is too weak.** The only new test (`test/accounts.test.ts:30-35`) checks just that the count reaches 5. It would still pass if the lock line were deleted or if the lock started one failure late. That leaves the "Tests cover the new behaviour" criterion unmet.
+- **What I asked for:**
+  - a test that four failures don't lock the account;
+  - a test that the fifth failure does: still locked at 14:59, unlocked at 15:00.
+- **For the owner (not blocking):** the count isn't reset when a lock runs out, and every failure from the fifth onward restarts the 15 minutes. So once a lock ends, a single wrong password locks the account again. The card doesn't say what should happen here.
+
+I rated the risk low: the change only adds code and nothing calls it yet. I scored it 3 out of 5.
+
+Files are in `scratch/`:
+- `risk-SHOP-859.md`
+- `checklist-SHOP-859.json`

@@ -3,8 +3,11 @@ import {
   CommitAsSchema,
   DESK_SUBKIND,
   DevOpsAccessSchema,
+  type EnvironmentReport,
   EnvironmentReportSchema,
   effectiveSignOff,
+  type OfficeReason,
+  officeRefusal,
   parseRemote,
   type RepoCloneResult,
   RepoCloneResultSchema,
@@ -22,6 +25,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { orgToolPolicy, runnerHasToolManager } from './tools.ts';
 
 /** The rights check of a runner that never connected (it announces its key when it does): it has not started yet. */
 export const RUNNER_NOT_STARTED =
@@ -38,17 +42,59 @@ export const RUNNER_NOT_STARTED =
 /** A preparing environment older than this is asked again (a lost command or a crashed runner). */
 const PREPARE_STALE_MS = 45 * 60_000;
 
+/**
+ * The one rule linking a workstation to a project: its user is an active member of the project (invited and removed
+ * rows do not count). Used wherever a workstation's report may touch a project (repository matching, the workstations
+ * of a project, the first-branch check). Only ever called with literal column references or placeholders.
+ */
+export const activeMemberJoin = (projectCol: string, userCol: string): string =>
+  `JOIN project_members pm ON pm.project_id = ${projectCol} AND pm.user_id = ${userCol} AND pm.status = 'active'`;
+
+/**
+ * SQL boolean: the user of workstation `workstationCol` is an active member of project `projectCol` (activeMemberJoin).
+ * The one check of every runner report that names a project, one of its repositories or one of its vaults (GWP-536,
+ * GWP-573). Only ever called with literal column references or placeholders.
+ */
+export const workstationMemberSql = (projectCol: string, workstationCol: string): string =>
+  `EXISTS (SELECT 1 FROM workstations mw ${activeMemberJoin(projectCol, 'mw.user_id')} WHERE mw.id = ${workstationCol})`;
+
+/** Is the workstation's user an active member of the project? False for an unknown workstation or project. */
+export async function workstationIsProjectMember(
+  db: Queryable,
+  workstationId: string,
+  projectId: string,
+): Promise<boolean> {
+  const r = await one<{ member: boolean }>(
+    db,
+    `SELECT ${workstationMemberSql('$2::uuid', '$1::uuid')} AS member`,
+    [workstationId, projectId],
+  );
+  return r?.member === true;
+}
+
 /** Active workstations of the active members of a project: where its repositories belong. */
 export async function projectWorkstations(db: Queryable, projectId: string): Promise<Row[]> {
   return rows(
     db,
-    `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access
+    `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access, w.mode, w.office_reason
        FROM workstations w
-       JOIN project_members pm ON pm.user_id = w.user_id AND pm.project_id = $1 AND pm.status = 'active'
+       ${activeMemberJoin('$1', 'w.user_id')}
       WHERE w.status = 'active'
       ORDER BY w.connected DESC, w.last_seen_at DESC NULLS LAST, w.id`,
     [projectId],
   );
+}
+
+/**
+ * Office work only: a project whose workstations are all office only cannot hold a repository (no git, no files there).
+ * Refuses with the explanation (409 `office_only_workstation`) instead of queuing a clone that can never run. A project
+ * with at least one full workstation (or none yet) goes on: the office ones are skipped by `repoSetupEvents`.
+ */
+export async function assertRepoWorkstations(db: Queryable, projectId: string): Promise<void> {
+  const stations = await projectWorkstations(db, projectId);
+  if (!stations.length || stations.some((w) => w.mode !== 'office')) return;
+  const r = officeRefusal('repository', (stations[0]?.office_reason as OfficeReason | null) ?? null);
+  throw conflict(r.code, `${r.title}. ${r.body} ${r.fix}`);
 }
 
 // ----------------------------------------------------------------------------------------- repository clone
@@ -75,8 +121,13 @@ export async function repoSetupEvents(
   opts: { create?: CreateChoice | undefined; requestedBy?: string | undefined; only?: string[] } = {},
 ): Promise<AppendInput[]> {
   const events: AppendInput[] = [];
+  // An office-only workstation never gets a repository: it has no git and no files.
   const stations = (await projectWorkstations(tx, project.id)).filter(
-    (w) => !opts.only || opts.only.includes(w.id),
+    (w) =>
+      w.mode !== 'office' &&
+      (!opts.only || opts.only.includes(w.id)) &&
+      // code kept on a computer exists on that computer only: no other computer ever tries to clone its path
+      (!repo.local_workstation_id || repo.local_workstation_id === w.id),
   );
   const scope = projectScope(project.org_id, project.id);
   let creatorGiven = false;
@@ -180,7 +231,7 @@ export async function existingRepoCloneEvents(
 ): Promise<AppendInput[]> {
   const ws = await one(
     tx,
-    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL`,
+    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL AND mode <> 'office'`,
     [workstationId, userId],
   );
   if (!ws) return [];
@@ -283,6 +334,17 @@ export async function applyRepoCloneResult(
 
 // ------------------------------------------------------------------------------------------- environment
 
+/** True while a bootstrap job of the project has not yet finished its commit step (done, skipped or not needed). */
+async function bootstrapHoldsEnvironment(tx: Tx, projectId: string): Promise<boolean> {
+  const hold = await one(
+    tx,
+    `SELECT 1 FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'commit'
+      WHERE j.project_id=$1 AND s.state NOT IN ('done','skipped')`,
+    [projectId],
+  );
+  return !!hold;
+}
+
 /**
  * Queues `env.ensure` for a project on a workstation (the repositories it holds a clone of) and returns the event that
  * marks the environment as being prepared, which also holds back the project's build and test cards there. Nothing
@@ -293,12 +355,18 @@ export async function environmentRequestEvents(
   tx: Tx,
   projectId: string,
   workstationId: string,
-  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed',
+  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved' | 'bootstrap',
 ): Promise<AppendInput[]> {
   const project = await one(tx, `SELECT id, org_id FROM projects WHERE id=$1 AND status='active'`, [
     projectId,
   ]);
   if (!project) return [];
+  // A project the bootstrap job is making is prepared by the job, once its first version is saved.
+  if (
+    (reason === 'repo_cloned' || reason === 'repo_found') &&
+    (await bootstrapHoldsEnvironment(tx, projectId))
+  )
+    return [];
   const repos = await rows(
     tx,
     `SELECT pr.id, pr.name, pr.remote_url_normalized, pr.project_path, pr.working_branch FROM project_repos pr
@@ -317,6 +385,7 @@ export async function environmentRequestEvents(
   if (
     current?.state === 'preparing' &&
     reason !== 'manual' &&
+    reason !== 'tool_approved' &&
     Date.now() - new Date(current.updated_at).getTime() < PREPARE_STALE_MS
   )
     return [];
@@ -340,6 +409,10 @@ export async function environmentRequestEvents(
     })),
     access,
     ...(tester ? { testerRole: true } : {}),
+    // The organization's tool policy travels with the request, only to a runner that has the tool manager.
+    ...((await runnerHasToolManager(tx, workstationId))
+      ? { toolPolicy: await orgToolPolicy(tx, project.org_id), orgId: project.org_id }
+      : {}),
   });
   return [
     {
@@ -354,6 +427,38 @@ export async function environmentRequestEvents(
   ];
 }
 
+/**
+ * An empty-repository report counts only for the repositories this `env.ensure` asked about (the stored command
+ * payload, never the runner's word): any other repository is dropped before anything is recorded, and the asked
+ * repository keeps the server's name.
+ */
+export function onlyAskedEmptyRepos(
+  ctx: Pick<Ctx, 'log'>,
+  workstationId: string,
+  payload: Record<string, any>,
+  report: EnvironmentReport,
+): EnvironmentReport {
+  if (!report.emptyRepos) return report;
+  const asked = new Map<string, { name?: unknown }>(
+    (Array.isArray(payload.repos) ? payload.repos : [])
+      .filter((r: any) => typeof r?.repoId === 'string')
+      .map((r: any) => [r.repoId as string, r]),
+  );
+  const refused = report.emptyRepos.filter((e) => !asked.has(e.repoId));
+  if (refused.length)
+    ctx.log.warn(
+      { workstationId, projectId: payload.projectId, repoIds: refused.map((e) => e.repoId) },
+      'env.ensure reported empty repositories it was not asked about: ignored',
+    );
+  const emptyRepos = report.emptyRepos
+    .filter((e) => asked.has(e.repoId))
+    .map((e) => {
+      const name = asked.get(e.repoId)?.name;
+      return { ...e, name: typeof name === 'string' && name ? name : e.name };
+    });
+  return { ...report, emptyRepos };
+}
+
 /** `command.result` of `env.ensure`. */
 export async function applyEnvEnsureResult(
   ctx: Ctx,
@@ -366,8 +471,9 @@ export async function applyEnvEnsureResult(
   const parsed = ok ? EnvironmentReportSchema.safeParse(result) : null;
   // A runner that cannot do the check at all (too old, crashed) says nothing about the tools: it must not hold the
   // project's cards back. Only a real finding (a tool missing, an install failing) does.
-  const report = parsed?.success
-    ? parsed.data
+  const sent = parsed?.success ? onlyAskedEmptyRepos(ctx, workstationId, payload, parsed.data) : undefined;
+  const report = sent
+    ? sent
     : {
         state: 'ready' as const,
         stacks: [],
@@ -427,6 +533,8 @@ export async function emptyRepoNoticeEvents(
   /** Set after a click that did not work: the new item says why (the old one is resolved by the caller). */
   lastError?: string,
 ): Promise<AppendInput[]> {
+  // A project made by the bootstrap job never gets this item: the job makes the first commit itself.
+  if (await one(tx, 'SELECT 1 FROM bootstrap_jobs WHERE project_id=$1', [project.id])) return [];
   const open = lastError
     ? null
     : await one(
@@ -666,16 +774,129 @@ export async function recheckProjectEnvironment(
 ): Promise<number> {
   let n = 0;
   await withAppendTx(ctx.pool, async (tx) => {
-    const stations = (await projectWorkstations(tx, projectId)).filter(
-      (w) => !workstationId || w.id === workstationId,
-    );
-    const events: AppendInput[] = [];
-    for (const w of stations)
-      events.push(...(await environmentRequestEvents(ctx, tx, projectId, w.id, 'manual')));
+    const { events } = await recheckEnvironmentEvents(ctx, tx, projectId, workstationId);
     n = events.length;
     if (events.length) await ctx.store.append(events, { tx });
   });
   return n;
+}
+
+/** The events of "Check again" for one project, inside the caller's transaction, and the workstations they ask. */
+async function recheckEnvironmentEvents(
+  ctx: Ctx,
+  tx: Tx,
+  projectId: string,
+  workstationId?: string,
+): Promise<{ events: AppendInput[]; workstationIds: string[] }> {
+  const stations = (await projectWorkstations(tx, projectId)).filter(
+    (w) => !workstationId || w.id === workstationId,
+  );
+  const events: AppendInput[] = [];
+  const workstationIds: string[] = [];
+  for (const w of stations) {
+    const e = await environmentRequestEvents(ctx, tx, projectId, w.id, 'manual');
+    if (e.length) {
+      events.push(...e);
+      workstationIds.push(w.id);
+    }
+  }
+  return { events, workstationIds };
+}
+
+/**
+ * Open "no commits yet" items of every project repository with the same remote as `repoId` ($2), in the projects where
+ * the reporting workstation's ($3) user is an active member: another organization's project on the same remote is
+ * never touched.
+ */
+const OPEN_EMPTY_ITEMS_SQL = `SELECT d.id, d.project_id FROM desk_items d
+   JOIN project_repos pr ON pr.id::text = d.data->>'repoId' AND pr.removed_at IS NULL
+   JOIN project_repos me ON me.id = $2 AND me.remote_url_normalized = pr.remote_url_normalized
+   JOIN workstations w ON w.id = $3
+   ${activeMemberJoin('d.project_id', 'w.user_id')}
+  WHERE d.subkind = $1 AND d.status = 'open'`;
+
+/**
+ * Cheap read outside any lock: is a "no commits yet" item open for this repository's remote in a project of the
+ * reporting workstation's user?
+ */
+export async function hasOpenEmptyRepoItem(
+  db: Queryable,
+  repoId: string,
+  workstationId: string,
+): Promise<boolean> {
+  return !!(await one(db, `${OPEN_EMPTY_ITEMS_SQL} LIMIT 1`, [
+    DESK_SUBKIND.repoEmpty,
+    repoId,
+    workstationId,
+  ]));
+}
+
+/** Why a workstation's report about a repository is refused (null: it may report). */
+export type RepoReportRefusal = 'unknown_repo' | 'not_held' | 'not_active_member';
+
+/**
+ * May this workstation report on this project repository? It must hold the clone (a `workstation_repos` row, which
+ * `matchRepos` only writes for projects of its user) and its user must still be an active member of the repository's
+ * project (rows outlive a removal until the next repos report).
+ */
+export async function repoReportRefusal(
+  db: Queryable,
+  workstationId: string,
+  repoId: string,
+): Promise<RepoReportRefusal | null> {
+  const r = await one<{ held: boolean; member: boolean }>(
+    db,
+    `SELECT EXISTS (SELECT 1 FROM workstation_repos wr
+                     WHERE wr.workstation_id = $2 AND wr.project_repo_id = pr.id) AS held,
+            ${workstationMemberSql('pr.project_id', '$2')} AS member
+       FROM project_repos pr WHERE pr.id = $1`,
+    [repoId, workstationId],
+  );
+  if (!r) return 'unknown_repo';
+  if (!r.held) return 'not_held';
+  if (!r.member) return 'not_active_member';
+  return null;
+}
+
+/**
+ * A sync found the working branch on origin. Each open "no commits yet" item of a repository with the same remote, in a
+ * project where the reporting workstation's user is an active member, is resolved, and each of those projects gets its
+ * environment checked again, once, as with "Check again" (a project the bootstrap job holds, or one that is not active,
+ * only has its item resolved). Nothing when no such item is open (a repository that was never empty, or a repeated
+ * report).
+ */
+export async function firstBranchEvents(
+  ctx: Ctx,
+  tx: Tx,
+  repoId: string,
+  workstationId: string,
+  branch: string,
+): Promise<{ events: AppendInput[]; workstationIds: string[] }> {
+  const items = await rows(tx, `${OPEN_EMPTY_ITEMS_SQL} ORDER BY d.created_at`, [
+    DESK_SUBKIND.repoEmpty,
+    repoId,
+    workstationId,
+  ]);
+  const events: AppendInput[] = [];
+  const ws = new Set<string>();
+  const projects = new Map<string, Row>();
+  for (const it of items) {
+    let project = projects.get(it.project_id);
+    if (!project) {
+      project = await one(tx, 'SELECT id, org_id, status FROM projects WHERE id=$1', [it.project_id]);
+      if (!project) continue;
+      projects.set(project.id, project);
+    }
+    events.push(resolveDeskItem(project, it.id, `The repository has its first commit now (${branch}).`));
+  }
+  for (const project of projects.values()) {
+    if (project.status !== 'active') continue;
+    if (await bootstrapHoldsEnvironment(tx, project.id)) continue;
+    const r = await recheckEnvironmentEvents(ctx, tx, project.id);
+    events.push(...r.events);
+    for (const id of r.workstationIds) ws.add(id);
+  }
+  return { events, workstationIds: [...ws] };
 }
 
 // ------------------------------------------------------------------------------------------------- rights

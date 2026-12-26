@@ -210,7 +210,7 @@ describe('QA desk item', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect((fetchMock.mock.calls[0] as [string])[0]).toBe(`/api/cards/${CARD}/qa/pass`);
     await user.click(screen.getByTestId('qa-desk-fail'));
-    expect(screen.getByTestId('qa-desk-send-back')).toBeDisabled();
+    expect(screen.getByTestId('qa-desk-send-back')).toBeEnabled(); // the comment is optional
     await user.type(screen.getByTestId('qa-desk-note'), 'broken');
     await user.click(screen.getByTestId('qa-desk-send-back'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

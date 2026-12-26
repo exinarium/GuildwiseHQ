@@ -20,6 +20,7 @@ const builder = BUILTIN_ROLES.find((r) => r.key === 'builder');
 if (!builder) throw new Error('role');
 
 const VAULT_ID = '019e3f6a-7b1c-7a2d-8c3e-0123456789d1';
+const PROJECT_VAULT_ID = '019e3f6a-7b1c-7a2d-8c3e-0123456789d2';
 
 /** A vault clone (a `.git` folder, a project doc, standing orders and a secret) under a runner's vaults dir. */
 function cloneVault(vaultsDir: string, folder = 'projects/toy'): string {
@@ -121,9 +122,15 @@ describe('chat: the vault of the conversation', () => {
     isDevops: false,
   };
 
-  async function run(clone: boolean, context: Record<string, unknown>, devops = false) {
+  async function run(
+    clone: boolean,
+    context: Record<string, unknown>,
+    devops = false,
+    moreClones: (vaultsDir: string) => void = () => {},
+  ) {
     h = await startHarness();
     if (clone) cloneVault(join(h.dataDir, 'vaults'));
+    moreClones(join(h.dataDir, 'vaults'));
     const adapter = h.runner.chat.deps.adapters.get('mock') as unknown as {
       startChat(i: ChatStartInput): Promise<unknown>;
       writeInstructions(s: unknown, md: string): Promise<void>;
@@ -182,6 +189,55 @@ describe('chat: the vault of the conversation', () => {
     const { input, instructions } = await run(true, {});
     expect(input.readDirs).toEqual([]);
     expect(instructions).not.toContain('Knowledge vault');
+  });
+
+  it("a project chat with both vaults reads both, each named for what it is, and the project vault's rules", async () => {
+    const projectClone = (vaultsDir: string) => {
+      const root = join(vaultsDir, PROJECT_VAULT_ID);
+      mkdirSync(join(root, '.git'), { recursive: true });
+      mkdirSync(join(root, 'projects', 'toy'), { recursive: true });
+      writeFileSync(join(root, 'standing-orders.md'), 'Spec lives in docs.\n');
+      writeFileSync(join(root, 'projects', 'toy', 'spec.md'), 'spec\n');
+    };
+    const { input, instructions } = await run(
+      true,
+      {
+        projectKey: 'TOY',
+        vault: { vaultId: VAULT_ID, kind: 'org', folder: 'projects/toy' },
+        vaults: [
+          { vaultId: VAULT_ID, kind: 'org', folder: 'projects/toy' },
+          { vaultId: PROJECT_VAULT_ID, kind: 'project', folder: 'projects/toy' },
+        ],
+      },
+      false,
+      projectClone,
+    );
+    expect(input.readDirs).toHaveLength(2);
+    expect(input.readDirs?.[0]).toMatch(new RegExp(`vaults[/\\\\]${VAULT_ID}$`));
+    expect(input.readDirs?.[1]).toMatch(new RegExp(`vaults[/\\\\]${PROJECT_VAULT_ID}$`));
+    expect(instructions).toContain('the knowledge vault "organization"');
+    expect(instructions).toContain('the knowledge vault "project"');
+    expect(instructions).toContain('Always cite sources.');
+    expect(instructions).toContain('Spec lives in docs.');
+    // PROJECT.md from the first vault that has one
+    expect(instructions).toContain('A toy project');
+  });
+
+  it('the list with only one clone here opens that one; none cloned says so', async () => {
+    const both = {
+      vault: { vaultId: VAULT_ID, kind: 'org', folder: 'projects/toy' },
+      vaults: [
+        { vaultId: VAULT_ID, kind: 'org', folder: 'projects/toy' },
+        { vaultId: PROJECT_VAULT_ID, kind: 'project', folder: 'projects/toy' },
+      ],
+    };
+    const one = await run(true, both);
+    expect(one.input.readDirs).toHaveLength(1);
+    await h?.stop();
+    h = undefined;
+    const none = await run(false, both);
+    expect(none.input.readDirs).toEqual([]);
+    expect(none.instructions).toContain('not cloned on this workstation');
   });
 
   it('the DevOps engineer, who reads anywhere, is given no vault folder', async () => {

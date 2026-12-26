@@ -2,6 +2,7 @@ import {
   Building2,
   CircleHelp,
   Download,
+  Gauge,
   KeyRound,
   LogOut,
   type LucideIcon,
@@ -36,6 +37,7 @@ const CORE_NAV: Array<{ to: string; label: string; icon: LucideIcon; end: boolea
     { to: '/platform/team', label: 'Platform team', icon: Wrench, end: false },
     { to: '/platform/inbound', label: 'Inbound mail', icon: MailQuestion, end: false },
     { to: '/platform/security', label: 'Security', icon: ShieldCheck, end: false },
+    { to: '/platform/ai-plans', label: 'AI plans', icon: Gauge, end: false },
     { to: '/platform/audit', label: 'Audit log', icon: ScrollText, end: false },
   ];
 

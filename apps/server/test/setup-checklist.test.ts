@@ -120,6 +120,20 @@ describe('setup checklist', () => {
     expect(step(c, 'ba')).toMatchObject({ actionable: true, link: '/desk' });
   });
 
+  it('returns the setup hub: the project step is done and read-only for a Member, the owner may start it', async () => {
+    await freshState();
+    const m = await get(member.cookie);
+    const hubStep = (c: any, id: string) => c.hub.steps.find((s: any) => s.id === id);
+    expect(m.hub.steps.slice(0, 4).map((s: any) => s.id)).toEqual(['computer', 'ai', 'code', 'project']);
+    expect(hubStep(m, 'project')).toMatchObject({ state: 'done', actionable: false, link: null });
+    expect(hubStep(m, 'project').values.projectName).toBeTruthy();
+    expect(m.hub.landOnStart).toBe(false);
+    const o = await get();
+    expect(hubStep(o, 'project')).toMatchObject({ state: 'done', actionable: true, link: '/projects?new=1' });
+    expect(typeof o.hub.allRequiredDone).toBe('boolean');
+    expect(JSON.stringify(o.hub)).not.toMatch(/runtimes|git_connections|configDir|cloneUrl|remote_url/);
+  });
+
   it('links Owners to the desk chat when the integrations (intake) feature is off', async () => {
     await freshState();
     expect(step(await get(), 'ba').link).toBe('/intake');

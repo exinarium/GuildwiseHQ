@@ -59,7 +59,13 @@ export AOM_COMBINED_TOOLS="$tools"
 export AOM_E2E_DB="aom_combined"
 export AOM_E2E_PORT="$PORT"
 export AOM_E2E_RESULTS="${tmp}-results"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+browsers="${PLAYWRIGHT_BROWSERS_PATH:-}"
+if [ -z "$browsers" ]; then
+  # the toolchain's browsers folder, resolved the way the runner does (empty when the folder does not exist)
+  browsers="$(node --input-type=module -e 'const m = await import(process.argv[1]); process.stdout.write(m.playwrightBrowsersEnv().PLAYWRIGHT_BROWSERS_PATH ?? "")' "$root/apps/runner/src/toolchain/playwright.ts" 2>/dev/null || true)"
+fi
+export PLAYWRIGHT_BROWSERS_PATH="${browsers:-$HOME/.cache/ms-playwright}"
+echo "browsers   $PLAYWRIGHT_BROWSERS_PATH"
 export pnpm_config_verify_deps_before_run=false
 cd "$here"
 npx playwright test -c combined/playwright.combined.config.ts "${args[@]+"${args[@]}"}"

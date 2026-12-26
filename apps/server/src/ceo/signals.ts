@@ -6,9 +6,14 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import { type Detected, detectAll } from './detectors.ts';
+import { releaseHeldEvents } from './held-release.ts';
+import { operatorStep } from './operator.ts';
 import { queueCeoReviews } from './pass.ts';
+import { questionClockStep } from './question-clock.ts';
 import { sameJson } from './same-json.ts';
+import { ceoActive, ceoReachable } from './state.ts';
 import { sweepTopics } from './topics-handoff.ts';
 
 /**
@@ -139,8 +144,12 @@ export class SignalSweep {
 
 export async function sweep(ctx: Ctx): Promise<SignalSweepRun> {
   const now = ctx.clock.now();
-  const released = await releaseExpired(ctx, now);
+  const released = (await releaseExpired(ctx, now)) + (await releaseInvolvementHoldsWithoutCeo(ctx, now));
   const sig = await reconcileSignals(ctx, now);
+  // Ada as the operator (GWP-420): once per organization every few minutes, no timer of its own, no tokens.
+  await operatorStep(ctx, now).catch((err) => ctx.log.error({ err }, 'operator step failed'));
+  // The question clock (GWP-602): every sweep, at any hour; a question that stops a card gets a first action in 15 min.
+  await questionClockStep(ctx, now).catch((err) => ctx.log.error({ err }, 'question clock failed'));
   const reviews = await queueCeoReviews(ctx, now);
   // Research topics (problem notes, expiry, the one-way hand-off to the blog queue): never blocks the sweep.
   await sweepTopics(ctx, now).catch((err) => ctx.log.error({ err }, 'ceo topics sweep failed'));
@@ -148,29 +157,8 @@ export async function sweep(ctx: Ctx): Promise<SignalSweepRun> {
   return { released, raised: sig.raised, resolved: sig.resolved, reviews };
 }
 
-const itemScope = (item: Row) =>
-  item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id);
-
-/** `DeskItemTriaged released` for every listed item that is still held: the owner sees it unchanged. */
-export async function releaseHeldEvents(
-  db: Queryable,
-  ids: string[],
-  note: string,
-  by: DeskActor = systemBy,
-): Promise<AppendInput[]> {
-  if (ids.length === 0) return [];
-  const held = await rows(
-    db,
-    `SELECT * FROM desk_items WHERE id = ANY($1::uuid[]) AND triage='pending' AND status='open'`,
-    [ids],
-  );
-  return held.map((item) => ({
-    streamId: streamId.desk(item.id),
-    event: { type: 'DeskItemTriaged', payload: { deskItemId: item.id, outcome: 'released', note, by } },
-    actor: actorOf(by),
-    scope: itemScope(item),
-  }));
-}
+// `releaseHeldEvents` lives in its own module so the operator and the question clock use it without an import cycle.
+export { releaseHeldEvents } from './held-release.ts';
 
 /** Step 1: a hold the CEO did not resolve in time ends here, unchanged. */
 async function releaseExpired(ctx: Ctx, now: Date): Promise<number> {
@@ -180,10 +168,17 @@ async function releaseExpired(ctx: Ctx, now: Date): Promise<number> {
     [now],
   );
   if (due.length === 0) return 0;
+  // A design approval held for Ada at hands-off stays hers past the deadline: it never reaches the owner that way.
+  const kept = await designHoldsKeptForAda(
+    ctx.pool,
+    due.map((d) => d.id),
+  );
+  const release = due.filter((d) => !kept.has(d.id));
+  if (release.length === 0) return 0;
   return withAppendTx(ctx.pool, async (tx) => {
     const events = await releaseHeldEvents(
       tx,
-      due.map((d) => d.id),
+      release.map((d) => d.id),
       'the CEO had not looked at this within the time limit',
     );
     await ctx.store.append(events, { tx });
@@ -286,5 +281,33 @@ async function reconcileSignals(ctx: Ctx, now: Date): Promise<{ raised: number; 
     }
     await ctx.store.append(events, { tx });
     return { raised, resolved };
+  });
+}
+
+/**
+ * An involvement hold only makes sense while Ada can act: when the CEO is paused, disabled or unreachable, the item goes
+ * to the owner at once (GW2-07 section 2, "if Ada is paused or cannot run").
+ */
+export async function releaseInvolvementHoldsWithoutCeo(ctx: Ctx, now: Date): Promise<number> {
+  const held = await rows<{ id: string; org_id: string }>(
+    ctx.pool,
+    `SELECT id, org_id FROM desk_items WHERE triage='pending' AND status='open' AND held_for IS NOT NULL`,
+  );
+  if (held.length === 0) return 0;
+  const gone: string[] = [];
+  const seen = new Map<string, boolean>();
+  for (const h of held) {
+    if (!seen.has(h.org_id))
+      seen.set(
+        h.org_id,
+        !!(await ceoActive(ctx.pool, h.org_id)) && (await ceoReachable(ctx.pool, h.org_id, now)).ok,
+      );
+    if (!seen.get(h.org_id)) gone.push(h.id);
+  }
+  if (gone.length === 0) return 0;
+  return withAppendTx(ctx.pool, async (tx) => {
+    const events = await releaseHeldEvents(tx, gone, 'Ada is not available: you decide');
+    await ctx.store.append(events, { tx });
+    return events.length;
   });
 }

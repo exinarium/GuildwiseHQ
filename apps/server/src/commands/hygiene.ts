@@ -312,7 +312,7 @@ async function askerOf(db: Queryable, project: Row, preferAgentId?: string | nul
     : { kind: 'system' as const };
 }
 
-const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' ORDER BY joined_at NULLS LAST LIMIT 1`;
+const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY joined_at NULLS LAST LIMIT 1`;
 const EXPERT_MANAGER_SQL = `SELECT 1 AS x FROM project_members pm JOIN users u ON u.id = pm.user_id
   WHERE pm.project_id=$1 AND pm.status='active' AND u.git_expert LIMIT 1`;
 
@@ -654,14 +654,27 @@ export async function workingBranchAnsweredEvents(
 // -------------------------------------------------------------------------------- applying a hygiene report
 
 /**
- * `aom devops-done` of a hygiene request carried the structured report: store the findings (the BA reporter turns them
- * into signals) and ask the manager about every repository whose working branch is not confirmed.
+ * Where a hygiene report came from: a DevOps hygiene request (its row: `id`, `workstation_id`, `org_id`, `origin`,
+ * `hygiene`), or a routine housekeeping run of the runner (`id` null: no request, no agent).
+ */
+export interface HygieneReportSource {
+  id: string | null;
+  workstation_id: string;
+  org_id: string;
+  origin: string | null;
+  hygiene: HygieneSpec | null;
+}
+
+/**
+ * `aom devops-done` of a hygiene request (or a routine housekeeping run) carried the structured report: store the
+ * findings (the BA reporter turns them into signals) and ask the manager about every repository whose working branch is
+ * not confirmed. `agentId` null: the system reports (routine housekeeping).
  */
 export async function hygieneReportEvents(
   ctx: Ctx,
   tx: Tx,
-  req: Row,
-  agentId: string,
+  req: HygieneReportSource | Row,
+  agentId: string | null,
   report: HygieneReport,
 ): Promise<AppendInput[]> {
   const spec = req.hygiene as HygieneSpec | null;
@@ -674,7 +687,7 @@ export async function hygieneReportEvents(
     event: {
       type: 'HygieneRepoReported',
       payload: {
-        requestId: req.id,
+        ...(req.id ? { requestId: req.id } : {}),
         workstationId: req.workstation_id,
         repos: reported.map((r) => ({
           repoId: r.repoId,
@@ -686,7 +699,7 @@ export async function hygieneReportEvents(
         })),
       },
     },
-    actor: agentActor(agentId),
+    actor: agentId ? agentActor(agentId) : SYSTEM_ACTOR,
     scope: orgScope(req.org_id),
   });
   // A repository whose selected app could not be used: the project's app alert, as for a stopped shift.
@@ -698,7 +711,7 @@ export async function hygieneReportEvents(
         orgId: req.org_id as string,
         projectId: spec1.projectId,
         detail: r.problem.detail,
-        what: 'DevOps hygiene',
+        what: agentId ? 'DevOps hygiene' : 'Repository housekeeping',
       })),
     );
   }
@@ -744,6 +757,7 @@ export async function hygieneReportEvents(
   }
   events.push(...(await notPushedDeskEvents(tx, reported, byRepo)));
   events.push(...(await leftoverContainersDeskEvents(tx, req, report.containers)));
+  events.push(...(await removedTestEnvContainerEvents(tx, req, report.containers)));
   // Branches of finished cards that were removed: a line on each card, and one notice for the whole run.
   const removedAll: Array<{
     project: HygieneRepoSpec;
@@ -889,7 +903,142 @@ const WHY_TEXT: Record<ContainerFindings[number]['why'], string> = {
   unlabelled: 'no DevOps request label',
   request_ended: 'its DevOps request is over',
   keep_expired: 'its keep has expired',
+  run_env_ended: 'its test environment ended',
 };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LIVE_RUN_STATES = new Set([
+  'requested',
+  'queued',
+  'preparing',
+  'starting',
+  'healthy',
+  'degraded',
+  'stopping',
+]);
+
+/**
+ * GWP-277 `hygiene.run_envs`: the state and card of run environments of this workstation, by id and by the DevOps
+ * request that served them. Unknown ids answer null (the runner then counts the environment as gone). When a request
+ * served several environments, a live one wins (its containers must stay).
+ */
+export async function runEnvStates(
+  db: Queryable,
+  workstationId: string,
+  params: unknown,
+): Promise<{
+  envs: Record<string, { state: string; cardRef: string | null } | null>;
+  requests: Record<string, { envId: string; state: string; cardRef: string | null } | null>;
+}> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const envIds = ids(p.envIds);
+  const requestIds = ids(p.requestIds);
+  const envs: Record<string, { state: string; cardRef: string | null } | null> = Object.fromEntries(
+    envIds.map((i) => [i, null]),
+  );
+  const requests: Record<string, { envId: string; state: string; cardRef: string | null } | null> =
+    Object.fromEntries(requestIds.map((i) => [i, null]));
+  if (!envIds.length && !requestIds.length) return { envs, requests };
+  const found = await rows(
+    db,
+    `SELECT e.id, e.state, e.devops_request_id, c.ref
+       FROM run_environments e LEFT JOIN cards c ON c.id = e.card_id
+      WHERE e.workstation_id = $3 AND (e.id = ANY($1::uuid[]) OR e.devops_request_id = ANY($2::uuid[]))`,
+    [envIds, requestIds, workstationId],
+  );
+  for (const r of found) {
+    const id = String(r.id);
+    const v = { state: String(r.state), cardRef: (r.ref as string | null) ?? null };
+    if (id in envs) envs[id] = v;
+    const req = r.devops_request_id ? String(r.devops_request_id) : null;
+    if (req && req in requests) {
+      const prev = requests[req];
+      if (!prev || (!LIVE_RUN_STATES.has(prev.state) && LIVE_RUN_STATES.has(v.state)))
+        requests[req] = { envId: id, ...v };
+    }
+  }
+  return { envs, requests };
+}
+
+/**
+ * The maintenance permission (`maintenance.container_scope`): which of these DevOps requests and run environments belong
+ * to `orgId` on this workstation. Ids of another organization or another workstation, and unknown ids, are left out
+ * (the runner never removes their containers).
+ */
+export async function maintenanceContainerScope(
+  db: Queryable,
+  workstationId: string,
+  orgId: string,
+  params: unknown,
+): Promise<{ requests: string[]; envs: string[] }> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const requestIds = ids(p.requestIds);
+  const envIds = ids(p.envIds);
+  const requests = requestIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM devops_requests WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [requestIds, workstationId, orgId],
+      )
+    : [];
+  const envs = envIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM run_environments WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [envIds, workstationId, orgId],
+      )
+    : [];
+  return { requests: requests.map((r) => String(r.id)), envs: envs.map((r) => String(r.id)) };
+}
+
+/**
+ * GWP-277: containers hygiene removed because their test environment ended: one line on each card's thread, with the
+ * container names and the ports they freed (names, images and ports only).
+ */
+export async function removedTestEnvContainerEvents(
+  tx: Queryable,
+  req: Row,
+  containers: HygieneReport['containers'],
+): Promise<AppendInput[]> {
+  const removed = (containers?.removed ?? []).filter((r) => r.cardRef);
+  if (!removed.length) return [];
+  const byCard = new Map<string, typeof removed>();
+  for (const r of removed) byCard.set(r.cardRef as string, [...(byCard.get(r.cardRef as string) ?? []), r]);
+  const events: AppendInput[] = [];
+  for (const [ref, list] of byCard) {
+    const card = await one(tx, 'SELECT id FROM cards WHERE ref=$1 AND org_id=$2', [ref, req.org_id]);
+    if (!card) continue;
+    const names = list
+      .slice(0, 20)
+      .map((r) => `${r.name}${r.ports?.length ? ` (${r.ports.join(', ')})` : ''}`)
+      .join(', ');
+    events.push(
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `Hygiene removed the leftover container${list.length === 1 ? '' : 's'} of its stopped test environment: ${names}.`,
+      ),
+    );
+  }
+  return events;
+}
 
 /**
  * GWP-183: containers on the workstation's Docker daemon that hygiene lists (old and unlabelled, left by a finished

@@ -10,6 +10,7 @@ import {
   type ProjectAccountSetting,
   resolveScopeAccount,
   resolveShiftAccount,
+  splitBackendModel,
 } from '@aom/shared';
 import { type Queryable, rows } from '../db/sql.ts';
 
@@ -188,15 +189,25 @@ const viewOf = (runtimes: unknown, runtime: string): AccountRuntimeView | undefi
   );
 
 /**
- * Is this workstation's main account usable? (DevOps, CEO and chats always use main.) For a runtime without accounts
- * this is the old rule: available, login not expired, no usage limit in force.
+ * A Bedrock, Vertex or gateway model on Claude Code needs no Claude login (its credential is the backend's): only the runtime
+ * has to be there. Its key is decided per shift by the account resolver. Without the model, the Claude login decides.
  */
-export function mainUsable(runtimes: unknown, runtime: string, now: Date): boolean {
+const backendOnly = (runtime: string, model: string | undefined): boolean =>
+  runtime === CLAUDE_RUNTIME && !!model && splitBackendModel(model) !== null;
+
+/**
+ * Is this workstation's main account usable? (DevOps, CEO and chats always use main.) For a runtime without accounts
+ * this is the old rule: available, login not expired, no usage limit in force. A backend model (`backendOnly`) only needs
+ * the runtime available.
+ */
+export function mainUsable(runtimes: unknown, runtime: string, now: Date, model?: string): boolean {
+  if (backendOnly(runtime, model)) return !!viewOf(runtimes, runtime)?.available;
   return accountUsable(viewOf(runtimes, runtime), MAIN_ACCOUNT, now);
 }
 
-/** The freeAgents gate: some account of the agent's runtime is usable. */
-export function runtimeUsable(runtimes: unknown, runtime: string, now: Date): boolean {
+/** The freeAgents gate: some account of the agent's runtime is usable (a backend model: see `mainUsable`). */
+export function runtimeUsable(runtimes: unknown, runtime: string, now: Date, model?: string): boolean {
+  if (backendOnly(runtime, model)) return !!viewOf(runtimes, runtime)?.available;
   return anyAccountUsable(viewOf(runtimes, runtime), now);
 }
 

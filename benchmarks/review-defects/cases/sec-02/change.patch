@@ -1,0 +1,43 @@
+diff --git a/src/storage/files.ts b/src/storage/files.ts
+index 94953aa..c60a479 100644
+--- a/src/storage/files.ts
++++ b/src/storage/files.ts
+@@ -31,6 +31,12 @@ export function saveExport(fs: FileSystem, base: string, shopId: string, name: s
+   return file;
+ }
+ 
++export function readAttachment(fs: FileSystem, base: string, orderId: string, fileName: string): string {
++  const data = fs.read(path.posix.join(base, 'attachments', orderId, fileName));
++  if (data === undefined) throw new NotFoundError(`No attachment named ${fileName}`);
++  return data;
++}
++
+ export function readExport(fs: FileSystem, base: string, shopId: string, name: string): string {
+   const data = fs.read(safeJoin(base, 'exports', shopId, name));
+   if (data === undefined) throw new NotFoundError(`No export named ${name}`);
+diff --git a/test/files.test.ts b/test/files.test.ts
+index f45b388..2e9bb3b 100644
+--- a/test/files.test.ts
++++ b/test/files.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { memoryFileSystem, readExport, safeJoin, saveExport } from '../src/storage/files.ts';
++import { memoryFileSystem, readAttachment, readExport, safeJoin, saveExport } from '../src/storage/files.ts';
+ import { ForbiddenError, NotFoundError } from '../src/util/errors.ts';
+ 
+ test('joins paths inside the base folder', () => {
+@@ -14,6 +14,13 @@ test('refuses paths that leave the base folder', () => {
+   assert.throws(() => safeJoin('/data', '../data-other/x'), ForbiddenError);
+ });
+ 
++test('reads an order attachment', () => {
++  const fs = memoryFileSystem({ '/data/attachments/o1/logo.svg': '<svg/>' });
++  assert.equal(readAttachment(fs, '/data', 'o1', 'logo.svg'), '<svg/>');
++  assert.throws(() => readAttachment(fs, '/data', 'o1', 'other.svg'), NotFoundError);
++  assert.throws(() => readAttachment(fs, '/data', 'o2', 'logo.svg'), NotFoundError);
++});
++
+ test('saves and reads an export', () => {
+   const fs = memoryFileSystem();
+   assert.equal(saveExport(fs, '/data', 'shop-a', 'sales-2026-03.csv', 'id,total\n'), '/data/exports/shop-a/sales-2026-03.csv');

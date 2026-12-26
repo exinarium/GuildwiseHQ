@@ -1,0 +1,31 @@
+diff --git b/src/catalog/products.ts a/src/catalog/products.ts
+index 3103559e1..c5e3753e5 100644
+--- b/src/catalog/products.ts
++++ a/src/catalog/products.ts
+@@ -9,22 +9,22 @@ export interface Product {
+ }
+ 
+ export class Catalog {
+-  private readonly productsBySku = new Map<string, Product>();
++  private readonly bySku = new Map<string, Product>();
+ 
+   constructor(products: readonly Product[] = []) {
+     for (const product of products) this.add(product);
+   }
+ 
+   add(product: Product): void {
+-    this.productsBySku.set(product.sku, product);
++    this.bySku.set(product.sku, product);
+   }
+ 
+   findBySku(sku: string): Product | undefined {
+-    return this.productsBySku.get(sku.trim());
++    return this.bySku.get(sku.trim());
+   }
+ 
+   listActive(): Product[] {
+-    return [...this.productsBySku.values()].filter((p) => p.active);
++    return [...this.bySku.values()].filter((p) => p.active);
+   }
+ 
+   /** Price of one unit, in cents. */

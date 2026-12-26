@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open CEO in the sidebar. The Overview shows its state, the workstation it runs on, its spend, and how many of its decisions you undid this week. Pause is the emergency stop.',
+        text: 'Open CEO from Settings, under More pages. The Overview shows its state, the workstation it runs on, its spend, and how many of its decisions you undid this week. Pause is the emergency stop.',
       },
     ],
   },

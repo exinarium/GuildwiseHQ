@@ -17,6 +17,7 @@ import {
   detailOf,
   draftProblem,
   emptyDraft,
+  endpointOf,
   parseModelIds,
   secretOf,
 } from '../components/providers/CredentialFields.tsx';
@@ -420,7 +421,7 @@ function ShareAgainDialog({
   const share = useShareOrgProviderKey(p.provider);
   const toast = useToast();
   const target = toTarget(w);
-  const problem = draftProblem(p.provider, draft);
+  const problem = draftProblem(p.provider, draft, { orgSourced: true });
   return (
     <Dialog
       open
@@ -482,7 +483,7 @@ function SetKeyDialog({
   const [picked, setPicked] = useState<Set<string>>(() => new Set(targets.map((t) => t.workstationId)));
   const me = useMe();
   const set = useSetOrgProviderKey(p.provider);
-  const problem = draftProblem(p.provider, draft);
+  const problem = draftProblem(p.provider, draft, { orgSourced: true });
   const chosen = targets
     .filter((t) => picked.has(t.workstationId))
     .map(toTarget)
@@ -549,11 +550,7 @@ function SetKeyDialog({
                   currentGeneration: p.generation,
                   models: parseModelIds(draft.models),
                   ...(detailOf(p.provider, draft) ? { detail: detailOf(p.provider, draft) } : {}),
-                  ...(draft.baseUrl.trim()
-                    ? { baseUrl: draft.baseUrl.trim() }
-                    : draft.fields.baseUrl?.trim()
-                      ? { baseUrl: draft.fields.baseUrl.trim() }
-                      : {}),
+                  ...(endpointOf(p.provider, draft) ? { baseUrl: endpointOf(p.provider, draft) } : {}),
                 },
                 { onSuccess: onDone },
               )

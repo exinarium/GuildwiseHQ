@@ -19,6 +19,8 @@ import { currentBranch, git } from '../git/git.ts';
  */
 
 export interface CardWorktreeState {
+  /** False when git could not read the worktree (a folder half removed, a dangling `.git` file): nothing else is set. */
+  readable: boolean;
   branch: string | null;
   head: string | null;
   /** Porcelain status lines without the sandbox placeholders. */
@@ -97,13 +99,25 @@ export function listCardWorktrees(root: string): string[] {
   return out.sort();
 }
 
+const UNREADABLE: Omit<CardWorktreeState, 'ignored'> = {
+  readable: false,
+  branch: null,
+  head: null,
+  dirty: [],
+  content: null,
+};
+
 async function stateOf(path: string): Promise<CardWorktreeState> {
-  const head = await git(path, ['rev-parse', '-q', '--verify', 'HEAD^{commit}']);
+  // a worktree git cannot read (going away, or broken) is never read further, nor compared as if it had changed
+  if (!existsSync(join(path, '.git'))) return { ...UNREADABLE, ignored: {} };
   const status = await statusLinesWithoutStubs(path);
+  if (!status.ok) return { ...UNREADABLE, ignored: {} };
+  const head = await git(path, ['rev-parse', '-q', '--verify', 'HEAD^{commit}']);
   return {
+    readable: true,
     branch: await currentBranch(path),
     head: head.exitCode === 0 ? head.stdout.trim() : null,
-    dirty: status.ok ? status.lines.map((l) => l.trimEnd()) : ['(status failed)'],
+    dirty: status.lines.map((l) => l.trimEnd()),
     content: await contentKey(path),
     ignored: await ignoredEntries(path),
   };
@@ -149,10 +163,10 @@ export interface FenceFinding {
 export async function enforceCardFence(o: FenceInput): Promise<FenceFinding[]> {
   const out: FenceFinding[] = [];
   const short = o.shiftId.slice(0, 8);
-  for (const path of listCardWorktrees(o.root)) {
+  const listed = listCardWorktrees(o.root);
+  for (const path of listed) {
     try {
       const before = o.before.get(path);
-      const now = await stateOf(path);
       if (!before) {
         // a worktree DevOps made in the card folder (a card's own worktree appears only through a card shift)
         if (!o.usedByOthers(path))
@@ -164,7 +178,24 @@ export async function enforceCardFence(o: FenceInput): Promise<FenceFinding[]> {
           });
         continue;
       }
+      // the runner's own work (a removal, a rebase) or another shift's: not judged, and not even read (REVIEW B1)
       if (o.usedByOthers(path)) continue;
+      const now = await stateOf(path);
+      if (!now.readable) {
+        // nothing to compare and nothing to put back: said in plain words (never a fake HEAD move or changed file)
+        if (before.readable) out.push(gone(path));
+        continue;
+      }
+      if (!before.readable) {
+        out.push({
+          path,
+          changed:
+            'the worktree could not be read when the shift started and can be read now, so it was not compared: check it',
+          reverted: false,
+          keptAt: [],
+        });
+        continue;
+      }
       // git ignores them: new ones are certainly the shift's (nobody else used the worktree) and are removed; ones that
       // existed and were modified cannot be put back and may hold someone's state, so they are reported (REVIEW R2-S2)
       const ignored = await settleIgnored(path, before, now);
@@ -188,8 +219,33 @@ export async function enforceCardFence(o: FenceInput): Promise<FenceFinding[]> {
       });
     }
   }
+  // a worktree of the start snapshot that is no longer there: the runner's own removal is held (withWorktreeHeld in
+  // removeWorktree / removeReadOnlyCheckout), so only a removal the runner did not make is reported
+  const now = new Set(listed);
+  for (const [path, before] of o.before) {
+    if (now.has(path) || !before.readable) continue;
+    try {
+      if (!o.usedByOthers(path)) out.push(gone(path));
+    } catch (err) {
+      out.push({
+        path,
+        changed: `could not be checked (${err instanceof Error ? err.message : String(err)})`,
+        reverted: false,
+        keptAt: [],
+      });
+    }
+  }
   return out;
 }
+
+/** A card worktree that is missing, or cannot be read, at the end of the shift and that the runner did not remove. */
+export const WORKTREE_GONE =
+  'the worktree is gone or unreadable at the end of the shift; nothing could be put back';
+
+const gone = (path: string): FenceFinding => ({ path, changed: WORKTREE_GONE, reverted: false, keptAt: [] });
+
+/** A commit for the owner: never `undefined`. */
+const shortSha = (h: string | null): string => (h ? h.slice(0, 7) : 'no commit');
 
 async function revert(
   path: string,
@@ -199,9 +255,9 @@ async function revert(
 ): Promise<FenceFinding> {
   const what: string[] = [];
   if (now.head !== before.head)
-    what.push(`HEAD moved from ${before.head?.slice(0, 7)} to ${now.head?.slice(0, 7)}`);
+    what.push(`HEAD moved from ${shortSha(before.head)} to ${shortSha(now.head)}`);
   if (now.branch !== before.branch)
-    what.push(`switched from ${before.branch} to ${now.branch ?? 'a detached HEAD'}`);
+    what.push(`switched from ${before.branch ?? 'a detached HEAD'} to ${now.branch ?? 'a detached HEAD'}`);
   const newDirt = now.dirty.filter((l) => !before.dirty.includes(l));
   if (newDirt.length) what.push(`${newDirt.length} file(s) changed: ${newDirt.slice(0, 10).join(', ')}`);
   else if (now.content !== before.content)

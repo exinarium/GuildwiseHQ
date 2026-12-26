@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
-import { DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
+import { CompensationResultSchema } from '../ceo/compensation.ts';
+import { DecidedChangeSchema, DecidedEntrySchema, DecidedSubjectSchema } from '../ceo/decided-for-you.ts';
+import { OPERATOR_KINDS } from '../ceo/operator.ts';
+import { ConsultationReportEntrySchema } from '../consultations/audit.ts';
+import { DeskItemDecisionSchema } from '../desk/choices.ts';
+import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
+import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
+import { DeskDecisionDevice, DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
 import { LedgerScope } from '../events/ledger.ts';
 import { EscalationStepSchema } from '../intake/index.ts';
 import { ReleaseProposalViewSchema, ShipReleaseApprovalSchema } from '../release/dto.ts';
@@ -87,6 +94,11 @@ export const DeskItemDtoSchema = z.object({
   options: z.array(DeskOptionSchema),
   /** Option id. */
   recommendation: z.string().nullable(),
+  /**
+   * What the owner can decide and what is recommended: set on every open item that asks something, null on plain
+   * notices and closed items. Every choice maps to an existing call; a note is never required.
+   */
+  decision: DeskItemDecisionSchema.nullable().optional(),
   blocking: z.boolean(),
   pinned: z.boolean(),
   /** Urgent items (pinned) carry a badge. */
@@ -98,7 +110,11 @@ export const DeskItemDtoSchema = z.object({
     agentId: z.uuid().nullable(),
     agentName: z.string().nullable(),
     role: z.string().nullable(),
+    /** A colleague who asks: their name (null for agents and the system). */
+    userName: z.string().nullable().optional(),
   }),
+  /** The project's key (the Desk row shows it next to the asker). */
+  project: z.object({ key: z.string() }).nullable().optional(),
   card: z
     .object({
       id: z.uuid(),
@@ -164,8 +180,22 @@ export const DeskItemDtoSchema = z.object({
     .object({
       workstationId: z.string().optional(),
       key: z.string().optional(),
+      /** A `requirement_gap` item: the identity of the missing list shown, sent back with Finish anyway. */
+      gapListKey: z.string().max(80).optional(),
       /** A `playbook_input_needed` notice: the guided session that waits for the owner's answers. */
       threadId: z.uuid().optional(),
+      /** A `tool` item (install a tool on a computer): what is asked and whether it is on the trusted list. */
+      toolId: z.string().max(80).optional(),
+      toolLabel: z.string().max(80).optional(),
+      toolVersion: z.string().max(40).optional(),
+      toolSizeBytes: z.number().int().optional(),
+      onList: z.boolean().optional(),
+      /** A `ceo_recommendation` item: the action class and name of what Ada proposes ('agent.hire', 'hire'). */
+      actionClass: z.string().max(60).optional(),
+      action: z.string().max(60).optional(),
+      needsPasskey: z.boolean().optional(),
+      toolWhy: z.string().max(300).optional(),
+      agentName: z.string().max(120).optional(),
       /** `ceo_permission` items ("authorize this execution"): what the runtime wants to run, and until when it waits. */
       askId: z.string().optional(),
       turnId: z.string().optional(),
@@ -229,6 +259,12 @@ export const DeskItemDtoSchema = z.object({
       /** `ci_blocked` items: the project the actions act on (with `env`) and each failing repository. */
       projectId: z.string().optional(),
       repos: z.array(DeskCiBlockedRepoSchema).max(50).optional().catch(undefined),
+      /** `ci_blocked` items: the open fix cards of the failing streak (live; absent: none). */
+      fixCards: z
+        .array(z.object({ ref: z.string(), title: z.string(), status: z.string() }))
+        .max(10)
+        .optional()
+        .catch(undefined),
       /** code v7 design gate (`approval_step` at the gate): the existing design report the owner approves. */
       design: z
         .object({ reportPath: z.string().nullable(), commit: z.string().nullable(), summary: z.string() })
@@ -250,6 +286,8 @@ export const DeskItemDtoSchema = z.object({
           text: z.string().nullable(),
           reason: z.string(),
           confidence: z.number(),
+          /** The resolution this recommendation maps to on the item (see `recommendedChoiceOf`), or null. */
+          choice: z.string().nullable().optional(),
         })
         .nullable(),
     })
@@ -274,6 +312,8 @@ export const DeskItemDtoSchema = z.object({
           text: z.string(),
           at: IsoTime,
           applied: z.string().nullable(),
+          /** The way back the owner took with the correction (a revert card, the previous release, a new hire). */
+          compensation: CompensationResultSchema.nullable().optional(),
           /** pending: the BA is analysing; analysed: the CEO's turn; lesson: the BA finalises; done: concluded. */
           review: z.enum(['pending', 'analysed', 'lesson', 'done']),
           analysis: z.string().nullable(),
@@ -338,6 +378,28 @@ export const DeskItemDtoSchema = z.object({
           correctable: z.boolean().optional(),
         }),
       ),
+      /** "Decided for you": the decisions taken for the owner since the last report (GW2-07 4.2). */
+      decidedForYou: z.array(DecidedEntrySchema).optional(),
+      /** "Handled by the team": what the team closed without asking (GW2-07 3). */
+      handledByTeam: z
+        .object({
+          entries: z.array(
+            z.object({
+              decisionId: z.uuid(),
+              at: z.string(),
+              what: z.string(),
+              subject: DecidedSubjectSchema.nullable(),
+              change: DecidedChangeSchema.nullable(),
+            }),
+          ),
+          more: z.number().int(),
+          moreWhat: z.string(),
+        })
+        .optional(),
+      /** "Team consultations": outcomes of the consultations that ended since the last report, never their turns. */
+      consultations: z
+        .object({ entries: z.array(ConsultationReportEntrySchema), more: z.number().int() })
+        .optional(),
       /** Off-board jobs that keep coming back ("Things you keep asking me"). */
       repeats: z
         .array(
@@ -369,6 +431,24 @@ export const DeskItemDtoSchema = z.object({
           }),
         )
         .optional(),
+      /** What the operator loop did in the last 24 hours ("What I did"): each action with its link and reason. */
+      operator: z
+        .array(
+          z.object({
+            key: z.string(),
+            kind: z.enum(OPERATOR_KINDS),
+            at: z.string(),
+            saw: z.string(),
+            did: z.string(),
+            outcome: z.enum(['acted', 'woke_ada', 'left_for_owner', 'reported', 'failed']),
+            link: z
+              .object({ kind: z.enum(['card', 'devops', 'desk', 'ci']), id: z.string(), label: z.string() })
+              .optional(),
+            why: z.string().optional(),
+            actionId: z.string().optional(),
+          }),
+        )
+        .optional(),
       scores: z.array(z.object({ class: z.string(), agreed: z.number().int(), total: z.number().int() })),
       fallback: z.boolean(),
     })
@@ -396,6 +476,15 @@ export const DeskItemDtoSchema = z.object({
   markReadable: z.boolean().optional(),
   /** Closed item that was dismissed as read: Restore puts it back on the Desk. */
   restorable: z.boolean().optional(),
+  /**
+   * The decision level the server worked out from its own row on read (never from a request), why, and the sentence the
+   * Desk shows. The server always sets all three; an item without them is shown as needing a passkey.
+   */
+  level: DeskLevel.optional(),
+  levelReason: DeskLevelReason.optional(),
+  levelText: z.string().optional(),
+  /** Set exactly when approving this item needs a passkey bound to its version (a merge, an approval step, a release). */
+  passkeyApproval: DeskPasskeyApprovalSchema.nullable().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
@@ -431,6 +520,83 @@ export type DeskListResponse = z.infer<typeof DeskListResponseSchema>;
 
 export const DeskItemParamsSchema = z.object({ id: z.uuid() });
 
+/** What was decided on a closed Desk item (the history line). */
+export const DeskDecision = z.enum(['answered', 'approved', 'rejected', 'acknowledged', 'dismissed']);
+export type DeskDecision = z.infer<typeof DeskDecision>;
+
+/** The trace of a decision Ada carried out on the owner's word (GWP-606). */
+export const DeskViaAdaSchema = z.object({
+  words: z.string(),
+  threadId: z.uuid(),
+  messageId: z.uuid(),
+});
+export type DeskViaAda = z.infer<typeof DeskViaAdaSchema>;
+
+/** Where the owner's message of a decision via Ada opens: their conversation with Ada, at that message. */
+export const viaAdaMessageLink = (v: Pick<DeskViaAda, 'threadId' | 'messageId'>): string =>
+  `/ceo-chat/${v.threadId}#message-${v.messageId}`;
+
+/** The trace line on the resolved item and in the card thread. */
+export const viaAdaLine = (ownerName: string, words: string): string =>
+  `Decided by ${ownerName} via Ada: "${words}"`;
+
+/** The trace of a decision the owner gave from their Apple Watch: the words, the prompt it answered, the watch. */
+export const DeskViaWatchSchema = z.object({
+  words: z.string(),
+  promptId: z.uuid(),
+  deviceLabel: z.string(),
+});
+export type DeskViaWatch = z.infer<typeof DeskViaWatchSchema>;
+
+/** One line of "What you decided": a closed item the caller could act on, newest first. */
+export const DeskHistoryEntrySchema = z.object({
+  id: z.uuid(),
+  kind: DeskItemKind,
+  subkind: z.string().nullable(),
+  title: z.string(),
+  askedBy: z.object({
+    kind: z.enum(['agent', 'user', 'system']),
+    agentId: z.uuid().nullable(),
+    agentName: z.string().nullable(),
+    role: z.string().nullable(),
+    userName: z.string().nullable(),
+  }),
+  project: z.object({ key: z.string() }).nullable(),
+  card: z.object({ ref: z.string(), title: z.string() }).nullable(),
+  decision: DeskDecision,
+  /** The answer text or the chosen option's label (max 500 characters). */
+  answer: z.string().nullable(),
+  decidedBy: z.object({
+    kind: z.enum(['user', 'agent', 'system']),
+    name: z.string().nullable(),
+    userId: z.uuid().nullable(),
+    agentId: z.uuid().nullable(),
+    avatar: UserAvatarSchema.nullable(),
+  }),
+  decidedAt: IsoTime,
+  /** Null with a person deciding: decided before the device was recorded. */
+  device: DeskDecisionDevice.nullable(),
+  restorable: z.boolean(),
+  /** Decided on the owner's word, carried out by Ada: the owner's words and the message they came from. */
+  viaAda: DeskViaAdaSchema.nullable().optional(),
+  /** Decided by the owner from their watch: the words, the prompt and the watch. */
+  viaWatch: DeskViaWatchSchema.nullable().optional(),
+});
+export type DeskHistoryEntry = z.infer<typeof DeskHistoryEntrySchema>;
+
+export const DeskHistoryQuerySchema = z.object({
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+  projectId: z.uuid().optional(),
+});
+export type DeskHistoryQuery = z.infer<typeof DeskHistoryQuerySchema>;
+
+export const DeskHistoryResponseSchema = z.object({
+  entries: z.array(DeskHistoryEntrySchema),
+  nextCursor: z.string().nullable(),
+});
+export type DeskHistoryResponse = z.infer<typeof DeskHistoryResponseSchema>;
+
 /** `POST /api/desk/:id/answer` */
 export const AnswerDeskItemRequestSchema = z.object({
   answer: z.string().min(1).max(20000),
@@ -461,13 +627,34 @@ export const ResolveDeskItemRequestSchema = z.object({
   workstationId: z.uuid().optional(),
   /** Approving a Ship release item: the version, component levels and notes the owner chose. */
   release: ShipReleaseApprovalSchema.optional(),
+  /** Approving a merge or a release that needs a passkey: the signed assertion for the challenge of this item. */
+  passkey: DeskPasskeyAssertionSchema.optional(),
   /**
    * A DevOps switch item: `always` also turns the switch on (the same as `POST /api/devops/requests/:id/resolve`);
    * ignored for other items.
    */
   scope: z.enum(['once', 'always']).optional(),
+  /** Finish anyway on a requirement gap: the `data.gapListKey` of the list shown; a changed list is refused (409). */
+  gapListKey: z.string().min(8).max(80).optional(),
 });
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
+
+/**
+ * `POST /api/desk/:id/decide`: one choice of the item's `decision`, carried out through the existing command of its
+ * effect (the same command its button calls). The passkey and the release are passed on as on `/resolve`.
+ */
+export const DecideDeskItemRequestSchema = z.object({
+  choiceId: z.string().min(1).max(80),
+  /** Always optional: without one the command records its fixed default. */
+  note: z.string().max(2000).optional(),
+  release: ShipReleaseApprovalSchema.optional(),
+  passkey: DeskPasskeyAssertionSchema.optional(),
+  /** Finish anyway on a requirement gap: the `data.gapListKey` of the list shown, as on `/resolve`. */
+  gapListKey: z.string().min(8).max(80).optional(),
+});
+export type DecideDeskItemRequest = z.infer<typeof DecideDeskItemRequestSchema>;
+export const DecideDeskItemResponseSchema = z.object({ item: DeskItemDtoSchema });
+export type DecideDeskItemResponse = z.infer<typeof DecideDeskItemResponseSchema>;
 
 export const DismissDeskItemRequestSchema = z.object({ note: z.string().max(2000).optional() });
 
@@ -507,12 +694,26 @@ export const RestoreDeskItemsResponseSchema = z.object({
 export type RestoreDeskItemsResponse = z.infer<typeof RestoreDeskItemsResponseSchema>;
 
 /** `POST /api/desk/:id/ceo-decision/correct` */
-export const CorrectCeoDecisionRequestSchema = z.object({
-  correction: z.string().trim().min(1).max(4000),
-  /** Also undo the decision now, where there is a clean way (re-open the question the CEO answered). */
-  applyNow: z.boolean().default(false),
-});
+export const CorrectCeoDecisionRequestSchema = z
+  .object({
+    correction: z.string().trim().min(1).max(4000),
+    /** Also undo the decision now, where there is a clean way (re-open the question the CEO answered). */
+    applyNow: z.boolean().default(false),
+    /** Accept the way back on offer for a decision that cannot be undone (GW2-07 4.3): unticked is a decline. */
+    compensate: z.boolean().default(false),
+  })
+  .refine((v) => !v.compensate || !v.applyNow, {
+    message: 'take one way back at a time: undo or the offer',
+    path: ['compensate'],
+  });
 export type CorrectCeoDecisionRequest = z.infer<typeof CorrectCeoDecisionRequestSchema>;
+export const CorrectCeoDecisionResponseSchema = z.object({
+  reviewId: z.uuid(),
+  memoryId: z.uuid(),
+  applied: z.string().nullable(),
+  compensation: CompensationResultSchema.nullable(),
+});
+export type CorrectCeoDecisionResponse = z.infer<typeof CorrectCeoDecisionResponseSchema>;
 
 /** `POST /api/desk/ceo-decisions/acknowledge-all` */
 export const AcknowledgeAllCeoDecisionsResponseSchema = z.object({ acknowledged: z.number().int() });

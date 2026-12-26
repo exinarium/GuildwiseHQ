@@ -18,6 +18,7 @@ import { boxConfigDir } from '../src/box/config-dir.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
+import { transcriptFile } from '../src/sessions/registry.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -235,6 +236,63 @@ describe.skipIf(!bwrapOk)('runner-bare-bin: a bare runtime bin starts the box (r
     expect(out).toContain('SCRUB=0');
     expect(out).toContain('CMD-RAN');
     expect(out).not.toMatch(/ENOSPC|Creating new namespace failed/);
+  }, 60_000);
+
+  it('a kept owner conversation: only the resumed transcript survives, and work/ is emptied', async () => {
+    const home = realpathSync(tmp('aom-rbb-conv-'));
+    const policy = join(home, '.config', 'aom-runner');
+    mkdirSync(policy, { recursive: true });
+    const root = join(home, '.aom-runner');
+    mkdirSync(join(root, 'bin'), { recursive: true });
+    const turnDir = join(root, 'ceo-turns', 'c2');
+    mkdirSync(turnDir, { recursive: true });
+    const conv = join(root, 'ceo-conversations', 'a', 't');
+    const configDir = join(conv, 'config');
+    const work = join(conv, 'work');
+    const kept = transcriptFile(configDir, work, 'sess-a');
+    const other = transcriptFile(configDir, work, 'sess-b');
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, '{"a":1}\n');
+    writeFileSync(other, '{"b":1}\n');
+    writeFileSync(join(configDir, 'CLAUDE.md'), 'planted');
+    mkdirSync(join(work, '.claude'), { recursive: true });
+    writeFileSync(join(work, '.mcp.json'), '{}');
+    writeFileSync(join(work, '.claude', 'settings.json'), '{"hooks":{}}');
+    const f = installFake('#!/bin/sh\nexit 0\n');
+    await withPolicy(policy, async () => {
+      const adapter = new ClaudeCodeAdapter(
+        ClaudeRuntimeConfigSchema.parse({
+          bin: 'claude',
+          sandbox: 'required',
+          authMode: 'api_key',
+          apiKey: 'sk-ant-test-key',
+        }),
+        runnerPaths(root),
+        { home, pathVar: f.pathVar } as never,
+      );
+      const session = await adapter.startOwnerTurn({
+        chatId: 'c2',
+        mode: 'owner',
+        message: 'hi',
+        cwd: home,
+        agent: { model: 'claude-opus-5-5', agentId: 'a' } as never,
+        env: { PATH: '/usr/bin:/bin' },
+        turnDir,
+        conversationDir: conv,
+        resumeSessionId: 'sess-a',
+      });
+      for await (const _e of session.events()) {
+        // drain
+      }
+    });
+    expect(readFileSync(kept, 'utf8')).toBe('{"a":1}\n');
+    expect(existsSync(other)).toBe(false);
+    expect(existsSync(join(configDir, 'CLAUDE.md'))).toBe(false);
+    expect(existsSync(join(work, '.mcp.json'))).toBe(false);
+    expect(existsSync(join(work, '.claude'))).toBe(false);
+    // the per-turn dir holds no config or work folder of a kept conversation
+    expect(existsSync(join(turnDir, 'config'))).toBe(false);
+    expect(existsSync(join(turnDir, 'work'))).toBe(false);
   }, 60_000);
 });
 

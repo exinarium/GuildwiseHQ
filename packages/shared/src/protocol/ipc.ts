@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DesignApprovalReviewSchema } from '../cards/design-approval.ts';
 import { BuildHandoffDataSchema } from '../cards/lean-v6.ts';
 import { NEEDS_SPLIT_MAX_SEAMS } from '../cards/needs-split.ts';
 import { ReviewData, ReviewRisk, TestEvidence } from '../cards/types.ts';
@@ -17,6 +18,7 @@ import {
   PhaseReportDataSchema,
   PhaseResultsDataSchema,
 } from '../phases/index.ts';
+import { renderUntrusted } from '../prompt/untrusted.ts';
 import { QuestionTopicSchema } from '../questions/index.ts';
 import { PublicationOutcomeSchema } from '../research/index.ts';
 
@@ -44,6 +46,8 @@ export const QuestionReportSchema = z.object({
   options: z.array(z.string().min(1)).default([]),
   /** Zero-based index into `options`. */
   recommend: z.number().int().nonnegative().optional(),
+  /** One line: why the recommended option (`aom question --why`). */
+  recommendWhy: z.string().max(200).optional(),
   doing: z.string().default(''),
   blocking: z.boolean().default(true),
   /** Ask even though the ledger already has a matching entry (non-blocking questions need this). */
@@ -66,6 +70,22 @@ export const CommentReportSchema = z.object({
   note: z.string().min(1).max(20000),
 });
 
+/**
+ * A consult shift's one report (`aom consult answer|decide|no-answer|clarify`): the text is advice only. It never
+ * changes a card, a right or a setting.
+ */
+export const ConsultReportSchema = z.object({
+  kind: z.literal('consult'),
+  /** GWP-615: `agree` agrees with a group's current proposal; in a group `answer`/`decision` propose. */
+  op: z.enum(['answer', 'decision', 'no_answer', 'clarify', 'agree']),
+  text: z.string().min(1).max(20000),
+  /** GWP-615: a proposed file order (card refs): `first` goes before `after`. */
+  order: z.object({ first: z.string().min(1).max(50), after: z.string().min(1).max(50) }).optional(),
+  /** `--share`: the outcome is something others need; it is written to the ledger with a link to the consultation. */
+  share: z.boolean().optional(),
+});
+export type ConsultReport = z.infer<typeof ConsultReportSchema>;
+
 export const ShiftReportSchema = z.discriminatedUnion('kind', [
   OutcomeReportSchema,
   QuestionReportSchema,
@@ -74,6 +94,7 @@ export const ShiftReportSchema = z.discriminatedUnion('kind', [
   AnswerReportSchema,
   /** ... or passes it on along the escalation chain (`aom escalate`). */
   EscalateReportSchema,
+  ConsultReportSchema,
 ]);
 export type ShiftReport = z.infer<typeof ShiftReportSchema>;
 
@@ -82,6 +103,7 @@ export const isTerminalReport = (r: ShiftReport): boolean =>
   r.kind === 'outcome' ||
   r.kind === 'answer' ||
   r.kind === 'escalate' ||
+  r.kind === 'consult' ||
   (r.kind === 'question' && r.blocking);
 
 /** One assumption of a design made before the card's dependencies landed (owner decision #80). */
@@ -181,6 +203,8 @@ export function outcomeDataSchema(kind: string): z.ZodType {
       return FinalizeReportDataSchema;
     case 'investigation':
       return InvestigationDataSchema;
+    case 'designReview':
+      return DesignApprovalReviewSchema;
     case 'phaseReport':
       return PhaseReportDataSchema;
     case 'phaseReady':
@@ -207,6 +231,10 @@ export const LedgerMatchSchema = z.object({
   title: z.string(),
   body: z.string(),
   rank: z.number().optional(),
+  /** Written through a public API key: outside content, shown inside an untrusted block. */
+  untrusted: z.boolean().optional(),
+  /** The entry records the shared outcome of this consultation. */
+  consultationId: z.string().optional(),
 });
 export type LedgerMatch = z.infer<typeof LedgerMatchSchema>;
 
@@ -230,7 +258,11 @@ export type LedgerSearchResult = z.infer<typeof LedgerSearchResultSchema>;
 export function formatLedgerMatches(entries: readonly LedgerMatch[]): string {
   if (entries.length === 0) return 'No matching ledger entries.';
   return entries
-    .map((e) => `- [${e.scope}] ${e.title} (id ${e.id})\n  ${e.body.trim().replace(/\n/g, '\n  ')}`)
+    .map((e) =>
+      e.untrusted
+        ? `- [${e.scope}] (id ${e.id}), written through an API key:\n${renderUntrusted('Ledger entry written through an API key', `${e.title}\n${e.body}`)}`
+        : `- [${e.scope}] ${e.title} (id ${e.id}${e.consultationId ? `, from consultation ${e.consultationId}` : ''})\n  ${e.body.trim().replace(/\n/g, '\n  ')}`,
+    )
     .join('\n');
 }
 
@@ -327,6 +359,15 @@ export const RpcMethodSchema = z.enum([
   'hygiene.change_state',
   /** Hygiene: the status of DevOps requests (by id) of this workstation, to find containers of finished requests. */
   'hygiene.request_states',
+  /** Hygiene (GWP-277): the state and card of run environments (by id, or by their DevOps request) of this workstation. */
+  'hygiene.run_envs',
+  /**
+   * The maintenance permission: `aom maintenance containers` and `aom maintenance ci-rerun` (answered by the runner, which
+   * checks the permission first), and the server's answer which test containers belong to the shift's organization.
+   */
+  'maintenance.containers',
+  'maintenance.ci_rerun',
+  'maintenance.container_scope',
   /** The BA's finalize shift on an investigation-only card: record the result in the ledger and PROJECT.md. */
   'investigation.record',
   /** Attachments: Jira files downloaded by the runner (`source.*`, answered by the runner), a card's files copied next to the shift, a file the BA attaches to a card of its intake. */
@@ -335,6 +376,14 @@ export const RpcMethodSchema = z.enum([
   'card.attachments',
   'card.attach',
   'card.attach.begin',
+  /** `aom doc file`: a shift files a document (answered by the runner, which asks the server for an upload ticket). */
+  'doc.file',
+  'doc.file.begin',
+  /** `aom maintenance vault-file` (DevOps, under the maintenance permission): answered by the runner, which asks the server. */
+  'maintenance.vault_file',
+  'maintenance.vault_file.begin',
+  /** `aom ceo act file-doc`: the CEO files a document (answered by the runner: it reads the file, then `ceo` ops). */
+  'ceo.file_doc',
   /** The DevOps engineer of a `run` request starts and checks the services of its environment; answered by the runner itself. */
   'run.info',
   'run.step',
@@ -345,6 +394,8 @@ export const RpcMethodSchema = z.enum([
   'run.fail',
   /** The CEO agent's management verbs (`aom ceo ...`): one method, the op is in the params. */
   'ceo',
+  /** The runner's browser tool (`aom browser ...`): one method, the op is in the params; answered by the runner itself. */
+  'browser',
   /** Lean Team v3: facts the server knows (environment, dependencies, branch, stage, blockers), so no question is spent on them (`aom card facts`). */
   'card.facts',
   /** Lean Team v3: record a dependency between open cards of a project, add only (`aom block --on dependency <ref>`). */
@@ -363,6 +414,9 @@ export const RpcMethodSchema = z.enum([
   'env.suites.propose',
   /** `aom test suite`: the runner parses the report, attaches the log and sends the result to the server. */
   'test.suite',
+  /** `aom test run <file>...`: named test files of the shift's own card through the merge-check service, and its runs. */
+  'test.files',
+  'test.files.status',
   /** `aom runner restart`: answered by the runner itself (owner turns and DevOps shifts); the restart waits for the reply. */
   'runner.restart',
   /** `aom runner status|logs`: answered by the runner itself, in the CEO's full-power owner turn only (docs/investigations/ceo-full-power.md). */
@@ -421,6 +475,22 @@ export const RpcMethodSchema = z.enum([
   'delegate.heartbeat',
   /** R3b: the PreToolUse guard of Claude Code's `Agent` tool asks whether a native subagent may start (granted, within the caps). */
   'delegate.guard',
+  /** `aom maintenance`: DevOps, with the maintenance permission on for the organization (answered by the runner). */
+  'maintenance.benchmark.start',
+  'maintenance.benchmark.status',
+  'maintenance.restore.list',
+  'maintenance.restore',
+  /** `aom consult ask|show`: a read-only question to a colleague (nested from a consult shift, or from a card shift). */
+  'consult.ask',
+  'consult.show',
+  /** `aom consult reply`: an agent asker answers a colleague's clarifying question (not from a consult shift). */
+  'consult.reply',
+  'consult.refusal',
+  /** GWP-597 `aom repair <action>`: a named repair of the DevOps request's own card (answered by the runner). */
+  'devops.repair',
+  'devops.repair.status',
+  /** GWP-652: the folders `aom file` may read in this session, answered by the runner itself (never forwarded). */
+  'file.roots',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 

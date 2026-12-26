@@ -1,4 +1,5 @@
 import {
+  hasStopProblem,
   isLiveRunState,
   type RunPlan,
   type RunWorkstationDto,
@@ -216,7 +217,7 @@ export function RunTestPanel({
           The app started and passed its health checks. It was stopped again to free its ports.
         </Callout>
       )}
-      {e?.stopProblem && e.stopProblem.ports.length > 0 && (
+      {e?.stopProblem && hasStopProblem(e.stopProblem) && (
         <Callout tone="danger" title="Could not stop" data-testid="run-stop-problem">
           {stopProblemText(e.stopProblem)}.
         </Callout>

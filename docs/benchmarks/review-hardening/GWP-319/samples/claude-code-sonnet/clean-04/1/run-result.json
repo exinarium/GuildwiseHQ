@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "31f37ed6a2b3baeb8de70f6c6d5af9f902600643",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 6557,
+  "summary": "Adds saveInvoice, which validates the shop id and invoice number and then writes the invoice to a zero-padded path under the base folder. A test covers it. I found no defects.",
+  "findings": [],
+  "changedLines": 23,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 267,
+    "cacheReadTokens": 41015,
+    "cacheWriteTokens": 11630,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0532995
+  }
+}

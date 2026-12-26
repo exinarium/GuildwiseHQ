@@ -1,0 +1,15 @@
+diff --git b/src/util/dates.ts a/src/util/dates.ts
+index f4b9c55c9..3ab784335 100644
+--- b/src/util/dates.ts
++++ a/src/util/dates.ts
+@@ -1,9 +1,7 @@
+ export const DAY_MS = 24 * 60 * 60 * 1000;
+ 
+ export function addDays(date: Date, days: number): Date {
+-  const next = new Date(date.getTime());
+-  next.setUTCDate(next.getUTCDate() + days);
+-  return next;
++  return new Date(date.getTime() + days * DAY_MS);
+ }
+ 
+ /** The calendar day (YYYY-MM-DD) of `date` in a time zone. */

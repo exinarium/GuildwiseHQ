@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "0d16bdeba0c7772ee135fce964de8b4a8653e334",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 10528,
+  "summary": "Extends product search so a query also matches SKUs by case-insensitive prefix, and adds a test for it. I found no defects: the filter logic is correct, and the new test's expected results match the fixture data and the name sort.",
+  "findings": [],
+  "changedLines": 19,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 687,
+    "cacheReadTokens": 94770,
+    "cacheWriteTokens": 12458,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.066195
+  }
+}

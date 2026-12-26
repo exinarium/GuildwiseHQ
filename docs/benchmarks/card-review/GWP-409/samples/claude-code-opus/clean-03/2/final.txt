@@ -1,0 +1,20 @@
+I sent SHOP-338 back for changes, but only for the commit message. The code is correct and meets all three acceptance criteria.
+
+**The code:**
+- `src/accounts/permissions.ts:9` now lets viewers list and read orders. That's the only change in the source. Grep shows those two permissions are checked in just two places, `listOrders` and `getOrder`, so nothing else opens up to viewers.
+- Viewers still can't refund or read exports.
+- Users of another shop are still refused, because the shop-membership check runs before the permission check in every handler. The new test covers this for listing orders.
+- The tests only add assertions; none of the existing ones were edited. The new ones would fail if the permission change were undone. The builder's evidence shows 39 of 39 tests passing at `29cfc3c`.
+- The type check (`npm run typecheck`) isn't in the build evidence, but this change can't plausibly break it.
+
+**Why I sent it back:** the commit message is the card's markdown pasted in as-is. Its first line is `# Viewers can read the order list`, and the body has the description and the acceptance-criteria checkboxes. Git normally treats lines starting with `#` as comments, so a later reword or rebase would silently drop that first line. It also breaks the repo's plain one-line style and the rule that commit messages are a short plain description of the change. I asked for a reword, something like "Let viewers list and read their shop's orders", with the code left as it is.
+
+**Risk:** I rated it medium because it widens what a role can do, even though the code change itself is small and well tested. Two things a person should check by hand:
+- Opening a single order shows viewers the customer's name, the same as staff see. That matches the card's "read the orders".
+- No test checks that a viewer from another shop is refused when opening a single order. That path is identical to a case that is already tested, so the gap is small.
+
+The manual QA steps sent with the review: as a viewer, list and open their own shop's orders (should work); try a refund, another shop's orders, and exports (all should be refused).
+
+Files are in the scratch folder:
+- `risk-SHOP-338.md`
+- `checklist-SHOP-338.json`

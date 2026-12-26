@@ -17,6 +17,7 @@ import {
 } from '@aom/shared';
 import { generateRegistrationOptions, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { cose, decodeClientDataJSON, decodeCredentialPublicKey } from '@simplewebauthn/server/helpers';
+import { assertNotOperator } from '../auth/operator.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
@@ -25,6 +26,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { completeCommand, enqueueRunnerCommand, failCommandFinal } from '../runner-gateway/commands-queue.ts';
 import { heldItemsOf } from '../runner-gateway/held-items.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 import { userActor, userScope } from './common.ts';
 
 /*
@@ -127,6 +129,7 @@ export async function registrationOptions(
   user: AuthSession['user'],
   workstationId: string,
 ): Promise<PasskeyRegistrationOptionsResponse> {
+  assertNotOperator(user);
   const ws = await ownWorkstation(ctx.pool, user.id, workstationId);
   const { rpId } = passkeyRp(ctx);
   const existing = await rows<{ credential_id: string }>(
@@ -212,6 +215,7 @@ export async function addPasskey(
   workstationId: string,
   body: AddPasskeyRequest,
 ): Promise<WorkstationPasskeyDto> {
+  assertNotOperator(user);
   await ownWorkstation(ctx.pool, user.id, workstationId);
   const expectedChallenge = await challengeOf(ctx, body.registrationToken, user.id, workstationId);
   const { rpId, origin } = passkeyRp(ctx);
@@ -328,6 +332,14 @@ export async function removePasskey(
       passkeyId,
       credentialId: p.credential_id,
     });
+    // A watch key issued with this approval passkey ends with it.
+    await revokeWatchKeysOf(
+      tx,
+      user.id,
+      { passkeyId, passkeyKind: 'approval' },
+      'passkey_removed',
+      ctx.clock.now(),
+    );
   });
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }

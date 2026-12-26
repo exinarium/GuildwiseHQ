@@ -14,10 +14,13 @@ export const ReviewerRunSpecSchema = z
     projectId: z.uuid(),
     projectRepoId: z.uuid(),
     remoteUrlNormalized: z.string().max(500),
-    prNumber: z.number().int().positive(),
+    /** 0 for a commit range (`rangeBranch` set). */
+    prNumber: z.number().int().nonnegative(),
     headSha: z.string().regex(/^[0-9a-f]{40}$/),
     baseSha: z.string().regex(/^[0-9a-f]{40}$/),
     baseRef: GitRefSchema,
+    /** A commit range: the head is fetched from this branch instead of the pull request ref. */
+    rangeBranch: GitRefSchema.optional(),
   })
   .strict();
 export type ReviewerRunSpec = z.infer<typeof ReviewerRunSpecSchema>;
@@ -30,6 +33,9 @@ export const ReviewFindingSchema = z
     side: z.enum(['LEFT', 'RIGHT']).optional(),
     title: z.string().min(1).max(200),
     body: z.string().min(1).max(10_000),
+    kind: z.enum(['defect', 'criteria', 'scope', 'bloat', 'test']).optional(),
+    secondOpinion: z.boolean().optional(),
+    secondOpinionReason: z.string().max(240).nullable().optional(),
   })
   .strict();
 export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;

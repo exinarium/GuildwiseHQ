@@ -194,12 +194,11 @@ describe('production replay 2026-12-02: a limit above the box, then the setup th
         instanceName: 'prod',
         now: Date.now,
       } as never;
-      const res = await applyChange(ctx, 'dev', {
-        action: 'ceiling.set',
-        docker: false,
-        containerEgress: false,
-        mountRoots: [folder],
-      });
+      // the ceiling is one of the twelve safety settings: it changes only after a touch of this computer's passkey
+      const body = { action: 'ceiling.set', docker: false, containerEgress: false, mountRoots: [folder] };
+      expect((await applyChange(ctx, 'dev', body)).status).toBe(403);
+      expect(store.get().ceiling.mountRoots).not.toEqual([folder]);
+      const res = await applyChange(ctx, 'dev', body, 'passkey');
       expect(res.status).toBe(200);
       expect(store.get().ceiling.mountRoots).toEqual([folder]);
       expect(w.dockerOf()).toBe(before);

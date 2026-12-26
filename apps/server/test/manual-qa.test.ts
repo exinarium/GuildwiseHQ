@@ -222,12 +222,9 @@ describe('manual QA after finalize', () => {
     expect(detail.qa).toMatchObject({ state: 'skipped', canAct: false });
   }, 120_000);
 
-  it('send back: needs a comment, goes to rework, keeps the comment held, and comes back to QA after another round', async () => {
+  it('send back: goes to rework, keeps the comment held, and comes back to QA after another round', async () => {
     const card = await atFinalize('QA-4');
     await finalizeByBa(card.id, { draft: 'All good now.' });
-    const empty = await qaPost(card.id, 'send-back', { comment: '  ' });
-    expect(empty.status).toBe(400);
-    expect((await qaPost(card.id, 'send-back', {})).status).toBe(400);
     expect(
       (await qaPost(card.id, 'send-back', { comment: 'The export is empty for archived items.' })).status,
     ).toBe(200);

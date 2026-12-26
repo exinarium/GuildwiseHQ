@@ -145,10 +145,11 @@ function wrap(ui: React.ReactElement) {
   );
 }
 
-const ids = (business: boolean) =>
-  buildNav({ projectKey: 'APP', hasEnvironments: true, canManage: true, business })
-    .sections.flatMap((s) => s.items)
-    .map((i) => i.id);
+/** Every page the navigation offers: the main menu, Settings and the pages on Settings > More pages. */
+const ids = (business: boolean) => {
+  const nav = buildNav({ projectKey: 'APP', hasEnvironments: true, canManage: true, business });
+  return [...nav.sections.flatMap((s) => s.items), ...nav.footer, ...nav.moved].map((i) => i.id);
+};
 
 describe('the sidebar', () => {
   it('keeps Environments and Releases in dev mode, exactly as before', () => {
@@ -159,7 +160,7 @@ describe('the sidebar', () => {
     const b = ids(true);
     expect(b).not.toContain('environments');
     expect(b).not.toContain('releases');
-    expect(b).toEqual(expect.arrayContaining(['board', 'desk', 'agents', 'workstations']));
+    expect(b).toEqual(expect.arrayContaining(['home', 'board', 'desk', 'agents', 'workstations']));
     expect(b.length).toBe(ids(false).length - 2);
   });
 });

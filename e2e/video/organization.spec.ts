@@ -3,7 +3,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool } from '../support/db.ts';
 import { BASE_URL } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/organization.ts';
 import { createProject, demoApi } from './seed.ts';
@@ -76,12 +76,12 @@ test('record the organization video', async ({ browser }) => {
   const tab = (name: string) => page.getByRole('tab', { name, exact: true });
 
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-organization')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await expect(page.getByText('Acme · you are the Owner')).toBeVisible();
     await pause(1500);
     await page.getByText('Your role').hover();

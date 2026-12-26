@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { DESK_SUBKIND, maskText, REJECTION_STORM, topFrames } from '@aom/shared';
+import {
+  DESK_SUBKIND,
+  maskText,
+  REJECTION_STORM,
+  STORM_EXEMPT_REJECTION_CODES,
+  topFrames,
+} from '@aom/shared';
 import type { FastifyRequest } from 'fastify';
 import { detectLoops } from '../ceo/detectors.ts';
 import type { Ctx } from '../context.ts';
@@ -222,9 +228,12 @@ async function scanRejectionStorms(ctx: Ctx): Promise<number> {
             (array_agg(DISTINCT c.org_id))[1] AS org_id
        FROM shifts s LEFT JOIN cards c ON c.id = s.card_id
       WHERE s.outcome = 'rejected' AND s.ended_at > $1 AND s.rejection_reason IS NOT NULL
-        AND s.rejection_reason NOT IN ('busy', 'auth_expired', 'runtime_unavailable')
+        AND s.rejection_limit IS NULL
+        AND (s.rejection_code IS NULL OR s.rejection_code <> ALL($3::text[]))
       GROUP BY s.workstation_id, s.rejection_reason HAVING count(*) >= $2`,
-    [since, REJECTION_STORM.count],
+    // A full computer (a capacity limit: rejection_limit), an expired sign-in or a missing runtime (the code) is a state
+    // of the workstation the owner is told about elsewhere, not a defect.
+    [since, REJECTION_STORM.count, [...STORM_EXEMPT_REJECTION_CODES]],
   );
   const bucket = Math.floor(ctx.clock.now().getTime() / 3_600_000);
   for (const s of list) {

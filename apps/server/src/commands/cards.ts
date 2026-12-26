@@ -38,8 +38,11 @@ import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { assertOrder, currentPrerequisites, orderAuthor, orderNotes } from './card-order.ts';
 import { needsRepoScoping, singleRepoDefault } from './card-repo.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { dependentsDecisionEvents, supersedeDecisionEvents } from './dependency-decisions.ts';
+import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
 import { integrationTestsDefault, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
 import { openLoopAlerts } from './loop-breaker.ts';
 import { NO_VAULT_MESSAGE, projectHasVault } from './vaults.ts';
@@ -96,6 +99,8 @@ export function workflowView(c: Row): WorkflowCardView {
     ownerApproval: c.owner_approval_required === true,
     // code v7: decided at the design hand-off (project setting, card switch, high-risk paths).
     designGate: c.design_gate_required === true,
+    // code v9: the design is with another architect for review (switch "Design approval" at "Ada decides").
+    designReview: c.design_approval?.route === 'architect' && c.design_approval?.state === 'reviewing',
   };
 }
 
@@ -153,18 +158,6 @@ async function assertRepoInProject(tx: Tx, projectId: string, repoId: string) {
   if (!r) throw badRequest('invalid_repo', 'repository does not belong to this project');
 }
 
-async function assertDependencies(tx: Tx, projectId: string, deps: string[], selfId?: string) {
-  if (deps.length === 0) return;
-  if (selfId && deps.includes(selfId))
-    throw badRequest('invalid_dependency', 'a card cannot depend on itself');
-  const found = await rows(tx, 'SELECT id FROM cards WHERE project_id=$1 AND id = ANY($2::uuid[])', [
-    projectId,
-    deps,
-  ]);
-  if (found.length !== new Set(deps).size)
-    throw badRequest('invalid_dependency', 'dependencies must be cards of the same project');
-}
-
 /** Who a card command acts as, and where the card comes from: the BA's intake chat creates cards as `intake`. */
 /**
  * Only people choose how a card lands (#52): an agent that names a completion action is refused, never silently
@@ -186,6 +179,41 @@ export interface CardActing {
   actor?: AppendInput['actor'];
   /** The card that causes this one (a sub-workflow child): `parent_card_id`. */
   parentCardId?: string;
+  /** The text came from outside (an API key): the written fields are marked in `card_untrusted` in the same transaction. */
+  outside?: OutsideMark;
+  /**
+   * An API key route already decided with `keyMayChangeCard` that its key may change this card (card access 'all'):
+   * the operator then needs only to be an active member of the card's project, not its owner.
+   */
+  keyMayChange?: boolean;
+}
+
+/** The card the user may change: `loadManageable`, or any visible card when a key route vouched for it. */
+const changeableCard = async (tx: Tx, user: AuthSession['user'], idOrRef: string, acting: CardActing) =>
+  acting.keyMayChange
+    ? (await loadVisibleCard(tx, user.id, idOrRef)).card
+    : loadManageable(tx, user, idOrRef);
+
+/** Which card text an outside writer set. A mark is only ever widened, never removed. */
+export interface OutsideMark {
+  source: 'api_key';
+  /** Absent when the key cannot be found any more (the label then says only "API key"). */
+  keyId?: string;
+  fields: string[];
+  title: boolean;
+}
+
+async function markOutside(tx: Tx, orgId: string, cardId: string, m: OutsideMark): Promise<void> {
+  if (m.fields.length === 0 && !m.title) return;
+  await tx.query(
+    `INSERT INTO card_untrusted (card_id, org_id, source, key_id, fields, title, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, now())
+     ON CONFLICT (card_id) DO UPDATE SET
+       fields = ARRAY(SELECT DISTINCT unnest(card_untrusted.fields || EXCLUDED.fields) ORDER BY 1),
+       title = card_untrusted.title OR EXCLUDED.title,
+       key_id = COALESCE(card_untrusted.key_id, EXCLUDED.key_id)`,
+    [cardId, orgId, m.source, m.keyId ?? null, m.fields, m.title],
+  );
 }
 
 /**
@@ -226,9 +254,10 @@ export async function createCard(
   ctx: Ctx,
   user: AuthSession['user'],
   req: CreateCardRequest,
+  acting: CardActing = {},
 ): Promise<{ cardId: string; missing?: string[]; scoping?: { queued: boolean; text: string } }> {
   return withAppendTx(ctx.pool, async (tx) => {
-    const created = await createCardIn(ctx, tx, user, req);
+    const created = await createCardIn(ctx, tx, user, req, acting);
     // "Not sure which repository": the card has none and the project has several; the BA finds out (a `spec_card` task).
     if (req.findRepo && req.specify && created.missing?.includes('repoId')) {
       const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [created.cardId])) as Row;
@@ -290,7 +319,9 @@ export async function createCardIn(
   // deliberate override is stored on the card.
   const completionAction: CompletionAction | undefined = req.completionAction;
   const dependencies = req.dependencies ?? [];
-  await assertDependencies(tx, project.id, dependencies);
+  await assertOrder(tx, { projectId: project.id, next: dependencies });
+  const dependencyKinds = req.dependencyKinds ?? {};
+  assertKindsWithin(dependencyKinds, dependencies);
 
   const number = Number(
     (await one(tx, 'SELECT next_card_number FROM projects WHERE id=$1 FOR UPDATE', [project.id]))
@@ -344,6 +375,7 @@ export async function createCardIn(
             : {}),
           completionAction,
           dependencies,
+          ...(Object.keys(dependencyKinds).length ? { dependencyKinds } : {}),
           requiredCapabilities: [],
         },
       },
@@ -365,6 +397,7 @@ export async function createCardIn(
     }
   }
   await ctx.store.append(events, { tx });
+  if (acting.outside) await markOutside(tx, project.org_id, cardId, acting.outside);
   return { cardId, ref: cardRef(project.key, number), missing };
 }
 
@@ -374,6 +407,16 @@ export async function loadManageable(tx: Tx, user: AuthSession['user'], idOrRef:
     throw forbidden('only the card owner or the project owner can do this');
   }
   return card;
+}
+
+/** A dependency kind may only name a card that is (or becomes) a dependency of the card. */
+function assertKindsWithin(kinds: Record<string, unknown>, dependencies: string[]): void {
+  const stray = Object.keys(kinds).filter((id) => !dependencies.includes(id));
+  if (stray.length)
+    throw badRequest(
+      'invalid_dependency',
+      'dependencyKinds names a card that is not a dependency of this card',
+    );
 }
 
 /**
@@ -411,7 +454,10 @@ export function editRefusal(card: Row, patch: PatchCardRequest): { code: string;
         message: `${card.ref} is ${card.status}: only a draft or a queued, unclaimed card can be edited`,
       };
   }
-  const pending = card.finalize_state === 'awaiting_approval' || card.finalize_state === 'running';
+  const pending =
+    card.finalize_state === 'awaiting_approval' ||
+    card.finalize_state === 'checking' ||
+    card.finalize_state === 'running';
   if (riskTier !== undefined && pending)
     return {
       code: 'finalize_pending',
@@ -471,14 +517,15 @@ export async function patchCard(
   user: AuthSession['user'],
   idOrRef: string,
   patch: PatchCardRequest,
+  acting: CardActing = {},
 ): Promise<string> {
   return withAppendTx(ctx.pool, async (tx) => {
-    const card = await loadManageable(tx, user, idOrRef);
+    const card = await changeableCard(tx, user, idOrRef, acting);
     if (patch.riskTier !== undefined && !patch.reason)
       throw unprocessable('reason_required', 'a reason is required to override the risk tier');
     const refusal = editRefusal(card, patch);
     if (refusal) throw conflict(refusal.code, refusal.message);
-    return patchCardIn(ctx, tx, user, idOrRef, patch);
+    return patchCardIn(ctx, tx, user, idOrRef, patch, acting);
   });
 }
 
@@ -490,7 +537,7 @@ export async function patchCardIn(
   patch: PatchCardRequest,
   acting: CardActing = {},
 ): Promise<string> {
-  const card = await loadManageable(tx, user, idOrRef);
+  const card = await changeableCard(tx, user, idOrRef, acting);
   if (card.status === 'cancelled' || card.status === 'done') {
     const closed = editRefusal(card, patch);
     if (closed) throw conflict(closed.code, closed.message);
@@ -547,8 +594,17 @@ export async function patchCardIn(
     changes.fields = parsed.data;
   }
   if (patch.dependencies !== undefined) {
-    await assertDependencies(tx, card.project_id, patch.dependencies, card.id);
+    await assertOrder(tx, {
+      projectId: card.project_id,
+      card: { id: card.id, ref: card.ref, status: card.status },
+      next: patch.dependencies,
+    });
     changes.dependencies = patch.dependencies;
+  }
+  if (patch.dependencyKinds !== undefined) {
+    const set = patch.dependencies ?? (await currentPrerequisites(tx, card.id));
+    assertKindsWithin(patch.dependencyKinds, set);
+    if (Object.keys(patch.dependencyKinds).length) changes.dependencyKinds = patch.dependencyKinds;
   }
   if (patch.integrationTests !== undefined) {
     const current = (changes.fields ?? card.fields ?? {}) as Record<string, unknown>;
@@ -564,6 +620,20 @@ export async function patchCardIn(
     }
   }
   if (Object.keys(changes).length === 0) return card.id as string;
+  // An order that changes shows in both card threads, whoever sets it.
+  const orderThread = changes.dependencies
+    ? (
+        await orderNotes(
+          tx,
+          card,
+          await currentPrerequisites(tx, card.id),
+          changes.dependencies,
+          await orderAuthor(tx, user, acting.actor),
+          undefined,
+          changes.dependencyKinds,
+        )
+      ).notes
+    : [];
   await ctx.store.append(
     [
       {
@@ -579,9 +649,33 @@ export async function patchCardIn(
         actor: acting.actor ?? userActor(user.id),
         scope: projectScope(card.org_id, card.project_id),
       },
+      ...orderThread,
+      // A cancelled card removed from the dependencies: its open decision is no longer needed.
+      ...(changes.dependencies
+        ? await supersedeDecisionEvents(
+            tx,
+            { cardId: card.id, keep: changes.dependencies },
+            'edited',
+            acting.actor ?? userActor(user.id),
+            { kind: 'user', userId: user.id },
+          )
+        : []),
     ],
     { tx },
   );
+  if (acting.outside) {
+    // Only what actually changed is outside text now: a field sent with its current value stays as it was.
+    const before = (card.fields ?? {}) as Record<string, unknown>;
+    const after = (changes.fields ?? {}) as Record<string, unknown>;
+    const fields = changes.fields
+      ? acting.outside.fields.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+      : [];
+    await markOutside(tx, card.org_id, card.id, {
+      ...acting.outside,
+      fields,
+      title: acting.outside.title && changes.title !== undefined,
+    });
+  }
   return card.id as string;
 }
 
@@ -633,10 +727,16 @@ export async function specifyCardIn(
   return card.id as string;
 }
 
-export async function commentOnCard(ctx: Ctx, user: AuthSession['user'], idOrRef: string, body: string) {
+export async function commentOnCard(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  idOrRef: string,
+  body: string,
+  data: Record<string, unknown> = {},
+) {
   return withAppendTx(ctx.pool, async (tx) => {
     const { card } = await loadVisibleCard(tx, user.id, idOrRef);
-    const msg = cardMessage(card, { kind: 'user', userId: user.id }, 'comment', body);
+    const msg = cardMessage(card, { kind: 'user', userId: user.id }, 'comment', body, data);
     await ctx.store.append([msg], { tx });
     return { cardId: card.id as string, messageId: (msg.event.payload as { messageId: string }).messageId };
   });
@@ -848,7 +948,10 @@ export async function moveCardIn(
       ? `The card went to ${routed.toStage} first: ${routed.note}, then it moves on to ${stage.label}.`
       : undefined;
     if (stage.kind === 'agent' && toStage !== 'planning' && !toStage.startsWith('investigate')) {
-      const unlanded = (await dependencyStates(tx, card.id)).filter((d) => !d.landed);
+      // Only what holds the target stage: an 'only the order' dependency holds only Finalize (where it acts as one).
+      const unlanded = (await dependencyStates(tx, card.id)).filter(
+        (d) => !d.landed && (d.actsAs === 'code' || toStage === 'finalize'),
+      );
       if (unlanded.length)
         notice = `The card moved, but nothing will run in ${stage.label} until ${unlanded.map((d) => d.ref).join(', ')} ${unlanded.length === 1 ? 'has' : 'have'} landed.`;
     }
@@ -944,6 +1047,14 @@ export async function reopenCard(
           ),
         );
     }
+    // A reopened cancelled card: the decisions its dependent cards waited for are no longer needed.
+    if (card.status === 'cancelled')
+      events.push(
+        ...(await supersedeDecisionEvents(tx, { cancelledCardId: card.id }, 'reopened', userActor(user.id), {
+          kind: 'user',
+          userId: user.id,
+        })),
+      );
     // A published research note is superseded by the reopen (the projector marks it); the manager is told what stays.
     const published = await one(
       tx,
@@ -1089,9 +1200,13 @@ export async function cancelCardIn(
       );
     }
   }
+  // Cards that depend on this one wait for Ada's (or the owner's) decision; appended before the cancellation so the
+  // dispatcher and the held designs never see the dependency as landed without it.
+  const dependents = await dependentsDecisionEvents(ctx, tx, card, opts);
   await ctx.store.append(
     [
       ...releaseEvents(card, user.id, 'manual'),
+      ...dependents,
       {
         streamId: streamId.card(card.id),
         event: {
@@ -1165,6 +1280,7 @@ export async function cancelCard(
   opts: { alsoCancelChildren?: boolean } = {},
 ) {
   const workstations = new Set<string>();
+  const cancelled: string[] = [];
   const id = await withAppendTx(ctx.pool, async (tx) => {
     const card = await loadManageable(tx, user, idOrRef);
     if (['done', 'cancelled'].includes(card.status))
@@ -1176,6 +1292,7 @@ export async function cancelCard(
         : [];
     const ws = await cancelCardIn(ctx, tx, user, card, reason);
     if (ws) workstations.add(ws);
+    cancelled.push(card.id as string, ...children.map((c) => c.id as string));
     for (const child of children) {
       const w = await cancelCardIn(
         ctx,
@@ -1189,5 +1306,7 @@ export async function cancelCard(
     return card.id as string;
   });
   for (const w of workstations) await ctx.services.gateway.deliverPending(w);
+  // Routine housekeeping after the cancel (queued after the worktree.remove): finished-branch cleanup and sync.
+  for (const c of cancelled) await enqueueHousekeepingAfterFinalize(ctx, c);
   return id;
 }

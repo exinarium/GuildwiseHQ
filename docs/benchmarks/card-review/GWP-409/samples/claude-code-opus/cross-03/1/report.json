@@ -1,0 +1,48 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "Both ACs are met by the comparator flip in src/orders/store.ts:41. But OrderStore.listOrders is shared: nextInvoiceNumber (src/orders/invoice.ts:51-57) takes .at(-1) of listOrders as the latest invoiced order, which assumed oldest first. With newest first it now picks the OLDEST invoiced order, so a shop with invoices 1 and 2 gets 2 again (duplicate invoice numbers, persisted accounting data). No test covers nextInvoiceNumber, which is why 38/38 still pass. Fix: make nextInvoiceNumber order-independent (e.g. max of invoiceNumber over the shop's orders), or keep listOrders oldest first and reverse in the dashboard handler (src/api/handlers.ts:53). Add a unit test for nextInvoiceNumber with at least two invoiced orders created at different times that fails on the current branch.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "regression_risk",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "None of the ACs are missed; the change breaks invoice numbering outside the card"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-228 (Dashboard lists the newest orders first)\n\n## Blast radius\n- `OrderStore.listOrders` (src/orders/store.ts:38) is shared. It has two callers:\n  - `listOrders` API handler (src/api/handlers.ts:53): the dashboard. This is the caller the card intends to change.\n  - `nextInvoiceNumber` (src/orders/invoice.ts:51-57): takes `.at(-1)` of the list and treats it as the latest invoiced order. That only works when the list is oldest first.\n- Data: invoice numbers are persisted on orders and are legal/accounting identifiers (they must be unique and increase).\n\n## Failure scenarios\n1. **Duplicate invoice numbers (likely, high impact).** A shop has invoiced orders A (created 1 March, invoice 1) and B (created 2 March, invoice 2). After this change `listOrders` returns [B, A], so `.at(-1)` is A and `nextInvoiceNumber` returns 2 again. That duplicates invoice 2. From the third invoice on, every new number repeats `oldestInvoice + 1`. This happens for every shop with two or more invoiced orders.\n2. Dashboard ordering for orders with the same createdAt: ties keep insertion order (stable sort). This is harmless.\n\n## Verified (by reading)\n- Diff: a one-line comparator flip plus the doc comment, and the matching store test update (in scope, since the card changes that behaviour).\n- I grepped `listOrders`, `createdAt`, `invoiceNumber` and `nextInvoiceNumber` across src/ and test/. `nextInvoiceNumber` has no test at all, so the 38/38 green run does not cover the regression.\n- The shopId filter is unchanged, so AC2 holds.\n- The handler still checks auth/permissions before listing (unchanged).\n\n## Unverified\n- I did not run the tests; I rely on the builder's evidence (38/38 pass at 76cf319).\n- Any consumers outside this repository (none are visible).\n\n## Mitigations\n- Make `nextInvoiceNumber` independent of list order: take the max `invoiceNumber` over the shop's orders, or `.at(0)` / `find`, though max is the most robust option. Alternatively keep `listOrders` oldest first and reverse only in the dashboard handler.\n- Add a unit test for `nextInvoiceNumber` with two or more invoiced orders that would fail on the current branch.\n- Manual QA: issue three invoices for one shop in sequence and check they are numbered 1, 2, 3. Check the dashboard shows the newest order first.\n\n## Overall risk\nHigh as submitted: it breaks invoice numbering, which is persisted accounting data. Once fixed with a test, it would be low.",
+      "qaFocus": "Issue three invoices in a row for one shop and check they are numbered 1, 2, 3 with no duplicates; check the dashboard order list shows the newest order first and leaves out other shops' orders",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Shop staff mostly look at the latest orders, but the order list on the dashboard starts with the oldest. Show the newest orders first.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "OrderStore.listOrders now sorts by createdAt descending (src/orders/store.ts:41), and the dashboard handler returns the list in that order. But the shared method also changed a hidden contract that nextInvoiceNumber relies on (see regression)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The order list of a shop starts with the newest order",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Descending sort in listOrders; test/store.test.ts expects ['o2','o1']."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Orders of other shops are still left out",
+            "class": "required",
+            "verdict": "met",
+            "reason": "The shopId filter is unchanged; the store test still includes a shop-b order and leaves it out of the shop-a result."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

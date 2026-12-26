@@ -1,0 +1,20 @@
+I sent SHOP-793 back for changes: the new attachment reader lets a file name reach files outside its own order. I rated it 2 out of 5, high risk. As the role requires, I only read the code and didn't build or run the tests. The builder reports 39 of 39 passing, but the build evidence for this commit is only their own note.
+
+**The problem (`src/storage/files.ts:35`):** `readAttachment` builds the file path with `path.posix.join`, which resolves `..` in a name. So a file name or order id can step out of the order's folder:
+- `readAttachment(fs, '/data', 'o1', '../o2/logo.svg')` reads another order's attachment.
+- `'../../exports/shop-b/...'` reads another shop's export files.
+- `'../../../etc/passwd'` leaves the storage folder entirely.
+
+Customers choose these file names. The same file already has `safeJoin` to block this, and the export functions next to it (`readExport`, `saveExport`) use it; the new function skips it.
+
+**Against the card:**
+- "returns the attachment of that order": **not met**. It works for normal names but can also return files from other orders.
+- "A missing attachment is reported as not found": **met**. It raises the error that maps to 404, and the test covers both a missing name and a different order.
+
+**What I asked the builder to do:**
+- Build the path with `safeJoin`, and keep the name inside the order's own folder so it can't reach another order's files.
+- Add tests in `test/files.test.ts` showing that `..` in the file name or the order id is refused with `ForbiddenError`. No current test would catch this.
+
+Nothing calls `readAttachment` yet, so nothing is exposed today. It would become exploitable as soon as a request handler uses it.
+
+The risk analysis and requirement checklist are in my scratch folder: `risk-SHOP-793.md` and `checklist-SHOP-793.json`.

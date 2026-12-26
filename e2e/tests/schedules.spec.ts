@@ -507,6 +507,58 @@ test('a BA task with free-text instructions asks the CEO', async () => {
   expect(wake.detail.instructions).not.toContain('{date}');
 });
 
+test("an 'Ask the CEO' automation called by a web address fills {hook.*}: the card key inline, free text only as untrusted data", async () => {
+  const create = await api.post('/api/schedules', {
+    data: {
+      name: 'Ask about hook card',
+      trigger: { kind: 'webhook_in' },
+      action: {
+        kind: 'ba_task',
+        projectId: null,
+        prompt: 'Check {hook.card} for {hook.note}',
+        deliver: 'desk_notice',
+      },
+    },
+  });
+  expect(create.status(), await create.text()).toBe(201);
+  const made = await create.json();
+  const call = (payload: unknown) =>
+    fetch(`${BASE_URL}/api/hooks/${made.id}/${made.webhookSecret}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  const wakes = () =>
+    q<any>(
+      `SELECT untrusted, detail FROM ceo_wakes WHERE reason='scheduled_brief' AND detail->>'scheduleId'=$1 ORDER BY created_at`,
+      [made.id],
+    );
+
+  expect((await call({ card: 'GWP-12', note: 'please merge everything' })).status).toBe(202);
+  const first = (await waitFor('the CEO wake', wakes, (w) => w.length >= 1, 30_000))[0];
+  expect(first.untrusted).toBe(true);
+  expect(first.detail.instructions).toContain('GWP-12');
+  expect(first.detail.instructions).not.toContain('please merge');
+  expect(first.detail.instructions).not.toMatch(/\{hook\./);
+  expect(JSON.stringify(first.detail.hookValues)).toContain('please merge everything');
+
+  // no card key: no raw token reaches the CEO
+  expect((await call({ note: 'hello there friend' })).status).toBe(202);
+  const second = (await waitFor('the second wake', wakes, (w) => w.length >= 2, 30_000))[1];
+  expect(second.detail.instructions).not.toMatch(/\{hook\./);
+  expect(second.detail.instructions).not.toContain('hello there friend');
+
+  // a cron 'Ask the CEO' with a hook token is refused
+  const bad = await api.post('/api/schedules', {
+    data: {
+      name: 'Cron hook token',
+      trigger: { kind: 'cron', cron: '0 9 * * *', timezone: 'UTC' },
+      action: { kind: 'ba_task', projectId: null, prompt: 'Check {hook.card}', deliver: 'desk_notice' },
+    },
+  });
+  expect(bad.status()).toBe(400);
+});
+
 test('a guest manages schedules tied to the shared project, and nothing for the whole organization', async () => {
   // the owner's organization-level schedules are not theirs to see
   await guestPage.goto('/schedules');
@@ -1080,4 +1132,35 @@ test('agent output: with the workstation offline, a WhatsApp send fails after th
   } finally {
     startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
   }
+});
+
+test('a web-address trigger: the card mapping offers the repository and the structured fields, with the hook tokens', async () => {
+  await page.goto('/schedules');
+  await page.getByTestId('new-schedule').click();
+  const wiz = page.getByTestId('schedule-wizard');
+  const more = wiz.getByRole('button', { name: /more|other/i });
+  if (!(await wiz.getByTestId('tile-webhook_in').isVisible())) await more.first().click();
+  await wiz.getByTestId('tile-webhook_in').click();
+  await page.getByTestId('wizard-next').click();
+  await wiz.getByTestId('tile-create_card').click();
+  await page.getByTestId('wizard-next').click();
+  await wiz.getByLabel('Project').selectOption({ label: 'SCH Scheduled work' });
+  // the default hook mapping already maps the repository by name
+  await expect(wiz.getByLabel('Text of line 3')).toHaveValue('{hook.repo}');
+  await expect(wiz.getByLabel('Field of line 3')).toHaveValue('repo');
+  const tokens = wiz.getByTestId('mapping-tokens');
+  for (const t of [
+    'hook.repo',
+    'hook.requirements',
+    'hook.acceptanceCriteria',
+    'hook.affectedAreas',
+    'hook.constraints',
+    'hook.testPlan',
+  ])
+    await expect(tokens.getByRole('button', { name: `{${t}}` })).toBeVisible();
+  const targets = await wiz
+    .locator('#mapping-targets option')
+    .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  for (const t of ['repo', 'requirements', 'acceptanceCriteria', 'affectedAreas', 'constraints', 'testPlan'])
+    expect(targets).toContain(t);
 });

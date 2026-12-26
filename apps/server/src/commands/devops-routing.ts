@@ -5,7 +5,8 @@ import { one, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
-import { nextRoute } from './escalation.ts';
+import { adaHold, cardThreadNote, isAdaRequest } from './devops-ada.ts';
+import { nextRoute, type Route } from './escalation.ts';
 import type { WsRef } from './shifts.ts';
 
 /**
@@ -35,6 +36,19 @@ export function isCardMergeConflictApproval(data: DevopsApprovalData): boolean {
 }
 
 /** The reason recorded on an automatic approval. */
+/**
+ * The choices of a DevOps question: its report has no options, so the owner gets a closed pair and can add a note to
+ * either (for example the branch to use) instead of having to type the answer.
+ */
+export const DEVOPS_QUESTION_OPTIONS = [
+  { id: 'devops_go_on', label: 'Go on with your best judgement' },
+  { id: 'devops_stop', label: 'Stop: do not do this' },
+];
+export const DEVOPS_QUESTION_RECOMMENDATION = {
+  recommendation: 'devops_go_on',
+  recommendationReason: 'DevOps can go on; add a note to say which way if it matters.',
+};
+
 export const AUTO_APPROVAL_REASON = 'Auto-approved: the project does not require approval for merges';
 
 type Req = Row & { id: string; thread_id: string; org_id: string; card_id: string | null };
@@ -100,23 +114,32 @@ export async function devopsQuestionEvents(
   agent: Row,
   data: DevopsApprovalData,
   project: Row | undefined,
-): Promise<{ deskItemId: string; events: AppendInput[] }> {
+): Promise<{ deskItemId: string; events: AppendInput[]; route: Route }> {
   const deskItemId = randomUUID();
   const text = data.action.replace(/^\s*question:\s*/i, '').trim() || data.action;
-  const route = req.card_id
-    ? await nextRoute(ctx, tx, {
-        orgId: req.org_id,
-        projectId: (project?.id as string | undefined) ?? null,
-        cardId: req.card_id,
-        askerAgentId: agent.id,
-        askerRole: agent.role_key,
-        from: 'raise',
-        tried: [],
-      })
-    : ({ routedTo: 'manager', level: 'desk' } as const);
+  // Ada's own request: a question is held for her first (switch "environment problem" at Ada), off the owner's Desk.
+  const hold = (await isAdaRequest(tx, req))
+    ? await adaHold(tx, req.org_id, ctx.clock.now(), 'devops_question')
+    : undefined;
+  const card =
+    hold && req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : undefined;
+  const route: Route = hold
+    ? { routedTo: 'manager', level: 'desk' }
+    : req.card_id
+      ? await nextRoute(ctx, tx, {
+          orgId: req.org_id,
+          projectId: (project?.id as string | undefined) ?? null,
+          cardId: req.card_id,
+          askerAgentId: agent.id,
+          askerRole: agent.role_key,
+          from: 'raise',
+          tried: [],
+        })
+      : { routedTo: 'manager', level: 'desk' };
   const scope = project ? projectScope(req.org_id, project.id as string) : orgScope(req.org_id);
   return {
     deskItemId,
+    route,
     events: [
       {
         streamId: streamId.desk(deskItemId),
@@ -129,7 +152,8 @@ export async function devopsQuestionEvents(
             askedBy: { kind: 'agent', agentId: agent.id, role: agent.role_key },
             doing: data.reason,
             question: text,
-            options: [],
+            options: DEVOPS_QUESTION_OPTIONS,
+            ...DEVOPS_QUESTION_RECOMMENDATION,
             blocking: false,
             routedTo: route.routedTo,
             ...('routedAgentId' in route && route.routedAgentId
@@ -141,11 +165,39 @@ export async function devopsQuestionEvents(
             pinned: false,
             data: { devopsRequestId: req.id },
             addresseeUserId: ws.userId,
+            ...(hold ? { triage: hold } : {}),
           },
         },
         actor: agentActor(agent.id),
         scope,
       },
+      ...(hold
+        ? [
+            ...cardThreadNote(
+              card,
+              `Question from DevOps held for Ada (your involvement level): ${text.slice(0, 300)}`,
+              {
+                devopsRequestId: req.id,
+              },
+            ),
+            {
+              streamId: streamId.thread(req.id),
+              event: {
+                type: 'ThreadMessagePosted',
+                payload: {
+                  threadId: req.thread_id,
+                  messageId: randomUUID(),
+                  authorKind: 'system',
+                  kind: 'system',
+                  body: 'Question held for Ada (your involvement level). She answers it, or it goes to the owner if she cannot.',
+                  data: {},
+                },
+              },
+              actor: SYSTEM_ACTOR,
+              scope: orgScope(req.org_id),
+            } satisfies AppendInput,
+          ]
+        : []),
       {
         streamId: streamId.thread(req.id),
         event: {

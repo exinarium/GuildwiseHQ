@@ -9,7 +9,8 @@ export const GateEvidenceSchema = z.object({
 
 /** Who asked for, or released, a deploy. */
 export const DeployActor = z.object({
-  kind: z.enum(['owner', 'admin', 'ceo', 'devops', 'trigger', 'system']),
+  /** `operator`: the operator user of an organization API key (its `id` is that user's id). */
+  kind: z.enum(['owner', 'admin', 'ceo', 'devops', 'trigger', 'system', 'operator']),
   id: z.string().nullable().default(null),
   name: z.string().max(120).optional(),
 });
@@ -17,7 +18,7 @@ export type DeployActor = z.infer<typeof DeployActor>;
 
 export const DeployOrigin = z.object({
   /** For a CEO call: the provenance the server derived (owner turn, order turn, wake). */
-  provenance: z.enum(['owner', 'order', 'wake', 'session', 'trigger']).optional(),
+  provenance: z.enum(['owner', 'order', 'wake', 'session', 'trigger', 'api_key']).optional(),
   untrusted: z.boolean().default(false),
   turnId: z.uuid().optional(),
   wakeBatchId: z.uuid().optional(),

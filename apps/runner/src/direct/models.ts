@@ -54,7 +54,7 @@ const LIST_TIMEOUT_MS = 5_000;
 export const MODEL_LIST_MAX_BYTES = 1_000_000;
 
 /** The body of a response as text, never more than `max` bytes (the rest is not read). Undefined: it was larger. */
-async function readCapped(res: Response, max: number): Promise<string | undefined> {
+export async function readCapped(res: Response, max: number): Promise<string | undefined> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > max) return undefined;
   if (!res.body) {

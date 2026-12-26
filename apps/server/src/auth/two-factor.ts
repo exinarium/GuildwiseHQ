@@ -7,6 +7,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict } from '../errors.ts';
 import { secondFactorFailedMail } from '../mail/templates.ts';
 import { enforceLoginGuard, recordFailedSignIn } from './login-guard.ts';
+import { assertNotOperatorId } from './operator.ts';
 import { claimSecurityNotice, sendSecurityMail } from './security-mail.ts';
 import { hasEnvTwoFactorKey, legacyTwoFactorRefused, securitySetting } from './security-settings.ts';
 import { generateTotpSecret, otpauthUri, totpStep, verifyTotp } from './totp.ts';
@@ -53,6 +54,7 @@ export async function beginEnrollment(
   ctx: Ctx,
   user: { id: string; email: string },
 ): Promise<{ secret: string; otpauthUri: string }> {
+  await assertNotOperatorId(ctx.pool, user.id);
   if (await hasTwoFactor(ctx.pool, user.id))
     throw conflict('two_factor_enabled', 'two-factor login is already on');
   const secret = generateTotpSecret();

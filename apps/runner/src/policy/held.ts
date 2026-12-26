@@ -229,6 +229,8 @@ export const JOB_KEY_FIELDS = {
     'baTask',
     'releasePrep',
     'ceo',
+    // GWP-614: the whole consultation (question, turns, limits); a yes for one never covers another
+    'consultation',
   ],
   brief: 'all but the IDENTITY ids',
   devops: [
@@ -253,6 +255,13 @@ export const JOB_KEY_FIELDS = {
     'attempt',
     // the environment question this request comes from: the owner's answer is part of the job
     'environmentProblem',
+    // where the request came from (a CEO request, a conflict the server filed, ...): it decides what the job is for, so a changed origin asks again
+    'origin',
+    // GWP-596: the request is for the platform project and the prompt carries the platform guard (what DevOps may not
+    // touch there); a yes given with the guard on never covers the job with it off, or the reverse
+    'platformGuard',
+    // GWP-597/598: the named repair (its action and every parameter) is the job: a yes for one repair never covers another
+    'repair',
   ],
 } as const;
 

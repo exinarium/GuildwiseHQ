@@ -4,6 +4,8 @@ import {
   baseCommitNote,
   commandForOutcome,
   DomainEventSchema,
+  guardChecklist,
+  HANDOFF_GUARDS,
   renderInstructions,
   renderShiftPrompt,
   ShiftBriefSchema,
@@ -239,6 +241,7 @@ describe('renderInstructions', () => {
       - The toolchains (for example .NET, Node) and the package caches are shared and already installed; do not install SDKs. Build and test in the shell. Ask DevOps to build outside the sandbox only if a sandbox error persists after a retry.
       - .NET: plain \`dotnet build\` and \`dotnet test\` work as they are (the sandbox runs MSBuild in one process, one CPU). Do not pass \`-m\`/\`-maxcpucount\` with a number above 1 and do not start build servers: MSBuild worker nodes cannot start in the sandbox (\`SocketException\` in \`NamedPipeServerStream\`, or a build that hangs).
       - Tests: run unit tests only, in the foreground, with a hang limit (\`dotnet test ... --blame-hang-timeout 2m --blame-hang-dump-type none\`; any other long command: \`timeout <seconds> <command>\`). Never run integration or end-to-end suites (anything that needs a running server, network or other services): filter them out when a solution mixes both, and name in your handoff the suites you left for the testers. Never run two full suites at once, never start a long command as a background task and poll it with \`sleep\` loops. If tests already fail on the base commit, check that once, note it in the handoff and do not try to fix unrelated failures.
+      - A test your sandbox cannot run (it needs a nested sandbox, Unix sockets, a database, a real agent program, or anything else the sandbox blocks): commit it, then run it on your committed card branch with \`aom test run <test file>...\`. The runner merges your branch onto the newest working branch and runs the files in the sealed test box; the result and the log go on the card as proof. Never ask the owner, the manager or DevOps to run a test for you, and never hand off with 'the owner must run this test' for a file this command can run; if the command refuses a file, say so with its reason.
 
       # How to report
 
@@ -250,14 +253,16 @@ describe('renderInstructions', () => {
 
       Other commands:
       - \`aom card [--json]\`: print this card and brief again.
+      - \`aom thread read\`: the whole card thread, read live from the server (notes posted after this shift started too).
       - \`aom ledger search "<query>"\`: search decisions and standing orders. Do this before asking a question.
       - Run every \`aom\` command on its own: no pipes, redirects, \`;\`, \`&&\`, \`cd\` or \`$(...)\` around it (for example \`aom ledger search "tech stack"\`, not \`aom ledger search "tech stack" | head\`), or it runs inside the shell sandbox and cannot reach the runner.
       - \`aom comment --note "<text>"\`: post a note on the card thread without ending the shift.
-      - \`aom question --text "<question>" [--option "<answer a>"]... [--recommend <n>] --doing "<what you were doing>"\`: ask the manager when the card and ledger cannot answer; this ends the shift and parks the card as Blocked.
+      - \`aom question --text "<question>" --option "<answer a>" --option "<answer b>"... --recommend <n> --why "<one line>" --doing "<what you were doing>"\`: ask the manager when the card and ledger cannot answer; this ends the shift and parks the card as Blocked. A question needs at least two --option values that together cover every answer the owner can want, --recommend <n> (counting from 0) for the one you advise and --why with the reason in one line; a question without them is refused.
       - \`aom question ... --non-blocking\`: ask the manager without ending the shift (add \`--force\` if the ledger already has a similar entry).
       - \`aom question ... --wait [10m]\`: ask and keep working in this shift; the command prints the answer (or, with no answer in time, parks the card and you resume it later). Add \`--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code\` so the right colleague gets it.
-      - \`aom card facts [<REF>]\`: environment status, whether dependencies have merged, branch, stage and blockers. The server answers these: look before you ask.
+      - \`aom card facts [<REF>]\`: environment status, whether dependencies have merged, branch, stage, blockers and open cards that change the same files (overlaps). The server answers these: look before you ask.
       - \`aom backlog suggest --title "<title>" [--description "..."] [--priority critical|high|normal|low] [--tag <t>]...\`: a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides.
+      - \`aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]\`: file a document from your working directory into the project's Documents; it waits for the owner's approval before it reaches the vault.
 
       If \`aom\` reports an error, read it, fix the cause and run the command again within this shift.
 
@@ -310,6 +315,7 @@ describe('renderInstructions', () => {
       - The toolchains (for example .NET, Node) and the package caches are shared and already installed; do not install SDKs. Build and test in the shell. Ask DevOps to build outside the sandbox only if a sandbox error persists after a retry.
       - .NET: plain \`dotnet build\` and \`dotnet test\` work as they are (the sandbox runs MSBuild in one process, one CPU). Do not pass \`-m\`/\`-maxcpucount\` with a number above 1 and do not start build servers: MSBuild worker nodes cannot start in the sandbox (\`SocketException\` in \`NamedPipeServerStream\`, or a build that hangs).
       - Tests: run unit tests only, in the foreground, with a hang limit (\`dotnet test ... --blame-hang-timeout 2m --blame-hang-dump-type none\`; any other long command: \`timeout <seconds> <command>\`). Never run integration or end-to-end suites (anything that needs a running server, network or other services): filter them out when a solution mixes both, and name in your handoff the suites you left for the testers. Never run two full suites at once, never start a long command as a background task and poll it with \`sleep\` loops. If tests already fail on the base commit, check that once, note it in the handoff and do not try to fix unrelated failures.
+      - A test your sandbox cannot run (it needs a nested sandbox, Unix sockets, a database, a real agent program, or anything else the sandbox blocks): commit it, then run it on your committed card branch with \`aom test run <test file>...\`. The runner merges your branch onto the newest working branch and runs the files in the sealed test box; the result and the log go on the card as proof. Never ask the owner, the manager or DevOps to run a test for you, and never hand off with 'the owner must run this test' for a file this command can run; if the command refuses a file, say so with its reason.
 
       # How to report
 
@@ -323,14 +329,16 @@ describe('renderInstructions', () => {
 
       Other commands:
       - \`aom card [--json]\`: print this card and brief again.
+      - \`aom thread read\`: the whole card thread, read live from the server (notes posted after this shift started too).
       - \`aom ledger search "<query>"\`: search decisions and standing orders. Do this before asking a question.
       - Run every \`aom\` command on its own: no pipes, redirects, \`;\`, \`&&\`, \`cd\` or \`$(...)\` around it (for example \`aom ledger search "tech stack"\`, not \`aom ledger search "tech stack" | head\`), or it runs inside the shell sandbox and cannot reach the runner.
       - \`aom comment --note "<text>"\`: post a note on the card thread without ending the shift.
-      - \`aom question --text "<question>" [--option "<answer a>"]... [--recommend <n>] --doing "<what you were doing>"\`: ask the manager when the card and ledger cannot answer; this ends the shift and parks the card as Blocked.
+      - \`aom question --text "<question>" --option "<answer a>" --option "<answer b>"... --recommend <n> --why "<one line>" --doing "<what you were doing>"\`: ask the manager when the card and ledger cannot answer; this ends the shift and parks the card as Blocked. A question needs at least two --option values that together cover every answer the owner can want, --recommend <n> (counting from 0) for the one you advise and --why with the reason in one line; a question without them is refused.
       - \`aom question ... --non-blocking\`: ask the manager without ending the shift (add \`--force\` if the ledger already has a similar entry).
       - \`aom question ... --wait [10m]\`: ask and keep working in this shift; the command prints the answer (or, with no answer in time, parks the card and you resume it later). Add \`--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code\` so the right colleague gets it.
-      - \`aom card facts [<REF>]\`: environment status, whether dependencies have merged, branch, stage and blockers. The server answers these: look before you ask.
+      - \`aom card facts [<REF>]\`: environment status, whether dependencies have merged, branch, stage, blockers and open cards that change the same files (overlaps). The server answers these: look before you ask.
       - \`aom backlog suggest --title "<title>" [--description "..."] [--priority critical|high|normal|low] [--tag <t>]...\`: a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides.
+      - \`aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]\`: file a document from your working directory into the project's Documents; it waits for the owner's approval before it reaches the vault.
 
       If \`aom\` reports an error, read it, fix the cause and run the command again within this shift.
 
@@ -562,5 +570,60 @@ describe('gate-fixes-4 F2: the base commit is a sha, never the local branch name
     for (const r of BUILTIN_ROLES) expect(r.instructions).not.toContain('<base>...HEAD');
     const uses = BUILTIN_ROLES.filter((r) => r.instructions.includes('git diff <base commit>...HEAD'));
     expect(uses.map((r) => r.key).sort()).toEqual(['pre_reviewer', 'reviewer', 'writer']);
+  });
+});
+
+describe('the guard tests on the handoff checklist (GWP-323)', () => {
+  const withGuards = (key: string, guards?: string[]) => {
+    const b = buildBrief();
+    return {
+      ...b,
+      role: { ...b.role, key },
+      checks: { suites: [], detect: false, ...(guards ? { guards } : {}) },
+    };
+  };
+  const ALL = HANDOFF_GUARDS.map((g) => g.name);
+  const FILES = [
+    'apps/web/src/test/video-screens.test.ts',
+    'apps/runner/test/private-pushes.test.ts',
+    'apps/server/test/mail-paths-from.test.ts',
+    'apps/server/test/ci-audit.test.ts',
+  ];
+
+  it('the builder and tester prompts name the four guard tests and when they apply', () => {
+    const b = renderShiftPrompt(withGuards('builder', ALL));
+    const t = renderShiftPrompt(withGuards('tester', ALL));
+    for (const p of [b, t]) {
+      expect(p).toContain('## Checks on handoff');
+      expect(p).toContain('Guard tests: these check the whole codebase');
+      expect(p).toContain(
+        'a web page, a file that pushes, a mail send or a CI trigger must pass them before hand-off',
+      );
+      expect(p).toContain('The runner runs each one at your hand-off');
+      for (const f of FILES) expect(p).toContain(f);
+      expect(p).toContain('when .github/** changed');
+    }
+    expect(b).toContain('is owed by the tester and does not block you');
+    expect(t).toContain("Run the guards that match the card's diff and report the result");
+    expect(t).toContain('video-screens in e2e/video/screens.json');
+  });
+
+  it('only the guards present in the repository; none for another role or without guards', () => {
+    const one = renderShiftPrompt(withGuards('builder', ['ci-audit']));
+    expect(one).toContain('apps/server/test/ci-audit.test.ts');
+    expect(one).not.toContain('video-screens.test.ts');
+    expect(one).toContain('A failing guard refuses your handoff.');
+    expect(renderShiftPrompt(withGuards('reviewer', ALL))).not.toContain('Guard tests');
+    expect(renderShiftPrompt(withGuards('builder'))).not.toContain('Guard tests');
+    expect(guardChecklist(withGuards('writer', ALL))).toEqual([]);
+  });
+
+  it('the brief schema keeps the guard names and the tester guard suites', () => {
+    const b = ShiftBriefSchema.parse({
+      ...buildBrief(),
+      checks: { suites: [], detect: false, guards: ['ci-audit'], guardSuites: [] },
+    });
+    expect(b.checks?.guards).toEqual(['ci-audit']);
+    expect(b.checks?.guardSuites).toEqual([]);
   });
 });

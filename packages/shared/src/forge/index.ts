@@ -218,6 +218,62 @@ export const RepoAccessPayloadSchema = z.object({
 });
 export type RepoAccessPayload = z.infer<typeof RepoAccessPayloadSchema>;
 
+/**
+ * Where the team may work on GitHub, kept on the computer (not a credential, not a GitHub permission): only repositories
+ * Guildwise creates (the default), repositories the user chooses, or all of them.
+ */
+export const GITHUB_LIMIT_MODES = ['created', 'chosen', 'all'] as const;
+export const GitHubLimitModeSchema = z.enum(GITHUB_LIMIT_MODES);
+export type GitHubLimitMode = z.infer<typeof GitHubLimitModeSchema>;
+
+/** The limit's name as the screens say it. */
+export const GITHUB_LIMIT_LABELS: Record<GitHubLimitMode, string> = {
+  created: 'Only repositories Guildwise creates',
+  chosen: 'Repositories I choose',
+  all: 'All my repositories',
+};
+
+const GH_OWNER = z
+  .string()
+  .max(100)
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/);
+const GH_FULL_NAME = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/);
+
+export const GitHubLimitSchema = z.object({
+  mode: GitHubLimitModeSchema,
+  /** owner/name, for "Repositories I choose". */
+  repos: z.array(GH_FULL_NAME).max(200),
+});
+export type GitHubLimit = z.infer<typeof GitHubLimitSchema>;
+
+/** What the computer reports about its GitHub sign-in: facts only, never a token. */
+export const GitHubAccessFactsSchema = z.object({
+  limit: GitHubLimitSchema,
+  /** How many repositories Guildwise created there. */
+  createdCount: z.number().int().min(0),
+  /** Where new repositories are created. */
+  defaultOwner: GH_OWNER.optional(),
+  /** The account and the organisations the sign-in can see. */
+  owners: z.array(GH_OWNER).max(50),
+  /** The "Commit as" the sign-in filled from the profile, or the user set. */
+  commitAs: z
+    .object({ name: z.string().max(120), email: z.string().max(200), source: z.enum(['profile', 'user']) })
+    .optional(),
+  connectedVia: z.enum(['private', 'legacy']),
+});
+export type GitHubAccessFacts = z.infer<typeof GitHubAccessFactsSchema>;
+
+/** `github.access` runner command: change the limit or the default owner. Carries no secret. */
+export const GitHubAccessPayloadSchema = z.object({
+  host: z.string().max(200).optional(),
+  limit: GitHubLimitSchema.optional(),
+  defaultOwner: GH_OWNER.optional(),
+});
+export type GitHubAccessPayload = z.infer<typeof GitHubAccessPayloadSchema>;
+
 export const GitConnectionStateSchema = z.enum(['connected', 'not_connected', 'unavailable']);
 export type GitConnectionState = z.infer<typeof GitConnectionStateSchema>;
 
@@ -237,6 +293,8 @@ export const GitConnectionSchema = z.object({
   problem: z.enum(['no_token', 'token_refused', 'unreachable']).optional(),
   /** SSH facts for this host (workstation default, key, last check); absent from runners without SSH support. */
   ssh: GitSshSchema.optional(),
+  /** GitHub signed in with the computer's own sign-in tool: the limit, the default owner and Commit as. */
+  access: GitHubAccessFactsSchema.optional(),
   checkedAt: z.iso.datetime(),
 });
 export type GitConnection = z.infer<typeof GitConnectionSchema>;

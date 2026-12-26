@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder. splitEvenly(money(1000,'EUR'), 3) returns 333,333,333 (sum 999), but it must return 334,333,333. Fix: give the leftover cents to the first payers, one each. The existing allocate(total.cents, Array(ways).fill(1)) already does this. test/money.test.ts:22-26 only uses amounts that divide evenly (900/3, 450/1), so the bug is not caught. Add cases such as 1000/3 -> [334,333,333] and 2/3 -> [1,1,0], and assert that the shares add up to the total. Optional: with floor, a negative total (refund) gives -334 x 3 = -1002, so make sure the sum stays exact there too. Currency, share count and the ways<1 guard are correct.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent more"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-870 (splitEvenly)\n\n## Blast radius\n- New exported function `splitEvenly` in `src/money/money.ts`; no existing callers (grep of src/ and test/ finds only the definition and its test).\n- Existing functions (`money`, `add`, `allocate`, `formatMoney`) are unchanged. `allocate` is used by `src/orders/invoice.ts` and is untouched.\n- Once the till uses it, it decides how much each payer is charged, so a wrong result means wrong charges.\n\n## Failure scenarios\n1. **Remainder lost (certain, high impact for the feature).** `Math.floor(total.cents / ways)` is given to every payer and the remainder is thrown away. Example: 10.00 EUR split 3 ways gives 3.33 x 3 = 9.99, so the shop is short 0.01. This happens for every amount that does not divide evenly, and it breaks acceptance criterion 2 directly.\n2. **Negative totals (refunds), low likelihood.** Floor rounds toward minus infinity, so -1000/3 gives -334 x 3 = -1002 (more than the total). The fix should keep the sum exact for negative amounts too (for example, reuse `allocate`, or work out the shares from the absolute value and apply the sign). The card does not cover this; it is a note, not a blocker.\n3. **Very large `ways`.** `Array.from({length: ways})` with a huge integer could allocate a lot of memory. Callers are the till (a few payers), so this is negligible.\n\n## Verified (by reading)\n- Diff `2eca5d2...HEAD`: two files, money.ts (+7) and money.test.ts (+7/-1). The test change only adds an import and a new test, so no existing test was changed.\n- Currency and share count are correct (AC1). Guard for ways < 1 and non-integer ways (AC3).\n- Worked through 1000/3 by hand: shares 333,333,333 add up to 999 instead of 1000. So AC2 fails.\n- The new test only uses 900/3 and 450/1, which divide evenly, so it cannot catch the remainder bug.\n\n## Unverified\n- I did not run the tests (by policy). Build evidence: 39/39 tests pass, which fits a test that never hits a remainder.\n\n## Mitigations\n- Give the remainder to the first payers, one cent each. `allocate(total.cents, Array(ways).fill(1))` already does this and is tested ([34,33,33] for 100/[1,1,1]).\n- Add tests for amounts that do not divide evenly (1000/3 gives [334,333,333]; 2/3 gives [1,1,0]) and check sum === total. Optionally add a negative-total case.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Add a helper that splits an amount into a number of equal shares so the till can charge each payer their part.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "splitEvenly exists but drops the remainder, so the till would under-charge the group whenever the amount does not divide evenly."
+          },
+          {
+            "kind": "acceptance",
+            "text": "splitEvenly(total, ways) returns one share per payer, all in the currency of the total",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/money/money.ts:32 returns an array of length `ways`, each built with money(share, total.currency)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent more",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "src/money/money.ts:31-32 gives every payer Math.floor(total/ways) and discards the remainder: splitEvenly(money(1000,'EUR'),3) gives 333+333+333 = 999, not 334+333+333. The test only covers totals that divide evenly."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Fewer than one payer is refused",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/money/money.ts:30 throws RangeError for ways < 1 or a non-integer; the test checks ways = 0."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

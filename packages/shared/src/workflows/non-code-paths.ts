@@ -75,7 +75,20 @@ export const UNIT_TEST_GLOBS: readonly string[] = [
   '**/*.test.*',
   '**/*.spec.*',
 ];
-export const DOC_GLOBS: readonly string[] = ['docs/**', '**/*.md', '**/*.mdx'];
+/** Document files only: any other file under `docs/` (a script, a config, source code) is code. */
+export const DOC_GLOBS: readonly string[] = [
+  '**/*.md',
+  '**/*.mdx',
+  'docs/**/*.txt',
+  'docs/**/*.rst',
+  'docs/**/*.adoc',
+  'docs/**/*.png',
+  'docs/**/*.jpg',
+  'docs/**/*.jpeg',
+  'docs/**/*.gif',
+  'docs/**/*.webp',
+  'docs/**/*.svg',
+];
 export const WHATS_NEW_GLOBS: readonly string[] = ['apps/web/src/whats-new/entries/*.md'];
 
 const compile = (globs: readonly string[]) => globs.map(globToRegExp);
@@ -113,6 +126,22 @@ export function classifyChangedPaths(
   const nonCode: string[] = [];
   for (const p of paths) (isNonCodePath(p, e2eGlobs) ? nonCode : code).push(p);
   return { code, nonCode };
+}
+
+/** Docs, changelog and what's-new: the only changes a test pass carries over. */
+export function isDocsOnlyKind(kind: ChangeKind): boolean {
+  return kind === 'docs' || kind === 'changelog' || kind === 'whats_new';
+}
+
+/** Splits the changed paths for a test verdict: an empty `blocking` list (no code, E2E or unit test) means it carries over. */
+export function classifyForTest(
+  paths: readonly string[],
+  e2eGlobs: readonly string[],
+): { blocking: string[]; docs: string[] } {
+  const blocking: string[] = [];
+  const docs: string[] = [];
+  for (const p of paths) (isDocsOnlyKind(changeKindOf(p, e2eGlobs)) ? docs : blocking).push(p);
+  return { blocking, docs };
 }
 
 /** "a, b, c and 4 more" for thread and Desk texts. */

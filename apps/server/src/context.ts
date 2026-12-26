@@ -1,11 +1,15 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { SocialClient } from './blog/social-client.ts';
 import type { BrowserGateway } from './browser-gateway/gateway.ts';
+import type { CheckRunLookup } from './ceo/check-runs.ts';
 import type { SignalSweep } from './ceo/signals.ts';
 import type { ChatRelay } from './chat/relay.ts';
 import type { Clock } from './clock.ts';
 import type { CloudServices } from './cloud/service.ts';
 import type { Config } from './config.ts';
+import type { CopyAccess } from './copy-address/access.ts';
+import type { CopyAddresses } from './copy-address/addresses.ts';
+import type { CopyDialHub } from './copy-address/dial-hub.ts';
 import type { Pool } from './db/pool.ts';
 import type { CiSourceReadHub } from './delivery/ci-import.ts';
 import type { CiLogHub } from './delivery/ci-log.ts';
@@ -87,6 +91,10 @@ export interface Services {
   cloud: CloudServices;
   /** The inbound webhook relay: which runner serves which integration, and the requests waiting for an answer. */
   webhookRelay: RelayHub;
+  /** Owner-only addresses of running copies (2.0 B7): where an address points, who may open it, the pipes to the computer. */
+  copyAddresses: CopyAddresses;
+  copyAccess: CopyAccess;
+  copyDial: CopyDialHub;
   /** Live reads of a deploy repository's commits on the deploying workstation (memory only). */
   commitProbe: CommitProbeHub;
   /** Live reads of a repository's CI configuration files for an import of CI checks (memory only). */
@@ -95,6 +103,8 @@ export interface Services {
   ciLog: CiLogHub;
   /** The write relay to a firm's own storage: streams a file to the runner that holds the connection and keeps nothing. */
   storage: StorageRelay;
+  /** The check runs (Card 69): unset until that service provides it, so a gap that needs a run is refused. */
+  checkRuns?: CheckRunLookup | undefined;
   /** Direct browser-to-storage uploads: reported upload hosts and open grants (memory only). */
   direct: DirectUploads;
   /** What a public form does when the firm's runner is offline (the offline flow replaces the default). */

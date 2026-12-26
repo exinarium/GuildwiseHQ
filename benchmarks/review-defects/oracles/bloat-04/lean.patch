@@ -1,0 +1,50 @@
+diff --git a/src/reports/csv.ts b/src/reports/csv.ts
+index 2e3d8a5..2730334 100644
+--- a/src/reports/csv.ts
++++ b/src/reports/csv.ts
+@@ -2,41 +2,10 @@ import type { Currency } from '../money/money.ts';
+ import type { Order } from '../orders/store.ts';
+ import { paidOrders } from './sales.ts';
+ 
+-export interface RowFormatter<T> {
+-  header(): string[];
+-  row(item: T): string[];
+-}
+-
+-class PaidOrderRowFormatter implements RowFormatter<Order> {
+-  header(): string[] {
+-    return ['order', 'date', 'total_cents'];
+-  }
+-
+-  row(order: Order): string[] {
+-    return [order.id, order.createdAt.toISOString().slice(0, 10), String(order.totalCents)];
+-  }
+-}
+-
+-export class CsvWriter<T> {
+-  private readonly formatter: RowFormatter<T>;
+-  private readonly separator: string;
+-
+-  constructor(formatter: RowFormatter<T>, separator = ',') {
+-    this.formatter = formatter;
+-    this.separator = separator;
+-  }
+-
+-  write(items: readonly T[]): string {
+-    const rows = [this.formatter.header(), ...items.map((item) => this.formatter.row(item))];
+-    return rows.map((cells) => cells.join(this.separator)).join('\n');
+-  }
+-}
+-
+-export function createSalesCsvWriter(): CsvWriter<Order> {
+-  return new CsvWriter(new PaidOrderRowFormatter());
+-}
+-
+ /** The paid orders in one currency as CSV: order id, day (UTC) and total in cents, one order per line. */
+ export function salesCsv(orders: readonly Order[], currency: Currency): string {
+-  return createSalesCsvWriter().write(paidOrders(orders, currency));
++  const rows = paidOrders(orders, currency).map(
++    (o) => `${o.id},${o.createdAt.toISOString().slice(0, 10)},${o.totalCents}`,
++  );
++  return ['order,date,total_cents', ...rows].join('\n');
+ }

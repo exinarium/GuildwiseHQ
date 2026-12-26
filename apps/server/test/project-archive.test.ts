@@ -7,6 +7,7 @@ import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { addMember, type Member } from './helpers/members.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { seed } from './helpers/seed.ts';
 import { shiftHelpers } from './helpers/shifts.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -88,6 +89,7 @@ describe('archiving a project', () => {
             projectId: w.projectId,
             askedBy: { kind: 'agent', role: 'builder' },
             question: 'Which colour?',
+            ...twoStoredOptions(),
             blocking: false,
             pinned: false,
             affectedCardIds: [],

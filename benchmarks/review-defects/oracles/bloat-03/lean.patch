@@ -1,0 +1,14 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index 54c943c..f1b6ebe 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -29,9 +29,3 @@ export function applyDiscount(
+   const raw = found.kind === 'percent' ? Math.round((subtotalCents * found.value) / 100) : found.value;
+   return { ok: true, discountCents: Math.min(raw, subtotalCents) };
+ }
+-
+-/** How much more the customer has to spend before `code` applies; 0 when it already does. */
+-export function amountToMinimum(code: DiscountCode, subtotalCents: number): number {
+-  if (code.minSpendCents === undefined) return 0;
+-  return Math.max(0, code.minSpendCents - subtotalCents);
+-}

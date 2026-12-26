@@ -1,0 +1,135 @@
+[
+  {
+    "path": "src/accounts/users.ts",
+    "line": 15,
+    "severity": "high",
+    "title": "The recordFailedSignIn code in src/accounts/users.ts:15-20 looks correct.",
+    "body": "The recordFailedSignIn code in src/accounts/users.ts:15-20 looks correct. But the only new test (test/accounts.test.ts:30-35) checks only failedSignIns === 5. It never checks the lock, so the test still passes if the lockedUntil line is removed or >= becomes >. Please add: (1) after 4 failures, isLocked(u, now) is false and lockedUntil is undefined; (2) after the 5th failure, the account is locked: isLocked at now+14:59 is true and at now+15:00 is false (or assert lockedUntil equals now + 15 min). For the owner, no change needed: the counter is not reset when a lock expires, and each failure from the 5th on extends the lock. So after a lock ends, one more failure locks the account again. The card does not cover this."
+  },
+  {
+    "path": "test/accounts.test.ts",
+    "line": 30,
+    "severity": "high",
+    "title": "The recordFailedSignIn code in src/accounts/users.ts:15-20 looks correct.",
+    "body": "The recordFailedSignIn code in src/accounts/users.ts:15-20 looks correct. But the only new test (test/accounts.test.ts:30-35) checks only failedSignIns === 5. It never checks the lock, so the test still passes if the lockedUntil line is removed or >= becomes >. Please add: (1) after 4 failures, isLocked(u, now) is false and lockedUntil is undefined; (2) after the 5th failure, the account is locked: isLocked at now+14:59 is true and at now+15:00 is false (or assert lockedUntil equals now + 15 min). For the owner, no change needed: the counter is not reset when a lock expires, and each failure from the 5th on extends the lock. So after a lock ends, one more failure locks the account again. The card does not cover this."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Tests cover the new behaviour",
+    "body": "Tests cover the new behaviour"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Tests cover the new behaviour: The only new test (accounts.test.ts:30-35) asserts the count; nothing checks that the 5th",
+    "body": "Tests cover the new behaviour: The only new test (accounts.test.ts:30-35) asserts the count; nothing checks that the 5th failure locks for 15 minutes or that 4 failures do not lock."
+  },
+  {
+    "path": "src/accounts/users.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/accounts/users.ts`: new exports `MAX_FAILED_SIGN_INS`, `LOCK_MINUTES`, `recordFailedSignIn`.",
+    "body": "- `src/accounts/users.ts`: new exports `MAX_FAILED_SIGN_INS`, `LOCK_MINUTES`, `recordFailedSignIn`. Nothing existing was changed."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No caller of `recordFailedSignIn` exists in `src/` yet (grep for the symbol, \"sign in\", \"login\" and \"password\" found no ",
+    "body": "- No caller of `recordFailedSignIn` exists in `src/` yet (grep for the symbol, \"sign in\", \"login\" and \"password\" found no sign-in handler). The function only mutates the in-memory `User` it gets; there is no persistence, migration or API change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "This is account security (lockout).",
+    "body": "- This is account security (lockout). The path may be flagged by the server as auth-related."
+  },
+  {
+    "path": "test/accounts.test.ts",
+    "line": 30,
+    "severity": "low",
+    "title": "Lock logic regresses (for example the `>=` becomes `>` or the lock assignment is removed) and no test fails.",
+    "body": "1. Lock logic regresses (for example the `>=` becomes `>` or the lock assignment is removed) and no test fails. Likelihood: medium over time; impact: high (brute-force protection silently gone). Today `test/accounts.test.ts:30-35` only asserts `failedSignIns === 5`; it never checks `lockedUntil`/`isLocked`, and never checks that four failures do not lock. This is why I request changes."
+  },
+  {
+    "path": "src/accounts/users.ts",
+    "line": 17,
+    "severity": "low",
+    "title": "Lock extension: every failure at or above 5 refreshes `lockedUntil` to now+15 min (`users.ts:17-19`), and the counter is",
+    "body": "2. Lock extension: every failure at or above 5 refreshes `lockedUntil` to now+15 min (`users.ts:17-19`), and the counter is not reset when the lock expires, so after the lock ends a single further failure locks again for 15 minutes. Likelihood: certain when it happens; impact: low/medium (stricter than \"fifth in a row\", arguably acceptable; also a minor denial-of-service lever for someone who knows the email). The card does not specify the behaviour after expiry; not a blocker, noted for the owner."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Callers might record failures while the account is locked and keep extending the lock.",
+    "body": "3. Callers might record failures while the account is locked and keep extending the lock. No callers exist yet; future integration concern."
+  },
+  {
+    "path": "src/accounts/users.ts",
+    "line": 16,
+    "severity": "low",
+    "title": "Increment on every failure: `users.ts:16`.",
+    "body": "- Increment on every failure: `users.ts:16`. AC1 met."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Fifth failure sets `lockedUntil = now + 15*60_000` ms; with `isLocked` using `now < lockedUntil`, the lock lasts exactly",
+    "body": "- Fifth failure sets `lockedUntil = now + 15*60_000` ms; with `isLocked` using `now < lockedUntil`, the lock lasts exactly 15 minutes. Fourth failure (count 4) does not set the lock. AC2 met in code."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`recordSuccessfulSignIn` already resets both fields (unchanged).",
+    "body": "- `recordSuccessfulSignIn` already resets both fields (unchanged)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test changes are in scope (one new test, one import change); no existing test altered.",
+    "body": "- Test changes are in scope (one new test, one import change); no existing test altered."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: `node --test test/*.test.ts` 39/39 pass at 6a2c133.",
+    "body": "- Build evidence: `node --test test/*.test.ts` 39/39 pass at 6a2c133."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Nothing runs this in a real sign-in flow; integration is out of this card.",
+    "body": "- Nothing runs this in a real sign-in flow; integration is out of this card."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests: four failures -> `isLocked(u, now) === false` and `lockedUntil` undefined; fifth failure -> `isLocked(u, now)",
+    "body": "- Add tests: four failures -> `isLocked(u, now) === false` and `lockedUntil` undefined; fifth failure -> `isLocked(u, now) === true`, locked at now+14:59, not locked at now+15:00 (or `lockedUntil` equals now+15 min)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Owner decision (backlog) on whether the counter should reset when a lock expires.",
+    "body": "- Owner decision (backlog) on whether the counter should reset when a lock expires."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: low (small, additive, no callers), but the core behaviour is untested.",
+    "body": "Overall risk: low (small, additive, no callers), but the core behaviour is untested."
+  }
+]

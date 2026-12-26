@@ -46,7 +46,9 @@ export async function subjectProjectPaused(
         ? 'SELECT p.paused_at IS NOT NULL AS paused FROM desk_items d JOIN projects p ON p.id = d.project_id WHERE d.id = $1'
         : subjectKind === 'project'
           ? 'SELECT paused_at IS NOT NULL AS paused FROM projects WHERE id = $1'
-          : null;
+          : subjectKind === 'document'
+            ? 'SELECT p.paused_at IS NOT NULL AS paused FROM documents d JOIN projects p ON p.id = d.project_id WHERE d.id = $1'
+            : null;
   if (!sql) return false;
   return (await one(db, sql, [subjectId]))?.paused === true;
 }

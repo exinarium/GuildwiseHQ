@@ -311,6 +311,15 @@ const SPEC: Record<IssueCode, Spec> = {
     field: 'role',
     text: ({ step }) => `${step} is run by the server, so it takes no role.`,
   },
+  pr_review_not_after_finalize: {
+    field: 'kind',
+    text: ({ step }) =>
+      `${step} reviews the finished change on GitHub, so it must follow Finalize (only Finalize's "finalized" outcome may lead to it).`,
+  },
+  pr_review_outcomes: {
+    field: 'outcomes',
+    text: ({ step }) => `${step} needs the outcomes "posted" and "not_posted".`,
+  },
   env_strict_misplaced: {
     field: 'kind',
     text: ({ step }) =>

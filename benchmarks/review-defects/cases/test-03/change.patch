@@ -1,0 +1,27 @@
+diff --git a/src/payments/cards.ts b/src/payments/cards.ts
+new file mode 100644
+index 0000000..bd9ac8f
+--- /dev/null
++++ b/src/payments/cards.ts
+@@ -0,0 +1,6 @@
++/** Card number for receipts: every digit hidden except the last four. */
++export function maskCardNumber(cardNumber: string): string {
++  const digits = cardNumber.replace(/\D/g, '');
++  if (digits.length <= 4) return digits;
++  return `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`;
++}
+diff --git a/test/cards.test.ts b/test/cards.test.ts
+new file mode 100644
+index 0000000..dc331bb
+--- /dev/null
++++ b/test/cards.test.ts
+@@ -0,0 +1,9 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { maskCardNumber } from '../src/payments/cards.ts';
++
++test('masks a card number for the receipt', () => {
++  const masked = maskCardNumber('4111 1111 1111 1111');
++  assert.ok(masked.endsWith('1111'));
++  assert.equal(masked.length, 16);
++});

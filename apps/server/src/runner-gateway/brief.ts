@@ -3,18 +3,28 @@ import {
   AFFINITY_HOURS,
   AgentPermissionsSchema,
   type AgentRuntimeSpec,
+  ASSISTANT_PACK_CHECK_NAME,
   allowedOutcomes,
   briefE2eChanges,
   CHECKS_MAX,
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
   checkSuites,
+  DESIGN_REVIEW_AGENT_OUTCOMES,
+  DESIGN_REVIEW_STAGE,
   DESK_SUBKIND,
   DEVOPS_RECHECK_AFTER_MS,
+  type DesignApprovalDoc,
+  type DesignReviewBrief,
+  type DesignSendBack,
   DevOpsAccessSchema,
   type DevopsShift,
+  designReviewBrief,
+  designSendBackComments,
   devopsBriefOutcomes,
+  type ExplicitRoute,
   effectiveFeatures,
+  excludedUnitSuites,
   getStage,
   highRiskSummary,
   type InvestigationLocation,
@@ -24,22 +34,32 @@ import {
   isSuiteCard,
   type LocalTestService,
   LocalTestServicesSchema,
+  type ModelRoute,
   type PackAgentBrief,
   type PackPersonaRef,
   packAgentBriefOf,
   type ReadRepo,
+  RegressionScopeReportSchema,
+  type RepairCheck,
+  type RepairRequest,
+  RepairRequestSchema,
+  regressionUnitSuites,
+  renderExcludedSection,
   renderOrgText,
   renderUntrusted,
   resolveReportTarget,
   type Seniority,
   type ServerToRunnerOf,
   type ShiftBrief,
+  type SuiteJobSummary,
   scrubRemoteUrl,
+  shiftModelFor,
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
+  verdictKindOf,
   type WorktreeSpec,
   workReference,
 } from '@aom/shared';
@@ -56,22 +76,46 @@ import { graphScopeFor } from '../commands/graph.ts';
 import { runnerHasChecksPolicy } from '../commands/handoff-checks.ts';
 import { integrationTestsOf } from '../commands/integration-tests.ts';
 import { grantedMcpServers } from '../commands/mcp-servers.ts';
+import { effectiveScope } from '../commands/regression-scope.ts';
 import { riskOf } from '../commands/review-risk.ts';
 import { runBriefFor } from '../commands/runs.ts';
 import { scanBriefFor } from '../commands/setup-proposals.ts';
+import { finalSuiteJobOf } from '../commands/suite-jobs.ts';
 import { shiftEnvironmentFor } from '../commands/test-environments.ts';
-import { projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
+import { type CardVault, projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { ClaimResult } from '../dispatcher/claim.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { isGated } from '../governance/gates.ts';
+import { isPlatformProject } from '../platform-team/settings.ts';
+import { cardConsultations } from '../queries/consultations.ts';
 import { cardLedgerEntries, standingOrdersFor } from '../queries/ledger.ts';
 import { reviewSettingsOf } from '../queries/misc.ts';
+import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
 import { orgReadRepos, referenceReadRepos } from './read-repos.ts';
 import { localReadRepos } from './workstation-repos.ts';
 
 type ShiftStartPayload = Omit<ServerToRunnerOf<'shift.start'>, 'v' | 'id' | 'type' | 'ts'>;
+
+/**
+ * Build ahead: the stack part of the worktree spec. `mergeOnto` goes to the runner only when it is a commit of the base
+ * card (the trusted base of the builder end-to-end rule in its conflict build); a merge of the working branch is
+ * already trusted through origin's tips, so `'working'` is never sent.
+ */
+export function worktreeStackOf(stack: {
+  baseCardRef: string;
+  baseBranch: string;
+  baseSha: string;
+  mergeOnto?: string;
+}): NonNullable<WorktreeSpec['stack']> {
+  return {
+    baseCardRef: stack.baseCardRef,
+    baseBranch: stack.baseBranch,
+    baseSha: stack.baseSha,
+    ...(stack.mergeOnto && /^[0-9a-f]{40,64}$/.test(stack.mergeOnto) ? { mergeOnto: stack.mergeOnto } : {}),
+  };
+}
 
 /** The card's work reference for the brief: its intake ticket key when it came from a client ticket, else its ref. */
 export function briefWorkRef(card: Row): { workRef: string; isClientRef: boolean } {
@@ -114,8 +158,20 @@ export const briefAgent = (a: Row) => ({
  * and the runtime's skills folder from this list, in shifts and chats alike), and `browser` off when the organization has
  * the browser-tools feature switched off.
  */
-export async function agentSpecFor(ctx: Ctx, a: Row): Promise<AgentRuntimeSpec> {
-  let spec: AgentRuntimeSpec = { ...agentSpec(a), skills: await effectiveAgentSkills(ctx.pool, a) };
+export async function agentSpecFor(
+  ctx: Ctx,
+  a: Row,
+  opts: { explicit?: ExplicitRoute | null; own?: ModelRoute } = {},
+): Promise<AgentRuntimeSpec> {
+  // The model it runs on: its own (or the caller's own route), a card or chat choice, and the workstation's switch (GWP-462).
+  const route = await workstationRouteContext(ctx.pool, a.workstation_id as string | null);
+  let spec: AgentRuntimeSpec = routeSpec(
+    { ...agentSpec(a), skills: await effectiveAgentSkills(ctx.pool, a) },
+    opts.explicit ?? null,
+    { ...route, orgId: (a.org_id as string | null) ?? null },
+    ctx.clock.now(),
+    opts.own,
+  );
   // S-B1 gate `pack_scripts`: the runner asks the server before it hands this agent a pack script.
   if (await isGated(ctx.pool, a.id, 'pack_scripts')) spec = { ...spec, packScriptsGated: true };
   if (!spec.permissions.browser) return spec;
@@ -140,7 +196,7 @@ export function withCardModel(
   o: { model: string; effort?: string; runtime?: string } | null,
 ): AgentRuntimeSpec {
   if (!o || (o.runtime && o.runtime !== spec.runtime)) return spec;
-  return { ...spec, model: o.model, effort: o.effort ?? spec.effort };
+  return { ...spec, model: shiftModelFor(spec.runtime, spec.model, o), effort: o.effort ?? spec.effort };
 }
 
 /** Name of the person who last sent the card back from manual QA (null: it was never sent back). */
@@ -173,18 +229,37 @@ async function lastTestRework(
   };
 }
 
-/** The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). */
+/**
+ * The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). Both are
+ * person grants in `personGrantSinceLastBuild` (commands/stop-loss.ts); keep the two in step.
+ */
 async function personSendBack(
   db: Queryable,
   card: Row,
-): Promise<{ name: string; comment: string; at: string } | null> {
-  const found: Array<{ by: string; comment: string; at: string; label: string }> = [];
+): Promise<{ name: string; comment: string; at: string; criteriaMissed?: string[] } | null> {
+  const found: Array<{ by: string; comment: string; at: string; label: string; design?: DesignSendBack }> =
+    [];
   const qa = card.qa?.lastSendBack as { by: string; comment: string; at: string } | undefined;
   if (qa) found.push({ ...qa, label: 'manual QA' });
   const ap = card.approval?.lastSendBack as { by: string; comment: string; at: string } | undefined;
   if (ap) found.push({ ...ap, label: 'approval' });
+  // code v9: a design sent back by the reviewing architect or Ada, for the designer revising it (an agent, not a person:
+  // `personGrantSinceLastBuild` does not count it).
+  const da = card.design_approval as DesignApprovalDoc | null | undefined;
+  if (da?.state === 'sent_back' && da.lastSendBack && String(card.stage).startsWith('investigate'))
+    found.push({
+      by: da.lastSendBack.agentId,
+      comment: '',
+      at: da.lastSendBack.at,
+      label: 'design',
+      design: da.lastSendBack,
+    });
   const last = found.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0];
   if (!last) return null;
+  if (last.design) {
+    const c = designSendBackComments(last.design);
+    return { name: c.reviewer, comment: c.comments, at: last.at, criteriaMissed: last.design.criteriaMissed };
+  }
   const name = (await one(db, 'SELECT display_name FROM users WHERE id=$1', [last.by]))?.display_name;
   return { name: `${name ?? 'the approver'} (${last.label})`, comment: last.comment, at: last.at };
 }
@@ -196,7 +271,7 @@ async function personSendBack(
 function reviewCommentsOf(
   lastChanges: Row | undefined,
   card: Row,
-  sb: { name: string; comment: string; at: string } | null,
+  sb: { name: string; comment: string; at: string; criteriaMissed?: string[] } | null,
   testRework: { name: string; comment: string; at: string } | null = null,
 ): ShiftBrief['reviewComments'] {
   // The newest of the three wins (a test failure after the last review rejection is what the builder must address).
@@ -220,7 +295,7 @@ function reviewCommentsOf(
       {
         reviewerName: sb.name,
         reasons: [],
-        criteriaMissed: [],
+        criteriaMissed: sb.criteriaMissed ?? [],
         comments: sb.comment,
         at: iso(sb.at) as string,
       },
@@ -242,20 +317,282 @@ function reviewCommentsOf(
 export const THREAD_MAX_MESSAGES = 3;
 export const THREAD_MAX_BYTES = 3072;
 
+/** Owner and Ada notes since the stage last ran: each in full up to 4 KB, the whole section within 12 KB. */
+export const OWNER_NOTE_MAX_BYTES = 4096;
+export const OWNER_NOTES_MAX_BYTES = 12288;
+/** What `aom thread read` returns: the newest messages of the card thread, bodies in full. */
+export const THREAD_READ_MAX_MESSAGES = 200;
+
 /** Pure: keeps the newest messages that fit the byte budget (input oldest first, output oldest first); long bodies are cut. */
-export function capThread<T extends { body?: unknown }>(oldestFirst: T[], full = false): T[] {
+export function capThread<T extends { body?: unknown }>(
+  oldestFirst: T[],
+  full = false,
+): (T & { cut?: boolean })[] {
   if (full) return oldestFirst;
-  const out: T[] = [];
+  const out: (T & { cut?: boolean })[] = [];
   let bytes = 0;
   for (const m of [...oldestFirst].reverse().slice(0, THREAD_MAX_MESSAGES)) {
     const room = THREAD_MAX_BYTES - bytes;
     if (room <= 0) break;
     const text = String(m.body ?? '');
-    const body = Buffer.byteLength(text) > room ? `${text.slice(0, Math.max(0, room - 3))}...` : text;
+    const cut = Buffer.byteLength(text) > room;
+    const body = cut ? `${text.slice(0, Math.max(0, room - 3))}...` : text;
     bytes += Buffer.byteLength(body);
-    out.unshift({ ...m, body });
+    out.unshift({ ...m, body, ...(cut ? { cut: true } : {}) });
   }
   return out;
+}
+
+export interface OwnerNote {
+  authorName: string;
+  role: 'owner' | 'ada';
+  body: string;
+  at: string;
+  cut?: boolean;
+}
+
+/** Cuts text to at most `maxBytes` UTF-8 bytes without splitting a character. */
+function cutBytes(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch);
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
+/**
+ * Pure: each note cut at OWNER_NOTE_MAX_BYTES, then the newest contiguous run that fits OWNER_NOTES_MAX_BYTES (input and
+ * output oldest first). `omitted` counts the older notes left out.
+ */
+export function capOwnerNotes<T extends OwnerNote>(oldestFirst: T[]): { notes: T[]; omitted: number } {
+  const cutNotes = oldestFirst.map((n) => {
+    const body = cutBytes(n.body, OWNER_NOTE_MAX_BYTES);
+    return body === n.body ? n : { ...n, body, cut: true };
+  });
+  const kept: T[] = [];
+  let bytes = 0;
+  for (const n of [...cutNotes].reverse()) {
+    const size = Buffer.byteLength(n.body);
+    if (bytes + size > OWNER_NOTES_MAX_BYTES) break;
+    bytes += size;
+    kept.unshift(n);
+  }
+  return { notes: kept, omitted: cutNotes.length - kept.length };
+}
+
+/**
+ * The start of the window of owner/Ada notes for a card shift: null when the stage never handed off (every note on the
+ * card counts), else the earliest of the stage's last handoff, the previous shift start and the previous shift of the
+ * same stage start (a note written while a shift ran never reached that shift's own brief).
+ */
+export async function ownerNotesSince(
+  db: Queryable,
+  cardId: string,
+  shift: Row,
+  stageId: string,
+  handoffs: Row[],
+): Promise<Date | null> {
+  const last = [...handoffs].reverse().find((h) => h.stage === stageId);
+  if (!last) return null;
+  const startedAt = shift.started_at ?? new Date();
+  const prev = await one(
+    db,
+    `SELECT started_at FROM shifts WHERE card_id=$1 AND kind='card' AND id<>$2 AND started_at < $3
+      ORDER BY started_at DESC LIMIT 1`,
+    [cardId, shift.id, startedAt],
+  );
+  const prevSame = await one(
+    db,
+    `SELECT started_at FROM shifts WHERE card_id=$1 AND kind='card' AND id<>$2 AND started_at < $3 AND stage=$4
+      ORDER BY started_at DESC LIMIT 1`,
+    [cardId, shift.id, startedAt, stageId],
+  );
+  const times = [last.created_at, prev?.started_at, prevSame?.started_at]
+    .filter((t) => t != null)
+    .map((t) => new Date(t as string | Date));
+  return new Date(Math.min(...times.map((t) => t.getTime())));
+}
+
+/** True when a stored message row carries any outside mark (e-mail, API key, webhook): never an owner note. */
+function fromOutside(data: unknown): boolean {
+  const d = data as { source?: unknown; outside?: unknown; untrusted?: unknown } | null | undefined;
+  return outsideLabelOf(data) !== null || Boolean(d?.outside) || Boolean(d?.source) || d?.untrusted === true;
+}
+
+/**
+ * Comments by the project owner, an organisation Owner/Admin (never an operator user) or the CEO agent (Ada) after
+ * `since`, oldest first. Decided by the stored author and the message's marks, never by name or text.
+ */
+export async function ownerNotesOf(
+  db: Queryable,
+  card: Row,
+  since: Date | null,
+): Promise<(OwnerNote & { id: string })[]> {
+  const found = await rows(
+    db,
+    `SELECT m.id, m.body, m.data, m.created_at, m.author_kind, u.display_name AS user_name, a.name AS agent_name
+       FROM thread_messages m
+       LEFT JOIN users u ON u.id = m.author_user_id
+       LEFT JOIN agents a ON a.id = m.author_agent_id
+      WHERE m.thread_id=$1 AND m.kind='comment'
+        AND ($2::timestamptz IS NULL OR m.created_at > $2)
+        AND (
+          (m.author_kind='user' AND u.kind IS DISTINCT FROM 'operator' AND (
+             EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=$3 AND pm.user_id=m.author_user_id
+                       AND pm.status='active' AND pm.role='owner')
+             OR EXISTS (SELECT 1 FROM org_members om WHERE om.org_id=$4 AND om.user_id=m.author_user_id
+                       AND om.status='active' AND om.role IN ('owner','admin'))))
+          OR (m.author_kind='agent' AND a.role_key='ceo' AND a.org_id=$4))
+      ORDER BY m.created_at, m.event_seq`,
+    [card.id, since, card.project_id, card.org_id],
+  );
+  return found
+    .filter((m) => !fromOutside(m.data))
+    .map((m) => ({
+      id: m.id as string,
+      authorName: (m.user_name ?? m.agent_name ?? 'unknown') as string,
+      role: m.author_kind === 'agent' ? ('ada' as const) : ('owner' as const),
+      body: m.body as string,
+      at: iso(m.created_at) as string,
+    }));
+}
+
+export async function threadTotalOf(db: Queryable, cardId: string): Promise<number> {
+  const r = await one(db, 'SELECT count(*)::int AS n FROM thread_messages WHERE thread_id=$1', [cardId]);
+  return Number(r?.n ?? 0);
+}
+
+/** A thread row as the brief carries it: outside text (e-mail, API key) is marked, its author name is not trusted. */
+export function briefThreadMessage(m: Row) {
+  // Replies that came in by e-mail are outside text: their name is not the sender's to choose either. A key's
+  // comment is outside text too; its author is the key's operator, named by the owner.
+  const label = outsideLabelOf(m.data);
+  const outside = label !== null;
+  // A Desk answer written through a public API key also names its source.
+  const byMail = m.data?.source === 'email';
+  const byKey = label !== null && !byMail;
+  return {
+    authorName: m.data?.source === 'email' ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
+    kind: m.kind as string,
+    body: m.body as string,
+    at: iso(m.created_at) as string,
+    ...(outside ? { untrusted: true } : {}),
+    ...(byMail ? { untrustedSource: 'email' as const } : {}),
+    ...(byKey ? { untrusted: true, untrustedSource: 'api_key' as const } : {}),
+  };
+}
+
+/** `aom thread read`: the newest messages of the card thread (oldest first), bodies in full, and how many the thread holds. */
+export async function readCardThread(db: Queryable, cardId: string) {
+  const found = await rows(
+    db,
+    `SELECT m.*, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
+       LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN agents a ON a.id = m.author_agent_id
+      WHERE m.thread_id=$1 ORDER BY m.created_at DESC, m.event_seq DESC LIMIT $2`,
+    [cardId, THREAD_READ_MAX_MESSAGES],
+  );
+  return { messages: found.reverse().map(briefThreadMessage), total: await threadTotalOf(db, cardId) };
+}
+
+/** The label of an untrusted block for card text written through an API key. */
+export const apiKeyLabel = (name: unknown): string =>
+  typeof name === 'string' && name.trim() ? `API key "${name.trim().slice(0, 100)}"` : 'API key';
+
+/**
+ * The outside mark of a card (webhook payload or API key text): which fields and whether the title, with the label its
+ * untrusted block gets. Undefined: the card has no outside text of this kind.
+ */
+export async function cardUntrustedOf(
+  from: Queryable | Ctx,
+  cardId: string,
+  orgId: string,
+): Promise<{ source: string; fields: string[]; title: boolean; label: string } | undefined> {
+  const r = await one(
+    'pool' in from ? from.pool : from,
+    `SELECT u.source, u.fields, u.title, k.name AS key_name FROM card_untrusted u
+       LEFT JOIN org_api_keys k ON k.id = u.key_id WHERE u.card_id=$1 AND u.org_id=$2`,
+    [cardId, orgId],
+  );
+  if (!r) return undefined;
+  const source = String(r.source);
+  return {
+    source,
+    fields: (r.fields ?? []) as string[],
+    title: Boolean(r.title),
+    label: source === 'api_key' ? apiKeyLabel(r.key_name) : 'Webhook',
+  };
+}
+
+type OutsideCardMark = NonNullable<ShiftBrief['card']['untrusted']>;
+
+/**
+ * The mail mark and the key/webhook mark of a card, merged into one: union of fields, title if either, one label naming
+ * both. A mail link no longer hides key text. Only one source: that source's mark, unchanged.
+ */
+export function mergeOutsideMarks(
+  mail: { fields: string[]; title: boolean; from?: string | undefined } | undefined,
+  other: { fields: string[]; title: boolean; label: string; source: string } | undefined,
+): OutsideCardMark | undefined {
+  const otherMark = (o: NonNullable<typeof other>): OutsideCardMark => ({
+    source: 'email',
+    ...(o.source === 'api_key' ? { label: o.label } : { kind: 'webhook' as const }),
+    fields: o.fields,
+    title: o.title,
+  });
+  if (!mail && !other) return undefined;
+  if (!mail) return otherMark(other as NonNullable<typeof other>);
+  const mailMark: OutsideCardMark = {
+    source: 'email',
+    fields: mail.fields,
+    title: mail.title,
+    ...(mail.from ? { from: mail.from } : {}),
+  };
+  if (!other) return mailMark;
+  const label = `E-mail${mail.from ? ` from ${mail.from}` : ''} and ${other.label}`;
+  return {
+    source: 'email',
+    label: label.length > 120 ? `${label.slice(0, 117)}...` : label,
+    fields: [...new Set([...mail.fields, ...other.fields])],
+    title: mail.title || other.title,
+  };
+}
+
+/** The merged outside mark of a card: its mail link (if any) and its key/webhook mark (if any). */
+export async function cardOutsideOf(
+  db: Queryable,
+  cardId: string,
+  orgId: string,
+): Promise<OutsideCardMark | undefined> {
+  const mail = await one(
+    db,
+    `SELECT t.untrusted_fields, t.untrusted_title,
+            (SELECT from_address FROM mail_messages WHERE thread_id = t.id ORDER BY received_at LIMIT 1) AS from_address
+       FROM mail_threads t WHERE t.card_id=$1 AND t.org_id=$2`,
+    [cardId, orgId],
+  );
+  return mergeOutsideMarks(
+    mail
+      ? {
+          fields: (mail.untrusted_fields ?? []) as string[],
+          title: Boolean(mail.untrusted_title),
+          ...(mail.from_address ? { from: mail.from_address as string } : {}),
+        }
+      : undefined,
+    await cardUntrustedOf(db, cardId, orgId),
+  );
+}
+
+/** The untrusted label of a thread message whose text came from outside, or null when it did not. */
+export function outsideLabelOf(data: unknown): string | null {
+  const d = data as { source?: unknown; outside?: { source?: unknown } } | null | undefined;
+  if (d?.source === 'email') return 'E-mail reply';
+  if (d?.outside?.source === 'api_key') return 'API key comment';
+  return null;
 }
 
 /** Brief for one card shift: what the agent sees (docs/ARCHITECTURE.md section 11.2, ShiftBrief). */
@@ -287,12 +624,24 @@ export async function buildBrief(
   const lastChanges = [...handoffs]
     .reverse()
     .find((h) => h.outcome === 'changes' || h.outcome === 'unsupported');
+  // Card shifts only: notes from the owner and Ada get their own section, and are not counted in the last messages.
+  const ownerNotes =
+    shift.kind === 'card'
+      ? capOwnerNotes(
+          await ownerNotesOf(
+            ctx.pool,
+            card,
+            await ownerNotesSince(ctx.pool, card.id, shift, stage.id, handoffs),
+          ),
+        )
+      : undefined;
+  const shownIds = (ownerNotes?.notes ?? []).map((n) => n.id);
   const thread = await rows(
     ctx.pool,
     `SELECT m.*, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
        LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN agents a ON a.id = m.author_agent_id
-      WHERE m.thread_id=$1 ORDER BY m.created_at DESC, m.event_seq DESC LIMIT $2`,
-    [card.id, opts.fullThread ? 30 : THREAD_MAX_MESSAGES],
+      WHERE m.thread_id=$1 AND NOT (m.id = ANY($3::uuid[])) ORDER BY m.created_at DESC, m.event_seq DESC LIMIT $2`,
+    [card.id, opts.fullThread ? 30 : THREAD_MAX_MESSAGES, shownIds],
   );
   const deps = await dependencyStates(ctx.pool, card.id);
   const cardLedger = await cardLedgerEntries(ctx.pool, card.id);
@@ -302,21 +651,8 @@ export async function buildBrief(
   const parent = card.parent_card_id
     ? await one(ctx.pool, 'SELECT ref, title FROM cards WHERE id=$1', [card.parent_card_id])
     : undefined;
-  // A card made from an inbound e-mail: the fields filled from the message are outside content (untrusted block).
-  const mailLink = await one(
-    ctx.pool,
-    `SELECT t.untrusted_fields, t.untrusted_title,
-            (SELECT from_address FROM mail_messages WHERE thread_id = t.id ORDER BY received_at LIMIT 1) AS from_address
-       FROM mail_threads t WHERE t.card_id=$1 AND t.org_id=$2`,
-    [card.id, card.org_id],
-  );
-  // A card made from an incoming webhook (#14): same treatment, from the payload.
-  const hookLink = mailLink
-    ? undefined
-    : await one(ctx.pool, 'SELECT fields, title FROM card_untrusted WHERE card_id=$1 AND org_id=$2', [
-        card.id,
-        card.org_id,
-      ]);
+  // Text from outside, merged: an inbound e-mail, an incoming webhook or a public API key (a mail link hides none of them).
+  const outsideMark = await cardOutsideOf(ctx.pool, card.id, card.org_id);
   const extension = ext?.extensions as
     | { instructions?: string; skills?: string[]; standingOrders?: string[] }
     | undefined;
@@ -330,12 +666,16 @@ export async function buildBrief(
       stageLabel: stage.label,
       doneCriteria: stage.doneCriteria,
       // Outcomes guarded by a card flag (handoff vs report) are offered only when they apply to this card.
-      outcomes: allowedOutcomes(wf.definition, workflowView(card), stage.id).map((o) => ({
-        id: o.id,
-        label: o.label,
-        kind: o.kind,
-        data: o.data,
-      })),
+      // A design reviewer reports approve or send back only (`to_ada` is the server's, `skip` the inactive path).
+      outcomes: allowedOutcomes(wf.definition, workflowView(card), stage.id)
+        .filter((o) => stage.id !== DESIGN_REVIEW_STAGE || DESIGN_REVIEW_AGENT_OUTCOMES.includes(o.id))
+        .map((o) => ({
+          id: o.id,
+          label: o.label,
+          kind: o.kind,
+          data: o.data,
+          verdict: verdictKindOf(wf.definition, stage.id, o.event),
+        })),
       maxShiftMinutes: stage.maxShiftMinutes,
     },
     agent: briefAgent(agent),
@@ -365,29 +705,16 @@ export async function buildBrief(
       docsNeeded: card.docs_needed,
       designNeeded: card.design_needed ?? false,
       investigationOnly: card.investigation_only ?? false,
-      dependencies: deps.map((d) => ({ ref: d.ref, title: d.title, status: d.status, landed: d.landed })),
+      dependencies: deps.map((d) => ({
+        ref: d.ref,
+        title: d.title,
+        status: d.status,
+        landed: d.landed,
+        kind: d.kind,
+      })),
       attachments: await briefAttachments(ctx.pool, card.id),
       parent: parent ? { ref: parent.ref, title: parent.title } : undefined,
-      ...(hookLink
-        ? {
-            untrusted: {
-              source: 'email' as const,
-              kind: 'webhook' as const,
-              fields: (hookLink.fields ?? []) as string[],
-              title: Boolean(hookLink.title),
-            },
-          }
-        : {}),
-      ...(mailLink
-        ? {
-            untrusted: {
-              source: 'email' as const,
-              fields: (mailLink.untrusted_fields ?? []) as string[],
-              title: Boolean(mailLink.untrusted_title),
-              ...(mailLink.from_address ? { from: mailLink.from_address as string } : {}),
-            },
-          }
-        : {}),
+      ...(outsideMark ? { untrusted: outsideMark } : {}),
     },
     project: {
       id: project.id,
@@ -422,7 +749,7 @@ export async function buildBrief(
             opts.readOnly
               ? await unlandedForDesign(
                   ctx.pool,
-                  deps.filter((d) => !d.landed),
+                  deps.filter((d) => !d.landed && d.actsAs === 'code'),
                 )
               : undefined,
           ),
@@ -435,23 +762,23 @@ export async function buildBrief(
       note: h.note,
       at: iso(h.created_at) as string,
     })),
+    ...(stage.id === DESIGN_REVIEW_STAGE ? { designReview: await designReviewBlock(ctx.pool, card) } : {}),
     reviewComments: reviewCommentsOf(
       lastChanges,
       card,
       await personSendBack(ctx.pool, card),
       await lastTestRework(ctx.pool, card.id),
     ),
-    thread: capThread(thread.reverse(), opts.fullThread).map((m) => {
-      // Replies that came in by e-mail are outside text: their name is not the sender's to choose either.
-      const outside = m.data?.source === 'email';
-      return {
-        authorName: outside ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
-        kind: m.kind,
-        body: m.body,
-        at: iso(m.created_at) as string,
-        ...(outside ? { untrusted: true } : {}),
-      };
-    }),
+    thread: capThread(thread.reverse().map(briefThreadMessage), opts.fullThread),
+    ...(ownerNotes && (ownerNotes.notes.length || ownerNotes.omitted)
+      ? {
+          ownerNotes: {
+            notes: ownerNotes.notes.map(({ id: _id, ...n }) => n),
+            omitted: ownerNotes.omitted,
+          },
+        }
+      : {}),
+    ...(shift.kind === 'card' ? { threadTotal: await threadTotalOf(ctx.pool, card.id) } : {}),
     standingOrders: [
       ...(await standingOrdersFor(ctx.pool, card.org_id, card.project_id)),
       ...(extension?.standingOrders ?? []).map((body, i) => ({
@@ -462,6 +789,7 @@ export async function buildBrief(
     ledger: cardLedger.entries,
     ...(cardLedger.total > cardLedger.entries.length ? { ledgerTotal: cardLedger.total } : {}),
     ...(await testerEnvironment(ctx, card, agent, shift)),
+    ...(await consultationsOf(ctx, card.id)),
     ...(await testGapsOf(ctx, card, agent)),
     ...(project.test_without_environment && agent.role_key === 'builder' && !agent.is_devops
       ? { builderTestsNonBlocking: true }
@@ -474,6 +802,7 @@ export async function buildBrief(
       agent,
       await runnerHasChecksPolicy(ctx.pool, shift.workstation_id ?? agent.workstation_id),
     ),
+    ...(await suiteJobBrief(ctx, card, agent)),
     ...(project.test_without_environment && agent.role_key === 'tester' && !agent.is_devops
       ? { testWithoutEnvironment: true }
       : {}),
@@ -487,6 +816,15 @@ export async function buildBrief(
         }
       : {}),
   };
+}
+
+/** The consultations about the card: pending advice is listed with its note, never a blocker. */
+async function consultationsOf(
+  ctx: Ctx,
+  cardId: string,
+): Promise<{ consultations?: ShiftBrief['consultations'] }> {
+  const list = await cardConsultations(ctx.pool, cardId);
+  return list.length ? { consultations: list } : {};
 }
 
 /**
@@ -525,10 +863,58 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
 }
 
 /**
+ * A suite card's tester gets the result of the runner's suite job (the suite has already run; the tester reads the
+ * results). No job, or a job whose verdict is `no_suite`, keeps the old flow (nothing is added for `no_suite`).
+ */
+export async function suiteJobBrief(ctx: Ctx, card: Row, agent: Row): Promise<Partial<ShiftBrief>> {
+  if (agent.role_key !== 'tester' || agent.is_devops || !isSuiteCard(card.card_type, card.origin)) return {};
+  const job = await finalSuiteJobOf(ctx.pool, card.id as string);
+  if (!job || job.verdict === 'no_suite') {
+    // no job: the old flow, but the report still says what "What the regression runs" leaves out
+    const project = await one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [card.project_id]);
+    const lines = renderExcludedSection(
+      RegressionScopeReportSchema.parse({
+        scope: effectiveScope(card, project),
+        excluded: excludedUnitSuites(
+          integrationTestsOf(project),
+          (card.repo_id ?? null) as string | null,
+          effectiveScope(card, project),
+          false,
+        ),
+      }),
+    );
+    return lines.length ? { suiteScopeExcluded: lines.slice(0, 200) } : {};
+  }
+  const summary = (job.summary ?? null) as SuiteJobSummary | null;
+  const verdict = job.verdict === 'passed' || job.verdict === 'failed' ? job.verdict : 'incomplete';
+  return {
+    suiteJob: {
+      jobId: job.id as string,
+      status: job.status as string,
+      verdict,
+      commit: (job.commit ?? null) as string | null,
+      counts: summary?.counts ?? { passed: 0, failed: 0, skipped: 0, notRun: 0, timedOut: 0, total: 0 },
+      batches: (summary?.batches ?? []).slice(0, 400).map((b) => ({
+        seq: b.seq,
+        targets: b.targets,
+        runsIn: b.runsIn,
+        status: b.status,
+        reason: b.reason,
+        counts: b.counts,
+      })),
+      notRun: (summary?.notRun ?? []).slice(0, 200),
+      resultsSha256: (job.results_sha256 ?? null) as string | null,
+      ...(summary?.scopeReport ? { excluded: renderExcludedSection(summary.scopeReport).slice(0, 200) } : {}),
+    },
+  };
+}
+
+/**
  * The handoff checks of an agent stage with a worktree claimed by a builder, tester or writer (`HANDOFF_CHECK_ROLES`): the
  * project's confirmed checks of the card's repository (the runner runs them over the whole repository at the role's success
  * handoff) and whether the runner should propose checks or unit suites from the repository first (once per repository).
- * A builder also gets the confirmed unit suites (the tests of the changed files run at its handoff); a tester never does.
+ * A builder also gets the confirmed unit suites (the tests of the changed files run at its handoff); a tester never does,
+ * but gets them as `guardSuites`, used only to run the handoff guard tests (GWP-323), never a related run.
  * A suite card's tester gets `regressionUnits`: every confirmed unit suite of the repository, which the runner runs whole.
  * An older runner ignores all of it.
  */
@@ -549,13 +935,14 @@ export function checksBrief(
     !s.checkDetection.includes(repo) && !s.suites.some((x) => x.kind === 'check' && x.repoId === repo);
   const builder = agent.role_key === 'builder';
   const units = builder ? unitSuites(s, repo) : [];
+  const guardSuites = agent.role_key === 'tester' ? unitSuites(s, repo) : [];
   const detectUnits =
     builder &&
     !s.unitDetection.includes(repo) &&
     !s.suites.some((x) => x.kind === 'unit' && x.repoId === repo);
   // An older runner (no `checks:2`) cannot run the unit suites of a suite card: it keeps today's behaviour for one release.
   const suiteCard = policy2 && agent.role_key === 'tester' && isSuiteCard(card.card_type, card.origin);
-  let regression = suiteCard ? unitSuites(s, repo) : [];
+  let regression = suiteCard ? regressionUnitSuites(s, repo, effectiveScope(card, project)) : [];
   // GWP-118: the unit suites the builder's handoff did not finish (no failures) run in full in the Test stage, each with
   // its own timeout. The latest build evidence decides: a later round that finished its checks clears it.
   let handoffUnfinished: ShiftBrief['handoffUnfinished'];
@@ -582,6 +969,7 @@ export function checksBrief(
       handoffBudgetCapMin: s.handoffBudgetCapMin,
       ...(units.length ? { units } : {}),
       ...(detectUnits ? { detectUnits } : {}),
+      ...(guardSuites.length ? { guardSuites } : {}),
     },
     ...(regression.length ? { regressionUnits: regression } : {}),
     ...(handoffUnfinished ? { handoffUnfinished } : {}),
@@ -813,6 +1201,22 @@ function investigationBrief(
   };
 }
 
+/** The design review block: the round, the designers' names, earlier send-backs and the acceptance criteria. */
+async function designReviewBlock(db: Queryable, card: Row): Promise<DesignReviewBrief> {
+  const doc = card.design_approval as DesignApprovalDoc | null | undefined;
+  const ids = doc?.designerAgentIds ?? [];
+  const names = ids.length
+    ? await rows(db, 'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])', [ids])
+    : [];
+  const byId = new Map(names.map((r) => [String(r.id), String(r.name)]));
+  const ac = ((card.fields ?? {}) as Record<string, unknown>).acceptanceCriteria;
+  return designReviewBrief({
+    doc,
+    designerNames: ids.map((id) => byId.get(id) ?? 'an architect'),
+    acceptanceCriteria: typeof ac === 'string' || Array.isArray(ac) ? (ac as string | string[]) : null,
+  });
+}
+
 /** What a design made before its dependencies landed builds on: their specs, and their design reports if any. */
 async function unlandedForDesign(
   db: Queryable,
@@ -863,6 +1267,27 @@ export async function shiftVault(
   return v ? { vaultId: v.id, kind: v.kind, folder: v.folder } : null;
 }
 
+type ShiftVaultRef = { vaultId: string; kind: 'org' | 'project'; folder: string };
+
+/**
+ * The vaults a question or BA task shift of `projectId` reads (read-only) on the agent's workstation: the same set a card
+ * shift of the project gets (`vaultsForCard`). `vault` stays the one vault writes go to (`vaultForProject`, exactly what
+ * `shiftVault` returns), so a runner that reads only `vault` behaves as before; `vaults` is absent when there is none.
+ */
+export async function shiftVaults(
+  ctx: Ctx,
+  agent: { workstation_id?: string | null },
+  projectId: string,
+): Promise<{ vault: ShiftVaultRef | null; vaults?: ShiftVaultRef[] }> {
+  const ws = agent.workstation_id
+    ? await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [agent.workstation_id])
+    : undefined;
+  if (!ws) return { vault: null };
+  const { primary, all } = await vaultsForCard(ctx.pool, projectId, ws.user_id);
+  const out = (v: CardVault): ShiftVaultRef => ({ vaultId: v.id, kind: v.kind, folder: v.folder });
+  return { vault: primary ? out(primary) : null, ...(all.length > 0 ? { vaults: all.map(out) } : {}) };
+}
+
 /** The `shift.start` payload for a fresh claim. */
 /** The Claude account the shift was dispatched on (absent = main: docs/design/claude-accounts.md). */
 export const accountOf = (shift: { account_key?: string | null }): { account?: { key: string } } =>
@@ -900,6 +1325,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
         branchName: claim.worktree.branchName,
         path: claim.worktree.created ? undefined : claim.worktree.worktreePath,
         ...(claim.worktree.mainBranch ? { mainBranch: claim.worktree.mainBranch } : {}),
+        ...(claim.worktree.stack ? { stack: worktreeStackOf(claim.worktree.stack) } : {}),
       }
     : null;
   // The one vault this card may read: its project vault (or the organization vault), only if this workstation's user can access it.
@@ -921,24 +1347,33 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
   // lean team: the runner reports the paths changed since the commit the owner approved
   const approval = await one(
     ctx.pool,
-    'SELECT owner_approval_required, owner_approved_sha FROM cards WHERE id=$1',
+    'SELECT owner_approval_required, owner_approved_sha, reviewed_sha, tested_sha FROM cards WHERE id=$1',
     [brief.card.id],
   );
   const approvalDiffFrom =
     approval?.owner_approval_required === true && /^[0-9a-f]{7,64}$/.test(approval.owner_approved_sha ?? '')
       ? (approval.owner_approved_sha as string)
       : undefined;
+  // lean team: and since the commits the review and the test pass were given for
+  const verdictDiffFrom = [
+    ...new Set(
+      [approval?.reviewed_sha, approval?.tested_sha].filter(
+        (sha): sha is string => typeof sha === 'string' && /^[0-9a-f]{7,64}$/.test(sha),
+      ),
+    ),
+  ];
   return {
     shiftId: claim.shiftId,
     claimId: claim.claimId,
     kind: 'card',
-    agent: withCardModel(await agentSpecFor(ctx, agent), await cardModelOverride(ctx, brief.card.id)),
+    agent: await agentSpecFor(ctx, agent, { explicit: await cardModelOverride(ctx, brief.card.id) }),
     brief,
     worktree,
     prepare: {
       rebase: claim.rebase,
       ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
       ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
+      ...(verdictDiffFrom.length ? { verdictDiffFrom } : {}),
     },
     orgId: agent.org_id,
     maxShiftMinutes: claim.maxShiftMinutes,
@@ -956,6 +1391,31 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     ...(testServices.length > 0 ? { testServices } : {}),
     ...resume,
   };
+}
+
+/**
+ * The first message of a resumed session whose question was answered. An answer written through a public API key is
+ * outside content: it is fenced and never called the owner's.
+ */
+export async function resumeQuestionOf(db: Queryable, deskItemId: string) {
+  return one(
+    db,
+    `SELECT d.title, d.answer, d.status, d.keep_blocked_until,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = d.answered_by AND u.kind='operator') AS by_key
+       FROM desk_items d WHERE d.id=$1`,
+    [deskItemId],
+  );
+}
+
+export function resumeAnswerMessage(
+  question: string,
+  answer: string,
+  byKey: boolean,
+  cardRef: string,
+): string {
+  if (!byKey)
+    return `Your question was answered while you were away.\n\nQuestion: ${question}\n\nAnswer: ${answer}\n\nContinue with ${cardRef} from where you stopped.`;
+  return `Your question was answered through a public API key while you were away, not by the owner.\n\nQuestion: ${question}\n\n${renderUntrusted('Answer written through an API key', answer)}\n\nContinue with ${cardRef} from where you stopped.`;
 }
 
 /**
@@ -1003,13 +1463,9 @@ async function cardAffinityResume(
   if (since) return { resumeSessionId: sessionId };
   let message = '';
   if (card.affinity_reason === 'question' && card.affinity_desk_item_id) {
-    const q = await one(
-      ctx.pool,
-      'SELECT title, answer, status, keep_blocked_until FROM desk_items WHERE id=$1',
-      [card.affinity_desk_item_id],
-    );
+    const q = await resumeQuestionOf(ctx.pool, card.affinity_desk_item_id);
     if (q?.status === 'answered' || q?.answer)
-      message = `Your question was answered while you were away.\n\nQuestion: ${q.title}\n\nAnswer: ${q.answer ?? ''}\n\nContinue with ${brief.card.ref} from where you stopped.`;
+      message = resumeAnswerMessage(q.title, q.answer ?? '', q.by_key === true, brief.card.ref);
   } else if (card.affinity_reason === 'review' && brief.reviewComments.length > 0) {
     const c = brief.reviewComments[brief.reviewComments.length - 1];
     if (c)
@@ -1067,6 +1523,19 @@ async function shiftReadRepos(
 
 const DEVOPS_MAX_SHIFT_MINUTES = 30;
 
+/**
+ * What `restart-check` may run for a card (GWP-598): the repository's confirmed checks, its unit suites and the built-in
+ * assistant pack check, from the same functions as the handoff checks. Never E2E or integration suites.
+ */
+export function repairChecksOf(project: Record<string, unknown>, repoId: string): RepairCheck[] {
+  const s = integrationTestsOf(project);
+  return [
+    ...checkSuites(s, repoId).map((suite) => ({ name: suite.name, kind: 'check' as const, suite })),
+    ...unitSuites(s, repoId).map((suite) => ({ name: suite.name, kind: 'unit' as const, suite })),
+    { name: ASSISTANT_PACK_CHECK_NAME, kind: 'pack' as const },
+  ].slice(0, 50);
+}
+
 /** The card a DevOps request was filed for: fields, project, repository and the latest comments (oldest first). */
 export async function devopsCardBrief(
   ctx: Ctx,
@@ -1075,10 +1544,20 @@ export async function devopsCardBrief(
 ): Promise<DevopsShift['card'] | undefined> {
   const card = await one(ctx.pool, 'SELECT * FROM cards WHERE id=$1 AND org_id=$2', [cardId, orgId]);
   if (!card) return undefined;
-  const project = await one(ctx.pool, 'SELECT key, name FROM projects WHERE id=$1', [card.project_id]);
+  // integration_tests: the restartable checks (repairChecksOf); nothing else of the project row reaches the brief
+  const project = await one(
+    ctx.pool,
+    'SELECT key, name, working_branch, integration_tests FROM projects WHERE id=$1',
+    [card.project_id],
+  );
   const repo = card.repo_id
-    ? await one(ctx.pool, 'SELECT name, remote_url_normalized FROM project_repos WHERE id=$1', [card.repo_id])
+    ? await one(
+        ctx.pool,
+        'SELECT name, remote_url_normalized, working_branch, project_path FROM project_repos WHERE id=$1',
+        [card.repo_id],
+      )
     : undefined;
+  const workingBranch = (repo?.working_branch ?? project?.working_branch) as string | null | undefined;
   const comments = await rows(
     ctx.pool,
     `SELECT m.kind, m.body, m.data, m.created_at, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
@@ -1086,21 +1565,11 @@ export async function devopsCardBrief(
       WHERE m.thread_id=$1 ORDER BY m.created_at DESC, m.event_seq DESC LIMIT 10`,
     [card.id],
   );
-  // Text from an inbound e-mail reaches the agent inside an untrusted block here too.
-  const mail = await one(
-    ctx.pool,
-    'SELECT untrusted_fields, untrusted_title FROM mail_threads WHERE card_id=$1 AND org_id=$2',
-    [card.id, orgId],
-  );
-  const hook = mail
-    ? undefined
-    : await one(ctx.pool, 'SELECT fields, title FROM card_untrusted WHERE card_id=$1 AND org_id=$2', [
-        card.id,
-        orgId,
-      ]);
-  const outsideFields = (mail ? mail.untrusted_fields : hook?.fields) ?? [];
-  const outsideTitle = Boolean(mail ? mail.untrusted_title : hook?.title);
-  const what = mail ? 'E-mail' : 'Webhook';
+  // Text from outside (e-mail, webhook, API key) reaches the agent inside an untrusted block here too.
+  const outside = await cardOutsideOf(ctx.pool, card.id, orgId);
+  const outsideFields = outside?.fields ?? [];
+  const outsideTitle = Boolean(outside?.title);
+  const what = outside?.label ?? (outside ? (outside.kind === 'webhook' ? 'Webhook' : 'E-mail') : 'Webhook');
   const fields = { ...((card.fields ?? {}) as Record<string, unknown>) };
   for (const key of outsideFields as string[]) {
     const v = fields[key];
@@ -1117,14 +1586,20 @@ export async function devopsCardBrief(
     fields,
     project: project ? { key: project.key, name: project.name } : undefined,
     repo: repo?.name,
+    ...(card.branch_name ? { branch: String(card.branch_name).slice(0, 300) } : {}),
+    ...(card.worktree_path ? { worktreePath: String(card.worktree_path).slice(0, 4000) } : {}),
     ...(repo?.remote_url_normalized ? { remoteUrlNormalized: repo.remote_url_normalized as string } : {}),
+    ...(workingBranch ? { workingBranch: String(workingBranch).slice(0, 200) } : {}),
+    ...(repo?.project_path ? { projectPath: String(repo.project_path).slice(0, 400) } : {}),
+    ...(card.repo_id && project ? { repairChecks: repairChecksOf(project, card.repo_id) } : {}),
     attachments: await briefAttachments(ctx.pool, card.id),
     comments: comments.reverse().map((m) => ({
       authorName: m.user_name ?? m.agent_name ?? 'system',
       kind: m.kind,
-      body: m.data?.source === 'email' ? renderUntrusted('E-mail reply', m.body) : m.body,
+      body: outsideLabelOf(m.data) ? renderUntrusted(outsideLabelOf(m.data) as string, m.body) : m.body,
       at: iso(m.created_at) as string,
     })),
+    commentsTotal: await threadTotalOf(ctx.pool, card.id),
   };
 }
 
@@ -1251,6 +1726,26 @@ async function mergeWaiver(ctx: Ctx, cardId: string | null): Promise<{ mergeAppr
   return projectWaivesMergeApproval(p) ? { mergeApprovalWaived: true } : {};
 }
 
+/** GWP-597: the repair action the requester named (stored valid; anything that no longer parses is dropped). */
+function repairOf(req: Row): { repair?: RepairRequest } {
+  if (!req.repair || !req.card_id) return {};
+  const r = RepairRequestSchema.safeParse(req.repair);
+  return r.success ? { repair: r.data } : {};
+}
+
+/**
+ * GWP-596: a request for the platform project (its card's project, or the project it names) carries the platform guard,
+ * whoever asked, so the DevOps prompt lists it.
+ */
+async function platformGuardOf(ctx: Ctx, req: Row): Promise<{ platformGuard?: true }> {
+  const card = req.card_id
+    ? await one(ctx.pool, 'SELECT project_id FROM cards WHERE id=$1', [req.card_id])
+    : undefined;
+  const projectId =
+    (card?.project_id as string | undefined) ?? ((req.context ?? {}) as { projectId?: string }).projectId;
+  return projectId && (await isPlatformProject(ctx.pool, projectId)) ? { platformGuard: true } : {};
+}
+
 /**
  * The card a conflict request (G-Q2) was filed for, with its branch: the only card branch the runner lets a DevOps shift
  * move (uat-runner-fixes-3 finding 2). Only for `origin = 'conflict'`, which only the server sets.
@@ -1303,14 +1798,16 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
 }
 
 /** The environment question behind a request (its `problem_key`, else the desk item it names), with the owner's answer. */
-async function environmentProblemBrief(
+export async function environmentProblemBrief(
   db: Queryable,
   req: Row,
 ): Promise<{ environmentProblem?: NonNullable<DevopsShift['environmentProblem']> }> {
   const deskItemId = (req.context as { deskItemId?: string } | null)?.deskItemId;
   const item = await one(
     db,
-    `SELECT title, status, answer, answered_at FROM desk_items
+    `SELECT title, status, answer, answered_at,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = desk_items.answered_by AND u.kind='operator') AS by_key
+       FROM desk_items
       WHERE org_id=$1 AND subkind=$2 AND (($3::text IS NOT NULL AND subject_key=$3) OR ($4::uuid IS NOT NULL AND id=$4))
       ORDER BY (status='open') DESC, created_at DESC LIMIT 1`,
     [req.org_id, DESK_SUBKIND.environmentProblem, req.problem_key ?? null, deskItemId ?? null],
@@ -1321,7 +1818,11 @@ async function environmentProblemBrief(
       question: String(item.title).slice(0, 4000),
       status: item.status,
       ...(item.status === 'answered'
-        ? { answer: String(item.answer ?? '').slice(0, 4000), answeredAt: iso(item.answered_at) as string }
+        ? {
+            answer: String(item.answer ?? '').slice(0, 4000),
+            answeredAt: iso(item.answered_at) as string,
+            ...(item.by_key === true ? { answeredByKey: true } : {}),
+          }
         : {}),
     },
   };
@@ -1499,12 +2000,15 @@ export async function buildDevopsShiftStart(
         id: req.requested_by_id,
         name: req.requested_by_name ?? undefined,
       },
+      ...(req.origin ? { origin: req.origin } : {}),
       card,
       workstationName: ws.name,
       ...(fromWorkstationOwner ? { fromWorkstationOwner: true } : {}),
       ...(orders.context.length ? { contextOrders: orders.context } : {}),
       access: DevOpsAccessSchema.parse(ws.devops_access ?? {}),
       ...(await mergeWaiver(ctx, req.card_id)),
+      ...(await platformGuardOf(ctx, req)),
+      ...repairOf(req),
       ...(await conflictCardOf(ctx, req)),
       ...(recheck ? { recheck } : {}),
       hygiene: req.hygiene ?? undefined,

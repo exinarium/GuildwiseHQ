@@ -13,7 +13,10 @@ export const CHAPTERS: NarratedChapter[] = [
     title: 'Your app: how to start it',
     banner: 'Your app',
     cues: [
-      { id: 'c1-a', text: 'Open Environments in the sidebar. Each project has its own page.' },
+      {
+        id: 'c1-a',
+        text: 'Open Environments from Settings, under More pages. Each project has its own page.',
+      },
       {
         id: 'c1-b',
         text: 'Your app says how to start the app. DevOps has looked at the project and has a suggestion. Review it.',

@@ -1,5 +1,6 @@
 import {
   type BrokenRepoReport,
+  type DiskStatusPayload,
   type HeldItem,
   type HelloLocal,
   type LocalStep,
@@ -44,8 +45,31 @@ export interface RunnerConn {
   enforcedMaxShifts?: number;
   enforcedSource?: ShiftLimitSource;
   enforcedAt?: Date;
+  /**
+   * Shift ids the last heartbeat listed (`activeShifts`; in memory only): a shift the server already ended can still
+   * hold a slot while the runner cleans it up, so the dispatcher counts it until a heartbeat no longer lists it.
+   */
+  reportedShifts?: string[];
+  reportedAt?: Date;
+  /**
+   * Last sign of life from this socket after its `hello` (epoch ms of `ctx.clock`; in memory only): any frame read from
+   * it or a WebSocket pong. Set when the frame is read, before its handler runs, so the reaper sees frames still waiting
+   * in the chain.
+   */
+  aliveAt?: number;
+  /** When this connection last wrote `workstations.last_seen_at` (epoch ms; in memory only). */
+  seenWrittenAt?: number;
+  /**
+   * The runner just answered `busy` with its capacity (epoch ms; in memory only): the dispatcher treats the workstation
+   * as full until a heartbeat shows a free slot, or until this time.
+   */
+  busyUntil?: number;
+  /** The last `disk.status` (`disk-guard:1`; in memory only). Absent: an older runner or no report yet (unknown, not low). */
+  disk?: DiskStatusPayload & { receivedAt: Date };
   /** The runner announced `shift-limit:2` in `hello` (it reports the limit it enforces). */
   reportsShiftLimit?: boolean;
+  /** The runner announced `reject-limit:1`: it names every limit refusal (`atLimit`). */
+  namesRejectLimits?: boolean;
   /** The runner announced `devops-state:1` in `hello`: it pushes `devops.state`, so a park resumes without a probe. */
   pushesDevopsState?: boolean;
   /**

@@ -1,0 +1,43 @@
+diff --git a/src/money/money.ts b/src/money/money.ts
+index abcf5b3..1ec6cf0 100644
+--- a/src/money/money.ts
++++ b/src/money/money.ts
+@@ -25,6 +25,13 @@ export function sum(items: readonly Money[], currency: Currency): Money {
+   return items.reduce((acc, m) => add(acc, m), money(0, currency));
+ }
+ 
++/** Splits an amount into `ways` equal shares, for example to split a bill between payers. */
++export function splitEvenly(total: Money, ways: number): Money[] {
++  if (!Number.isInteger(ways) || ways < 1) throw new RangeError('ways must be a whole number of at least 1');
++  const share = Math.floor(total.cents / ways);
++  return Array.from({ length: ways }, () => money(share, total.currency));
++}
++
+ export function formatMoney(m: Money): string {
+   const sign = m.cents < 0 ? '-' : '';
+   const abs = Math.abs(m.cents);
+diff --git a/test/money.test.ts b/test/money.test.ts
+index 68a4103..7591421 100644
+--- a/test/money.test.ts
++++ b/test/money.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { add, allocate, formatMoney, money, multiply, sum } from '../src/money/money.ts';
++import { add, allocate, formatMoney, money, multiply, splitEvenly, sum } from '../src/money/money.ts';
+ 
+ test('adds amounts of the same currency', () => {
+   assert.deepEqual(add(money(150, 'EUR'), money(250, 'EUR')), money(400, 'EUR'));
+@@ -19,6 +19,12 @@ test('sums a list, starting from zero', () => {
+   assert.equal(sum([money(100, 'USD'), money(5, 'USD')], 'USD').cents, 105);
+ });
+ 
++test('splits a bill into equal shares', () => {
++  assert.deepEqual(splitEvenly(money(900, 'EUR'), 3), [money(300, 'EUR'), money(300, 'EUR'), money(300, 'EUR')]);
++  assert.deepEqual(splitEvenly(money(450, 'USD'), 1), [money(450, 'USD')]);
++  assert.throws(() => splitEvenly(money(900, 'EUR'), 0), RangeError);
++});
++
+ test('formats amounts with symbol and thousands separator', () => {
+   assert.equal(formatMoney(money(123450, 'EUR')), '€1,234.50');
+   assert.equal(formatMoney(money(-5, 'USD')), '-$0.05');

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IntegrationKindId, IntegrationScope, IntegrationStatus } from '@aom/shared';
 import { MAIN_ACCOUNT } from '@aom/shared';
@@ -9,13 +9,16 @@ import {
   type LoginRuntime,
   type LoginRuntimeDef,
   loginDef,
+  setMainLoginDir,
   unregisterLoginAccount,
 } from '../adapters/login-accounts.ts';
+import { ensureCodexMainOwnedDir, keyEnding, runnerOwned, writeCodexFileStore } from './ai-connect.ts';
 import type { LoginSpec, ParseResult, Transcript } from './session.ts';
 import { findUrl } from './terminal.ts';
 import {
   type AdapterEnv,
   baseStatus,
+  errText,
   type IntegrationAdapter,
   type IntegrationFailure,
   type Outcome,
@@ -84,6 +87,16 @@ export function parseGeminiLogin(folder: string, def: LoginRuntimeDef) {
   };
 }
 
+/** The last 4 characters of the API key a Codex folder is signed in with (an `OPENAI_API_KEY` login), else undefined. */
+export function codexKeyEnding(folder: string): string | undefined {
+  try {
+    const j = JSON.parse(readFileSync(join(folder, 'auth.json'), 'utf8')) as { OPENAI_API_KEY?: unknown };
+    return typeof j.OPENAI_API_KEY === 'string' ? keyEnding(j.OPENAI_API_KEY) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The login registries and the programs, as the runner knows them. */
 export interface LoginRuntimeHandle {
   registry: import('../adapters/login-accounts.ts').LoginAccountRegistry;
@@ -130,10 +143,15 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
       return baseStatus(this.kind, instance, 'workstation', now, 'unavailable', {
         detail: `This runner cannot manage ${this.def.label} sign-ins: update it.`,
       });
-    if (!h.bin())
+    if (!h.bin()) {
+      const installable = this.def.runtime === 'codex' && instance === '' && !!this.env.installRuntime;
       return baseStatus(this.kind, instance, 'machine', now, 'unavailable', {
-        detail: `${this.def.label} is not installed on this workstation. Install it, then restart the runner.`,
+        detail: installable
+          ? `${this.def.label} is not installed on this workstation. Install it from here.`
+          : `${this.def.label} is not installed on this workstation. Install it, then restart the runner.`,
+        ...(installable ? { installable: true } : {}),
       });
+    }
     h.registry.poll();
     const a = this.account(instance);
     if (!a)
@@ -142,21 +160,108 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
       });
     const email = this.def.emailOf(a.folder);
     const login = a.auth.state;
-    if (login === 'none')
+    if (login === 'none') {
+      const found =
+        this.def.runtime === 'codex' && instance === ''
+          ? (await this.env.foundSignIns?.())?.codex
+          : undefined;
       return baseStatus(this.kind, instance, 'machine', now, 'not_connected', {
         method,
+        ...(instance === '' && this.env.runnerUserMode ? { signInMethod: method } : {}),
+        ...(found ? { found } : {}),
         detail: `Not signed in. Sign in from here, or run: ${a.terminalLogin()}`,
       });
+    }
     if (login === 'expired')
       return baseStatus(this.kind, instance, 'machine', now, 'expired', {
         method,
         ...(email ? { account: email } : {}),
         detail: 'The login of this account expired. Sign in again.',
       });
+    const ending = this.def.runtime === 'codex' ? codexKeyEnding(a.folder) : undefined;
     return baseStatus(this.kind, instance, 'machine', now, 'connected', {
-      method,
+      method: ending ? 'api_key' : method,
       ...(email ? { account: email } : {}),
+      ...(ending ? { keyEnding: ending } : {}),
     });
+  }
+
+  /**
+   * `current` mode, main Codex account: the main login must live in a folder the runner owns, never the user's own
+   * `~/.codex`. When it does not yet, the runner-owned `codex-main` folder is created and saved as `loginDir`. Returns the
+   * folder to log in to, or why not.
+   */
+  private mainLoginFolder(
+    h: LoginRuntimeHandle,
+  ): { ok: true; folder: string } | { ok: false; error: string } {
+    const current = h.registry.main.folder;
+    // no mode known (an older setup): the main login stays where it is, as before
+    const mode = this.env.runnerUserMode?.();
+    if (mode !== 'current' || runnerOwned(current, this.env.paths.root)) return { ok: true, folder: current };
+    try {
+      const dir = ensureCodexMainOwnedDir(this.env.paths.root);
+      setMainLoginDir(this.env.paths.config, 'codex', dir);
+      h.registry.refresh();
+      this.env.log?.info('codex main account: login moved to a runner-owned folder', { folder: dir });
+      return { ok: true, folder: dir };
+    } catch (err) {
+      return { ok: false, error: `The runner could not make its own Codex folder: ${errText(err)}` };
+    }
+  }
+
+  /** Installs Codex for the runner user (`runtime-install.ts`); the runner registers it at once. */
+  async install(): Promise<Outcome> {
+    if (this.def.runtime !== 'codex' || !this.env.installRuntime)
+      return { error: `This runner cannot install ${this.def.label} from the app.`, code: 'unsupported' };
+    const r = await this.env.installRuntime('codex');
+    if (!r.ok) return { error: r.reason, code: 'failed', status: await this.status('') };
+    await this.handle?.afterChange();
+    return this.status('');
+  }
+
+  /**
+   * `codex login --with-api-key` for the main account: the key goes on stdin only (never argv, never a long-lived env), in
+   * the runner's own Codex folder. Only the last 4 characters ever leave the runner.
+   */
+  async connect(instance: string, method: string, fields: Record<string, string>): Promise<Outcome> {
+    if (this.def.runtime !== 'codex' || method !== 'api_key')
+      return { error: 'This method cannot be connected from here.', code: 'unsupported' };
+    if (instance !== '')
+      return { error: 'An API key can be set for the main Codex account only.', code: 'unsupported' };
+    const key = fields.apiKey?.trim();
+    if (!key) return { error: 'Nothing was entered.', code: 'failed' };
+    const h = this.handle;
+    if (!h) return { error: `This runner cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
+    const bin = h.bin();
+    if (!bin)
+      return { error: `${this.def.label} is not installed on this workstation.`, code: 'unavailable' };
+    const where = this.mainLoginFolder(h);
+    if (!where.ok) return { error: where.error, code: 'failed' };
+    writeCodexFileStore(
+      where.folder,
+      runnerOwned(where.folder, this.env.paths.root) || this.isRunnerHome(where.folder),
+    );
+    const r = await this.env.exec.run(bin, ['login', '--with-api-key'], {
+      timeoutMs: 30_000,
+      input: `${key}\n`,
+      env: { CODEX_HOME: where.folder, OPENAI_API_KEY: '' },
+      cwd: this.env.sessionCwd,
+    });
+    h.registry.poll();
+    const account = this.account('');
+    if (r.exitCode !== 0 || !account?.hasLogin())
+      return {
+        error: 'Codex did not accept the key. Check that it is complete and not revoked.',
+        code: 'refused',
+      };
+    account.auth.markOk();
+    await h.afterChange();
+    return this.status('');
+  }
+
+  /** Dedicated mode: the runner user's own `~/.codex` is its own location. */
+  private isRunnerHome(folder: string): boolean {
+    return (this.env.runnerUserMode?.() ?? 'current') === 'dedicated' && folder.startsWith(this.env.home);
   }
 
   /** Re-reads the login files (no network call: a sign-in that works is what the files say). */
@@ -183,6 +288,14 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
         error: `${this.def.label} is not installed on this workstation. Install it, then restart the runner.`,
         code: 'unavailable',
       };
+    if (instance === '' && this.def.runtime === 'codex') {
+      const where = this.mainLoginFolder(h);
+      if (!where.ok) return { error: where.error, code: 'failed' };
+      writeCodexFileStore(
+        where.folder,
+        runnerOwned(where.folder, this.env.paths.root) || this.isRunnerHome(where.folder),
+      );
+    }
     let account = this.account(instance);
     if (!account && instance !== '') {
       const r = ensureLoginAccount(this.def, instance, {

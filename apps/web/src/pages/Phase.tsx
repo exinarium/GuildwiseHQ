@@ -1,4 +1,4 @@
-import type { FollowupSpec, PhaseDetailDto } from '@aom/shared';
+import { type FollowupSpec, freeShiftWaitSince, type PhaseDetailDto } from '@aom/shared';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useBoard } from '../api/queries/board.ts';
@@ -32,7 +32,7 @@ import { useExpertMode } from '../lib/expert-mode.ts';
 import { money } from '../lib/money.ts';
 import { OUTCOME_LABEL, PHASE_STATUS_LABEL, phaseTone, plainOutcomeLabel, specOf } from '../lib/phases.ts';
 import { useFollowupAvailability } from '../lib/projectWorkflow.ts';
-import { formatDateTime } from '../lib/time.ts';
+import { formatClockTime, formatDateTime } from '../lib/time.ts';
 
 /** One phase: its cards, follow-ups (editable until approved), the BA's reports and the thread of progress notes. */
 export function Phase() {
@@ -167,19 +167,7 @@ function PhaseView({ phase }: { phase: PhaseDetailDto }) {
           <p className="text-base whitespace-pre-wrap text-fg">{phase.resultsReport}</p>
         </Panel>
       )}
-      {phase.tasks.length > 0 && (
-        <Panel>
-          <h2 className="mb-2 text-lg font-semibold text-fg">BA tasks</h2>
-          <ul className="text-sm" data-testid="ba-tasks">
-            {phase.tasks.map((t) => (
-              <li key={t.id}>
-                {t.kind.replaceAll('_', ' ')}: {t.status}
-                {t.status === 'fallback' ? ' (the server wrote a template: no BA took it)' : ''}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
+      <PhaseTaskList tasks={phase.tasks} />
       <Thread threadId={phase.threadId} />
 
       <Dialog
@@ -410,6 +398,29 @@ function Followups({
           projectId={phase.projectId}
         />
       )}
+    </Panel>
+  );
+}
+
+/** The phase's BA tasks and their state; a queued one that waits for a free shift says so, and since when. */
+export function PhaseTaskList({ tasks }: { tasks: PhaseDetailDto['tasks'] }) {
+  if (tasks.length === 0) return null;
+  return (
+    <Panel>
+      <h2 className="mb-2 text-lg font-semibold text-fg">BA tasks</h2>
+      <ul className="text-sm" data-testid="ba-tasks">
+        {tasks.map((t) => (
+          <li key={t.id}>
+            {t.kind.replaceAll('_', ' ')}: {t.status}
+            {t.status === 'fallback' ? ' (the server wrote a template: no BA took it)' : ''}
+            {t.waitReason === 'shift_limit' && t.waitSince ? (
+              <span className="text-warning" data-testid="ba-task-wait">
+                {` (${freeShiftWaitSince(formatClockTime(t.waitSince))})`}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
     </Panel>
   );
 }

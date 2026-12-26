@@ -1,8 +1,10 @@
-import { createHash } from 'node:crypto';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -10,18 +12,27 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
+  AGENT_TEST_RUN_CAPABILITY,
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  BOOTSTRAP_CAPABILITY,
   type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
+  type CardRebuildPayload,
+  type CardRebuildResult,
+  type CardRestackPayload,
+  type CardRestackResult,
   CEO_DIAGNOSTICS_CAPABILITY,
   CEO_FULL_POWER_CAPABILITY,
+  CEO_READ_BOX_CAPABILITY,
   CHAT_ACCOUNTS_CAPABILITY,
+  CHAT_ACTIVITY_CAPABILITY,
   CHAT_ACTIVITY_FEATURE,
+  CHAT_PROFILE_FEATURE,
   CHECKS_CAPABILITY,
   CHECKS_POLICY_CAPABILITY,
   CI_CHECKS_CAPABILITY,
@@ -32,6 +43,8 @@ import {
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
+  CONSULT_CHAIN_CAPABILITY,
+  COPY_ADDRESS_CAPABILITY,
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
@@ -43,6 +56,7 @@ import {
   DEPLOY_OWN_SCRIPT_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DESIGN_REVIEW_CAPABILITY,
   DEVOPS_PARK_FEATURE,
   DEVOPS_RECHECK_AFTER_MS,
   DEVOPS_RECHECK_EVERY_MS,
@@ -52,19 +66,40 @@ import {
   DeployExecPayloadSchema,
   type DeployExecResult,
   DevopsApprovalDataSchema,
+  type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
+  DISK_GUARD_CAPABILITY,
+  DISK_GUARD_FEATURE,
+  type DiskLimitsWire,
   defaultHost,
+  devopsPrepInBox,
+  devopsRuntimeProblem,
+  devopsScanInBox,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
+  GIB,
   HELD_DENY_CAPABILITY,
+  HOUSEKEEPING_CAPABILITY,
   INTEGRATIONS_VERSION,
+  INVOLVEMENT_CHOICE_FEATURE,
+  type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
+  LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
+  MAIN_ACCOUNT,
+  MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
+  MERGE_CHECK_CAPABILITY,
+  MERGE_CHECK_LAND_CAPABILITY,
+  type MergeCheckLandPayload,
+  type MergeCheckLandResult,
   normalizeRemoteUrl,
+  OFFICE_ONLY_CAPABILITY,
+  OFFICE_ONLY_ERROR,
+  officeRefusal,
   PACK_AUTHORING_CAPABILITY,
   PACK_CREDENTIALS_BOUND_CAPABILITY,
   PACK_SCRIPT_GATE_CAPABILITY,
@@ -79,17 +114,27 @@ import {
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
+  PR_LIST_CAPABILITY_2,
   PR_NOTICE_CAPABILITY,
   PR_REVIEW_CAPABILITY,
+  PR_REVIEW_FOLLOWUP_CAPABILITY,
+  PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PR_REVIEW_RANGE_CAPABILITY,
+  PR_REVIEW_SETTINGS_CAPABILITY,
+  PREFLIGHT_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
+  PROJECT_PLAN_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
   PROVIDER_KEYS_BOUND_CAPABILITY,
   PROVIDER_KEYS_CAPABILITY,
   type ProviderAccountPromoteResult,
   QUESTION_CONTINUE_CAPABILITY,
   READONLY_DESIGN_CAPABILITY,
+  RECIPE_FILES_CAPABILITY,
+  REJECT_LIMIT_CAPABILITY,
   RELAY_FEATURE,
+  RELAY_FORGE_HINT_FEATURE,
   RELEASE_DOCS_PREP_ASSISTANT_PACK_CAPABILITY,
   RELEASE_DOCS_PREP_CAPABILITY,
   RELEASE_DOCS_PREP_CHANGELOG_CAPABILITY,
@@ -99,7 +144,9 @@ import {
   RELEASE_PUBLISH_CAPABILITY,
   RELEASE_REF_CLEANUP_CAPABILITY,
   RELEASE_SHIP_CAPABILITY,
+  REPAIR_FEATURE,
   REPLAY_CAPABILITY,
+  REPO_INSPECT_CAPABILITY,
   type ReleasePreparePayload,
   ReleaseSignPayloadSchema,
   type RepoInitialCommitPayload,
@@ -111,11 +158,14 @@ import {
   RUN_USAGE_FEATURE,
   RUNNER_PIN_CAPABILITY,
   RUNNER_UPDATE_CHECK_CAPABILITY,
+  RUNTIME_GUARANTEES,
   type RunnerCommandName,
   type RunnerDiagnosticsResult,
   type RunnerUpdateCheckResult,
   type RunnerUpdateState,
+  type RuntimeEnvironment,
   type RuntimeInfo,
+  SAFETY_STATE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
@@ -127,22 +177,30 @@ import {
   type ShiftLimitSource,
   SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
+  STACK_CAPABILITY,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
+  type Starter,
+  SUITE_JOB_CAPABILITY,
+  SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
+  signOffFor,
+  TOOL_MANAGER_CAPABILITY,
+  TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  VAULT_REMOVE_CAPABILITY,
   type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
-import { ClaudeAccountRegistry } from './adapters/claude-accounts.ts';
+import { ClaudeAccountRegistry, recheckMainUsage } from './adapters/claude-accounts.ts';
 import { probeClaudeLogin } from './adapters/claude-auth.ts';
 import { sweepVertexKeys } from './adapters/claude-backend.ts';
 import { ClaudeCodeAdapter, realClaudeBlocked } from './adapters/claude-code.ts';
 import { recoverClaudeMainSwap, swapClaudeMain } from './adapters/claude-main-swap.ts';
-import { sweepSessionSettings } from './adapters/claude-session-settings.ts';
+import { isLiveSessionDir, sweepSessionSettings } from './adapters/claude-session-settings.ts';
 import { formatLimitTime } from './adapters/claude-usage-limit.ts';
 import { codexMainFolder, detectCodex } from './adapters/codex.ts';
 import { detectGemini, geminiMainFolder } from './adapters/gemini.ts';
@@ -154,17 +212,26 @@ import {
 } from './adapters/login-accounts.ts';
 import { buildAdapters } from './adapters/registry.ts';
 import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
+import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
 import type { RuntimeAdapter } from './adapters/types.ts';
 import { appTokenProbe, checkAppAccess } from './apps/access-check.ts';
 import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
+import { BootstrapExecutor, toolReportsById } from './bootstrap/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
+import { FirstToolCheck } from './box/first-tool-check.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
-import { configureDevopsWritten, grantFolders, inGrantFolder } from './box/grant-record.ts';
+import {
+  configureDevopsWritten,
+  devopsWrittenFolderOf,
+  grantFolders,
+  inGrantFolder,
+} from './box/grant-record.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
+import { RestorePoints } from './box/restore-points.ts';
 import {
   dockerApi,
   downTestServices,
@@ -182,6 +249,7 @@ import {
   depsBoxPlan,
   type GuardRoots,
   guardRoots,
+  liveToolchainWriters,
   type RootStatus,
   recipeBoxPlan,
   refusedCode,
@@ -189,15 +257,24 @@ import {
   TreePins,
   toolBoxExecutor,
   toolchainWriteDir,
+  withNoToolchainWriter,
 } from './box/tool-box.ts';
+import { MacBoxStart, probeMacBrowserBox } from './browser/mac-box.ts';
+import { BrowserService } from './browser/service.ts';
+import { browserBoxTools, browserToolStatus, resolveRunnerBrowser, seatbeltBox } from './browser/status.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
+import { AgentTestRuns } from './checks/agent-test-run.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
 import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
+import { prepareAdapter } from './checks/prepare-adapter.ts';
+import { capture } from './checks/run.ts';
+import { SuiteJobs } from './checks/suite-jobs.ts';
 import { CiExecutor } from './ci/executor.ts';
+import { collectHostedForShift } from './ci/hosted-collect.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
 import {
@@ -208,7 +285,14 @@ import {
   ciSecretReleaseOf,
   ciSecretSameSlot,
 } from './ci/secrets.ts';
-import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
+import {
+  browserMcpIgnored,
+  browserMcpWanted,
+  CodexRuntimeConfigSchema,
+  loadConfig,
+  type RunnerConfig,
+  saveConfig,
+} from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
@@ -226,15 +310,35 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import { redactCommand } from './devops/guard.ts';
+import { setOwnerSignInDirs } from './devops/home-secrets.ts';
+import {
+  appendHousekeepingAudit,
+  Housekeeping,
+  localSweepAuditRecord,
+  removalBusyPaths,
+} from './devops/housekeeping.ts';
+import {
+  describeCacheRemovals,
+  type JobCacheResult,
+  newSkips,
+  sweepJobCaches,
+} from './devops/job-home-caches.ts';
+import { pruneBackups } from './devops/repair/backup.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
   describeRemovals,
   sweepDevopsFolders,
 } from './devops/request-folders.ts';
-import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
+import { boxRefusal, type DevopsMode, outsideWay, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
+import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backend-cli.ts';
+import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
+import { realDoctorProbes } from './doctor/probes.ts';
+import { PreflightReporter } from './doctor/reporter.ts';
+import { buildReport, evaluateDoctor } from './doctor/run.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
 import { JiraCredentialStore, jiraFile, resolveJira } from './external/jira-store.ts';
@@ -253,6 +357,7 @@ import {
 import { appRepos } from './forge/app-repos.ts';
 import { LiveOnce, postCommitStatus } from './forge/commit-status.ts';
 import { recheckFile, touchRecheck } from './forge/connect.ts';
+import { accessFacts, applyAccessChange, fileAccessStore } from './forge/github-access.ts';
 import {
   branchRulesFor,
   FileStatusTokenStore,
@@ -263,26 +368,48 @@ import {
   gitConnections,
 } from './forge/index.ts';
 import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
+import { ensurePrivateGh, privateGhPaths } from './forge/private-gh.ts';
+import { bindRepoLimit, boundCommitAs } from './forge/repo-limit.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
 import { BranchMoves, recordBranchMove, setBranchMoves } from './git/branch-moves.ts';
 import { readCiSources } from './git/ci-sources.ts';
-import { type CompletionInput, executeCompletion } from './git/completion.ts';
+import { type CompletionInput, executeCompletion, landChain } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
+import {
+  branchMoveLine,
+  git,
+  originAuth,
+  originTip,
+  setBranchMoveLog,
+  setBranchMoveRecorder,
+  setEmptyRefLog,
+} from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
   appIdentityWire,
+  boundPostAsFor,
   NO_IDENTITY_WIRE,
   resolveCommitIdentity,
+  setGitHubIdentity,
 } from './git/identity.ts';
+import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
-import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import {
+  recoverActiveClones,
+  rekeyWorktreeRecords,
+  seedOnce,
+  setTipStore,
+  TipStore,
+  tipStore,
+} from './git/pushable-tips.ts';
+import { rebuildWithout } from './git/rebuild.ts';
+import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
 import { readReleaseFacts } from './git/release-facts.ts';
@@ -290,6 +417,7 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { restackCard } from './git/restack.ts';
 import { sweepThenScan } from './git/sandbox-leftovers.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
@@ -297,16 +425,36 @@ import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
+import {
+  DEFAULT_DISK_STOP_BYTES,
+  DEFAULT_DISK_WARN_BYTES,
+  DISK_READ_INTERVAL_MS,
+  measureDiskUsage,
+  validateDiskLimits,
+} from './health/disk.ts';
+import { DiskGuard, type ResolvedDiskLimits } from './health/disk-guard.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
+import {
+  detectOwnSignIns,
+  FOUND_HINT_FILE,
+  type FoundSignIns,
+  readFoundHint,
+} from './integrations/ai-found.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
 import { type AdapterEnv, type IntegrationAdapter, IntegrationService } from './integrations/index.ts';
 import { IntegrationPoller } from './integrations/poll.ts';
 import type { LoginSpawner } from './integrations/pty.ts';
+import { type InstallResult, installRuntime } from './integrations/runtime-install.ts';
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import { BenchmarkService } from './maintenance/benchmark.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
+import { MaintenanceService, type OutsideRunWrites } from './maintenance/handler.ts';
+import { logMaintenance, type MaintenanceLogEvent } from './maintenance/log.ts';
+import { maintenanceNoteSection } from './maintenance/words.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -314,16 +462,27 @@ import {
   type PluginMcpServer,
   reportOf,
 } from './mcp/plugins.ts';
+import { MergeCheckClient } from './merge-check/client.ts';
+import { cloneTreeOf, MergeCheckCommands } from './merge-check/command.ts';
+import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
-import { type RunnerPaths, runnerPaths } from './paths.ts';
+import { type RunnerPaths, resolveDataDir, runnerPaths } from './paths.ts';
+import { PlanRuns } from './plan/plan.ts';
 import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { DeployTargetsSeen } from './policy/deploy-targets-seen.ts';
-import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
+import {
+  boxBrokenText,
+  devopsOuterProblem,
+  devopsRouteProblem,
+  devopsShiftInput,
+  isRequestShift,
+  routeDevopsShift,
+} from './policy/devops-route.ts';
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
 import {
@@ -343,6 +502,14 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import { type MaintenanceKind, maintenanceRefusal } from './policy/maintenance.ts';
+import {
+  MAINTENANCE_LOG_CURSOR,
+  pendingMaintenanceLog,
+  recordMaintenanceAction,
+  serverTakesMaintenance,
+  withMaintenanceState,
+} from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
@@ -351,15 +518,23 @@ import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
+import { githubWebhookHandler, readGithubWebhookSecret } from './relay/github.ts';
 import { noopIntake, whatsAppHandler } from './relay/whatsapp/handler.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
+import { RepoInspector } from './repo/inspect.ts';
+import { LocalRepoCreator } from './repo/local.ts';
+import { RepoMover } from './repo/move.ts';
+import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
+import { sweepCheckoutRoots } from './review/benchmark-checkouts.ts';
+import { liveBenchmarkLeases, sweepBenchmarkLeases, sweepDeadLeaseAgents } from './review/benchmark-lease.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
+import { CopyDialer } from './runs/copy-dial.ts';
 import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
@@ -374,12 +549,27 @@ import {
   wipeAgent,
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
+import { scratchGitStepKey } from './sandbox/scratch-git.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
+import { WriteLimitReport } from './sandbox/write-limit-report.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
+import { redactSecrets } from './secrets/redact.ts';
 import { TargetSecrets } from './secrets/targets.ts';
-import { sweepSessionEnvFiles } from './session/shift-credential.ts';
+import { isLiveSessionEnv, sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
+import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
+import { readAllOffers } from './setup/offers.ts';
+import {
+  applySafetyChange,
+  SafetyChangeRefused,
+  SafetyChangeStale,
+  type SafetyInputs,
+  safetyHash,
+} from './setup/safety-apply.ts';
+import { safetyState } from './setup/safety-rows.ts';
+import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
@@ -388,7 +578,7 @@ import {
   ShiftSupervisor,
   type SupervisorDeps,
 } from './shifts/supervisor.ts';
-import { writeShims } from './shims.ts';
+import { selfCommand, writeShims } from './shims.ts';
 import { insideRoot, type PrepareExec, prepareRelease, RELEASE_PREP_DIR } from './signing/release-prepare.ts';
 import {
   ArtefactIndex,
@@ -398,6 +588,9 @@ import {
 } from './signing/release-sign.ts';
 import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
+import { InstalledStore } from './toolbox/installed.ts';
+import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
+import { identifyStarters, viewOf } from './toolchain/detect.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
 import {
   CHANGED_SINCE_APPROVAL,
@@ -414,6 +607,7 @@ import {
   withEnsureLock,
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
+import { inspectRepository } from './toolchain/inspect.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
@@ -423,19 +617,23 @@ import {
   playwrightBrowsersPath,
   runnerChromiumStatus,
 } from './toolchain/playwright.ts';
-import { prepareWorktree } from './toolchain/prepare-worktree.ts';
+import { repairVulnerablePnpm } from './toolchain/pnpm.ts';
+import { prepareWorktree, prepNote } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
+import { createStarter } from './toolchain/starter-run.ts';
 import type { Platform } from './toolchain/types.ts';
 import {
   accountHome,
   createUserInstaller,
   installerExecutor,
   toolchainsRoot,
+  type UserInstaller,
 } from './toolchain/user-install.ts';
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { audit } from './window/audit.ts';
+import { LocalPasskeyStore } from './window/local-passkeys.ts';
 import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
@@ -489,6 +687,8 @@ export interface RunnerOptions {
   probeTarget?: (url: string) => Promise<string | null>;
   /** Test hook: how a new card worktree is prepared (default: `prepareWorktree`, submodules and dependencies). */
   prepareWorktree?: SupervisorDeps['prepareWorktree'];
+  /** Test hook: how the worktree is built for E2E before a Test shift. */
+  ensureWorktreeBuild?: SupervisorDeps['ensureWorktreeBuild'];
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default 13 min). */
@@ -590,6 +790,8 @@ export interface RunnerOptions {
   roleSmoke?: boolean;
   /** Install the verified shared browser in the background at start when it is missing. Default on, off under tests. */
   pdfRepair?: boolean;
+  /** Replace a vulnerable pnpm in the tool folder at start and hourly while it stays. Default on, off under tests. */
+  pnpmRepair?: boolean;
   /** Test seam: the PDF renderer (default: chromiumPdfRenderer on the shared verified browser). */
   pdfRenderer?: PdfRenderer;
   /** Test seam: replaces the start-up repair's ensure call (default: env.ensure of the Playwright Chromium tool). */
@@ -625,6 +827,19 @@ interface EnsureEnvOpts {
   depsAllowed?: (remoteUrlNormalized: string) => boolean;
 }
 
+/** A shift or chat start as the safety-box checks read it. */
+type BoxMsg = { agent: { runtime: string; model?: string }; orgId?: string; account?: unknown };
+
+/** GWP-443: the agent a box is judged for (its model picks the credential the box's model proxy carries). */
+export function boxAgentOf(msg: BoxMsg): { model: string; orgId?: string; account?: string } | undefined {
+  if (typeof msg.agent.model !== 'string') return undefined;
+  return {
+    model: msg.agent.model,
+    ...(msg.orgId ? { orgId: msg.orgId } : {}),
+    ...(typeof msg.account === 'string' ? { account: msg.account } : {}),
+  };
+}
+
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
 export class Runner {
   readonly paths: RunnerPaths;
@@ -643,7 +858,11 @@ export class Runner {
   private readonly outboundDelivery: OutboundDelivery;
   private readonly journeyWebhook: JourneyWebhookCaller;
   readonly repoCreator: RepoCreator;
+  readonly localRepoCreator: LocalRepoCreator;
+  readonly bootstrap: BootstrapExecutor;
+  readonly repoMover: RepoMover;
   readonly repoCloner: RepoCloner;
+  readonly repoInspector: RepoInspector;
   /** The project graph: indexes repositories into the project vault and answers `aom graph` (docs/design/project-graphs.md). */
   readonly graph: GraphService;
   private readonly repoAccess: RepoAccessUpdater;
@@ -653,6 +872,8 @@ export class Runner {
   readonly reviewerTokens: FileReviewerTokenStore;
   /** `pr_review.run` / `pr_review.post`: the first reviewer of a PR-only repository. */
   private readonly prReviews: PrReviewCommands;
+  /** `project.plan`: Ada drafts a project plan on this computer. */
+  private readonly plans: PlanRuns;
   private readonly packCredentials: PackCredentialStore;
   /** Test accounts for deploy targets (docs/design/run-and-integration-tests.md D11): ciphertext only on disk. */
   readonly targetSecrets: TargetSecrets;
@@ -664,6 +885,12 @@ export class Runner {
   readonly ciExec: CiExecutor;
   /** The full unit suites after a merge (`postmerge.run`): one at a time, waits while busy, never holds a restart. */
   readonly postMerge: PostMergeRuns;
+  /** An agent's named test files through the merge-check service (`testrun.request`). */
+  readonly agentTestRuns: AgentTestRuns;
+  /** The merge-check queue's jobs (`mergecheck.run`, `mergecheck.cancel`) in this workstation's merge-check service. */
+  readonly mergeChecks: MergeCheckCommands;
+  /** A regression's whole end-to-end suite in batches (`suite.run`): one at a time, outside the agent sandbox. */
+  readonly suiteJobs: SuiteJobs;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
   readonly deployKeys: DeployKeys;
   readonly deployConnector: DeployConnector;
@@ -673,17 +900,22 @@ export class Runner {
   readonly integrations: IntegrationService;
   readonly storage: StorageService;
   private readonly pdf: PdfRenderer;
+  /** The runner's browser tool (`aom browser`) for browser roles' card shifts. */
+  private readonly browser: BrowserService;
   private pdfRepairRun?: { abort: AbortController; done: Promise<void> };
   readonly claudeStore: ClaudeCredentialStore;
   /** Tools agents may use: detected, configured and registered by the DevOps engineer (`aom toolchain`). */
   readonly toolchains: ToolchainRegistry;
   /** Run a branch (#58): detached run worktrees, setup steps and supervised services. */
   readonly runs: RunManager;
+  /** Owner-only addresses: pipes from the server to the local port of a running copy. */
+  private readonly copyDialer: CopyDialer;
   private readonly exec: Executor;
   /** Release prep's sandbox probe (bubblewrap is tried once per process). */
   private readonly docsPrepLauncher = new ServiceLauncher();
   /** Keeps each repository's local working branch in step with origin (fetch, fast-forward when safe, report). */
   readonly sync: SyncService;
+  private housekeepingRun: Housekeeping | null = null;
   private readonly log: Logger;
   /** Inbound webhook relay: hands each relayed provider request to the handler of its kind. */
   private readonly relay: RelayDispatcher;
@@ -698,6 +930,8 @@ export class Runner {
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
   private lastRuntimes: string | undefined;
+  /** Whether each runtime's write limit for path-limited edit was proven here: probed in the background, reported with the runtimes. */
+  private readonly writeLimits = new WriteLimitReport();
   /** The plugin MCP servers last reported, to send a new report only on change. */
   private lastMcp: string | undefined;
   private lastToolchains: string | undefined;
@@ -719,6 +953,8 @@ export class Runner {
   }
   private readonly lastAuthProbe = new Map<string, number>();
   private readonly lastUsageProbe = new Map<string, number>();
+  /** A usage check after a new main sign-in is running (a probe can take two minutes; the timer fires every minute). */
+  private mainRecheck = false;
 
   /** Drops a queued, unacknowledged final run.status of this environment (superseded or revived). */
   private dropRunStatus(envId: string): void {
@@ -731,8 +967,10 @@ export class Runner {
   private readonly sweepQueries = new Map<string, (live: string[]) => void>();
   private startupSweepDone = false;
   private sweeping: Promise<WorktreeSweepResult> | null = null;
-  private devopsSweeping: Promise<DevopsSweepResult> | null = null;
+  private devopsSweeping: Promise<DevopsSweepResult & { caches?: JobCacheResult }> | null = null;
   private timers: NodeJS.Timeout[] = [];
+  /** Settings "Is everything working?": the doctor's records, a minute after welcome and every six hours. */
+  private readonly preflight: PreflightReporter;
   /** The machine seam of the git-host adapters (GitHub via gh, GitLab/Azure/Bitbucket over REST). */
   readonly forgeEnv: ForgeEnv;
   private readonly agentGit: AgentGit;
@@ -787,6 +1025,8 @@ export class Runner {
   private sentInstall: boolean | undefined;
   /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
   private sentDevopsState: string | undefined;
+  /** A6: the last `safety.state` sent on this connection (serialised). */
+  private sentSafetyState: string | undefined;
   private readonly devopsOrgsSeen = new Set<string>();
   private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
   private devopsWasBlocked = new Set<string>();
@@ -828,6 +1068,14 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    this.preflight = new PreflightReporter({
+      evaluate: async () =>
+        buildReport(
+          await evaluateDoctor(realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] })),
+        ),
+      send: (report) => this.client.send('preflight.report', report),
+      log: this.log,
+    });
     this.readiness = new ReadinessLog(this.paths.readiness);
     // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
     configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
@@ -837,13 +1085,25 @@ export class Runner {
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
     // D1: the runner's private merge repositories (the only place it merges and pushes from)
     setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
+    // GWP-247: where the team may work on GitHub (kept on this computer) and the runner's own gh
+    bindRepoLimit(
+      fileAccessStore(this.paths.root),
+      hostname(),
+      privateGhPaths(this.paths.root),
+      process.env.VITEST ? undefined : selfCommand('aom-runner'),
+    );
+    setGitHubIdentity(() => boundCommitAs());
     // the merge repository's ssh command (lazy: forgeEnv is assigned further down)
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // GWP-480: every empty ref file removed before a fetch is a WARN line (repository, ref path, reason)
+    setEmptyRefLog((line) => this.log.warn(line));
     // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
     setBranchMoves(BranchMoves.forRoot(this.paths.root));
     setBranchMoveRecorder(recordBranchMove);
+    // GWP-358: the runner's own ref changes are journaled (git's reference-transaction hook, runner git only)
+    setRefJournal(RefJournal.forRoot(this.paths.root));
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??
@@ -885,6 +1145,10 @@ export class Runner {
       onTick: () => {
         this.reportInstallChoice();
         this.reportDevopsState();
+        this.reportSafetyState();
+        this.reportMaintenanceLog();
+        // D5: a switch-off stops a running benchmark at once, with or without a server
+        this.maintenanceSvc?.enforceGrant();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -907,6 +1171,17 @@ export class Runner {
     const sinkDir = opts.config.relay.sinkDir ?? join(this.paths.relay, 'inbox');
     const relaySink = new FileRelaySink(sinkDir);
     this.relay.register('generic', genericHandler(relaySink));
+    const githubSecrets = join(this.paths.secrets, 'relay-github.json');
+    this.relay.register(
+      'github_webhook',
+      githubWebhookHandler({
+        secretFor: (id) => readGithubWebhookSecret(githubSecrets, id),
+        send: (hint) => {
+          // an older server does not take the hint: its 5-minute poll still picks the pull request up
+          if (this.serverFeatures.has(RELAY_FORGE_HINT_FEATURE)) this.client.send('relay.forge_hint', hint);
+        },
+      }),
+    );
     this.outbox = new Outbox(this.paths.outbox);
     this.serverHttp = new ServerHttp({
       base: () => opts.config.serverUrl,
@@ -1011,6 +1286,12 @@ export class Runner {
       accounts: () => this.freshConfig().runtimes.gemini?.accounts ?? [],
       mainFolder: () => geminiMainFolder(this.freshConfig().runtimes.gemini, homedir()),
     });
+    // every owner-chosen account folder joins the one secret list (deny lists, Mac profiles, DevOps guard)
+    setOwnerSignInDirs(() => [
+      ...this.claudeAccounts.list().flatMap((a) => (a.configDir ? [a.configDir] : [])),
+      ...this.codexAccounts.list().map((a) => a.folder),
+      ...this.geminiAccounts.list().map((a) => a.folder),
+    ]);
     this.adapters =
       opts.adapters ??
       buildAdapters(
@@ -1027,6 +1308,8 @@ export class Runner {
         },
         { codex: this.codexAccounts, gemini: this.geminiAccounts },
       );
+    for (const line of browserMcpIgnored(opts.config.browserMcp, this.adapters)) this.log.warn(line);
+    this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
       adapters: this.adapters,
@@ -1066,6 +1349,32 @@ export class Runner {
             ? null
             : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
       });
+    const browserBox = browserBoxTools();
+    // macOS: the box denies the account home and the runner data folder (agent folders are added per shift)
+    const macBox = { home: accountHome(), deny: [this.paths.root] };
+    // the start probe, once per Chromium build and again after a backoff when it failed; pending counts as ready
+    const macStart = new MacBoxStart(
+      (exe) => probeMacBrowserBox(exe, macBox),
+      (reason) => this.log.warn(`browser: the macOS browser box did not start: ${reason}`),
+    );
+    this.browser = new BrowserService({
+      status: () => {
+        const build = resolveRunnerBrowser({
+          toolchainsRoot: tcRoot,
+          untrusted: () =>
+            this.sharedBrowsersUsable(tcRoot)
+              ? null
+              : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+        });
+        if (!browserBox.ok || !seatbeltBox(browserBox.tools)) return browserToolStatus(build, browserBox);
+        const boxStart = build.ready ? macStart.check(build.executablePath) : macStart.current();
+        return browserToolStatus(build, browserBox, boxStart);
+      },
+      log: this.log,
+      macBox,
+      // a failed launch is shown until a launch or a new probe (at the next status) starts the box again
+      onBoxStart: (s) => macStart.launched(s),
+    });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,
       spoolDir: join(this.paths.root, 'tmp', 'storage'),
@@ -1205,9 +1514,19 @@ export class Runner {
       this.reportToolchains(false);
       this.askToolchainPins();
     };
+    this.copyDialer = new CopyDialer({
+      ports: (envId) => this.runs.testPorts(envId),
+      serverUrl: () => this.freshConfig().serverUrl,
+      token: () => this.freshConfig().runnerToken,
+      failed: (dialId, reason) => void this.client.send('copy.dial.failed', { dialId, reason }),
+      log: this.log,
+    });
     this.runs = new RunManager({
       paths: this.paths,
       localDockerOff: () => localRunDockerOff(this.authority.policy()),
+      // GWP-277: the same daemon and instance label as the DevOps gate; the stop removes the environment's containers
+      docker: () => this.containerTarget(),
+      activeRequest: (id) => this.supervisor?.activeRequestIds().has(id) ?? true,
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),
@@ -1242,11 +1561,22 @@ export class Runner {
       ...(opts.runTiming ? { timing: opts.runTiming } : {}),
     });
     this.supervisor = new ShiftSupervisor({
+      diskHold: () => this.diskGuard.startHold(),
+      diskHoldReason: () => (this.serverFeatures.has(DISK_GUARD_FEATURE) ? 'busy' : 'worktree_failed'),
+      hostedCi: async (i) =>
+        collectHostedForShift(this.forgeEnv, {
+          remoteUrl: (await this.findRepo(i.remoteUrlNormalized))?.remoteUrl,
+          commit: i.commit,
+          worktree: i.worktree,
+          onlyFiles: i.onlyFiles,
+        }),
       onDevopsApproval: (msg, data, mode) => {
         this.noteDevopsApproval(msg, data);
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      browser: this.browser,
+      browserMcpWanted: (runtime, model) => browserMcpWanted(this.freshConfig().browserMcp, runtime, model),
       onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
@@ -1265,6 +1595,9 @@ export class Runner {
           match: ['folder', folder],
           shiftId,
         }),
+      onScratchGitContent: (agentId, path, summary) =>
+        this.approvals.needStep({ key: scratchGitStepKey(agentId, path), kind: 'scratch.git', summary }),
+      onScratchGitGone: (agentId, path) => this.approvals.clearStep(scratchGitStepKey(agentId, path)),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();
@@ -1285,6 +1618,14 @@ export class Runner {
           .filter((r) => r.kind === 'devops.task')
           .map((r) => (r.replay.body as { devops?: { requestId?: string } } | undefined)?.devops?.requestId)
           .filter((x): x is string => typeof x === 'string'),
+      // the maintenance permission: read from the policy on every call (switching off is seen by the next check)
+      maintenanceAllowed: (orgId, kind) => this.authority.maintenanceAllowed?.(orgId, kind) === true,
+      maintenanceRefusal: (orgId, kind) =>
+        this.authority.maintenanceRefusal
+          ? this.authority.maintenanceRefusal(orgId, kind)
+          : 'the maintenance permission is off for this organization on this computer',
+      serverTakesMaintenance: () => serverTakesMaintenance(this.serverFeatures),
+      serverTakesRepair: () => this.serverFeatures.has(REPAIR_FEATURE),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
@@ -1313,7 +1654,19 @@ export class Runner {
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
-      recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
+      recipeSave: (shiftId, params, maintenance) => this.delivery.save(shiftId, params, maintenance),
+      maintenance: {
+        ...this.maintenanceDeps(),
+        allowed: (orgId, method) => this.maintenance().allowed(orgId, method),
+        handle: (s, method, params) => this.maintenance().handle(s, method, params),
+        recordOutsideRun: (run) => this.recordMaintenancePoints(run),
+        endOutsideRun: (shiftId) => this.maintenance().endOutsideRun(shiftId),
+        noteSection: (orgId) =>
+          this.authority.maintenanceAllowed?.(orgId, 'review.benchmark.main_signin') ||
+          this.authority.maintenanceAllowed?.(orgId, 'tool.folder.restore')
+            ? maintenanceNoteSection('this organization')
+            : null,
+      },
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
       // the pinned-key list (trust/) is never written by a shift: only the owner changes it
       writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
@@ -1341,9 +1694,12 @@ export class Runner {
       envChecker: opts.envChecker,
       ...(opts.probeTarget ? { probeTarget: opts.probeTarget } : {}),
       ...(opts.prepareWorktree ? { prepareWorktree: opts.prepareWorktree } : {}),
+      ...(opts.ensureWorktreeBuild ? { ensureWorktreeBuild: opts.ensureWorktreeBuild } : {}),
       ...(opts.checksBudgetMs ? { checksBudgetMs: opts.checksBudgetMs } : {}),
       ...(opts.conflictSubmitWaitMs ? { conflictSubmitWaitMs: opts.conflictSubmitWaitMs } : {}),
       checksConcurrency: () => opts.config.handoffChecksConcurrency,
+      overloadFactor: () => opts.config.handoffOverloadFactor,
+      overloadWaitMaxMin: () => opts.config.handoffOverloadWaitMin,
       ...(opts.handoffCallWaitMs ? { handoffCallWaitMs: opts.handoffCallWaitMs } : {}),
       ...(opts.initWorktreeSubmodules ? { initWorktreeSubmodules: opts.initWorktreeSubmodules } : {}),
       // R18-S: script-free unless the owner allowed install scripts for the repository on this workstation
@@ -1370,6 +1726,7 @@ export class Runner {
         }),
       git: this.agentGit,
       toolchains: this.toolchains,
+      firstToolCheck: () => this.firstToolCheck?.wait(),
       runs: this.runs,
       onTestServices: () => this.writeStatus(this.connected),
       targetSecrets: this.targetSecrets,
@@ -1426,6 +1783,7 @@ export class Runner {
       log: this.log,
       send: (type, payload) => this.client.send(type, this.withAttempt(type, payload)),
       chatActivity: () => this.serverFeatures.has(CHAT_ACTIVITY_FEATURE),
+      turnProfile: () => this.serverFeatures.has(CHAT_PROFILE_FEATURE),
       liveUsage: () => this.serverFeatures.has(RUN_USAGE_FEATURE),
       delegateUsage: () => this.serverFeatures.has(DELEGATE_GRANTS_FEATURE),
       rpc: (chatId, method, params) => this.rpc(chatId, method, params, this.chat.attemptOf(chatId)),
@@ -1437,10 +1795,24 @@ export class Runner {
       findLocal: (k) => this.findLocal(k),
       git: this.agentGit,
       toolchains: this.toolchains,
+      firstToolCheck: () => this.firstToolCheck?.wait(),
       orgSourceFolder: (orgId) => this.orgSourceFolder(orgId),
       repoRoots: () => this.opts.config.repoRoots,
     });
     this.outbound = new OutboundExecutor({ dir: this.paths.outbound, adapters: this.external });
+    setLocalOriginsRoot(this.paths.root);
+    this.localRepoCreator = new LocalRepoCreator({
+      dir: this.paths.outbound,
+      repoRoots: () => this.opts.config.repoRoots,
+      afterClone: () => this.rescan(),
+    });
+    this.repoMover = new RepoMover({
+      dir: this.paths.outbound,
+      dataDir: this.paths.root,
+      findRepo: (n) => this.findRepo(n),
+      afterMove: () => this.rescan(),
+      ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
+    });
     this.repoCreator = new RepoCreator({
       dir: this.paths.outbound,
       repoRoots: () => this.opts.config.repoRoots,
@@ -1491,6 +1863,15 @@ export class Runner {
     });
     this.ciExec = this.createCiExecutor();
     this.postMerge = this.createPostMergeRuns();
+    this.agentTestRuns = new AgentTestRuns({
+      client: () => new MergeCheckClient(mergeCheckSocket(this.paths.root)),
+      findRepo: (n) => this.findRepo(n),
+      git: (cwd, args) => git(cwd, args),
+      redact: redactSecrets,
+      send: (type, payload) => void this.client.send(type as never, payload as never),
+    });
+    this.mergeChecks = this.createMergeCheckCommands();
+    this.suiteJobs = this.createSuiteJobs();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
       exec: this.exec,
@@ -1499,6 +1880,74 @@ export class Runner {
       forge: () => this.forgeEnv,
       ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
       afterClone: () => this.rescan(),
+    });
+    this.bootstrap = new BootstrapExecutor({
+      repoRoot: () => this.opts.config.repoRoots[0],
+      createRepo: (p) => this.repoCreator.run(p),
+      createLocalRepo: (p) => this.localRepoCreator.run(p),
+      cloneRepo: async (p) => {
+        if (p.repository.kind !== 'existing') return { ok: false };
+        const r = await this.repoCloner.run({
+          requestId: p.jobId,
+          repoId: p.repoId ?? p.projectId,
+          projectId: p.projectId,
+          projectKey: p.projectKey,
+          projectName: p.projectName,
+          name: p.repoName ?? p.projectKey.toLowerCase(),
+          remoteUrl: p.repository.remote,
+          workingBranch: p.workingBranch,
+        });
+        return { ok: r.ok };
+      },
+      ensureTools: async (p) => {
+        const repo = p.repoRemoteUrlNormalized
+          ? await this.findRepo(p.repoRemoteUrlNormalized).catch(() => undefined)
+          : undefined;
+        const ids = (p.tools ?? []).map((t) => t.id);
+        const report = await this.ensureEnv(
+          {
+            requestId: p.jobId,
+            projectId: p.projectId,
+            repos: [
+              {
+                repoId: p.repoId ?? p.projectId,
+                name: p.repoName ?? p.projectKey,
+                remoteUrlNormalized: p.repoRemoteUrlNormalized ?? '',
+                ...(p.workingBranch ? { workingBranch: p.workingBranch } : {}),
+              },
+            ],
+            access: p.access ?? ({} as never),
+            ...(p.toolPolicy ? { toolPolicy: p.toolPolicy } : {}),
+            ...(p.orgId ? { orgId: p.orgId } : {}),
+          } as EnvEnsurePayload,
+          { toolsOnly: true, onlyTools: ids, extraTools: ids },
+        );
+        void repo;
+        return toolReportsById(ids, report.tools, (name) => catalogueToolId(name));
+      },
+      createStarter: (starter, parent, name) => this.createStarterBoxed(starter, parent, name),
+      cloneOf: async (p) => {
+        const norm = p.repoRemoteUrlNormalized;
+        if (norm) return (await this.findRepo(norm).catch(() => undefined))?.localPath;
+        const name = p.repoName ?? p.projectKey.toLowerCase();
+        const root = this.opts.config.repoRoots[0];
+        const guess = root ? join(root, name) : undefined;
+        if (guess && existsSync(guess)) return guess;
+        await this.scan();
+        return this.repos.find((r) => r.localPath.endsWith(`/${name}`))?.localPath;
+      },
+      identify: (folder) => identifyStarters(viewOf(folder)),
+      log: (m) => this.log.info(m),
+    });
+    this.repoInspector = new RepoInspector({
+      root: this.paths.root,
+      access: new RemoteAccess({
+        exec: this.exec,
+        forge: () => this.forgeEnv,
+        ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
+      }),
+      findLocal: (k) => this.findLocal(k),
+      inspect: (dir) => this.inspectFolder(dir),
     });
     this.repoAccess = new RepoAccessUpdater({
       exec: this.exec,
@@ -1539,8 +1988,10 @@ export class Runner {
         return;
       }
       if (this.onWelcomeSecurity(w.requireSignedRunners === true)) return;
+      this.preflight.schedule();
       // easy-runner-setup: a runner that never ran setup says so with the exact command
-      if (setupPending(this.authority.policy()))
+      // office work only asks none of the first-time questions (no sandbox, Docker, toolchains or repositories to choose)
+      if (this.opts.config.mode !== 'office' && setupPending(this.authority.policy()))
         this.approvals.needStep({
           key: 'setup',
           kind: 'setup',
@@ -1555,29 +2006,42 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
-      this.reportDevopsState();
+      // office work only: no DevOps engineer, git, toolchains, run environments, worktree sweep or role smoke test here
+      if (!this.office) this.reportDevopsState();
+      this.sentSafetyState = undefined;
+      this.reportSafetyState();
+      this.sendInvolvementChoice();
+      this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
       void this.storage.reportDirect().catch(() => undefined);
       void this.storage.sweepStaging().catch(() => undefined);
       this.reportCapabilities();
-      void this.reportGit(true);
+      if (!this.office) void this.reportGit(true);
       void this.reportIntegrations(true);
-      void this.reportOrgFolders();
+      if (!this.office) void this.reportOrgFolders();
       this.reportMcpServers(true);
-      this.reportToolchains(true);
+      if (!this.office) {
+        this.reportToolchains(true);
+        this.reportTools();
+      }
       this.reportUpdate();
-      this.runs.reportAll();
+      if (!this.office) this.runs.reportAll();
       opts.onConnected?.();
       opts.onRunnerPin?.(w.runnerPin?.version ?? null);
       this.approvals.publish(true);
       this.applyShiftLimit(w.limits.shiftLimit, w.limits.maxConcurrentShifts, w.limits.source);
+      // an older server sends no disk limits: the runner's config or the defaults apply
+      this.diskLimitsSetting = w.diskLimits ?? null;
+      this.diskGuard.limitsChanged();
       this.writeStatus(true);
       // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
       if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
-      this.scheduleStartupSweep();
-      void this.roleSmokeOnce();
+      if (!this.office) {
+        this.scheduleStartupSweep();
+        void this.roleSmokeOnce();
+      }
     });
     this.client.on('disconnected', () => {
       this.writeStatus(false);
@@ -1660,7 +2124,104 @@ export class Runner {
       touchRecheck: () => touchRecheck(this.paths.secrets),
       sealKey: (name) => this.keys.deriveFileKey(name),
       apps: this.appBroker(),
+      runnerUserMode: () => this.authority.policy().runnerUser?.mode ?? 'current',
+      foundSignIns: () => this.foundSignIns(),
+      installRuntime: (kind) => this.installRuntimeFromApp(kind),
     };
+  }
+
+  /**
+   * Sign-ins of the logged-in user found on this computer ("Use this"). Dedicated runner user: the hint file the installer
+   * or the Guildwise app wrote. Current user: the CLIs' own status commands (never a credential file).
+   */
+  private async foundSignIns(): Promise<FoundSignIns> {
+    const now = new Date();
+    if ((this.authority.policy().runnerUser?.mode ?? 'current') === 'dedicated')
+      return readFoundHint(join(this.paths.root, FOUND_HINT_FILE), now);
+    if (realClaudeBlocked()) return {};
+    const cfg = this.freshConfig();
+    return detectOwnSignIns(
+      this.exec,
+      {
+        claude: cfg.runtimes['claude-code'].bin,
+        codex: detectCodex(cfg.runtimes.codex, { blocked: false }),
+      },
+      now,
+    );
+  }
+
+  /**
+   * \`integration.install\`: installs Claude Code or Codex for the runner user (\`runtime-install.ts\`), points the runtime at
+   * the new program and registers Codex at once (it was not registered at start because it was missing).
+   */
+  private async installRuntimeFromApp(kind: InstallableRuntime): Promise<InstallResult> {
+    const r = await installRuntime(kind, {
+      exec: this.exec,
+      home: homedir(),
+      nodePath: process.execPath,
+      forbiddenRoots: [this.opts.toolchainsRoot ?? toolchainsRoot()],
+    });
+    if (!r.ok) {
+      this.log.warn(`runtime install of ${kind} failed: ${r.reason}`);
+      return r;
+    }
+    this.log.info(`runtime install of ${kind} finished`, { bin: r.bin });
+    try {
+      const cfg = this.freshConfig();
+      if (kind === 'claude-code')
+        saveConfig(this.paths.config, {
+          ...cfg,
+          runtimes: { ...cfg.runtimes, 'claude-code': { ...cfg.runtimes['claude-code'], bin: r.bin } },
+        });
+      else {
+        const next = {
+          ...cfg,
+          runtimes: {
+            ...cfg.runtimes,
+            codex: { ...(cfg.runtimes.codex ?? CodexRuntimeConfigSchema.parse({})), bin: r.bin },
+          },
+        };
+        saveConfig(this.paths.config, next);
+        if (!this.adapters.has('codex')) {
+          const late = buildAdapters(
+            next,
+            this.paths,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+              store: this.providers,
+              onModelsChanged: () => void this.reportRuntimes(),
+            },
+            { codex: this.codexAccounts },
+          ).get('codex');
+          if (late) this.adapters.set('codex', late);
+        }
+      }
+    } catch (err) {
+      this.log.warn(
+        `runtime install of ${kind}: could not register the program (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+    await this.refreshWriteLimits(false);
+    await this.reportRuntimes();
+    return r;
+  }
+
+  /** Probes the write limit of every runtime afresh and reports the runtimes when it changed. `send: false` leaves the report to the caller. */
+  private async refreshWriteLimits(send = true): Promise<void> {
+    try {
+      await this.writeLimits.refresh(this.adapters.values(), { fresh: true });
+      for (const [id] of this.adapters) {
+        const f = this.writeLimits.get(id);
+        if (f?.writeLimit === 'not_working')
+          this.log.warn(`write limit not working for ${id}: ${f.writeLimitReason}`);
+      }
+      if (send) await this.reportRuntimes();
+    } catch (err) {
+      this.log.warn(`write-limit check failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private appTokens: AppTokenBroker | undefined;
@@ -1697,6 +2258,65 @@ export class Runner {
    */
   private scopeFor(plan?: PostAsPlan | null): ActorScope {
     return actorScope(this.forgeEnv, this.appBroker(), plan, appRepos.forRoot(this.paths.root));
+  }
+
+  /**
+   * `card.restack` (build ahead): updates a card built on another card's branch onto that card's new head, or onto the
+   * working branch after it landed. A shift working in the card's worktree is never disturbed: the answer is `busy` and
+   * the server asks again.
+   */
+  private async restack(p: CardRestackPayload): Promise<CardRestackResult> {
+    const repo = await this.findRepo(p.remoteUrlNormalized);
+    if (!repo) return { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` };
+    const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
+    if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
+    if (!existsSync(worktree))
+      return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+    const scope = this.scopeFor(p.postAs);
+    const refusal = appOriginRefusal(scope, repo.remoteUrl);
+    if (refusal) return { ok: false, error: refusal };
+    try {
+      return await restackCard({
+        worktree,
+        repoPath: repo.localPath,
+        payload: { ...p, signOff: p.signOff || signOffFor(p.postAs, p.remoteUrlNormalized) },
+        commitAs: p.commitAs ?? null,
+        postAs: boundPostAsFor(p.postAs, p.remoteUrlNormalized, this.appProbe),
+        ...(p.postAs ? { auth: scope.auth } : {}),
+      });
+    } catch (err) {
+      if (err instanceof AppIdentityError) return { ok: false, error: appIdentityWire(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * `card.rebuild` (a cancelled dependency): rebuilds a card's branch on the working branch without the cancelled card's
+   * commit. Like `card.restack`, a shift working in the worktree is never disturbed: the answer is `busy`.
+   */
+  private async rebuild(p: CardRebuildPayload): Promise<CardRebuildResult> {
+    const repo = await this.findRepo(p.remoteUrlNormalized);
+    if (!repo) return { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` };
+    const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
+    if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
+    if (!existsSync(worktree))
+      return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+    const scope = this.scopeFor(p.postAs);
+    const refusal = appOriginRefusal(scope, repo.remoteUrl);
+    if (refusal) return { ok: false, error: refusal };
+    try {
+      return await rebuildWithout({
+        worktree,
+        repoPath: repo.localPath,
+        payload: { ...p, signOff: p.signOff || signOffFor(p.postAs, p.remoteUrlNormalized) },
+        commitAs: p.commitAs ?? null,
+        postAs: boundPostAsFor(p.postAs, p.remoteUrlNormalized, this.appProbe),
+        ...(p.postAs ? { auth: scope.auth } : {}),
+      });
+    } catch (err) {
+      if (err instanceof AppIdentityError) return { ok: false, error: appIdentityWire(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /** `repo.open_pr` as the project's app when it has one (an ssh origin or a mint failure is the answer, not a crash). */
@@ -1895,6 +2515,60 @@ export class Runner {
   private smokeStarted = false;
   /** What the server announced in its last `welcome` (`features`). */
   private serverFeatures = new Set<string>();
+  /** The owner's disk limits from `welcome` / `disk.limits` (null: none; config or defaults apply). */
+  private diskLimitsSetting: DiskLimitsWire | null = null;
+  private diskGuardInstance: DiskGuard | undefined;
+  /** Created on first use (the paths and the client exist by then). */
+  private get diskGuard(): DiskGuard {
+    this.diskGuardInstance ??= this.makeDiskGuard();
+    return this.diskGuardInstance;
+  }
+  private makeDiskGuard(): DiskGuard {
+    return new DiskGuard({
+      root: this.paths.root,
+      limits: () => this.diskLimits(),
+      log: this.log,
+      measure: () =>
+        measureDiskUsage(this.paths.root, {
+          docker: localRunDockerOff(this.authority.policy()).length === 0 ? defaultDockerCli() : null,
+          toolRoot: this.opts.toolchainsRoot ?? toolchainsRoot(),
+        }),
+      onStatus: (s) => {
+        if (this.client.isReady && this.serverFeatures.has(DISK_GUARD_FEATURE))
+          this.client.send('disk.status', s);
+      },
+    });
+  }
+  private diskLimitsInvalidLogged = false;
+
+  /**
+   * The disk limits in force: the owner's workstation setting, else `config.json` (`diskWarnGb` / `diskStopGb`, read
+   * fresh so an edit applies without a restart), else the defaults; each limit on its own. An invalid pair (stop at or
+   * above warn) falls back to the defaults for both, logged once.
+   */
+  diskLimits(): ResolvedDiskLimits {
+    const c = this.freshConfig();
+    const set = this.diskLimitsSetting;
+    const cfgWarn = c.diskWarnGb !== undefined ? c.diskWarnGb * GIB : null;
+    const cfgStop = c.diskStopGb !== undefined ? c.diskStopGb * GIB : null;
+    const warnBytes = set?.warnBytes ?? cfgWarn ?? DEFAULT_DISK_WARN_BYTES;
+    const stopBytes = set?.stopBytes ?? cfgStop ?? DEFAULT_DISK_STOP_BYTES;
+    const source =
+      set && (set.warnBytes !== null || set.stopBytes !== null)
+        ? 'workstation_setting'
+        : cfgWarn !== null || cfgStop !== null
+          ? 'runner_config'
+          : 'default';
+    const problem = validateDiskLimits(warnBytes, stopBytes);
+    if (problem) {
+      if (!this.diskLimitsInvalidLogged)
+        this.log.warn(`disk limits not usable (${problem}); using the defaults`);
+      this.diskLimitsInvalidLogged = true;
+      return { warnBytes: DEFAULT_DISK_WARN_BYTES, stopBytes: DEFAULT_DISK_STOP_BYTES, source: 'default' };
+    }
+    this.diskLimitsInvalidLogged = false;
+    return { warnBytes, stopBytes, source };
+  }
   private readonly capabilities: CapabilityRegistry;
   private readonly packs: PackManager;
 
@@ -1949,6 +2623,18 @@ export class Runner {
     }
   }
 
+  /** Repair backups past their retention (30 days / 2 GB), with their anchor refs. Never throws; returns the ids removed. */
+  async pruneRepairBackups(now = Date.now()): Promise<string[]> {
+    try {
+      const ids = await pruneBackups(this.paths.root, now);
+      if (ids.length) this.log.info(`repair backups past their retention removed: ${ids.join(', ')}`);
+      return ids;
+    } catch (err) {
+      this.log.warn(`could not prune the repair backups: ${String(err)}`);
+      return [];
+    }
+  }
+
   async start(): Promise<void> {
     if (this.refusedReason) {
       // R21: connect only to report the refusal; if the server cannot be reached, end anyway (exit 78, no restart loop)
@@ -1959,8 +2645,34 @@ export class Runner {
       this.timers.push(t);
       return;
     }
+    // GWP-743: agent sessions run at a lower CPU priority than the runner and its checks (decided once, before any session)
+    configureSessionPriority(this.opts.config.sessionPriority ?? DEFAULT_SESSION_PRIORITY, {
+      log: this.log,
+    });
     this.adoptPolicySeal();
     this.adoptTreePins();
+    // the first check of the tool folder after this start: sessions wait for it (never awaited here, the heartbeat runs)
+    const firstGuard = this.guard();
+    this.firstToolCheck = new FirstToolCheck(
+      async () => {
+        if (this.adopting) await this.adopting;
+        for (const r of firstGuard.whole) await this.treePins.checked(r);
+      },
+      { log: (m) => this.log.warn(m) },
+    );
+    try {
+      this.maintenance().markStale();
+    } catch (err) {
+      this.log.warn(`could not check earlier benchmark runs: ${String(err).slice(0, 200)}`);
+    }
+    // a temporary clone of an earlier run (the runner stopped while reading a repository)
+    try {
+      this.repoInspector.sweep();
+    } catch (err) {
+      this.log.warn(`could not clear the repository inspection folder: ${String(err)}`);
+    }
+    // repair backups past their retention go at start too, not only before the next repair writes one
+    if (!this.office) void this.pruneRepairBackups();
     // gate-fixes-3 (B1): writer entries of an earlier runner process are gone with its boxes
     try {
       clearToolchainWriters(this.opts.policyDir ?? policyDir());
@@ -1978,21 +2690,42 @@ export class Runner {
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
     if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
+    // GHSA-jg5c-8mvg-5wph: a vulnerable pnpm in the tool folder is replaced through the checked install
+    if (this.opts.pnpmRepair ?? !process.env.VITEST) this.startPnpmRepair();
+    // GWP-247: an installed runner without the pinned gh gets it in the background (sign-in retries it too)
+    if (!process.env.VITEST)
+      void ensurePrivateGh(this.paths.root, {}, (l) => this.log.info(l))
+        .then((r) => {
+          if (!r.ok) this.log.info(`GitHub sign-in tool not installed yet: ${r.detail}`);
+        })
+        .catch((err) => this.log.warn(`could not install GitHub's sign-in tool: ${String(err)}`));
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
-    await sweepThenScan({
-      repoRoots: this.opts.config.repoRoots,
-      killOrphans: () => killOrphanSessions(this.paths.root),
-      scan: () => this.scan(),
-      log: this.log,
-    });
+    // GWP-748: the start-up sweep runs twice below; a process list it cannot read is warned about once per start
+    let sweepWarned = false;
+    const sweepDeps = {
+      warn: (m: string) => {
+        if (sweepWarned) return;
+        sweepWarned = true;
+        this.log.warn(m);
+      },
+    };
+    if (!this.office)
+      await sweepThenScan({
+        repoRoots: this.opts.config.repoRoots,
+        killOrphans: () =>
+          killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids, sweepDeps),
+        scan: () => this.scan(),
+        log: this.log,
+      });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
-    {
+    if (!this.office) {
       const store = tipStore();
       if (store) {
         // R3-B1: sessions an earlier runner process left running are killed first, so none writes after the recovery
-        const killed = killOrphanSessions(this.paths.root);
+        // a running review benchmark's own session is not an orphan (its lease names its process)
+        const killed = killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids, sweepDeps);
         if (killed === null)
           this.log.warn('push records: orphaned agent sessions cannot be looked for on this platform');
         else if (killed > 0)
@@ -2000,6 +2733,8 @@ export class Runner {
         await recoverActiveClones(store, (m) => this.log.warn(m)).catch((err) =>
           this.log.warn(`push records: recovery failed: ${String(err)}`),
         );
+        // GWP-498: records an earlier version keyed by a worktree path of a clone without an origin move to the clone
+        await rekeyWorktreeRecords(store, (m) => this.log.info(m));
         await seedOnce(
           store,
           this.catalog.map((r) => r.localPath),
@@ -2007,22 +2742,27 @@ export class Runner {
         ).catch((err) => this.log.warn(`push records: seeding failed: ${String(err)}`));
       }
     }
-    // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh)
+    // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh); the
+    // folders a running review benchmark's lease names stay (the sweeps read the leases after listing their folder)
     await sweepReviewRuns(this.paths, this.prReviews.liveRunIds())
       .then(async (n) => {
         n += await sweepPrReviewAgents(this.paths, this.prReviews.liveRunIds());
+        n += sweepCheckoutRoots(this.paths.root, () => liveBenchmarkLeases(this.paths).checkoutRoots);
+        // agent folders of a card-review benchmark that was killed (its dead lease names them), before the lease goes
+        n += await sweepDeadLeaseAgents(this.paths, () => new Set(this.sweepSkipAgentIds()));
         if (n) this.log.info(`review sweep: removed ${n} leftover reviewer run folder(s)`);
+        sweepBenchmarkLeases(this.paths);
       })
       .catch((err) => this.log.warn(`review sweep failed: ${String(err)}`));
     // Backlog #81: temp content left by earlier shifts (and a crashed runner) goes before anything runs.
-    await sweepAgentTmps(this.paths, this.supervisor.persistedAgentIds())
+    await sweepAgentTmps(this.paths, () => this.sweepSkipAgentIds())
       .then((r) => {
         if (r.removed)
           this.log.info(`temp sweep: removed ${r.removed} entries of ${r.agents} agent temp dir(s)`);
       })
       .catch((err) => this.log.warn(`temp sweep failed: ${String(err)}`));
     // ... and the temp dirs of this runner's agents whose folder is gone (removed outside the runner)
-    await removeOrphanAgentTmps(this.paths, this.supervisor.persistedAgentIds())
+    await removeOrphanAgentTmps(this.paths, () => this.sweepSkipAgentIds())
       .then((n) => {
         if (n) this.log.info(`temp sweep: removed ${n} temp dir(s) of agents that no longer exist`);
       })
@@ -2042,12 +2782,56 @@ export class Runner {
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
     this.sweepSessionSettingsDirs('start');
+    // kept CEO owner conversations nobody resumes any more, and per-turn dirs of a stopped runner (never at stop: a kept
+    // conversation survives a restart)
+    this.sweepCeoConversations('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
+    // Office work only: no run environments, Docker, post-merge checkouts, vault clones, CI services, repository rescans
+    // or git sign-in markers (the computer has no git, no files and no shell for agents).
+    if (!this.office) await this.startCodeWork();
+    // a workstation with no Claude sign-in at all reports main as not signed in, never as a trusted `ok`
+    if (!this.office && !realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
+    this.client.start();
+    // The write-limit probes run after the connection is started and never hold the hello: it carries what is known, the result
+    // follows as a runtimes report.
+    void this.refreshWriteLimits();
+    this.approvals.start();
+    this.sync.start(this.opts.syncIntervalMs);
+    // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
+    const m = setInterval(() => {
+      this.reportMcpServers(false);
+      this.sendInvolvementChoice();
+      // office work only: no Claude Code, Codex or Gemini CLI here, so no login or usage to probe
+      if (this.office) return;
+      void this.probeAccountLogins();
+      void this.probeAuth();
+      void this.probeUsage();
+      // a login made in a terminal or a limit that has reset: the registries notice and report it
+      this.codexAccounts.poll();
+      this.geminiAccounts.poll();
+    }, this.opts.minuteMs ?? 60_000);
+    m.unref();
+    this.timers.push(m);
+    if (!this.office) this.startGitWatch();
+    this.writeStatus(false);
+  }
+
+  /** Office work only: the computer runs no code work (no git, no files, no shell, no sandbox, no DevOps). */
+  private get office(): boolean {
+    return this.opts.config.mode === 'office';
+  }
+
+  /** Test hook: which code-work services this process started (none in office mode). */
+  readonly codeWorkStarted = { runs: false, vaults: false, ci: false, rescan: false, gitWatch: false };
+
+  /** The start-up of everything a full (code) workstation runs: run environments, vaults, CI, the repository rescan. */
+  private async startCodeWork(): Promise<void> {
     await this.runs
       .adopt()
       .catch((err) => this.log.warn(`could not re-adopt run environments: ${String(err)}`));
     this.runs.start();
+    this.codeWorkStarted.runs = true;
     // images and containers a crashed post-merge image build left behind (only when Docker is allowed here)
     if (localRunDockerOff(this.authority.policy()).length === 0)
       void cleanupLeftovers(defaultDockerCli()).catch((err) =>
@@ -2060,30 +2844,34 @@ export class Runner {
         if (n > 0) this.log.info(`post-merge sweep: removed ${n} checkout(s) a restart left behind`);
       })
       .catch((err) => this.log.warn(`post-merge checkout sweep failed: ${String(err)}`));
+    // checkouts of suite jobs a restart cut (their finished batches stay for the resume)
+    try {
+      const n = this.suiteJobs.sweepLeftCheckouts();
+      if (n > 0) this.log.info(`suite job sweep: removed ${n} checkout(s) a restart left behind`);
+    } catch (err) {
+      this.log.warn(`suite job checkout sweep failed: ${String(err)}`);
+    }
     this.vaults.start();
+    this.codeWorkStarted.vaults = true;
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
     // CI services a crash left behind go before the first ci.run can arrive; every run waits for this sweep
     void this.ciExec.prepare();
-    this.client.start();
-    this.approvals.start();
-    this.sync.start(this.opts.syncIntervalMs);
+    this.codeWorkStarted.ci = true;
+    // low disk: read the free space every minute (warning once, hold new shifts below the stop limit)
+    void this.diskGuard.tick();
+    const dg = setInterval(() => void this.diskGuard.tick(), DISK_READ_INTERVAL_MS);
+    dg.unref();
+    this.timers.push(dg);
     const t = setInterval(() => void this.rescan(), this.opts.rescanMs ?? 600_000);
     t.unref();
     this.timers.push(t);
-    // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
-    const m = setInterval(() => {
-      this.reportMcpServers(false);
-      void this.probeAccountLogins();
-      void this.probeAuth();
-      void this.probeUsage();
-      // a login made in a terminal or a limit that has reset: the registries notice and report it
-      this.codexAccounts.poll();
-      this.geminiAccounts.poll();
-    }, this.opts.minuteMs ?? 60_000);
-    m.unref();
-    this.timers.push(m);
-    // `aom-runner git-connect` touches a marker file: report the new git status without waiting for the rescan.
+    this.codeWorkStarted.rescan = true;
+  }
+
+  /** `aom-runner git-connect` touches a marker file: report the new git status without waiting for the rescan. */
+  private startGitWatch(): void {
+    this.codeWorkStarted.gitWatch = true;
     const g = setInterval(() => {
       try {
         const m = statSync(recheckFile(this.paths.secrets)).mtimeMs;
@@ -2103,7 +2891,6 @@ export class Runner {
     }, 10_000);
     g.unref();
     this.timers.push(g);
-    this.writeStatus(false);
   }
 
   /** Tells the server which relay integrations this workstation serves (ids and kind only); replaces the previous set. */
@@ -2115,6 +2902,7 @@ export class Runner {
 
   async stop(): Promise<void> {
     for (const t of this.timers) clearInterval(t);
+    this.preflight.stop();
     this.approvals.stop();
     if (this.refusedReason) {
       await this.client.stop();
@@ -2140,7 +2928,10 @@ export class Runner {
         this.pdfRepairRun.done,
         new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
       ]);
+    await this.browser.closeAll().catch(() => undefined);
     await this.pdf.close();
+    // the project graphs' query indexes (one worker thread each)
+    await this.graph.stop().catch(() => undefined);
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
@@ -2150,19 +2941,56 @@ export class Runner {
     this.writeStatus(false);
   }
 
-  /** Per-session Claude settings of a crashed runner (GWP-49); sessions of this process are skipped. */
+  /** Agents the start-up temp sweeps skip: shifts about to be resumed and a running review benchmark's agents. */
+  private sweepSkipAgentIds(): string[] {
+    return [...this.supervisor.persistedAgentIds(), ...liveBenchmarkLeases(this.paths).agentIds];
+  }
+
+  /**
+   * Per-session Claude settings of a crashed runner (GWP-49); sessions of this process, and those under an agent a
+   * running review benchmark's lease names, are skipped.
+   */
   private sweepSessionSettingsDirs(when: 'start' | 'stop'): void {
     try {
-      const n = sweepSessionSettings(this.paths.agents);
+      // the leases are read once, at the first look, i.e. after the sweep listed the agents folder
+      let leased: string[] | undefined;
+      const leasedAgentDirs = (): string[] => {
+        if (!leased)
+          leased = [...liveBenchmarkLeases(this.paths).agentIds].map((id) => this.paths.agentDir(id) + sep);
+        return leased;
+      };
+      const n = sweepSessionSettings(
+        this.paths.agents,
+        (dir) => isLiveSessionDir(dir) || leasedAgentDirs().some((a) => dir.startsWith(a)),
+      );
       if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
     } catch (err) {
       this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
     }
   }
 
+  private sweepCeoConversations(when: 'start' | 'hourly'): void {
+    try {
+      const n = this.chat.sweepConversations(when);
+      if (n) this.log.info(`ceo conversation sweep (${when}): removed ${n} dir(s)`);
+    } catch (err) {
+      this.log.warn(`ceo conversation sweep failed: ${(err as NodeJS.ErrnoException).code ?? String(err)}`);
+    }
+  }
+
   private sweepSessionEnv(when: 'start' | 'stop'): void {
     try {
-      const n = sweepSessionEnvFiles(this.paths.root);
+      // a dir is `<session id>.<8 hex>`; one of a running review benchmark's runs stays. The leases are read at the first
+      // look, after the sweep listed the folder (a benchmark names the run before the dir exists).
+      let leased: ReadonlySet<string> | undefined;
+      const leasedRuns = (): ReadonlySet<string> => {
+        if (!leased) leased = liveBenchmarkLeases(this.paths).runIds;
+        return leased;
+      };
+      const n = sweepSessionEnvFiles(
+        this.paths.root,
+        (name) => isLiveSessionEnv(name) || leasedRuns().has(name.slice(0, name.lastIndexOf('.'))),
+      );
       if (n) this.log.info(`session env sweep (${when}): removed ${n} leftover session env dir(s)`);
     } catch (err) {
       this.log.warn(`session env sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
@@ -2194,6 +3022,42 @@ export class Runner {
       { toolsOnly: true, onlyTools: [toolId], extraTools: [toolId] },
     );
     return report.tools.find((t) => t.stack !== 'repository');
+  }
+
+  /**
+   * A vulnerable pnpm (12.0.0 to 12.9.x) in the tool folder is replaced at start, then retried hourly on its own timer
+   * while it stays: through env.ensure (checksum-verified download, the ensure lock, the tool folder pin). The old pnpm
+   * stays linked until the verified one is in place; a failure is warned once per reason.
+   */
+  private startPnpmRepair(): void {
+    const warned = new Set<string>();
+    let running = false;
+    let timer: NodeJS.Timeout | undefined;
+    const tick = async (): Promise<void> => {
+      if (running) return;
+      running = true;
+      try {
+        const still = await repairVulnerablePnpm({
+          root: this.opts.toolchainsRoot ?? toolchainsRoot(),
+          ensure: () => this.ensurePinnedTool('node-pnpm'),
+          log: { info: (l) => this.log.info(l), warn: (l) => this.log.warn(l) },
+          warned,
+        });
+        if (still && !timer) {
+          timer = setInterval(() => void tick(), 60 * 60_000);
+          timer.unref();
+          this.timers.push(timer);
+        } else if (!still && timer) {
+          clearInterval(timer);
+          timer = undefined;
+        }
+      } catch (err) {
+        this.log.warn(`pnpm upgrade check failed: ${String(err)}`);
+      } finally {
+        running = false;
+      }
+    };
+    void tick();
   }
 
   /** The verified PDF browser is installed in the background when missing; until then copies report 'unavailable'. */
@@ -2308,6 +3172,149 @@ export class Runner {
 
   /** The one-time adoption of the tool folders while it runs (review S1). */
   private adopting: Promise<void> | null = null;
+  /** The first check of the tool folder after this start; sessions wait for it before they take their toolchains. */
+  private firstToolCheck: FirstToolCheck | null = null;
+
+  private maintenanceSvc: MaintenanceService | null = null;
+
+  /** The maintenance permission's runner-side actions (the review benchmark with the main sign-in, the tool-folder restore). */
+  private maintenance(): MaintenanceService {
+    if (this.maintenanceSvc) return this.maintenanceSvc;
+    const pdir = this.opts.policyDir ?? policyDir();
+    const allowed = (orgId: string, kind: MaintenanceKind) =>
+      this.authority.maintenanceAllowed?.(orgId, kind) === true;
+    const logDeps = {
+      logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+      send: (entries: DevopsAuditEntry[]) => {
+        if (this.client.isReady) this.client.send('devops.audit', { entries });
+      },
+      features: () => this.serverFeatures,
+    };
+    const log = (e: MaintenanceLogEvent) => void logMaintenance(logDeps, e);
+    const git = (cwd: string, args: string[]) =>
+      new Promise<{ code: number; stdout: string }>((res) => {
+        execFile(
+          'git',
+          ['-C', cwd, ...args],
+          { timeout: 5 * 60_000, maxBuffer: 4 * 1024 * 1024 },
+          (err, stdout) =>
+            res({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout) }),
+        );
+      });
+    const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
+    const bins = () => {
+      const g = this.guard();
+      return [join(tcRoot, 'bin'), dirname(process.execPath)].filter(
+        (d) => existsSync(d) && this.treePins.ok(d, g),
+      );
+    };
+    const benchmark = new BenchmarkService({
+      dataDir: this.paths.root,
+      allowed,
+      log,
+      note: async (shiftId, note) => {
+        const r = await this.rpc(shiftId, 'card.comment', { note });
+        if (!r.ok) throw new Error(r.error);
+      },
+      repoOf: async (_orgId, remote) => {
+        const r = await this.findRepo(remote);
+        if (!r) return 'this repository is not served by this computer';
+        if (devopsWrittenFolderOf(r.localPath))
+          return 'this clone is in a folder DevOps writes, so it cannot run next to the main sign-in';
+        return {
+          localPath: r.localPath,
+          name: r.remoteUrl.replace(/^.*[/:]([^/:]+\/[^/]+?)(\.git)?$/, '$1'),
+        };
+      },
+      git,
+      prepare: async (worktree) => {
+        const r = await prepareWorktree({
+          worktree,
+          launch: (argv, key) =>
+            this.runs.checkLaunch({
+              key: `maintenance-prep-${key}`,
+              worktree,
+              argv,
+              network: 'none',
+            }) as never,
+          platform: process.platform as Platform,
+          trustLockfile: this.opts.config.prepTrustLockfile !== false,
+        });
+        return { ok: r.ok, note: r.ok ? '' : prepNote(r) };
+      },
+      spawn: (argv, o) =>
+        nodeSpawn(argv[0] as string, argv.slice(1), {
+          cwd: o.cwd,
+          env: o.env,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }),
+      kill: (pid, sig) => process.kill(-pid, sig),
+      verifiedBins: bins,
+      pnpm: () =>
+        bins()
+          .map((d) => join(d, 'pnpm'))
+          .find((p) => existsSync(p)) ?? 'pnpm',
+      secretValues: () => this.claudeAccounts.signInValues(),
+      home: homedir(),
+      pidCwd: (pid) => {
+        try {
+          return readlinkSync(`/proc/${pid}/cwd`);
+        } catch {
+          return null;
+        }
+      },
+    });
+    const points = new RestorePoints({
+      policyDir: pdir,
+      dataDir: this.paths.root,
+      ...(this.opts.config.maintenanceRestoreMaxBytes
+        ? { maxBytes: this.opts.config.maintenanceRestoreMaxBytes }
+        : {}),
+    });
+    this.maintenanceSvc = new MaintenanceService({
+      allowed,
+      log,
+      benchmark,
+      points,
+      busy: () =>
+        outsideState().active > 0
+          ? 'a DevOps run outside the box is active now; try again when it ends'
+          : liveToolchainWriters(pdir).length > 0
+            ? 'a tool install is writing the tool folders now; try again when it ends'
+            : null,
+      withNoWriter: (fn) => withNoToolchainWriter(pdir, fn),
+      excludeOf: (folder) => this.treePins.excludeOf(folder),
+      afterRestore: (folder) => {
+        this.treePins.clearMemo();
+        this.treePins.status(folder);
+      },
+    });
+    return this.maintenanceSvc;
+  }
+
+  /** Before an approved outside run: the guarded tool folders it can write get a restore point (permission on only). */
+  private recordMaintenancePoints(run: OutsideRunWrites): Promise<void> {
+    const g = this.guard();
+    const roots = [...g.whole, ...g.legacy];
+    const real = (p: string) => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return p;
+      }
+    };
+    const writes = run.folders.map(real);
+    const tcRoot = real(this.opts.toolchainsRoot ?? toolchainsRoot());
+    const devopsDir = join(tcRoot, 'devops');
+    const folders = roots
+      .map(real)
+      .filter((r) => writes.some((w) => w === r || w.startsWith(`${r}/`) || r.startsWith(`${w}/`)))
+      .filter((r) => r !== tcRoot || !writes.every((w) => w.startsWith(`${devopsDir}/`) || w === devopsDir));
+    if (writes.some((w) => w === devopsDir || w.startsWith(`${devopsDir}/`)) && existsSync(devopsDir))
+      folders.push(devopsDir);
+    return this.maintenance().recordOutsideRun({ ...run, folders });
+  }
 
   /** tool-pin-lib: the guarded tool folders (the Guildwise folder whole, the user's own by their bin pins). */
   private guard(): GuardRoots {
@@ -2323,6 +3330,8 @@ export class Runner {
    * it pins, review B3); pending raises nothing (the folder is still being read).
    */
   private noteTreeStatus(root: string, st: RootStatus): void {
+    if (st.state !== 'pending' && root === (this.opts.toolchainsRoot ?? toolchainsRoot()))
+      this.firstToolCheck?.noteVerdict();
     if (st.state === 'ok' || st.state === 'absent') {
       this.clearTreeStep(root);
       return;
@@ -2394,7 +3403,8 @@ export class Runner {
     const why = inFlight
       ? 'an environment preparation is installing tools right now; they come back for sessions started after it ends'
       : this.adopting || g.whole.some((r) => this.treePins.status(r).state === 'pending')
-        ? 'the Guildwise tool folder is still being checked after a start or an install'
+        ? (this.firstToolCheck?.reason() ??
+          'the Guildwise tool folder is still being checked after a start or an install')
         : "a tool folder changed outside Guildwise's own installs (the owner is asked on this computer)";
     this.log.info(`toolchains off for a new session (${names.join(', ')}): ${why}`);
     return `Not available right now: ${names.join(', ')} (${why}).`;
@@ -2473,9 +3483,11 @@ export class Runner {
         ...(c.providers ? { providers: c.providers } : {}),
         ...(c.keys ? { keys: c.keys } : {}),
         ...(c.privateEndpoints ? { privateEndpoints: c.privateEndpoints } : {}),
+        ...(c.endpoints ? { endpoints: c.endpoints } : {}),
         ...(c.backends ? { backends: c.backends } : {}),
         ...(c.models ? { models: c.models } : {}),
         ...(c.authVia ? { authVia: c.authVia } : {}),
+        ...(this.writeLimits.get(c.runtime) ?? {}),
       });
     }
     return out;
@@ -2500,9 +3512,26 @@ export class Runner {
   private async probeAccountLogins(): Promise<void> {
     const a = this.adapters.get('claude-code');
     if (!(a instanceof ClaudeCodeAdapter)) return;
+    // main signed in or out (a credentials file, a token or an apiKeyHelper came or went): reported with the next runtimes report
+    if (!realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
     for (const account of this.claudeAccounts.poll()) {
       this.lastAuthProbe.set(account.key, Date.now());
       await a.probeLogin(account.key);
+    }
+    // main signed in again (maybe to another Claude account) while usage-limited: check usage now, not at the old reset time
+    if (this.mainRecheck) return;
+    this.mainRecheck = true;
+    try {
+      await recheckMainUsage(
+        this.claudeAccounts,
+        () => {
+          this.lastUsageProbe.set(MAIN_ACCOUNT, Date.now());
+          return a.probeUsage(MAIN_ACCOUNT);
+        },
+        this.log,
+      );
+    } finally {
+      this.mainRecheck = false;
     }
   }
 
@@ -2682,7 +3711,9 @@ export class Runner {
       // Run a branch needs process groups and /proc or ps: not on native Windows. Test environments for cards (`runs:3`) are
       // for real testers: the mock runtime (CI, demos) runs no tests, so its cards keep the plain test step.
       capabilities: [
-        ...(platform() === 'win32'
+        // Office work only: no run environments, and the server is told this computer takes no code work.
+        ...(this.opts.config.mode === 'office' ? [OFFICE_ONLY_CAPABILITY] : []),
+        ...(platform() === 'win32' || this.opts.config.mode === 'office'
           ? []
           : this.opts.config.runtimes.mock?.enabled
             ? ['runs:1', 'runs:2']
@@ -2697,18 +3728,33 @@ export class Runner {
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
+        REJECT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
+        DISK_GUARD_CAPABILITY,
+        HOUSEKEEPING_CAPABILITY,
         HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
+        CONSULT_CHAIN_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
+        STACK_CAPABILITY,
+        DESIGN_REVIEW_CAPABILITY,
         RELEASE_FACTS_CAPABILITY,
         PR_LIST_CAPABILITY,
+        PR_LIST_CAPABILITY_2,
         COMMIT_STATUS_CAPABILITY,
         PR_REVIEW_CAPABILITY,
+        PROJECT_PLAN_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
+        PR_REVIEW_FOLLOWUP_CAPABILITY,
+        PR_REVIEW_RANGE_CAPABILITY,
+        PR_REVIEW_INTENT_CAPABILITY,
+        PR_REVIEW_SETTINGS_CAPABILITY,
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,
+        LOCAL_REPO_CAPABILITY,
+        BOOTSTRAP_CAPABILITY,
+        COPY_ADDRESS_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
         CHECKS_CAPABILITY,
@@ -2722,6 +3768,8 @@ export class Runner {
         RELEASE_PUBLISH_CAPABILITY,
         RUNNER_PIN_CAPABILITY,
         RUNNER_UPDATE_CHECK_CAPABILITY,
+        // Sends the doctor's records (`preflight.report`) and answers `preflight.check` (Settings "Is everything working?")
+        PREFLIGHT_CAPABILITY,
         DELIVERY_CAPABILITY,
         // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
         CI_CHECKS_CAPABILITY,
@@ -2734,10 +3782,23 @@ export class Runner {
           : []),
         // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
         POST_MERGE_UNITS_CAPABILITY,
+        // Runs an agent's named test files of its card in the merge-check service (`testrun.request`)
+        AGENT_TEST_RUN_CAPABILITY,
+        // Runs merge-check jobs in this computer's merge-check service (`mergecheck.run`) and lands a tested chain in one
+        // push (`mergecheck.land`); only where the service is installed (its socket exists)
+        ...(platform() === 'linux' && existsSync(mergeCheckSocket(this.paths.root))
+          ? [MERGE_CHECK_CAPABILITY, MERGE_CHECK_LAND_CAPABILITY]
+          : []),
+        // Runs a regression's whole end-to-end suite in batches (`suite.run`) in a test copy, Linux and macOS (run-step sandbox)
+        ...(platform() === 'linux' || platform() === 'darwin'
+          ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY]
+          : []),
         // ...and builds the images a merge touched (no push, no tag) on the runner's own Docker daemon
         POST_MERGE_IMAGES_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
+        // Reads a repository (a git address or a clone on this computer) and says what it is built with: read-only
+        REPO_INSPECT_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
         DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
@@ -2748,6 +3809,7 @@ export class Runner {
         DEPLOY_DIRECT_CAPABILITY,
         // The project's own deploy script from the vault: checked against its pinned hash right before a deploy
         DEPLOY_OWN_SCRIPT_CAPABILITY,
+        RECIPE_FILES_CAPABILITY,
         // Guided connect, dedicated deploy keys and server preparation (design v2)
         ...(platform() === 'win32'
           ? []
@@ -2755,6 +3817,7 @@ export class Runner {
         // "Scan with DevOps": `aom setup propose` and a read-only scan brief (docs/design/deploy-run-ux-design.md section 5).
         SETUP_SCAN_CAPABILITY,
         LOCAL_VAULT_CAPABILITY,
+        VAULT_REMOVE_CAPABILITY,
         CLAUDE_ACCOUNTS_CAPABILITY,
         // Named accounts of Codex, the Gemini CLI and the provider keys; "Make main" (`provider.account.promote`).
         PROVIDER_ACCOUNTS_CAPABILITY,
@@ -2768,6 +3831,8 @@ export class Runner {
         MENTION_WORK_CAPABILITY,
         // Runs the turns of discovery and boardroom sessions (`chat.start.session`) and indexes the capability registry.
         SESSION_TURNS_CAPABILITY,
+        // The tool manager: trusted list, organization policy and one Desk request per tool (`tool.request`, `tools.report`).
+        TOOL_MANAGER_CAPABILITY,
         // A session turn may call the `aom session ...` verbs (the facilitator's questions, notes, proposals and drafts).
         SESSION_VERBS_CAPABILITY,
         // A boardroom turn may call the `aom board ...` verbs (whiteboard notes, the Chair's speaker choice, the minutes).
@@ -2791,10 +3856,26 @@ export class Runner {
         ...(this.freshConfig().ceo.fullPower ? [CEO_FULL_POWER_CAPABILITY] : []),
         // Logs and status of this workstation for the CEO (`runner.diagnostics`, `aom runner logs|status`).
         CEO_DIAGNOSTICS_CAPABILITY,
+        // Every tool call of a chat turn is reported (`chat.activity`) before its result: a cut-off turn can be retried.
+        CHAT_ACTIVITY_CAPABILITY,
+        // GWP-600: a woken CEO shift can read in the runner's read box here (narrower than full power; no local opt-in)
+        ...(this.ceoReadBoxReady() ? [CEO_READ_BOX_CAPABILITY] : []),
       ],
       maxRunEnvironments: this.freshConfig().maxRunEnvironments,
       integrationsVersion: INTEGRATIONS_VERSION,
     };
+  }
+
+  /** GWP-600: some runtime here can start the CEO read box now (its own check; any error counts as no). */
+  private ceoReadBoxReady(): boolean {
+    for (const a of this.adapters.values()) {
+      try {
+        if (a.ceoReadBoxMissing && a.ceoReadBoxMissing() === null) return true;
+      } catch {
+        // a failing check is a missing box
+      }
+    }
+    return false;
   }
 
   private async rescan(): Promise<void> {
@@ -2803,6 +3884,7 @@ export class Runner {
       ...this.reposPayload(),
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
+    await this.refreshWriteLimits(false);
     await this.reportRuntimes();
     await this.reportGit(false);
     await this.reportIntegrations(false);
@@ -2889,7 +3971,11 @@ export class Runner {
           hosts[p.repo.kind] = list;
         }
       }
-      const connections = await gitConnections(this.forgeEnv, hosts);
+      const access = fileAccessStore(this.paths.root).read();
+      const connections = (await gitConnections(this.forgeEnv, hosts)).map((c) => {
+        const facts = c.provider === 'github' ? accessFacts(access, c.host) : undefined;
+        return facts ? { ...c, access: facts } : c;
+      });
       const statusTokens = (this.forgeEnv.statusTokens?.list() ?? []).map((t) => t.key).sort();
       const key = JSON.stringify([connections.map(({ checkedAt: _c, ...c }) => c), statusTokens]);
       if (!force && key === this.lastGit) return;
@@ -2938,7 +4024,10 @@ export class Runner {
     // GWP-158: the DevOps request folders and scratch clones, now (before the resume) and every hour
     void this.sweepDevops();
     const d = setInterval(
-      () => void this.sweepDevops(),
+      () => {
+        void this.sweepDevops();
+        this.sweepCeoConversations('hourly');
+      },
       Math.max(1000, this.opts.devopsSweepMs ?? DEVOPS_SWEEP_INTERVAL_MS),
     );
     d.unref();
@@ -2947,12 +4036,7 @@ export class Runner {
     const t = setInterval(
       () => {
         void sweepScratch(this.supervisor.persistedAgentIds());
-        void this.sweepWorktrees()
-          .then((r) => {
-            if (r.removed.length || r.dirty.length || r.emptyDirsRemoved.length)
-              this.log.info(`worktree sweep: ${JSON.stringify(r)}`);
-          })
-          .catch((err) => this.log.warn(`worktree sweep failed: ${String(err)}`));
+        void this.localSweep();
       },
       Math.max(1000, this.opts.scratchSweepMs ?? hours * 3_600_000),
     );
@@ -2965,9 +4049,9 @@ export class Runner {
    * removals. Skips every agent with a shift in progress, about to resume, or a DevOps request held for a yes or
    * handed over to outside work. One sweep at a time; never throws.
    */
-  sweepDevops(): Promise<DevopsSweepResult> {
+  sweepDevops(): Promise<DevopsSweepResult & { caches?: JobCacheResult }> {
     if (this.devopsSweeping) return this.devopsSweeping;
-    const run = (async (): Promise<DevopsSweepResult> => {
+    const run = (async (): Promise<DevopsSweepResult & { caches?: JobCacheResult }> => {
       try {
         await this.expireKept();
         const persisted = new Set(this.supervisor.persistedAgentIds());
@@ -2977,7 +4061,7 @@ export class Runner {
         });
         if (r.removed.length) this.log.info(describeRemovals('devops sweep', r.removed, r.bytes));
         for (const w of r.warnings) this.log.warn(`devops sweep: could not remove ${w}`);
-        return r;
+        return { ...r, caches: await this.sweepJobHomeCaches() };
       } catch (err) {
         this.log.warn(`devops sweep failed: ${String(err)}`);
         return { removed: [], bytes: 0, warnings: [String(err)] };
@@ -3070,6 +4154,38 @@ export class Runner {
     };
   }
 
+  /**
+   * GWP-542: removes the package caches left in DevOps job dirs. A job is kept while its request runs, is held or waits
+   * to resume, or while its agent is busy at all; when a persisted shift cannot be read every job is kept this time.
+   * Never throws.
+   */
+  private async sweepJobHomeCaches(): Promise<JobCacheResult | undefined> {
+    try {
+      const persisted = this.supervisor.persistedState();
+      if (!persisted.complete) {
+        this.log.warn(
+          'job-home caches: a persisted shift could not be read; the sweep keeps every job dir this time',
+        );
+        return undefined;
+      }
+      // asked again right before each removal: a shift that started meanwhile counts
+      const r = await sweepJobCaches(this.paths, {
+        inUse: (agentId, requestId) =>
+          this.supervisor.activeRequestIds().has(requestId) ||
+          persisted.requestIds.has(requestId) ||
+          this.devopsAgentInUse(agentId, persisted.agentIds),
+      });
+      for (const line of describeCacheRemovals('job-home caches (sweep)', r.removed)) this.log.info(line);
+      for (const s of newSkips(r.skipped)) this.log.warn(`job-home caches (sweep): skipped ${s}`);
+      for (const w of r.warnings)
+        this.log.warn(`job-home caches (sweep): could not remove ${w}; the next sweep tries again`);
+      return r;
+    } catch (err) {
+      this.log.warn(`job-home caches (sweep) failed: ${String(err)}`);
+      return undefined;
+    }
+  }
+
   /** GWP-158: an agent whose DevOps folders the sweep leaves alone. */
   private devopsAgentInUse(agentId: string, persisted: Set<string>): boolean {
     if (persisted.has(agentId) || this.supervisor.activeAgentIds().has(agentId)) return true;
@@ -3088,15 +4204,29 @@ export class Runner {
     if (this.startupSweepDone || delay < 0) return;
     this.startupSweepDone = true;
     const t = setTimeout(() => {
-      this.sweepWorktrees()
-        .then((r) => {
-          if (r.removed.length || r.dirty.length || r.emptyDirsRemoved.length || r.skipped)
-            this.log.info(`worktree sweep: ${JSON.stringify(r)}`);
-        })
-        .catch((err) => this.log.warn(`worktree sweep failed: ${String(err)}`));
+      void this.localSweep();
     }, delay);
     t.unref();
     this.timers.push(t);
+  }
+
+  /** The runner's own stale-worktree sweep (start-up and timer): logged, and one line in the housekeeping audit. */
+  private async localSweep(): Promise<void> {
+    const startedAt = new Date();
+    let r: WorktreeSweepResult | null = null;
+    let error: string | undefined;
+    try {
+      r = await this.sweepWorktrees();
+      if (r.removed.length || r.dirty.length || r.emptyDirsRemoved.length || r.skipped)
+        this.log.info(`worktree sweep: ${JSON.stringify(r)}`);
+    } catch (err) {
+      error = String(err);
+      this.log.warn(`worktree sweep failed: ${error}`);
+    }
+    await appendHousekeepingAudit(
+      join(this.paths.logs, 'housekeeping.jsonl'),
+      localSweepAuditRecord(r, startedAt, new Date(), error),
+    );
   }
 
   /** Asks the server which worktrees are live (null: no answer in time). */
@@ -3117,6 +4247,41 @@ export class Runner {
     });
   }
 
+  /** Routine housekeeping (`housekeeping.run`): branch sync and finished cards' worktrees, no DevOps shift. */
+  private housekeeping(): Housekeeping {
+    this.housekeepingRun ??= new Housekeeping({
+      busyPaths: () => this.busyWorktreePaths(),
+      hygieneDeps: (postAs) => this.supervisor.housekeepingDeps(postAs),
+      repoRoots: () => this.opts.config.repoRoots ?? [],
+      worktreeRoots: () => [this.paths.worktrees],
+      identity: async () => {
+        const root = this.paths.root;
+        const id = await resolveCommitIdentity(root, null).catch(() => null);
+        return id ? { name: id.name, email: id.email } : null;
+      },
+      changeState: async (q) => {
+        const r = await this.changeState(q);
+        return r.ok ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null) : null;
+      },
+      // commits the routine makes (a realigned working branch) are signed off as the DevOps hygiene routine's are
+      signOff: (postAs, url) => signOffFor(postAs, url),
+      sweep: () => this.sweepWorktrees(),
+      auditFile: join(this.paths.logs, 'housekeeping.jsonl'),
+      log: this.log,
+    });
+    return this.housekeepingRun;
+  }
+
+  /** Worktrees a shift (running or waiting to resume), a run environment or a chat works in: never removed. */
+  private busyWorktreePaths(): string[] {
+    return removalBusyPaths({
+      held: [...this.supervisor.worktreePaths(), ...this.runs.worktreeDirs(), ...this.chat.worktreePaths()],
+      resuming: this.supervisor.resumingWorktreePaths(),
+      worktreesRoot: this.paths.worktrees,
+      warn: (m) => this.log.warn(m),
+    });
+  }
+
   /** Removes the worktrees of finalized, cancelled and unknown cards, empty project folders and runs `git worktree prune`. */
   sweepWorktrees(): Promise<WorktreeSweepResult> {
     // One sweep at a time: a second request joins the one in flight.
@@ -3126,11 +4291,7 @@ export class Runner {
         // The server answers in chunks of at most SWEEP_QUERY_MAX_PATHS; ask in one go while it fits.
         return this.askLiveWorktrees(paths);
       },
-      busyPaths: [
-        ...this.supervisor.worktreePaths(),
-        ...this.runs.worktreeDirs(),
-        ...this.chat.worktreePaths(),
-      ],
+      busyPaths: this.busyWorktreePaths(),
       repoPaths: this.repos.map((r) => r.localPath),
       outboxPending: this.outbox.count(),
     }).finally(() => {
@@ -3147,10 +4308,34 @@ export class Runner {
   private async ensureEnv(payload: EnvEnsurePayload, opts: EnsureEnvOpts = {}) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
+    // the organization's tool policy as last sent, so `aom toolchain ensure` from a shift follows it too
+    if (p.toolPolicy && p.orgId) this.orgToolPolicies.set(p.orgId, p.toolPolicy);
     // tool-pin-lib B3: one env.ensure at a time on this computer (the folders are shared); a queued one says so (N2)
     return withEnsureLock(
       () => this.ensureEnvLocked(p, opts, ensureEnvironment),
       () => this.log.info(`env.ensure ${p.projectId}: waiting for another environment preparation to end`),
+    );
+  }
+
+  /** Runs a starter's create steps in the deps box (Linux), never on the user's own account, in one environment lock. */
+  private async createStarterBoxed(starter: Starter, parent: string, name: string): Promise<string> {
+    return withEnsureLock(
+      async () => {
+        let exec = this.exec;
+        if (this.platform() === 'linux') {
+          const bw = probeBwrap();
+          if (!bw.ok) throw new Error(`the tool box cannot start: ${bw.reason}`);
+          const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
+          const home = join(this.paths.root, 'toolbox-deps-home', 'starter');
+          mkdirSync(home, { recursive: true, mode: 0o700 });
+          exec = toolBoxExecutor(
+            this.exec,
+            depsBoxPlan(existsSync(tcRoot) ? [tcRoot] : [], parent, home, tcRoot),
+          );
+        }
+        return createStarter(starter, parent, name, exec);
+      },
+      () => this.log.info('bootstrap starter: waiting for another environment preparation to end'),
     );
   }
 
@@ -3241,9 +4426,17 @@ export class Runner {
       ),
       guard: { roots: allGuarded(g), before, exclude: Object.values(g.exclude ?? {}).flat() },
     });
+    const toolManager =
+      p.toolPolicy && p.orgId
+        ? {
+            manager: this.toolManager(userInstaller, tcRoot),
+            ctx: { projectId: p.projectId, orgId: p.orgId, policy: p.toolPolicy },
+          }
+        : null;
     try {
       return await run(p, {
         exec,
+        ...(toolManager ? { toolManager } : {}),
         ...(opts.approvedActions ? { approvedActions: opts.approvedActions } : {}),
         ...(opts.toolDownloadsOk ? { toolDownloadsOk: true } : {}),
         ...(depsExec ? { depsExec } : {}),
@@ -3310,6 +4503,97 @@ export class Runner {
     }
   }
 
+  /** What this computer decides for tool installs: Strict, a setup that is not finished, or Balanced (= Standard). */
+  private toolLevel(): ComputerLevel {
+    const policy = this.authority.policy();
+    if (setupPending(policy)) return 'setup';
+    return profileOf(policy) === 'strict' ? 'strict' : 'balanced';
+  }
+
+  private toolStoreInst: InstalledStore | undefined;
+
+  /** The one store of installed tools and tool requests of this runner (one instance, so writes never race). */
+  private toolStore(): InstalledStore {
+    if (!this.toolStoreInst) {
+      const store = new InstalledStore(join(this.paths.root, 'tools.json'));
+      store.onChange = () => this.reportTools();
+      this.toolStoreInst = store;
+    }
+    return this.toolStoreInst;
+  }
+
+  /** `tools.report`: what is installed, installing or failed, for Settings > Tools. Ids and versions only. */
+  private reportTools(): void {
+    if (!this.serverFeatures.has(TOOL_POLICY_FEATURE)) return;
+    this.client.send('tools.report', { tools: this.toolStore().report(MAX_TOOLS_REPORTED) });
+  }
+
+  /** The tool manager over the one installer of this run; its records live in `tools.json` in the runner's folder. */
+  private toolManager(installer: UserInstaller, root: string): ToolManager {
+    return new ToolManager({
+      store: this.toolStore(),
+      installer,
+      root,
+      platform: this.platform(),
+      arch: process.arch,
+      level: () => this.toolLevel(),
+      raise: async (req) => {
+        this.client.send('tool.request', {
+          requestId: req.requestId,
+          projectId: req.ctx.projectId,
+          orgId: req.ctx.orgId,
+          ...(req.ctx.cardId ? { cardId: req.ctx.cardId } : {}),
+          ...(req.ctx.agentId ? { agentId: req.ctx.agentId } : {}),
+          ...(req.ctx.shiftId ? { shiftId: req.ctx.shiftId } : {}),
+          toolId: req.need.id,
+          label: req.label.slice(0, 80),
+          version: req.version.slice(0, 40),
+          sizeBytes: req.sizeBytes,
+          onList: req.onList,
+          needsPasskey: req.needsPasskey,
+          ...(req.need.why ? { why: req.need.why.slice(0, 300) } : {}),
+        });
+        // A tool the computer's level does not let the Desk relay approve waits for a passkey or a local yes: the same
+        // held item as every other local approval (`guildwise-runner approve <id>`, or the approvals page).
+        if (req.needsPasskey) {
+          try {
+            this.approvals.hold({
+              decision: {
+                action: 'hold',
+                kind: 'tool.approve',
+                summary:
+                  `install ${req.label} ${req.version} for the project, in the runner's own folder`.slice(
+                    0,
+                    300,
+                  ),
+                detail: `Tool: ${req.label} ${req.version}\n${req.onList ? 'On the trusted list, with no pinned file for this computer yet.' : 'Not on the trusted list.'} Approving lets the tool's own resolver install it, checksum-checked, into the runner's own folder (never system-wide).`,
+                commandHash: createHash('sha256').update(`tool.approve:${req.requestId}`).digest('hex'),
+              },
+              commandId: req.requestId,
+              replay: { type: 'tool.approve', body: { requestId: req.requestId } },
+            });
+          } catch (err) {
+            this.log.warn(`could not hold the tool request for a local answer: ${String(err)}`);
+          }
+        }
+      },
+      log: (l) => this.log.info(l),
+    });
+  }
+
+  /** `tool.install` / `tool.decline` from the Desk: only a request this runner raised itself is accepted. */
+  private toolAnswer(
+    command: 'tool.install' | 'tool.decline',
+    requestId: string,
+  ): { ok: boolean; detail?: string } {
+    const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
+    if (command === 'tool.decline') return { ok: tm.decline(requestId) !== null };
+    const out = tm.accept(requestId, 'relay');
+    return out.status === 'approved'
+      ? { ok: true }
+      : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
+  }
+
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
   private async initialCommit(p: RepoInitialCommitPayload): Promise<RepoInitialCommitResult> {
     const repo = await this.findRepo(p.remoteUrlNormalized);
@@ -3353,6 +4637,11 @@ export class Runner {
 
   /** Scans the repoRoots once: project matching sees every clone with a remote, the picker catalog only what may be opened. */
   private async scan(): Promise<void> {
+    // office work only: no repositories are ever looked for or reported (no git, no files)
+    if (this.office) {
+      this.repos = [];
+      return;
+    }
     // review 22-3: a clone inside a folder a DevOps box was given for writing holds box-written config: never registered
     const granted = grantFolders(this.paths.root);
     const all = (await scanAllRepos(this.opts.config.repoRoots)).filter((r) => {
@@ -3380,6 +4669,25 @@ export class Runner {
       localKey: r.localKey,
       remoteUrlNormalized: r.remoteUrl ? normalizeRemoteUrl(r.remoteUrl) : null,
     }));
+  }
+
+  /**
+   * `repo.inspect`: reads a folder in the same lock and tool box as `planEnv`. Read-only: only the tools' own checks
+   * run; nothing is installed.
+   */
+  private async inspectFolder(dir: string) {
+    const requestId = randomUUID();
+    const p: EnvEnsurePayload = {
+      requestId,
+      projectId: requestId,
+      repos: [],
+      access: { allowInstall: false, allowDocker: false, allowedPaths: [], sudo: false },
+    };
+    const platform = this.platform();
+    return withEnsureLock(
+      () => this.ensureEnvLocked(p, {}, (_p, deps) => inspectRepository(viewOf(dir, platform), deps)),
+      () => this.log.info('repo.inspect: waiting for another environment preparation to end'),
+    );
   }
 
   /** The clone with this catalog key (a path relative to a repoRoot), as last scanned. */
@@ -3482,8 +4790,20 @@ export class Runner {
       return;
     }
     switch (msg.type) {
+      case 'involvement.choice.result':
+        // applied or not, the question is closed: the stored offer follows the server and the record goes
+        recordInvolvementResult(this.paths.root, msg);
+        break;
       case 'shift.start': {
         if (this.refusedReason) break;
+        // office work only, defence in depth (the server never sends these): no code, DevOps or non-model-only shift runs here
+        {
+          const office = officeShiftRefusal(this.opts.config.mode, msg);
+          if (office) {
+            this.supervisor.refuseStart(msg.shiftId, office);
+            break;
+          }
+        }
         const urls = msg.kind === 'devops' ? devopsRepoUrls(msg.postAs) : payloadRepoUrls(msg);
         const refused = this.tripwireGate(urls, msg.postAs, 'shift start');
         if (refused) this.supervisor.refuseStart(msg.shiftId, refused);
@@ -3539,10 +4859,22 @@ export class Runner {
           }
         }
         if (this.refusedReason) break;
+        {
+          // office work only, defence in depth (the server never sends these): nothing that needs git, files or a shell
+          const office = officeCommandRefusal(this.opts.config.mode, msg.command);
+          if (office) {
+            this.log.warn(`command ${msg.command} refused: office work only`);
+            this.client.send('command.result', { commandId: msg.commandId, ok: false, error: office });
+            break;
+          }
+        }
         this.runCommandGated(msg.commandId, msg.command, msg.payload);
         break;
       case 'run.follow':
         this.runs.follow(msg.envId, msg.follow);
+        break;
+      case 'copy.dial':
+        this.copyDialer.handle(msg);
         break;
       case 'chat.start':
         if (this.refusedReason) break;
@@ -3664,6 +4996,8 @@ export class Runner {
       if (dp.success) this.deployTargetsSeen.record(dp.data);
     }
     const policy = this.authority.policy();
+    // A6: the settings as they are now; a later approval applies the change only if they are still these
+    if (command === 'safety.request') payload = { ...payload, base: safetyHash(policy) };
     const d = gateCommand(policy, command, payload, {
       remoteOf: (id) => this.remoteOfRepo(id),
       codeRoots: this.freshConfig().repoRoots,
@@ -3693,11 +5027,11 @@ export class Runner {
     if (command === 'env.ensure') {
       // the split for Standard with a folder outside the code folder: the checksum-verified downloads (inside the
       // profile, and independent of the folders) run first; only the rest waits. Strict is unchanged.
-      if (
+      const standardSplit =
         profileOf(policy) === 'standard' &&
         !setupPending(policy) &&
-        outsidePaths(policy, payload, this.freshConfig().repoRoots).length
-      ) {
+        outsidePaths(policy, payload, this.freshConfig().repoRoots).length > 0;
+      if (standardSplit) {
         const repos = EnvEnsurePayloadSchema.safeParse(payload);
         void this.ensureToolsOnly(
           commandId,
@@ -3707,6 +5041,8 @@ export class Runner {
         );
         return;
       }
+      // Strict (or setup pending): the gate's hold stands whatever the repositories need; with the organization's tool
+      // policy the tool installs are left out of the held actions (the tool manager decides them when a yes runs it).
       this.holdEnvPlanned(commandId, payload, d);
       return;
     }
@@ -3809,13 +5145,18 @@ export class Runner {
    * Grouped approvals: holds an `env.ensure` with its plan (exact tool downloads, dependency steps and folders), so a
    * yes covers exactly those and the approved run refuses anything that changed. Under Standard (or with the download
    * tick) the checksum-verified downloads are not part of it; dependency installs always are. When planning fails the
-   * item is held with no actions: a yes then installs nothing beyond what may run without one.
+   * item is held with no actions: a yes then installs nothing beyond what may run without one. A plan with nothing to
+   * approve (`EnvPlanHold.nothingToApprove`) is not held: it runs as a yes with no approved action would run it.
    */
   private holdEnvPlanned(
     commandId: string,
     payload: Record<string, unknown>,
     base: GateDecision,
-    opts: { ranFirst?: boolean } = {},
+    opts: {
+      ranFirst?: boolean;
+      /** An approved run found a changed step: always held (else an empty plan would run and fail again, forever). */
+      afterApprovedRun?: boolean;
+    } = {},
   ): void {
     if (base.action !== 'hold') return;
     if (this.describing.has(commandId)) return;
@@ -3848,7 +5189,14 @@ export class Runner {
           : p.access.allowedPaths.map((path) => ({ path, line: `write to ${path}` })),
         ...(opts.ranFirst ? { ranFirst: true } : {}),
         ...(planError ? { planError } : {}),
+        ...(p.toolPolicy && p.orgId ? { toolsByManager: true } : {}),
+        setupPending: setupPending(policy),
       });
+      // nothing for a yes to approve: no hold (never after an approved run found a change, which always asks again)
+      if (held.nothingToApprove && !opts.afterApprovedRun) {
+        this.log.info(`env.ensure ${p.projectId}: nothing to approve; the check runs without a yes`);
+        return 'run' as const;
+      }
       this.holdOrAnswer(commandId, {
         decision: held.decision,
         commandId,
@@ -3856,7 +5204,16 @@ export class Runner {
         actions: held.actions,
         ranWithout: held.ranWithout,
       });
-    })().finally(() => this.describing.delete(commandId));
+      return 'held' as const;
+    })()
+      .finally(() => this.describing.delete(commandId))
+      .then((r) => {
+        if (r !== 'run') return;
+        // exactly what a yes on this hold would run: no approved action, so only what the plan lists under "runs
+        // without your yes" runs; any new or changed install or dependency step is refused and held again
+        this.approvedEnv.set(commandId, new Set());
+        void this.runCommand(commandId, 'env.ensure', payload);
+      });
   }
 
   /** Holds a command; if it cannot be held, the server gets an error answer instead of silence (Follow-up 3). */
@@ -3953,12 +5310,22 @@ export class Runner {
     if (requestId && this.refuseCancelledStart(msg, requestId)) return;
     // e2e-found-fixes S4: one active shift per DevOps request: a second one (box or outside) would share its folder
     if (this.busyRequest(msg)) return;
+    // GWP-509: a runtime that cannot host the DevOps box here at all (Codex in its own sandbox) is refused before routing:
+    // no "fix the box" step, nothing held, no yes asked for work the runtime would refuse
+    const runtimeProblem = devopsRuntimeProblem(msg.agent.runtime, this.devopsEnvOf(msg));
+    if (runtimeProblem) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${runtimeProblem}`);
+      return;
+    }
     const route = routeDevopsShift(policy, msg, {
       granted,
       approved: this.approved(),
       boxMissing: this.boxMissing(msg),
       boxBroken: this.boxBroken(msg),
       crossRequestOk: (id, agentId) => firstSight && id === requestId && this.crossRequestOk(id, agentId),
+      scanInBox: devopsScanInBox(msg.agent.runtime),
+      prepInBox: msg.agent.runtime === 'claude-code' || devopsPrepInBox(msg.agent.runtime),
+      prepBoxMissing: this.adapters.get(msg.agent.runtime)?.prepBoxMissing?.() ?? null,
     });
     if (route.route === 'refuse') {
       const broken = this.boxBroken(msg) ? this.boxMissing(msg) : null;
@@ -3988,6 +5355,13 @@ export class Runner {
           this.log.warn(`could not record the DevOps offer for setup: ${String(err)}`);
         }
       this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
+      return;
+    }
+    // GWP-443: work this runtime or backend cannot do (outside the inner box on opencode, outside any box on a backend
+    // model) is refused here, naming the guarantee, before anything is held: never a yes the runtime then refuses
+    const workProblem = devopsRouteProblem(route, msg, this.guardShellMissingOf(msg), this.devopsEnvOf(msg));
+    if (workProblem) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${workProblem}`);
       return;
     }
     switch (route.route) {
@@ -4347,9 +5721,9 @@ export class Runner {
 
   /** quiet-approvals [B2] (fail closed): why the DevOps box cannot start for this shift here, or null. */
   /** REVIEW S4: the runtime builds the box but cannot here (an approved run would fail the same way). */
-  private boxBroken(msg: { agent: { runtime: string } }): boolean {
+  private boxBroken(msg: BoxMsg): boolean {
     const adapter = this.adapters.get(msg.agent.runtime);
-    return !!adapter?.boxMissing && adapter.boxMissing() !== null;
+    return !!adapter?.boxMissing && adapter.boxMissing(boxAgentOf(msg)) !== null;
   }
 
   /** REVIEW S4: one Desk step that says why DevOps cannot work here and how to fix it. */
@@ -4362,11 +5736,11 @@ export class Runner {
     });
   }
 
-  private boxMissing(msg: { agent: { runtime: string } }): string | null {
+  private boxMissing(msg: BoxMsg): string | null {
     const adapter = this.adapters.get(msg.agent.runtime);
     if (!adapter) return `the ${msg.agent.runtime} runtime is not set up on this computer`;
     if (!adapter.boxMissing) return `the ${msg.agent.runtime} runtime has no safety box`;
-    return adapter.boxMissing();
+    return adapter.boxMissing(boxAgentOf(msg));
   }
 
   /**
@@ -4393,7 +5767,7 @@ export class Runner {
     this.client.send('shift.accepted', { shiftId: msg.shiftId });
     if (requestId) this.blocked.delete(requestId);
     // gate-fixes-3 (S1): a local yes on a DevOps request can run it outside the box (runApproved): say what that adds
-    const grant = requestId ? this.outsideGrantLines() : '';
+    const grant = requestId ? this.outsideGrantLines(msg) : '';
     this.approvals.hold({
       decision: grant ? { ...d, detail: `${d.detail}\n${grant}` } : d,
       // p3 card 8 (S3): the write folders beside the body, never inside it (the R2 record and `rebind` never carry them)
@@ -4418,15 +5792,48 @@ export class Runner {
    * gate-fixes-3 (S1): the runner's own lines about what an approved outside run gets beyond what the helper wrote (never
    * built from its words): GitHub's download hosts and the DevOps tools folder, both only with the "download tools" tick.
    */
-  private outsideGrantLines(): string {
+  private outsideGrantLines(msg: Extract<ServerToRunner, { type: 'shift.start' }>): string {
     const w = this.toolchainWrite();
-    if (!w) return '';
+    // GWP-519: a runtime whose outer box cannot write the tool folder (opencode) is never told it may
+    if (!w || this.outerBoxLacksOf(msg).toolWrite) return '';
     return [
       '',
       'Outside the box it may also (set by this computer, not by the helper):',
       `  - reach GitHub's download hosts: ${GITHUB_ASSET_HOSTS.join(', ')}`,
       `  - write new tools in ${w.dir}/<tool>/<version>; they wait for \`toolchain approve\``,
     ].join('\n');
+  }
+
+  /** GWP-519: why the guard shell of the agent's runtime cannot run here (its adapter's probe), or null. */
+  private guardShellMissingOf(msg: { agent: { runtime: string } }): string | null {
+    return this.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null;
+  }
+
+  /** GWP-509: where the agent's runtime runs here, for the DevOps rule (Codex: its harness sandbox or its own). */
+  private devopsEnvOf(msg: {
+    agent: { runtime: string };
+  }): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> {
+    const env = this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {};
+    // GWP-650: the runner always knows the version of a runtime with proven versions: no adapter (the program is not
+    // installed here) or no version from it reads as unreadable, which is refused (deny by default)
+    if (RUNTIME_GUARANTEES[msg.agent.runtime]?.devopsProvenVersions && env.runtimeVersion === undefined)
+      return { ...env, runtimeVersion: null };
+    return env;
+  }
+
+  /** GWP-519: what the agent's runtime's outer box cannot provide yet (nothing for Claude Code). */
+  private outerBoxLacksOf(msg: { agent: { runtime: string } }): { docker?: string; toolWrite?: string } {
+    return this.adapters.get(msg.agent.runtime)?.outerBoxLacks?.() ?? {};
+  }
+
+  /** GWP-519: the one outer rule (routing, the backstop and the box messages). */
+  private outerProblem(msg: { agent: { runtime: string; model: string } }): string | null {
+    return devopsOuterProblem(msg, this.guardShellMissingOf(msg), this.devopsEnvOf(msg));
+  }
+
+  /** GWP-519: the way out of a tool install: the outer rule, or the runtime's outer box that cannot write the tool folder. */
+  private toolOuterProblem(msg: { agent: { runtime: string; model: string } }): string | null {
+    return this.outerProblem(msg) ?? this.outerBoxLacksOf(msg).toolWrite ?? null;
   }
 
   /**
@@ -4438,6 +5845,12 @@ export class Runner {
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     ask: { why: string; needs: string; writes?: string[] },
   ): void {
+    // GWP-443/519: a runtime, backend or computer that cannot run the outer box: refused, never held
+    const outer = this.outerProblem(msg);
+    if (outer) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${outer}`);
+      return;
+    }
     this.leftBox.add(msg.shiftId);
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';
@@ -4504,19 +5917,7 @@ export class Runner {
       logsDir: this.paths.logs,
       findRepo: (n) => this.findRepo(n),
       checkLaunch: (o) => this.runs.checkLaunch(o),
-      prepare: async (o) => {
-        const r = await prepareWorktree({
-          worktree: o.worktree,
-          ...(o.projectPath ? { projectPath: o.projectPath } : {}),
-          launch: o.launch,
-          platform: process.platform as Platform,
-          trustLockfile: cfg.prepTrustLockfile !== false,
-        });
-        const bad = r.steps.find((s) => s.status === 'failed');
-        return r.ok
-          ? { ok: true }
-          : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
-      },
+      prepare: prepareAdapter({ trustLockfile: cfg.prepTrustLockfile !== false }),
       services: (declared) =>
         allowedServices(decidePostMergeServices(declared, process.platform, this.supervisor.runnerPorts())),
       busy: () =>
@@ -4525,6 +5926,127 @@ export class Runner {
       progressSteps: () => this.serverFeatures.has(POST_MERGE_PROGRESS_FEATURE),
       docker: defaultDockerCli(),
       localDockerOff: () => localRunDockerOff(this.authority.policy()),
+      log: this.log,
+    });
+  }
+
+  /** `mergecheck.run`: the job goes to the merge-check service over its socket; the base is origin's tip in the clone. */
+  private createMergeCheckCommands(): MergeCheckCommands {
+    return new MergeCheckCommands({
+      service: new MergeCheckClient(mergeCheckSocket(this.paths.root)),
+      originTip: async (remote, branch) => {
+        const repo = await this.findRepo(remote);
+        if (!repo) return { why: `no local clone for ${remote}` };
+        const a = await originAuth(repo.localPath, this.scopeFor(null).auth).catch(() => null);
+        if (a) await git(repo.localPath, [...a.args, 'fetch', '--', 'origin', branch], { env: a.env });
+        const sha = await originTip(repo.localPath, branch, a ?? undefined);
+        return sha ? { sha } : { why: `origin has no branch ${branch}` };
+      },
+      treeOf: cloneTreeOf((n) => this.findRepo(n)),
+      progress: (p) => void this.client.send('mergecheck.progress' as never, p as never),
+    });
+  }
+
+  /**
+   * `mergecheck.land`: lands exactly the tested chain (GWP-592 section 4.7). Each card is checked as a finalize would,
+   * with the same credentials and worktree hold, but not rebased; one push of the final merge commit.
+   */
+  private async landMergeChecked(p: MergeCheckLandPayload): Promise<MergeCheckLandResult> {
+    const first = p.cards[0]!.finalize;
+    const answer = (error: string): MergeCheckLandResult => ({
+      landingId: p.landingId,
+      cards: [{ cardId: first.cardId, ok: false, action: 'merge', error }],
+    });
+    const repo = await this.findRepo(first.remoteUrlNormalized);
+    if (!repo) return answer(`no local clone for ${first.remoteUrlNormalized}`);
+    const cards = [];
+    for (const c of p.cards) {
+      const f = c.finalize;
+      const scope = this.scopeFor(f.postAs);
+      const sshRefusal = appOriginRefusal(scope, repo.remoteUrl);
+      if (sshRefusal) return answer(sshRefusal);
+      const input: CompletionInput = {
+        payload: f,
+        repoPath: repo.localPath,
+        appProbe: this.appProbe,
+        worktreePath: this.paths.worktreePath(f.projectKey, f.ref, f.projectId),
+        worktreesDir: this.paths.worktrees,
+        integrationDir: this.paths.integration,
+        ledger: BranchLedger.forRoot(this.paths.root, (m) => this.log.warn(m)),
+        pr: this.opts.prCreator ?? forgePrCreator(scope.forgeEnv),
+        auth: scope.auth,
+        renew: scope.renew,
+        rules:
+          this.opts.branchRules ??
+          ((cwd, branch, forge) => branchRulesFor(scope.forgeEnv, cwd, branch, forge)),
+      };
+      cards.push({ input, sha: c.sha });
+    }
+    const r = await landChain({
+      baseSha: p.baseSha,
+      tree: p.tree,
+      cards,
+      hold: (card, fn) => withWorktreeHeld(card.input.worktreePath, 'finalize', fn),
+    });
+    if (r.cards.some((c) => c.ok))
+      void this.sync.sync({
+        repoId: first.repoId,
+        remoteUrlNormalized: first.remoteUrlNormalized,
+        workingBranch: first.baseBranch,
+      });
+    return {
+      landingId: p.landingId,
+      ...(r.baseMoved ? { baseMoved: true } : {}),
+      ...(r.baseNow ? { baseNow: r.baseNow } : {}),
+      ...(r.treeMismatch ? { treeMismatch: true } : {}),
+      cards: r.cards.map((c, i) => ({ ...c, cardId: p.cards[(r.firstIndex ?? 0) + i]!.finalize.cardId })),
+    };
+  }
+
+  /** `suite.run`: launches go through `RunManager.suiteLaunch`, never the agent's sandbox. */
+  private createSuiteJobs(): SuiteJobs {
+    const cfg = this.opts.config;
+    return new SuiteJobs({
+      root: this.paths.root,
+      logsDir: this.paths.logs,
+      findRepo: (n) => this.findRepo(n),
+      exec: async (o) => {
+        let l: Awaited<ReturnType<RunManager['suiteLaunch']>> | undefined;
+        try {
+          l = await this.runs.suiteLaunch({
+            key: o.key,
+            worktree: o.cwd,
+            argv: o.argv,
+            runsIn: o.runsIn,
+            ...(o.runId ? { runId: o.runId } : {}),
+            extraEnv: o.env,
+          });
+          return await capture(l as never, o.cwd, o.timeoutMs, o.signal, nodeSpawn, { lowPriority: true });
+        } catch (err) {
+          return { output: '', exitCode: null, timedOut: false, aborted: false, spawnError: String(err) };
+        } finally {
+          if (l?.tmp) rmSync(l.tmp, { recursive: true, force: true });
+        }
+      },
+      prepare: (o) => {
+        const prepare = prepareAdapter({ trustLockfile: cfg.prepTrustLockfile !== false });
+        return prepare({
+          worktree: o.worktree,
+          ...(o.projectPath ? { projectPath: o.projectPath } : {}),
+          launch: (argv, key) =>
+            this.runs.checkLaunch({
+              key: `suite-prep-${key}`,
+              worktree: o.worktree,
+              argv,
+              network: 'none',
+            }) as never,
+        });
+      },
+      busy: () =>
+        this.supervisor.checksBusy() || this.ciExec.inFlight() > 0 || !this.supervisor.hasFreeSlot(),
+      dockerOff: () => localRunDockerOff(this.authority.policy()),
+      send: (type, payload) => void this.client.send(type as never, payload as never),
+      progressSteps: () => true,
       log: this.log,
     });
   }
@@ -4793,6 +6315,9 @@ export class Runner {
     );
   }
 
+  /** The organization tool policy of each organization, as last sent with an environment preparation. */
+  private readonly orgToolPolicies = new Map<string, NonNullable<EnvEnsurePayload['toolPolicy']>>();
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,
@@ -4801,7 +6326,7 @@ export class Runner {
     if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
-        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,
+        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`, this.toolOuterProblem(msg))}`,
       };
     // tool-pin-lib N2: env.ensure runs one at a time and can take up to 30 minutes; the box's request is answered now
     // instead of timing out silently behind it
@@ -4822,7 +6347,7 @@ export class Runner {
       return {
         ok: false,
         error: id
-          ? `${spec?.name ?? tool} is not needed by this project: use \`${OUTSIDE_HINT}\``
+          ? `${spec?.name ?? tool} is not needed by this project. ${outsideWay(this.toolOuterProblem(msg))}`
           : 'this request names no project repository to prepare',
       };
     // the payload needs one repository: a tools-only run of a pinned tool without one names none that exists
@@ -4840,6 +6365,10 @@ export class Runner {
           projectId: msg.brief?.project?.id ?? '00000000-0000-4000-8000-000000000000',
           repos,
           access: { allowInstall: true, allowDocker: false, sudo: false, allowedPaths: [] },
+          // the same organization policy as an environment preparation: the manager decides, so this cannot bypass it
+          ...(msg.orgId && this.orgToolPolicies.has(msg.orgId)
+            ? { orgId: msg.orgId, toolPolicy: this.orgToolPolicies.get(msg.orgId) }
+            : {}),
         }),
         {
           toolsOnly: true,
@@ -4852,7 +6381,7 @@ export class Runner {
         return {
           ok: false,
           error: id
-            ? `${spec?.name ?? tool} is not needed by this project: use \`${OUTSIDE_HINT}\``
+            ? `${spec?.name ?? tool} is not needed by this project. ${outsideWay(this.toolOuterProblem(msg))}`
             : `the project needs no tool "${tool}" (${report.summary})`,
         };
       if (t.status === 'ok' || t.status === 'installed')
@@ -4864,6 +6393,28 @@ export class Runner {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * Office work only: the local AI key page's calls (null in full mode). The key is sealed here and never sent to the
+   * server; once it is stored the runtimes are reported at once (names and models only), so the server sees the model-only
+   * runtime available without waiting for a reconnect (office mode runs no periodic rescan).
+   */
+  officeWindow(): import('./window/server.ts').OfficeWindowDeps | null {
+    if (this.opts.config.mode !== 'office') return null;
+    return {
+      enterKey: async (input) => {
+        const answer = await enterOfficeKey({ store: this.providers, publicKey: this.keys.publicKey }, input);
+        if (answer.state === 'ok') await this.reportRuntimes();
+        return answer;
+      },
+      state: () => ({
+        pc: hostname(),
+        connected: this.client.isReady,
+        keyStored: this.providers.configured().length > 0,
+        officeReason: this.opts.config.officeReason ?? null,
+      }),
+    };
   }
 
   /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
@@ -4978,13 +6529,142 @@ export class Runner {
     this.client.send('devops.state', state);
   }
 
+  /**
+   * A6: what the settings of this computer are, for this server's Settings > Computers. Rows 1 and 5 use only this
+   * pairing's offers, so another organisation on this computer is never named. Display only on the server.
+   */
+  private safetyInputs(which: 'all' | 'this', policyFile: string): SafetyInputs {
+    const root = resolveDataDir();
+    return {
+      pairingDirs: which === 'all' ? pairingDirsOf(root) : [this.paths.root],
+      home: homedir(),
+      runnerRoot: root,
+      policyFile,
+      platform: process.platform,
+    };
+  }
+
+  /**
+   * The Owner's first involvement answer given at this computer: sent to a server that announced it, and kept until the
+   * server answers (sent again on the next welcome or minute). Nothing is sent without a record this runner sealed.
+   */
+  sendInvolvementChoice(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(INVOLVEMENT_CHOICE_FEATURE)) return;
+    const rec = readInvolvementChoice(this.paths.root, this.opts.policyDir ?? policyDir());
+    if (!rec) return;
+    this.client.send('involvement.choice', {
+      choiceId: rec.choiceId,
+      orgId: rec.orgId,
+      level: rec.level,
+      ...(rec.kinds ? { kinds: rec.kinds } : {}),
+      ...(rec.goWithRecommendations === undefined
+        ? {}
+        : { goWithRecommendations: rec.goWithRecommendations }),
+    });
+  }
+
+  private reportSafetyState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(SAFETY_STATE_FEATURE)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const store = new PolicyStore(dir);
+      const policy = this.authority.policy();
+      const local = new LocalPasskeyStore(dir).list().length;
+      const choiceOpen = firstChoiceOpen(
+        {
+          root: resolveDataDir(),
+          store,
+          inputs: () => this.safetyInputs('all', store.file),
+          localPasskeys: () => local,
+        },
+        policy,
+      );
+      const base = safetyState(policy, this.safetyInputs('this', store.file), {
+        choiceOpen,
+        canChange: local > 0 ? 'passkey' : 'terminal',
+      });
+      // the maintenance permission only for a server that stores it (an older one drops a state it cannot parse)
+      const state = withMaintenanceState(base, this.serverFeatures, policy, this.offeredOrgIds());
+      const text = JSON.stringify(state);
+      if (text === this.sentSafetyState) return;
+      this.sentSafetyState = text;
+      this.client.send('safety.state', state);
+    } catch (err) {
+      this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
+  /** The organizations this pairing's server offers here (lowercase ids). */
+  private offeredOrgIds(): Set<string> {
+    try {
+      return new Set(readAllOffers([this.paths.root]).orgs.map((o) => o.orgId.toLowerCase()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
+   * The maintenance permission for actions taken under it: the check reads the policy afresh on every call (switching
+   * off stops the very next step), and each action is logged in the workstation's DevOps log and, for a server that
+   * stores maintenance entries, sent to it.
+   */
+  private maintenanceDeps(): MaintenanceDeps {
+    return {
+      refusal: (orgId, kind) =>
+        maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
+      log: (entry) => {
+        recordMaintenanceAction(entry, {
+          logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+          send: serverTakesMaintenance(this.serverFeatures)
+            ? (entries) => this.client.send('devops.audit', { entries })
+            : null,
+          redact: redactCommand,
+        });
+      },
+      withVault: (vaultId, fn) => (this.vaults.vault(vaultId) ? this.vaults.exclusive(vaultId, fn) : null),
+    };
+  }
+
+  /**
+   * Sends the maintenance permission's switches (local `window/audit.log`) to this pairing's server as DevOps log entries,
+   * only for the organizations it offers, and only to a server that stores them.
+   */
+  private reportMaintenanceLog(): void {
+    if (!this.client.isReady || !serverTakesMaintenance(this.serverFeatures)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const batch = pendingMaintenanceLog(
+        dir,
+        join(this.paths.root, MAINTENANCE_LOG_CURSOR),
+        this.offeredOrgIds(),
+      );
+      if (!batch) return;
+      this.client.send('devops.audit', { entries: batch.entries });
+      batch.commit();
+    } catch (err) {
+      this.log.warn(`could not report the maintenance permission log: ${String(err).slice(0, 200)}`);
+    }
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
+    this.reportOverrideRequest();
     const on = this.authority.policy().devopsInstall;
     if (on === undefined || on === this.sentInstall) return;
     this.client.send('devops.install.local', { on });
     this.sentInstall = on;
     if (on) for (const [k, b] of this.blocked) if (b.switch === 'allowInstall') this.blocked.delete(k);
+  }
+
+  /**
+   * GWP-462: the installer chose a non-Claude backend (`backend set gateway --request-override`). Sent once; the server
+   * turns the workstation switch on only when none is set yet and ignores a request id it already applied.
+   */
+  private reportOverrideRequest(): void {
+    const req = pendingOverrideRequest(this.paths.root);
+    if (!req) return;
+    this.client.send('workstation.override.local', { override: req.override, requestId: req.requestId });
+    markOverrideRequestSent(this.paths.root, req.requestId);
   }
 
   /**
@@ -5097,6 +6777,15 @@ export class Runner {
       this.log.info(`internet approved for exactly this test-services recipe of ${b.projectId}`);
       return;
     }
+    if (r.replay.type === 'tool.approve') {
+      const { requestId } = r.replay.body as { requestId: string };
+      const out = this.toolManager(
+        createUserInstaller(),
+        this.opts.toolchainsRoot ?? toolchainsRoot(),
+      ).accept(requestId, r.decidedBy === 'passkey' ? 'passkey' : 'local');
+      this.log.info(`tool request ${requestId} answered ${r.decidedBy ?? 'locally'}: ${out.status}`);
+      return;
+    }
     if (r.replay.type === 'ci.secret') {
       const b = r.replay.body as CiSecretRelease;
       new CiSecretApprovals(this.opts.policyDir ?? policyDir()).approve(b);
@@ -5182,6 +6871,13 @@ export class Runner {
   private refuseHeld(r: HeldRecord, reason: string, opts: { denied?: boolean } = {}): void {
     if (r.replay.type === 'chat.start') {
       this.chat.refuseStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>, reason);
+      return;
+    }
+    if (r.replay.type === 'tool.approve') {
+      const { requestId } = r.replay.body as { requestId: string };
+      this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot()).decline(
+        requestId,
+      );
       return;
     }
     if (r.replay.type === 'shift.start') {
@@ -5346,6 +7042,9 @@ export class Runner {
             branchName: p.branchName,
             deleteBranch: p.deleteBranch,
             roots: [this.paths.worktrees],
+            // the server finalized, cancelled or archived the card; a shift's folder, uncommitted files and commits that
+            // are not on origin still keep it (the routine housekeeping run asks DevOps about it)
+            guard: { cardFinished: true, busyPaths: this.busyWorktreePaths() },
           }),
         );
       } else if (command === 'release.sign') {
@@ -5383,6 +7082,11 @@ export class Runner {
         // The CEO's full-power owner turn reads this runner's logs and status through the server: read-only, secrets masked.
         const p = CommandPayloadSchemas['runner.diagnostics'].parse(payload);
         done(true, await this.diagnostics(p));
+      } else if (command === 'preflight.check') {
+        // "Check again" on Settings: answered at once; the report follows when the checks are done
+        CommandPayloadSchemas['preflight.check'].parse(payload);
+        done(true, { ok: true });
+        void this.preflight.runOnce();
       } else if (command === 'runner.update.check') {
         // "Check for updates": the answer is ok:true whatever the outcome (up to date, found, paused, disabled, failed).
         CommandPayloadSchemas['runner.update.check'].parse(payload);
@@ -5431,10 +7135,27 @@ export class Runner {
         const p = CommandPayloadSchemas['shifts.limit'].parse(payload);
         this.applyShiftLimit(p.shiftLimit, p.maxConcurrentShifts, p.source);
         done(true, { maxConcurrentShifts: this.limit.max, source: this.limit.source });
+      } else if (command === 'disk.limits') {
+        // The owner changed the disk limits on Settings > Computers: the next reading and start use them, no restart.
+        const p = CommandPayloadSchemas['disk.limits'].parse(payload);
+        const problem = validateDiskLimits(
+          p.warnBytes ?? DEFAULT_DISK_WARN_BYTES,
+          p.stopBytes ?? DEFAULT_DISK_STOP_BYTES,
+        );
+        if (problem) done(false, { error: problem });
+        else {
+          this.diskLimitsSetting = p;
+          this.diskGuard.limitsChanged();
+          const l = this.diskLimits();
+          done(true, { warnBytes: l.warnBytes, stopBytes: l.stopBytes, source: l.source });
+        }
       } else if (command === 'worktrees.sweep') {
         // The hygiene job's sweep: the result is an answer (ok:true) even when nothing could be swept.
         CommandPayloadSchemas['worktrees.sweep'].parse(payload);
         done(true, await this.sweepWorktrees());
+      } else if (command === 'housekeeping.run') {
+        // Routine housekeeping: the answer is the run's audit record (ok:true) even when it refused or failed.
+        done(true, await this.housekeeping().run(CommandPayloadSchemas['housekeeping.run'].parse(payload)));
       } else if (command === 'repo.sync') {
         // "Sync now": the answer is the branch's state (ok:true) even when it could not be moved.
         const p = CommandPayloadSchemas['repo.sync'].parse(payload);
@@ -5471,6 +7192,9 @@ export class Runner {
       } else if (command === 'deploy.scripts') {
         // Read-only: the vault's script files for the own deploy script picker (a failure is an answer).
         done(true, await this.delivery.scripts(CommandPayloadSchemas['deploy.scripts'].parse(payload)));
+      } else if (command === 'recipe.files') {
+        // Read-only: the text of delivery/ for review before approval (a failure is an answer).
+        done(true, await this.delivery.files(CommandPayloadSchemas['recipe.files'].parse(payload)));
       } else if (command === 'recipe.write') {
         // Writes the generated delivery/ files into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.write(CommandPayloadSchemas['recipe.write'].parse(payload)));
@@ -5486,6 +7210,27 @@ export class Runner {
       } else if (command === 'postmerge.run') {
         // The full unit suites after a merge; whatever happens is an answer, never an exception.
         done(true, await this.postMerge.run(CommandPayloadSchemas['postmerge.run'].parse(payload)));
+      } else if (command === 'testrun.request') {
+        // An agent's named test files through the merge-check service; whatever happens is an answer.
+        done(true, await this.agentTestRuns.run(CommandPayloadSchemas['testrun.request'].parse(payload)));
+      } else if (command === 'testrun.cancel') {
+        const { runId } = CommandPayloadSchemas['testrun.cancel'].parse(payload);
+        done(true, { cancelled: await this.agentTestRuns.cancel(runId) });
+      } else if (command === 'mergecheck.run') {
+        // A merge-check job in the service; whatever happens is an answer (not_run with a reason), never an exception.
+        done(true, await this.mergeChecks.run(CommandPayloadSchemas['mergecheck.run'].parse(payload)));
+      } else if (command === 'mergecheck.cancel') {
+        const { jobId } = CommandPayloadSchemas['mergecheck.cancel'].parse(payload);
+        done(true, await this.mergeChecks.cancel(jobId));
+      } else if (command === 'mergecheck.land') {
+        // The tested chain in one push; a moved base or another tree is an answer, nothing landed.
+        done(true, await this.landMergeChecked(CommandPayloadSchemas['mergecheck.land'].parse(payload)));
+      } else if (command === 'suite.run') {
+        // A regression's whole end-to-end suite in batches; whatever happens is an answer, never an exception.
+        done(true, await this.suiteJobs.run(CommandPayloadSchemas['suite.run'].parse(payload)));
+      } else if (command === 'suite.cancel') {
+        const { jobId } = CommandPayloadSchemas['suite.cancel'].parse(payload);
+        done(true, { cancelled: this.suiteJobs.cancel(jobId) });
       } else if (command === 'deploy.probe') {
         // Read-only questions to Docker / a server; a failure is an answer, never an exception.
         done(
@@ -5538,10 +7283,25 @@ export class Runner {
             this.serverHttp.documentFile(id),
           ),
         );
+      } else if (command === 'vault.read_file') {
+        // Read-only: a hand-placed vault file the server adopts as a document; the bytes go to its upload ticket.
+        done(
+          true,
+          await this.vaults.readFile(CommandPayloadSchemas['vault.read_file'].parse(payload), (id, bytes) =>
+            this.serverHttp.uploadDocument(id, bytes),
+          ),
+        );
+      } else if (command === 'vault.remove') {
+        // The owner undid an approval: the document and its stub leave the vault's docs folder.
+        done(true, await this.vaults.remove(CommandPayloadSchemas['vault.remove'].parse(payload)));
       } else if (command === 'vault.move') {
         done(true, await this.vaults.move(CommandPayloadSchemas['vault.move'].parse(payload)));
       } else if (command === 'vault.merge') {
         done(true, await this.vaults.merge(CommandPayloadSchemas['vault.merge'].parse(payload)));
+      } else if (command === 'card.restack') {
+        done(true, await this.restack(CommandPayloadSchemas['card.restack'].parse(payload)));
+      } else if (command === 'card.rebuild') {
+        done(true, await this.rebuild(CommandPayloadSchemas['card.rebuild'].parse(payload)));
       } else if (command === 'finalize.execute') {
         const p = CommandPayloadSchemas['finalize.execute'].parse(payload);
         const repo = await this.findRepo(p.remoteUrlNormalized);
@@ -5646,6 +7406,11 @@ export class Runner {
             forgeEnv: this.scopeFor(p.postAs).forgeEnv,
           }),
         );
+      } else if (command === 'project.plan') {
+        // Ada drafts a project plan: always answers ok with a plan, a question or a failure (never part of a plan).
+        done(true, await this.plans.run(payload));
+      } else if (command === 'project.plan.cancel') {
+        done(true, this.plans.cancel(payload));
       } else if (command === 'pr_review.run') {
         // The run never posts: it answers with its findings, a timeout or a failure. A resent command for a live run
         // awaits the same run (one model session) and answers under its own command id.
@@ -5801,6 +7566,17 @@ export class Runner {
               })
             : { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` },
         );
+      } else if (command === 'repair.run') {
+        // Owner's Card 71: Ada's repair, sent only after the server measured a ground. A refusal is an answer (ok:true);
+        // the command is at-most-once, so it never runs twice.
+        const p = CommandPayloadSchemas['repair.run'].parse(payload);
+        done(
+          true,
+          await this.supervisor.adaRepair(
+            p,
+            (orgId) => this.authority.maintenanceAllowed?.(orgId, 'repair.ada') === true,
+          ),
+        );
       } else if (command === 'outbound.post') {
         // Failures are answered as `ok:true, result.ok:false`: the server turns them into a desk alert, not a blind retry.
         done(true, await this.outbound.run(CommandPayloadSchemas['outbound.post'].parse(payload), commandId));
@@ -5834,6 +7610,16 @@ export class Runner {
       } else if (command === 'repo.create') {
         // Failures are answered as `ok:true, result.ok:false`: the server puts them on the desk.
         done(true, await this.repoCreator.run(CommandPayloadSchemas['repo.create'].parse(payload)));
+      } else if (command === 'repo.create_local') {
+        done(
+          true,
+          await this.localRepoCreator.run(CommandPayloadSchemas['repo.create_local'].parse(payload)),
+        );
+      } else if (command === 'repo.move_to_host') {
+        done(true, await this.repoMover.run(CommandPayloadSchemas['repo.move_to_host'].parse(payload)));
+      } else if (command === 'bootstrap.step') {
+        // Every refusal is an answer (ok:true, result.ok:false) with a code: the server never sees a free-text error.
+        done(true, await this.bootstrap.run(CommandPayloadSchemas['bootstrap.step'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
         const p = CommandPayloadSchemas['repo.clone'].parse(payload);
@@ -5882,7 +7668,7 @@ export class Runner {
             this.log.info(
               `env.ensure ${p.projectId}: ${changed.length} step(s) changed since your yes; they wait for a new one`,
             );
-            this.holdEnvPlanned(commandId, payload, again);
+            this.holdEnvPlanned(commandId, payload, again, { afterApprovedRun: true });
           } else {
             this.readiness.ensureEnd(p.projectId, names, report);
             done(true, report);
@@ -5900,6 +7686,19 @@ export class Runner {
       } else if (command === 'repo.access') {
         // The origin of the clone follows the repository's access method; a failure is an answer, not a command error.
         done(true, await this.repoAccess.run(CommandPayloadSchemas['repo.access'].parse(payload)));
+      } else if (command === 'github.access') {
+        // GWP-247: where the team may work on GitHub and the default owner, kept on this computer
+        const p = CommandPayloadSchemas['github.access'].parse(payload);
+        const host = p.host ?? 'github.com';
+        const r = applyAccessChange(fileAccessStore(this.paths.root), host, {
+          ...(p.limit ? { limit: p.limit } : {}),
+          ...(p.defaultOwner ? { defaultOwner: p.defaultOwner } : {}),
+        });
+        if (!r.ok) throw new Error(r.error);
+        if (r.widened) this.log.info(`GitHub limit on ${host} widened to "${r.entry.limit.mode}"`);
+        this.lastGit = '';
+        await this.reportGit(true);
+        done(true, { ok: true });
       } else if (command === 'git.ssh') {
         const p = CommandPayloadSchemas['git.ssh'].parse(payload);
         const ssh = this.forgeEnv.ssh;
@@ -5921,10 +7720,20 @@ export class Runner {
         }
         await this.reportGit(true);
         done(true, result);
+      } else if (command === 'repo.inspect') {
+        // A repository that cannot be read is an answer (ok:true, result.ok:false): the new-project page says why.
+        done(true, await this.repoInspector.run(CommandPayloadSchemas['repo.inspect'].parse(payload)));
       } else if (command === 'forge.repos') {
         done(true, await this.listForgeRepos(CommandPayloadSchemas['forge.repos'].parse(payload)));
       } else if (command === 'org.folder') {
         done(true, await this.applyOrgFolder(CommandPayloadSchemas['org.folder'].parse(payload)));
+      } else if (command === 'tool.install' || command === 'tool.decline') {
+        const { requestId } = CommandPayloadSchemas[command].parse(payload);
+        done(true, this.toolAnswer(command, requestId));
+      } else if (command === 'tool.retry') {
+        const { toolId, projectId } = CommandPayloadSchemas['tool.retry'].parse(payload);
+        const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
+        done(true, { ok: tm.retry(toolId, projectId) });
       } else if (command === 'toolchain.remove') {
         const { name } = CommandPayloadSchemas['toolchain.remove'].parse(payload);
         const removed = this.toolchains.remove(name);
@@ -5936,7 +7745,8 @@ export class Runner {
         command === 'integration.input' ||
         command === 'integration.cancel' ||
         command === 'integration.test' ||
-        command === 'integration.remove'
+        command === 'integration.remove' ||
+        command === 'integration.install'
       ) {
         // Refusals (web turned off, wrong envelope, machine-wide login) are answers: ok:true with a sentence, never a retry.
         done(true, await this.integrations.handle(command, payload));
@@ -5998,6 +7808,39 @@ export class Runner {
         this.providers.clearPayload(CommandPayloadSchemas['provider.key.clear'].parse(payload));
         void this.reportRuntimes();
         done(true, { cleared: true });
+      } else if (command === 'safety.request') {
+        // A6: approved with the passkey of this computer (or in the terminal): applied through the same code as setup
+        const p = CommandPayloadSchemas['safety.request'].parse(payload);
+        const store = new PolicyStore(this.opts.policyDir ?? policyDir());
+        if (store.read().error) {
+          done(true, { ok: false, state: 'failed', reason: 'The local policy file is not valid.' });
+        } else {
+          try {
+            // compare-and-set: the base is checked against the file update() reads, in the same call that writes it
+            store.update((cur) => {
+              if (p.base !== safetyHash(cur)) throw new SafetyChangeStale();
+              return applySafetyChange(cur, p.change, this.safetyInputs('all', store.file));
+            });
+            this.log.info(`audit safety.change ${JSON.stringify({ change: p.change, via: 'approval' })}`);
+            done(true, { ok: true, state: 'applied' });
+            this.reportSafetyState();
+          } catch (err) {
+            if (err instanceof SafetyChangeStale) {
+              done(true, {
+                ok: false,
+                state: 'stale',
+                reason: 'The settings changed after this was asked. Nothing changed.',
+              });
+            } else {
+              const reason =
+                err instanceof SafetyChangeRefused
+                  ? `${err.message}. Nothing changed.`
+                  : 'The computer could not write its settings. Nothing changed.';
+              done(true, { ok: false, state: 'failed', reason: reason.slice(0, 300) });
+              this.reportSafetyState();
+            }
+          }
+        }
       } else if (command === 'provider.endpoints.set') {
         // Exact host:port entries of private endpoints this workstation may reach (not secret); reported back with the runtimes.
         const r = this.providers.setEndpoints(
@@ -6029,4 +7872,70 @@ export class Runner {
       done(false, undefined, err instanceof Error ? err.message : String(err));
     }
   }
+}
+
+/**
+ * Office work only: the reason a shift may not start on this computer, or null. Only business shifts with no worktree on the
+ * model-only runtime run here; code, DevOps and any other runtime are refused with the office explanation.
+ */
+export function officeShiftRefusal(
+  mode: 'full' | 'office',
+  msg: {
+    kind: string;
+    worktree: unknown;
+    agent: { runtime: string; isDevops: boolean };
+  },
+): string | null {
+  if (mode !== 'office') return null;
+  if (msg.worktree || msg.kind === 'devops' || msg.agent.isDevops || msg.agent.runtime !== 'direct-model')
+    return `${OFFICE_ONLY_ERROR}: ${officeRefusal('code_role').body}`;
+  return null;
+}
+
+/**
+ * The commands an office-only computer never runs: everything that needs git, a repository, a vault clone, files, a run
+ * environment, a toolchain or a shell. Provider keys, packs, integrations, storage, limits and runner updates still run.
+ */
+export const OFFICE_REFUSED_COMMANDS: readonly string[] = [
+  'repo.',
+  'repos.',
+  'vault.',
+  'run.',
+  'env.',
+  'worktree.',
+  'worktrees.',
+  'finalize.',
+  'branch.',
+  'git.',
+  'forge.',
+  'pr_review.',
+  'release.',
+  'toolchain.',
+  // the tool manager's answers and retries (`tool.install`, `tool.decline`, `tool.retry`): no toolchains here
+  'tool.',
+  'deploy.',
+  'recipe.',
+  'ci.',
+  'postmerge.',
+  'testrun.',
+  'suite.',
+  'graph.',
+  'rights.',
+  'org.folder',
+];
+
+/** Office work only: the reason a server command may not run on this computer, or null. */
+export function officeCommandRefusal(mode: 'full' | 'office', command: string): string | null {
+  if (mode !== 'office') return null;
+  if (!OFFICE_REFUSED_COMMANDS.some((p) => (p.endsWith('.') ? command.startsWith(p) : command === p)))
+    return null;
+  return `${OFFICE_ONLY_ERROR}: ${officeRefusal(command.startsWith('repo') ? 'repository' : 'code_project').body}`;
+}
+
+/**
+ * Office work only: the start-up work this computer skips. It has no repositories, vault clones, sandbox, toolchains,
+ * Docker, run environments or DevOps engineer, so none of their scans, sweeps, probes or reports run.
+ */
+export function officeSkips(mode: 'full' | 'office'): boolean {
+  return mode === 'office';
 }

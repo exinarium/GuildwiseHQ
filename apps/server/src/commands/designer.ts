@@ -3,6 +3,7 @@ import {
   BUILTIN_ROLES,
   BUILTIN_WORKFLOWS,
   BUSINESS_WORKFLOW_KEY,
+  COMMON_DENIED_SHELL,
   type CreateDepartmentRequest,
   DEFINITION_FORMAT,
   DESK_SUBKIND_DEFINITION,
@@ -435,6 +436,24 @@ const describeRole = (def: RoleDefinition): string =>
   ].join('\n');
 
 /**
+ * Why a definition stays the owner's to approve (empty: Ada may decide it under the "hiring" switch). A workflow defines
+ * approval steps and who claims them, so it changes gates; a role that reads other repositories, or that lacks a common
+ * shell denial (for example `git push`), reaches past the merge gate or the project's boundary.
+ */
+export function definitionOwnerOnly(
+  kind: DefinitionKind,
+  def: RoleDefinition | WorkflowDefinition,
+): string[] {
+  if (kind === 'workflow') return ['workflow'];
+  const perms = (def as RoleDefinition).permissions ?? ({} as RoleDefinition['permissions']);
+  const out: string[] = [];
+  if (perms.readOrgRepos) out.push('wide_access');
+  const denied = new Set(perms.deniedShellPatterns ?? []);
+  if (COMMON_DENIED_SHELL.some((p) => !denied.has(p))) out.push('shell_denials');
+  return out;
+}
+
+/**
  * Validates the draft and puts it on the owner's desk for approval; only an approved definition becomes available.
  * A draft with errors cannot be submitted (the issues come back with the 422).
  */
@@ -458,6 +477,7 @@ export async function submitDraft(
     const deskItemId = randomUUID();
     const def = row.definition as RoleDefinition & WorkflowDefinition;
     const n = def.version;
+    const floor = definitionOwnerOnly(kind, def);
     await ctx.store.append(
       [
         {
@@ -476,6 +496,8 @@ export async function submitDraft(
               affectedCardIds: [],
               askedBy:
                 designer.kind === 'agent' ? { kind: 'agent', agentId: designer.agentId } : { kind: 'system' },
+              // The owner-only floor, decided here on the server: the routing hands the item to Ada only when it is false.
+              data: { definitionKind: kind, ownerOnly: floor.length > 0, floor },
             },
           },
           actor: designer.kind === 'agent' ? agentActor(designer.agentId) : SYSTEM_ACTOR,
@@ -535,6 +557,8 @@ export async function resolveDefinitionIn(
   item: Row,
   resolution: 'approved' | 'rejected' | 'acknowledged' | 'dismissed',
   _note?: string,
+  /** Set when Ada decides: the owner-only floor is checked again, whatever the item says. */
+  byCeo = false,
 ): Promise<void> {
   if (resolution === 'acknowledged')
     throw badRequest('wrong_resolution', 'a definition is approved or rejected');
@@ -549,6 +573,10 @@ export async function resolveDefinitionIn(
   const kind: DefinitionKind = role ? 'role' : 'workflow';
   if (row.status !== 'pending_approval')
     throw conflict('already_decided', `this ${kind} is already ${row.status}`);
+  if (byCeo && definitionOwnerOnly(kind, row.definition).length > 0)
+    throw forbidden(
+      "this definition stays the owner's to decide (a workflow, wide access or missing shell denials)",
+    );
   if (role && resolution === 'approved')
     await requireOwnerForWideRole(tx, user.id, row.org_id, row.definition.permissions ?? {});
   const scope = orgScope(row.org_id);

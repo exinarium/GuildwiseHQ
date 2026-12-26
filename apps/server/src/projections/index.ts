@@ -1,12 +1,14 @@
 import type { Projector, ProjectorMap } from '../eventstore/types.ts';
 import { agentUxProjectors } from './agent-ux.ts';
 import { agentProjectors } from './agents.ts';
+import { apiKeyProjectors } from './api-keys.ts';
 import { appIntegrationProjectors } from './app-integrations.ts';
 import { backlogProjectors } from './backlog.ts';
 import { blogProjectors } from './blog.ts';
 import { boardProjectors } from './board.ts';
+import { bootstrapProjectors } from './bootstrap.ts';
 import { capabilityProjectors } from './capabilities.ts';
-import { cardProjectors, releaseHeldDesigns } from './cards.ts';
+import { cardProjectors, markLanded, releaseHeldDesigns } from './cards.ts';
 import { catalogueProjectors } from './catalogue.ts';
 import { ceoProjectors } from './ceo.ts';
 import { ceoFrontDoorProjectors } from './ceo-front-door.ts';
@@ -14,8 +16,11 @@ import { ceoTopicProjectors } from './ceo-topics.ts';
 import { chatProjectors } from './chats.ts';
 import { codeV6Projectors } from './code-v6.ts';
 import { commitAsProjectors } from './commit-as.ts';
+import { consultationProjectors } from './consultations.ts';
 import { costProjectors } from './costs.ts';
 import { deliveryProjectors } from './delivery.ts';
+import { dependencyDecisionProjectors } from './dependency-decisions.ts';
+import { designApprovalProjectors } from './design-approval.ts';
 import { designGateProjectors } from './design-gate.ts';
 import { deskProjectors } from './desk.ts';
 import { DESK_RELEASE_EVENTS, releaseDeskHolds } from './desk-attention.ts';
@@ -36,6 +41,7 @@ import { interestProjectors } from './interests.ts';
 import { journeyWaitProjectors } from './journey-waits.ts';
 import { journeyProjectors } from './journeys.ts';
 import { ledgerProjectors } from './ledger.ts';
+import { mergeCheckProjectors } from './merge-check.ts';
 import { orgProjectors } from './orgs.ts';
 import { outboundProjectors } from './outbound.ts';
 import { ownerPendingProjectors } from './owner-pending.ts';
@@ -88,19 +94,23 @@ const domains: Array<Record<string, Projector>> = [
   platformAuditProjectors,
   platformProjectors,
   blogProjectors,
+  apiKeyProjectors,
   socialPostProjectors,
   videoPostProjectors,
   catalogueProjectors,
   workstationProjectors,
   workstationServingProjectors,
   projectProjectors,
+  bootstrapProjectors,
   prReviewRunProjectors,
   prSizeCheckProjectors,
   sizeExceptionProjectors,
+  consultationProjectors,
   prReplayProjectors,
   projectWorkflowProjectors,
   agentProjectors,
   cardProjectors,
+  dependencyDecisionProjectors,
   subworkflowProjectors,
   journeyProjectors,
   journeyWaitProjectors,
@@ -137,6 +147,7 @@ const domains: Array<Record<string, Projector>> = [
   interestProjectors,
   interestRunProjectors,
   runProjectors,
+  mergeCheckProjectors,
   commitAsProjectors,
   postAsProjectors,
   ceoProjectors,
@@ -146,6 +157,7 @@ const domains: Array<Record<string, Projector>> = [
   questionFlowProjectors,
   codeV6Projectors,
   designGateProjectors,
+  designApprovalProjectors,
   sessionProjectors,
   discoveryProjectors,
   boardProjectors,
@@ -168,6 +180,7 @@ const domains: Array<Record<string, Projector>> = [
  */
 const RELEASES_HELD_DESIGNS = new Set([
   ...Object.keys(cardProjectors),
+  ...Object.keys(dependencyDecisionProjectors),
   ...Object.keys(subworkflowProjectors),
   'CardFinalized',
   'CardMergeVerified',
@@ -196,6 +209,8 @@ export function buildProjectors(): ProjectorMap {
       map[type] = list;
     }
   }
+  // Every event may land a card (done, cancelled, merged): stamp `landed_at` before the held designs are released.
+  for (const type of Object.keys(map)) map[type]?.push((tx, e) => markLanded(tx, e));
   for (const type of RELEASES_HELD_DESIGNS) {
     const list = map[type] ?? [];
     list.push((tx, e) => releaseHeldDesigns(tx, e));
@@ -229,6 +244,8 @@ export const PROJECTION_TABLES = [
   'video_topics',
   'render_workers',
   'workstations',
+  // the owner's limit and window per local model endpoint (migration 3061): only ever written by WorkstationEndpointSettingsSet
+  'workstation_endpoint_settings',
   'workstation_passkeys',
   'workstation_org_serving',
   'projects',
@@ -253,17 +270,25 @@ export const PROJECTION_TABLES = [
   'agents',
   'ceo_settings',
   'ceo_actions',
+  'involvement_decisions',
+  // the daily report's "Finished with a gap" (migration 3070): written by RequirementGapAccepted
+  'card_gap_finishes',
   'ceo_tasks',
+  // who does an owner's request (migration 3072): written by CeoDelegationStarted / CeoDelegationEnded
+  'ceo_delegations',
   'ceo_memories',
   'ceo_turns',
   'ceo_permission_asks',
   'ceo_offboard_jobs',
   'ceo_repeats',
   'ceo_corrections',
+  'ceo_compensations',
   'ceo_topic_candidates',
   'standing_order_authority',
   'cards',
   'card_dependencies',
+  // a cancelled dependency's decision (migration 3074)
+  'dependency_decisions',
   'card_groups',
   'subworkflow_runs',
   'journeys',
@@ -277,6 +302,8 @@ export const PROJECTION_TABLES = [
   'journey_hook_triggers',
   'owner_pending_timers',
   'pr_size_exceptions',
+  'bootstrap_jobs',
+  'bootstrap_steps',
   'card_handoffs',
   'card_transitions',
   'card_activity',
@@ -333,6 +360,7 @@ export const PROJECTION_TABLES = [
   'intake_batch_items',
   'backlog_items',
   'backlog_item_cards',
+  'backlog_triage_verdicts',
   'relay_integrations',
   'storage_connections',
   'org_app_integrations',
@@ -347,6 +375,7 @@ export const PROJECTION_TABLES = [
   'hr_applied',
   'outbound_drafts',
   'repo_requests',
+  'repo_moves',
   'release_proposals',
   'release_ships',
   'release_artefacts',
@@ -368,6 +397,13 @@ export const PROJECTION_TABLES = [
   'ci_secret_grants',
   'ci_runs',
   'post_merge_runs',
+  'merge_check_entries',
+  'merge_check_batches',
+  'merge_check_base_results',
+  'merge_check_lanes',
+  'suite_jobs',
+  'card_test_runs',
+  'regression_catalogs',
   'post_merge_suite_bugs',
   'ci_streaks',
   'ci_fix_cards',
@@ -410,4 +446,8 @@ export const PROJECTION_TABLES = [
   'agent_action_gates',
   'gated_actions',
   'offboarding_purges',
+  'consultations',
+  'consultation_answerers',
+  'consultation_turns',
+  'consultation_refusals',
 ];

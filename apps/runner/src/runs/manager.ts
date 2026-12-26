@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, rmdirSync, rmSync, writeSyn
 import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import {
+  ENV_LIMIT_CODE,
   envPortVariables,
   envUrls,
   fixedPorts,
@@ -24,6 +25,7 @@ import {
   type RunService,
   RunServiceSchema,
   type RunSetupStep,
+  type RunStartAnswer,
   type RunStartPayload,
   type RunStatus,
   type RunStopPayload,
@@ -34,11 +36,30 @@ import {
   runOrder,
   servicePortVariables,
   signOffFor,
+  stopProblemText,
   validateRunPlan,
   withDependencies,
 } from '@aom/shared';
 import picomatch from 'picomatch';
 import { z } from 'zod';
+import type { DockerCall, ListedContainer } from '../devops/containers.ts';
+import {
+  dockerNames,
+  ownerOf,
+  RUN_CARD_LABEL,
+  RUN_ENV_LABEL,
+  RUN_RUNNER_LABEL,
+  type RunOwner,
+  removeRunContainers,
+  withRunLabels,
+} from './run-containers.ts';
+
+/** How long the record of an ended environment that ran Docker is kept (the devops keep limit, 14 days). */
+const RUN_DOCKER_RECORD_DAYS = 14;
+
+/** A container of the environment that could not be removed when it stopped. */
+type ContainerProblem = { name: string; error: string };
+
 import type { SandboxMode } from '../adapters/claude-policy.ts';
 import { offlineArgv, offlineEnv } from '../checks/offline-env.ts';
 import { git, hasCommit, hasRemote, revParse } from '../git/git.ts';
@@ -54,6 +75,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { agentTmpRoot, cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { CHECK_BRIDGE_SCRIPT } from '../shims.ts';
 import { checkEnvVar } from '../toolchain/registry.ts';
+import { checkEnv } from './check-env.ts';
 import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from './discovery.ts';
 import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
@@ -77,7 +99,6 @@ import {
   sandboxHostEnv,
   scopeCommand,
   scrubEnv,
-  TEST_ROOT_ENV,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
@@ -175,6 +196,13 @@ export interface RunManagerDeps {
   gitAuth?: GitAuth;
   /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
   submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
+  /**
+   * GWP-277: the Docker daemon the run commands use (Engine API client) and this runner's instance label. Null: Docker
+   * is not reachable. Absent: containers are neither labelled nor removed (tests without Docker).
+   */
+  docker?: () => { api: DockerCall; instance: string } | null;
+  /** Whether a DevOps request is still worked here (its own teardown then handles its containers). */
+  activeRequest?: (requestId: string) => boolean;
 }
 
 interface ReplayCtx {
@@ -357,10 +385,44 @@ export class RunManager {
     return [...this.envs.values()].filter(isLiveEnv).map((e) => e.envId);
   }
 
+  /**
+   * GWP-277: hygiene's view of the run environments. `envOf` names the environment a container belongs to: one this
+   * runner still has a record of (labels, compose folder, its request, an exact name), or a labelled one of this
+   * runner whose record is gone.
+   */
+  hygieneRunEnvs(instance: string): {
+    envOf(c: ListedContainer): { envId: string; cardRef?: string } | null;
+    liveEnvIds(): ReadonlySet<string>;
+  } {
+    const owners = [...this.envs.values()].map((e) => this.runOwner(e));
+    return {
+      envOf: (c) => {
+        const own = ownerOf(c, owners, instance);
+        if (own)
+          return { envId: own.owner.envId, ...(own.owner.cardRef ? { cardRef: own.owner.cardRef } : {}) };
+        const envId = c.labels[RUN_ENV_LABEL];
+        if (
+          envId &&
+          c.labels[RUN_RUNNER_LABEL] === instance &&
+          !c.labels['guildwise.project'] &&
+          !c.labels['guildwise.role']
+        ) {
+          const card = c.labels[RUN_CARD_LABEL];
+          return { envId, ...(card ? { cardRef: card } : {}) };
+        }
+        return null;
+      },
+      liveEnvIds: () => new Set(this.liveEnvIds()),
+    };
+  }
+
   private async cleanOld(): Promise<void> {
     const cutoff = Date.now() - 3 * 24 * 3600_000;
+    // an environment that ran Docker keeps its record longer: it is what proves a leftover container is its own
+    const dockerCutoff = Date.now() - RUN_DOCKER_RECORD_DAYS * 24 * 3600_000;
     for (const env of [...this.envs.values()]) {
-      if (!isLiveEnv(env) && env.reportedFinal && (env.endedAt ?? 0) < cutoff) {
+      const before = this.usedDocker(env) ? dockerCutoff : cutoff;
+      if (!isLiveEnv(env) && env.reportedFinal && (env.endedAt ?? 0) < before) {
         this.store.remove(env.envId);
         this.envs.delete(env.envId);
       }
@@ -369,8 +431,25 @@ export class RunManager {
 
   // ----------------------------------------------------------------------------------------- commands
 
+  /**
+   * The refusal when the workstation already runs its limit of environments: a code, the count and the limit and the
+   * environments it counts, next to the text. The server decides on the code only.
+   */
+  private limitRefusal(): RunStartAnswer {
+    const live = [...this.envs.values()].filter(isLiveEnv);
+    const limit = this.deps.maxEnvironments();
+    return {
+      ok: false,
+      error: `this workstation already runs ${live.length} environment${live.length === 1 ? '' : 's'} (limit ${limit}); stop one first`,
+      code: ENV_LIMIT_CODE,
+      live: live.length,
+      limit,
+      liveEnvIds: live.map((e) => e.envId).slice(0, 50),
+    };
+  }
+
   /** `run.start`: creates the environment and its run worktrees. Idempotent (a redelivered command changes nothing). */
-  async startEnv(p: RunStartPayload): Promise<{ ok: boolean; error?: string }> {
+  async startEnv(p: RunStartPayload): Promise<RunStartAnswer> {
     if (this.envs.has(p.envId)) return { ok: true };
     // An environment that is being stopped here (a sweep before this start) frees its slot first.
     if (this.stopping.size > 0)
@@ -379,12 +458,8 @@ export class RunManager {
         sleep(this.timing.stopGraceMs + 5000),
       ]);
     if (this.envs.has(p.envId)) return { ok: true };
-    const live = [...this.envs.values()].filter(isLiveEnv).length;
-    if (live >= this.deps.maxEnvironments())
-      return {
-        ok: false,
-        error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
-      };
+    if ([...this.envs.values()].filter(isLiveEnv).length >= this.deps.maxEnvironments())
+      return this.limitRefusal();
     const docker = runDockerAccess(p.allowDocker, this.deps.localDockerOff?.() ?? ['ceiling']);
     const env: EnvState = {
       envId: p.envId,
@@ -627,21 +702,21 @@ export class RunManager {
     this.report(env);
     // A manual environment that has a plan keeps its worktrees for a day: Restart revives it with the build outputs.
     const keep = env.purpose === 'manual' && !!env.plan && reason !== 'failed';
-    const { held } = await this.teardown(env, keep);
+    const { held, containers } = await this.teardown(env, keep);
     if (keep) env.keptUntil = Date.now() + RUN_WORKTREE_KEEP_HOURS * 3600_000;
-    if (held.length > 0) {
-      await this.finishHeld(env, reason, held);
+    if (held.length > 0 || containers.length > 0) {
+      await this.finishHeld(env, reason, held, containers);
       return;
     }
     await this.finish(env, reason === 'failed' ? 'failed' : 'stopped', reason);
   }
 
-  /** "Stop again" on an environment that could not free its ports: services once more, then the port check. */
+  /** "Stop again" on an environment that could not free its ports or remove its containers: the teardown once more. */
   private async stopAgain(env: EnvState): Promise<void> {
-    const { held } = await this.teardown(env, !!env.keptUntil);
-    if (held.length > 0) {
-      env.stopProblem = { ports: held, checkedAt: Date.now() };
-      env.error = `could not stop: ${heldPortsText(held)}`;
+    const { held, containers } = await this.teardown(env, !!env.keptUntil);
+    if (held.length > 0 || containers.length > 0) {
+      env.stopProblem = { ports: held, ...(containers.length ? { containers } : {}), checkedAt: Date.now() };
+      env.error = `could not stop: ${stopProblemText(env.stopProblem)}`;
       env.reportedFinal = false;
       this.save(env);
       this.report(env, true);
@@ -662,9 +737,14 @@ export class RunManager {
   }
 
   /** The services stopped but ports are still held: failed (never stopped), with the ports and their holders. */
-  private async finishHeld(env: EnvState, reason: RunEndReason, held: PortHeld[]): Promise<void> {
-    env.stopProblem = { ports: held, checkedAt: Date.now() };
-    const msg = `could not stop: ${heldPortsText(held)}`;
+  private async finishHeld(
+    env: EnvState,
+    reason: RunEndReason,
+    held: PortHeld[],
+    containers: ContainerProblem[] = [],
+  ): Promise<void> {
+    env.stopProblem = { ports: held, ...(containers.length ? { containers } : {}), checkedAt: Date.now() };
+    const msg = `could not stop: ${stopProblemText(env.stopProblem)}`;
     env.error = env.error && env.state === 'failed' ? `${env.error}; ${msg}` : msg;
     env.state = 'failed';
     env.endReason = reason;
@@ -691,7 +771,10 @@ export class RunManager {
    * Stops every service and step, closes follow, removes the run worktrees (unless they are kept for a restart), then
    * checks (read-only) that the environment's own ports are free again. Returns the ports that are still held.
    */
-  private async teardown(env: EnvState, keepWorktrees = false): Promise<{ held: PortHeld[] }> {
+  private async teardown(
+    env: EnvState,
+    keepWorktrees = false,
+  ): Promise<{ held: PortHeld[]; containers: ContainerProblem[] }> {
     this.unfollow(env.envId);
     for (const s of env.steps) if (s.status === 'running') this.killStep(env, s);
     const order =
@@ -701,12 +784,14 @@ export class RunManager {
       const svc = env.services.find((s) => s.def.name === o.name);
       if (svc) await this.stopService(env, svc);
     }
+    // GWP-277: the environment's containers go before the port check (their published ports are its ports too)
+    const containers = await this.removeContainers(env);
     const held = await this.checkPorts(this.envPorts(env)).catch((e) => {
       this.deps.log.warn(`run ${env.envId}: the port check failed: ${String(e)}`);
       return [] as PortHeld[];
     });
     if (env.runTmp) rmSync(env.runTmp, { recursive: true, force: true });
-    if (keepWorktrees) return { held };
+    if (keepWorktrees) return { held, containers };
     for (const src of env.sources) {
       await removeWorktree({ path: src.path, deleteBranch: false, roots: [this.deps.paths.worktrees] }).catch(
         (e) => this.deps.log.warn(`could not remove the run worktree ${src.path}: ${String(e)}`),
@@ -721,7 +806,59 @@ export class RunManager {
         // not empty or gone
       }
     }
-    return { held };
+    return { held, containers };
+  }
+
+  /** Whether the environment ran a Docker command (a step or a service): only then are containers looked for. */
+  private usedDocker(env: EnvState): boolean {
+    if (!env.allowDocker) return false;
+    return (
+      env.steps.some((s) => isDockerCommand(s.cmd)) ||
+      env.services.some((s) => s.sandbox === 'docker' || isDockerCommand(s.def.cmd))
+    );
+  }
+
+  /** What identifies the environment's containers (labels, compose folders, its request, exact names). */
+  runOwner(env: EnvState): RunOwner {
+    const names = [
+      ...new Set([
+        ...env.steps.flatMap((s) => dockerNames(s.cmd)),
+        ...env.services.flatMap((s) => dockerNames(s.def.cmd)),
+      ]),
+    ];
+    return {
+      envId: env.envId,
+      createdAt: env.createdAt,
+      ...(env.endedAt ? { endedAt: env.endedAt } : {}),
+      worktrees: env.sources.map((s) => s.path),
+      names,
+      requestId: env.requestId,
+      ...(env.cardRef ? { cardRef: env.cardRef } : {}),
+    };
+  }
+
+  /** Removes the environment's containers; what could not be removed (or checked) comes back. Never throws. */
+  private async removeContainers(env: EnvState): Promise<ContainerProblem[]> {
+    if (!this.deps.docker || !this.usedDocker(env)) return [];
+    let d: { api: DockerCall; instance: string } | null = null;
+    try {
+      d = this.deps.docker();
+    } catch {
+      d = null;
+    }
+    if (!d)
+      return [{ name: '(all)', error: "Docker is not available to check the environment's containers" }];
+    const r = await removeRunContainers(d.api, this.runOwner(env), {
+      instance: d.instance,
+      log: this.deps.log,
+      ...(this.deps.activeRequest ? { activeRequest: this.deps.activeRequest } : {}),
+    });
+    if (r.listError)
+      return [{ name: '(all)', error: `listing containers failed: ${r.listError}`.slice(0, 300) }];
+    return r.failed.slice(0, 20).map((f) => ({
+      name: f.name.slice(0, 200),
+      error: (f.error ?? 'unknown error').slice(0, 300),
+    }));
   }
 
   private async finish(
@@ -733,11 +870,14 @@ export class RunManager {
     if (!isLiveEnv(env) && env.state === state && env.endedAt) return;
     if ((error && state === 'failed') || (error && reason === 'runner_restarted')) {
       // cleanup also on a failed start; the ports must be proved free like on any stop
-      const r = await this.teardown(env).catch(() => ({ held: [] as PortHeld[] }));
-      if (r.held.length > 0) {
+      const r = await this.teardown(env).catch(() => ({
+        held: [] as PortHeld[],
+        containers: [] as ContainerProblem[],
+      }));
+      if (r.held.length > 0 || r.containers.length > 0) {
         if (error) env.error = error;
         env.state = 'failed';
-        await this.finishHeld(env, reason, r.held);
+        await this.finishHeld(env, reason, r.held, r.containers);
         return;
       }
     }
@@ -974,7 +1114,7 @@ export class RunManager {
    * stopped manual environment whose worktrees are still kept. The answer says whether it was accepted; the rest runs
    * in the background and reports through `run.status` (and, when the plan fails, `run.replay.failed`).
    */
-  async restart(p: RunRestartPayload): Promise<{ ok: boolean; error?: string }> {
+  async restart(p: RunRestartPayload): Promise<RunStartAnswer> {
     const env = this.envs.get(p.envId);
     if (!env)
       return {
@@ -994,12 +1134,8 @@ export class RunManager {
         return { ok: false, error: 'the run worktrees were removed: start the branch again' };
       if (env.sources.some((s) => !existsSync(s.path)))
         return { ok: false, error: 'the run worktrees are gone: start the branch again' };
-      const live = [...this.envs.values()].filter(isLiveEnv).length;
-      if (live >= this.deps.maxEnvironments())
-        return {
-          ok: false,
-          error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
-        };
+      if ([...this.envs.values()].filter(isLiveEnv).length >= this.deps.maxEnvironments())
+        return this.limitRefusal();
     } else if (env.state === 'stopping' || env.state === 'preparing' || env.state === 'requested') {
       return { ok: false, error: `the environment is ${env.state}` };
     }
@@ -1544,13 +1680,13 @@ export class RunManager {
       }
     }
     // unsandboxed: still without the runner's credentials (scrubEnv), plus the registered toolchains on PATH
-    const env: Record<string, string> = kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv();
-    Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
-    env.NO_COLOR = '1';
-    env.FORCE_COLOR = '0';
-    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
-    if (testRoot) env[TEST_ROOT_ENV] = testRoot.inside;
-    else delete env[TEST_ROOT_ENV];
+    const env = checkEnv({
+      base: kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv(),
+      realHome: this.deps.realHome ?? homedir(),
+      ...(o.extraEnv ? { extra: o.extraEnv } : {}),
+      ...(o.runId ? { runId: o.runId } : {}),
+      ...(testRoot ? { testRoot: testRoot.inside } : {}),
+    });
     const testRootOut = testRoot ? { testRoot: testRoot.inside } : {};
     if (kind === 'sandboxed') {
       let fdArgs: string[];
@@ -1584,6 +1720,50 @@ export class RunManager {
     };
   }
 
+  /**
+   * One command of a regression suite job (`checks/suite-jobs.ts`), never through the agent's sandbox (`sandboxFor`,
+   * `ensureSandbox`). `sandbox`: the run-step sandbox with the host network and a private test root (checkLaunch).
+   * `docker`: outside the sandbox like a Docker run step, only with the project's and the computer's Docker switches on
+   * (the caller checks them); still the scrubbed environment (no runner credentials, no `AOM_*`) and a tmp dir of its own.
+   */
+  async suiteLaunch(o: {
+    key: string;
+    worktree: string;
+    argv: string[];
+    runsIn: 'sandbox' | 'docker';
+    runId?: string;
+    extraEnv?: Record<string, string>;
+  }): Promise<{
+    cmd: string;
+    args: string[];
+    env: Record<string, string>;
+    fdArgs?: string[];
+    sandbox: 'sandboxed' | 'off';
+    tmp: string;
+    network: 'host' | 'none';
+  }> {
+    if (o.runsIn === 'sandbox')
+      return this.checkLaunch({
+        key: o.key,
+        worktree: o.worktree,
+        argv: o.argv,
+        network: 'host',
+        testRoot: true,
+        ...(o.runId ? { runId: o.runId } : {}),
+        ...(o.extraEnv ? { extraEnv: o.extraEnv } : {}),
+      });
+    const argv = offlineArgv(o.argv);
+    const tmp = `${agentTmpRoot()}/aom-suite-${slug(o.key).slice(0, 16)}`;
+    mkdirSync(join(tmp, 'home'), { recursive: true, mode: 0o700 });
+    const env = this.scrubbedEnv();
+    Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
+    env.NO_COLOR = '1';
+    env.FORCE_COLOR = '0';
+    env.TMPDIR = tmp;
+    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
+    return { cmd: argv[0] as string, args: argv.slice(1), env, sandbox: 'off', tmp, network: 'host' };
+  }
+
   /** Logs a sandbox warning (for example DNS unavailable) once per distinct message. */
   private warnSandbox(w: string | undefined): void {
     if (!w || this.sandboxWarned.has(w)) return;
@@ -1606,8 +1786,18 @@ export class RunManager {
     sandbox: 'sandboxed' | 'docker' | 'off';
   }> {
     const sandbox = await this.sandboxKind(argv, o.docker);
-    let cmd = argv[0] as string;
-    let args = argv.slice(1);
+    // GWP-277: a container this command creates carries the environment's labels (only the launched copy: the
+    // recorded command and the saved plan stay as they were), so the stop finds and removes it.
+    const instance = sandbox === 'docker' ? this.deps.docker?.()?.instance : undefined;
+    const launched = instance
+      ? withRunLabels(argv, {
+          [RUN_ENV_LABEL]: env.envId,
+          [RUN_RUNNER_LABEL]: instance,
+          ...(env.cardRef ? { [RUN_CARD_LABEL]: env.cardRef } : {}),
+        })
+      : argv;
+    let cmd = launched[0] as string;
+    let args = launched.slice(1);
     let fdArgs: string[] | undefined;
     if (sandbox === 'sandboxed') {
       this.ensureRunTmp(env);
@@ -2807,9 +2997,15 @@ export class RunManager {
           const ports = env.stopProblem.ports.map((p) => p.port);
           const held = await this.checkPorts(ports).catch(() => env.stopProblem?.ports ?? []);
           if (!env.stopProblem) continue;
-          if (held.length === 0) this.portsFreed(env);
+          // containers that could not be removed stay a problem until "Stop again" removes them
+          const containers = env.stopProblem.containers;
+          if (held.length === 0 && !containers?.length) this.portsFreed(env);
           else {
-            env.stopProblem = { ports: held, checkedAt: Date.now() };
+            env.stopProblem = {
+              ports: held,
+              ...(containers?.length ? { containers } : {}),
+              checkedAt: Date.now(),
+            };
             this.save(env);
           }
         }

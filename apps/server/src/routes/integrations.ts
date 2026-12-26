@@ -4,6 +4,7 @@ import {
   IntegrationActionRequestSchema,
   IntegrationConnectRequestSchema,
   IntegrationInputRequestSchema,
+  IntegrationInstallRequestSchema,
   IntegrationSessionRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -15,6 +16,7 @@ import {
   readIntegrationRequest,
   readWorkstationIntegrations,
   requestConnect,
+  requestInstall,
   requestRemove,
   requestSession,
   requestSessionCancel,
@@ -133,6 +135,16 @@ export function integrationRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         reply.code(202);
         return requestTest(ctx, s.user, req.params.id, req.body);
+      },
+    );
+
+    app.post(
+      '/api/workstations/:id/integrations/install',
+      { schema: { params: Ws, body: IntegrationInstallRequestSchema }, ...limit(10, '1 minute') },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        reply.code(202);
+        return requestInstall(ctx, s.user, req.params.id, req.body);
       },
     );
 

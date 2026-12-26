@@ -6,10 +6,17 @@ import { BRAND } from '../brand.ts';
 import { DEFAULT_PRIORITY, priorityLabel, priorityLevel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
 import { ageLabel } from '../lib/time.ts';
-import { BlockedReasonNotice, WaitingOnYouNotice, waitingIdsOf } from './BoardCardNotices.tsx';
+import {
+  BaWaitNotice,
+  BlockedReasonNotice,
+  GroupReservationNotice,
+  WaitingOnYouNotice,
+  waitingIdsOf,
+} from './BoardCardNotices.tsx';
 import { MoveToSheet } from './cards/MoveToSheet.tsx';
 import { DesignHeldBadge } from './DesignHeldBadge.tsx';
 import { AgentAvatar } from './Face.tsx';
+import { MergeCheckCompactBadge } from './MergeCheckBadge.tsx';
 import { cx } from './ui/cx.ts';
 import { Badge } from './ui.tsx';
 
@@ -46,6 +53,7 @@ const WAITING = {
   bug: 'Waiting on bug',
   approval: 'Awaiting merge approval',
   finalizing: 'Finalizing',
+  merge_check: 'In merge check',
   devops: 'Waiting on DevOps',
   subworkflow: 'Waiting for sub-workflow',
   qa: 'Waiting for QA',
@@ -86,7 +94,10 @@ function CardRow({
           <p className="mt-1 line-clamp-2 leading-snug font-medium text-fg">{card.title}</p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {card.blocked && <Badge tone="red">Blocked</Badge>}
-            {card.status === 'waiting' && <Badge tone="amber">{WAITING[card.waitingFor ?? 'bug']}</Badge>}
+            {card.status === 'waiting' && !(card.waitingFor === 'merge_check' && card.mergeCheck) && (
+              <Badge tone="amber">{WAITING[card.waitingFor ?? 'bug']}</Badge>
+            )}
+            <MergeCheckCompactBadge card={card} />
             {card.qa && <Badge tone="amber">QA: {card.qa.assigneeName}</Badge>}
             {card.approval && <Badge tone="amber">Approval: {card.approval.approverName}</Badge>}
             {card.priority !== DEFAULT_PRIORITY && (
@@ -107,10 +118,15 @@ function CardRow({
           </div>
           <DesignHeldBadge held={card.designHeld} />
         </Link>
-        {((card.waitingOnYou?.length ?? 0) > 0 || !!card.blockedReason) && (
+        {((card.waitingOnYou?.length ?? 0) > 0 ||
+          !!card.blockedReason ||
+          !!card.groupReservation ||
+          !!card.baWait) && (
           <div className="px-3 pb-3">
             <WaitingOnYouNotice card={card} />
             <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
+            <GroupReservationNotice reservation={card.groupReservation} />
+            <BaWaitNotice wait={card.baWait} />
           </div>
         )}
       </div>
@@ -216,7 +232,7 @@ export function MobileBoard({
                 ))}
                 {col.cards.length === 0 && (
                   <li className="rounded-control border border-dashed border-control/60 px-3 py-4 text-center text-sm text-subtle">
-                    No cards
+                    Nothing here yet
                   </li>
                 )}
               </ul>

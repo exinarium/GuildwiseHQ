@@ -5,6 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { deskChatTurn } from './mock-desk-chat.ts';
+import { MOCK_SCAN_PROMPT_ENV, type MockScanTask, scanTaskFromPrompt } from './mock-scan.ts';
+import { vaultFileContent, vaultFileStep } from './mock-vault-file.ts';
 
 type Action =
   | 'ok'
@@ -25,6 +28,11 @@ type Action =
   | 'escalate'
   /** Adds a follow-up to the project backlog (`aom backlog suggest`), then carries on with the stage as usual. */
   | 'suggest'
+  /**
+   * Files a document for the owner's approval (`aom doc file`), then carries on with the stage as usual: Markdown in a
+   * build stage, an HTML file in any other stage (design included).
+   */
+  | 'doc_file'
   /** Architect: the first report contains a (fake) secret, the runner refuses it, the report is rewritten clean. */
   | 'secret';
 
@@ -73,6 +81,8 @@ interface Brief {
     unlandedDependencies?: Array<{ ref: string; title: string; status: string }>;
     report?: { reportPath: string; location: string; summary: string };
   };
+  /** Design review shift (code v9): the criteria to check the design against. */
+  designReview?: { round: number; acceptanceCriteria: string[] };
 }
 
 const emit = (ev: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(ev)}\n`);
@@ -144,14 +154,44 @@ function buildWork(brief: Brief): void {
   ]);
 }
 
+/** `doc_file`: a file of the working directory becomes a document waiting for approval; the answer is a progress line. */
+function fileDocument(brief: Brief): void {
+  const stage = brief.shift.stage;
+  const html = stage !== 'build';
+  mkdirSync('.guildwise-mock', { recursive: true });
+  const file = join('.guildwise-mock', `${brief.card.ref}-${stage}.${html ? 'html' : 'md'}`);
+  writeFileSync(
+    file,
+    html
+      ? `<!doctype html>\n<html><body><h1>${brief.card.ref} ${stage}</h1></body></html>\n`
+      : `# ${brief.card.ref} ${stage}\n\nFiled from the ${stage} shift.\n`,
+  );
+  const r = aom([
+    'doc',
+    'file',
+    '--file',
+    file,
+    '--title',
+    `${brief.card.ref} ${stage} notes`,
+    '--tags',
+    'mock',
+  ]);
+  emit({
+    kind: 'progress',
+    text: `mock doc file: ${(r.code === 0 ? r.out : `refused: ${r.err}`).trim()}`.slice(0, 300),
+  });
+}
+
 async function report(brief: Brief, action: Action): Promise<{ code: number; out: string; err: string }> {
   const stage = brief.shift.stage;
+  if (action === 'doc_file') fileDocument(brief);
   if (brief.card.cardType === 'research') {
     if (brief.shift.outcomes.some((o) => o.id === 'published')) return checkerWork(brief, action);
     if (brief.shift.outcomes.some((o) => o.id === 'handoff')) return researcherWork(brief);
   }
   if (brief.shift.outcomes.some((o) => o.data === 'candidates' || o.data === 'digest'))
     return feedWork(brief, action);
+  if (brief.shift.outcomes.some((o) => o.data === 'designReview')) return designReviewWork(brief);
   if (brief.shift.outcomes.some((o) => o.data === 'investigation')) return architectWork(brief, action);
   const failing = action === 'changes' || action === 'fail';
   const outcomes = brief.shift.outcomes;
@@ -268,6 +308,48 @@ const keepBothSides = (text: string): string =>
     .split('\n')
     .filter((l) => !/^(<{7} |={7}$|>{7} )/.test(l))
     .join('\n');
+
+/**
+ * Scripted design reviewer (code v9 Design review): reads the design report in the worktree and sends the design back
+ * with "Acceptance criterion not addressed: <line>" for the first criterion none of whose key words (5+ letters) the
+ * report mentions; approves otherwise. Changes nothing in the worktree.
+ */
+async function designReviewWork(brief: Brief): Promise<{ code: number; out: string; err: string }> {
+  const path = brief.investigation?.reportPath;
+  const text = (
+    path && existsSync(path) ? readFileSync(path, 'utf8') : (brief.investigation?.report?.summary ?? '')
+  ).toLowerCase();
+  const criteria = brief.designReview?.acceptanceCriteria ?? [];
+  const words = (c: string) => (c.toLowerCase().match(/[a-z0-9-]{5,}/g) ?? []) as string[];
+  const missing = criteria.find((c) => words(c).length > 0 && !words(c).some((w) => text.includes(w)));
+  const checklist = join(
+    mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'design-review-')),
+    'criteria.json',
+  );
+  writeFileSync(
+    checklist,
+    JSON.stringify(
+      criteria.map((c) => ({ criterion: c.slice(0, 500), verdict: c === missing ? 'missing' : 'addressed' })),
+    ),
+  );
+  if (missing)
+    return aom([
+      'design-review',
+      'send-back',
+      '--reason',
+      `Acceptance criterion not addressed: ${missing}`.slice(0, 2000),
+      '--checklist-file',
+      checklist,
+    ]);
+  return aom([
+    'design-review',
+    'approve',
+    '--note',
+    `mock design review: the design addresses all ${criteria.length} acceptance criteria`,
+    '--checklist-file',
+    checklist,
+  ]);
+}
 
 /**
  * Scripted architect (Investigate & design). Resolves a main-branch merge that is waiting in the worktree (keeping both
@@ -593,24 +675,30 @@ interface DevopsBrief extends Brief {
     access: { allowInstall: boolean; allowDocker: boolean; allowedPaths: string[]; sudo: boolean };
     approval?: { action: string };
     hygiene?: { repos: unknown[] };
-    /** A "Scan with DevOps" request: the mock submits a fixed proposal (`[no_proposal]` in the request text skips it). */
-    scan?: {
-      area: string;
-      repos: Array<{ repoId: string; name: string }>;
-      deploy?: { targets: Array<{ name: string; kind: string; host: string | null }> };
-    };
+    /**
+     * A "Scan with DevOps" request: the mock submits a fixed proposal (`[no_proposal]` in the request text skips it).
+     * Read from the scan prompt (a scan may not call `aom card`), see mock-scan.ts.
+     */
+    scan?: MockScanTask['scan'];
   };
 }
+
+/** A scan asks for no access: only the approval path of a plain request reads it, and a scan never reaches that. */
+const SCAN_ACCESS: DevopsBrief['devops']['access'] = {
+  allowInstall: false,
+  allowDocker: false,
+  allowedPaths: [],
+  sudo: false,
+};
 
 /**
  * DevOps shift (docs/ARCHITECTURE.md section 16.2). Deterministic: a request that needs more than the granted access
  * (see `needsApproval`) asks for approval unless the manager already approved it; anything else is "done". Tokens in
  * the request text drive failure paths: `[crash]`, `[hang]`, `[no_report]`.
  */
-async function devopsMain(brief: DevopsBrief): Promise<number> {
+async function devopsMain(d: DevopsBrief['devops']): Promise<number> {
   // Loaded lazily: card shifts must start as fast as before (zod is not needed for them).
   const { needsApproval } = await import('@aom/shared/devops');
-  const d = brief.devops;
   for (let i = 1; i <= 3; i++) {
     emit({ kind: 'progress', text: `mock devops: step ${i}/3 (${d.summary.slice(0, 60)})` });
     await sleep(stepMs);
@@ -763,6 +851,45 @@ async function devopsMain(brief: DevopsBrief): Promise<number> {
     emit({
       kind: 'final',
       text: `mock devops scan (${note}): ${r.code === 0 ? r.out.trim() : (r.err || r.out).trim()}`,
+    });
+    return 0;
+  }
+  // Replace a stored file document under the maintenance permission (`[vault_file:<PROJECT KEY>:<to>]`). The file is
+  // written under the shift's scratch folder: the request folder is not one of the roots `vault-file` reads from.
+  // A refusal (permission off) still ends the request as done: the refusal is in the DevOps log and in the summary.
+  const vaultFile = vaultFileStep(d.summary);
+  if (vaultFile) {
+    const { name, title, body } = vaultFileContent(vaultFile.to);
+    const dir = join(process.env.AOM_SCRATCH ?? process.cwd(), '.guildwise-mock');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, name);
+    writeFileSync(file, body);
+    const v = aom([
+      'maintenance',
+      'vault-file',
+      '--file',
+      file,
+      '--project',
+      vaultFile.project,
+      '--to',
+      vaultFile.to,
+      '--title',
+      title,
+    ]);
+    const note = (v.code === 0 ? v.out.trim() : `maintenance refused: ${(v.err || v.out).trim()}`).slice(
+      0,
+      300,
+    );
+    const r = aom([
+      'devops-done',
+      '--summary',
+      `mock: ${note}`,
+      '--command',
+      `aom maintenance vault-file --project ${vaultFile.project} --to ${vaultFile.to}`,
+    ]);
+    emit({
+      kind: 'final',
+      text: `mock devops vault file (${note}): ${r.code === 0 ? r.out.trim() : (r.err || r.out).trim()}`,
     });
     return 0;
   }
@@ -1128,7 +1255,8 @@ async function specCardMain(m: NonNullable<BaTaskBrief['baTask']['specCard']>): 
       ]),
     );
   const repos = (m.repos ?? []).map((r) => r.name);
-  let data: Record<string, unknown> = { fields: fieldsFor(m.ref) };
+  let data: Record<string, unknown> =
+    m.missing.length === 0 && !m.chooseRepo ? { confirm: true } : { fields: fieldsFor(m.ref) };
   if (m.chooseRepo) {
     const named = /\[repo:([^\]]+)\]/.exec(m.title)?.[1];
     if (m.title.includes('[split]') && repos.length >= 2)
@@ -1670,7 +1798,10 @@ async function ceoMain(brief: Brief): Promise<number> {
   return 0;
 }
 
-/** The owner's chat with the mock CEO: rules are remembered, "task:" opens a task, anything else answers from the desk. */
+/**
+ * The owner's chat with the mock CEO: rules are remembered, "task:" opens a task, "what needs me?" and answers to the
+ * listed items are handled on the Desk (mock-desk-chat.ts), anything else answers from the desk.
+ */
 async function ceoChatMain(): Promise<number> {
   const message = process.env.AOM_MOCK_MESSAGE ?? '';
   const said: string[] = [];
@@ -1702,9 +1833,14 @@ async function ceoChatMain(): Promise<number> {
     const r = aom(['ceo', 'task', 'create', '--title', title.slice(0, 200), '--request', title]);
     say(r.code === 0 ? `On it: ${title}` : `I could not open that task: ${(r.err || r.out).trim()}`);
   } else {
-    const r = aom(['ceo', 'snapshot', '--section', 'desk']);
-    const open = r.out.split('\n').filter((l) => l.startsWith('item=')).length;
-    say(`There ${open === 1 ? 'is' : 'are'} ${open} open item${open === 1 ? '' : 's'} on the desk.`);
+    // The owner's Desk in the chat: "what needs me?" and answers to the listed items.
+    const desk = deskChatTurn(message, aom);
+    if (desk) for (const line of desk) say(line);
+    else {
+      const r = aom(['ceo', 'snapshot', '--section', 'desk']);
+      const open = r.out.split('\n').filter((l) => l.startsWith('item=')).length;
+      say(`There ${open === 1 ? 'is' : 'are'} ${open} open item${open === 1 ? '' : 's'} on the desk.`);
+    }
   }
   emit({ kind: 'final', text: said.join('\n') });
   return 0;
@@ -2214,13 +2350,23 @@ async function main(): Promise<number> {
   if (process.env.AOM_MOCK_CHAT === 'intake') return intakeMain();
   if (process.env.AOM_MOCK_CHAT === 'design') return designMain();
   if (process.env.AOM_MOCK_CHAT === 'ceo') return ceoChatMain();
+  // A read-only scan may not call `aom card`: its task is in the prompt the runner gave the session (mock.ts).
+  const scanPromptFile = process.env[MOCK_SCAN_PROMPT_ENV];
+  if (scanPromptFile) {
+    const task = scanTaskFromPrompt(readFileSync(scanPromptFile, 'utf8'));
+    if (!task) {
+      process.stderr.write('mock scan: the prompt has no scan request\n');
+      return 1;
+    }
+    return devopsMain({ ...task, access: SCAN_ACCESS });
+  }
   const card = aom(['card', '--json']);
   if (card.code !== 0) {
     process.stderr.write(`aom card failed: ${card.err}\n`);
     return 1;
   }
   const brief = JSON.parse(card.out) as Brief;
-  if ((brief.shift as { kind?: string }).kind === 'devops') return devopsMain(brief as DevopsBrief);
+  if ((brief.shift as { kind?: string }).kind === 'devops') return devopsMain((brief as DevopsBrief).devops);
   if (brief.shift.kind === 'question') return questionMain(brief);
   if ((brief.shift as { kind?: string }).kind === 'ceo') return ceoMain(brief);
   if ((brief.shift as { kind?: string }).kind === 'ba_task') return baTaskMain(brief as BaTaskBrief);
@@ -2313,6 +2459,8 @@ async function main(): Promise<number> {
       'no',
       '--recommend',
       '0',
+      '--why',
+      'The mock always goes on.',
       '--doing',
       `mock ${stage}`,
     ]);

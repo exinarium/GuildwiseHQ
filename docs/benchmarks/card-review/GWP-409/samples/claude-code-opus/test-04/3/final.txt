@@ -1,0 +1,12 @@
+I've requested changes on SHOP-479 (score 2/5, medium risk). Two of the card's acceptance criteria aren't met.
+
+1. **The tests don't cover expiry.** `test/reservations.test.ts` only moves the clock forward one minute and never checks that a hold ends at 15 minutes. The card explicitly asks for that test.
+2. **A second reservation of the same SKU replaces the first one.** `reserve()` in `src/catalog/reservations.ts:18` uses `holds.set(sku, …)`. So if one cart reserves 2 mugs and another then reserves 3, `reservedQuantity` reports 3, not 5. The first cart's 2 can be sold again, and the earlier hold now runs on the later cart's 15-minute timer.
+
+The 15-minute calculation and the clock passed into the class are correct, and nothing existing uses this class yet, so no current code can break. I didn't rebuild or rerun anything: the builder reports 39 of 39 tests passing.
+
+The note asks the builder to keep each hold separately and add up the ones that haven't expired. It also asks for tests showing a hold is still there at 14:59 and gone at 15:00, and that two holds on one SKU add up and each expires on its own timer.
+
+Files are in my scratch directory:
+- `checklist-SHOP-479.json`
+- `risk-SHOP-479.md`

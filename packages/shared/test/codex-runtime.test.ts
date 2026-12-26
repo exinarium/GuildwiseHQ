@@ -100,11 +100,15 @@ describe('which roles may run on codex', () => {
     expect(codexRoleProblem(analyst, { harness: true })).toBeNull();
     expect(
       codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) }, { harness: true }),
-    ).toMatch(/browsers/);
+    ).toBeNull();
   });
-  it('refuses DevOps, the CEO, shell-less (outside the harness), browser and path-limited roles', () => {
-    expect(codexRoleProblem({ roleKey: 'devops', permissions: p() })).toMatch(/guard/);
-    expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() })).toMatch(/guard/);
+  it('refuses DevOps, the CEO in its own sandbox, shell-less (outside the harness) and path-limited roles; the tester runs', () => {
+    expect(codexRoleProblem({ roleKey: 'devops', permissions: p() })).toMatch(/worktree protection/);
+    // GWP-444: the CEO only where the box's shell is aom-only
+    expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() })).toMatch(
+      /a shell limited to aom is not available/,
+    );
+    expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() }, { harness: true })).toBeNull();
     expect(codexRoleProblem({ roleKey: 'custom', isDevops: true, permissions: p() })).not.toBeNull();
     // a caller that does not say where Codex runs gets the strict answer (as before Q68)
     expect(codexRoleProblem({ roleKey: 'analyst', permissions: p({ allowedTools: ['read'] }) })).toMatch(
@@ -116,10 +120,17 @@ describe('which roles may run on codex', () => {
         { harness: false },
       ),
     ).toMatch(/no shell/);
-    expect(codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) })).toMatch(/browsers/);
+    expect(codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) })).toBeNull();
+    // the strict default (not the runner's sandbox): the write scope cannot be enforced, named by the guarantee
     expect(codexRoleProblem({ roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) })).toMatch(
-      /certain paths/,
+      /^path-limited edit cannot be enforced on this workstation: /,
     );
+    expect(
+      codexRoleProblem(
+        { roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) },
+        { harness: true },
+      ),
+    ).toBeNull();
     // a read-only role with a glob list writes nothing, so the list does not matter
     expect(
       codexRoleProblem({

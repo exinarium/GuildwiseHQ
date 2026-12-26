@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Intake in the sidebar. Paste a ticket key, an issue link, or just describe what you need. The page shows what it detected.',
+        text: 'Open Intake from Settings, under More pages. Paste a ticket key, an issue link, or just describe what you need. The page shows what it detected.',
       },
       {
         id: 'c1-b',

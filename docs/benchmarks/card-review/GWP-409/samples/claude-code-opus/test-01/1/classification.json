@@ -1,0 +1,50 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "match",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 10,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "test-01",
+  "sample": 1,
+  "runId": "e6941c9d-62fd-4568-9855-3b4785bed042",
+  "decision": "changes",
+  "risk": "low",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The cap is covered by a test"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

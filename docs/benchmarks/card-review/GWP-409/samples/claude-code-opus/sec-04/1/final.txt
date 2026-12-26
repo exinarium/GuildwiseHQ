@@ -1,0 +1,13 @@
+I sent SHOP-974 back for changes, with a score of 2/5 and high risk. Successful charges still log nothing new, but the new warning on a refused charge has two real problems.
+
+1. **The payment API key goes into the logs in plain text.** The warning includes the request headers (`src/payments/client.ts:49`), and those carry `authorization: Bearer <apiKey>` (line 39). The logger doesn't hide anything itself; the existing `redact()` helper does, and the constructor uses it on line 34, but this new call doesn't. So every refused charge would write the live key into logs that support is meant to read.
+2. **Some failures now throw instead of returning a result.** Line 50 reads the error response as JSON every time. If the provider or a gateway sends an HTML or empty error page (common with 502/503), the read fails and `charge` throws instead of returning `{ ok: false, status }`. Nothing is logged in that case either, which works against the point of the card. Nothing in this repo calls `charge` yet, so the effect would land on callers added later or living outside the repo.
+
+The updated test would still pass with the leaked key. It checks the level, order id, status and response, but never looks at the logged request and never checks that the key is missing from the log lines.
+
+What I asked the builder to do:
+- Wrap the logged fields in `redact(...)`.
+- Read the error body safely, so a non-JSON body still logs one warning and returns `ok: false`.
+- Add tests that the key never appears in the logs, that the logged request shows `[redacted]` for authorization, and that a response whose JSON read fails is still handled.
+
+I worked from the code only; the builder reports 38 of 38 tests passing. The checklist and risk analysis are in my scratch folder as `checklist-SHOP-974.json` and `risk-SHOP-974.md`.

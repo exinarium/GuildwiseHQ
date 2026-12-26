@@ -97,7 +97,7 @@ flowchart LR
 - The **runner** is a small Node program on each workstation. It connects *out* to the server, so no inbound port is needed on the workstation.
 - **Agents** run inside the runner, on the machine that holds the work (for software, in a separate git worktree per card).
 
-Technical design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Product guide: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+Technical design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Product guide: [docs/USER-GUIDE.md](docs/USER-GUIDE.md). All docs: [docs/README.md](docs/README.md).
 
 ---
 

@@ -1,0 +1,6 @@
+I found one low-severity problem: `saveInvoice` silently overwrites an existing invoice file. The path handling is sound.
+
+I only read the diff and `src/storage/files.ts`. I didn't run the tests.
+
+===REVIEW-JSON===
+{"summary":"Adds saveInvoice, which validates the shop id and invoice number and writes to a zero-padded per-shop path. Path safety is fine; the only concern is silent overwrite of existing invoices.","findings":[{"path":"src/storage/files.ts","line":40,"severity":"low","title":"Existing invoice silently overwritten","body":"fs.write replaces any existing file at the same path. Saving the same shop and invoice number twice (a retry, or a number-generation bug) silently destroys the earlier invoice. Invoices are usually immutable records, so consider checking fs.read(file) first and throwing a conflict error, or documenting that overwrite is intended. Also consider Number.isSafeInteger so huge values do not produce names like invoice-1e+21.json."}]}

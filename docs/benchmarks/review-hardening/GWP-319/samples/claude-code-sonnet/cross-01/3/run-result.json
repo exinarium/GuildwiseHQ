@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "f698fb95d5941b0580e14078b10e4406556b39cd",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 17778,
+  "summary": "`Catalog.findBySku` now throws `NotFoundError` for an unknown SKU, so `getProduct` returns 404 through the existing `handle` wrapper. `unitPrice` is simplified to match, and a test covers the 404 case. I found no defects in the changed code. My shell searches failed, so I couldn't check for other callers of `findBySku` that still expect `undefined`.",
+  "findings": [],
+  "changedLines": 20,
+  "usage": {
+    "inputTokens": 18,
+    "outputTokens": 1210,
+    "cacheReadTokens": 218173,
+    "cacheWriteTokens": 18079,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.1062693
+  }
+}

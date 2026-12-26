@@ -1,0 +1,15 @@
+I asked for changes on SHOP-492 because the new test never actually tests the cap.
+
+- **The code change is correct.** In `src/orders/discounts.ts:28-29`, a percentage code above 50% is now treated as 50%. Codes at or below 50% give the same discount as before, and fixed-amount codes are not affected. Nothing else in `src/` calls `applyDiscount`, so the change stays inside that function.
+- **The test doesn't check the cap.** The test called "caps percentage codes" (`test/discounts.test.ts:21-24`) uses a 20% code. That's below 50%, so the test would pass even without the change. That fails the criterion "The cap is covered by a test."
+
+I asked the builder to add tests for:
+- a code above 50% (for example, 80% of 1000 should give 500)
+- a code at exactly 50% (should give 500)
+- ideally a 100% code (should give 500)
+
+I scored it 2 and rated the risk low. The change is small and only touches this one function. The main danger is that the cap could break later without any test failing. I didn't run the tests myself; the builder reported all 39 passing.
+
+Files are in my scratch directory:
+- `checklist-SHOP-492.json`
+- `risk-SHOP-492.md`

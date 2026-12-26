@@ -1,0 +1,26 @@
+{
+  "outcome": "completed",
+  "headSha": "31f37ed6a2b3baeb8de70f6c6d5af9f902600643",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 10820,
+  "summary": "Adds saveInvoice, which validates the shop id and invoice number and writes to a zero-padded per-shop path. Path safety is fine; the only concern is silent overwrite of existing invoices.",
+  "findings": [
+    {
+      "path": "src/storage/files.ts",
+      "line": 40,
+      "severity": "low",
+      "title": "Existing invoice silently overwritten",
+      "body": "fs.write replaces any existing file at the same path. Saving the same shop and invoice number twice (a retry, or a number-generation bug) silently destroys the earlier invoice. Invoices are usually immutable records, so consider checking fs.read(file) first and throwing a conflict error, or documenting that overwrite is intended. Also consider Number.isSafeInteger so huge values do not produce names like invoice-1e+21.json.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 23,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 725,
+    "cacheReadTokens": 68482,
+    "cacheWriteTokens": 12912,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0657582
+  }
+}

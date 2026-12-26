@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { endpointListed, hostKey } from '@aom/shared';
+import { GUARDED_MARKER, stripShellStartupEnv } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import {
@@ -47,6 +49,11 @@ export interface HarnessLaunch {
   aomOnlyShell?: boolean | { trustedScripts?: string[] };
   /** The CLI starts its shell by absolute path: replace the box's own `bash` with the masking shim (instead of using PATH). */
   replaceShell?: boolean;
+  /**
+   * The shell runs only aom (a CEO read box): the registries and source hosts (`SHELL_DOMAINS`) are not opened; the CLI keeps
+   * `cliHosts`.
+   */
+  noShellHosts?: true;
   cmd: { bin: string; args: string[]; env: Record<string, string> };
   /** The workstation owner's private-endpoint allow-list (exact host:port entries); empty by default. */
   privateEndpoints?: string[];
@@ -59,8 +66,15 @@ export interface HarnessLaunch {
   testServices?: string[];
   /** Log a refused host (no path, no credential). */
   onDeny?: (host: string) => void;
-  /** Test hook: reach loopback and private addresses, and resolve names as given (a fake API on localhost). */
-  proxyTest?: { allowPrivate: true; resolve?: (host: string) => Promise<string> };
+  /**
+   * Test hook: reach loopback and private addresses, and resolve names as given (a fake API on localhost). Its `onDeny` sees
+   * each refusal as it happens (GWP-560: a real-binary test stops at once on a refused model path).
+   */
+  proxyTest?: {
+    allowPrivate: true;
+    resolve?: (host: string) => Promise<string>;
+    onDeny?: (host: string) => void;
+  };
 }
 
 /**
@@ -86,29 +100,110 @@ export interface LaunchedHarness {
   cleanup: () => Promise<void>;
 }
 
-/** Starts the egress proxy for one session and wraps the CLI's command in the sandbox. */
+const normHost = (h: string): string => hostKey(h.replace(/\.$/, ''));
+
+/**
+ * GWP-519: the owner's private endpoints a DevOps box may use: only those its model routes go to (a local model on the LAN),
+ * never the rest of the list. Runner-bare-bin S5: the route's host is still refused for direct traffic
+ * (`devopsBoxRefuseHost`), so the entry serves the route only.
+ */
+export function devopsBoxPrivateEndpoints(
+  routes: readonly EgressRoute[],
+  listed: readonly string[],
+): string[] {
+  const out = new Set<string>();
+  for (const r of routes) {
+    let u: URL;
+    try {
+      u = new URL(r.upstream);
+    } catch {
+      continue;
+    }
+    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    for (const e of listed) if (endpointListed(u.hostname, port, [e])) out.add(e);
+  }
+  return [...out];
+}
+
+/**
+ * runner-bare-bin (S5) and GWP-519: the hosts a DevOps box never reaches by a CONNECT or a plain request: the model APIs and
+ * its own routes' upstream hosts (the route itself is not affected).
+ */
+export function devopsBoxRefuseHost(routes: readonly EgressRoute[]): (host: string) => boolean {
+  const own = new Set<string>();
+  for (const r of routes) {
+    try {
+      own.add(normHost(new URL(r.upstream).hostname));
+    } catch {
+      // a route without a valid upstream reaches nothing
+    }
+  }
+  return (h) => isModelApiHost(h) || own.has(normHost(h));
+}
+
+/** The hosts the egress proxy of a launch reaches: the CLI's, the shell's (unless `noShellHosts`) and the extra ones. Pure. */
+export function harnessAllowedHosts(
+  l: Pick<HarnessLaunch, 'cliHosts' | 'extraHosts' | 'noShellHosts'>,
+): string[] {
+  return [...l.cliHosts, ...(l.noShellHosts ? [] : SHELL_DOMAINS), ...(l.extraHosts ?? [])];
+}
+
+/**
+ * Starts the egress proxy for one session and wraps the CLI's command in the sandbox. When anything fails on the way, the proxy it
+ * started is closed and its temp folder removed before the error goes on: the caller has no handle to release them.
+ */
 export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<LaunchedHarness> {
   const dir = mkdtempSync(join(tmpdir(), 'aom-eg-'));
-  chmodSync(dir, 0o700);
+  let proxy: EgressProxy | undefined;
+  try {
+    chmodSync(dir, 0o700);
+    proxy = await startEgressProxy({
+      socketPath: join(dir, 'p.sock'),
+      allowedHosts: harnessAllowedHosts(l),
+      ...(l.routes ? { routes: l.routes } : {}),
+      // runner-bare-bin (S5): a DevOps box reaches a model service only through its route, never by CONNECT or a plain request,
+      // whatever `extraHosts` lists
+      ...(l.sandbox.devopsBox
+        ? {
+            // GWP-519: the box's own model routes' hosts too (a local model on the LAN): only through the route
+            refuseHost: devopsBoxRefuseHost(l.routes ?? []),
+            routeHosts: (l.routes ?? []).map((r) => new URL(r.upstream).hostname),
+          }
+        : {}),
+      ...(l.onDeny ? { onDeny: l.onDeny } : {}),
+      ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
+      ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
+      ...(l.testServices?.length ? { testServices: l.testServices } : {}),
+      ...(l.proxyTest ?? {}),
+    });
+    return wrapLaunch(l, dir, proxy);
+  } catch (err) {
+    await proxy?.close().catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+/** The environment the CLI of a harness launch starts with (before the box adds the shim folder to PATH). */
+export function harnessCliEnv(l: HarnessLaunch, shimDir?: string): Record<string, string> {
+  const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
+  if (shimDir) env.SHELL = join(shimDir, 'bash');
+  // GWP-638: the CLI of an aom-only session, and every shell it starts, gets no variable that makes bash run a startup file or an
+  // imported function. Only then: the tester's BASH_ENV bridges (GWP-102) live in sessions with a full shell.
+  if (l.aomOnlyShell) stripShellStartupEnv(env);
+  if (l.sandbox.guardShell) {
+    // the CLI starts `$SHELL -c <command>`: that is the guard shell bound over the box's bash. The marker that lets a nested
+    // shell skip the check is set by the guard shell only after a check; the CLI itself never has it.
+    env.SHELL = '/bin/bash';
+    delete env[GUARDED_MARKER];
+    stripShellStartupEnv(env);
+  }
+  return env;
+}
+
+/** The shell shims and the wrapped command of a launch whose proxy runs (see `launchInHarnessSandbox`). */
+function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): LaunchedHarness {
   const socketPath = join(dir, 'p.sock');
-  const proxy = await startEgressProxy({
-    socketPath,
-    allowedHosts: [...l.cliHosts, ...SHELL_DOMAINS, ...(l.extraHosts ?? [])],
-    ...(l.routes ? { routes: l.routes } : {}),
-    // runner-bare-bin (S5): a DevOps box reaches a model service only through its route, never by CONNECT or a plain request,
-    // whatever `extraHosts` lists
-    ...(l.sandbox.devopsBox
-      ? {
-          refuseHost: isModelApiHost,
-          routeHosts: (l.routes ?? []).map((r) => new URL(r.upstream).hostname),
-        }
-      : {}),
-    ...(l.onDeny ? { onDeny: l.onDeny } : {}),
-    ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
-    ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
-    ...(l.testServices?.length ? { testServices: l.testServices } : {}),
-    ...(l.proxyTest ?? {}),
-  });
   let shimDir: string | undefined;
   const hidden = l.hiddenFromShell ?? [];
   const unset = l.unsetForShell ?? [];
@@ -120,6 +215,9 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
             : l.sandbox.readonly.filter((p) => /[\\/]bin$/.test(p)),
       }
     : undefined;
+  // GWP-638: the aom-only shim and its launcher rely on bash's -p; without a bash the session does not start unprotected
+  if (aomOnly && !/bash$/.test(realShellPath()))
+    throw new Error('the aom-only shell needs bash on this computer');
   if (hidden.length || unset.length || aomOnly) {
     shimDir = join(dir, 'shim');
     mkdirSync(shimDir, { recursive: true });
@@ -150,9 +248,9 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
     ...(shimDir && l.replaceShell
       ? { shellOverride: { shim: join(shimDir, 'bash'), real: realShellPath() } }
       : {}),
+    ...(aomOnly ? { aomOnlyShell: true } : {}),
   };
-  const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
-  if (shimDir) env.SHELL = join(shimDir, 'bash');
+  const env = harnessCliEnv(l, shimDir);
   const command = wrapInHarnessSandbox(input, { ...l.cmd, env });
   let done = false;
   return {
@@ -188,7 +286,7 @@ export function probeHarnessSandbox(
     return {
       ok: false,
       reason:
-        'the sandbox of the Gemini CLI and opencode runtimes uses bubblewrap and runs on Linux (and WSL2) only; there is no macOS or Windows sandbox for them yet',
+        'the sandbox of the Gemini CLI and opencode runtimes uses bubblewrap and runs on Linux (and WSL2); on macOS the runner uses its Seatbelt box; there is no Windows sandbox for them yet',
     };
   const t = now();
   if (cached && t - cached.at < PROBE_TTL_MS) return cached.result;

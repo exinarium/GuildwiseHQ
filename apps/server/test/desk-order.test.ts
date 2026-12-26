@@ -3,6 +3,7 @@ import { streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool } from './helpers/db.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { seed } from './helpers/seed.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -31,6 +32,7 @@ async function question(title: string, o: { blocking: boolean; affected: number 
           projectId: w.projectId,
           askedBy: { kind: 'agent', role: 'builder' },
           question: title,
+          ...twoStoredOptions(),
           blocking: o.blocking,
           pinned: o.blocking,
           affectedCardIds: fakeCards(o.affected),

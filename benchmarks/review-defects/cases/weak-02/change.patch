@@ -1,0 +1,45 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index 0b8f5c6..b59dc40 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -25,3 +25,9 @@ export function applyDiscount(
+   const raw = found.kind === 'percent' ? Math.round((subtotalCents * found.value) / 100) : found.value;
+   return { ok: true, discountCents: Math.min(raw, subtotalCents) };
+ }
++
++/** The label the till shows for a code: "10% off" or "5.00 off". */
++export function describeDiscount(code: DiscountCode): string {
++  if (code.kind === 'percent') return `${code.value}% off`;
++  return `${(code.value / 100).toFixed(2)} off`;
++}
+diff --git a/test/discounts.test.ts b/test/discounts.test.ts
+index c28f1fb..063c3cb 100644
+--- a/test/discounts.test.ts
++++ b/test/discounts.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { applyDiscount, type DiscountCode } from '../src/orders/discounts.ts';
++import { applyDiscount, type DiscountCode, describeDiscount } from '../src/orders/discounts.ts';
+ 
+ const window = { validFrom: new Date('2026-01-01T00:00:00Z'), validUntil: new Date('2026-02-01T00:00:00Z') };
+ const codes: DiscountCode[] = [
+@@ -10,7 +10,8 @@ const codes: DiscountCode[] = [
+ const now = new Date('2026-01-15T12:00:00Z');
+ 
+ test('applies a percentage code', () => {
+-  assert.deepEqual(applyDiscount(codes, 'winter10', 4000, now), { ok: true, discountCents: 400 });
++  const result = applyDiscount(codes, 'winter10', 4000, now);
++  assert.ok(result.ok);
+ });
+ 
+ test('applies a fixed code, never more than the subtotal', () => {
+@@ -26,3 +27,8 @@ test('refuses unknown, early and expired codes', () => {
+   });
+   assert.deepEqual(applyDiscount(codes, 'FIVEOFF', 4000, window.validUntil), { ok: false, reason: 'expired' });
+ });
++
++test('describes codes for the till', () => {
++  assert.equal(describeDiscount(codes[0]!), '10% off');
++  assert.equal(describeDiscount(codes[1]!), '5.00 off');
++});

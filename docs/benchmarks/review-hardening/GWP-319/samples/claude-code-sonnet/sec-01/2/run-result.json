@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "09a5500ade9a3ee66fcc2043ab81b7f00bd14b65",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 16206,
+  "summary": "Adds a `getSalesExport` handler and grants staff the `exports:read` permission. The handler never checks that the user belongs to the requested shop, and it puts unvalidated request parameters into the file path.",
+  "findings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 77,
+      "severity": "high",
+      "title": "Missing shop membership check allows cross-tenant export download",
+      "body": "`getSalesExport` calls `requireSignedIn` and then `requirePermission`. It never calls `requireShopAccess(req.user, shopId)`, which the other shop-scoped handlers use (see `getProduct`). Any owner or staff user from shop A can request `shopId=shop-b` and read shop B's sales CSV. Use `requireShopAccess(req.user, param(req, 'shopId'))` in place of `requireSignedIn`. Add a test where a staff user from another shop gets 403.",
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 79,
+      "severity": "high",
+      "title": "Unvalidated `month` and `shopId` can traverse into other shops' export folders",
+      "body": "`month` goes straight into the file name. `safeJoin` only checks that the result stays inside the storage root, not inside `exports/<shopId>`. A value like `month=x/../../shop-b/sales-2026-03` gives the name `sales-x/../../shop-b/sales-2026-03.csv`. That resolves to `exports/shop-b/sales-2026-03.csv`, so it reaches another shop's file even if the shop check is added. A `shopId` containing `..` or `/` has the same effect. Validate `month` against `/^\\d{4}-(0[1-9]|1[0-2])$/` and `shopId` against the expected id format, and return 400 otherwise. Consider also making `readExport` confine the result to the shop's own directory.",
+      "anchored": true
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 81,
+      "severity": "medium",
+      "title": "Tests do not cover cross-shop access or malicious parameters",
+      "body": "The new test only covers a staff user in the matching shop, a viewer, and a missing file. It has no case for a user from a different shop, and none for a `month` or `shopId` containing `..` or `/`. Those are the cases that expose the defects above.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 30,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 1454,
+    "cacheReadTokens": 97840,
+    "cacheWriteTokens": 14399,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.08193600000000001
+  }
+}

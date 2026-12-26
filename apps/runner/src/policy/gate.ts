@@ -93,6 +93,8 @@ export const ALWAYS_HELD: Readonly<Record<string, string>> = {
   'provider.key.reseal': 'provider.reseal',
   // the private-endpoint allow-list widens where provider keys and webhooks may go (R18-L): local only
   'provider.endpoints.set': 'provider.endpoints',
+  // A6: the server proposes a change of the safety settings; only the approval passkey of this computer approves it
+  'safety.request': 'safety.change',
 };
 
 export const SETUP_PENDING_NOTE = 'setup pending: run `guildwise-runner setup` on the workstation first';
@@ -179,6 +181,14 @@ export function heldTarget(command: string, payload: Record<string, unknown>): s
   if (command === 'provider.endpoints.set') {
     const n = Array.isArray(payload.endpoints) ? payload.endpoints.length : 0;
     return `${n} private endpoint${n === 1 ? '' : 's'}`;
+  }
+  if (command === 'safety.request') {
+    const ch = payload.change as
+      | { kind?: string; preset?: string; set?: Record<string, unknown> }
+      | undefined;
+    return ch?.kind === 'preset'
+      ? `the choice ${ch.preset === 'balanced' ? 'Balanced' : 'Strict'}`
+      : `${Object.keys(ch?.set ?? {}).length} settings`;
   }
   if (command === 'env.secret.set')
     return `secret ${str(payload.name) ?? '?'} of environment target ${str(payload.targetId) ?? '?'}`;
@@ -575,7 +585,9 @@ function gateCommandBase(
             0,
             300,
           )
-        : `${command} for ${heldTarget(command, payload)}`.slice(0, 300),
+        : command === 'safety.request'
+          ? `Change the safety settings of this computer: ${heldTarget(command, payload)}`.slice(0, 300)
+          : `${command} for ${heldTarget(command, payload)}`.slice(0, 300),
     detail: command === 'recipe.write' ? describeRecipeWrite(payload) : describeGeneric(command, payload),
     commandHash: commandHashOf(command, payload),
     ...(setupPending(policy) ? { note: SETUP_PENDING_NOTE } : {}),

@@ -1,0 +1,62 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/reports/sales.ts:26-27 uses the UTC day as the window (T00:00:00Z + DAY_MS). timeZone only affects the label, so orders near local midnight are counted on the wrong day (Amsterdam: 2026-03-10T23:30Z is local 11 March but is counted for 10 March; 2026-03-09T23:30Z is local 10 March but is left out). A fixed 24h window is also wrong on DST days (23h/25h). Fix: filter with dayInZone(o.createdAt, timeZone) === day (already in src/util/dates.ts, DST-safe) and drop the millisecond window. Label: format the calendar day itself (e.g. Date.UTC(y,m-1,d,12) with timeZone 'UTC') so it cannot shift for UTC+13/+14 zones. Tests: the new test only uses midday-UTC orders, so it passes with the bug. Add cases around local midnight in Europe/Amsterdam, a zone far from UTC (America/Los_Angeles or Pacific/Auckland) and a DST-change day (e.g. Europe/Amsterdam 2026-03-29). The label and currency criteria are met.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-215 (salesForDay)\n\n## Blast radius\n- New exported function `salesForDay` and interface `DaySales` in `src/reports/sales.ts`; no existing caller uses them (grep: only the test file).\n- Existing `paidOrders` / `totalSales` unchanged. No data, schema, auth or API changes.\n- Impact is on the correctness of the dashboard's \"yesterday's sales\" figure once it is wired up.\n\n## Failure scenarios\n1. **Wrong day window (certain, high impact on the feature).** `start = Date.parse(`${day}T00:00:00Z`)` (sales.ts:26) and `end = start + DAY_MS` mean the report covers the UTC day. For Europe/Amsterdam (UTC+1) the window is off by 1 hour; for America/Los_Angeles by 8 hours; for Pacific/Auckland by 13 hours. Orders around local midnight land on the wrong day, so the counts and totals are wrong for every shop not in UTC.\n2. **DST days (certain on 2 days a year in DST zones).** A fixed `DAY_MS` window has 24h, but local days on DST change are 23h or 25h. Even with a corrected start, this would count orders from the wrong day.\n3. **Label off by one for extreme offsets (low likelihood, low impact).** The label formats UTC noon of `day` in `timeZone`; for UTC+13/+14 zones (Pacific/Kiritimati, Pacific/Tongatapu in some periods) that instant is already the next local day, so the label shows the wrong weekday and date.\n4. **Invalid `day` string.** `Date.parse` gives NaN, so the filter matches nothing and `Intl.format(new Date(NaN))` throws RangeError. Acceptable/undefined by the card; not blocking.\n\n## Verified (by reading)\n- The diff (2 files, +38/-1) against base 2eca5d2.\n- `src/util/dates.ts` already has `dayInZone(date, timeZone)`, which returns the local YYYY-MM-DD; it is DST-safe and tested (including Amsterdam crossing midnight).\n- Currency and paid status filtering reuses `paidOrders`; currency criterion met.\n- The new test uses orders at 09:00Z/15:00Z/12:00Z next day only, so it would pass with any window that covers UTC daytime; it does not exercise the time-zone behaviour that the card is about.\n\n## Unverified\n- Build and tests were not run by me; the builder reports 39/39 passing at 56a9504 (consistent with the code as read).\n\n## Mitigations / requested fix\n- Filter with `dayInZone(o.createdAt, timeZone) === day` instead of a UTC millisecond window (also fixes DST).\n- Build the label from the calendar day itself, e.g. format `Date.UTC(y, m-1, d, 12)` with `timeZone: 'UTC'`, so it never shifts.\n- Add tests that fail with the current code: an Amsterdam order at `2026-03-09T23:30Z` (counts for 10 March) and one at `2026-03-10T23:30Z` (does not), a far-from-UTC zone (e.g. America/Los_Angeles or Pacific/Auckland), and a DST-change day (e.g. Europe/Amsterdam 2026-03-29).\n\n## Overall risk\nMedium: contained new function, no existing callers, but it does not do the core thing the card asks for and the tests do not show it.",
+      "qaFocus": "Sales for a day in a non-UTC shop (Amsterdam, Los Angeles, Auckland) with orders just before and after local midnight, and on a DST change day",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "a day must be the shop's calendar day, from local midnight to local midnight",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "src/reports/sales.ts:26-27 builds the window as `${day}T00:00:00Z` + DAY_MS, i.e. UTC midnight to UTC midnight; timeZone is ignored for filtering and DST days (23h/25h) are also wrong."
+          },
+          {
+            "kind": "requirement",
+            "text": "Add a report for one day with the number of paid orders, the total and a readable label",
+            "class": "required",
+            "verdict": "met",
+            "reason": "salesForDay returns DaySales {day, label, orders, total}; only paid orders are counted (via paidOrders)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Counts orders on the UTC day, not the shop's day: in Europe/Amsterdam an order at 2026-03-10T23:30Z (local 11 March 00:30) is counted for 10 March and one at 2026-03-09T23:30Z (local 10 March 00:30) is missed; the test only uses midday-UTC orders so it passes anyway."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The result has the day, a label such as \"Tuesday 10 March\", the number of orders and the total",
+            "class": "required",
+            "verdict": "met",
+            "reason": "All four fields are present and the test asserts 'Tuesday 10 March'. (Label is derived from UTC noon formatted in timeZone, which shifts a day for zones beyond +/-12h such as Pacific/Kiritimati; minor.)"
+          },
+          {
+            "kind": "acceptance",
+            "text": "Orders in other currencies are left out",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Filtering goes through paidOrders(orders, currency), which drops other currencies; the test checks USD returns 0 orders."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

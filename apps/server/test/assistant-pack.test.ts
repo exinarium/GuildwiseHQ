@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ASSISTANT_ONLY_MARK,
   applyOpenSource,
   buildIndexPack,
   buildTopicFiles,
   INDEX_FILE,
   packDrift,
   parseArticle,
+  readArticles,
   TOPICS_DIR,
 } from '../src/assistant/pack-builder.ts';
 import { COST_ANSWER, publicSystemText, SYSTEM_RULES } from '../src/assistant/prompt.ts';
@@ -41,6 +43,27 @@ describe('the assistant knowledge, split by topic', () => {
     expect(all).toMatch(/customization and setup support/i);
     expect(all).not.toMatch(/unlimited plan/i);
     expect(all).not.toContain('from $5');
+  });
+
+  it('sends visitors only to help articles that exist: the facts name in-app articles, assistant-only topics are marked', () => {
+    const index = buildIndexPack();
+    const facts = index.slice(0, index.indexOf('<help_topics>'));
+    const topics = readArticles();
+    const inApp = new Set(topics.filter((t) => t.inApp).map((t) => t.title));
+    const quotedIn = (text: string) =>
+      [...text.matchAll(/"([^"]+)" help (?:article|topic)/g)].map((m) => m[1]);
+    const quoted = quotedIn(facts);
+    expect(quoted.length).toBeGreaterThan(0);
+    for (const title of [...quoted, ...quotedIn(Object.values(buildTopicFiles()).join('\n'))])
+      expect(inApp).toContain(title);
+    const assistantOnly = topics.filter((t) => !t.inApp);
+    expect(assistantOnly.map((t) => t.title)).toContain('Security and safety settings');
+    for (const t of assistantOnly) {
+      expect(facts).not.toContain(`"${t.title}"`);
+      expect(index).toContain(`- ${t.title} ${ASSISTANT_ONLY_MARK}`);
+    }
+    for (const t of topics.filter((x) => x.inApp))
+      expect(index).not.toContain(`- ${t.title} ${ASSISTANT_ONLY_MARK}`);
   });
 
   it('keeps the repository address out of the facts until the source is public', () => {
@@ -86,7 +109,7 @@ describe('the assistant knowledge, split by topic', () => {
 
   it('keeps every chunk small enough to attach: no topic is more than a quarter of the per-request budget alone', () => {
     const sizes = loadTopics().map((t) => approxTokens(t.text));
-    expect(loadTopics()).toHaveLength(41); // 1.10.0 added account-security
+    expect(loadTopics()).toHaveLength(45); // 1.10.0 added account-security; tools, integrations, phones-and-watches and the assistant-only security topic followed
     expect(Math.max(...sizes)).toBeLessThan(TOPIC_LIMITS.budgetTokens / 2);
     expect(sizes.reduce((a, b) => a + b, 0)).toBeGreaterThan(8000); // the whole help centre is still here, just not sent every time
   });

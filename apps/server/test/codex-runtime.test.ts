@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveTurnModel } from '../src/chat/ceo-turns.ts';
 import { defaultModelFor } from '../src/sessions/board-state.ts';
 import { runtimeProblem } from '../src/sessions/offer.ts';
-import { closeAdminPool } from './helpers/db.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
+import { designer, emptyScopeRole } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
@@ -14,6 +15,8 @@ import { createWorld, type World } from './helpers/world.ts';
  */
 let w: World;
 let r: FakeRunner;
+// a custom role Codex cannot confine (edit with an empty write scope): the refusal path of the role check
+const SCOPED_ROLE = 'scoped-codex';
 
 const codex = (over: Record<string, unknown> = {}) => ({
   id: 'codex',
@@ -55,6 +58,7 @@ beforeAll(async () => {
   r.hello({ runtimes: runtimes(codex()) as never, capabilities: [] });
   await r.waitFor('welcome');
   await w.t.app.ctx.notifier.flush();
+  await designer(w).publish('roles', emptyScopeRole(SCOPED_ROLE));
 });
 afterAll(async () => {
   r.close();
@@ -69,12 +73,12 @@ describe('hiring on the Codex runtime', () => {
   });
 
   it.each([
+    // the runner's browser tool serves every runtime; the E2E write scope is held by the commit guard
     ['tester', 'browsers'],
+    // path-limited edit: the runner's harness sandbox enforces the write scope and decides at session start
     ['writer', 'certain paths'],
-  ])('refuses the %s role (%s)', async (roleKey) => {
-    const res = await hire(roleKey, `Nope ${roleKey}`);
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
+  ])('accepts the %s role (%s): the runner holds the guarantee', async (roleKey) => {
+    expect((await hire(roleKey, `Yes ${roleKey}`)).status).toBe(201);
   });
 
   it('Q68: accepts roles without a shell (the runner’s harness sandbox runs only aom for them; the runner decides at session start where it cannot)', async () => {
@@ -93,26 +97,69 @@ describe('hiring on the Codex runtime', () => {
     await report(codex());
   });
 
-  it('moves an existing agent to codex only when the role allows it', async () => {
-    const mine = await w.t.req('POST', '/api/agents', {
-      cookie: w.owner.cookie,
-      body: {
-        name: 'Mover',
-        roleKey: 'tester',
-        seniority: 'senior',
-        workstationId: w.workstationId,
-        runtime: 'claude-code',
-        model: 'sonnet',
-      },
-    });
-    expect(mine.status).toBe(201);
-    const id = (mine.body as { agentId?: string; id?: string }).agentId ?? (mine.body as { id?: string }).id;
-    const res = await w.t.req('PATCH', `/api/agents/${id}`, {
-      cookie: w.owner.cookie,
-      body: { runtime: 'codex', model: 'gpt-6-sol' },
-    });
+  it('moves an existing agent to codex only when the role allows it: the tester moves, a role Codex cannot confine does not', async () => {
+    const move = async (name: string, roleKey: string) => {
+      const mine = await w.t.req('POST', '/api/agents', {
+        cookie: w.owner.cookie,
+        body: {
+          name,
+          roleKey,
+          seniority: 'senior',
+          workstationId: w.workstationId,
+          runtime: 'claude-code',
+          model: 'sonnet',
+        },
+      });
+      expect(mine.status).toBe(201);
+      const id =
+        (mine.body as { agentId?: string; id?: string }).agentId ?? (mine.body as { id?: string }).id;
+      return w.t.req('PATCH', `/api/agents/${id}`, {
+        cookie: w.owner.cookie,
+        body: { runtime: 'codex', model: 'gpt-6-sol' },
+      });
+    };
+    expect((await move('Mover', 'tester')).status).toBe(200);
+    const res = await move('Scoped mover', SCOPED_ROLE);
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
+  });
+});
+
+describe('GWP-650: the DevOps engineer on Codex follows the reported version', () => {
+  const devopsId = async (): Promise<string> =>
+    String(
+      (
+        await q(`SELECT id FROM agents WHERE is_devops AND workstation_id=$1 AND status='active' LIMIT 1`, [
+          w.workstationId,
+        ])
+      )[0]?.id,
+    );
+  const moveTo = (id: string, runtime: string, model: string) =>
+    w.t.req('PATCH', `/api/agents/${id}`, { cookie: w.owner.cookie, body: { runtime, model } });
+  afterAll(async () => {
+    await report(codex());
+  });
+
+  it.each(['0.163.0', '0.180.0'])('Codex %s: the move onto Codex is accepted', async (version) => {
+    await report(codex({ version }));
+    const id = await devopsId();
+    const res = await moveTo(id, 'codex', 'gpt-6-sol');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((await moveTo(id, 'claude-code', 'sonnet')).status).toBe(200);
+  });
+
+  it.each([
+    ['0.170.0', 'Codex 0.170.0 is installed here'],
+    ['0.181.0', 'Codex 0.181.0 is installed here'],
+    ['unknown', 'the Codex version here is unknown'],
+  ])('Codex %s: the move is refused naming the version and the proven ones', async (version, shown) => {
+    await report(codex({ version }));
+    const res = await moveTo(await devopsId(), 'codex', 'gpt-6-sol');
+    expect(res.status).toBe(400);
+    const body = JSON.stringify(res.body);
+    expect(body).toContain('runtime_not_for_role');
+    expect(body).toContain(shown);
+    expect(body).toContain('DevOps runs only on Codex 0.163.0 and 0.180.0');
   });
 });
 
@@ -141,10 +188,12 @@ describe('what the server knows about codex', () => {
     expect(defaultModelFor('synthesis', ['codex'])).toEqual({ runtime: 'codex', model: 'gpt-6-astra' });
   });
 
-  it('never lets the CEO chat run on codex', () => {
+  it('lets the CEO chat run on codex (GWP-444: the runner refuses Codex in its own sandbox, naming the guarantee)', () => {
     const agent = { id: 'a', runtime: 'claude-code', model: 'sonnet', effort: 'medium' };
     const chat = { model: 'sonnet', effort: 'medium' };
-    expect(resolveTurnModel(agent, {}, chat, { runtime: 'codex', model: 'gpt-6.1-sol' })).toBeNull();
+    expect(resolveTurnModel(agent, {}, chat, { runtime: 'codex', model: 'gpt-6.1-sol' })?.source).toBe(
+      'message',
+    );
     expect(resolveTurnModel(agent, {}, chat, { runtime: 'claude-code', model: 'opus' })?.source).toBe(
       'message',
     );

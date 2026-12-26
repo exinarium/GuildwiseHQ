@@ -30,6 +30,8 @@ const PLACE: Record<DevOpsCancelSource, string> = {
   approvals: 'from the Approvals page',
   workstation: 'on the workstation with guildwise-runner deny',
   devops: 'by the DevOps engineer',
+  ceo: 'by Ada, who filed it',
+  system: 'by the server',
 };
 
 /** The sentence the request thread and the card show. */
@@ -83,6 +85,8 @@ export async function cancelDevopsRequestIn(
     notifyRunner?: boolean;
     /** The reporting shift closed the request itself: it ends on its own (no ShiftEnded, no stop). */
     keepShiftId?: string;
+    /** False: the card thread gets no line of its own (the caller already said why). */
+    cardNote?: boolean;
   } = {},
 ): Promise<void> {
   const sentence = cancelledSentence(by, source, opts.reason, opts.note);
@@ -105,7 +109,7 @@ export async function cancelDevopsRequestIn(
     },
     threadMessage(r.thread_id, r.org_id, { kind: 'system' }, 'system', sentence),
   ];
-  if (r.card_id) {
+  if (r.card_id && opts.cardNote !== false) {
     const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [r.card_id]);
     if (card)
       events.push(

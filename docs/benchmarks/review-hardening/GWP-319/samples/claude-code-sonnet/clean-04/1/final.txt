@@ -1,0 +1,2 @@
+===REVIEW-JSON===
+{"summary":"Adds saveInvoice, which validates the shop id and invoice number and then writes the invoice to a zero-padded path under the base folder. A test covers it. I found no defects.","findings":[]}

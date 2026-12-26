@@ -8,6 +8,8 @@ import { Position, StepIdSchema } from './step-base.ts';
 import {
   type JourneyGateStep,
   JourneyGateStepSchema,
+  type JourneyPrReviewStep,
+  JourneyPrReviewStepSchema,
   type JourneyWaitStep,
   JourneyWaitStepSchema,
   type JourneyWebhookCallStep,
@@ -47,8 +49,14 @@ export const JourneyStepSchema = z.discriminatedUnion('kind', [
   JourneyWaitStepSchema,
   JourneyGateStepSchema,
   JourneyWebhookCallStepSchema,
+  JourneyPrReviewStepSchema,
 ]);
-export type JourneyStep = WorkflowStep | JourneyWaitStep | JourneyGateStep | JourneyWebhookCallStep;
+export type JourneyStep =
+  | WorkflowStep
+  | JourneyWaitStep
+  | JourneyGateStep
+  | JourneyWebhookCallStep
+  | JourneyPrReviewStep;
 export const JourneyHandoffSchema = z.object({
   id: StepIdSchema,
   from: StepIdSchema,

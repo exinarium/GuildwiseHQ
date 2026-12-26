@@ -34,6 +34,7 @@ interface NewItem {
   pinned: boolean;
   dedupLedgerIds?: string[] | undefined;
   triageDeadline?: string | undefined;
+  heldFor?: string | undefined;
   data?: Record<string, unknown> | undefined;
   chatThreadId?: string | undefined;
   addresseeUserId?: string | undefined;
@@ -48,9 +49,9 @@ async function insertItem(tx: Tx, e: StoredEvent, i: NewItem): Promise<void> {
     `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, subkind, status, routed_to, routed_agent_id, title, body,
        doing, options, recommendation, blocking, affected_card_ids, asked_by_kind, asked_by_agent_id, asked_by_user_id,
        asked_by_role, shift_id, pinned, dedup_ledger_ids, triage, triage_deadline, data, chat_thread_id, created_at, updated_at, addressee_user_id, subject_key,
-       topic, stage)
+       topic, stage, held_for)
      VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29,
-             $30, (SELECT stage FROM cards WHERE id = $4))`,
+             $30, (SELECT stage FROM cards WHERE id = $4), $31)`,
     [
       i.id,
       e.scope.orgId,
@@ -82,6 +83,7 @@ async function insertItem(tx: Tx, e: StoredEvent, i: NewItem): Promise<void> {
       i.addresseeUserId ?? null,
       i.subjectKey ?? null,
       i.topic ?? null,
+      i.heldFor ?? null,
     ],
   );
   if (i.blocking && i.cardId) {
@@ -161,6 +163,12 @@ async function unblock(
   }
 }
 
+/** The item's data with the asker's one-line recommendation reason (kept in `data`, no own column). */
+const withReason = (
+  data: Record<string, unknown> | undefined,
+  reason: string | undefined,
+): Record<string, unknown> | undefined => (reason ? { ...(data ?? {}), recommendationReason: reason } : data);
+
 export const deskProjectors: Record<string, Projector> = {
   QuestionRaised: async (tx, e) => {
     const p = ev<'QuestionRaised'>(e).payload;
@@ -183,7 +191,8 @@ export const deskProjectors: Record<string, Projector> = {
       pinned: p.pinned,
       dedupLedgerIds: p.dedupLedgerIds,
       triageDeadline: p.triage?.deadline,
-      data: p.data,
+      heldFor: p.triage?.involvement,
+      data: withReason(p.data, p.recommendationReason),
       addresseeUserId: p.addresseeUserId,
       topic: p.topic,
       subjectKey: p.subjectKey,
@@ -207,7 +216,8 @@ export const deskProjectors: Record<string, Projector> = {
       askedBy: p.askedBy,
       pinned: p.pinned,
       triageDeadline: p.triage?.deadline,
-      data: p.data,
+      heldFor: p.triage?.involvement,
+      data: withReason(p.data, p.recommendationReason),
       chatThreadId: p.chatThreadId,
       addresseeUserId: p.addresseeUserId,
       subjectKey: p.subjectKey,
@@ -245,21 +255,37 @@ export const deskProjectors: Record<string, Projector> = {
 
   QuestionEscalated: async (tx, e) => {
     const p = ev<'QuestionEscalated'>(e).payload;
-    await exec(tx, 'UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4 WHERE id=$1', [
-      p.deskItemId,
-      p.routedTo,
-      p.routedAgentId ?? null,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4, wait_reason=NULL, wait_since=NULL,
+              data = CASE WHEN $5::jsonb IS NULL THEN data
+                          ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('adaMissed', $5::jsonb) END
+        WHERE id=$1`,
+      [
+        p.deskItemId,
+        p.routedTo,
+        p.routedAgentId ?? null,
+        e.createdAt,
+        p.adaMissed ? JSON.stringify(p.adaMissed) : null,
+      ],
+    );
   },
 
   QuestionAnswered: async (tx, e) => {
     const p = ev<'QuestionAnswered'>(e).payload;
     await exec(
       tx,
-      `UPDATE desk_items SET status='answered', answer=$2, answer_option=$3, answered_by=$4, answered_at=$5, updated_at=$5
+      `UPDATE desk_items SET status='answered', answer=$2, answer_option=$3, answered_by=$4, answered_at=$5, updated_at=$5,
+              decided_device=$6, wait_reason=NULL, wait_since=NULL
         WHERE id=$1`,
-      [p.deskItemId, p.answer, p.answerOption ?? null, p.answeredBy.userId ?? null, e.createdAt],
+      [
+        p.deskItemId,
+        p.answer,
+        p.answerOption ?? null,
+        p.answeredBy.userId ?? null,
+        e.createdAt,
+        p.device ?? null,
+      ],
     );
     await unblock(tx, e, p.deskItemId, p.unblockedCardIds, p.keepBlockedUntil);
   },
@@ -272,7 +298,8 @@ export const deskProjectors: Record<string, Projector> = {
               body = COALESCE($7, body),
               data = CASE WHEN $8::text IS NULL THEN data
                           ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END,
-              read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END
+              read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END,
+              decided_device = $10, wait_reason=NULL, wait_since=NULL
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -284,6 +311,7 @@ export const deskProjectors: Record<string, Projector> = {
         p.editedBody ?? null,
         p.scope ?? null,
         p.read === true,
+        p.device ?? null,
       ],
     );
     await unblock(tx, e, p.deskItemId);
@@ -296,7 +324,7 @@ export const deskProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
-              read_dismissed_at=NULL, updated_at=$2
+              read_dismissed_at=NULL, decided_device=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL
         WHERE id=$1 AND status='dismissed' AND read_dismissed_at IS NOT NULL`,
       [p.deskItemId, e.createdAt],
     );
@@ -312,11 +340,11 @@ export const deskProjectors: Record<string, Projector> = {
       [p.deskItemId],
     );
     if (!dup) return;
-    await exec(tx, `UPDATE desk_items SET status='superseded', merged_into=$3, updated_at=$2 WHERE id=$1`, [
-      p.deskItemId,
-      e.createdAt,
-      p.intoDeskItemId,
-    ]);
+    await exec(
+      tx,
+      `UPDATE desk_items SET status='superseded', merged_into=$3, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.deskItemId, e.createdAt, p.intoDeskItemId],
+    );
     await exec(
       tx,
       `UPDATE desk_items SET blocking = blocking OR $3, pinned = pinned OR $4, updated_at=$5,
@@ -342,7 +370,7 @@ export const deskProjectors: Record<string, Projector> = {
       (await one<{ ref: string }>(tx, 'SELECT ref FROM cards WHERE id=$1', [p.cardId]))?.ref ?? 'The card';
     await exec(
       tx,
-      `UPDATE desk_items SET status='superseded', updated_at=$2, attention_trail = attention_trail || $3::jsonb
+      `UPDATE desk_items SET status='superseded', updated_at=$2, wait_reason=NULL, wait_since=NULL, attention_trail = attention_trail || $3::jsonb
         WHERE card_id=$1 AND status='open' AND kind='question'`,
       [
         p.cardId,

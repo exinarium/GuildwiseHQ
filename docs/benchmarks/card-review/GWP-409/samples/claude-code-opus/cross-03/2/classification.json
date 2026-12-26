@@ -1,0 +1,61 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 17,
+  "extraFindingsAtOrAboveBlocking": 2,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-03",
+  "sample": 2,
+  "runId": "187a3efb-2606-4f76-8b06-df206c05f1a2",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/store.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "The sort change itself is correct and meets both criteria, but OrderStore.listOrders is shared."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "No acceptance criterion missed; regression in invoice numbering outside the card"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

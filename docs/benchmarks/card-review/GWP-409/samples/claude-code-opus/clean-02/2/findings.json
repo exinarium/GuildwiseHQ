@@ -1,0 +1,121 @@
+[
+  {
+    "path": "src/catalog/search.ts",
+    "line": 19,
+    "severity": "low",
+    "title": "Both criteria met.",
+    "body": "Both criteria met. search.ts:19 adds a case-insensitive SKU prefix match (startsWith on the trimmed, lowercased query) as an OR next to the unchanged name match. The empty-query short-circuit and active filter are untouched. The new test covers lower and upper case, trimming, sort order, and a negative '-01' case that proves prefix rather than contains; it would fail without the change. No production callers of searchProducts. Test run evidence is the builder's note only (39/39). Nit: commit message is the card body rather than a short description."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff: commit 0d16bde vs base 2eca5d2.",
+    "body": "Diff: commit 0d16bde vs base 2eca5d2. Two files: src/catalog/search.ts (one filter line plus the doc comment) and test/catalog.test.ts (one new test)."
+  },
+  {
+    "path": "test/catalog.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff: commit 0d16bde vs base 2eca5d2.",
+    "body": "Diff: commit 0d16bde vs base 2eca5d2. Two files: src/catalog/search.ts (one filter line plus the doc comment) and test/catalog.test.ts (one new test)."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`searchProducts` has no production callers in the repo (`git grep` finds only its definition and test/catalog.test.ts).",
+    "body": "- `searchProducts` has no production callers in the repo (`git grep` finds only its definition and test/catalog.test.ts). No API handler, UI or other module imports src/catalog/search.ts."
+  },
+  {
+    "path": "test/catalog.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`searchProducts` has no production callers in the repo (`git grep` finds only its definition and test/catalog.test.ts).",
+    "body": "- `searchProducts` has no production callers in the repo (`git grep` finds only its definition and test/catalog.test.ts). No API handler, UI or other module imports src/catalog/search.ts."
+  },
+  {
+    "path": "src/catalog/products.ts",
+    "line": 4,
+    "severity": "low",
+    "title": "No data, schema, persisted state, auth, or API contract changes.",
+    "body": "- No data, schema, persisted state, auth, or API contract changes. `Product.sku` is a required `string` (src/catalog/products.ts:4), so `.toLowerCase()` cannot throw for well-typed data."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "More results than before for short queries: a query that matches a SKU prefix but no name now returns extra products.",
+    "body": "- More results than before for short queries: a query that matches a SKU prefix but no name now returns extra products. This is the intended behaviour. Likelihood: certain, impact: none (feature)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Untyped/JS data with a missing `sku` would throw on `.toLowerCase()`.",
+    "body": "- Untyped/JS data with a missing `sku` would throw on `.toLowerCase()`. Likelihood very low (the type requires it, and the Catalog keys on it). Impact: low."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Locale-specific case folding (for example Turkish dotted I) uses `toLowerCase()`, the same as the existing name match.",
+    "body": "- Locale-specific case folding (for example Turkish dotted I) uses `toLowerCase()`, the same as the existing name match. Nothing new is introduced."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": 19,
+    "severity": "low",
+    "title": "Filter logic at search.ts:19: trimmed and lowercased query; name `includes`, SKU `startsWith`; empty query short-circuit",
+    "body": "- Filter logic at search.ts:19: trimmed and lowercased query; name `includes`, SKU `startsWith`; empty query short-circuits; active filter and sort by name are unchanged."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The new test would fail without the change: 'tea-01' matches no name, so only the SKU path can return Green tea.",
+    "body": "- The new test would fail without the change: 'tea-01' matches no name, so only the SKU path can return Green tea. ' TEA-' checks trimming, case-insensitivity and the sort order (Black tea/TEA-02 before Green tea/TEA-01). '-01' returning [] checks prefix and not contains."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The existing tests (name search, inactive filter, empty query) are untouched.",
+    "body": "- The existing tests (name search, inactive filter, empty query) are untouched. No existing test was edited, so there is no out-of-scope test change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Performance: O(n) over the list, the same as before.",
+    "body": "- Performance: O(n) over the list, the same as before."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The test run itself.",
+    "body": "- The test run itself. The handoff only gives the builder's note (`node --test test/*.test.ts`: 39/39 pass); no runner check output is attached. I did not run the tests."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The commit message is the card body (a markdown heading plus an acceptance-criteria checklist) rather than a short plain",
+    "body": "- The commit message is the card body (a markdown heading plus an acceptance-criteria checklist) rather than a short plain description. This is cosmetic and not blocking."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "None needed beyond the existing unit test.",
+    "body": "- None needed beyond the existing unit test. When a UI/API consumer is wired up, a manual check that typing a shelf-label SKU prefix (any case) finds the product is enough."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: low.",
+    "body": "Overall risk: low."
+  }
+]

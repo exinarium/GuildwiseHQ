@@ -88,7 +88,10 @@ export function ciRunDto(row: Row, approvedSha256: string | null = null): CiRunD
     trigger: row.trigger,
     status: row.status,
     error: row.error ?? null,
-    jobs: (Array.isArray(row.jobs) ? row.jobs : []) as CiJobResult[],
+    // Per-test-file results are evidence for the CI comparison, not for the browser: only their count is sent.
+    jobs: (Array.isArray(row.jobs) ? (row.jobs as CiJobResult[]) : []).map(
+      ({ testFiles: _files, ...job }) => ({ ...job, ...(_files ? { testFileCount: _files.length } : {}) }),
+    ) as CiJobResult[],
     workstationName: row.workstation_name ?? null,
     requestedAt: iso(row.requested_at) ?? '',
     finishedAt: iso(row.finished_at),
@@ -356,6 +359,13 @@ async function finishRun(
       scope: projectScope(run.org_id, run.project_id),
     },
   ]);
+  if (run.requested_via) {
+    // imported here: the maintenance re-run builds on this module
+    const { logMaintenanceCiFinish } = await import('./ci-maintenance.ts');
+    await logMaintenanceCiFinish(ctx.pool, run, f).catch((err) =>
+      ctx.log.warn({ err }, 'writing the maintenance CI result to the DevOps log failed'),
+    );
+  }
   await onCiRunFinished(ctx, run.project_id).catch((err) =>
     ctx.log.warn({ err }, 'CI run finished hook failed'),
   );
@@ -498,6 +508,8 @@ export async function listCiRuns(
   projectId: string,
   repoId: string | null,
   limit: number,
+  /** The public API's keyset page: after this run, with the id as tie-breaker, and no cap of 50. */
+  page?: { afterId: string | null },
 ): Promise<CiRunDto[]> {
   let path: string | null = null;
   if (repoId) {
@@ -508,8 +520,14 @@ export async function listCiRuns(
   const [rs, defs] = await Promise.all([
     rows(
       db,
-      `${RUN_SELECT} WHERE r.project_id=$1 AND ($2::text IS NULL OR r.path=$2) ORDER BY r.requested_at DESC LIMIT $3`,
-      [projectId, path, Math.min(50, Math.max(1, limit))],
+      page
+        ? `${RUN_SELECT} WHERE r.project_id=$1 AND ($2::text IS NULL OR r.path=$2)
+             AND ($4::uuid IS NULL OR (r.requested_at, r.id) < (SELECT x.requested_at, x.id FROM ci_runs x WHERE x.id=$4 AND x.project_id=$1))
+            ORDER BY r.requested_at DESC, r.id DESC LIMIT $3`
+        : `${RUN_SELECT} WHERE r.project_id=$1 AND ($2::text IS NULL OR r.path=$2) ORDER BY r.requested_at DESC LIMIT $3`,
+      page
+        ? [projectId, path, Math.max(1, limit), page.afterId]
+        : [projectId, path, Math.min(50, Math.max(1, limit))],
     ),
     rows(db, 'SELECT path, approved_sha256 FROM ci_definitions WHERE project_id=$1', [projectId]),
   ]);

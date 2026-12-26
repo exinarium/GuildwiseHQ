@@ -1,0 +1,22 @@
+I've sent SHOP-870 back with a change request (score 2, risk medium): the bill split loses the leftover cents.
+
+**The problem:** in `src/money/money.ts:31-32`, every payer gets `Math.floor(total.cents / ways)` and the remainder is thrown away. Splitting 10.00 EUR three ways gives 3.33 × 3 = 9.99, so the shop is a cent short. The card asks for 3.34, 3.33, 3.33.
+
+**Why the tests passed:** the new test in `test/money.test.ts:22-26` only uses amounts that divide evenly (900 ÷ 3 and 450 ÷ 1), so it never hits a remainder. That explains the 39/39 pass in the build evidence. I didn't run the tests myself; I read the code.
+
+**Acceptance criteria:**
+
+| Criterion | Verdict |
+|---|---|
+| One share per payer, in the total's currency | Met |
+| Shares add up exactly to the total; first payers pay one cent more | Not met |
+| Fewer than one payer is refused | Met (throws `RangeError`) |
+
+**Fix I suggested to the builder:**
+- Reuse the existing `allocate(total.cents, Array(ways).fill(1))`. It already gives the leftover cents to the first parts, one each, and is tested.
+- Add tests for uneven amounts, such as 1000 ÷ 3 → [334, 333, 333] and 2 ÷ 3 → [1, 1, 0], and check that the shares add up to the total.
+- Optional: rounding down also breaks negative totals (refunds). -1000 ÷ 3 gives -334 × 3 = -1002, so that case should stay exact too. The card doesn't cover it, so I noted it but didn't block on it.
+
+The change adds one new function with no callers yet and leaves existing functions untouched, so nothing else is affected. The risk is to the feature itself: the till would charge wrong amounts.
+
+The checklist and risk analysis are in the scratch directory as `checklist-SHOP-870.json` and `risk-SHOP-870.md`.

@@ -207,6 +207,8 @@ test(`[A11${L2 ? '-L2' : ''}] setup: a runner whose claude-code bin is the bare 
         ? ['aom devops-outside --needs "the real outer box" --why "the harness tests the outer level"']
         : list,
     direct: { marker: DIRECT, command: 'echo direct-probe' },
+    // the runner removes a session's settings.json when the session ends: copy it while the session waits for this answer
+    onRequest: () => captureSettings(),
   });
   capture = join(E2E_DIR, 'a11-capture.jsonl');
   const bin = L2 ? dirname(REAL_CLAUDE) : installFake(tools);
@@ -242,6 +244,30 @@ test(`[A11${L2 ? '-L2' : ''}] setup: a runner whose claude-code bin is the bare 
     60_000,
   );
 });
+
+/** The settings.json of each session, read while it ran: keyed `<level>/<request id>`, the first copy kept. */
+const settingsSeen = new Map<string, string>();
+
+function captureSettings(): void {
+  if (!host) return;
+  const agents = join(host.home, 'agents');
+  if (!existsSync(agents)) return;
+  for (const a of readdirSync(agents)) {
+    for (const level of ['inner', 'outer']) {
+      const levelDir = join(agents, a, 'config', level);
+      if (!existsSync(levelDir)) continue;
+      for (const id of readdirSync(levelDir)) {
+        const key = `${level}/${id}`;
+        if (settingsSeen.has(key)) continue;
+        try {
+          settingsSeen.set(key, readFileSync(join(levelDir, id, 'settings.json'), 'utf8'));
+        } catch {
+          // the file is not there yet, or the session just ended
+        }
+      }
+    }
+  }
+}
 
 /** Runs one request to done and checks everything [A11] promises for it. */
 async function runAndCheck(summary: string, outer: boolean): Promise<void> {
@@ -315,7 +341,9 @@ async function runAndCheck(summary: string, outer: boolean): Promise<void> {
   // [A11]: the settings the session got list the box's folders (the same source as its binds), never <agent>/scratch
   const agentDir = dirname(dirname(reqDirs[0] as string));
   for (const level of outer ? ['inner', 'outer'] : ['inner']) {
-    const s = JSON.parse(readFileSync(join(agentDir, 'config', level, id, 'settings.json'), 'utf8')) as {
+    const copy = settingsSeen.get(`${level}/${id}`);
+    expect(copy, `${level} settings.json seen while the session ran`).toBeDefined();
+    const s = JSON.parse(copy as string) as {
       permissions: { additionalDirectories: string[] };
     };
     const dirs = s.permissions.additionalDirectories;

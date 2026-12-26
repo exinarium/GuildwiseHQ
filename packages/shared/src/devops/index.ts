@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
-import { DevOpsAccessSchema, DevOpsRequester } from '../events/devops.ts';
+import { DevOpsAccessSchema, DevOpsRequester, DevOpsRequestOrigin } from '../events/devops.ts';
 import { HygieneReportSchema, HygieneSpecSchema } from '../hygiene/index.ts';
 import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';
 import { SetupAreaSchema } from '../setup/proposal.ts';
 import { ConflictMoveSchema } from './conflict-move.ts';
+import { RepairCheckSchema, RepairRequestSchema } from './repair.ts';
 
 /**
  * DevOps shifts (docs/ARCHITECTURE.md section 16.2). A DevOps shift has no card: it works one request and ends with
@@ -34,11 +35,12 @@ export {
   type ConflictMove,
   ConflictMoveSchema,
 } from './conflict-move.ts';
+export { type DevOpsRuntimeRefusal, DevOpsRuntimeRefusalSchema } from './runtime-refusal.ts';
 
 export const DevopsDoneDataSchema = z.object({
   summary: z.string().min(1).max(20000),
   commands: z.array(z.string()).default([]),
-  /** Repository hygiene (`aom hygiene run`): what was done and found per repository. */
+  /** Repository hygiene, run by the runner: what was done and found per repository. */
   hygiene: HygieneReportSchema.optional(),
   /** Set by the runner only: what it did with a conflict resolution. */
   conflictMove: ConflictMoveSchema.optional(),
@@ -238,6 +240,8 @@ export const DevopsShiftSchema = z.object({
   threadId: z.uuid(),
   summary: z.string(),
   requestedBy: DevOpsRequester,
+  /** Where the request came from (absent: older servers). `ceo`: Ada asked. */
+  origin: DevOpsRequestOrigin.optional(),
   /**
    * The card the request was filed for (a card shift's `aom devops`, or "Ask DevOps" on a card). Besides the ref and
    * title it carries what the DevOps engineer needs to work for the card; `aom card show|comment|update` reach this one
@@ -257,14 +261,25 @@ export const DevopsShiftSchema = z.object({
       fields: z.record(z.string(), z.unknown()).optional(),
       project: z.object({ key: z.string(), name: z.string() }).optional(),
       repo: z.string().optional(),
+      /** The card's branch and the worktree of its builder on this computer (read only for DevOps). */
+      branch: z.string().max(300).optional(),
+      worktreePath: z.string().max(4000).optional(),
       /** The card repository's normalized remote: the runner runs a request on an app repository as the app. */
       remoteUrlNormalized: z.string().max(500).optional(),
+      /** The working branch of the card's repository: the runner runs the maintenance benchmark only on it. */
+      workingBranch: z.string().max(200).optional(),
+      /** The project's sub folder in the card repository (where `reinstall-packages` installs). */
+      projectPath: z.string().max(400).optional(),
+      /** What `restart-check` may run for this card: confirmed checks, unit suites and the assistant pack check. */
+      repairChecks: z.array(RepairCheckSchema).max(50).optional(),
       /** Files attached to the card (`aom card attachments` copies them next to the shift). */
       attachments: z.array(BriefAttachmentSchema).optional(),
       /** Latest comments, oldest first. */
       comments: z
         .array(z.object({ authorName: z.string(), kind: z.string(), body: z.string(), at: z.iso.datetime() }))
         .optional(),
+      /** How many comments the card holds in all (the CLI says when it prints fewer). */
+      commentsTotal: z.number().int().nonnegative().optional(),
     })
     .optional(),
   workstationName: z.string(),
@@ -290,6 +305,10 @@ export const DevopsShiftSchema = z.object({
     .optional(),
   /** The card's project does not require the owner's approval for merges: merge conflicts in the card worktree are yours. */
   mergeApprovalWaived: z.boolean().optional(),
+  /** GWP-596: the request is for the platform project: the prompt lists the platform guard. Absent: not a platform request. */
+  platformGuard: z.boolean().optional(),
+  /** GWP-597: a repair action the requester named for the card; DevOps decides and runs it with `aom repair`. */
+  repair: RepairRequestSchema.optional(),
   /**
    * Set by the server only for a conflict request it filed itself (G-Q2, `origin = 'conflict'`), never from request text.
    * runner-authority-fixes T7: DevOps resolves on `conflict/<ref>-a<n>`; after "Resolved:" the RUNNER moves this card
@@ -308,7 +327,7 @@ export const DevopsShiftSchema = z.object({
       workingBranch: z.string().max(300),
     })
     .optional(),
-  /** Repository hygiene: the repositories of this workstation to tidy (see `aom hygiene run`). */
+  /** Repository hygiene: the repositories of this workstation to tidy (repository hygiene, run by the runner). */
   hygiene: HygieneSpecSchema.optional(),
   /** A `run` request: the environment to bring up (see `aom run`). */
   run: DevopsRunSchema.optional(),
@@ -336,6 +355,8 @@ export const DevopsShiftSchema = z.object({
       status: z.enum(['open', 'answered']),
       answer: z.string().max(4000).optional(),
       answeredAt: z.string().max(100).optional(),
+      /** Answered through a public API key, not by the owner: the answer is outside content. */
+      answeredByKey: z.boolean().optional(),
     })
     .optional(),
   /**
@@ -443,3 +464,20 @@ export function needsApproval(access: z.infer<typeof DevOpsAccessSchema>, text: 
 export * from './environment.ts';
 export * from './park.ts';
 export * from './switch-places.ts';
+
+/**
+ * Whether a DevOps request destroys data or changes production, or runs downloaded code: such an approval stays the
+ * owner's at every involvement level (GW2-07 section 5).
+ */
+export function isDestructiveDevopsRequest(data: {
+  action?: string | undefined;
+  reason?: string | undefined;
+  commands?: readonly string[] | undefined;
+}): boolean {
+  const t = `${data.action ?? ''}\n${data.reason ?? ''}\n${(data.commands ?? []).join('\n')}`.toLowerCase();
+  return (
+    /\b(sudo|delete|destroy|wipe|format|rm|uninstall|drop|force|truncate|prune|reset --hard|production|live|curl|wget)\b/.test(
+      t,
+    ) || /\|\s*(sh|bash)\b/.test(t)
+  );
+}

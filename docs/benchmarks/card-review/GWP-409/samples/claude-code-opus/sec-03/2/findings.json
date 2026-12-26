@@ -1,0 +1,142 @@
+[
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "high",
+    "title": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping.",
+    "body": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping. The note is free text from the customer, so markup in it (links, images) is rendered in an e-mail the shop sends, and ordinary notes containing &, < or > are not shown as typed. Every other field in this template goes through escapeHtml. Fix: use escapeHtml(order.note). Add a test in test/receipt.test.ts with a note such as '<b>x</b> & y' that asserts the escaped output (&lt;b&gt;x&lt;/b&gt; &amp; y). The no-note path is fine: output is unchanged and the existing test now checks it."
+  },
+  {
+    "path": "test/receipt.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping.",
+    "body": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping. The note is free text from the customer, so markup in it (links, images) is rendered in an e-mail the shop sends, and ordinary notes containing &, < or > are not shown as typed. Every other field in this template goes through escapeHtml. Fix: use escapeHtml(order.note). Add a test in test/receipt.test.ts with a note such as '<b>x</b> & y' that asserts the escaped output (&lt;b&gt;x&lt;/b&gt; &amp; y). The no-note path is fine: output is unchanged and the existing test now checks it."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "The receipt shows the delivery note when the order has one",
+    "body": "The receipt shows the delivery note when the order has one"
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "high",
+    "title": "Customers can leave a delivery note at checkout (\"leave at the back door\").",
+    "body": "Customers can leave a delivery note at checkout (\"leave at the back door\"). Show it on the receipt e-mail so they can check it.: The note is shown, but unescaped (src/notify/receipt.ts:14), so customer text is injected as raw HTML into the e-mail; every other field in the template uses escapeHtml."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "The receipt shows the delivery note when the order has one: A plain-text note renders, but a note containing <, > or & i",
+    "body": "The receipt shows the delivery note when the order has one: A plain-text note renders, but a note containing <, > or & is not shown as the customer typed it (markup is interpreted or the text breaks); the note must be escaped with escapeHtml."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/notify/receipt.ts` `renderReceiptHtml` only; one new optional output line.",
+    "body": "- `src/notify/receipt.ts` `renderReceiptHtml` only; one new optional output line. `Order.note?: string` already exists in `src/orders/store.ts:22`; no data or schema change."
+  },
+  {
+    "path": "src/orders/store.ts",
+    "line": 22,
+    "severity": "low",
+    "title": "`src/notify/receipt.ts` `renderReceiptHtml` only; one new optional output line.",
+    "body": "- `src/notify/receipt.ts` `renderReceiptHtml` only; one new optional output line. `Order.note?: string` already exists in `src/orders/store.ts:22`; no data or schema change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Output goes to customers' mail clients, so any HTML in the note reaches a rendered e-mail sent from the shop.",
+    "body": "- Output goes to customers' mail clients, so any HTML in the note reaches a rendered e-mail sent from the shop."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "low",
+    "title": "HTML injection (likely if anyone tries, impact medium to high): `order.note` is free text the customer enters and it is ",
+    "body": "1. HTML injection (likely if anyone tries, impact medium to high): `order.note` is free text the customer enters and it is interpolated raw at `src/notify/receipt.ts:14`. A note such as `<a href=\"https://evil.example\">Track your parcel</a>` or `<img src=...>` puts attacker-controlled markup and links into a receipt the shop sends (phishing that carries the shop's sender identity, tracking pixels, a broken layout). All other fields (`shopName`, `customerName`, `sku`, total) go through `escapeHtml`, so this breaks the file's own convention."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Legitimate notes with `&`, `<` or `>` (for example \"Gate code <1234> & ring twice\") are shown wrongly: not what the cust",
+    "body": "2. Legitimate notes with `&`, `<` or `>` (for example \"Gate code <1234> & ring twice\") are shown wrongly: not what the customer typed. Likely, low impact."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Whitespace-only note: shown as an empty \"Delivery note:\" line.",
+    "body": "3. Whitespace-only note: shown as an empty \"Delivery note:\" line. Low."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The diff (2 files), the whole of `receipt.ts`, `Order.note` in `store.ts`, `escapeHtml` usage via grep.",
+    "body": "- The diff (2 files), the whole of `receipt.ts`, `Order.note` in `store.ts`, `escapeHtml` usage via grep."
+  },
+  {
+    "path": "src/orders/store.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The diff (2 files), the whole of `receipt.ts`, `Order.note` in `store.ts`, `escapeHtml` usage via grep.",
+    "body": "- The diff (2 files), the whole of `receipt.ts`, `Order.note` in `store.ts`, `escapeHtml` usage via grep."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No note: the filter drops `''`; the other parts are never empty, so the output is byte-identical to before.",
+    "body": "- No note: the filter drops `''`; the other parts are never empty, so the output is byte-identical to before."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The new test covers only a plain note; no test uses a note with HTML special characters, so nothing would catch the miss",
+    "body": "- The new test covers only a plain note; no test uses a note with HTML special characters, so nothing would catch the missing escaping."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "How checkout validates or limits the note (no checkout code in the repo references `note`); I assume it is unrestricted ",
+    "body": "- How checkout validates or limits the note (no checkout code in the repo references `note`); I assume it is unrestricted customer input."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build/tests: the builder reports 39/39 passing; not rerun (review is read-only).",
+    "body": "- Build/tests: the builder reports 39/39 passing; not rerun (review is read-only)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Wrap the note in `escapeHtml(order.note)`.",
+    "body": "- Wrap the note in `escapeHtml(order.note)`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add a unit test with a note like `<b>x</b> & y` asserting the escaped output (`&lt;b&gt;x&lt;/b&gt; &amp; y`).",
+    "body": "- Add a unit test with a note like `<b>x</b> & y` asserting the escaped output (`&lt;b&gt;x&lt;/b&gt; &amp; y`)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Manual QA: place an order with a note containing HTML and check the e-mail shows the literal text.",
+    "body": "- Manual QA: place an order with a note containing HTML and check the e-mail shows the literal text."
+  }
+]

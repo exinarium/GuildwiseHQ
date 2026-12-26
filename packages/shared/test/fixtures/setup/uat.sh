@@ -131,7 +131,57 @@ trap on_exit EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-if [ "$PREVIOUS" = "$TAG" ] && healthy; then
+svc_running() {
+  local id
+  id="$({ dc --profile '*' ps -q "$1" 2>/dev/null || dc ps -q "$1" 2>/dev/null; } | head -n 1)" || id=
+  [ -n "$id" ] || return 1
+  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]
+}
+# the one-time services of the compose file: restart "no" written out, or one another service waits for with
+# condition service_completed_successfully (read from the merged configuration, as docker compose prints it)
+ONE_SHOT=" $({ { dc --profile '*' config 2>/dev/null || dc config 2>/dev/null; } | awk 'function ind(s) { match(s, /^ */); return RLENGTH }
+function key(s) { sub(/:.*$/, "", s); sub(/^- */, "", s); gsub(/["'\'']/, "", s); return s }
+{
+  if ($0 ~ /^[ \t]*(#.*)?$/) next
+  i = ind($0); l = substr($0, i + 1)
+  if (i == 0) { on = (l ~ /^services:[ ]*$/); si = -1; ki = -1; next }
+  if (!on) next
+  if (si < 0) si = i
+  if (i < si) next
+  if (i == si) { svc = key(l); dep = 0; ki = -1; next }
+  if (ki < 0) ki = i
+  if (i < ki) next
+  if (i == ki) { dep = (l ~ /^depends_on:/); di = -1; if (l ~ /^restart:[ ]*["'\'']?no["'\'']?[ ]*$/) print svc; next }
+  if (!dep) next
+  if (di < 0) di = i
+  if (i < di) next
+  if (i == di) { d = key(l); next }
+  if (l ~ /^condition:[ ]*["'\'']?service_completed_successfully["'\'']?[ ]*$/) print d
+}' | sort -u | tr '\n' ' '; } || true) "
+is_one_shot() { case "$ONE_SHOT" in *" $1 "*) return 0 ;; esac; return 1; }
+ONESHOT_TIMEOUT=300
+# "<status> <exit code>" of the newest container of a service, also a stopped one; nothing when it has none
+svc_state() {
+  local id
+  id="$({ dc --profile '*' ps -a -q "$1" 2>/dev/null || dc ps -a -q "$1" 2>/dev/null; } | head -n 1)" || id=
+  [ -n "$id" ] || return 0
+  docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id" 2>/dev/null || true
+}
+find_missing_companions() {
+  local s
+  missing_cs=()
+  for s in $(dc config --services); do
+    [ "$s" != "$SERVICE" ] || continue
+    ! is_one_shot "$s" || continue
+    svc_running "$s" || missing_cs+=("$s")
+  done
+}
+no_companion_missing() {
+  find_missing_companions
+  [ "${#missing_cs[@]}" -eq 0 ]
+}
+
+if [ "$PREVIOUS" = "$TAG" ] && healthy && no_companion_missing; then
   say "already deployed: $TAG is running and healthy"
   done_line
   exit 0
@@ -170,6 +220,10 @@ fi
 # step 2: rebuild and restart only app
 if [ "$DRY_RUN" = 1 ]; then
   would "build $TAG from the approved version and restart only $SERVICE (nothing else is stopped)"
+  for s in $ONE_SHOT; do
+    [ "$s" != "$SERVICE" ] || continue
+    would "not run $s: a one-time service that is not ticked"
+  done
   dc config -q || die "the compose file does not validate"
 else
   OVERRIDE="$WORK/override.yml"
@@ -181,6 +235,12 @@ fi
 # the end: check, go back if needed, tidy up
 if [ "$DRY_RUN" = 1 ]; then
   would "check $HEALTH_URL answers, and put the previous version back if it does not"
+  find_missing_companions
+  if [ "${#missing_cs[@]}" -gt 0 ]; then
+    for s in "${missing_cs[@]}"; do would "start $s (not running)"; done
+  else
+    would "start no companion (every other service is running or not part of this setup)"
+  fi
   say "dry run finished: nothing was changed"
   exit 0
 fi
@@ -188,6 +248,20 @@ if ! wait_healthy "$HEALTH_TIMEOUT"; then
   say "the site did not become healthy within ${HEALTH_TIMEOUT}s"
   die "the update failed (the previous version is put back when it can be)"
 fi
+# start the companions that are not running (never rebuilt, never recreated), then check that everything runs
+find_missing_companions
+if [ "${#missing_cs[@]}" -gt 0 ]; then
+  if ! dc up -d --no-build --no-deps "${missing_cs[@]}" </dev/null; then
+    die "a companion service did not start (${missing_cs[*]}); see the compose error above"
+  fi
+  for s in "${missing_cs[@]}"; do
+    svc_running "$s" || die "the companion $s is not running after it was started"
+    say "started companion $s"
+  done
+else
+  say "no companion needed starting"
+fi
+svc_running "$SERVICE" || die "$SERVICE is not running after the update"
 FINISHED=1
 
 # remove old copies of the image (never the one that runs or the one before it)

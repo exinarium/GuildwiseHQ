@@ -148,6 +148,7 @@ export function OrgChartPage() {
             runtime: selected.runtime,
             model: selected.model,
             isDevops: selected.isDevops,
+            roleKey: selected.roleKey,
           });
           setOpen(null);
         }}

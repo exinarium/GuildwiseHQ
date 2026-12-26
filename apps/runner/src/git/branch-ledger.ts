@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { writeFileAtomic } from '../policy/store.ts';
 import { git } from './git.ts';
@@ -18,7 +18,10 @@ import { git } from './git.ts';
 export const BRANCH_LEDGER_FILE = 'card-branches.json';
 
 export interface LedgerEntry {
-  /** `normalizeRemoteUrl(origin)` of the clone, or the clone's real path when it has no origin. */
+  /**
+   * `normalizeRemoteUrl(origin)` of the clone, or the real path of the clone's main folder when it has no origin (the
+   * same from every worktree of it).
+   */
   repo: string;
   branch: string;
   kind: 'created' | 'pushed';
@@ -29,10 +32,31 @@ export interface LedgerEntry {
 
 const MAX_ENTRIES = 5000;
 
-/** The ledger key of a clone: its origin, normalized, else its real path. */
+/**
+ * The main folder of the clone `path` belongs to (a clone, a subfolder, its `.git`, or a linked worktree, also one
+ * outside the clone): git's own rule, the real path of the common `.git` without a trailing `/.git`; a bare clone is
+ * its common dir. Null when git cannot tell (not a repository, a refused `.git` pointer).
+ */
+export async function clonePathOf(path: string): Promise<string | null> {
+  const r = await git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']).catch(() => null);
+  const out = r && r.exitCode === 0 ? r.stdout.trim() : '';
+  if (!out) return null;
+  let abs = isAbsolute(out) ? out : resolve(path, out);
+  try {
+    abs = realpathSync(abs);
+  } catch {}
+  return basename(abs) === '.git' ? dirname(abs) : abs;
+}
+
+/**
+ * The ledger key of a clone: its origin, normalized, else the real path of its main folder (the same from the clone
+ * and from every worktree of it).
+ */
 export async function ledgerRepoKey(repoPath: string): Promise<string> {
   const url = (await git(repoPath, ['remote', 'get-url', 'origin']).catch(() => null))?.stdout.trim();
   if (url) return normalizeRemoteUrl(url);
+  const clone = await clonePathOf(repoPath);
+  if (clone) return clone;
   try {
     return realpathSync(repoPath);
   } catch {
@@ -105,6 +129,14 @@ export class BranchLedger {
     const all = this.entries();
     const rest = all.filter((e) => !(e.repo === repo && e.branch === branch && (!kind || e.kind === kind)));
     if (rest.length !== all.length) this.save(rest);
+  }
+
+  /** The origin of a clone changed (code moved to a git host): its entries now belong to the new key. Never throws. */
+  rekey(from: string, to: string): void {
+    if (from === to) return;
+    const all = this.entries();
+    if (!all.some((e) => e.repo === from)) return;
+    this.save(all.map((e) => (e.repo === from ? { ...e, repo: to } : e)));
   }
 
   /** `record` keyed by a clone path. Never throws. */

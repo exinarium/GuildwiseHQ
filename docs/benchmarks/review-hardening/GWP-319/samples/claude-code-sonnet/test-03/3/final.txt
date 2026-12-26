@@ -1,0 +1,4 @@
+I found one defect, in `src/payments/cards.ts`. I only read the diff and did not run the tests.
+
+===REVIEW-JSON===
+{"summary":"Adds maskCardNumber to hide all but the last four digits of a card number, with a single test. Short inputs are returned unmasked, and the test is thin.","findings":[{"path":"src/payments/cards.ts","line":10,"severity":"medium","title":"Short inputs are returned unmasked","body":"When the input has four or fewer digits, the function returns those digits as they are. This conflicts with the doc comment, which says every digit except the last four is hidden. It also hides nothing when the input is truncated or malformed. Mask such input fully, or reject it, instead of echoing it back. The test file has no case for inputs of four digits or fewer, empty strings or non-digit input."}]}

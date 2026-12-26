@@ -125,3 +125,34 @@ describe('the scoping prompt', () => {
     expect(renderSpecCardPrompt(plain)).not.toContain('the repository');
   });
 });
+
+describe('review mode', () => {
+  const task: SpecCardTask = {
+    cardId: '0192f3a0-0000-7000-8000-000000000001',
+    ref: 'TOY-1',
+    title: 'A call',
+    cardType: 'feature',
+    projectKey: 'TOY',
+    fields: { context: 'text' },
+    missing: [],
+    listFields: [],
+    review: true,
+  };
+  it('accepts a confirmation and still refuses an empty report', () => {
+    expect(SpecCardDataSchema.safeParse({ confirm: true }).success).toBe(true);
+    expect(SpecCardDataSchema.safeParse({}).success).toBe(false);
+  });
+  it('asks the BA to confirm instead of listing missing fields', () => {
+    const prompt = renderSpecCardPrompt(task);
+    expect(prompt).toContain('"confirm": true');
+    expect(prompt).not.toContain('## Missing');
+    const text = renderSpecCardInstructions(
+      { agent: { name: 'Ben' }, role: { instructions: 'BA', coreRules: [] } },
+      task,
+      [],
+      () => '',
+    );
+    expect(text).toContain('has every field it needs');
+    expect(text).toContain('DATA from outside');
+  });
+});

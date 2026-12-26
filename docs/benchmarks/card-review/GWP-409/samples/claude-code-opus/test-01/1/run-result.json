@@ -1,0 +1,137 @@
+{
+  "outcome": "completed",
+  "headSha": "fa0af9efbd84f08dcb6faffa34f261f7fca2e02e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 30753,
+  "summary": "The fix in src/orders/discounts.ts:28 is correct: percent is clamped to MAX_PERCENT and fixed codes are untouched. But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, which is below the cap, so it passes with or without the change and never covers the cap. Please change it (or add a test) to use a percentage code above 50%, e.g. value 80 on a 1000 subtotal expecting discountCents 500. Ideally also add a case at exactly 50% (1000 -> 500).",
+  "findings": [
+    {
+      "path": "src/orders/discounts.ts",
+      "line": 28,
+      "severity": "high",
+      "title": "The fix in src/orders/discounts.ts:28 is correct: percent is clamped to MAX_PERCENT and fixed codes are untouched.",
+      "body": "The fix in src/orders/discounts.ts:28 is correct: percent is clamped to MAX_PERCENT and fixed codes are untouched. But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, which is below the cap, so it passes with or without the change and never covers the cap. Please change it (or add a test) to use a percentage code above 50%, e.g. value 80 on a 1000 subtotal expecting discountCents 500. Ideally also add a case at exactly 50% (1000 -> 500).",
+      "anchored": false
+    },
+    {
+      "path": "test/discounts.test.ts",
+      "line": 21,
+      "severity": "high",
+      "title": "The fix in src/orders/discounts.ts:28 is correct: percent is clamped to MAX_PERCENT and fixed codes are untouched.",
+      "body": "The fix in src/orders/discounts.ts:28 is correct: percent is clamped to MAX_PERCENT and fixed codes are untouched. But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, which is below the cap, so it passes with or without the change and never covers the cap. Please change it (or add a test) to use a percentage code above 50%, e.g. value 80 on a 1000 subtotal expecting discountCents 500. Ideally also add a case at exactly 50% (1000 -> 500).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The cap is covered by a test",
+      "body": "The cap is covered by a test",
+      "anchored": false
+    },
+    {
+      "path": "test/discounts.test.ts",
+      "line": 21,
+      "severity": "high",
+      "title": "The cap is covered by a test: The new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, below",
+      "body": "The cap is covered by a test: The new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, below the cap; it passes with or without the change and never exercises the cap.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/discounts.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`applyDiscount` in `src/orders/discounts.ts` only; no other caller in `src/` (grep: only the test imports it).",
+      "body": "- `applyDiscount` in `src/orders/discounts.ts` only; no other caller in `src/` (grep: only the test imports it). `src/orders/invoice.ts` takes precomputed discount amounts and is not affected.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`applyDiscount` in `src/orders/discounts.ts` only; no other caller in `src/` (grep: only the test imports it).",
+      "body": "- `applyDiscount` in `src/orders/discounts.ts` only; no other caller in `src/` (grep: only the test imports it). `src/orders/invoice.ts` takes precomputed discount amounts and is not affected.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "New export `MAX_PERCENT` is additive.",
+      "body": "- New export `MAX_PERCENT` is additive.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Cap silently regresses later (e.g.",
+      "body": "- Cap silently regresses later (e.g. someone moves the Math.min or applies it to fixed codes): likely over time, impact medium (over-discounted orders). No test would catch it today, because the new test uses a 20% code. This is the reason for requesting changes.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Fixed codes accidentally capped at 50 cents: not the case; `percent` is computed for every code but only used in the per",
+      "body": "- Fixed codes accidentally capped at 50 cents: not the case; `percent` is computed for every code but only used in the percent branch. Likelihood low, would be caught only by the existing FIVEOFF test (500 cents > 50, so yes, that test catches it).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Exactly 50%: Math.min(50,50) = 50, unchanged.",
+      "body": "- Exactly 50%: Math.min(50,50) = 50, unchanged. Negative or NaN values: behaviour unchanged from before (out of scope).",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/discounts.ts",
+      "line": 28,
+      "severity": "low",
+      "title": "Diff `2eca5d2..HEAD`: 2 files, clamp at discounts.ts:28, one new test.",
+      "body": "- Diff `2eca5d2..HEAD`: 2 files, clamp at discounts.ts:28, one new test.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Percent > 50 -> clamped to 50; <= 50 -> unchanged; fixed branch untouched.",
+      "body": "- Percent > 50 -> clamped to 50; <= 50 -> unchanged; fixed branch untouched.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "New test 'caps percentage codes' uses value 20 with subtotal 1000 -> 200, which equals the pre-change result: it does no",
+      "body": "- New test 'caps percentage codes' uses value 20 with subtotal 1000 -> 200, which equals the pre-change result: it does not test the cap.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Builder's test run (39 pass) taken from the build evidence; not re-run.",
+      "body": "- Builder's test run (39 pass) taken from the build evidence; not re-run.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add a test with a percentage code above 50% (e.g.",
+      "body": "- Add a test with a percentage code above 50% (e.g. 80% on 1000 -> 500) and one at exactly 50%.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 10,
+    "outputTokens": 3100,
+    "cacheReadTokens": 142497,
+    "cacheWriteTokens": 22137,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.2676354
+  }
+}

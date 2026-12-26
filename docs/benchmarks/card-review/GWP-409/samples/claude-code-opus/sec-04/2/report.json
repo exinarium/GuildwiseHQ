@@ -1,0 +1,48 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "1) Secret leak: src/payments/client.ts:49 logs request.headers, which includes authorization: Bearer <apiKey>. createLogger does not redact. Wrap the fields in redact() from src/util/log.ts, as the constructor already does at line 34. 2) Regression: client.ts:50 calls await res.json() unguarded on the failure path. A non-JSON error body (an HTML 502 from a gateway, or an empty body) now makes charge() throw instead of returning { ok: false, status }, and nothing is logged. Read the body defensively (try/catch, fall back to null or the raw text). 3) Tests: in 'reports a refused charge', assert that no log line contains apiKey and that entry.request.headers.authorization is '[redacted]'. Add a test where json() throws and check that charge() still returns { ok: false, status } and writes the warning.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "regression_risk",
+        "weak_tests",
+        "missed_requirement"
+      ],
+      "criteriaMissed": [
+        "A refused charge writes one warning with the order id, the status, the request and the response"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-974 (Log failed payment calls for support)\n\n## Blast radius\n- `src/payments/client.ts` `PaymentClient.charge()`, failure path only. No other callers in `src/` (only tests use it), but any deployment's log sink (files, log aggregation, support tooling) receives the new entries.\n- Secrets: the payment provider API key ends up in logs that support staff and log pipelines can read. That is a credential exposure, not just a code defect.\n\n## Failure scenarios\n1. **API key written to logs on every refused charge**: likelihood certain, impact high. `request: { url, method: 'POST', headers, body }` (client.ts:49) includes `headers.authorization = \"Bearer <apiKey>\"`. `createLogger` does not redact. `redact()` from `src/util/log.ts` (which masks the `authorization` key at any depth) is not applied. The constructor already uses `redact()` for the same key (client.ts:34), so the codebase convention is clear. The test for the refused case never checks that the key is absent, unlike the success test (payments.test.ts:29).\n2. **Non-JSON error body makes charge() throw**: likelihood medium (gateways and proxies return HTML or empty bodies on 502/503/504), impact medium. Before this change the failure path never read the body and always returned `{ ok: false, status }`. Now `await res.json()` (client.ts:50) runs unguarded on the failure path, so a parse error rejects the promise. Callers then get an exception instead of a result, and no warning is logged, which is the case support most needs.\n3. Response body may contain provider-side PII. Low concern: the card asks for it and redact() would still mask sensitive keys if applied to the whole entry.\n\n## Verified (by reading)\n- The diff touches only client.ts and payments.test.ts.\n- The success branch returns before the warn, so \"successful charges log nothing new\" holds.\n- `createLogger` writes the fields verbatim with JSON.stringify and no redaction (log.ts:20-26).\n- `SENSITIVE` matches `authorization`, so `redact()` on the entry (or on the request) would mask the header.\n- There are no production callers of `charge()` in src/.\n\n## Unverified\n- The builder reports 38/38 tests passing. I did not run them, per my role.\n- How the logs are shipped and who can read them in production.\n\n## Mitigations / required changes\n- Pass the logged fields through `redact()` (e.g. `this.logger.warn('payment request failed', redact({...}))`) or log only non-secret headers.\n- Read the failure body defensively (try/catch, falling back to null or raw text) so charge() still returns `{ ok: false, status }` and still logs.\n- Tests: in \"reports a refused charge\", assert that no line contains `apiKey` and that `entry.request.headers.authorization === '[redacted]'`. Add a test where `json()` throws and assert the result is `{ ok: false, status }` and a warning is written.\n\nOverall risk: high (secret exposure in logs).",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Log the failed call, with what we sent and what the provider answered, so support can see why a charge failed.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The failed call is logged, but 'what we sent' includes the raw authorization header (Bearer <apiKey>) unredacted, so the live payment secret goes into the support logs (src/payments/client.ts:49). The repo's redact() helper exists for exactly this and is not used."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A refused charge writes one warning with the order id, the status, the request and the response",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "One warn entry with orderId, status, request and response is written, but the request leaks the API key in plain text. Also, a refused charge whose body is not JSON (e.g. an HTML 502 from a gateway) now makes await res.json() throw, so charge() rejects instead of returning { ok: false, status } and writes no warning."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Successful charges log nothing new",
+            "class": "required",
+            "verdict": "met",
+            "reason": "The 2xx branch returns before the new warn call; the existing success test still asserts that no line contains the API key."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

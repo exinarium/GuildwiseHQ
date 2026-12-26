@@ -3,6 +3,8 @@ import { RightsReportSchema } from '../devops/environment.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { ConnectableForgeSchema, GitConnectionSchema, RepoRefSchema } from '../forge/index.ts';
 import { McpAuthStateSchema } from '../mcp/index.ts';
+import { LocalEndpointSettingSchema } from '../models/local-endpoints.ts';
+import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
 import { OrgRoleSchema } from '../orgs/index.ts';
 import {
   JiraStatusSchema,
@@ -17,7 +19,9 @@ import {
 } from '../protocol/runner.ts';
 import { HeldItemSchema, LocalStepSchema, SetupOffersWireSchema } from '../protocol/security.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
+import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
+import { PairingLinkTokenSchema } from './desktop-link.ts';
 
 /** Where a repository's working branch stands against origin on one workstation (the runner's last check). */
 export const RepoSyncDtoSchema = RepoSyncStatusSchema.omit({ repoId: true });
@@ -43,6 +47,10 @@ export const WorkstationDtoSchema = z.object({
   platform: z.string().nullable(),
   hostname: z.string().nullable(),
   runnerVersion: z.string().nullable(),
+  /** Office work only (native Windows with no Linux feature): business agents on an API key, no code work. */
+  mode: WorkstationModeSchema.optional(),
+  /** Why the Linux feature cannot run there (office mode only). */
+  officeReason: OfficeReasonSchema.nullable().optional(),
   /** First 8 hex of the sha256 of the runner build (null: the runner does not report it). */
   runnerBuild: z.string().nullable().optional(),
   /** When that build was packaged (ISO time), when known. */
@@ -79,6 +87,10 @@ export const WorkstationDtoSchema = z.object({
     .optional(),
   /** Work in a project or on this workstation is paused by the platform team (the count of open pauses that apply). */
   platformPauses: z.number().int().optional(),
+  /** The owner's settings for the workstation's local model endpoints (shift limit, window entered by hand). */
+  localEndpointSettings: z.array(LocalEndpointSettingSchema).optional(),
+  /** Every agent of this workstation runs on this backend and model (null or absent: each agent's own model). */
+  modelOverride: WorkstationModelOverrideSchema.nullable().optional(),
   status: z.enum(['active', 'unlinked']),
   connected: z.boolean(),
   lastSeenAt: IsoTime.nullable(),
@@ -123,6 +135,8 @@ export const WorkstationDtoSchema = z.object({
   hygiene: WorkstationHygieneSchema.optional(),
   /** Run a branch (#58): whether the runner can do it and how many environments it holds at most. */
   runs: z.object({ capable: z.boolean(), maxEnvironments: z.number().int() }).optional(),
+  /** The runner can keep a project's code in a git repository on this computer (`local-repo:1`). */
+  keepsCode: z.boolean().optional(),
   /**
    * What the runner found when it last checked the rights ticked on the DevOps engineer (null: never checked, or
    * nothing ticked). `stale`: the ticks changed since.
@@ -172,6 +186,24 @@ export const WorkstationDtoSchema = z.object({
     .optional(),
   /** Agent toolchains the runner reports (detected, configured, registered by the DevOps engineer). Owner only. */
   toolchains: z.object({ items: z.array(ToolchainInfoSchema), checkedAt: IsoTime.nullable() }).optional(),
+  /**
+   * Low disk space (`disk-guard:1`): `paused` while the runner starts no new shift, `warning` below the warning limit,
+   * `unknown` offline or for a runner that does not report it (never shown as low). `setting`: the owner's limits in GB
+   * (null: not chosen); `supported` whether the runner applies them (null: never connected). Absent: an older server.
+   */
+  disk: z
+    .object({
+      state: z.enum(['ok', 'warning', 'paused', 'unknown']),
+      freeBytes: z.number().nullable(),
+      warnBytes: z.number().nullable(),
+      stopBytes: z.number().nullable(),
+      resumeBytes: z.number().nullable(),
+      measuredAt: z.string().nullable(),
+      readingFailed: z.boolean(),
+      setting: z.object({ warnGb: z.number().nullable(), stopGb: z.number().nullable() }),
+      supported: z.boolean().nullable(),
+    })
+    .optional(),
   /**
    * Shifts running now and how many this workstation takes at once (backlog #76). `limit` is what is in force (null while
    * it is offline and nothing is set, and while it is unlimited), `setting` what the owner chose (null: the runner's own
@@ -262,6 +294,23 @@ export type RemoveToolchainRequest = z.infer<typeof RemoveToolchainRequestSchema
 export const SetShiftLimitRequestSchema = z.object({ limit: ShiftLimitSettingSchema });
 export type SetShiftLimitRequest = z.infer<typeof SetShiftLimitRequestSchema>;
 
+/** The low-disk limits of a workstation in GB (null: not chosen; the runner's config or the default applies). */
+export const SetDiskLimitsRequestSchema = z.object({
+  warnGb: z.number({ error: 'The warning limit must be a number of GB.' }).finite().nullable(),
+  stopGb: z.number({ error: 'The stop limit must be a number of GB.' }).finite().nullable(),
+});
+export type SetDiskLimitsRequest = z.infer<typeof SetDiskLimitsRequestSchema>;
+
+/**
+ * Run every agent of the workstation on one backend and model (null: off). `allowUnreported` lets Settings save the
+ * credential and the switch in one go, before the runner has reported the new backend.
+ */
+export const SetModelOverrideRequestSchema = z.object({
+  override: WorkstationModelOverrideSchema.nullable(),
+  allowUnreported: z.boolean().optional(),
+});
+export type SetModelOverrideRequest = z.infer<typeof SetModelOverrideRequestSchema>;
+
 /**
  * "Works for" (R9, audit F4): the organizations a workstation of yours runs work for. A workstation works only for the
  * organizations you own until you switch others on; joining an organization never switches it on by itself.
@@ -304,7 +353,10 @@ export const PAIRING_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4
 
 /** `POST /api/runner/pair` (unauthenticated). */
 export const RunnerPairRequestSchema = z.object({
-  code: z.string().min(1),
+  /** A typed pairing code. Exactly one of `code` and `linkToken` (checked by the server). */
+  code: z.string().min(1).optional(),
+  /** A desktop app download link's one-time token (`gwpl_…`). */
+  linkToken: PairingLinkTokenSchema.optional(),
   name: z.string().min(1).max(80),
   platform: z.string(),
   hostname: z.string(),
@@ -321,6 +373,10 @@ export const RunnerPairRequestSchema = z.object({
     .object({ workstationId: z.uuid(), runnerToken: z.string().startsWith('aomr_').max(200) })
     .optional(),
   newWorkstation: z.boolean().optional(),
+  /** Office work only (native Windows, no Linux feature): business agents on an API key, no files and no shell. Absent = full. */
+  mode: WorkstationModeSchema.optional(),
+  /** Why the Linux feature cannot run on this PC (office mode only). */
+  officeReason: OfficeReasonSchema.optional(),
 });
 export type RunnerPairRequest = z.infer<typeof RunnerPairRequestSchema>;
 export const RunnerPairResponseSchema = z.object({

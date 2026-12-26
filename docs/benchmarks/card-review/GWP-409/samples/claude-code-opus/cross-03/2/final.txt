@@ -1,0 +1,16 @@
+I've sent SHOP-228 back for changes, rated high risk with a score of 2/5. The order list change is correct and meets both acceptance criteria, but it breaks invoice numbering.
+
+- **What's right:** `OrderStore.listOrders` now sorts newest first (`src/orders/store.ts:41`), and orders from other shops are still filtered out. Access checks in the dashboard handler are unchanged.
+- **Invoice numbers can now repeat:** the same list is used by `nextInvoiceNumber` (`src/orders/invoice.ts:51-57`). That function takes the last item in the list as the latest invoice, which only works when the list is oldest first. Now it picks the oldest invoice instead. For example, a shop with invoices 1 and 2 would get 2 as its next number, a duplicate. Nothing tests that function, so the builder's 38 passing tests didn't catch it.
+- **The updated test proves nothing:** in `test/store.test.ts` the newer order is saved before the older one, so the list comes out newest first even with no sorting at all. The test would still pass if the sort were removed.
+
+What I asked the builder to do:
+1. Make `nextInvoiceNumber` work whatever order the list is in, for example the highest invoice number plus one.
+2. Add a unit test for it with at least two invoiced orders.
+3. Save the test orders oldest first so the store test only passes if the sort works.
+
+One thing I couldn't check: `nextInvoiceNumber` is exported but nothing in this repo calls it, so I don't know whether code elsewhere uses it. I didn't build or run the tests myself.
+
+Files are in the scratch directory:
+- `risk-SHOP-228.md`
+- `checklist-SHOP-228.json`

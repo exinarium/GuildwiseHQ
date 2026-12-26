@@ -13,9 +13,17 @@ import * as grants from '../policy/grants.ts';
 import { GROUP_ID, type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
 import { groupDetail, groupsOf } from '../policy/held-groups.ts';
 import { localCommand } from '../policy/local-command.ts';
+import {
+  MAINTENANCE_DESCRIPTION,
+  MAINTENANCE_KINDS,
+  MAINTENANCE_WORDS,
+  maintenanceOnFor,
+  maintenanceSince,
+  switchMaintenance,
+} from '../policy/maintenance.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import { listsTarget, normalizeTargetId } from '../policy/target-id.ts';
-import { profileOf, STANDARD_ACCEPT_PHRASE, standardContents } from '../policy/trust-profile.ts';
+import { profileOf, standardContents } from '../policy/trust-profile.ts';
 import {
   type AlwaysWritesTarget,
   alwaysWritesTarget,
@@ -24,7 +32,9 @@ import {
   writeFoldersRoom,
 } from '../policy/write-folders.ts';
 import { freshestFirst, SETUP_OFFERS_FILE, SetupOfferSchema } from '../setup/offers.ts';
+import { policyForPreset } from '../setup/safety-apply.ts';
 import { audit } from './audit.ts';
+import { LocalPasskeyStore } from './local-passkeys.ts';
 import type { ApprovalsWindowDeps } from './server.ts';
 
 /**
@@ -127,6 +137,7 @@ const HELD_WHAT: Record<string, string> = {
   'devops.task': 'A DevOps helper task outside the safety box',
   'env.ensure': 'Set up the tools a project needs',
   'release.sign': 'Sign a release',
+  'safety.change': 'Change the safety settings',
   'release.prepare': 'Prepare a release',
   'vault.delivery': 'Send files out of a vault',
   'vault.trust': 'Change the list of trusted download keys',
@@ -139,6 +150,29 @@ const HELD_WHAT: Record<string, string> = {
 
 /** Kinds the page shows but never approves: `release.sign` signs at the keyboard (a passphrase key). */
 const TERMINAL_ONLY = new Set(['release.sign']);
+
+/**
+ * A6: the twelve safety settings. They change only after a verified touch of this computer's approval passkey (or in the
+ * terminal as the runner user); a paired browser session alone is refused.
+ */
+export const SAFETY_ACTIONS: ReadonlySet<string> = new Set([
+  'trust.profile',
+  'trust.depsRepo.remove',
+  'devops.grant',
+  'devops.revoke',
+  'devops.requests',
+  'devops.install',
+  'devops.toolInstall',
+  'devops.hygiene',
+  'ceiling.set',
+  'repo.scripts',
+  'deploy.mode',
+  // the maintenance permission: turning it on needs the passkey; turning it off never does (narrowing)
+  'maintenance.on',
+]);
+/** The held kind of a proposed change of the safety settings. */
+export const SAFETY_CHANGE_KIND = 'safety.change';
+export const SAFETY_NEEDS_PASSKEY = 'Confirm this with your approval passkey.';
 
 export interface WindowContext {
   deps: ApprovalsWindowDeps;
@@ -191,7 +225,23 @@ function seenDeployTargets(deps: ApprovalsWindowDeps): SeenTarget[] {
   }
 }
 
-export function buildState(ctx: WindowContext): Record<string, unknown> {
+/** One row of the maintenance section (the words come from `MAINTENANCE_WORDS`, the one place). */
+function maintenanceRow(p: Policy, orgId: string, orgName: string): Record<string, unknown> {
+  const since = maintenanceSince(p, orgId);
+  return {
+    orgId,
+    orgName,
+    on: maintenanceOnFor(p, orgId),
+    ...(since ? { since, value: MAINTENANCE_WORDS.valueOn(since.slice(0, 10)) } : {}),
+    line: MAINTENANCE_WORDS.line(orgName),
+    bounds: MAINTENANCE_WORDS.bounds(orgName),
+  };
+}
+
+export function buildState(
+  ctx: WindowContext,
+  session: 'paired-browser' | 'setup-passkey' = 'paired-browser',
+): Record<string, unknown> {
   const { deps } = ctx;
   const read = deps.policy.read();
   const p = read.policy;
@@ -265,6 +315,7 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       docker: st.docker ? `${dockerText(p)}: ${st.docker}` : dockerText(p),
       connected: servers.length > 0 && servers.every((s) => s.connected),
       shifts: st.shifts.slice(0, 50),
+      session,
       setupDone: !setupPending(p),
       setupCommand: cmd(ctx, 'setup'),
       ...(read.error ? { policyError: read.error } : {}),
@@ -298,10 +349,24 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
         folders: [...e.folders],
       })),
       writeFoldersCommand: cmd(ctx, 'devops write-folders list'),
+      // the maintenance permission per offered organization (and any still on for one no longer offered)
+      maintenance: [
+        ...offers.orgs.map((o) => maintenanceRow(p, o.orgId, o.orgName)),
+        ...Object.keys(p.devops.maintenance ?? {})
+          .filter((id) => !offers.orgs.some((o) => o.orgId.toLowerCase() === id))
+          .map((id) => maintenanceRow(p, id, id)),
+      ],
+      maintenanceWords: {
+        title: MAINTENANCE_WORDS.title,
+        off: MAINTENANCE_WORDS.off,
+        valueOff: MAINTENANCE_WORDS.valueOff,
+        turnOn: MAINTENANCE_WORDS.turnOn,
+        turnOff: MAINTENANCE_WORDS.turnOff,
+      },
+      maintenanceContents: MAINTENANCE_KINDS.map((k) => MAINTENANCE_DESCRIPTION[k]),
       // A12: the trust profile (never set by the server); the page shows the contents and the phrase to widen
       trustProfile: profileOf(p),
       trustProfileContents: standardContents(),
-      trustProfilePhrase: STANDARD_ACCEPT_PHRASE,
       // A12.4: the repositories whose dependency installs run without asking (empty under Strict)
       dependencyInstallRepos:
         profileOf(p) === 'standard' ? Object.keys(p.dependencyInstallRepos ?? {}).sort() : [],
@@ -332,6 +397,13 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       },
       formatterPins: p.formatterPins,
       vaultRemotes: p.vaultRemotes.map((v) => ({ vaultId: v.vaultId, remote: v.remote })),
+      // the approval passkey of this computer (no key material: only what the page lists)
+      approvalPasskeys: new LocalPasskeyStore(ctx.dir, ctx.now).list().map((k) => ({
+        credentialId: k.credentialId,
+        name: k.name,
+        createdAt: k.createdAt,
+        ...(k.lastUsedAt ? { lastUsedAt: k.lastUsedAt } : {}),
+      })),
       passkeys: {
         trusted: p.passkeys.map((k) => ({
           credentialId: k.credentialId,
@@ -438,6 +510,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('devops.grant'), orgId: Uuid }).strict(),
   z.object({ action: z.literal('devops.revoke'), orgId: Uuid }).strict(),
+  z.object({ action: z.literal('maintenance.on'), orgId: Uuid }).strict(),
+  z.object({ action: z.literal('maintenance.off'), orgId: Uuid }).strict(),
   // p8 (S2): remove only; a write folder is added only by a local yes on a held item that names it
   z
     .object({ action: z.literal('writeFolder.remove'), orgId: Uuid, path: z.string().min(1).max(4000) })
@@ -445,14 +519,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('devops.requests'), mode: z.enum(['ask', 'auto']) }).strict(),
   z.object({ action: z.literal('devops.install'), on: z.boolean() }).strict(),
   z.object({ action: z.literal('devops.toolInstall'), on: z.boolean() }).strict(),
-  // A12: strict is one click; standard needs the exact typed sentence (checked in `applyChange`)
-  z
-    .object({
-      action: z.literal('trust.profile'),
-      profile: z.enum(['strict', 'standard']),
-      accept: z.string().max(200).optional(),
-    })
-    .strict(),
+  // A6: Balanced (standard) or Strict, with no typed sentence; like every safety setting it needs the passkey touch
+  z.object({ action: z.literal('trust.profile'), profile: z.enum(['strict', 'standard']) }).strict(),
   // A12.4: one click narrows; there is no add (repositories are added only by setup's typed acceptance)
   z.object({ action: z.literal('trust.depsRepo.remove'), repo: z.string().min(1).max(500) }).strict(),
   z.object({ action: z.literal('devops.hygiene'), mode: z.enum(['run', 'ask']) }).strict(),
@@ -477,6 +545,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('formatter.pin'), hash: Sha, add: z.boolean() }).strict(),
   z.object({ action: z.literal('passkey.trust'), credentialId: CredId }).strict(),
   z.object({ action: z.literal('passkey.remove'), credentialId: CredId }).strict(),
+  // the approval passkey of this computer (narrowing only: removing it can never widen anything)
+  z.object({ action: z.literal('localPasskey.remove'), credentialId: CredId }).strict(),
   z
     .object({
       action: z.literal('vault.forget'),
@@ -492,7 +562,13 @@ export type ChangeResult = { status: number; body: Record<string, unknown> };
 const refuse = (status: number, error: string): ChangeResult => ({ status, body: { error } });
 
 /** Applies one change from the page. `device` is the session's key hash (for the audit line). */
-export async function applyChange(ctx: WindowContext, device: string, body: unknown): Promise<ChangeResult> {
+export async function applyChange(
+  ctx: WindowContext,
+  device: string,
+  body: unknown,
+  /** 'passkey' only from `/api/passkey/change`, after the touch was verified. Never inferred from the device string. */
+  touch: 'passkey' | 'none' = 'none',
+): Promise<ChangeResult> {
   const { deps, dir } = ctx;
   const parsed = ChangeSchema.safeParse(body);
   if (!parsed.success) {
@@ -504,6 +580,10 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
     return refuse(403, 'This cannot be changed on this page. Use the command shown next to it.');
   }
   const c = parsed.data;
+  if (SAFETY_ACTIONS.has(c.action) && touch !== 'passkey') {
+    audit(dir, deps.log, { action: 'refused', target: c.action, device }, ctx.now);
+    return refuse(403, SAFETY_NEEDS_PASSKEY);
+  }
   const offers = () => deps.offers();
   const policyChange = (target: string, change: (p: Policy) => Policy, view: (p: Policy) => unknown) => {
     const before = view(deps.policy.get());
@@ -525,6 +605,8 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
         }
         const before = deps.held.list().filter((r) => r.state === 'held');
         const view = groupsOf(before, before[0]?.pairing ?? '').groups.find((g) => g.id === c.id);
+        if (approve && touch !== 'passkey' && view?.members.some((m) => m.kind === SAFETY_CHANGE_KIND))
+          return refuse(403, SAFETY_NEEDS_PASSKEY);
         if (approve && view?.members.some((m) => TERMINAL_ONLY.has(m.kind)))
           return refuse(409, `This one is approved in the terminal: ${cmd(ctx, 'approve', [c.id])}`);
         let decided: HeldRecord[];
@@ -565,6 +647,11 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           return refuse(409, `Setup is not finished on this computer. Run: ${cmd(ctx, 'setup')}`);
         if (TERMINAL_ONLY.has(r.kind))
           return refuse(409, `This one is approved in the terminal: ${cmd(ctx, 'approve', [r.id])}`);
+        // A6: a change of the safety settings is approved only with a touch of this computer's approval passkey
+        if (r.kind === SAFETY_CHANGE_KIND && touch !== 'passkey') {
+          audit(dir, deps.log, { action: 'refused', target: `${r.kind} ${r.id}`, device }, ctx.now);
+          return refuse(403, SAFETY_NEEDS_PASSKEY);
+        }
         if (c.pin && !r.pin) return refuse(400, 'Only a deploy can be pinned.');
         // p8: "always" only for an item that names folders, for its own organization and engineer; a full list refuses
         let always: AlwaysWritesTarget | undefined;
@@ -643,6 +730,28 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           (p) => p.devops.agents[o.orgId] ?? null,
         );
       }
+      case 'maintenance.on':
+      case 'maintenance.off': {
+        const on = c.action === 'maintenance.on';
+        // off works for any organization that is on, also one no longer offered (narrowing is always allowed)
+        if (on && !offers().orgs.some((x) => x.orgId.toLowerCase() === c.orgId.toLowerCase()))
+          return refuse(403, 'This organization is not offered to this computer.');
+        if (on) {
+          const read = deps.policy.read();
+          if (read.error) return refuse(409, 'The local policy file is not valid; fix it first.');
+          if (setupPending(read.policy))
+            return refuse(409, `Setup is not finished on this computer. Run: ${cmd(ctx, 'setup')}`);
+        }
+        switchMaintenance(
+          deps.policy,
+          c.orgId,
+          on,
+          { device, method: touch === 'passkey' ? 'setup-passkey' : 'paired-browser' },
+          deps.log,
+          ctx.now,
+        );
+        return { status: 200, body: { ok: true } };
+      }
       case 'writeFolder.remove': {
         const has = (p: Policy) => !!p.devops.writeFolders?.[c.orgId]?.folders.includes(c.path);
         if (!has(deps.policy.get()))
@@ -660,13 +769,12 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           (p) => p.devopsInstall ?? null,
         );
       case 'trust.profile': {
-        if (c.profile === 'standard' && c.accept !== STANDARD_ACCEPT_PHRASE) {
-          audit(dir, deps.log, { action: 'refused', target: 'trust.profile', device }, ctx.now);
-          return refuse(400, 'Type the sentence exactly to switch to Standard.');
-        }
         return policyChange(
           'trustProfile',
-          (p) => grants.trustProfile(p, c.profile),
+          (p) =>
+            deps.safetyInputs
+              ? policyForPreset(p, c.profile === 'standard' ? 'balanced' : 'strict', deps.safetyInputs())
+              : grants.trustProfile(p, c.profile),
           (p) => p.trustProfile ?? null,
         );
       }
@@ -817,6 +925,19 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           }),
           has,
         );
+      }
+      case 'localPasskey.remove': {
+        const store = new LocalPasskeyStore(dir, ctx.now);
+        const pk = store.get(c.credentialId);
+        if (!pk) return refuse(404, 'This approval passkey is not on this computer.');
+        store.remove(pk.credentialId);
+        audit(
+          dir,
+          deps.log,
+          { action: 'passkey.remove', target: `passkey ${pk.credentialId.slice(0, 12)}`, device },
+          ctx.now,
+        );
+        return { status: 200, body: { ok: true } };
       }
       case 'passkey.remove': {
         // exact id only (the CLI takes a prefix; the page always knows the whole id)

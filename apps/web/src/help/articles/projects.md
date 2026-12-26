@@ -22,6 +22,54 @@ You can also click **Pick from my repositories** to list the repositories of a c
 
 Cards stay as drafts until you are ready to specify them. A new project goes to the bottom of your priority order.
 
+## A project from one sentence {#from-one-sentence}
+
+With no projects yet, the Projects page says **No projects yet** and offers **Start your first project** (or open `/new`; Owner and Admin only).
+
+1. Under **What do you want to build?**, write one sentence and click **Draft the plan**, or pick a tile under **Or start from**.
+2. Ada, your chief of staff, drafts the plan on your own computer, with the AI sign-in of that computer. The server never calls an AI for this and stores no git, AI or database sign-in.
+3. If the sentence is too vague, Ada does not guess: she asks a question that starts with **I need to know...**. Answer it on the same screen and click **Draft the plan** again.
+4. The plan has six sections: **Built with** (Ada's pick and two alternatives, each with a reason), **Code lives in** (the project name, key and repository), **Team**, **Tools to install on** your computer, **Where it runs** and **First cards**. Click a section to change it and click it again to save. An empty name, a malformed key or a key another project uses is refused with a message on the field.
+5. The plan and your changes are kept as a draft: reload, sign out and back in, or click **Save and close**, and it is there when you come back. **Throw away this plan** deletes the draft and leaves nothing behind.
+6. Nothing is created until you click **Start the project**. Then the plan becomes one setup job and **Setting up {name}** opens (see below); a double click starts one job. If the start is refused (for example when the Guildwise app on the computer is too old to set up a project), the message shows, the plan is kept and you can try again.
+
+If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a complete plan, the screen says so and offers **Try again**. The **New project** button and dialog above work as before.
+
+## Start the project: the eight steps {#start-the-project}
+
+**Start the project** runs one setup job of eight steps (project, code, tools, starter app, first version, test copy, team, first cards); **Setting up {name}** shows them as eight lines, run in order, one at a time, each with its state, and a failed step offers **Try again**. Each line is something you used to do by hand:
+
+1. **Create the project**: the project, its key and its board (done by Guildwise).
+2. **Create the repository on GitHub**, or **Create the code folder on {computer}**, or for existing code **Copy the code to {computer}** (done on your computer).
+3. **Install the tools**: the tools of the plan, as your trusted list and tool policy allow. A ticked tool that was not installed fails the step (on your computer).
+4. **Create the starter app**: the starter's create command (on your computer).
+5. **Save the first version**: one first commit, made as your **Commit as** name (on your computer).
+6. **Start a test copy**: the starter app runs on your computer; only you can open it, at its own address (see [The address of a test copy](#test-copy-address)).
+7. **Hire the team**: the crew of the plan (done by Guildwise).
+8. **Hand over to the analyst**: the analyst writes the first cards of the plan (done by Guildwise).
+
+Steps that do not apply (a project with no code, code that already exists, an empty starter, no tools ticked) show **Not needed for this project.** Your computer does its steps with its own sign-ins; Guildwise stores no git, AI or database sign-in. When a tool needs your yes, the line says **Waiting for your answer on the Desk** with **Open Desk**.
+
+Leave the page if you like (**Save and close**): the job keeps going, and Home shows a **Setting up {name}** card with the number of steps done (or which step needs you) and **Continue** until the job is done. If your computer goes offline or the Guildwise app on it is stopped, the line waits for it and the same job carries on at that step when it is back. Nothing is made twice: no second project, repository, first commit, team or set of cards.
+
+**When a step fails**, the job stops at that line and shows what went wrong in plain words, with:
+
+- **Try again**: runs the step again; when it works, the job carries on with the next step by itself.
+- **Skip, install it later** (tools) or **Skip, start it later** (test copy): only these two steps can be skipped; agents ask for a missing tool on your Desk when they need it. For any other step, fix what the message says and press **Try again**.
+- **Ask Atlas to look**: sends the failure to the DevOps engineer; you get a Desk note.
+
+When every line is done or skipped, the page shows **{name} is running** with **Open the project**, and the Home card goes away. A project made this way never gets the empty-repository Desk item, because the job makes the first commit itself.
+
+## The address of a test copy {#test-copy-address}
+
+A running test copy gets a web address that **only you, the owner of the organization, can open**: the starter app of a project, and the test copy of each card. It works from your phone on a mobile network too, not only on the same network as your computer.
+
+- **Where you see it.** On the page that ends **Start the project** (the preview of the starter app), at the top of the project's board page, and on a card's Desk item (**Test copy**, **Open it**, **Try the change**). Each has a **Copy** button next to the address.
+- **Who can open it.** Opening the address asks you to sign in to Guildwise, the same sign-in you use on your phone. Anyone else (another member, a signed-out visitor, someone you forwarded the link to) sees "Only the owner of this organization can open this test copy." and never any part of the copy. Knowing the address does not open it.
+- **What it shows.** The copy runs on your computer; Guildwise passes the page through and keeps none of it. Your computer must be on and the Guildwise app on it running.
+- **The states.** While the copy starts, the address is shown greyed with **Start a test copy** and "Runs on {computer}, only you can open it". When it runs, the address is a link. If it cannot, the screen says why in plain words: the copy did not start (with the reason; the starter offers **Try again**), the computer is offline, the Guildwise app on it is too old to give an address (update it), the copy has no web page, it did not start within 20 minutes, or this Guildwise server has no address for test copies yet (the person who runs the server switches it on).
+- **When it stops.** The address stops showing the copy as soon as the copy stops or is removed, for everyone including you ("This test copy is not running."). A card keeps the same address for its next test copy.
+
 ## PR-only repositories {#pr-only-repositories}
 
 A repository can be reviewed instead of built: its open pull requests are recorded for review, and no card is started for them.

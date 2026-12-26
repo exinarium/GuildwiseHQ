@@ -80,6 +80,17 @@ export const platformEvents = [
       meta: EventMetaSchema,
     }),
   ),
+  /** The super admin changed how many agents an AI plan runs at once (an operator override of the shipped default). */
+  defineEvent(
+    'PlatformAiPlanCapacityChanged',
+    z.object({
+      planId: z.string().max(60),
+      before: z.int(),
+      after: z.int(),
+      by: Id,
+      meta: EventMetaSchema,
+    }),
+  ),
   /**
    * A super admin changed a Google Analytics platform setting: one event per changed field. Audit only (the setting
    * lives in `platform_settings`); platform audit `always`.

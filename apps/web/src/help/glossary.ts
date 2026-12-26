@@ -239,10 +239,10 @@ export const GLOSSARY: GlossaryEntry[] = [
     article: 'workstations-and-installer#git-hosts',
   },
   {
-    term: 'Get started checklist',
-    aka: ['checklist', 'setup', 'get started'],
+    term: 'Setup page',
+    aka: ['setup hub', 'setup', 'get started', 'checklist', 'finish setting up'],
     definition:
-      'The five steps from an empty organization to a working team (project, repository, workstation, team, talking to the BA). It ticks itself off and disappears when everything is done.',
+      'The page a new organization opens on (/start): four steps from an empty organization to a working team (this computer, your AI, your code, your first project), plus the optional phone and watch. It ticks itself off, remembers where you stopped, and Home shows "Finish setting up" until the four are done.',
     article: 'getting-started#get-started',
   },
   {

@@ -1,0 +1,15 @@
+I requested changes on SHOP-401 (score 2/5, risk medium). Receipts without a note are fine, but the note itself is unsafe.
+
+**The problem:** `src/notify/receipt.ts:14` puts `order.note` into the e-mail HTML without escaping it. Every other field in that template goes through `escapeHtml`. The note is free text typed by the customer at checkout, and nothing in the repo cleans it before it reaches the receipt. So:
+- **Injected content:** a note like `<a href="...">Track your parcel</a>` turns into a real link, or other markup, in an e-mail sent from the shop's own address. That can be used for phishing.
+- **Mangled notes:** normal notes such as "Gate code <1234>" or "B&B next door" don't display as typed, which defeats the point of letting customers check their note.
+
+**Acceptance criteria:**
+- "The receipt shows the delivery note when the order has one": **not met**. It only works for plain text.
+- "Receipts without a note look as before": **met**. The new filter only removes the empty note slot, so the output matches the old one exactly. The existing test also checks that no "Delivery note" text appears.
+
+**Tests:** the new test uses a plain note only, so it couldn't catch this. I did not rebuild or run the tests; the builder reports 39/39 passing.
+
+**Requested fix:** use `escapeHtml(order.note)`, and add a test with a note containing characters like `<b>&"'` that checks the output is escaped and no raw `<b>` appears.
+
+The checklist and risk analysis are in the scratch directory as `checklist-SHOP-401.json` and `risk-SHOP-401.md`.

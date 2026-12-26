@@ -8,6 +8,7 @@ import {
   CLASS_LABEL,
   sumScores,
 } from '@aom/shared';
+import { compensationsFor } from '../ceo/compensation.ts';
 import { ceoGate } from '../ceo/gate.ts';
 import { ceoFailures } from '../ceo/shift.ts';
 import { CEO_CAPABILITY, ceoReachable, loadCeo } from '../ceo/state.ts';
@@ -66,6 +67,8 @@ export async function listActions(
   db: Queryable,
   orgId: string,
   q: CeoActionsQuery,
+  /** The public API's keyset page: only actions after this one (same order), and `limit` rows exactly. */
+  afterId?: string | null,
 ): Promise<{ actions: CeoActionDto[]; next: string | null }> {
   const list = await rows(
     db,
@@ -78,6 +81,7 @@ export async function listActions(
         AND ($4::text IS NULL OR a.subject_id=$4 OR a.subject_label ILIKE '%' || $4 || '%')
         AND ($5::timestamptz IS NULL OR a.created_at >= $5) AND ($6::timestamptz IS NULL OR a.created_at <= $6)
         AND ($7::timestamptz IS NULL OR a.created_at < $7)
+        AND ($9::uuid IS NULL OR (a.created_at, a.event_seq) < (SELECT x.created_at, x.event_seq FROM ceo_actions x WHERE x.id=$9 AND x.org_id=$1))
       ORDER BY a.created_at DESC, a.event_seq DESC LIMIT $8`,
     [
       orgId,
@@ -88,12 +92,17 @@ export async function listActions(
       q.to ?? null,
       q.before ?? null,
       q.limit + 1,
+      afterId ?? null,
     ],
   );
   const more = list.length > q.limit;
   const page = list.slice(0, q.limit);
+  const comp = await compensationsFor(db, orgId, { actionIds: page.map((a) => a.id as string) });
   return {
-    actions: page.map(toActionDto),
+    actions: page.map((a) => ({
+      ...toActionDto(a),
+      compensation: comp.byAction.get(a.id as string) ?? null,
+    })),
     next: more ? (iso(page[page.length - 1]?.created_at) ?? null) : null,
   };
 }

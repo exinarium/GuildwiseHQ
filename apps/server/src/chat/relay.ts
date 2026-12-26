@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   BA_ROLE_KEY,
+  type CeoTurnProfile,
   CHAT_ACCOUNTS_CAPABILITY,
+  CHAT_ACTIVITY_CAPABILITY,
   CHAT_ERROR,
   type ChatContext,
   type ChatSegment,
@@ -13,6 +15,7 @@ import {
   MENTION_LIMITS,
   type ModelChoice,
   mentionToolsFor,
+  NOT_ANSWERED_TEXT,
   type ReadRepo,
   type RunnerToServerOf,
   type ServerToBrowser,
@@ -23,6 +26,7 @@ import {
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import { projectRole } from '../authz/scope.ts';
+import { DESK_TURN_FAILED_BODY, deskTurnData } from '../ceo/desk-chat.ts';
 import { closePendingForTurn } from '../ceo/permissions.ts';
 import { loadCeo } from '../ceo/state.ts';
 import { ownsDevopsMachine, sharesAllowedProject } from '../commands/chats.ts';
@@ -38,7 +42,7 @@ import { graphScopeFor } from '../commands/graph.ts';
 import { intakeContext } from '../commands/intake.ts';
 import { grantedMcpServers, orgGrantedMcpServers } from '../commands/mcp-servers.ts';
 import { boardPriorityScale } from '../commands/priority-scale.ts';
-import { vaultForConversation } from '../commands/vaults.ts';
+import { vaultsForConversation } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { budgetPausedSql } from '../costs/index.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -57,15 +61,43 @@ import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { runtimeProblem, runtimeReports } from '../sessions/offer.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
 import { workstationServesOrg } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import {
   backstopJobEvents,
   buildChatStart,
   type CeoInflightInfo,
+  conversationHistory,
   loadTurn,
   replyData,
   resolveTurnModel,
   STALE_QUEUE_MS,
+  workstationFullPower,
 } from './ceo-turns.ts';
+import { type MessageMarks, messageMarks, UNKNOWN_ORIGINAL } from './resend-marks.ts';
+import {
+  cutOffDecision,
+  localToolsOf,
+  profileReportCounts,
+  rpcChangesState,
+  toolChangesState,
+} from './turn-retry.ts';
+
+/** How long a direct chat cut off by a lost workstation waits for it to come back for its one retry. */
+export const DIRECT_RETRY_WAIT_MS = 120_000;
+
+/** A direct chat turn waiting for its workstation to come back, to be answered again once. */
+interface PendingDirectRetry {
+  userId: string;
+  threadId: string;
+  orgId: string;
+  projectId: string | null;
+  workstationId: string;
+  messageId: string;
+  body: string;
+  /** The chat id of the turn that was cut off. */
+  retryOf: string;
+  deadline: number;
+}
 
 /** The stored body of a turn: all its text blocks, joined (the text before a tool call is not lost); else the final answer. */
 function turnBody(msg: RunnerToServerOf<'chat.done'>): string {
@@ -93,6 +125,21 @@ interface Inflight {
   ceo?: CeoInflightInfo;
   /** An @agent mention in a card comment (S-B2): `threadId` is the card, the answer is posted as a comment in its thread. */
   mention?: { mentionId: string; cardId: string; projectId: string; commentId: string; work?: boolean };
+  /** Direct chat: the owner's message this turn answers (CEO turns read it from `ceo_turns`). */
+  messageId?: string;
+  body?: string;
+  /** This turn is the automatic retry of that chat id (one retry per message). */
+  retryOf?: string;
+  /** A state-changing request or local tool was seen in this turn (CEO turns also persist it: `ceo_turns.acted_at`). */
+  acted?: boolean;
+  /** The turn may change the machine with local tools. */
+  localTools?: boolean;
+  /** The server watched the whole turn: started here, no connection gap, the runner reports every tool call. */
+  observedAll?: boolean;
+  /** GWP-729: the profile the runner reported in time ('full' | 'restricted'); absent: unknown. */
+  profile?: CeoTurnProfile;
+  /** GWP-729: a tool segment or a request of this turn was seen (a profile report after it is too late). */
+  toolSeen?: boolean;
 }
 
 /** What a terminal chat frame produced, for the notification after the transaction committed. */
@@ -107,6 +154,12 @@ export interface ChatTerminal {
   reason?: string;
   /** A CEO thread whose next queued message may start now. */
   ceoThread?: string;
+  /** The turn was cut off before it did anything: it is being answered again (once). */
+  retrying?: boolean;
+  /** The turn ended without an answer for good: the thread marks this owner message. */
+  notAnswered?: { messageId: string };
+  /** A direct chat to start again after the notification. */
+  directRetry?: Omit<PendingDirectRetry, 'deadline' | 'orgId' | 'projectId' | 'workstationId'>;
 }
 
 /**
@@ -123,6 +176,8 @@ export class ChatRelay {
   private readonly mentionsByCard = new Map<string, number>();
   /** Cards a mention is working on (edit/shell) right now: one at a time, taken in the same synchronous step as the slot. */
   private readonly workingCards = new Set<string>();
+  /** Direct chats cut off by a lost workstation, waiting for it to come back (by the cut-off chat id). */
+  private readonly pendingDirect = new Map<string, PendingDirectRetry>();
 
   constructor(private readonly ctx: Ctx) {}
 
@@ -160,8 +215,45 @@ export class ChatRelay {
       clientMsgId: string;
       model?: ModelChoice | undefined;
       modelScope?: 'message' | 'thread' | undefined;
+      resendOf?: string | undefined;
+      pasted?: Array<{ start: number; end: number }> | undefined;
     },
   ): Promise<void> {
+    const { ctx } = this;
+    const loaded = await this.loadChatThread(userId, msg.threadId);
+    if ('reason' in loaded) return this.fail(userId, msg.threadId, loaded.reason);
+    const { row } = loaded;
+    // "Send again" names a message of this thread by this user; anything else is dropped silently.
+    const original = msg.resendOf
+      ? await one(
+          ctx.pool,
+          `SELECT body, data FROM thread_messages WHERE id=$1 AND thread_id=$2 AND author_kind='user' AND author_user_id=$3`,
+          [msg.resendOf, msg.threadId, userId],
+        )
+      : null;
+    const resendOf = original ? msg.resendOf : undefined;
+    // The server decides the paste marks of a re-sent text: the original's marks always apply (the request can only add),
+    // changed text counts as pasted in full, and a named message that is not the sender's has nothing to copy, so all of
+    // it counts as pasted.
+    const marks = messageMarks(
+      msg.resendOf ? (original ? { body: original.body, data: original.data } : UNKNOWN_ORIGINAL) : null,
+      msg.body,
+      msg.pasted,
+    );
+    if (row.role_key === 'ceo') return this.sendCeo(userId, row, { ...msg, resendOf }, marks);
+    if (this.byThread.has(msg.threadId)) return this.fail(userId, msg.threadId, CHAT_ERROR.busy);
+    const pre = await this.directPreflight(row);
+    if ('reason' in pre) return this.fail(userId, msg.threadId, pre.reason);
+    await this.beginDirect(row, pre.account, userId, msg.threadId, msg.body, {
+      messageId: randomUUID(),
+      clientMsgId: msg.clientMsgId,
+      ...(resendOf ? { resendOf } : {}),
+      marks,
+    });
+  }
+
+  /** The chat thread of this user, with every right re-checked; or the reason it may not be used. */
+  private async loadChatThread(userId: string, threadId: string): Promise<{ row: Row } | { reason: string }> {
     const { ctx } = this;
     const row = await one(
       ctx.pool,
@@ -170,9 +262,9 @@ export class ChatRelay {
          FROM threads t JOIN agents a ON a.id = t.agent_id
          LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN cards c ON c.id = t.card_id
         WHERE t.id = $1 AND t.kind IN ('chat','intake') AND t.created_by = $2 AND t.deleted_at IS NULL`,
-      [msg.threadId, userId],
+      [threadId, userId],
     );
-    if (!row) return this.fail(userId, msg.threadId, CHAT_ERROR.unknownThread);
+    if (!row) return { reason: CHAT_ERROR.unknownThread };
     // Rights are re-checked on every send: the thread outlives a removed membership, a re-homed agent or a
     // deactivated account (being its creator is not enough).
     const roleThread = row.thread_project_id
@@ -185,27 +277,31 @@ export class ChatRelay {
         sharesAllowedProject: await sharesAllowedProject(ctx.pool, userId, row),
       }) || (await ownsDevopsMachine(ctx.pool, userId, row));
     if (!active || !mayDirect || (row.thread_project_id && roleThread === null))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.unknownThread);
+      return { reason: CHAT_ERROR.unknownThread };
     // Only the organization Owner talks to the CEO (it holds their rules and acts with their rights).
     const isCeo = row.role_key === 'ceo';
     if (isCeo && (await orgRoleOf(ctx.pool, userId, row.org_id)) !== 'owner')
-      return this.fail(userId, msg.threadId, CHAT_ERROR.unknownThread);
+      return { reason: CHAT_ERROR.unknownThread };
     // The DevOps engineer works through the CEO now (docs section 8): its old conversations are read-only.
-    if (row.is_devops) return this.fail(userId, msg.threadId, CHAT_ERROR.devopsViaCeo);
+    if (row.is_devops) return { reason: CHAT_ERROR.devopsViaCeo };
     // The standing "BA reports" chat (the BA's floor reports) is read-only now: the CEO writes the report.
-    if (await one(ctx.pool, 'SELECT 1 FROM users WHERE ba_chat_thread_id=$1', [msg.threadId]))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.baReportsRetired);
-    if (isCeo) return this.sendCeo(userId, row, msg);
-    if (this.byThread.has(msg.threadId)) return this.fail(userId, msg.threadId, CHAT_ERROR.busy);
+    if (await one(ctx.pool, 'SELECT 1 FROM users WHERE ba_chat_thread_id=$1', [threadId]))
+      return { reason: CHAT_ERROR.baReportsRetired };
+    return { row };
+  }
+
+  /** The checks a direct chat makes before it starts; the account it runs on, or the reason it cannot start now. */
+  private async directPreflight(row: Row): Promise<{ account: { key: string | null } } | { reason: string }> {
+    const { ctx } = this;
     // A chat that belongs to a project an Owner or Admin paused does not start (nothing is saved or queued).
     if (row.thread_project_id && (await isProjectPaused(ctx.pool, row.thread_project_id)))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.projectPaused);
+      return { reason: CHAT_ERROR.projectPaused };
     // Nothing is queued: an offline workstation is reported immediately and the message is not saved.
     if (row.status !== 'active' || !row.workstation_id || !ctx.services.runners.isOnline(row.workstation_id))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
+      return { reason: CHAT_ERROR.workstationOffline };
     // A simulation organization's agents only run on its simulated workstation, a real one never answers for it.
     if (!(await workstationServesOrg(ctx.pool, row.workstation_id, row.org_id)))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.simulationWorkstation);
+      return { reason: CHAT_ERROR.simulationWorkstation };
     // The agent's model would spend the organization's key of a provider whose monthly cap is reached.
     if (
       await agentCapBlocked(
@@ -214,53 +310,94 @@ export class ChatRelay {
         ctx.clock.now(),
       )
     )
-      return this.fail(userId, msg.threadId, CHAT_ERROR.providerCapReached);
+      return { reason: CHAT_ERROR.providerCapReached };
     // A chat about a project's card runs on the account the project chose (not always main).
     const account = await this.chatAccount(row, row.thread_project_id, row.thread_card_id);
-    if (!account) return this.fail(userId, msg.threadId, CHAT_ERROR.accountUnavailable);
+    if (!account) return { reason: CHAT_ERROR.accountUnavailable };
+    return { account };
+  }
 
+  /**
+   * Starts one direct chat turn. The first try stores the user's message; the automatic retry (`retryOf`) answers the same
+   * stored message again and posts nothing new.
+   */
+  private async beginDirect(
+    row: Row,
+    account: { key: string | null },
+    userId: string,
+    threadId: string,
+    body: string,
+    opts: {
+      messageId: string;
+      clientMsgId?: string;
+      resendOf?: string;
+      /** The paste marks of the message (first try only; the retry posts no message). */
+      marks?: MessageMarks;
+      retryOf?: string;
+    },
+  ): Promise<void> {
+    const { ctx } = this;
     const prior = await one(
       ctx.pool,
       `SELECT data->>'runtimeSessionId' AS sid FROM thread_messages
         WHERE thread_id = $1 AND author_kind = 'agent' AND data ? 'runtimeSessionId'
         ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
-      [msg.threadId],
+      [threadId],
     );
     const chatId = randomUUID();
     const inflight: Inflight = {
       chatId,
-      threadId: msg.threadId,
+      threadId,
       userId,
       orgId: row.org_id,
       projectId: row.thread_project_id ?? null,
       agentId: row.id,
       workstationId: row.workstation_id,
       startedAt: ctx.clock.now(),
+      messageId: opts.messageId,
+      body,
+      ...(opts.retryOf ? { retryOf: opts.retryOf } : {}),
+      acted: false,
+      observedAll: await this.observesTools(row.workstation_id),
     };
     this.inflight.set(chatId, inflight);
-    this.byThread.set(msg.threadId, chatId);
+    this.byThread.set(threadId, chatId);
     try {
+      // the conversation before this message, for a runner that cannot resume the prior session
+      const history = await conversationHistory(ctx.pool, threadId, {
+        exclude: opts.messageId,
+        agentName: String(row.name ?? 'You'),
+        ownerName: 'User',
+      });
       await ctx.store.append([
-        {
-          streamId: streamId.thread(msg.threadId),
-          event: {
-            type: 'ThreadMessagePosted',
-            payload: {
-              threadId: msg.threadId,
-              messageId: randomUUID(),
-              ...(row.thread_card_id ? { cardId: row.thread_card_id } : {}),
-              authorKind: 'user',
-              authorUserId: userId,
-              kind: 'chat',
-              body: msg.body,
-              data: { clientMsgId: msg.clientMsgId },
-            },
-          },
-          actor: userActor(userId),
-          scope: row.thread_project_id
-            ? projectScope(row.org_id, row.thread_project_id)
-            : orgScope(row.org_id),
-        },
+        ...(opts.retryOf
+          ? []
+          : [
+              {
+                streamId: streamId.thread(threadId),
+                event: {
+                  type: 'ThreadMessagePosted' as const,
+                  payload: {
+                    threadId,
+                    messageId: opts.messageId,
+                    ...(row.thread_card_id ? { cardId: row.thread_card_id } : {}),
+                    authorKind: 'user' as const,
+                    authorUserId: userId,
+                    kind: 'chat' as const,
+                    body,
+                    data: {
+                      clientMsgId: opts.clientMsgId,
+                      ...(opts.resendOf ? { resendOf: opts.resendOf } : {}),
+                      ...opts.marks,
+                    },
+                  },
+                },
+                actor: userActor(userId),
+                scope: row.thread_project_id
+                  ? projectScope(row.org_id, row.thread_project_id)
+                  : orgScope(row.org_id),
+              },
+            ]),
         {
           streamId: streamId.shift(chatId),
           event: {
@@ -283,8 +420,9 @@ export class ChatRelay {
           scope: orgScope(row.org_id),
         },
       ]);
-      const sent = await this.sendChatStart(row, inflight, msg.body, {
+      const sent = await this.sendChatStart(row, inflight, body, {
         ...(prior?.sid ? { resumeSessionId: prior.sid as string } : {}),
+        ...(history ? { history } : {}),
         userId,
         ...(account.key ? { account: account.key } : {}),
       });
@@ -293,6 +431,16 @@ export class ChatRelay {
       ctx.log.error({ err }, 'chat.send failed');
       await this.finish(inflight, 'crashed', CHAT_ERROR.runnerError).catch(() => {});
     }
+  }
+
+  /** Does this workstation's runner report every tool call of a chat turn (`CHAT_ACTIVITY_CAPABILITY`)? */
+  private async observesTools(workstationId: string): Promise<boolean> {
+    const r = await one(
+      this.ctx.pool,
+      'SELECT $2 = ANY(capabilities) AS on FROM workstation_capabilities WHERE workstation_id=$1',
+      [workstationId, CHAT_ACTIVITY_CAPABILITY],
+    );
+    return r?.on === true;
   }
 
   /**
@@ -304,7 +452,7 @@ export class ChatRelay {
     row: Row,
     c: Inflight,
     message: string,
-    opts: { resumeSessionId?: string; userId: string; account?: string },
+    opts: { resumeSessionId?: string; history?: string; userId: string; account?: string },
   ): Promise<boolean> {
     const { ctx } = this;
     const userId = opts.userId;
@@ -342,8 +490,9 @@ export class ChatRelay {
       : row.thread_project_id
         ? await grantedMcpServers(ctx.pool, row.thread_project_id)
         : await orgGrantedMcpServers(ctx.pool, row.org_id, userId);
-    // The knowledge vault this chat may read (read-only): the project's, else the organization's (Owner/Admin workstations).
-    const vault = await vaultForConversation(ctx.pool, {
+    // The knowledge vaults this chat may read (read-only): for a project, the set a card shift of it reads (its own vault
+    // and, on Owner/Admin workstations, the organization's); `vault` stays the one writes go to.
+    const { primary: vault, all: readVaults } = await vaultsForConversation(ctx.pool, {
       orgId: row.org_id,
       projectId: row.thread_project_id,
       workstationId: row.workstation_id,
@@ -373,6 +522,7 @@ export class ChatRelay {
       ...(localRepos.length > 0 ? { localReadRepos: localRepos } : {}),
       ...(mcpGranted.length > 0 ? { mcpServers: mcpGranted } : {}),
       ...(vault ? { vault } : {}),
+      ...(readVaults.length > 1 ? { vaults: readVaults } : {}),
       ...(graph ? { graph } : {}),
       ...(intake ? { intake } : {}),
       // The BA drafts cards here: it names priorities by the board's own labels, never by guessed numbers.
@@ -398,6 +548,12 @@ export class ChatRelay {
           },
         }
       : baseSpec;
+    // What this turn could change on the machine without a request the server sees (unknown tools count as changes).
+    c.localTools =
+      agentSpec.isDevops === true ||
+      agentSpec.permissions.browser === true ||
+      mcpGranted.length > 0 ||
+      agentSpec.permissions.allowedTools.some((t) => t !== 'read' && t !== 'web');
     const playbookGrants = c.mention ? [] : await playbookGrantKeys(ctx.pool, agentSpec.agentId);
     const delegation =
       c.mention || agentSpec.isDevops || agentSpec.roleKey === 'ceo'
@@ -419,6 +575,7 @@ export class ChatRelay {
         agent: agentSpec,
         message,
         ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+        ...(opts.history ? { history: opts.history } : {}),
         context,
         ...(devopsAccess ? { devopsAccess } : {}),
         ...(playbookGrants.length ? { playbookGrants } : {}),
@@ -445,7 +602,10 @@ export class ChatRelay {
       clientMsgId: string;
       model?: ModelChoice | undefined;
       modelScope?: 'message' | 'thread' | undefined;
+      resendOf?: string | undefined;
+      pasted?: Array<{ start: number; end: number }> | undefined;
     },
+    marks: MessageMarks,
   ): Promise<void> {
     const { ctx } = this;
     const running = await one(
@@ -464,9 +624,9 @@ export class ChatRelay {
     // The model: this message's choice, else the conversation's, else the default. `thread` scope makes the choice stick.
     const threadChoice = msg.modelScope === 'thread' && msg.model ? msg.model : undefined;
     const reports = await runtimeReports(ctx.pool, row.workstation_id);
-    // A model picked in this request must be one the workstation can run (a direct model needs its provider's key there).
+    // A model picked in this request must be one the workstation can run (installed, its provider's key or backend there).
     const picked = threadChoice ?? msg.model;
-    if (picked?.runtime === DIRECT_RUNTIME && runtimeProblem(reports, picked))
+    if (picked && runtimeProblem(reports, picked))
       return this.fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
     const resolved = resolveTurnModel(
       row,
@@ -515,6 +675,8 @@ export class ChatRelay {
               turnId,
               ...(queued ? { queued: true } : {}),
               ...(resolved.source === 'message' ? { model: resolved.choice } : {}),
+              ...(msg.resendOf ? { resendOf: msg.resendOf } : {}),
+              ...marks,
             },
           },
         },
@@ -534,6 +696,8 @@ export class ChatRelay {
             model: resolved.choice,
             workstationId: row.workstation_id,
             queued,
+            // Only this path (the signed-in owner's browser session) marks a turn as typed by the owner.
+            source: 'web_session',
           },
         },
         actor: userActor(userId),
@@ -586,8 +750,16 @@ export class ChatRelay {
     );
     const thread = await one(ctx.pool, 'SELECT * FROM threads WHERE id=$1', [turn.thread_id]);
     const fail = async (reason: string, status: 'failed' = 'failed') => {
-      await ctx.store.append([this.turnFinished(turn, status, reason)]).catch(() => {});
-      this.fail(userId, turn.thread_id, reason);
+      // the retry of a cut-off turn that cannot start: the message was not answered (no third try)
+      const gaveUp = turn.mode === 'owner' && !!turn.retry_of && !!turn.message_id;
+      await ctx.store
+        .append([
+          this.turnFinished(turn, status, reason, gaveUp ? { notAnswered: true } : {}),
+          ...(gaveUp ? [this.ceoNotAnsweredEvent(turn, reason)] : []),
+        ])
+        .catch(() => {});
+      if (gaveUp) this.tellNotAnswered(userId, turn.thread_id, reason, turn.message_id);
+      else this.fail(userId, turn.thread_id, reason);
       return false;
     };
     if (!agent || !thread) return fail(CHAT_ERROR.unknownThread);
@@ -608,7 +780,15 @@ export class ChatRelay {
     }
     const plan = await buildChatStart(ctx, { turn, agent, thread }, { message, ...(order ? { order } : {}) });
     if (!plan.ok)
-      return fail(plan.reason === 'offline' ? CHAT_ERROR.workstationOffline : CHAT_ERROR.runnerError);
+      return fail(
+        plan.reason === 'offline'
+          ? CHAT_ERROR.workstationOffline
+          : plan.reason === 'refused'
+            ? plan.message
+            : CHAT_ERROR.runnerError,
+      );
+    // Full power (the server sent ceoMode and the machine owner switched it on): the turn may change the machine itself.
+    const localTools = !plan.degraded && (await workstationFullPower(ctx.pool, plan.workstationId));
     const inflight: Inflight = {
       chatId: turn.id,
       threadId: turn.thread_id,
@@ -619,6 +799,10 @@ export class ChatRelay {
       workstationId: plan.workstationId,
       startedAt: ctx.clock.now(),
       ceo: plan.info,
+      ...(turn.retry_of ? { retryOf: turn.retry_of as string } : {}),
+      acted: false,
+      localTools,
+      observedAll: await this.observesTools(plan.workstationId),
     };
     this.inflight.set(turn.id, inflight);
     this.byThread.set(turn.thread_id, turn.id);
@@ -652,6 +836,7 @@ export class ChatRelay {
               threadId: turn.thread_id,
               workstationId: plan.workstationId,
               model: plan.model,
+              localTools,
             },
           },
           actor: SYSTEM_ACTOR,
@@ -686,6 +871,7 @@ export class ChatRelay {
       model?: ModelChoice;
       permissionMode?: 'bypass' | 'auto';
       commands?: string[];
+      notAnswered?: boolean;
     } = {},
   ): AppendInput {
     return {
@@ -703,6 +889,7 @@ export class ChatRelay {
           ...(extra.model ? { model: extra.model } : {}),
           ...(extra.permissionMode ? { permissionMode: extra.permissionMode } : {}),
           ...(extra.commands?.length ? { commands: extra.commands } : {}),
+          ...(extra.notAnswered ? { notAnswered: true } : {}),
         },
       },
       actor: SYSTEM_ACTOR,
@@ -740,6 +927,12 @@ export class ChatRelay {
         runtimeSessionStartedAt: new Date(turn.started_at ?? turn.queued_at),
         cwd: '',
       },
+      ...(turn.retry_of ? { retryOf: turn.retry_of as string } : {}),
+      acted: turn.acted_at != null,
+      localTools: localToolsOf(turn.reported_profile, turn.local_tools),
+      ...(turn.reported_profile ? { profile: turn.reported_profile as CeoTurnProfile } : {}),
+      // rebuilt after a restart of the server: what happened meanwhile was not watched
+      observedAll: false,
     };
     this.inflight.set(chatId, c);
     this.byThread.set(c.threadId, chatId);
@@ -771,7 +964,11 @@ export class ChatRelay {
             authorAgentId: c.agentId,
             kind: 'chat',
             body: turnBody(msg),
-            data: { ...replyData(msg, info, waitedMs), ...segmentData(msg) },
+            data: {
+              ...replyData(msg, info, waitedMs),
+              ...segmentData(msg),
+              ...(turn.mode === 'owner' ? await deskTurnData(tx, turn.id) : {}),
+            },
           },
         },
         actor: agentActor(c.agentId),
@@ -836,10 +1033,41 @@ export class ChatRelay {
   ): Promise<ChatTerminal | undefined> {
     const turn = await loadTurn(tx, c.chatId);
     if (!turn) return undefined;
+    // What Ada already did on the Desk in this turn stays visible: the read-back is posted even though the turn failed.
+    const desk = turn.mode === 'owner' ? (await deskTurnData(tx, turn.id)).desk : undefined;
+    const deskMessageId = desk ? randomUUID() : undefined;
+    // A turn cut off without an answer (not the owner's Stop): once more if it did nothing, else marked not answered.
+    const cutOff = turn.mode === 'owner' && msg.error !== 'cancelled' && !!turn.message_id;
+    const decision = cutOff ? this.ceoDecision(c, turn) : undefined;
+    const online = this.ctx.services.runners.isOnline(c.workstationId);
+    const retryId = randomUUID();
     const events: AppendInput[] = [
+      ...(desk && deskMessageId
+        ? [
+            {
+              streamId: streamId.thread(c.threadId),
+              event: {
+                type: 'ThreadMessagePosted' as const,
+                payload: {
+                  threadId: c.threadId,
+                  messageId: deskMessageId,
+                  authorKind: 'agent' as const,
+                  authorAgentId: c.agentId,
+                  kind: 'chat' as const,
+                  body: DESK_TURN_FAILED_BODY,
+                  data: { desk },
+                },
+              },
+              actor: agentActor(c.agentId),
+              scope: orgScope(c.orgId),
+            },
+          ]
+        : []),
       this.shiftEnded(c, msg.error === 'cancelled' ? 'stopped' : 'crashed'),
-      this.turnFinished(turn, 'failed', msg.error),
+      this.turnFinished(turn, 'failed', msg.error, decision === 'not_answered' ? { notAnswered: true } : {}),
       ...(await closePendingForTurn(tx, turn)),
+      ...(decision === 'retry' ? [this.ceoRetryQueued(turn, retryId, !online)] : []),
+      ...(decision === 'not_answered' ? [this.ceoNotAnsweredEvent(turn, msg.error)] : []),
     ];
     if (turn.mode === 'order' && turn.order_entry_id)
       events.push({
@@ -861,7 +1089,98 @@ export class ChatRelay {
       });
     await this.ctx.store.append(events, { tx });
     this.release(c);
-    return { userId: c.userId, threadId: c.threadId, reason: msg.error, ceoThread: c.threadId };
+    return {
+      userId: c.userId,
+      threadId: c.threadId,
+      reason: msg.error,
+      ceoThread: c.threadId,
+      ...(decision === 'retry' ? { retrying: true } : {}),
+      ...(decision === 'not_answered' ? { notAnswered: { messageId: turn.message_id as string } } : {}),
+    };
+  }
+
+  /** What to do with a CEO owner turn that ended without an answer. Unknown facts count as an action. */
+  private ceoDecision(c: Inflight | undefined, turn: Row): 'retry' | 'not_answered' {
+    return cutOffDecision({
+      ownerTurn: turn.mode === 'owner',
+      isRetry: turn.retry_of != null,
+      acted: c?.acted === true || turn.acted_at != null,
+      localTools: c?.localTools ?? localToolsOf(turn.reported_profile, turn.local_tools),
+      observedAll: c?.observedAll === true,
+    });
+  }
+
+  /** The one automatic retry of a cut-off turn: the same message, in the failed turn's place in the queue. */
+  private ceoRetryQueued(turn: Row, retryId: string, queued: boolean): AppendInput {
+    return {
+      streamId: streamId.ceo(turn.org_id),
+      event: {
+        type: 'CeoTurnQueued',
+        payload: {
+          turnId: retryId,
+          orgId: turn.org_id,
+          threadId: turn.thread_id,
+          messageId: turn.message_id,
+          mode: 'owner',
+          model: turn.model,
+          ...(turn.workstation_id ? { workstationId: turn.workstation_id } : {}),
+          queued,
+          retryOf: turn.id,
+          // the retry answers the same message, so it keeps where that message was typed
+          ...(turn.source === 'web_session' ? { source: 'web_session' as const } : {}),
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: orgScope(turn.org_id),
+    };
+  }
+
+  private ceoNotAnsweredEvent(turn: Row, reason: string): AppendInput {
+    return this.notAnsweredEvent({
+      threadId: turn.thread_id,
+      orgId: turn.org_id,
+      projectId: null,
+      messageId: turn.message_id,
+      reason,
+      turnId: turn.id,
+    });
+  }
+
+  /** The system message that marks an owner message as not answered (the web shows the notice and "Send again"). */
+  private notAnsweredEvent(a: {
+    threadId: string;
+    orgId: string;
+    projectId: string | null;
+    messageId: string;
+    reason: string;
+    turnId?: string;
+  }): AppendInput {
+    return {
+      streamId: streamId.thread(a.threadId),
+      event: {
+        type: 'ThreadMessagePosted',
+        payload: {
+          threadId: a.threadId,
+          messageId: randomUUID(),
+          authorKind: 'system',
+          kind: 'chat',
+          body: `${NOT_ANSWERED_TEXT}.`,
+          data: {
+            notAnswered: {
+              messageId: a.messageId,
+              reason: a.reason.slice(0, 300),
+              ...(a.turnId ? { turnId: a.turnId } : {}),
+            },
+          },
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: a.projectId ? projectScope(a.orgId, a.projectId) : orgScope(a.orgId),
+    };
+  }
+
+  private tellNotAnswered(userId: string, threadId: string, reason: string, messageId: string): void {
+    this.tell(userId, { type: 'chat.error', threadId, reason, notAnswered: true, messageId });
   }
 
   private async finishCeo(
@@ -871,11 +1190,15 @@ export class ChatRelay {
   ): Promise<void> {
     this.release(c);
     const turn = await loadTurn(this.ctx.pool, c.chatId);
+    // the retry of a cut-off turn that fails at its start: not answered (no third try)
+    const gaveUp = !!turn && turn.mode === 'owner' && !!turn.retry_of && !!turn.message_id;
     await this.ctx.store.append([
       this.shiftEnded(c, outcome),
-      ...(turn ? [this.turnFinished(turn, 'failed', reason)] : []),
+      ...(turn ? [this.turnFinished(turn, 'failed', reason, gaveUp ? { notAnswered: true } : {})] : []),
+      ...(turn && gaveUp ? [this.ceoNotAnsweredEvent(turn, reason)] : []),
     ]);
-    this.fail(c.userId, c.threadId, reason);
+    if (turn && gaveUp) this.tellNotAnswered(c.userId, c.threadId, reason, turn.message_id);
+    else this.fail(c.userId, c.threadId, reason);
   }
 
   /** The oldest queued message of a CEO conversation starts when nothing runs and its workstation is online. */
@@ -893,6 +1216,8 @@ export class ChatRelay {
       [threadId, new Date(ctx.clock.now().getTime() - STALE_QUEUE_MS)],
     );
     if (!next) return;
+    // a retry waits for its workstation (it is the same message, not a new one to refuse)
+    if (next.retry_of && next.workstation_id && !ctx.services.runners.isOnline(next.workstation_id)) return;
     const msg = next.message_id
       ? await one(ctx.pool, 'SELECT body, author_user_id FROM thread_messages WHERE id=$1', [next.message_id])
       : undefined;
@@ -903,8 +1228,16 @@ export class ChatRelay {
     await this.startCeoTurn(next.id, msg.author_user_id as string, msg.body as string);
   }
 
-  /** A workstation (re)connected: queued messages of the CEOs that live on it go out, in order. */
-  async onReconnect(workstationId: string): Promise<void> {
+  /**
+   * A workstation (re)connected: queued messages of the CEOs that live on it go out, in order, and direct chats cut off by the
+   * lost connection are answered again (the runner stopped them; `held` are the chats it still runs).
+   */
+  async onReconnect(workstationId: string, held: string[] = []): Promise<void> {
+    for (const [chatId, p] of [...this.pendingDirect]) {
+      if (p.workstationId !== workstationId || held.includes(chatId)) continue;
+      this.pendingDirect.delete(chatId);
+      await this.startDirectRetry(p).catch((err) => this.ctx.log.error({ err }, 'direct chat retry failed'));
+    }
     const threads = await rows(
       this.ctx.pool,
       `SELECT DISTINCT t.thread_id FROM ceo_turns t WHERE t.workstation_id=$1 AND t.status='queued' AND t.mode='owner'`,
@@ -942,15 +1275,31 @@ export class ChatRelay {
       if (held.includes(t.id)) continue;
       const c = this.inflight.get(t.id);
       if (c) this.release(c);
-      await this.ctx.store
+      const reason = 'the runner restarted before the reply was ready';
+      // a reconcile always follows a gap: what happened in it was not watched
+      const decision =
+        t.mode === 'owner' && t.message_id
+          ? this.ceoDecision(c ? { ...c, observedAll: false } : undefined, t)
+          : undefined;
+      const ended = await this.ctx.store
         .append([
           ...(c ? [this.shiftEnded(c, 'lost')] : []),
-          this.turnFinished(t, 'failed', 'the runner restarted before the reply was ready'),
+          this.turnFinished(t, 'failed', reason, decision === 'not_answered' ? { notAnswered: true } : {}),
           ...(await closePendingForTurn(this.ctx.pool, t)),
+          ...(decision === 'retry' ? [this.ceoRetryQueued(t, randomUUID(), false)] : []),
+          ...(decision === 'not_answered' ? [this.ceoNotAnsweredEvent(t, reason)] : []),
         ])
-        .catch((err) => this.ctx.log.error({ err }, 'failed to end lost ceo turn'));
+        .then(() => true)
+        .catch((err) => {
+          this.ctx.log.error({ err }, 'failed to end lost ceo turn');
+          return false;
+        });
       const owner = await orgOwnerId(this.ctx.pool, t.org_id);
-      this.fail(owner, t.thread_id, CHAT_ERROR.workstationOffline);
+      // the retry is started by the queue drain that follows the reconcile (`onReconnect`)
+      if (ended && decision === 'retry') this.tell(owner, { type: 'chat.retrying', threadId: t.thread_id });
+      else if (ended && decision === 'not_answered')
+        this.tellNotAnswered(owner, t.thread_id, CHAT_ERROR.workstationOffline, t.message_id);
+      else this.fail(owner, t.thread_id, CHAT_ERROR.workstationOffline);
     }
   }
 
@@ -1036,9 +1385,42 @@ export class ChatRelay {
       this.tell(c.userId, { type: 'chat.delta', threadId: c.threadId, text: msg.text });
   }
 
+  /** GWP-729: the runner's profile of a CEO owner turn. Counts once and only in time; otherwise the turn stays unknown. */
+  async onProfile(workstationId: string, msg: RunnerToServerOf<'chat.profile'>): Promise<void> {
+    const c = this.inflight.get(msg.chatId);
+    if (!c) return;
+    const counts = profileReportCounts({
+      ownerTurn: c.workstationId === workstationId && c.ceo?.mode === 'owner',
+      reported: c.profile !== undefined,
+      toolSeen: c.toolSeen === true,
+      acted: c.acted === true,
+      observedAll: c.observedAll === true,
+    });
+    if (!counts) return;
+    await this.ctx.store.append([
+      {
+        streamId: streamId.ceo(c.orgId),
+        event: {
+          type: 'CeoTurnProfileReported',
+          payload: { turnId: c.chatId, orgId: c.orgId, profile: msg.profile },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(c.orgId),
+      },
+    ]);
+    // memory only after the append succeeded: a failed write leaves the turn unknown
+    c.profile = msg.profile;
+    c.localTools = localToolsOf(msg.profile, c.localTools);
+  }
+
   /** Tool activity of the running turn: forwarded to the browser as it is (not stored; the segments arrive in `chat.done`). */
   onActivity(workstationId: string, msg: RunnerToServerOf<'chat.activity'>): void {
     const c = this.inflight.get(msg.chatId);
+    // any tool segment, also a read tool, makes a later profile report too late
+    if (c && c.workstationId === workstationId && msg.segment.type === 'tool') c.toolSeen = true;
+    // a tool that may change the machine counts as an action (memory only: after a restart the turn is not watched anyway)
+    if (c && c.workstationId === workstationId && c.localTools && msg.segment.type === 'tool')
+      if (toolChangesState(msg.segment.name)) c.acted = true;
     if (c && c.workstationId === workstationId && !c.mention)
       this.tell(c.userId, {
         type: 'chat.activity',
@@ -1111,11 +1493,141 @@ export class ChatRelay {
       this.release(c);
       return { silent: true, userId: c.userId, threadId: c.threadId, reason: msg.error };
     }
-    await this.ctx.store.append([this.shiftEnded(c, msg.error === 'cancelled' ? 'stopped' : 'crashed')], {
-      tx,
-    });
+    const decision = msg.error !== 'cancelled' ? this.directDecision(c) : undefined;
+    await this.ctx.store.append(
+      [
+        this.shiftEnded(c, msg.error === 'cancelled' ? 'stopped' : 'crashed'),
+        ...(decision === 'not_answered' && c.messageId ? [this.directNotAnsweredEvent(c, msg.error)] : []),
+      ],
+      { tx },
+    );
     this.release(c);
-    return { userId: c.userId, threadId: c.threadId, reason: msg.error };
+    const base = { userId: c.userId, threadId: c.threadId, reason: msg.error };
+    if (decision === 'retry' && c.messageId && c.body !== undefined)
+      return {
+        ...base,
+        retrying: true,
+        directRetry: {
+          userId: c.userId,
+          threadId: c.threadId,
+          messageId: c.messageId,
+          body: c.body,
+          retryOf: c.chatId,
+        },
+      };
+    if (decision === 'not_answered' && c.messageId)
+      return { ...base, notAnswered: { messageId: c.messageId } };
+    return base;
+  }
+
+  /** What to do with the owner's direct chat turn that ended without an answer. */
+  private directDecision(c: Inflight): 'retry' | 'not_answered' | undefined {
+    if (c.ceo || c.mention || !c.messageId) return undefined;
+    return cutOffDecision({
+      ownerTurn: true,
+      isRetry: !!c.retryOf,
+      acted: c.acted === true,
+      localTools: c.localTools ?? true,
+      observedAll: c.observedAll === true,
+    });
+  }
+
+  private directNotAnsweredEvent(c: Inflight, reason: string): AppendInput {
+    return this.notAnsweredEvent({
+      threadId: c.threadId,
+      orgId: c.orgId,
+      projectId: c.projectId,
+      messageId: c.messageId as string,
+      reason,
+    });
+  }
+
+  /** The one retry of a direct chat turn: the same stored message, when the thread is free and the agent may still answer. */
+  private async startDirectRetry(
+    p: Omit<PendingDirectRetry, 'deadline'> | NonNullable<ChatTerminal['directRetry']>,
+  ) {
+    const giveUp = async (reason: string, row?: Row) => {
+      const orgId = 'orgId' in p ? p.orgId : row?.org_id;
+      if (!orgId) return this.fail(p.userId, p.threadId, reason);
+      await this.ctx.store.append([
+        this.notAnsweredEvent({
+          threadId: p.threadId,
+          orgId,
+          projectId: 'projectId' in p ? p.projectId : (row?.thread_project_id ?? null),
+          messageId: p.messageId,
+          reason,
+        }),
+      ]);
+      this.tellNotAnswered(p.userId, p.threadId, reason, p.messageId);
+    };
+    const loaded = await this.loadChatThread(p.userId, p.threadId);
+    if ('reason' in loaded) return giveUp(loaded.reason);
+    if (this.byThread.has(p.threadId)) return giveUp(CHAT_ERROR.busy, loaded.row);
+    const pre = await this.directPreflight(loaded.row);
+    if ('reason' in pre) return giveUp(pre.reason, loaded.row);
+    await this.beginDirect(loaded.row, pre.account, p.userId, p.threadId, p.body, {
+      messageId: p.messageId,
+      retryOf: p.retryOf,
+    });
+  }
+
+  /** Direct chats whose workstation did not come back in time for their retry: not answered. Called by the reaper. */
+  async expireRetries(): Promise<void> {
+    const now = this.ctx.clock.now().getTime();
+    for (const [chatId, p] of [...this.pendingDirect]) {
+      if (p.deadline > now) continue;
+      this.pendingDirect.delete(chatId);
+      await this.ctx.store.append([
+        this.notAnsweredEvent({
+          threadId: p.threadId,
+          orgId: p.orgId,
+          projectId: p.projectId,
+          messageId: p.messageId,
+          reason: CHAT_ERROR.workstationOffline,
+        }),
+      ]);
+      this.tellNotAnswered(p.userId, p.threadId, CHAT_ERROR.workstationOffline, p.messageId);
+    }
+  }
+
+  /**
+   * A request of a running shift, before it runs: a chat turn that changes something is marked (it is then never retried
+   * automatically). The mark of a CEO turn is durable and written first; if it cannot be written, this throws and the
+   * request fails.
+   */
+  async noteRpc(shiftId: string, method: string, params: unknown): Promise<void> {
+    const c = this.inflight.get(shiftId);
+    // any request, also a read, makes a later profile report too late
+    if (c) c.toolSeen = true;
+    if (!rpcChangesState(method, params)) return;
+    if (c?.acted) return;
+    if (c && !c.ceo) {
+      c.acted = true;
+      return;
+    }
+    const t = c
+      ? { id: c.chatId, org_id: c.orgId, acted_at: null }
+      : await one(
+          this.ctx.pool,
+          `SELECT id, org_id, acted_at FROM ceo_turns WHERE id=$1 AND status='running'`,
+          [shiftId],
+        );
+    if (!t || t.acted_at) {
+      if (c) c.acted = true;
+      return;
+    }
+    await this.ctx.store.append([
+      {
+        streamId: streamId.ceo(t.org_id),
+        event: {
+          type: 'CeoTurnActed',
+          payload: { turnId: t.id, orgId: t.org_id, via: 'rpc', method: method.slice(0, 80) },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(t.org_id),
+      },
+    ]);
+    if (c) c.acted = true;
   }
 
   notify(t: ChatTerminal | undefined): void {
@@ -1127,7 +1639,14 @@ export class ChatRelay {
         messageId: t.messageId,
         ...(t.message ? { message: t.message } : {}),
       });
+    else if (t.retrying) this.tell(t.userId, { type: 'chat.retrying', threadId: t.threadId });
+    else if (t.notAnswered)
+      this.tellNotAnswered(t.userId, t.threadId, t.reason ?? CHAT_ERROR.runnerError, t.notAnswered.messageId);
     else this.fail(t.userId, t.threadId, t.reason ?? CHAT_ERROR.runnerError);
+    if (t.directRetry)
+      void this.startDirectRetry(t.directRetry).catch((err) =>
+        this.ctx.log.error({ err }, 'direct chat retry failed'),
+      );
     // The reply is out: the next queued message of a CEO conversation may start.
     if (t.ceoThread)
       void this.drainThread(t.ceoThread).catch((err) =>
@@ -1139,13 +1658,39 @@ export class ChatRelay {
   async workstationLost(workstationId: string): Promise<void> {
     for (const c of [...this.inflight.values()]) {
       if (c.workstationId !== workstationId) continue;
+      // The server misses what the turn does while the connection is down.
+      c.observedAll = false;
       // A CEO owner or order turn survives a dropped connection: the runner keeps it going and delivers the reply on
       // reconnect (`reconcileCeoTurns` fails the turns the runner no longer holds).
       if (c.ceo) continue;
-      await this.finish(c, 'lost', CHAT_ERROR.workstationOffline).catch((err) =>
-        this.ctx.log.error({ err }, 'failed to end lost chat'),
-      );
+      await this.directLost(c).catch((err) => this.ctx.log.error({ err }, 'failed to end lost chat'));
     }
+  }
+
+  /** A direct chat cut off by a lost workstation: it waits for the workstation for its one retry, or is not answered. */
+  private async directLost(c: Inflight): Promise<void> {
+    const decision = this.directDecision(c);
+    if (!decision) return this.finish(c, 'lost', CHAT_ERROR.workstationOffline);
+    this.release(c);
+    const messageId = c.messageId as string;
+    await this.ctx.store.append([
+      this.shiftEnded(c, 'lost'),
+      ...(decision === 'not_answered' ? [this.directNotAnsweredEvent(c, CHAT_ERROR.workstationOffline)] : []),
+    ]);
+    if (decision === 'not_answered')
+      return this.tellNotAnswered(c.userId, c.threadId, CHAT_ERROR.workstationOffline, messageId);
+    this.pendingDirect.set(c.chatId, {
+      userId: c.userId,
+      threadId: c.threadId,
+      orgId: c.orgId,
+      projectId: c.projectId,
+      workstationId: c.workstationId,
+      messageId,
+      body: c.body ?? '',
+      retryOf: c.chatId,
+      deadline: this.ctx.clock.now().getTime() + DIRECT_RETRY_WAIT_MS,
+    });
+    this.tell(c.userId, { type: 'chat.retrying', threadId: c.threadId });
   }
 
   private async finish(c: Inflight, outcome: 'rejected' | 'crashed' | 'lost', reason: string): Promise<void> {
@@ -1219,7 +1764,7 @@ export class ChatRelay {
     const accounts = await loadProjectAccounts(ctx.pool, [projectId]);
     const ws = await one(
       ctx.pool,
-      `SELECT w.user_id AS ws_user_id, w.share_accounts, w.runtimes, c.capabilities
+      `SELECT w.user_id AS ws_user_id, w.share_accounts, w.runtimes, w.model_override, c.capabilities
          FROM workstations w LEFT JOIN workstation_capabilities c ON c.workstation_id = w.id WHERE w.id=$1`,
       [agent.workstation_id],
     );
@@ -1227,14 +1772,15 @@ export class ChatRelay {
     const hit = accountForAgent(
       accounts,
       projectId,
-      {
-        runtime: agent.runtime,
-        model: agent.model,
+      effectiveAgentRow({
+        runtime: agent.runtime as string,
+        model: agent.model as string,
         runtimes: ws.runtimes,
         org_id: agent.org_id,
         ws_user_id: ws.ws_user_id,
         share_accounts: ws.share_accounts,
-      },
+        ws_model_override: ws.model_override,
+      }),
       ctx.clock.now(),
     );
     if (!hit) return null;

@@ -1,6 +1,7 @@
 import { type AgentDto, type PackPersonaRef, type PackProvenance, provenanceLabel } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { iso, type Row, rows } from '../db/sql.ts';
+import { overrideBadge } from '../workstations/model-route.ts';
 
 export function toAgentDto(
   a: Row,
@@ -44,6 +45,7 @@ export function toAgentDto(
       !!a.workstation_id &&
       !!a.workstation_status &&
       a.workstation_status !== 'active',
+    workstationOverride: overrideBadge(a.ws_model_override),
     name: a.name,
     roleKey: a.role_key,
     roleVersion: a.role_version,
@@ -77,6 +79,11 @@ export function toAgentDto(
 const WS_USER_ON = (proj: string) => `EXISTS (SELECT 1 FROM project_members wpm WHERE wpm.project_id = ${proj}
         AND wpm.status = 'active' AND wpm.user_id = ws.user_id)`;
 
+/** Agent `a` belongs to organization `org` and user `user` is an active member of it (a SQL expression). */
+export const orgAgentVisibleSql = (a: string, user: string, org: string) =>
+  `(${a}.org_id = ${org} AND EXISTS (SELECT 1 FROM org_members om
+                   WHERE om.org_id = ${a}.org_id AND om.user_id = ${user} AND om.status = 'active'))`;
+
 /**
  * Agents visible to the user (docs/design/restructure.md section 4.4): the agents of the request organization (when
  * they are a member of it), plus the agents of any organization that are allowed on a project the user is on and
@@ -95,13 +102,12 @@ export async function listAgents(
     `SELECT a.*, (SELECT r.department FROM role_definitions r
                    WHERE r.key = a.role_key AND (r.org_id = a.org_id OR r.org_id IS NULL)
                    ORDER BY (r.version = a.role_version) DESC, (r.org_id IS NULL), r.version DESC LIMIT 1) AS department,
-            ws.name AS workstation_name, ws.status AS workstation_status, ws.connected AS workstation_connected,
+            ws.name AS workstation_name, ws.status AS workstation_status, ws.connected AS workstation_connected, ws.model_override AS ws_model_override,
             rt.info->>'sandbox' AS sandbox, rt.info->>'sandboxReason' AS sandbox_reason
        FROM agents a
        LEFT JOIN workstations ws ON ws.id = a.workstation_id
        LEFT JOIN LATERAL (SELECT e AS info FROM jsonb_array_elements(ws.runtimes) e WHERE e->>'id' = a.runtime LIMIT 1) rt ON true
-      WHERE ((a.org_id = $3::uuid AND EXISTS (SELECT 1 FROM org_members om
-                   WHERE om.org_id = a.org_id AND om.user_id = $1 AND om.status = 'active'))
+      WHERE (${orgAgentVisibleSql('a', '$1', '$3::uuid')}
              OR (NOT a.is_devops AND EXISTS (SELECT 1 FROM project_members pm JOIN projects pp ON pp.id = pm.project_id
                          WHERE pp.org_id = a.org_id AND pp.kind = 'project' AND pm.user_id = $1 AND pm.status = 'active'
                            AND (a.allowed_project_ids IS NULL OR pm.project_id = ANY (a.allowed_project_ids))

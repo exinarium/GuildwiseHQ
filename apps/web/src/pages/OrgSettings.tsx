@@ -1,19 +1,23 @@
 import { useSearchParams } from 'react-router';
 import { useMe } from '../api/queries/auth.ts';
-import { useOrgDevopsLog } from '../api/queries/leastPrivilege.ts';
+import { useOrgDevopsLog, useOrgMaintenance } from '../api/queries/leastPrivilege.ts';
 import { useOrg } from '../api/queries/orgs.ts';
 import { DevopsCommandLog } from '../components/DevopsCommandLog.tsx';
+import { ApiKeysTab } from '../components/orgsettings/ApiKeysTab.tsx';
 import { AppsTab } from '../components/orgsettings/AppsTab.tsx';
 import { AuditTab } from '../components/orgsettings/AuditTab.tsx';
+import { ConsultationsAudit } from '../components/orgsettings/ConsultationsAudit.tsx';
 import { GeneralTab } from '../components/orgsettings/GeneralTab.tsx';
 import { GuestsTab } from '../components/orgsettings/GuestsTab.tsx';
 import { InvitationsTab } from '../components/orgsettings/InvitationsTab.tsx';
 import { MailInboxTab } from '../components/orgsettings/MailInboxTab.tsx';
+import { MaintenanceComputers } from '../components/orgsettings/MaintenanceComputers.tsx';
 import { MembersTab } from '../components/orgsettings/MembersTab.tsx';
 import { PlanTab } from '../components/orgsettings/PlanTab.tsx';
 import { ProjectLinksTab } from '../components/orgsettings/ProjectLinksTab.tsx';
 import { RelayTab } from '../components/orgsettings/RelayTab.tsx';
 import { StorageTab } from '../components/orgsettings/StorageTab.tsx';
+import { WebhooksTab } from '../components/orgsettings/WebhooksTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import { EmptyState, ErrorBox, PageHeader, PageSkeleton, Tabs } from '../components/ui.tsx';
 import { ext } from '../extension/index.ts';
@@ -35,7 +39,7 @@ type TabId =
   | (string & {});
 
 /** `/settings/org`: General, Members, Invitations, Guests, Plan & limits (docs/design/organizations.md section 11.2). */
-export function OrgSettings() {
+export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
   const me = useMe();
   const org = useOrg(!!me.data?.activeOrg);
   const [params, setParams] = useSearchParams();
@@ -54,6 +58,8 @@ export function OrgSettings() {
           { id: 'mail', label: 'E-mail inbox' },
           { id: 'links', label: 'Project links' },
           { id: 'providers', label: 'Model providers' },
+          { id: 'api-keys', label: 'API keys' },
+          { id: 'webhooks', label: 'Outgoing webhooks' },
           { id: 'plan', label: 'Plan & limits' },
           { id: 'audit', label: 'Audit log' },
         ]
@@ -79,13 +85,18 @@ export function OrgSettings() {
     );
   if (org.isPending) return <PageSkeleton label="Loading organization" />;
   if (!org.data) return <ErrorBox error={org.error} />;
+  const whoLine = `${org.data.name} · you are ${role === 'admin' ? 'an Admin' : role === 'owner' ? 'the Owner' : 'a Member'}`;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col">
-      <PageHeader
-        title="Organization"
-        sub={`${org.data.name} · you are ${role === 'admin' ? 'an Admin' : role === 'owner' ? 'the Owner' : 'a Member'}`}
-      />
+      {framed ? (
+        // inside Settings, the section frame already shows the "Organization" header
+        <p className="mb-3 text-sm text-subtle" data-testid="org-who">
+          {whoLine}
+        </p>
+      ) : (
+        <PageHeader title="Organization" sub={whoLine} />
+      )}
       <Tabs
         label="Organization settings"
         prefix="org"
@@ -106,8 +117,15 @@ export function OrgSettings() {
         {tab === 'mail' && manager && role && <MailInboxTab orgRole={role === 'owner' ? 'owner' : 'admin'} />}
         {tab === 'links' && manager && <ProjectLinksTab />}
         {tab === 'providers' && manager && <OrgProvidersBody />}
+        {tab === 'api-keys' && manager && <ApiKeysTab canCreate={role === 'owner'} />}
+        {tab === 'webhooks' && manager && <WebhooksTab />}
         {tab === 'plan' && manager && <PlanTab org={org.data} />}
-        {tab === 'audit' && manager && <AuditTab />}
+        {tab === 'audit' && manager && (
+          <>
+            <ConsultationsAudit />
+            <AuditTab />
+          </>
+        )}
         {tab === 'devops' && role === 'owner' && <OrgDevopsLogTab />}
         {ext.orgSettingsTabs?.map((t) => (tab === t.id ? <t.Component key={t.id} /> : null))}
       </div>
@@ -118,11 +136,15 @@ export function OrgSettings() {
 /** The Owner's DevOps command log: the commands of this organization's DevOps shifts on every workstation (R17-4). */
 function OrgDevopsLogTab() {
   const log = useOrgDevopsLog();
+  const maintenance = useOrgMaintenance();
   return (
-    <DevopsCommandLog
-      title="DevOps commands"
-      intro="Every shell command your DevOps engineers ran in this organization's shifts, and the ones the runner refused. Only you, the Owner, see this log; Guildwise support sees counts only."
-      query={log}
-    />
+    <>
+      <MaintenanceComputers query={maintenance} />
+      <DevopsCommandLog
+        title="DevOps commands"
+        intro="Every shell command your DevOps engineers ran in this organization's shifts, and the ones the runner refused. Only you, the Owner, see this log; Guildwise support sees counts only."
+        query={log}
+      />
+    </>
   );
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RESULTS_DIR } from './env.ts';
+import { LOCAL_APPROVAL_PROJECTS, projectCounts } from './outside-session.ts';
 
 type Suite = { specs?: Spec[]; suites?: Suite[] };
 type Spec = {
@@ -30,6 +31,8 @@ export type Summary = {
   failedTitles: string[];
   didNotRunByProject: Record<string, number>;
   notRunHere: string[];
+  /** One line per spec that needs the owner's local approval: `ran: ...` or `skipped: ...`; none when it is not in the report. */
+  localApproval: string[];
   stack?: string;
 };
 
@@ -44,6 +47,7 @@ export function summarize(report: Report): Summary {
     failedTitles: [],
     didNotRunByProject: {},
     notRunHere: [],
+    localApproval: [],
   };
   const walk = (suite: Suite) => {
     for (const spec of suite.specs ?? []) {
@@ -70,6 +74,14 @@ export function summarize(report: Report): Summary {
   for (const suite of report.suites ?? []) walk(suite);
   for (const p of report.config?.metadata?.excludedProjects ?? [])
     s.notRunHere.push(`not run here: ${p.name} (${p.reason})`);
+  const counts = projectCounts(report);
+  for (const name of LOCAL_APPROVAL_PROJECTS) {
+    const c = counts[name];
+    if (!c) continue;
+    if (c.passed + c.failed > 0)
+      s.localApproval.push(`ran: ${name} (passed ${c.passed}, failed ${c.failed})`);
+    else s.localApproval.push(`skipped: ${name} (agent session)`);
+  }
   return s;
 }
 
@@ -80,7 +92,7 @@ export function formatSummary(s: Summary): string {
   if (s.failedTitles.length) lines.push('failed:', ...s.failedTitles.map((t) => `  ${t}`));
   const dnr = Object.entries(s.didNotRunByProject);
   if (dnr.length) lines.push('did not run per project:', ...dnr.map(([p, n]) => `  ${p}: ${n}`));
-  lines.push(...s.notRunHere);
+  lines.push(...s.notRunHere, ...s.localApproval);
   if (s.stack) lines.push(`stack: ${s.stack}`);
   return lines.join('\n');
 }

@@ -1,6 +1,6 @@
 import {
   type CeoChatStateDto,
-  DIRECT_RUNTIME,
+  ceoFullPowerProblem,
   findModelOption,
   MODEL_CHOICES,
   type ModelChoice,
@@ -11,6 +11,9 @@ import { Cpu } from 'lucide-react';
 import { useState } from 'react';
 import { useSetThreadModel } from '../../api/queries/ceo-chat.ts';
 import { Button, Dialog, ErrorBox, Segmented, Select } from '../ui.tsx';
+
+/** Under a runtime that cannot hold the CEO's full-power profile: it acts, restricted, through Guildwise's own checks. */
+export const CEO_RESTRICTED_NOTE = 'Acts through Guildwise only; full power needs Claude Code.';
 
 /** The model's own name without the effort ("Sonnet"). */
 const modelName = (c: ModelChoice, providers?: CeoChatStateDto['model']['providers']): string =>
@@ -112,9 +115,9 @@ export function ModelChip({
           {groups.map((g) => (
             <fieldset key={`${g.runtime}/${g.provider ?? ''}`} className="flex flex-col gap-1">
               <legend className="text-sm font-semibold text-fg">{g.label}</legend>
-              {g.runtime === DIRECT_RUNTIME && (
-                <p className="text-xs text-subtle" data-testid="direct-note">
-                  Conversation only: no tools, cannot take actions.
+              {ceoFullPowerProblem(g.runtime) && (
+                <p className="text-xs text-subtle" data-testid="restricted-note">
+                  {CEO_RESTRICTED_NOTE}
                 </p>
               )}
               {g.models.map((m) => (

@@ -160,6 +160,10 @@ describe('D1 part 3: push audit', () => {
     'git/merge-repo.ts': 'the private repository: pushFrom and pushDeleteFrom',
     'vaults/sync.ts': "the runner's own vault clone (sessions cannot write it)",
     'repo/create.ts': "a new repository's first content, filled by the runner before any session",
+    'repo/local.ts':
+      "a new local repository's first commit, pushed to the runner's own bare origin before any session",
+    'bootstrap/index.ts':
+      "the bootstrap job's one first commit, pushed only while origin's branch is still empty",
     'aom/aom-cli.ts': 'the CLI word `push` of `aom git push` (no git command)',
     'devops/guard.ts': 'the DevOps guard reads and refuses push commands',
     'devops/devops-git.ts':
@@ -168,6 +172,8 @@ describe('D1 part 3: push audit', () => {
     'git/git.ts': 'the app push tripwire reads the argv of a push it did not make',
     'forge/bitbucket.ts': 'an API field name',
     'shifts/supervisor.ts': 'the broker op name and plan; the push goes through brokerPushFromPrivate',
+    'review/benchmark/stage.ts':
+      'the benchmark staging: pushes the seed case only to its own local host.git (a bare repository created in the same function), never to a forge or project remote',
   };
 
   // a quoted `push` that starts a git argument list: `['push', ...]`, `'push', 'origin'`, `'push', '--delete'`

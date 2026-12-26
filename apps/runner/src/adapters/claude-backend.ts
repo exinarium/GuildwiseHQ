@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type BackendId, splitBackendModel, type Usage } from '@aom/shared';
+import {
+  type BackendId,
+  bedrockSourceOf,
+  claudeBackendRoleProblem,
+  normalizeGatewayBaseUrl,
+  splitBackendModel,
+  type Usage,
+} from '@aom/shared';
+import type { AwsKeys } from '../direct/aws-credentials.ts';
 import type { BackendConfig } from '../direct/store.ts';
 
 /**
@@ -15,14 +23,32 @@ import type { BackendConfig } from '../direct/store.ts';
 export const backendOfModel = (model: string): { backend: BackendId; model: string } | null =>
   splitBackendModel(model);
 
-/** Roles that never take a backend credential: the CEO and the DevOps engineer run on the owner's own Claude login. */
-export function backendRoleProblem(agent: { roleKey: string; isDevops?: boolean }): string | null {
-  if (agent.isDevops || agent.roleKey === 'devops' || agent.roleKey === 'ceo')
-    return `the ${agent.roleKey} role works with the owner's own Claude login and full workstation access, which a backend credential cannot give: use a Claude model`;
-  return null;
+/**
+ * Why this agent cannot run on its backend model, or null: the shared rule (`claudeBackendRoleProblem`), so the server, the web
+ * and the runner judge alike. The CEO never takes a backend credential; the DevOps engineer only where the safety box carries
+ * the backend's model calls, and its refusal names the guarantees. The one exception is the workstation's own switch "run
+ * every agent on this backend" (GWP-462): its owner chose it for this workstation, and the server marks the spec with it only
+ * when the switch decided the model.
+ */
+export function backendRoleProblem(agent: {
+  model: string;
+  roleKey: string;
+  isDevops?: boolean;
+  workstationOverride?: { backend: string; model: string } | undefined;
+}): string | null {
+  const o = agent.workstationOverride;
+  const b = backendOfModel(agent.model);
+  if (o && b && o.backend === b.backend && o.model === b.model) return null;
+  return claudeBackendRoleProblem(agent.model, agent);
 }
 
 const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim();
+
+/**
+ * Sent when a gateway is saved without a token: Claude Code asks for /login unless it has one, and a local server ignores it.
+ * A public constant, not a credential: never sealed, stored, reported or registered for redaction.
+ */
+export const GATEWAY_NO_TOKEN = 'no-token';
 
 /**
  * The variables that point Claude Code at the backend, as the claude process sees them (the agent's shell does not: Claude Code
@@ -32,7 +58,7 @@ const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim(
 export function backendProcessEnv(
   cred: BackendConfig,
   model: string,
-  files: { vertexKeyFile?: string } = {},
+  files: { vertexKeyFile?: string; bedrockKeys?: AwsKeys } = {},
 ): Record<string, string> {
   const env: Record<string, string> = {
     ANTHROPIC_MODEL: model,
@@ -49,7 +75,17 @@ export function backendProcessEnv(
   if (cred.id === 'bedrock') {
     env.CLAUDE_CODE_USE_BEDROCK = '1';
     env.AWS_REGION = FIELD(cred, 'region');
-    if (FIELD(cred, 'bearerToken')) env.AWS_BEARER_TOKEN_BEDROCK = FIELD(cred, 'bearerToken');
+    const source = bedrockSourceOf(cred.fields).kind;
+    // GWP-561: a profile or role source: the keys the runner got for this session at its start (never AWS_PROFILE: the claude
+    // process would then read ~/.aws); without them (a boxed session, whose route signs), no key at all
+    if (source !== 'keys') {
+      const k = files.bedrockKeys;
+      if (k) {
+        env.AWS_ACCESS_KEY_ID = k.accessKeyId;
+        env.AWS_SECRET_ACCESS_KEY = k.secretAccessKey;
+        if (k.sessionToken) env.AWS_SESSION_TOKEN = k.sessionToken;
+      }
+    } else if (FIELD(cred, 'bearerToken')) env.AWS_BEARER_TOKEN_BEDROCK = FIELD(cred, 'bearerToken');
     else {
       env.AWS_ACCESS_KEY_ID = FIELD(cred, 'accessKeyId');
       env.AWS_SECRET_ACCESS_KEY = FIELD(cred, 'secretAccessKey');
@@ -65,12 +101,11 @@ export function backendProcessEnv(
     if (files.vertexKeyFile) env.GOOGLE_APPLICATION_CREDENTIALS = files.vertexKeyFile;
     if (FIELD(cred, 'baseUrl')) env.ANTHROPIC_VERTEX_BASE_URL = FIELD(cred, 'baseUrl');
   } else {
-    env.ANTHROPIC_BASE_URL = FIELD(cred, 'baseUrl').replace(/\/+$/, '');
+    // a backend saved before the /v1 fix still reaches <host>/v1/messages
+    env.ANTHROPIC_BASE_URL = normalizeGatewayBaseUrl(FIELD(cred, 'baseUrl')).url;
     const token = FIELD(cred, 'authToken');
-    if (token) {
-      if (FIELD(cred, 'authStyle') === 'x-api-key') env.ANTHROPIC_API_KEY = token;
-      else env.ANTHROPIC_AUTH_TOKEN = token;
-    }
+    if (token && FIELD(cred, 'authStyle') === 'x-api-key') env.ANTHROPIC_API_KEY = token;
+    else env.ANTHROPIC_AUTH_TOKEN = token || GATEWAY_NO_TOKEN;
     // A gateway in front of a non-Anthropic model rejects pre-release `anthropic-beta` headers and the fields that pair with them.
     env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = '1';
   }

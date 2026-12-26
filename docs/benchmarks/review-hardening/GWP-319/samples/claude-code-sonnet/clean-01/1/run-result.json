@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "aa291caf842cb1ba61818e9ea8810ad11a87670f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 16137,
+  "summary": "Adds GBP to the Currency union and symbol map with a test; the change is small and consistent with the existing code.",
+  "findings": [],
+  "changedLines": 10,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 635,
+    "cacheReadTokens": 94304,
+    "cacheWriteTokens": 12517,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.06586439999999999
+  }
+}

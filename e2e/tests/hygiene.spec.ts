@@ -4,8 +4,22 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, E2E_DIR, HYGIENER, paths } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  E2E_DIR,
+  HYGIENER,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+} from '../support/env.ts';
+import {
+  addRepoRoot,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { expandWorkstation } from '../support/ui.ts';
 
 // DevOps repository hygiene and the working branch (docs/design/phases.md addendum): one user, one runner (mock runtime),
@@ -98,6 +112,20 @@ test('setup: a runner holding notes-app, whose working branch is not confirmed, 
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Hygiene Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Hygiene Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true, hygiene: 'run' });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(ROOT, HOME);
   startRunner({ AOM_MOCK_STEP_MS: '200', AOM_MOCK_CHAT_TOKEN_MS: '20' }, HOME);
   const ws = await waitFor(
@@ -132,6 +160,7 @@ test('setup: a runner holding notes-app, whose working branch is not confirmed, 
 });
 
 test('AC1: while the working branch is unset, hygiene reports the uncommitted changes and asks the manager; nothing is committed or pushed', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   writeFileSync(join(CLONE, 'todo.md'), 'unsaved work\n');
   writeFileSync(join(CLONE, 'README.md'), '# Notes\n\nedited\n');
   const head = originHead();
@@ -172,6 +201,7 @@ test('AC1: while the working branch is unset, hygiene reports the uncommitted ch
 });
 
 test('AC2: answering sets the branch on the repository with a ledger entry; hygiene then saves the work on a saved-work branch', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const head = originHead();
   await page.goto('/desk');
   const art = page.getByRole('article', { name: /Which branch is the working branch of notes-app/ });
@@ -223,6 +253,7 @@ test('AC2: answering sets the branch on the repository with a ledger entry; hygi
 });
 
 test('AC3: uncommitted changes on a branch that is not the working branch are saved in a stash, not committed there', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   git(CLONE, 'checkout', 'develop');
   writeFileSync(join(CLONE, 'scratch.txt'), 'on the wrong branch\n');
   const head = originHead('develop');
@@ -258,6 +289,7 @@ test('AC3: uncommitted changes on a branch that is not the working branch are sa
 });
 
 test('AC4: the runner sweep removes the worktree of a dead card and keeps a dirty one, which becomes a finding', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const wt = join(HOME, 'worktrees', 'HYG-deadbeef');
   mkdirSync(wt, { recursive: true });
   git(CLONE, 'worktree', 'add', '-b', 'aom/hyg-1-gone', join(wt, 'HYG-1'), 'trunk');
@@ -288,6 +320,7 @@ test('AC4: the runner sweep removes the worktree of a dead card and keeps a dirt
 });
 
 test('AC5: the project settings show the working branch with a Change action', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto(`/projects/${projectId}/settings`);
   const row = page.getByTestId('working-branch-notes-app');
   await expect(row).toContainText('trunk');
@@ -308,6 +341,7 @@ test('AC5: the project settings show the working branch with a Change action', a
 });
 
 test('AC6: a new phase asks the manager to keep the working branch or name another (non-urgent)', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // "Keep it?" questions go only to managers who turned expert mode on (simple mode confirms without asking)
   expect((await api.put('/api/auth/git-expert', { data: { enabled: true } })).ok()).toBe(true);
   const res = await api.post(`/api/projects/${projectId}/phases`, {

@@ -76,6 +76,26 @@ describe('runCiJobs', () => {
     expect(r[1]?.failingStep).toBeNull();
   });
 
+  it('records the test files a step log shows as per-file results, and marks a log it could not read', async () => {
+    const i = input([
+      job('tests', [
+        [
+          'Test',
+          "printf ' ✓ test/a.test.ts (3 tests) 5ms\\n ↓ test/b.test.ts (2 tests | 2 skipped)\\n Test Files  2 passed (2)\\n'",
+        ],
+      ]),
+      job('plain', [['Build', 'echo building']]),
+    ]);
+    const r = await runCiJobs(i);
+    expect(r[0]?.testFiles?.map((f) => [f.path, f.status])).toEqual([
+      ['test/a.test.ts', 'passed'],
+      ['test/b.test.ts', 'skipped'],
+    ]);
+    expect(r[0]?.testFilesComplete).toBe(true);
+    expect(r[1]?.testFiles).toBeUndefined();
+    expect(r[1]?.testFilesComplete).toBeUndefined();
+  });
+
   it('stops a job at the failing step, names it, and still runs the next job', async () => {
     const i = input([
       job('test', [

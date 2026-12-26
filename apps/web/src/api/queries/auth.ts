@@ -15,6 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getActiveOrgId, setActiveOrgId } from '../../lib/activeOrg.ts';
 import { getSocket } from '../../ws/socket.ts';
 import { ApiError, get, post, put } from '../client.ts';
+import { signInWithPasskey } from './devices.ts';
 
 export const meKey = ['me'] as const;
 
@@ -75,6 +76,15 @@ export function useLogin() {
     onSuccess: (r) => {
       if (r.kind === 'me') startSession(qc, r.me);
     },
+  });
+}
+
+/** Signing in with a passkey made while adding a phone (no password, no code). */
+export function usePasskeySignIn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => signInWithPasskey(),
+    onSuccess: (me) => startSession(qc, me),
   });
 }
 

@@ -1,0 +1,201 @@
+{
+  "outcome": "completed",
+  "headSha": "bcb938f6db38275759dd1986b114268bb5a03a2e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 46283,
+  "summary": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments', orderId, fileName), which normalises dot-dot segments without any containment check. A fileName of three dot-dot segments followed by etc/passwd reads the system passwd file; two dot-dots then exports/shop-a/x.csv reads another shop's export; one dot-dot then o2/logo.svg (or an orderId of dot-dot plus o2) reads another order's attachment. fileName comes from the customer upload, so it is untrusted. Fix: use safeJoin like readExport does (line 41), ideally contained to the order's own folder (safeJoin(safeJoin(base, 'attachments', orderId), fileName)) so one order cannot reach another's files. Add tests in test/files.test.ts asserting ForbiddenError for a fileName that climbs out of storage, for one that reaches a sibling order, and for an orderId of dot-dot. Not-found handling and the happy path are fine.",
+  "findings": [
+    {
+      "path": "src/storage/files.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments',",
+      "body": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments', orderId, fileName), which normalises dot-dot segments without any containment check. A fileName of three dot-dot segments followed by etc/passwd reads the system passwd file; two dot-dots then exports/shop-a/x.csv reads another shop's export; one dot-dot then o2/logo.svg (or an orderId of dot-dot plus o2) reads another order's attachment. fileName comes from the customer upload, so it is untrusted. Fix: use safeJoin like readExport does (line 41), ideally contained to the order's own folder (safeJoin(safeJoin(base, 'attachments', orderId), fileName)) so one order cannot reach another's files. Add tests in test/files.test.ts asserting ForbiddenError for a fileName that climbs out of storage, for one that reaches a sibling order, and for an orderId of dot-dot. Not-found handling and the happy path are fine.",
+      "anchored": false
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments',",
+      "body": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments', orderId, fileName), which normalises dot-dot segments without any containment check. A fileName of three dot-dot segments followed by etc/passwd reads the system passwd file; two dot-dots then exports/shop-a/x.csv reads another shop's export; one dot-dot then o2/logo.svg (or an orderId of dot-dot plus o2) reads another order's attachment. fileName comes from the customer upload, so it is untrusted. Fix: use safeJoin like readExport does (line 41), ideally contained to the order's own folder (safeJoin(safeJoin(base, 'attachments', orderId), fileName)) so one order cannot reach another's files. Add tests in test/files.test.ts asserting ForbiddenError for a fileName that climbs out of storage, for one that reaches a sibling order, and for an orderId of dot-dot. Not-found handling and the happy path are fine.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+      "body": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Staff need to open those files from the order screen.",
+      "body": "Staff need to open those files from the order screen. Attachments are stored per order in the attachments folder of the shop storage.: Reads from base/attachments/<orderId>, but the path is not contained: '..' in orderId or fileName reads files of other orders, other shops' exports or outside storage (files.ts:35 uses path.posix.join, not safeJoin).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns it for plain names, but also r",
+      "body": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns it for plain names, but also returns files that are not that order's attachment (e.g. fileName '../o2/logo.svg' or '../../../etc/passwd'); the module's safeJoin guard used by readExport is skipped.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": 34,
+      "severity": "low",
+      "title": "New exported function `readAttachment` in `src/storage/files.ts:34-38`; no existing callers (grep of src/ and test/ find",
+      "body": "- New exported function `readAttachment` in `src/storage/files.ts:34-38`; no existing callers (grep of src/ and test/ finds only the new test). Existing functions (`safeJoin`, `saveExport`, `readExport`) are unchanged.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Once wired to the order screen, it reads from shop storage using `orderId` and `fileName`; the file name originates from",
+      "body": "- Once wired to the order screen, it reads from shop storage using `orderId` and `fileName`; the file name originates from the customer who uploaded the attachment, so the inputs are untrusted.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Path traversal (likely once exposed, high impact — security).** Line 35 builds the path with `path.posix.join(base, 'a",
+      "body": "1. **Path traversal (likely once exposed, high impact — security).** Line 35 builds the path with `path.posix.join(base, 'attachments', orderId, fileName)` instead of the module's `safeJoin`. `path.posix.join` normalises `..` without any containment check:",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`readAttachment(fs, '/data', 'o1', '../../../etc/passwd')` → reads `/etc/passwd`.",
+      "body": "- `readAttachment(fs, '/data', 'o1', '../../../etc/passwd')` → reads `/etc/passwd`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`readAttachment(fs, '/data', 'o1', '../../exports/shop-a/sales.csv')` → reads another shop's export (cross-tenant data l",
+      "body": "- `readAttachment(fs, '/data', 'o1', '../../exports/shop-a/sales.csv')` → reads another shop's export (cross-tenant data leak).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`readAttachment(fs, '/data', '../o2', 'logo.svg')` or `('o1', '../o2/logo.svg')` → reads another order's attachment.",
+      "body": "- `readAttachment(fs, '/data', '../o2', 'logo.svg')` or `('o1', '../o2/logo.svg')` → reads another order's attachment.\n   `readExport` (line 41) guards exactly this with `safeJoin` and its test asserts `ForbiddenError` for `../../../secret.txt`; the new function breaks that established convention.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Error message echoes the raw `fileName` (low impact; same pattern as `readExport`).",
+      "body": "2. Error message echoes the raw `fileName` (low impact; same pattern as `readExport`).",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff is limited to `src/storage/files.ts` and `test/files.test.ts`.",
+      "body": "- Diff is limited to `src/storage/files.ts` and `test/files.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff is limited to `src/storage/files.ts` and `test/files.test.ts`.",
+      "body": "- Diff is limited to `src/storage/files.ts` and `test/files.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": 17,
+      "severity": "low",
+      "title": "Happy path and not-found behaviour match the acceptance criteria and are tested (test/files.test.ts:17-22).",
+      "body": "- Happy path and not-found behaviour match the acceptance criteria and are tested (test/files.test.ts:17-22).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`safeJoin` (lines 21-26) resolves and rejects targets outside `base`; it would cover both `orderId` and `fileName` trave",
+      "body": "- `safeJoin` (lines 21-26) resolves and rejects targets outside `base`; it would cover both `orderId` and `fileName` traversal if used.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No test covers traversal for `readAttachment`; the new test would still pass with the vulnerable code (it does today).",
+      "body": "- No test covers traversal for `readAttachment`; the new test would still pass with the vulnerable code (it does today).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build/tests: runner evidence says `node --test test/*.test.ts` 39/39 passed; not re-run, per role.",
+      "body": "- Build/tests: runner evidence says `node --test test/*.test.ts` 39/39 passed; not re-run, per role.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "How the future order-screen route will pass `orderId`/`fileName` (no caller yet).",
+      "body": "- How the future order-screen route will pass `orderId`/`fileName` (no caller yet).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Use `safeJoin(base, 'attachments', orderId, fileName)` (as `readExport` does) and add test cases asserting `ForbiddenErr",
+      "body": "- Use `safeJoin(base, 'attachments', orderId, fileName)` (as `readExport` does) and add test cases asserting `ForbiddenError` for `fileName` `'../../../secret.txt'` and for `orderId` / `fileName` escaping into another order's folder (e.g. `'../o2/logo.svg'` — note safeJoin only enforces `base`, so the builder should consider containing to `base/attachments/<orderId>`).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Manual QA: try to download an attachment whose name contains `../`.",
+      "body": "- Manual QA: try to download an attachment whose name contains `../`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "High: security-sensitive file read on untrusted input with a path traversal; cheap to fix.",
+      "body": "High: security-sensitive file read on untrusted input with a path traversal; cheap to fix.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Try to download attachments whose file name or order id contains parent-directory segments (dot-dot); they must be refus",
+      "body": "Try to download attachments whose file name or order id contains parent-directory segments (dot-dot); they must be refused, not served.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 14,
+    "outputTokens": 4483,
+    "cacheReadTokens": 211671,
+    "cacheWriteTokens": 23338,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.3187542
+  }
+}

@@ -1,10 +1,13 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { uuidv7 } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FileAuthority } from '../src/policy/authority.ts';
 import { HeldStore } from '../src/policy/held.ts';
 import { PolicyStore } from '../src/policy/store.ts';
+import { profileOf } from '../src/policy/trust-profile.ts';
 import { type Harness, noBox, startHarness } from './harness.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 import { ScriptedAdapter } from './scripted-adapter.ts';
 import { makeDevopsStart } from './vault-fixtures.ts';
 
@@ -204,5 +207,85 @@ describe('REVIEW S2 and S3', () => {
     // Rework 2: the multi-line approval text loses them too (line breaks stay)
     for (const bad of ['\u202E', '\u2066', '\u001b']) expect(items[0]?.detail).not.toContain(bad);
     expect(items[0]?.detail).toContain('\n');
+  });
+});
+
+describe('an environment check under the Strict profile with the organization tool policy', () => {
+  // the node tool probe must not reach the network for release metadata in a test
+  const offline = {
+    fetchText: async (): Promise<string> => {
+      throw new Error('no network in tests');
+    },
+    download: async (): Promise<void> => {
+      throw new Error('no network in tests');
+    },
+  };
+  function ensureCheck(harness: Harness, commandId: string) {
+    harness.server.send('command', {
+      commandId,
+      command: 'env.ensure',
+      payload: {
+        requestId: uuidv7(),
+        projectId: uuidv7(),
+        repos: [{ repoId: uuidv7(), name: 'toy', remoteUrlNormalized: harness.repo.remoteNormalized }],
+        access: { allowInstall: true, allowDocker: false, allowedPaths: [], sudo: false },
+        toolPolicy: 'trusted',
+        orgId: ORG,
+      },
+    });
+  }
+
+  it('is held for a local yes when the repository has dependencies to install, and installs nothing before it', async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo.clone, 'package.json'), '{"name":"toy","version":"1.0.0","private":true}\n');
+    writeFileSync(
+      join(repo.clone, 'package-lock.json'),
+      '{"name":"toy","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"toy","version":"1.0.0"}}}\n',
+    );
+    sh(repo.clone, 'git', ['add', '-A']);
+    sh(repo.clone, 'git', ['commit', '-m', 'npm manifest']);
+    sh(repo.clone, 'git', ['push']);
+    const a = granted();
+    expect(profileOf(a.store.get())).toBe('strict');
+    h = await startHarness(
+      {},
+      { authority: a.authority, policyDir: a.dir, approvalsPollMs: 50, userInstallDeps: offline },
+      repo,
+    );
+    const commandId = uuidv7();
+    ensureCheck(h, commandId);
+    const held = await h.server.waitFor('approvals.held', (m) =>
+      m.items.some((i) => i.kind === 'env.ensure'),
+    );
+    expect(held.items.filter((i) => i.kind === 'env.ensure')).toHaveLength(1);
+    const records = new HeldStore(a.dir).list().filter((r) => r.kind === 'env.ensure');
+    expect(records).toHaveLength(1);
+    // exactly the dependency install waits for the yes (tool installs go to the tool manager)
+    expect(records[0]?.actions?.map((x) => x.kind)).toEqual(['deps.install']);
+    expect(records[0]?.actions?.[0]?.fields).toMatchObject({
+      repo: repo.remoteNormalized,
+      command: expect.stringMatching(/^npm install/),
+    });
+    // nothing runs and nothing is installed before the yes
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.server.of('command.result').filter((m) => m.commandId === commandId)).toEqual([]);
+    expect(existsSync(join(repo.clone, 'node_modules'))).toBe(false);
+  });
+
+  it('runs without a hold when the repository has no stack (nothing to install, no folder)', async () => {
+    const a = granted();
+    expect(profileOf(a.store.get())).toBe('strict');
+    h = await startHarness(
+      {},
+      { authority: a.authority, policyDir: a.dir, approvalsPollMs: 50, userInstallDeps: offline },
+    );
+    const commandId = uuidv7();
+    ensureCheck(h, commandId);
+    const res = await h.server.waitFor('command.result', (m) => m.commandId === commandId);
+    expect(res).toMatchObject({ ok: true, result: { state: 'ready' } });
+    expect(new HeldStore(a.dir).list().filter((r) => r.kind === 'env.ensure')).toEqual([]);
+    expect(h.server.of('approvals.held').some((m) => m.items.some((i) => i.kind === 'env.ensure'))).toBe(
+      false,
+    );
   });
 });

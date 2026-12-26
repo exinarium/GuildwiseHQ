@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { PNPM_VERSION } from './pins.ts';
 import {
   chromiumBuildFor,
   detectPlaywright,
@@ -7,6 +8,7 @@ import {
   playwrightChromiumUserInstall,
   playwrightVersionFor,
 } from './playwright.ts';
+import { pnpmInstallVersion, pnpmMinVersion, pnpmRefusal, pnpmVulnerable } from './pnpm.ts';
 import {
   androidCmdlineUserInstall,
   bunUserInstall,
@@ -16,6 +18,7 @@ import {
   jdkUserInstall,
   mavenUserInstall,
   nodeUserInstall,
+  pnpmUserInstall,
   pythonUserInstall,
   rustUserInstall,
   uvToolUserInstall,
@@ -268,7 +271,7 @@ const node: StackSpec = {
   detect: (repo) => {
     if (!rootFile(repo, 'package.json')) return null;
     const params: Params = {};
-    let pkg: { packageManager?: string; engines?: { node?: string } } = {};
+    let pkg: { packageManager?: string; engines?: { node?: string }; scripts?: Record<string, unknown> } = {};
     try {
       pkg = JSON.parse(repo.read('package.json') ?? '{}');
     } catch {
@@ -285,7 +288,21 @@ const node: StackSpec = {
       params.nodeVersion = pin;
       params.nodeMajor = pin.split('.')[0];
     }
+    const build = pkg.scripts?.build;
+    if (typeof build === 'string' && build.trim()) params.buildScript = '1';
     return { id: 'node', name: 'Node.js', evidence: 'package.json', params };
+  },
+  build: (d) => {
+    if (!d.params.buildScript) return [];
+    const pm = d.params.pm ?? 'npm';
+    return [
+      {
+        name: `${pm} run build`,
+        cmd: pm,
+        args: ['run', 'build'],
+        after: ['node', ...(pm === 'npm' ? [] : [`node-${pm}`])],
+      },
+    ];
   },
   tools: (d) => ['node', ...(d.params.pm === 'npm' ? [] : [`node-${d.params.pm}`])],
   deps: (d) => {
@@ -305,6 +322,7 @@ const node: StackSpec = {
 const playwright: StackSpec = {
   id: 'playwright',
   name: 'Playwright (E2E)',
+  role: 'support',
   detect: detectPlaywright,
   tools: () => ['playwright-chromium'],
 };
@@ -369,6 +387,7 @@ const python: StackSpec = {
 const docker: StackSpec = {
   id: 'docker',
   name: 'Docker',
+  role: 'support',
   detect: (repo) => {
     const f = findFiles(
       repo,
@@ -741,7 +760,10 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         name: 'pnpm',
         after: ['node'],
         checks: () => [one('pnpm', ['--version'], VER)],
-        minVersion: (p) => p.pmVersion,
+        // GHSA-jg5c-8mvg-5wph: a vulnerable pin is raised, and a vulnerable pnpm found counts as missing
+        minVersion: (p) => pnpmMinVersion(p.pmVersion),
+        refuseVersion: (v) => (pnpmVulnerable(v) ? pnpmRefusal(v) : null),
+        // where the checked download has no build (Windows, pnpm before 11): npm, at a version that is not vulnerable
         recipes: (p, platform) => ({
           any: [
             {
@@ -751,12 +773,14 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
                 '-g',
                 '--prefix',
                 toolchainsRoot(),
-                p.pmVersion ? `pnpm@${p.pmVersion}` : 'pnpm',
+                `pnpm@${pnpmInstallVersion(p.pmVersion).version}`,
               ],
             },
           ],
         }),
-        manual: () => 'npm install -g pnpm (or corepack enable)',
+        userInstall: pnpmUserInstall,
+        versionPinned: true,
+        manual: () => `Install pnpm ${PNPM_VERSION} or newer (npm install -g pnpm@${PNPM_VERSION})`,
       },
       {
         id: 'node-yarn',

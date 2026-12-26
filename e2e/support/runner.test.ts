@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { killFakeServers } from './runner.ts';
+import { IN_AGENT_SESSION } from './env.ts';
+import {
+  approveHeld,
+  assertRunnerBuilt,
+  denyHeld,
+  grantDevops,
+  killFakeServers,
+  ownerSetupBeforeStart,
+  runnerPolicyDir,
+  writeOwnerPolicy,
+} from './runner.ts';
 
 const exited = (c: ChildProcess, ms: number): Promise<boolean> =>
   new Promise((resolve) => {
@@ -40,5 +50,46 @@ test('killFakeServers stops the web servers that serve a folder in the dir, noth
   } finally {
     for (const c of [inDir, elsewhere, reader]) c.kill('SIGKILL');
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('ownerSetupBeforeStart merges into the pre-start policy, twice the same, and refuses after the start', {
+  skip: IN_AGENT_SESSION,
+}, () => {
+  const home = join(mkdtempSync(join(tmpdir(), 'aom-e2e-unit-')), 'runner-x');
+  const dir = runnerPolicyDir(home);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'policy.json'), JSON.stringify({ version: 1, vaultRemotes: ['a'] }));
+  ownerSetupBeforeStart(home, { setupDone: true, hygiene: 'run' });
+  const first = readFileSync(join(dir, 'policy.json'), 'utf8');
+  assert.deepEqual(JSON.parse(first), { version: 1, vaultRemotes: ['a'], setupDone: true, hygiene: 'run' });
+  ownerSetupBeforeStart(home, { setupDone: true, hygiene: 'run' });
+  assert.equal(readFileSync(join(dir, 'policy.json'), 'utf8'), first);
+  writeFileSync(join(dir, 'policy.key'), 'k');
+  assert.throws(() => ownerSetupBeforeStart(home, { setupDone: true }), /started already/);
+  assert.equal(existsSync(join(dir, 'policy.json')), true);
+});
+
+// Runs only inside an agent session (builder and tester shifts): the variables are never set, cleared or faked here.
+test('the owner helpers refuse inside an agent session', { skip: !IN_AGENT_SESSION }, () => {
+  assert.throws(() => ownerSetupBeforeStart('/nonexistent/h', { setupDone: true }), /agent session/);
+  assert.throws(() => grantDevops('/nonexistent/h', { orgId: 'o', agentId: 'a' }), /agent session/);
+  assert.throws(() => approveHeld('/nonexistent/h', 'x'), /agent session/);
+  assert.throws(() => denyHeld('/nonexistent/h', 'x'), /agent session/);
+  assert.throws(() => writeOwnerPolicy('/nonexistent/h', {}), /agent session/);
+});
+
+test('assertRunnerBuilt names the missing runner build', () => {
+  assert.throws(
+    () => assertRunnerBuilt('/nonexistent/dist/aom-runner.mjs'),
+    /built runner is missing.*aom-runner\.mjs/,
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'aom-e2e-unit-'));
+  try {
+    const bin = join(dir, 'aom-runner.mjs');
+    writeFileSync(bin, '');
+    assert.doesNotThrow(() => assertRunnerBuilt(bin));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

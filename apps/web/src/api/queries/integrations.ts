@@ -1,6 +1,7 @@
 import {
   type IntegrationActionRequest,
   type IntegrationConnectRequest,
+  type IntegrationInstallRequest,
   type IntegrationRequestAccepted,
   type IntegrationRequestDto,
   type IntegrationSessionRequest,
@@ -93,6 +94,14 @@ export function useTestIntegration(workstationId: string) {
   return useMutation({
     mutationFn: (b: IntegrationActionRequest) =>
       post<IntegrationRequestAccepted>(`${base(workstationId)}/test`, b),
+  });
+}
+
+/** Installs a missing AI runtime (Claude Code or Codex) on the workstation; poll the request like any other. */
+export function useInstallRuntime(workstationId: string) {
+  return useMutation({
+    mutationFn: (b: IntegrationInstallRequest) =>
+      post<IntegrationRequestAccepted>(`${base(workstationId)}/install`, b),
   });
 }
 

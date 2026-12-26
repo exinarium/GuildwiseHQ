@@ -395,8 +395,8 @@ describe('the old Schedules address and the new name', () => {
     expect(await screen.findByText('landed on automations')).toBeInTheDocument();
   });
 
-  it('the sidebar says Automations and links to the new address', () => {
-    const items = buildNav({ projectKey: 'WEB', canManage: true }).sections.flatMap((s) => s.items);
+  it('Settings > More pages says Automations and links to the new address', () => {
+    const items = buildNav({ projectKey: 'WEB', canManage: true }).moved;
     const item = items.find((i) => i.id === 'schedules');
     expect(item).toMatchObject({ label: 'Automations', to: '/automations' });
   });

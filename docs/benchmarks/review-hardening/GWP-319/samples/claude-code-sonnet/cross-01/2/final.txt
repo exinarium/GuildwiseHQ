@@ -1,0 +1,6 @@
+I couldn't search the rest of the repo for other callers of `findBySku`. Bash failed in this sandbox, so this review covers only the diff and `src/api/handlers.ts`. I found no defects.
+
+The change is consistent with the code I read. The `handle` wrapper in `src/api/handlers.ts` already maps `NotFoundError` to a 404 and returns its message. `unitPrice` now gets the same not-found behavior through `findBySku`. Its error changes from a plain `Error`, which the handler would have turned into a 500, to a `NotFoundError`. The new test matches the handler's error body.
+
+===REVIEW-JSON===
+{"summary":"Makes Catalog.findBySku throw NotFoundError for unknown SKUs so the product endpoint returns 404 instead of 200 with a null product; unitPrice is simplified to rely on it. The change is consistent with the existing error-to-status mapping and has a test.","findings":[]}

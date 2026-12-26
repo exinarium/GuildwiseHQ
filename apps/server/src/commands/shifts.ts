@@ -10,7 +10,9 @@ import {
   checkEvidenceProblem,
   DEFAULT_OWNER_APPROVAL_POLICY,
   DESIGN_GATE_STAGE,
+  DESIGN_REVIEW_STAGE,
   DESK_SUBKIND,
+  type DesignApprovalReviewData,
   type DesignSizing,
   type DiffStats,
   type DigestData,
@@ -34,6 +36,7 @@ import {
   ownerApprovalSwitchesOf,
   parseTargetLine,
   pathListText,
+  REVIEW_STAGES,
   RequirementChecklistSchema,
   type RunnerToServerOf,
   requiredMissing,
@@ -48,13 +51,19 @@ import {
   streamId,
   type TestEvidence,
   UNLIMITED_SHIFTS,
+  UNREPORTED_REJECTION_LIMIT,
   unfinishedAcceptedNote,
   unfinishedOnly,
   unfinishedRefusalText,
+  VERDICT_HEAD_MISSING,
+  type VerdictKind,
+  verdictKindOf,
+  type WorkflowDefinition,
   WorkflowResolveError,
   workflowHasDesignGate,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { involvementLevelOf } from '../ceo/involvement.ts';
 import { applyCeoReport } from '../ceo/report.ts';
 import { endCeoShift, rejectionText } from '../ceo/shift.ts';
 import type { Ctx } from '../context.ts';
@@ -71,6 +80,13 @@ import { cardView, workflowView } from './cards.ts';
 import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { applyConsultReport, recordConsultationRefusal, recordConsultShiftMissed } from './consultations.ts';
+import {
+  applyDesignReview,
+  designHandoffEvents,
+  designHandoffRoute,
+  workflowHasDesignReview,
+} from './design-approval.ts';
 import { decideDesignGate, designGateMessage } from './design-gate.ts';
 import {
   checkedProposal,
@@ -86,11 +102,13 @@ import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { applyDevopsReport, endDevopsShift } from './devops.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
+import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import {
   handoffRefusalEvents,
+  passedAfterOverloadNote,
   runnerHasChecksPolicy,
   unfinishedRefusalEvent,
   unfinishedRefusals,
@@ -105,7 +123,9 @@ import { raiseQuestion } from './questions.ts';
 import { isRealConflict, rebaseConflictEvents, rebaseErrorText } from './rebase.ts';
 import { buildPublicationEvents } from './research.ts';
 import { mergeRisk, riskFields, type StoredRisk, withoutRisk } from './review-risk.ts';
-import { cardUsage, limitReached, stopLossBudget, stopLossEvents } from './stop-loss.ts';
+import { cardMissing } from './spec-card.ts';
+import { returnToSpecIn } from './spec-return.ts';
+import { cardUsage, limitReached, stopLossBudget, stopLossEvents, usageWithRejection } from './stop-loss.ts';
 import {
   endTestEnvironmentForShiftIn,
   endTestEnvironmentIn,
@@ -117,6 +137,16 @@ import {
   stageEnvironmentOf,
 } from './test-environments.ts';
 import { environmentNotReadyEvents, suiteOutcomeEvents, testFailedEvents } from './testing.ts';
+import {
+  classicBound,
+  POST_REVIEW_STAGES,
+  reviewCarry,
+  testCarry,
+  testerCommitCarry,
+  type VerdictCarry,
+  verdictLapse,
+  verdictLapsedEvents,
+} from './verdict-binding.ts';
 import { deliver, emptyRepoNoticeEvents, environmentRequestEvents } from './workstation-setup.ts';
 
 /** The refusal of a regression failure report without a target line on a regression-loop project (P4). */
@@ -131,6 +161,8 @@ export interface WsRef {
 export interface ReportResult {
   accepted: boolean;
   error?: string;
+  /** A stable reason code of a refusal (for example `verdict_head_missing`). */
+  code?: string;
   /** Shown to the agent on acceptance. */
   message?: string;
   /** Ledger entries that matched a question. */
@@ -247,6 +279,7 @@ export async function applyShiftReport(
   if (shift.status === 'ended') return { accepted: false, error: 'this shift has already ended' };
   if (shift.kind === 'devops') return applyDevopsReport(ctx, tx, ws, msg, shift);
   if (shift.kind === 'question') return applyQuestionReport(ctx, tx, ws, msg.report, shift);
+  if (shift.kind === 'consult') return applyConsultReport(ctx, tx, msg.report, shift);
   if (shift.kind === 'ba_task') return applyBaTaskReport(ctx, tx, ws, msg, shift);
   if (shift.kind === 'ceo') return applyCeoReport(ctx, tx, ws, msg, shift);
   if (shift.kind === 'release_prep') return applyReleasePrepReport(ctx, tx, msg, shift);
@@ -332,6 +365,14 @@ export async function applyShiftReport(
     throw err;
   }
   // The stage the card moves to must be enterable: refuse a report that would leave the next stage without what it needs.
+  if (outcome.kind === 'success' && stage.claimRole === 'planner') {
+    // The planner cannot write card fields: a card that lacks any goes back to the BA's specify step, once.
+    const lacking = await cardMissing(tx, card);
+    if (lacking.length) {
+      const r = await returnToSpecIn(ctx, tx, card, agent, { missing: lacking, note: report.note });
+      return { accepted: true, message: r.message };
+    }
+  }
   if (outcome.kind === 'success') {
     const next = getStage(wf.definition, resolved.toStage);
     const missing = next?.kind === 'agent' ? requiredMissing(cardView(card), next) : [];
@@ -353,10 +394,29 @@ export async function applyShiftReport(
     scope,
   });
 
+  // Every review or test verdict names the commit it is for: one without a head is refused (lean and classic).
+  const missingHead = verdictHeadMissing(
+    card,
+    verdictKindOf(wf.definition, card.stage, outcome.event),
+    msg.headSha,
+  );
+  if (missingHead) return { accepted: false, code: VERDICT_HEAD_MISSING, error: missingHead };
   // lean team: a review verdict is for the commit the build evidence is bound to; a verdict for another commit is refused.
   if (outcome.kind === 'success' && REVIEW_STAGES.has(card.stage) && card.build_evidence) {
     const problem = reviewShaProblem(card, shift);
     if (problem) return { accepted: false, error: problem };
+  }
+  // A verdict names the commit it was given for: the head the runner measured at the report must be the one read.
+  if (outcome.kind === 'success') {
+    const problem = verdictHeadProblem(card, shift, msg.headSha);
+    if (problem) return { accepted: false, error: problem };
+    // After the test: the review and test verdicts must still be for the card's head before it moves on.
+    const lapse = card.stage === 'docs' || card.stage === 'finalize' ? verdictLapse(card) : null;
+    if (lapse)
+      return {
+        accepted: false,
+        error: `the ${lapse.verdict} verdict is for ${lapse.boundSha.slice(0, 10)} but the card branch is at ${lapse.actualSha.slice(0, 10)}: the card cannot move on. Finish the shift; the card goes back to be ${lapse.verdict === 'review' ? 'reviewed' : 'tested'} again`,
+      };
   }
 
   // The pre-review does not rate the risk (the Opus review does): whatever risk call it sent (a reviewer covering the
@@ -372,6 +432,8 @@ export async function applyShiftReport(
   /** Events projected before the outcome (the design gate decision the reactor reads when the card enters the gate). */
   const beforeMain: AppendInput[] = [];
   let acceptMessage: string | undefined;
+  /** The outcome the card moves by when the server picks another one than reported (a design review's `to_ada`). */
+  let mainOutcome: { id: string; rework: boolean } | undefined;
   /** Refs of the unlanded dependencies when this design is held for the assumption review. */
   let holdDesign: string[] | undefined;
   /** The design's size estimate and verdict (a design, not an investigation-only card). */
@@ -532,6 +594,7 @@ export async function applyShiftReport(
           ...(card.stage === 'pre_review' ? {} : riskFields(payloadData)),
           approvalsSoFar: soFar,
           approvalsRequired: required,
+          ...withSha(verdictSha(card, shift)),
           toStage,
           ...(plan?.workflowVersionId ? { workflowVersionId: plan.workflowVersionId } : {}),
           ...(plan?.integrationTests !== undefined ? { integrationTests: plan.integrationTests } : {}),
@@ -571,14 +634,7 @@ export async function applyShiftReport(
       );
       if (limit) {
         followUps.push(
-          ...(await stopLossEvents(
-            ctx,
-            tx,
-            card,
-            limit,
-            { ...usage, reviewRounds: usage.reviewRounds + 1 },
-            budget,
-          )),
+          ...(await stopLossEvents(ctx, tx, card, limit, usageWithRejection(usage, card.stage), budget)),
         );
       } else {
         const builderId =
@@ -683,11 +739,32 @@ export async function applyShiftReport(
           testerAgentId: agent.id,
           evidence: payloadData as never,
           toStage: resolved.toStage,
+          ...withSha(testedSha(card, shift)),
+          ...(shaOrNull(msg.headSha) ? { headSha: shaOrNull(msg.headSha) as string } : {}),
         },
       });
       break;
     }
     case 'StageCompleted':
+      if (card.stage === DESIGN_REVIEW_STAGE) {
+        // code v9: another architect's design review (approve, send back with reasons; the 2nd send-back goes to Ada).
+        const applied = applyDesignReview({
+          card,
+          agent,
+          outcomeId: outcome.id,
+          data: payloadData as DesignApprovalReviewData,
+          note: report.note,
+          startSha: shaOrNull(shift.start_sha),
+          headSha: shaOrNull(msg.headSha),
+          mk,
+          level: await involvementLevelOf(tx, card.org_id),
+        });
+        if (!applied.ok) return { accepted: false, error: applied.error };
+        resolved = { ...resolved, toStage: applied.toStage };
+        mainOutcome = { id: applied.outcomeId, rework: applied.rework };
+        followUps.push(...applied.events);
+        acceptMessage = applied.message;
+      }
       if (isBriefWorkflowKey(wf.definition.key) && card.stage === BRIEF_STAGE_ID) {
         // A brief is checked before it is accepted: the cap, and only cards and rules of this organization.
         const problem = await checkBriefNote(tx, card, report.note);
@@ -704,7 +781,9 @@ export async function applyShiftReport(
         const inv = payloadData as InvestigationData;
         const pending = card.design_review?.state === 'waiting';
         const states = await dependencyStates(tx, cardId);
-        const unlanded = states.filter((d) => !d.landed);
+        // Only 'needs the code' dependencies count: an 'only the order' card's design goes straight on to Build (unless
+        // its workflow cannot build ahead, where 'only the order' acts as 'needs the code').
+        const unlanded = states.filter((d) => !d.landed && d.actsAs === 'code');
         // A design made before the dependencies landed (no card branch yet): its assumptions are recorded and the card
         // is held in the design stage until they land (backlog #80).
         const early =
@@ -860,6 +939,7 @@ export async function applyShiftReport(
         // Needs-split comes first: an over-budget design stops for the split question and does not enter the gate now,
         // but the decision is still recorded so "build it as designed" later goes through the gate when it applies.
         let gated = false;
+        let designRoute: 'owner' | 'architect' | 'ada' | undefined;
         const splitStop = designSize?.split === 'split' && !!designSize.proposal;
         if (
           !holdDesign &&
@@ -869,13 +949,22 @@ export async function applyShiftReport(
         ) {
           const gate = await decideDesignGate(tx, card, inv.summary ?? card.investigation?.summary);
           if (!splitStop) {
+            // code v9: with the switch "Design approval" at "Ada decides", another architect (or Ada) decides it first.
+            const route =
+              gate.required && workflowHasDesignReview(wf.definition)
+                ? await designHandoffRoute(tx, card, agent.id)
+                : null;
             resolved = resolveOutcome(
               wf.definition,
-              { ...workflowCard, designGate: gate.required },
+              { ...workflowCard, designGate: gate.required, designReview: route?.route === 'architect' },
               card.stage,
               outcome.id,
             );
-            if (resolved.toStage === DESIGN_GATE_STAGE) {
+            if (route) {
+              designRoute = route.route;
+              followUps.push(...designHandoffEvents(card, route, mk));
+            }
+            if (resolved.toStage === DESIGN_GATE_STAGE || resolved.toStage === DESIGN_REVIEW_STAGE) {
               // The owner's approval at the gate does not check Build's fields: check them now.
               const build = getStage(wf.definition, 'build');
               const missing = build ? requiredMissing(cardView(card), build) : [];
@@ -899,13 +988,17 @@ export async function applyShiftReport(
           ? 'Recorded. The card waits until its dependencies have landed; you review the assumptions then. Finish now.'
           : card.investigation_only
             ? 'Recorded. The BA records the result next. Finish now.'
-            : gated
-              ? testsOnly
-                ? "Recorded. The card waits at the design gate for the owner's approval; after it the tester works the build stage (tests-only). Finish now."
-                : "Recorded. The card waits at the design gate for the owner's approval. Finish now."
-              : testsOnly
-                ? 'Recorded. The card is tests-only: the tester works the build stage with your design. Finish now.'
-                : 'Recorded. The card goes to the builder with your design. Finish now.';
+            : gated && designRoute === 'architect'
+              ? 'Recorded. Another architect reviews your design next. Finish now.'
+              : gated && designRoute === 'ada'
+                ? 'Recorded. Ada decides the design at the design gate. Finish now.'
+                : gated
+                  ? testsOnly
+                    ? "Recorded. The card waits at the design gate for the owner's approval; after it the tester works the build stage (tests-only). Finish now."
+                    : "Recorded. The card waits at the design gate for the owner's approval. Finish now."
+                  : testsOnly
+                    ? 'Recorded. The card is tests-only: the tester works the build stage with your design. Finish now.'
+                    : 'Recorded. The card goes to the builder with your design. Finish now.';
         // Over budget (not held, the owner has not kept it as one card): the design is not handed on. The first time the
         // architect's needs-split question is raised; a card that already went to the BA once goes to the owner.
         if (!holdDesign && designSize?.split === 'split' && designSize.proposal) {
@@ -949,8 +1042,9 @@ export async function applyShiftReport(
                 cardId,
                 fromStage: card.stage,
                 toStage: resolved.toStage,
-                outcome: outcome.id,
-                ...(outcome.rework ? { rework: true } : {}),
+                outcome: mainOutcome?.id ?? outcome.id,
+                ...((mainOutcome ? mainOutcome.rework : outcome.rework) ? { rework: true } : {}),
+                ...mergeReviewedSha(card, shift, outcome.kind),
               },
             });
       if (outcome.effect === 'resume_parent' && card.parent_card_id) {
@@ -1000,6 +1094,7 @@ export async function applyShiftReport(
         action: payloadData.action,
         note: report.note,
         checklist: RequirementChecklistSchema.safeParse(payloadData.checklist).data,
+        now: ctx.clock.now(),
       });
       if (!fin.ok) return { accepted: false, error: fin.error };
       mains = fin.events;
@@ -1024,6 +1119,9 @@ export async function applyShiftReport(
       };
   }
 
+  // GWP-744: a check that timed out at first because the machine was overloaded and passed on its retry: the card says so
+  const overloadNote = outcome.kind === 'success' ? passedAfterOverloadNote(msg.checks ?? []) : null;
+  if (overloadNote) followUps.push(cardMessage(card, { kind: 'system' }, 'system', overloadNote));
   if (otherChecks) handoffData = { ...handoffData, handoffChecks: msg.checks };
 
   await ctx.store.append(
@@ -1062,12 +1160,11 @@ export async function applyShiftReport(
   // A stage that ran against the project's environment is over: stop it (kept for a while after a failure).
   if ((await stageEnvironmentOf(tx, card)) === 'project') {
     const nudge = await endTestEnvironmentIn(ctx, tx, card, outcome.kind === 'failure');
-    if (nudge) deliver(ctx, [nudge]);
+    // after the commit, or the runner may fetch its queue before the run.stop is visible
+    if (nudge) afterCommit(tx, () => deliver(ctx, [nudge]));
   }
   return { accepted: true, ...(acceptMessage ? { message: acceptMessage } : {}) };
 }
-
-const REVIEW_STAGES = new Set(['pre_review', 'review', 'merge_review']);
 
 /** Why a review verdict cannot be taken: the evidence, the branch and the commit the reviewer read must be one commit. */
 export function reviewShaProblem(card: Row, shift: Row): string | null {
@@ -1079,6 +1176,72 @@ export function reviewShaProblem(card: Row, shift: Row): string | null {
   const read = shift.start_sha as string | null;
   if (read && read !== head)
     return `you read commit ${read.slice(0, 10)} but the card branch is at ${head.slice(0, 10)} now: this verdict is not for the commit that will merge. Finish the shift without a verdict; the card is reviewed again`;
+  return null;
+}
+
+const SHA_RE = /^[0-9a-f]{7,64}$/;
+const shaOrNull = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null);
+const withSha = (sha: string | null): { sha?: string } => (sha ? { sha } : {});
+
+/**
+ * A merge review that approves a resolved merge makes the merge it read the reviewed commit (the earlier approvals stand
+ * for the card's own changes; the review of the resolution covers what the merge brought in). Every other completion
+ * leaves the reviewed commit as it is.
+ */
+export function mergeReviewedSha(card: Row, shift: Row, kind: string): { reviewedSha?: string } {
+  if (card.stage !== 'merge_review' || kind !== 'success') return {};
+  const sha = verdictSha(card, shift);
+  return sha ? { reviewedSha: sha } : {};
+}
+
+/** The commit a review verdict is for: the one the review shift started at (lean team), else the card's head. */
+export function verdictSha(card: Row, shift: Row): string | null {
+  return shaOrNull(shift.start_sha) ?? shaOrNull(card.head_sha);
+}
+
+/**
+ * The commit a test pass is for: the one the test shift started at, which the server observed and the review is bound
+ * to. Commits the tester made during the shift (spec edits) are not taken on the tester's word: the pass also records
+ * the head the runner measured at the report (`TestPassed.headSha`), and the next shift keeps the pass at exactly that
+ * commit when its changes since the start are tests and documents only (`testerCommitCarry`). A fresh pass therefore
+ * never lapses at the next gate just because the tester committed, while anyone else's later commit still lapses it.
+ */
+export function testedSha(card: Row, shift: Row): string | null {
+  return verdictSha(card, shift);
+}
+
+export { type VerdictKind, verdictKindOf };
+
+/** A review or test verdict must name the commit it is for: no head, no verdict (fail closed, never filled in here). */
+export function verdictHeadMissing(
+  card: Row,
+  kind: VerdictKind | null,
+  reported: string | undefined,
+): string | null {
+  if (!kind || shaOrNull(reported)) return null;
+  return `${VERDICT_HEAD_MISSING}: the ${kind} verdict for ${card.ref} arrived without the head commit it is for, so it is not recorded and ${card.ref} stays in ${card.stage}. Send the verdict again; the runner attaches the head of the card branch (if it keeps failing, update the runner on this workstation)`;
+}
+
+/**
+ * A review verdict is refused when the runner measured another head at the report than the review read (the branch
+ * moved during the review); a test pass is refused when the review it builds on is for another commit than the tests
+ * started at. A verdict without a reported head never gets here (`verdictHeadMissing` refuses it first); a card with no
+ * recorded head yet only skips the comparison.
+ */
+export function verdictHeadProblem(card: Row, shift: Row, reported: string | undefined): string | null {
+  if (!card.head_sha) return null;
+  const read = verdictSha(card, shift);
+  if (REVIEW_STAGES.has(card.stage)) {
+    const now = shaOrNull(reported);
+    if (now && read && now !== read)
+      return `the card branch moved during the review (you read ${read.slice(0, 10)}, it is at ${now.slice(0, 10)}): no verdict is recorded. Finish the shift without a verdict; the card is reviewed again`;
+    return null;
+  }
+  if (card.stage === 'test') {
+    const reviewed = shaOrNull(card.reviewed_sha);
+    if (reviewed && read && reviewed !== read)
+      return `the review is for ${reviewed.slice(0, 10)} but the tests started at ${read.slice(0, 10)}: the code changed after the review, so this test pass is not recorded. Finish the shift; the card goes back to Build`;
+  }
   return null;
 }
 
@@ -1266,10 +1429,57 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
         actor: runnerActor(ws.id),
         scope: card ? projectScope(card.org_id, card.project_id) : orgScope(s.org_id),
       },
-      ...(card && msg.worktree ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff) : []),
+      // Build ahead: the runner cut the card branch from its base card's reviewed commit (or verified it contains it).
+      ...(card && msg.worktree?.stackedOn ? await stackedEvents(tx, ws, card, msg.worktree.stackedOn) : []),
+      ...(card && msg.worktree
+        ? await leanHeadEvents(
+            tx,
+            ws,
+            card,
+            s,
+            msg.worktree,
+            msg.approvalDiff,
+            msg.verdictDiffs,
+            await classicBound(tx, card),
+          )
+        : []),
     ],
     { tx },
   );
+}
+
+/**
+ * Build ahead: `CardStacked` the first time a card's branch is confirmed on its base card's commit (the base card is
+ * named by its ref in the card's organization). A card that is already stacked on that card is not stacked again.
+ */
+export async function stackedEvents(
+  tx: Tx,
+  ws: WsRef,
+  card: Row,
+  stackedOn: { baseCardRef: string; baseSha: string },
+): Promise<AppendInput[]> {
+  const base = await one<{ id: string; stack_chain: string[] | null }>(
+    tx,
+    'SELECT id, stack_chain FROM cards WHERE org_id=$1 AND ref=$2 AND id <> $3',
+    [card.org_id, stackedOn.baseCardRef, card.id],
+  );
+  if (!base || card.stack_base_card_id) return [];
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'CardStacked',
+        payload: {
+          cardId: card.id,
+          baseCardId: base.id,
+          baseSha: stackedOn.baseSha,
+          chain: [base.id, ...(base.stack_chain ?? [])],
+        },
+      },
+      actor: runnerActor(ws.id),
+      scope: projectScope(card.org_id, card.project_id),
+    },
+  ];
 }
 
 /**
@@ -1277,7 +1487,9 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
  * and a builder's own commits move the head and are recorded (the evidence and the approvals follow a rebase and a
  * documentation commit). A review shift that finds the branch at another commit than the build evidence is not for the
  * commit that will merge: the card goes back to Build for fresh evidence and the shift is released (the runner stops it).
- * Only a card that already has a recorded head is looked at, so cards of the older workflows are never touched.
+ * Lean team: only a card that already has a recorded head is looked at. Classic workflows with verdicts (code v1 to v5 and
+ * variants on them, `classic`): a card with no recorded head yet is observed for the first time (no `from`), and its
+ * review and test verdicts are carried or lapsed by the same rules.
  */
 async function leanHeadEvents(
   tx: Tx,
@@ -1286,24 +1498,54 @@ async function leanHeadEvents(
   s: Row,
   wt: NonNullable<RunnerToServerOf<'shift.started'>['worktree']>,
   approvalDiff?: RunnerToServerOf<'shift.started'>['approvalDiff'],
+  verdictDiffs?: RunnerToServerOf<'shift.started'>['verdictDiffs'],
+  classic = false,
 ): Promise<AppendInput[]> {
   const known = card.head_sha as string | null;
-  if (!known || known === wt.headSha) return [];
+  if (known === wt.headSha) return [];
+  // lean team: nothing before the first recorded head. Classic: the first observation, of a real commit only.
+  if (!known && (!classic || !SHA_RE.test(wt.headSha))) return [];
   const scope = projectScope(card.org_id, card.project_id);
+  const e2eGlobs =
+    ((await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]))?.e2e_globs as
+      | string[]
+      | undefined) ?? [];
   // The owner's approval follows the changed paths, not the source: only tests, docs, changelog and what's-new keep it.
   const approvedSha = card.owner_approved_sha as string | null;
   const carry =
     card.owner_approval_required === true && approvedSha && approvedSha !== wt.headSha
-      ? approvalCarry({
-          approvedSha,
-          headSha: wt.headSha,
-          diff: approvalDiff,
-          e2eGlobs:
-            ((await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]))?.e2e_globs as
-              | string[]
-              | undefined) ?? [],
-        })
+      ? approvalCarry({ approvedSha, headSha: wt.headSha, diff: approvalDiff, e2eGlobs })
       : undefined;
+  // The review and test verdicts follow the changed paths too: code lapses the review, a test change the test pass.
+  const diffFrom = (from: string) => verdictDiffs?.find((d) => d.from === from);
+  const reviewedSha = card.reviewed_sha as string | null;
+  const review =
+    reviewedSha && reviewedSha !== wt.headSha
+      ? reviewCarry({ reviewedSha, headSha: wt.headSha, diff: diffFrom(reviewedSha), e2eGlobs })
+      : undefined;
+  const testedSha = card.tested_sha as string | null;
+  const test =
+    testedSha && testedSha !== wt.headSha
+      ? testerCommitCarry(
+          testCarry({ testedSha, headSha: wt.headSha, diff: diffFrom(testedSha), e2eGlobs }),
+          {
+            testedHeadSha: card.tested_head_sha as string | null,
+            headSha: wt.headSha,
+            diff: diffFrom(testedSha),
+            e2eGlobs,
+          },
+        )
+      : undefined;
+  const testerCommit = !!test?.kept && !!testedSha && card.tested_head_sha === wt.headSha;
+  const wire = (c: VerdictCarry) =>
+    c.kept
+      ? { kept: true, from: c.from, paths: c.paths.slice(0, 50), pathCount: c.paths.length }
+      : {
+          kept: false,
+          from: c.from,
+          codePaths: c.codePaths.slice(0, 50),
+          ...(c.reason ? { reason: c.reason } : {}),
+        };
   const observed = (source: 'rebase' | 'docs' | 'bugfix' | 'shift_start' | 'conflict'): AppendInput[] => [
     {
       streamId: streamId.card(card.id),
@@ -1313,7 +1555,9 @@ async function leanHeadEvents(
           cardId: card.id,
           sha: wt.headSha,
           source,
-          from: known,
+          ...(known ? { from: known } : {}),
+          ...(review ? { review: wire(review) } : {}),
+          ...(test ? { test: wire(test) } : {}),
           ...(carry
             ? {
                 ownerApproval: carry.kept
@@ -1348,11 +1592,58 @@ async function leanHeadEvents(
           ),
         ]
       : []),
+    ...(testerCommit && test?.kept
+      ? [
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            `Test pass kept at ${wt.headSha.slice(0, 10)}: the passing test shift reported this commit and only tests/docs changed since ${test.from.slice(0, 8)}: ${pathListText(test.paths)}`,
+          ),
+        ]
+      : []),
+    ...(review?.kept && (!test || test.kept) && !testerCommit
+      ? [
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            review.paths.length > 0
+              ? `${test ? 'Review and test verdicts' : 'Review verdict'} kept: only ${test ? 'docs' : 'tests/docs'} changed since ${review.from.slice(0, 8)}: ${pathListText(review.paths)}`
+              : `${test ? 'Review and test verdicts' : 'Review verdict'} kept: no file changed since ${review.from.slice(0, 8)} (the commit was rewritten)`,
+          ),
+        ]
+      : []),
   ];
+  // After the review: code changed since the reviewed commit sends the card back to Build, a test change since the
+  // tested commit back to be tested. The head move is recorded first, with the decision.
+  if (!REVIEW_STAGES.has(card.stage) && POST_REVIEW_STAGES.has(card.stage)) {
+    const lapsed =
+      review && !review.kept
+        ? { verdict: 'review' as const, cause: review }
+        : test && !test.kept && card.stage !== 'test'
+          ? { verdict: 'test' as const, cause: test }
+          : undefined;
+    if (lapsed && !lapsed.cause.kept)
+      return [
+        ...observed(wt.rebased ? 'rebase' : card.stage === 'docs' ? 'docs' : 'bugfix'),
+        ...(await verdictLapsedEvents(
+          tx,
+          card,
+          { verdict: lapsed.verdict, boundSha: lapsed.cause.from, actualSha: wt.headSha },
+          {
+            codePaths: lapsed.cause.codePaths,
+            ...(lapsed.cause.reason ? { reason: lapsed.cause.reason } : {}),
+          },
+        )),
+        ...(await releaseClaimEvents(tx, card, 'runner_rejected', null, 'rejected')),
+      ];
+  }
   if (wt.rebased) return observed('rebase');
   // A merge review reads the commit DevOps resolved a conflict to: the branch moved on purpose, the approvals follow.
   if (card.stage === 'merge_review') return observed('conflict');
-  if (REVIEW_STAGES.has(card.stage) && card.build_evidence) {
+  // Never with no recorded head: only lean team cards have build evidence, and they always have a head by now.
+  if (REVIEW_STAGES.has(card.stage) && card.build_evidence && known) {
     const text = `The review of ${card.ref} found the card branch at ${wt.headSha.slice(0, 10)} but the build evidence is for ${known.slice(0, 10)}: the code changed after the builder's evidence. The card goes back to Build; the builder runs the build and the unit tests again and hands off.`;
     return [
       {
@@ -1566,12 +1857,18 @@ async function appIdentityFailedNotice(tx: Tx, card: Row, detail: string): Promi
   });
 }
 
+/** Workstations the rejection queued runner commands for: the handler delivers to them after the commit. */
+export interface ShiftRejectedResult {
+  deliverTo: string[];
+}
+
 export async function applyShiftRejected(
   ctx: Ctx,
   tx: Tx,
   ws: WsRef,
   msg: RunnerToServerOf<'shift.rejected'>,
-) {
+): Promise<ShiftRejectedResult | undefined> {
+  const deliverTo = new Set<string>();
   const s = await one(tx, 'SELECT * FROM shifts WHERE id=$1 AND workstation_id=$2', [msg.shiftId, ws.id]);
   // The person at the computer denied a held DevOps request (`guildwise-runner devops deny`): the same state as a web
   // cancel, also when the server had already ended that shift (re-queued between shifts).
@@ -1632,10 +1929,13 @@ export async function applyShiftRejected(
           ctx.services.runners.get(ws.id)?.pushesDevopsState === true,
         )
       : undefined;
+    // GWP-562: refused for the DevOps runtime: the request is closed with the reason (a park keeps priority)
+    const refusedWhy = block ? null : runtimeRefusalOf(msg);
     await ctx.store.append(
       await endDevopsShift(tx, s, 'rejected', {
         finalText: msg.detail,
         ...(park ? { parkedMessage: park.first ? park.text : '' } : {}),
+        ...(refusedWhy ? { runtimeRefused: { runtime: String(s.runtime ?? ''), why: refusedWhy } } : {}),
         ...(msg.refusedLocally ? { refusedLocally: true } : {}),
         // T9: a usage limit or an expired login still reports what the card worktree check could not revert
         ...(msg.guardViolations?.length ? { guardViolations: msg.guardViolations } : {}),
@@ -1646,6 +1946,19 @@ export async function applyShiftRejected(
   }
   if (s.kind === 'question') {
     await ctx.store.append(endQuestionShift(s, 'rejected'), { tx });
+    return;
+  }
+  if (s.kind === 'consult') {
+    await ctx.store.append(endQuestionShift(s, 'rejected'), { tx });
+    if (s.consultation_id) {
+      await recordConsultationRefusal(ctx, tx, {
+        consultationId: s.consultation_id,
+        shiftId: s.id,
+        rule: 'guard',
+        detail: `the runner refused the consult shift: ${msg.reason}${msg.detail ? ` (${msg.detail})` : ''}`,
+      });
+      await recordConsultShiftMissed(ctx, tx, s.consultation_id, s.id);
+    }
     return;
   }
   if (s.kind === 'ba_task') {
@@ -1693,14 +2006,18 @@ export async function applyShiftRejected(
       )),
     );
   } else if (msg.reason === 'environment_not_ready' && msg.environment) {
-    extra.push(
-      ...(['run_plan_missing', 'run_failed', 'target_unreachable'].includes(msg.environment.problem)
-        ? await runProblemEvents(ctx, tx, card, msg.environment)
-        : await environmentNotReadyEvents(ctx, tx, ws, card, msg.environment)),
-    );
+    if (['run_plan_missing', 'run_failed', 'target_unreachable'].includes(msg.environment.problem)) {
+      const run = await runProblemEvents(ctx, tx, card, msg.environment);
+      extra.push(...run.events);
+      for (const id of run.workstationIds) deliverTo.add(id);
+    } else extra.push(...(await environmentNotReadyEvents(ctx, tx, ws, card, msg.environment)));
   }
   let rejection: { reason: string; detail: string; kind?: 'branch'; repoId?: string } | undefined;
-  if (msg.reason === 'worktree_failed' && msg.branchProblem && card.repo_id) {
+  // A capacity limit doing its work is no fault: no back-off, no streak toward the card's Desk item.
+  const atLimit = rejectionLimitOf(msg, ctx.services.runners.get(ws.id)?.namesRejectLimits === true);
+  if (atLimit) {
+    // Parked and retried as before: only the storm counting differs.
+  } else if (msg.reason === 'worktree_failed' && msg.branchProblem && card.repo_id) {
     const branch = await branchProblemEvents(ctx, tx, card, msg.branchProblem, ws.id);
     extra.push(...branch.events);
     rejection = branch.rejection;
@@ -1755,10 +2072,29 @@ export async function applyShiftRejected(
                   : `Shift rejected by the runner (${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}); the card is back in the queue.`;
   const released = await releaseClaimEvents(tx, card, 'runner_rejected', text, 'rejected', extra, rejection);
   // The reason is stored on the shift itself (measurement): what the runner said, not only that it said no.
+  // The structured code next to it: detectors and reports read the code, never the free text.
   for (const ev of released)
-    if (ev.event.type === 'ShiftEnded' && ev.event.payload.shiftId === s.id)
+    if (ev.event.type === 'ShiftEnded' && ev.event.payload.shiftId === s.id) {
       ev.event.payload.rejectionReason = `${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}`.slice(0, 600);
+      ev.event.payload.rejectionCode = msg.reason;
+      if (atLimit) ev.event.payload.rejectionLimit = atLimit;
+    }
   await ctx.store.append(released, { tx });
+  return deliverTo.size ? { deliverTo: [...deliverTo] } : undefined;
+}
+
+/**
+ * Which capacity limit turned the shift away, from the structured fields only (never the text); null when the refusal
+ * is not a limit. A busy from a runner that does not name its limits keeps today's exemption: with its capacity it is
+ * the shift limit, without it 'unreported'.
+ */
+export function rejectionLimitOf(
+  msg: { reason: string; atLimit?: string | undefined; capacity?: unknown },
+  runnerNamesLimits: boolean,
+): string | null {
+  if (msg.atLimit) return msg.atLimit;
+  if (msg.reason !== 'busy' || runnerNamesLimits) return null;
+  return msg.capacity ? 'shifts' : UNREPORTED_REJECTION_LIMIT;
 }
 
 /**
@@ -1997,6 +2333,30 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
       }),
       { tx },
     );
+    return;
+  }
+  if (s.kind === 'consult') {
+    await ctx.store.append(
+      endQuestionShift(s, msg.outcome, {
+        durationMs: msg.durationMs,
+        usage: msg.usage,
+        exitCode: msg.exitCode,
+        guardViolations: msg.guardViolations,
+      }),
+      { tx },
+    );
+    if (s.consultation_id) {
+      // Every guard finding of the read-only checkout (a written file, a moved ref) is kept on the consultation.
+      for (const v of msg.guardViolations ?? [])
+        await recordConsultationRefusal(ctx, tx, {
+          consultationId: s.consultation_id,
+          shiftId: s.id,
+          rule: 'guard',
+          detail: `${v.rule}: ${v.detail}`,
+        });
+      // A shift that ends without its report uses a round (the state machine ends it at the limit).
+      await recordConsultShiftMissed(ctx, tx, s.consultation_id, s.id);
+    }
     return;
   }
   const events: AppendInput[] = [];

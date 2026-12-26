@@ -32,8 +32,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
+const crypto = require('node:crypto');
 const readline = require('node:readline');
 const util = require('node:util');
+const os = require('node:os');
 
 const ADMIN_DIR = '/usr/local/lib/guildwise';
 const NODE_DIR = `${ADMIN_DIR}/node`;
@@ -99,6 +101,8 @@ function instanceLayout(name) {
       user: RUNNER_USER,
       service: 'guildwise-runner',
       systemdUnit: SYSTEMD_UNIT,
+      mergeCheckService: 'guildwise-runner-merge-check',
+      mergeCheckUnit: '/etc/systemd/system/guildwise-runner-merge-check.service',
       launchdLabel: LAUNCHD_LABEL,
       launchdPlist: LAUNCHD_PLIST,
       macHome: MAC_HOME,
@@ -132,6 +136,8 @@ function instanceLayout(name) {
     user,
     service: user,
     systemdUnit: `/etc/systemd/system/${user}.service`,
+    mergeCheckService: `${user}-merge-check`,
+    mergeCheckUnit: `/etc/systemd/system/${user}-merge-check.service`,
     launchdLabel: `${LAUNCHD_LABEL}.${name}`,
     launchdPlist: `/Library/LaunchDaemons/${LAUNCHD_LABEL}.${name}.plist`,
     macHome: `/var/${user}`,
@@ -608,6 +614,79 @@ function unitText(u, runnerRoot, caFile = null, L = DEFAULT_LAYOUT, noNewPrivile
   ].join('\n');
 }
 
+const CPU_QUOTA_RE = /^[1-9][0-9]{1,5}%$/;
+const MEMORY_MAX_RE = /^[1-9][0-9]{0,8}[MG]$/;
+
+/**
+ * The totals of the merge-check unit: `--merge-check-cpu` (a CPUQuota such as `400%`, default half the cores, at least
+ * one core) and `--merge-check-memory` (a MemoryMax such as `8G`, default a quarter of the RAM, at least 4G). Root sets
+ * them; the runner user cannot raise them.
+ */
+function mergeCheckTotals(sys, opts = {}) {
+  const cores = Math.max(1, Number(sys.cpus ?? os.cpus().length) || 1);
+  const memBytes = Number(sys.totalMemBytes ?? os.totalmem()) || 0;
+  const cpu = opts.cpu ?? `${Math.max(100, Math.floor(cores / 2) * 100)}%`;
+  const memory = opts.memory ?? `${Math.max(4096, Math.floor(memBytes / 4 / (1024 * 1024)))}M`;
+  if (!CPU_QUOTA_RE.test(String(cpu)))
+    throw new AdminError(`--merge-check-cpu must be a percentage of one core such as 200%: ${cpu}`, 64);
+  if (!MEMORY_MAX_RE.test(String(memory)))
+    throw new AdminError(`--merge-check-memory must be a size such as 8G or 4096M: ${memory}`, 64);
+  const mb = /G$/.test(memory) ? Number.parseInt(memory, 10) * 1024 : Number.parseInt(memory, 10);
+  if (mb < 1024) throw new AdminError('--merge-check-memory must be at least 1G', 64);
+  return { cpu: String(cpu), memory: String(memory) };
+}
+
+/**
+ * The merge-check service: a second system unit next to the runner's. `PartOf`/`WantedBy` the runner unit, so stopping,
+ * starting or restarting the runner does the same to it; the runner's self-update is seen by the service itself (it
+ * exits when `current` moves). `Delegate` lets it put each job in its own cgroup below the totals set here.
+ */
+function mergeCheckUnitText(u, runnerRoot, caFile, L, noNewPrivileges, totals) {
+  checkSafeAbs(runnerRoot, '--runner-root');
+  checkSafeAbs(u.home, 'the runner HOME');
+  if (caFile) checkSafeAbs(caFile, 'the CA file');
+  if (!CPU_QUOTA_RE.test(totals.cpu) || !MEMORY_MAX_RE.test(totals.memory))
+    throw new AdminError('the merge-check limits are not valid', 64);
+  const runnerUnit = `${L.service}.service`;
+  return [
+    '# Written by guildwise-admin: the merge check runs test suites in a sealed box, below these totals.',
+    '[Unit]',
+    `Description=Guildwise merge check${L.instance ? ` ${L.instance}` : ''} (user ${u.name})`,
+    `After=${runnerUnit}`,
+    `PartOf=${runnerUnit}`,
+    '',
+    '[Service]',
+    'Type=simple',
+    `User=${u.name}`,
+    `WorkingDirectory=${u.home}`,
+    `Environment="HOME=${u.home}"`,
+    `Environment="PATH=${u.home}/.local/bin:/usr/local/bin:/usr/bin:/bin"`,
+    ...(caFile ? [`Environment="NODE_EXTRA_CA_CERTS=${caFile}"`] : []),
+    `ExecStart="${runnerRoot}/current/aom-runner" merge-check serve`,
+    'Restart=always',
+    'RestartSec=10',
+    'RestartPreventExitStatus=78',
+    `NoNewPrivileges=${noNewPrivileges ? 'yes' : 'no'}`,
+    'ProtectSystem=full',
+    'Delegate=cpu memory pids',
+    'CPUWeight=20',
+    'IOWeight=20',
+    'Nice=10',
+    `CPUQuota=${totals.cpu}`,
+    `MemoryMax=${totals.memory}`,
+    'MemorySwapMax=0',
+    // a job that runs out of memory is killed in its own cgroup; the service goes on with the next job
+    'OOMPolicy=continue',
+    'TasksMax=8192',
+    'StandardOutput=journal',
+    'StandardError=journal',
+    '',
+    '[Install]',
+    `WantedBy=${runnerUnit}`,
+    '',
+  ].join('\n');
+}
+
 function plistText(u, runnerRoot, caFile = null, L = DEFAULT_LAYOUT) {
   checkSafeAbs(runnerRoot, '--runner-root');
   checkSafeAbs(u.home, 'the runner HOME');
@@ -687,9 +766,11 @@ function serviceInstall(sys, opts = {}) {
     }
     return;
   }
+  const totals = mergeCheckTotals(sys, { cpu: opts.mergeCheckCpu, memory: opts.mergeCheckMemory });
   const nnp = noNewPrivilegesWorks(sys, u);
   writeRootFile(sys, L.systemdUnit, unitText(u, runnerRoot, ca, L, nnp), 0o644);
   note(sys, `Wrote ${L.systemdUnit} (system unit, User=${u.name}).`);
+  writeMergeCheckUnit(sys, u, runnerRoot, ca, L, nnp, totals);
   note(
     sys,
     nnp
@@ -698,6 +779,34 @@ function serviceInstall(sys, opts = {}) {
   );
   mustRun(sys, 'systemctl', ['daemon-reload']);
   mustRun(sys, 'systemctl', opts.start ? ['enable', '--now', L.service] : ['enable', L.service]);
+  mustRun(
+    sys,
+    'systemctl',
+    opts.start ? ['enable', '--now', L.mergeCheckService] : ['enable', L.mergeCheckService],
+  );
+}
+
+function writeMergeCheckUnit(sys, u, runnerRoot, ca, L, nnp, totals) {
+  writeRootFile(sys, L.mergeCheckUnit, mergeCheckUnitText(u, runnerRoot, ca, L, nnp, totals), 0o644);
+  note(
+    sys,
+    `Wrote ${L.mergeCheckUnit} (merge check, User=${u.name}, CPUQuota=${totals.cpu}, MemoryMax=${totals.memory}).`,
+  );
+}
+
+/** `fix merge-check-unit`: the merge-check unit on a computer installed before it existed (Linux with systemd only). */
+function fixMergeCheckUnit(sys, L, opts = {}) {
+  if (sys.platform === 'darwin')
+    throw new AdminError('the merge check runs on Linux with systemd only; nothing to install here.');
+  const u = requireUser(sys, L.user, `run \`${adminHint(L, ['user', 'create'])}\` first`);
+  const runnerRoot = opts.runnerRoot || defaultRunnerRoot(u);
+  checkSafeAbs(runnerRoot, '--runner-root');
+  const ca = fs.existsSync(P(sys, L.caFile)) ? L.caFile : null;
+  const totals = mergeCheckTotals(sys, { cpu: opts.mergeCheckCpu, memory: opts.mergeCheckMemory });
+  writeMergeCheckUnit(sys, u, runnerRoot, ca, L, noNewPrivilegesWorks(sys, u), totals);
+  mustRun(sys, 'systemctl', ['daemon-reload']);
+  mustRun(sys, 'systemctl', ['enable', '--now', L.mergeCheckService]);
+  return 'The merge check service is installed and started.';
 }
 
 function serviceRemove(sys, opts = {}) {
@@ -707,6 +816,8 @@ function serviceRemove(sys, opts = {}) {
     if (removeFile(sys, L.launchdPlist)) note(sys, `Removed ${L.launchdPlist}.`);
     return;
   }
+  mustRun(sys, 'systemctl', ['disable', '--now', L.mergeCheckService], { allowFail: true });
+  if (removeFile(sys, L.mergeCheckUnit)) note(sys, `Removed ${L.mergeCheckUnit}.`);
   mustRun(sys, 'systemctl', ['disable', '--now', L.service], { allowFail: true });
   if (removeFile(sys, L.systemdUnit)) note(sys, `Removed ${L.systemdUnit}.`);
   mustRun(sys, 'systemctl', ['daemon-reload']);
@@ -1786,6 +1897,13 @@ function verifyInstall(sys, opts = {}) {
   } catch {
     // no drop-in folder
   }
+  // the merge-check unit belongs to every Linux runner unit (`fix merge-check-unit` on a computer installed before it)
+  if (
+    sys.platform !== 'darwin' &&
+    fs.existsSync(P(sys, L.systemdUnit)) &&
+    !fs.existsSync(P(sys, L.mergeCheckUnit))
+  )
+    problems.push(`${L.mergeCheckUnit} is missing (run \`${adminHint(L, ['fix', 'merge-check-unit'])}\`)`);
   if (u) {
     const pathVars = [sys.env.PATH || '', ...securePaths(sys)];
     for (const v of pathVars)
@@ -1907,7 +2025,14 @@ async function apply(sys, o) {
   let user = L.user;
   if (runnerUser === 'dedicated') {
     userCreate(sys, { L });
-    serviceInstall(sys, { L, runnerRoot: o['runner-root'], caFile: o['ca-file'], start: o.start });
+    serviceInstall(sys, {
+      L,
+      runnerRoot: o['runner-root'],
+      caFile: o['ca-file'],
+      start: o.start,
+      mergeCheckCpu: o['merge-check-cpu'],
+      mergeCheckMemory: o['merge-check-memory'],
+    });
   } else {
     user = o.user || sys.env.SUDO_USER;
     if (!user) throw new AdminError('with --runner-user current, name the user: --user <name>');
@@ -1927,11 +2052,268 @@ async function apply(sys, o) {
   });
 }
 
+// ----------------------------------------------------------------------------------------------- desktop app
+
+/** Progress files for the desktop app: root-owned folder, names the app chose from a fixed alphabet only. */
+const PROGRESS_DIR = '/var/run/guildwise-app';
+const PROGRESS_NAME_RE = /^[a-z0-9]{16,40}$/;
+
+/**
+ * `--progress-file <name>`: JSON lines appended to PROGRESS_DIR/<name>.jsonl (0644, created with O_EXCL|O_NOFOLLOW), so
+ * the app can follow a batch it started. Root never writes to a path the person chose. Returns a writer (a no-op
+ * without the option).
+ */
+function openProgress(sys, name) {
+  if (name === undefined) return () => {};
+  if (!PROGRESS_NAME_RE.test(String(name)))
+    throw new AdminError('--progress-file must be 16-40 of a-z and 0-9', 64);
+  if (sys.dryRun) return (rec) => note(sys, `would report progress ${JSON.stringify(rec)}`);
+  const dir = P(sys, PROGRESS_DIR);
+  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (st && (!st.isDirectory() || st.isSymbolicLink()))
+    throw new AdminError(`${PROGRESS_DIR} is not a directory`);
+  if (!st) {
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o755 });
+    fs.mkdirSync(dir, { mode: 0o755 });
+  }
+  const dfd = fs.openSync(dir, fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0) | noFollow());
+  try {
+    sys.fchown(dfd, 0, 0);
+    fs.fchmodSync(dfd, 0o755);
+  } finally {
+    fs.closeSync(dfd);
+  }
+  const fd = fs.openSync(
+    path.join(dir, `${name}.jsonl`),
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_APPEND | noFollow(),
+    0o644,
+  );
+  sys.fchown(fd, 0, 0);
+  fs.fchmodSync(fd, 0o644);
+  return (rec) => fs.writeSync(fd, `${JSON.stringify(rec)}\n`);
+}
+
+/** The administrator fixes of the shared fix registry (`runAs: 'admin'`); anything else is refused (exit 64). */
+const ADMIN_FIX_IDS = ['userns-bwrap', 'set-up-docker', 'merge-check-unit'];
+
+function bwrapProfileText(L) {
+  const name = `${L.user}-bwrap`;
+  return [
+    '# Written by guildwise-admin (fix userns-bwrap): the root-owned bubblewrap may create user namespaces for the',
+    "# agents' sandbox (Ubuntu 24.04+ restricts them).",
+    'abi <abi/4.0>,',
+    'include <tunables/global>',
+    '',
+    `profile ${name} /usr/bin/bwrap flags=(unconfined) {`,
+    '  userns,',
+    '',
+    `  include if exists <local/${name}>`,
+    '}',
+    '',
+  ].join('\n');
+}
+
+function fixUsernsBwrap(sys, L) {
+  const flag = readSystemFile(sys, '/proc/sys/kernel/apparmor_restrict_unprivileged_userns').trim();
+  if (flag !== '1') return 'User namespaces are not restricted on this computer: nothing to change.';
+  const st = fs.lstatSync(P(sys, '/usr/bin/bwrap'), { throwIfNoEntry: false });
+  if (!st || !st.isFile()) throw new AdminError('bubblewrap is not installed at /usr/bin/bwrap.');
+  if (!isTestOwner(sys, st.uid) && st.uid !== 0) throw new AdminError('/usr/bin/bwrap is not owned by root.');
+  const profile = `/etc/apparmor.d/${L.user}-bwrap`;
+  writeRootFile(sys, profile, bwrapProfileText(L), 0o644);
+  mustRun(sys, 'apparmor_parser', ['-r', profile]);
+  return 'The sandbox may now create its private space.';
+}
+
+/**
+ * `fix <id...>`: the administrator half of the one fix registry. Every id is checked first (an unknown one: exit 64,
+ * nothing run); then every fix runs, also after one failed, and prints one JSON result line.
+ */
+function adminFix(sys, ids, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const progress = opts.progress || (() => {});
+  if (ids.length === 0) throw new AdminError('name at least one fix', 64);
+  const unknown = ids.filter((id) => !ADMIN_FIX_IDS.includes(id));
+  if (unknown.length) throw new AdminError(`not an administrator fix: ${unknown.join(', ')}`, 64);
+  const results = [];
+  for (const id of ids) {
+    progress({ step: id, status: 'running', detail: '' });
+    let r;
+    try {
+      const detail =
+        id === 'userns-bwrap'
+          ? fixUsernsBwrap(sys, L)
+          : id === 'merge-check-unit'
+            ? fixMergeCheckUnit(sys, L, opts)
+            : (dockerSet(sys, 'rootless', { L }), "The agents' private Docker is set up.");
+      r = { id, ok: true, detail };
+    } catch (e) {
+      r = { id, ok: false, detail: String(e && e.message ? e.message : e).slice(0, 500) };
+    }
+    results.push(r);
+    progress({ step: id, status: r.ok ? 'ok' : 'failed', detail: r.detail });
+    sys.out(JSON.stringify(r));
+  }
+  return results;
+}
+
+/** The runner's own command line, run as the runner user (root never runs runner-tree code as root). */
+function asRunner(sys, u, args) {
+  const bin = path.posix.join(u.home, '.local/bin/guildwise-runner');
+  checkSafeAbs(bin, 'the runner command');
+  return sys.platform === 'darwin'
+    ? { cmd: 'sudo', args: ['-u', u.name, '-H', '--', bin, ...args] }
+    : { cmd: 'runuser', args: ['-u', u.name, '--', bin, ...args] };
+}
+
+/** `fix --needed`: the admin fixes the runner's own `doctor --json` names on failing lines (read as data only). */
+function adminFixNeeded(sys, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const u = requireUser(sys, L.user);
+  const c = asRunner(sys, u, ['doctor', '--json']);
+  const r = sys.run(c.cmd, c.args, { timeoutMs: 180000 });
+  let report;
+  try {
+    report = JSON.parse(String(r.stdout || ''));
+  } catch {
+    throw new AdminError('the runner did not return its checks');
+  }
+  const ids = [];
+  for (const rec of Array.isArray(report && report.checks) ? report.checks : []) {
+    if (!rec || !['failed', 'needs_you'].includes(rec.state)) continue;
+    if (ADMIN_FIX_IDS.includes(rec.fixId) && !ids.includes(rec.fixId)) ids.push(rec.fixId);
+  }
+  if (ids.length === 0) {
+    note(sys, 'No administrator fix is needed.');
+    return [];
+  }
+  return adminFix(sys, ids, opts);
+}
+
+/** `service start|stop|restart` of the dedicated runner's system service. */
+function serviceControl(sys, verb, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  if (!['start', 'stop', 'restart'].includes(verb)) throw new AdminError('service start|stop|restart', 64);
+  if (sys.platform === 'darwin') {
+    const target = `system/${L.launchdLabel}`;
+    if (verb === 'stop') mustRun(sys, 'launchctl', ['bootout', target], { allowFail: true });
+    else {
+      if (verb === 'start')
+        mustRun(sys, 'launchctl', ['bootstrap', 'system', L.launchdPlist], { allowFail: true });
+      mustRun(sys, 'launchctl', ['kickstart', '-k', target]);
+    }
+  } else {
+    mustRun(sys, 'systemctl', [verb, L.service]);
+    // PartOf already carries stop and restart; done here too so start and an older systemd behave the same. A computer
+    // installed before the merge check has no such unit: `fix merge-check-unit` adds it.
+    if (fs.existsSync(P(sys, L.mergeCheckUnit)))
+      mustRun(sys, 'systemctl', [verb, L.mergeCheckService], { allowFail: true });
+  }
+  note(sys, `Runner service: ${verb} done.`);
+}
+
+/** The person's app link file (read by the desktop app). */
+function operatorLinkPath(sys, op, L) {
+  const file = `app-link${L.instance ? `-${L.instance}` : ''}.json`;
+  return sys.platform === 'darwin'
+    ? path.posix.join(op.home, 'Library/Application Support/Guildwise', file)
+    : path.posix.join(op.home, '.config/guildwise', file);
+}
+
+/** Creates the missing folders from `u.home` down to `dir` as `u` (0700); existing ones are left as they are. */
+function ensureUserDirs(sys, u, dir) {
+  assertNoSymlinkBelow(sys, u.home, dir);
+  let cur = u.home;
+  for (const part of path.posix.relative(u.home, dir).split('/').filter(Boolean)) {
+    cur = path.posix.join(cur, part);
+    if (!fs.existsSync(P(sys, cur))) ensureOwnedDir(sys, cur, u, 0o700);
+  }
+}
+
+async function freePort(sys) {
+  if (typeof sys.portFree !== 'function') {
+    const net = require('node:net');
+    sys.portFree = (port) =>
+      new Promise((resolve) => {
+        const s = net.createServer();
+        s.once('error', () => resolve(false));
+        s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+      });
+  }
+  for (let port = 47700; port <= 47799; port++) if (await sys.portFree(port)) return port;
+  throw new AdminError('no free port for the app link between 47700 and 47799');
+}
+
+/**
+ * `app-link --for-user <name>`: a new token for the desktop app of <name>. The runner keeps only its SHA-256
+ * (`<data root>/app-link.json`, runner user, 0600); the person gets the token (their own file, 0600). Running it again
+ * rotates the token. The service is restarted so the runner starts the app API on the port.
+ */
+async function appLink(sys, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const u = requireUser(sys, L.user);
+  if (opts.stdout && opts.forUser) throw new AdminError('give --for-user or --stdout, not both', 64);
+  // --stdout: the Windows app, which runs this through `wsl.exe -u root` and keeps the link in its own Windows profile
+  // (the person has no account inside the runner's distribution)
+  const op = opts.stdout ? null : requireUser(sys, checkUserName(opts.forUser));
+  if (op && op.uid === 0) throw new AdminError('--for-user must be a person, not root');
+  let port = opts.port === undefined ? undefined : Number(opts.port);
+  if (port !== undefined && !(Number.isInteger(port) && port >= 47700 && port <= 47799))
+    throw new AdminError('--port must be between 47700 and 47799', 64);
+  if (port === undefined) port = await freePort(sys);
+  const token = crypto.randomBytes(32).toString('base64url');
+  const tokenSha256 = crypto.createHash('sha256').update(token).digest('hex');
+  const dataRoot = runnerDataRoot(u, opts.dataDir);
+  ensureUserDirs(sys, u, dataRoot);
+  // A6: the one safety choice of a new computer. Only the first link of this runner opens it (a stat, not a read of
+  // runner-owned content); a rotation or a re-link never does. The runner closes it when used, after 7 days, when any
+  // approval passkey exists or when its policy already holds a profile.
+  const firstLink = !fs.existsSync(P(sys, path.posix.join(dataRoot, 'app-link.json')));
+  const operator = op ? op.name : 'windows';
+  const runnerFile = { version: 1, tokenSha256, operator, port, createdAt: sys.now().toISOString() };
+  // The ticket is root's (0644, one link): the runner accepts no other, so the runner user cannot make one itself.
+  if (opts.firstChoice && firstLink)
+    writeUserFile(
+      sys,
+      { name: 'root', uid: 0, gid: 0, home: u.home },
+      path.posix.join(dataRoot, 'safety-first-choice.json'),
+      `${JSON.stringify({ version: 1, createdAt: sys.now().toISOString() })}\n`,
+      0o644,
+    );
+  writeUserFile(sys, u, path.posix.join(dataRoot, 'app-link.json'), `${JSON.stringify(runnerFile)}\n`, 0o600);
+  const opFile = { version: 1, port, token, instance: L.instance };
+  if (op) {
+    const linkPath = operatorLinkPath(sys, op, L);
+    ensureUserDirs(sys, op, path.posix.dirname(linkPath));
+    writeUserFile(sys, op, linkPath, `${JSON.stringify(opFile)}\n`, 0o600);
+  }
+  note(sys, `Linked the Guildwise app of ${operator} to the runner (port ${port}).`);
+  if (opts.restart !== false) serviceControl(sys, 'restart', { L });
+  // the one line the Windows app reads (only to the pipe of the process that asked)
+  if (!op) sys.out(JSON.stringify(opFile));
+}
+
+/** `pair --server <url> --code <code>`: the runner's own pairing, run as the runner user. The code is never printed. */
+function adminPair(sys, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const server = String(opts.server || '');
+  const code = String(opts.code || '').trim();
+  if (!/^https?:\/\/[A-Za-z0-9.:[\]-]+(?:\/[A-Za-z0-9._~/-]*)?$/.test(server))
+    throw new AdminError('--server must be an http(s) address', 64);
+  if (!/^[A-Za-z0-9-]{4,20}$/.test(code)) throw new AdminError('--code is not a pairing code', 64);
+  const u = requireUser(sys, L.user);
+  const c = asRunner(sys, u, ['pair', '--server', server, '--code', code]);
+  const r = sys.run(c.cmd, c.args, { timeoutMs: 120000 });
+  if (r.code !== 0) throw new AdminError('pairing failed: the code may be wrong or used up');
+  note(sys, 'Paired.');
+}
+
 // ----------------------------------------------------------------------------------------------- main
 
 const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   user create
-  service install [--runner-root <dir>] [--ca-file <pem>] [--start] | service remove
+  service install [--runner-root <dir>] [--ca-file <pem>] [--start]
+                  [--merge-check-cpu <n>%] [--merge-check-memory <n>G] | service remove
   docker rootless|none [--user <name>]
   docker host --accept-root-equivalent [--desktop-socket /Users/<u>/.docker/run/docker.sock (macOS)]
   docker shared --docker-socket <path> --accept-shared-daemon
@@ -1943,6 +2325,12 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
         [--accept-shared-daemon --docker-socket <path>] [--desktop-socket <path>] [--runner-root <dir>]
         [--ca-file <pem>] [--start]
   verify
+  fix <id...> [--json] | fix --needed   (administrator fixes: userns-bwrap, set-up-docker, merge-check-unit; --json: exit 0 once all ran)
+  service start|stop|restart
+  app-link --for-user <name> | --stdout (the Windows app, inside WSL) [--port <n>] [--data-dir <dir>]
+           [--first-choice] (a new computer: its first link allows one safety choice in the app)
+  pair --server <url> --code <code>
+desktop app: --progress-file <name> on fix and service start|stop|restart (/var/run/guildwise-app/<name>.jsonl)
 every command: --dry-run (print what would change; changes nothing)
 every command: --instance <name> for a named runner (user, service, CA, Docker of guildwise-runner-<name>)`;
 
@@ -1956,6 +2344,8 @@ const OPTIONS = {
   'data-dir': { type: 'string' },
   'runner-root': { type: 'string' },
   'ca-file': { type: 'string' },
+  'merge-check-cpu': { type: 'string' },
+  'merge-check-memory': { type: 'string' },
   start: { type: 'boolean' },
   path: { type: 'string' },
   finish: { type: 'boolean' },
@@ -1972,6 +2362,16 @@ const OPTIONS = {
   'allow-unsigned-from': { type: 'string', multiple: true },
   legacy: { type: 'string' },
   'wsl-distro': { type: 'string' },
+  // the desktop app
+  'progress-file': { type: 'string' },
+  needed: { type: 'boolean' },
+  json: { type: 'boolean' },
+  stdout: { type: 'boolean' },
+  'first-choice': { type: 'boolean' },
+  'for-user': { type: 'string' },
+  port: { type: 'string' },
+  server: { type: 'string' },
+  code: { type: 'string' },
   help: { type: 'boolean' },
 };
 
@@ -2007,8 +2407,33 @@ async function main(argv, sys = realSystem()) {
         runnerRoot: o['runner-root'],
         caFile: o['ca-file'],
         start: o.start,
+        mergeCheckCpu: o['merge-check-cpu'],
+        mergeCheckMemory: o['merge-check-memory'],
       });
     else if (cmd === 'service' && sub === 'remove') serviceRemove(sys, { L });
+    else if (cmd === 'service' && ['start', 'stop', 'restart'].includes(sub)) {
+      const progress = openProgress(sys, o['progress-file']);
+      progress({ step: 'service', status: 'running', detail: sub });
+      serviceControl(sys, sub, { L });
+      progress({ step: 'service', status: 'ok', detail: sub });
+    } else if (cmd === 'fix') {
+      const progress = openProgress(sys, o['progress-file']);
+      const ids = pos.slice(1);
+      if (o.needed && ids.length) throw new AdminError('give fix ids or --needed, not both', 64);
+      const results = o.needed ? adminFixNeeded(sys, { L, progress }) : adminFix(sys, ids, { L, progress });
+      // --json (the desktop app): every fix ran and its own result line says how it went, so exit 0; a failed fix
+      // must not hide the result lines behind an error (the macOS dialog drops stdout on a non-zero exit)
+      return o.json || results.every((r) => r.ok) ? 0 : 1;
+    } else if (cmd === 'app-link')
+      await appLink(sys, {
+        L,
+        forUser: o['for-user'],
+        stdout: o.stdout,
+        firstChoice: o['first-choice'],
+        port: o.port,
+        dataDir: o['data-dir'],
+      });
+    else if (cmd === 'pair') adminPair(sys, { L, server: o.server, code: o.code });
     else if (cmd === 'docker' && sub)
       dockerSet(sys, sub, {
         L,
@@ -2074,6 +2499,11 @@ module.exports = {
   versionAtLeast,
   rewriteHome,
   isSecretPath,
+  ADMIN_FIX_IDS,
+  mergeCheckUnitText,
+  mergeCheckTotals,
+  PROGRESS_DIR,
+  bwrapProfileText,
 };
 
 if (require.main === module) {

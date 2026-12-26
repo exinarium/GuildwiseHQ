@@ -67,6 +67,7 @@ const identityOf = (a: AppRow): SelectedAppState['identity'] => ({
   botEmail: a.commit_email ?? '',
   instance: appInstance(a.app_id, a.installation_id),
   host: a.host,
+  ...(a.bot_login ? { botLogin: a.bot_login } : {}),
 });
 
 /** The selected references with their integration rows, removed ones included (an id with no row counts as removed). */

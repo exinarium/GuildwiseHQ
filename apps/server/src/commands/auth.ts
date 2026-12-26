@@ -4,6 +4,7 @@ import { enforceLoginGuard, recordFailedSignIn, recordLoginFailure } from '../au
 import { dummyHash, hashPassword, verifyPassword } from '../auth/password.ts';
 import { sendPasswordChangedMail } from '../auth/security-mail.ts';
 import type { AuthSession } from '../auth/sessions.ts';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { badRequest, HttpError, unauthorized } from '../errors.ts';
@@ -142,6 +143,8 @@ export async function changePassword(
     'SELECT id FROM auth_sessions WHERE user_id=$1 AND id <> $2',
     [session.user.id, session.sessionId],
   );
+  // the other devices are signed out, and their sign-in passkeys stop working (this session's own passkey stays)
+  await revokeUserPasskeys(ctx.pool, session.user.id, session.passkeyId);
   await exec(ctx.pool, 'DELETE FROM auth_sessions WHERE user_id=$1 AND id <> $2', [
     session.user.id,
     session.sessionId,

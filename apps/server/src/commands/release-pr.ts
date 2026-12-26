@@ -9,6 +9,7 @@ import { conflict, forbidden, notFound } from '../errors.ts';
 import { requestReleaseFacts } from '../release/facts.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
+import { LOCAL_REPO_REFUSAL } from './local-repo.ts';
 
 /**
  * "Open a pull request from the working branch to the main branch" (project settings, owner only). The pull request
@@ -32,6 +33,7 @@ export async function requestReleasePr(
       [repoId, projectId],
     );
     if (!repo) throw notFound('repository not found');
+    if (repo.local_workstation_id) throw conflict('local_repo', LOCAL_REPO_REFUSAL);
     const head: string = repo.working_branch ?? p.working_branch;
     if (repo.main_branch && repo.main_branch === head)
       throw conflict(

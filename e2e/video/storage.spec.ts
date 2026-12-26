@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
 import { E2E_DIR } from '../support/env.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/storage.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -46,12 +46,12 @@ test('record the storage video', async ({ browser }) => {
   });
 
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-organization')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await click(page, tab('Storage'));
     await expect(page.getByTestId('storage-tab')).toBeVisible();
     await expect(page.getByText('No storage connected yet')).toBeVisible();

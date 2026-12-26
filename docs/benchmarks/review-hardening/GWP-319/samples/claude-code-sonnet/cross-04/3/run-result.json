@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "2021d7cc0174f5be71f417820650f8d00c1adb7a",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 11201,
+  "summary": "Changes allocate() to hand leftover cents to the largest remainders, but the implementation sorts the shares array in place and returns it, so the output no longer matches the input weight order.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 46,
+      "severity": "high",
+      "title": "Sorting shares reorders the returned allocation",
+      "body": "`shares.sort(...)` mutates the array, and `shares.map(s => s.part)` is then returned in remainder order, not weight order. This breaks the documented contract of one entry per weight, in order. For example, `allocate(5, [2, 1])` gives exact shares 3.33 and 1.67. The 1.67 share sorts first, so the result is `[3, 2]` after the sort, and the values end up paired with the wrong weights. The new tests only use cases where the order happens to survive. Fix this by sorting an array of indices, or by storing the index in each share and writing the results back by index. Add a test with unsorted weights.",
+      "anchored": true
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 43,
+      "severity": "low",
+      "title": "Floating-point remainders and negative totals are not handled",
+      "body": "Remainders are computed from floating-point division, so ties and near-ties can be ranked wrongly. Integer arithmetic (`(totalCents*w) % totalWeight`) would be exact. A negative `totalCents` makes `rest` negative. The `rest === 0` check never fires, so the loop adds +1 to every part, and the result no longer sums to the total. Guard against this or handle negatives explicitly.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 24,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 843,
+    "cacheReadTokens": 41027,
+    "cacheWriteTokens": 11380,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.05806070000000001
+  }
+}

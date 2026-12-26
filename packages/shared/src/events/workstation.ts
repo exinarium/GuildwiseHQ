@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
 import { PasskeyAlgSchema, WorkstationReleaseSchema } from '../security/index.ts';
+import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { defineEvent, Id } from './define.ts';
 
 export const workstationEvents = [
@@ -17,6 +19,18 @@ export const workstationEvents = [
       simulationOrgId: Id.optional(),
       /** 1.10.0: the runner release the server verified at pairing (R21, R27); absent on older events and simulations. */
       release: WorkstationReleaseSchema.optional(),
+      /** Office work only: paired from a Windows PC that cannot run the Linux feature. Absent on older events = full. */
+      mode: WorkstationModeSchema.optional(),
+      officeReason: OfficeReasonSchema.optional(),
+    }),
+  ),
+  /** The runner's hello changed what the workstation is: office work only, or full again after setup was rerun. */
+  defineEvent(
+    'WorkstationModeChanged',
+    z.object({
+      workstationId: Id,
+      mode: WorkstationModeSchema,
+      officeReason: OfficeReasonSchema.optional(),
     }),
   ),
   /** The owner set how many shifts this workstation runs at once: a number, `unlimited`, or null (the runner's own value). */
@@ -28,10 +42,54 @@ export const workstationEvents = [
       changedBy: Id,
     }),
   ),
+  /** The owner set the low-disk limits of this workstation in GB (null: not chosen, the runner's config or the default). */
+  defineEvent(
+    'WorkstationDiskLimitsSet',
+    z.object({
+      workstationId: Id,
+      warnGb: z.number().positive().max(10_000).nullable(),
+      stopGb: z.number().min(1).max(10_000).nullable(),
+      changedBy: Id,
+    }),
+  ),
+  /** The owner ran every agent of this workstation on one backend and model (null: switched off). Agents never change. */
+  defineEvent(
+    'WorkstationModelOverrideSet',
+    z.object({
+      workstationId: Id,
+      override: WorkstationModelOverrideSchema.nullable(),
+      changedBy: Id,
+      source: z.enum(['settings', 'installer']).optional(),
+      /** The installer request this applied (installer only; a repeat is ignored). */
+      requestId: z.string().max(64).optional(),
+    }),
+  ),
+  /** The owner set how many shifts run at once on one local model endpoint of this workstation, and its window entered by hand. */
+  defineEvent(
+    'WorkstationEndpointSettingsSet',
+    z.object({
+      workstationId: Id,
+      endpoint: z.string().min(3).max(130),
+      maxShifts: z.number().int().min(1).max(16),
+      contextTokens: z.number().int().min(1024).max(100_000_000).nullable(),
+      changedBy: Id,
+    }),
+  ),
   /** The owner allows (or stops allowing) projects they are not a member of to use their named accounts on this workstation. */
   defineEvent(
     'WorkstationAccountSharingSet',
     z.object({ workstationId: Id, allow: z.boolean(), changedBy: Id }),
+  ),
+  /** The computer's owner chose the AI plan of an account whose plan the computer cannot read (null: forgotten). */
+  defineEvent(
+    'WorkstationAiPlanChosen',
+    z.object({
+      workstationId: Id,
+      scope: z.enum(['claude-code', 'codex', 'gemini']),
+      account: z.string().max(32),
+      planId: z.string().max(60).nullable(),
+      changedBy: Id,
+    }),
   ),
   defineEvent('WorkstationRenamed', z.object({ workstationId: Id, name: z.string().min(1) })),
   /** `signed_required`: unlinked by the signed-runner sweep (R21) because it has no valid signed-release proof. */
@@ -55,6 +113,14 @@ export const workstationEvents = [
     }),
   ),
   defineEvent('WorkstationConnected', z.object({ workstationId: Id, runnerVersion: z.string().optional() })),
+  /** A runner's git report changed which code hosts are signed in (drives live refresh; no projection). Facts only. */
+  defineEvent(
+    'WorkstationGitConnectionsChanged',
+    z.object({
+      workstationId: Id,
+      connections: z.array(z.object({ provider: z.string(), host: z.string(), state: z.string() })),
+    }),
+  ),
   /** A runner re-probe changed a runtime's availability or sandbox state (drives live refresh; no projection). */
   defineEvent(
     'WorkstationRuntimesChanged',
@@ -143,4 +209,9 @@ export const workstationEvents = [
     }),
   ),
   defineEvent('WorkstationPasskeyRemoved', z.object({ workstationId: Id, passkeyId: Id, by: Id })),
+  /** A passkey approved a Desk item: its sign count moves up (a counter that does not rise is refused next time). */
+  defineEvent(
+    'WorkstationPasskeyUsed',
+    z.object({ workstationId: Id, passkeyId: Id, signCount: z.number().int().min(1) }),
+  ),
 ] as const;

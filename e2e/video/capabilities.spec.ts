@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pool, waitFor } from '../support/db.ts';
 import { E2E_DIR, paths } from '../support/env.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/capabilities.ts';
 import { createCard, createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -159,7 +159,7 @@ playbooks:
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-capabilities'));
+    await openFromSettings(page, 'capabilities');
     await expect(page.getByTestId('registry-list')).toBeVisible();
     await pause(2500);
   });

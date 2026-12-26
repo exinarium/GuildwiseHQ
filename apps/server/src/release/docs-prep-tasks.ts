@@ -37,9 +37,12 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { accountForAgent, loadProjectAccounts } from '../dispatcher/accounts.ts';
+import { type EndpointGate, NO_ENDPOINT_GATE } from '../dispatcher/endpoint-load.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent } from '../runner-gateway/brief.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import {
   changeListFor,
   changelogDenyList,
@@ -47,6 +50,7 @@ import {
   prepRunEnded,
   storedChangelogResult,
 } from './docs-prep-changelog.ts';
+import { type PhaseTasksOutcome, phaseTasksFinisher } from './docs-prep-finishers.ts';
 
 /**
  * Release prep tasks (design GWP-92 5.4/5.7, GWP-134): work inside a prep step that an agent does in a `release_prep`
@@ -151,24 +155,7 @@ export async function phaseTasks(
   );
 }
 
-/** What finishing the last task of a phase writes on its row; the step module decides (videos: the authored slugs). */
-export type PhaseTasksOutcome = {
-  state: 'passed' | 'failed';
-  error?: string;
-  report?: Record<string, unknown>;
-};
-export type PhaseTasksFinisher = (
-  tx: Queryable,
-  run: Row,
-  repoId: string,
-  tasks: Row[],
-) => Promise<PhaseTasksOutcome>;
-
-const finishers = new Map<string, PhaseTasksFinisher>();
-/** Registered by the step modules (`videos/author`). */
-export function registerPhaseTasksFinisher(key: string, f: PhaseTasksFinisher): void {
-  finishers.set(key, f);
-}
+export type { PhaseTasksFinisher, PhaseTasksOutcome } from './docs-prep-finishers.ts';
 
 /** The phase's row finishes once none of its tasks is open; then the run goes on. */
 async function afterTaskFinished(ctx: Ctx, tx: Tx, task: Row): Promise<void> {
@@ -182,7 +169,7 @@ async function afterTaskFinished(ctx: Ctx, tx: Tx, task: Row): Promise<void> {
     [task.run_id, task.repo_id, task.step, task.phase],
   );
   if (row?.state !== 'running') return;
-  const finisher = finishers.get(`${task.step}/${task.phase}`);
+  const finisher = phaseTasksFinisher(`${task.step}/${task.phase}`);
   const out: PhaseTasksOutcome = finisher
     ? await finisher(tx, run, task.repo_id, round)
     : round.every((t) => t.status === 'done')
@@ -317,6 +304,8 @@ export async function releasePrepTaskPass(
   ctx: Ctx,
   skipAgent: (agentId: string) => boolean = () => false,
   workstationFull: (workstationId: string) => boolean = () => false,
+  /** The local model endpoint limit (default: never held). */
+  endpoints: EndpointGate = NO_ENDPOINT_GATE,
 ): Promise<ReleasePrepDispatch[]> {
   await closeTasksOfEndedRuns(ctx);
   const now = ctx.clock.now();
@@ -341,7 +330,7 @@ export async function releasePrepTaskPass(
     const builders = await rows(
       ctx.pool,
       // The workstation's runtimes, owner and sharing are what accountForAgent reads to find a usable account.
-      `SELECT a.*, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runner_version, ws.runtimes,
+      `SELECT a.*, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runner_version, ws.runtimes, ws.model_override AS ws_model_override,
               ws.connected, ws.last_seen_at, ws.name AS ws_name FROM agents a
          JOIN workstations ws ON ws.id = a.workstation_id AND ws.status = 'active'
         WHERE a.workstation_id = $1 AND a.org_id = $2 AND a.status = 'active'
@@ -401,7 +390,9 @@ export async function releasePrepTaskPass(
       continue;
     }
     const accounts = await loadProjectAccounts(ctx.pool, [t.project_id]);
-    for (const a of builders) {
+    for (const own of builders) {
+      // The workstation's switch decides the route the gate checks (GWP-462).
+      const a = effectiveAgentRow(own as typeof own & { runtime: string; model: string });
       const account = accountForAgent(accounts, t.project_id, a as never, now);
       const online = !!(a.connected && a.last_seen_at && new Date(a.last_seen_at) > onlineSince);
       if (!online) {
@@ -414,6 +405,11 @@ export async function releasePrepTaskPass(
       }
       if (busy.has(a.id) || skipAgent(a.id) || workstationFull(a.ws_id)) {
         lastWhy.set(t.id, 'every writer was busy');
+        continue;
+      }
+      const ident = { runtime: a.runtime, model: a.model, accountKey: account?.key ?? null, orgId: t.org_id };
+      if (endpoints.held(a.ws_id, ident)) {
+        lastWhy.set(t.id, "the writer's local model endpoint runs as many shifts as its limit allows");
         continue;
       }
       const conn = ctx.services.runners.get(a.ws_id);
@@ -461,8 +457,9 @@ export async function releasePrepTaskPass(
       if (!ok) continue;
       lastWhy.delete(t.id);
       started.push({ taskId: t.id, shiftId, agentId: a.id, workstationId: a.ws_id });
+      endpoints.add(a.ws_id, ident);
       const built = await buildReleasePrepShiftStart(ctx, t.id, shiftId);
-      if (built) ctx.services.runners.send(a.ws_id, 'shift.start', built, ctx.clock.now());
+      if (built) await sendShiftStartMessage(ctx, a.ws_id, built, ctx.clock.now());
       break;
     }
   }

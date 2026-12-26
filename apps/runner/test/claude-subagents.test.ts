@@ -20,7 +20,7 @@ import {
 } from '../src/delegate/subagent-guard.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 const reviewer = BUILTIN_ROLES.find((r) => r.key === 'reviewer');
@@ -96,7 +96,8 @@ describe('the Agent tool in the settings the adapter writes', () => {
     mkdirSync(cwd, { recursive: true });
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Rev');
-    const adapter = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' }), paths);
+    const startCfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' });
+    const adapter = new ClaudeCodeAdapter(startCfg, paths, signedIn(startCfg, paths));
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
       const s: RuntimeSession = await adapter.start({

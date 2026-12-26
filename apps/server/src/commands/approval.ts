@@ -18,24 +18,40 @@ import {
   isProjectOwner,
   OWNER_APPROVAL_REASON_TEXT,
   type OwnerApprovalReason,
+  type OwnerWordMark,
   pathListText,
   resolveOutcome,
   type Stage,
   streamId,
+  type WatchAnswerMark,
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard } from '../authz/scope.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { onOwnerDecided } from '../ceo/learning.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { withDecisionDevice } from '../desk/decision-device.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { workflowView } from './cards.ts';
-import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import {
+  assertBoundVersion,
+  auditPasskeyRefusal,
+  type PasskeyProof,
+  passkeyApprovalOf,
+  passkeyApprovedEvents,
+  refusalReasonOf,
+  requiresPasskey,
+  verifyDeskPasskeyAssertion,
+} from './desk-passkey.ts';
 import { qaOpenEvents } from './qa.ts';
 import { qaAssignee } from './qa-flow.ts';
+import { isHighRisk } from './review-risk.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /**
  * Approval steps (backlog #16): a workflow step of kind `human` with `purpose: 'approval'`. A card that reaches it waits for
@@ -215,6 +231,7 @@ function deskQuestion(card: Row, stage: Stage, approverUserId: string, deskItemI
           stageId: stage.id,
           ...(gate ? { design: gate.design } : {}),
           ...(lapse ? { lapse: lapse.data } : {}),
+          ...(isHighRisk(card) ? { highRisk: true } : {}),
         },
       },
     },
@@ -312,6 +329,7 @@ async function lockApprovalCard(
   tx: Tx,
   user: AuthSession['user'],
   idOrRef: string,
+  skipMayDecide = false,
 ): Promise<{
   card: Row;
   ap: ApprovalDoc;
@@ -325,12 +343,26 @@ async function lockApprovalCard(
   const stage = wf ? getStage(wf.definition, card.stage) : undefined;
   if (!wf || !ap || ap.state !== 'open' || !isApprovalStage(stage) || ap.stageId !== card.stage)
     throw conflict('not_awaiting_approval', `${card.ref} is not waiting for an approval`);
-  if (!(await mayDecide(tx, user, card, visible.role)))
+  if (!skipMayDecide && !(await mayDecide(tx, user, card, visible.role)))
     throw forbidden(
       'only the approver, the project owner or the organization Owner and Admins can decide this',
     );
   return { card, ap, stage, def: wf };
 }
+
+/** The owner's word at an approval step: the mark, the commit Ada showed (D1) and the record written in the same transaction. */
+export interface OwnerWordStepVia {
+  ownerWord: OwnerWordMark;
+  boundSha?: string | undefined;
+  withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+}
+/** Who decides a step besides the approver themselves: Ada on her own (involvement), or Ada on the owner's word. */
+/** The owner's own decision from their watch: the mark and the delivery's own record, in the same transaction. */
+export interface WatchStepVia {
+  watch: WatchAnswerMark;
+  withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+}
+type StepVia = { agentId: string } | OwnerWordStepVia | WatchStepVia;
 
 function resolveDeskEvent(
   card: Row,
@@ -338,6 +370,8 @@ function resolveDeskEvent(
   by: string,
   resolution: 'approved' | 'rejected',
   text: string,
+  ownerWord?: OwnerWordMark,
+  watch?: WatchAnswerMark,
 ): AppendInput[] {
   if (!ap.deskItemId) return [];
   return [
@@ -350,6 +384,8 @@ function resolveDeskEvent(
           resolution,
           note: text,
           by: { kind: 'user', userId: by },
+          ...(ownerWord ? { ownerWord } : {}),
+          ...(watch ? { watch } : {}),
         },
       },
       actor: userActor(by),
@@ -365,9 +401,22 @@ async function decide(
   kind: 'approved' | 'sent_back',
   text: string | undefined,
   viewedSha?: string,
+  proof?: PasskeyProof,
+  via?: StepVia,
 ): Promise<'stale' | undefined> {
+  let recommended: Row | undefined;
+  const agentVia = via && 'agentId' in via ? via : undefined;
+  const ownerWord = via && 'ownerWord' in via ? via : undefined;
+  const watchVia = via && 'watch' in via ? via : undefined;
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
-    const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef);
+    const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef, !!agentVia);
+    const actor = agentVia ? agentActor(agentVia.agentId) : userActor(user.id);
+    // lean team: the review is for one commit; when the code moved since, the owner's approval cannot stand in for it.
+    const verdict = kind === 'approved' ? verdictLapse(card) : null;
+    if (verdict?.verdict === 'review') {
+      await ctx.store.append(await verdictLapsedEvents(tx, card, verdict), { tx });
+      return 'stale';
+    }
     // lean team: an approval is for the commit whose diff was shown. When the branch moved since, nothing is approved: the
     // card is asked again for the commit it is at now (the same desk item) and the approver reads the new diff first.
     if (kind === 'approved' && ap.sha && card.head_sha && ap.sha !== card.head_sha && ap.deskItemId) {
@@ -404,6 +453,21 @@ async function decide(
     // The approver says which commit they read, and it is not the one the card is at: nothing is approved (the approval
     // already asks for the current commit, so there is nothing to re-ask).
     if (kind === 'approved' && viewedSha && card.head_sha && viewedSha !== card.head_sha) return 'stale';
+    // A passkey-level approval is signed for one version: the proof is needed and the version must still be the same.
+    const passkeyItem =
+      kind === 'approved' && ap.deskItemId
+        ? await one(tx, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])
+        : undefined;
+    // Only Ada's own path skips the passkey; the owner's word stands in for it only when bound to the commit that was
+    // shown (owner's decision D1), checked here against the card's head under the lock.
+    const boundOwnerWord =
+      !!ownerWord?.boundSha &&
+      !!card.head_sha &&
+      ownerWord.boundSha === card.head_sha &&
+      viewedSha === card.head_sha;
+    const passkeyApproval =
+      !agentVia && !boundOwnerWord && !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
+    if (passkeyApproval) await assertBoundVersion(tx, passkeyItem as Row, proof);
     const outcomeId = kind === 'approved' ? 'approve' : 'send_back';
     let toStage: string;
     try {
@@ -414,11 +478,14 @@ async function decide(
     const scope = projectScope(card.org_id, card.project_id);
     const who = await nameOf(tx, user.id);
     const toLabel = getStage(def.definition, toStage)?.label ?? toStage;
-    const deskOpen = ap.deskItemId
-      ? (await one(tx, 'SELECT status FROM desk_items WHERE id=$1', [ap.deskItemId]))?.status === 'open'
-      : false;
+    const deskRow = ap.deskItemId
+      ? await one(tx, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])
+      : undefined;
+    const deskOpen = deskRow?.status === 'open';
+    if (deskOpen && deskRow?.ceo_recommendation) recommended = deskRow;
     await ctx.store.append(
       [
+        ...(passkeyApproval && proof ? passkeyApprovedEvents(user.id, passkeyItem as Row, proof) : []),
         {
           streamId: streamId.card(card.id),
           event: {
@@ -432,9 +499,10 @@ async function decide(
               toStage,
               ...(ap.deskItemId ? { deskItemId: ap.deskItemId } : {}),
               ...(kind === 'approved' && ap.sha ? { sha: ap.sha } : {}),
+              ...(agentVia ? { byAgentId: agentVia.agentId, involvement: true as const } : {}),
             },
           },
-          actor: userActor(user.id),
+          actor,
           scope,
         },
         {
@@ -449,7 +517,7 @@ async function decide(
               ...(kind === 'sent_back' ? { rework: true } : {}),
             },
           },
-          actor: userActor(user.id),
+          actor,
           scope,
         },
         ...(deskOpen
@@ -459,6 +527,8 @@ async function decide(
               user.id,
               kind === 'approved' ? 'approved' : 'rejected',
               text || (kind === 'approved' ? 'Approved' : 'Sent back'),
+              ownerWord?.ownerWord,
+              watchVia?.watch,
             )
           : []),
         ...(kind === 'sent_back' && text
@@ -486,10 +556,67 @@ async function decide(
       ],
       { tx },
     );
+    if (ownerWord?.withinTx) await ownerWord.withinTx(tx);
+    if (watchVia?.withinTx) await watchVia.withinTx(tx);
     return undefined;
   });
+  if (!stale && recommended)
+    await onOwnerDecided(
+      ctx,
+      recommended.org_id,
+      user.id,
+      recommended,
+      kind === 'approved' ? 'approved' : 'send_back',
+    ).catch(() => undefined);
   ctx.services.dispatcher.trigger();
   return stale;
+}
+
+/**
+ * Ada's decision at an approval step on the owner's behalf (GW2-07): the same outcome path as the owner's, without the
+ * approver check and the passkey, recorded with the agent as the actor.
+ */
+export async function decideStepForCeo(
+  ctx: Ctx,
+  owner: AuthSession['user'],
+  idOrRef: string,
+  kind: 'approved' | 'sent_back',
+  note: string,
+  agentId: string,
+): Promise<'stale' | undefined> {
+  return decide(ctx, owner, idOrRef, kind, note, undefined, undefined, { agentId });
+}
+
+/**
+ * The owner's decision at an approval step, carried out by Ada on the owner's verified word (GWP-606): the owner's own
+ * path (approver check, the commit shown), never a passkey proof. A passkey-level step passes only when `boundSha` is
+ * the commit Ada showed and the card is still at it.
+ */
+export async function decideStepOnOwnersWord(
+  ctx: Ctx,
+  owner: AuthSession['user'],
+  idOrRef: string,
+  kind: 'approved' | 'sent_back',
+  note: string | undefined,
+  viewedSha: string | undefined,
+  via: OwnerWordStepVia,
+): Promise<'stale' | undefined> {
+  return decide(ctx, owner, idOrRef, kind, note, viewedSha, undefined, via);
+}
+
+/**
+ * The owner's decision at a design approval step, given from their watch (a direct answer): the owner's own path
+ * (approver check, the passkey check of a passkey-level step stays), with the watch mark on the closing event.
+ */
+export async function decideStepFromWatch(
+  ctx: Ctx,
+  owner: AuthSession['user'],
+  idOrRef: string,
+  kind: 'approved' | 'sent_back',
+  note: string,
+  via: WatchStepVia,
+): Promise<'stale' | undefined> {
+  return decide(ctx, owner, idOrRef, kind, note, undefined, undefined, via);
 }
 
 export async function approveStep(
@@ -498,12 +625,33 @@ export async function approveStep(
   idOrRef: string,
   req: ApprovalApproveRequest,
 ): Promise<void> {
-  const r = await decide(ctx, user, idOrRef, 'approved', req.note?.trim() || undefined, req.sha);
-  if (r === 'stale')
+  // A passkey assertion is checked (and its prompt spent) before the approval; the version is compared in the approval.
+  let proof: PasskeyProof | undefined;
+  let item: Row | undefined;
+  if (req.passkey) {
+    const visible = await loadVisibleCard(ctx.pool, user.id, idOrRef);
+    const deskItemId = (visible.card.approval as { deskItemId?: string } | null)?.deskItemId;
+    item = deskItemId ? await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [deskItemId]) : undefined;
+    if (!item || !requiresPasskey(item, 'approved'))
+      throw badRequest('not_passkey_level', 'this approval is not made with a passkey');
+    proof = await verifyDeskPasskeyAssertion(ctx, user, item, req.passkey);
+  }
+  let r: 'stale' | undefined;
+  try {
+    const run = () => decide(ctx, user, idOrRef, 'approved', req.note?.trim() || undefined, req.sha, proof);
+    r = await (proof ? withDecisionDevice('passkey', run) : run());
+  } catch (err) {
+    const reason = refusalReasonOf(err);
+    if (proof && item && reason) await auditPasskeyRefusal(ctx, user.id, item, reason, proof);
+    throw err;
+  }
+  if (r === 'stale') {
+    if (proof && item) await auditPasskeyRefusal(ctx, user.id, item, 'stale', proof);
     throw conflict(
       'approval_stale',
       'the code changed after the diff was shown, so nothing was approved: read the new diff and approve again',
     );
+  }
 }
 
 export async function sendBackStep(
@@ -548,8 +696,13 @@ export async function cardApprovalDto(
     card.stage === ap.stageId &&
     ['queued', 'claimed', 'waiting'].includes(card.status);
   const approver = users.get(ap.approverUserId);
+  const passkeyApproval =
+    open && ap.deskItemId
+      ? await passkeyApprovalOf(db, await one(db, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId]))
+      : null;
   return {
     state: ap.state,
+    ...(passkeyApproval ? { passkeyApproval } : {}),
     stageId: ap.stageId,
     stageLabel: stage.label,
     approver: {

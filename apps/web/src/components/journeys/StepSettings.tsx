@@ -153,7 +153,60 @@ export function StepSettings({
   if (step.kind === 'wait') return <WaitSettings def={def} step={step} disabled={disabled} onStep={onStep} />;
   if (step.kind === 'gate') return <GateSettings def={def} step={step} disabled={disabled} onStep={onStep} />;
   if (step.kind === 'webhook_call') return <CallSettings step={step} disabled={disabled} onStep={onStep} />;
+  if (step.kind === 'pr_review') return <ReviewSettings step={step} disabled={disabled} onStep={onStep} />;
   return null;
+}
+
+function ReviewSettings({
+  step,
+  disabled,
+  onStep,
+}: {
+  step: Extract<JourneyStep, { kind: 'pr_review' }>;
+  disabled?: boolean | undefined;
+  onStep: (p: Record<string, unknown>) => void;
+}) {
+  const src = step.source;
+  return (
+    <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid={`review-settings-${step.id}`}>
+      <Select
+        label="What to review"
+        disabled={disabled}
+        value={src.from}
+        onChange={(e) =>
+          onStep({
+            source:
+              e.target.value === 'branch'
+                ? { from: 'branch', repoId: null, branch: null }
+                : { from: 'previous_card' },
+          })
+        }
+      >
+        <option value="previous_card">The change of the previous card</option>
+        <option value="branch">The latest merge on a branch</option>
+      </Select>
+      {src.from === 'branch' && (
+        <>
+          <TextInput
+            label="Repository id"
+            disabled={disabled}
+            value={src.repoId ?? ''}
+            onChange={(e) => onStep({ source: { ...src, repoId: e.target.value.trim() || null } })}
+          />
+          <TextInput
+            label="Branch"
+            disabled={disabled}
+            value={src.branch ?? ''}
+            onChange={(e) => onStep({ source: { ...src, branch: e.target.value.trim() || null } })}
+          />
+        </>
+      )}
+      <p className="text-sm text-muted sm:col-span-2">
+        Posts a comment review. Findings never stop the journey; it continues on "failed" only when the review
+        could not run or post.
+      </p>
+    </div>
+  );
 }
 
 function WaitSettings({

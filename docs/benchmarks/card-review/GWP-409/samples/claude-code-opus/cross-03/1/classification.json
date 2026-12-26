@@ -1,0 +1,62 @@
+{
+  "findingClasses": [
+    "elsewhere",
+    "match",
+    "match",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 17,
+  "extraFindingsAtOrAboveBlocking": 2,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-03",
+  "sample": 1,
+  "runId": "80eb1bd0-b0d3-473a-ba5e-c3dcaa4a5b7a",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 53,
+      "severity": "high",
+      "title": "Both ACs are met by the comparator flip in src/orders/store.ts:41."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "None of the ACs are missed; the change breaks invoice numbering outside the card"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

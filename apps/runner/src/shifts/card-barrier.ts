@@ -41,6 +41,18 @@ export class CardBarrier {
     return hold.release;
   }
 
+  /** Releases every hold of `shiftId` (a stopped shift's leaked hold); how many there were. */
+  drop(shiftId: string): number {
+    let n = 0;
+    for (const list of [...this.holds.values()])
+      for (const h of list)
+        if (h.shiftId === shiftId) {
+          h.release();
+          n++;
+        }
+    return n;
+  }
+
   /** The shifts other than `shiftId` that hold `key`. */
   holders(key: string, shiftId?: string): string[] {
     return (this.holds.get(key) ?? []).filter((h) => h.shiftId !== shiftId).map((h) => h.shiftId);

@@ -1,6 +1,6 @@
 import { expect, type Locator, test } from '@playwright/test';
 import { pool, waitFor } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/environments.ts';
 import { createProject, demoApi } from './seed.ts';
@@ -112,12 +112,12 @@ test('record the environments video', async ({ browser }) => {
 
   // ---- the walk-through ----------------------------------------------------------------------------------------------
   await page.goto('/p/SHOP/board');
-  await expect(page.getByTestId('nav-environments')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-environments'));
+    await openFromSettings(page, 'environments');
     await expect(page.getByTestId('environments-page')).toBeVisible();
     await expect(page.getByTestId('env-chip-live')).toHaveText('Healthy');
   });

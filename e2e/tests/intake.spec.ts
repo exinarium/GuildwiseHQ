@@ -335,10 +335,9 @@ test('AC escalation: a builder question is answered by a senior builder or the B
 
   await page.goto('/desk');
   await expect(page.getByRole('article', { name: `Mock question for ${c.ref}?` })).toHaveCount(0);
-  await page.getByTestId('desk-closed').locator('summary').click();
-  const closed = page.getByTestId(`desk-closed-${item.id}`);
-  await expect(closed).toContainText('without reaching the desk');
-  await expect(closed.getByTestId('escalation-trail')).toContainText('answered by');
+  await page.goto('/desk/history');
+  const closed = page.getByTestId(`desk-history-${item.id}`);
+  await expect(closed).toContainText(`Mock question for ${c.ref}?`);
   await page.screenshot({ path: `${paths.vaults}/intake-answered-in-chain.png`, fullPage: true });
 });
 
@@ -373,15 +372,21 @@ test('AC escalation: when nobody up the chain can answer, the question reaches t
   await cardWhen(c.ref, 'unblocked and built', (x) => x.status !== 'blocked', 120_000);
 });
 
-test('AC finalize: the BA claims Finalize and finalizes a small card without the manager; large merges still wait on the desk', async () => {
+// Its own waits: 120 s (in review) + 60 s (bindReview) + 120 s (finalized) = 300 s, plus 30 s for setup and the checks.
+// The whole-test limit of 120 s in playwright.config.ts is for tests with one short wait; this test has three long ones.
+test('AC finalize: the BA claims Finalize and finalizes a small card without the manager', async () => {
+  test.setTimeout(330_000);
   // A small card, built, then moved to Finalize (the reviewer/tester pools are not part of this spec).
   const small = await makeCard('INT', 'Small and ready', { build: ['ok'] });
-  await cardWhen(small.ref, 'in review', (x) => x.stage === 'review', 120_000);
+  await test.step('small card reaches review', () =>
+    cardWhen(small.ref, 'in review', (x) => x.stage === 'review', 120_000));
+  await test.step('bind the review', () => bindReview(small.id));
   const move = await api.post(`/api/cards/${small.id}/move`, {
     data: { toStage: 'finalize', reason: 'review and test done elsewhere' },
   });
   expect(move.ok(), await move.text()).toBeTruthy();
-  await cardWhen(small.ref, 'finalized by the BA', (x) => x.status === 'done', 120_000);
+  await test.step('small card finalized by the BA', () =>
+    cardWhen(small.ref, 'finalized by the BA', (x) => x.status === 'done', 120_000));
   const ba = (
     await q<any>(`SELECT id FROM agents WHERE name='Ben' AND org_id=(SELECT org_id FROM cards WHERE id=$1)`, [
       small.id,
@@ -402,25 +407,32 @@ test('AC finalize: the BA claims Finalize and finalizes a small card without the
   expect(
     await q('SELECT 1 FROM desk_items WHERE card_id=$1 AND kind=$2', [small.id, 'approval']),
   ).toHaveLength(0);
+});
 
+// Its own waits: 120 s (in review) + 60 s (bindReview) + 120 s (merge approval on the desk) = 300 s, plus 30 s for setup.
+test('AC finalize: a large card merging into main still waits for the manager on the desk', async () => {
+  test.setTimeout(330_000);
   // A large card merging into main waits for the manager even though the BA finalizes it.
   const large = await makeCard('INT', 'Large merge', { build: ['ok'] }, { completionAction: 'merge' });
-  await cardWhen(large.ref, 'in review', (x) => x.stage === 'review', 120_000);
+  await test.step('large card reaches review', () =>
+    cardWhen(large.ref, 'in review', (x) => x.stage === 'review', 120_000));
   const patched = await api.patch(`/api/cards/${large.id}`, {
     data: { riskTier: 'large', reason: 'e2e: a large change' },
   });
   expect(patched.ok(), await patched.text()).toBeTruthy();
+  await test.step('bind the review', () => bindReview(large.id));
   const move2 = await api.post(`/api/cards/${large.id}/move`, {
     data: { toStage: 'finalize', reason: 'skip review in this spec' },
   });
   expect(move2.ok(), await move2.text()).toBeTruthy();
-  const approval = await waitFor(
-    'a merge approval on the desk',
-    () =>
-      q<any>(`SELECT id, status, subkind FROM desk_items WHERE card_id=$1 AND kind='approval'`, [large.id]),
-    (r) => r.length > 0,
-    120_000,
-  );
+  const approval = await test.step('merge approval appears on the desk', () =>
+    waitFor(
+      'a merge approval on the desk',
+      () =>
+        q<any>(`SELECT id, status, subkind FROM desk_items WHERE card_id=$1 AND kind='approval'`, [large.id]),
+      (r) => r.length > 0,
+      120_000,
+    ));
   expect(approval[0]).toMatchObject({ status: 'open', subkind: 'large_merge' });
   expect((await card(large.ref)).status).toBe('waiting');
   expect(existsSync(GH_LOG)).toBe(true);
@@ -474,7 +486,12 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   await send('request repo acme/e2e-new INT private', /Asked the project owner/);
 
   await page.goto('/desk');
-  const item = page.locator('[data-testid^="desk-item-"]', { hasText: 'Create repository acme/e2e-new' });
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: 'Create repository acme/e2e-new' })
+    .first()
+    .click();
+  const item = page.getByRole('article').filter({ hasText: 'Create repository acme/e2e-new' });
   await expect(item).toBeVisible();
   await expect(item).toContainText('Visibility: private');
   await expect(item).toContainText('Project: INT');
@@ -483,10 +500,14 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   mkdirSync(join(paths.vaults, 'fake-github'), { recursive: true });
   writeFileSync(join(paths.vaults, 'fake-github', 'fail-once'), '');
   await item.getByRole('button', { name: 'Create repository', exact: true }).click();
-  const alert = page.locator('[data-testid^="desk-item-"]', {
-    hasText: 'Could not create repository acme/e2e-new',
-  });
-  await expect(alert).toBeVisible({ timeout: 60_000 });
+  const alertRow = page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: 'Could not create repository acme/e2e-new' })
+    .first();
+  await expect(alertRow).toBeVisible({ timeout: 60_000 });
+  await alertRow.click();
+  const alert = page.getByRole('article').filter({ hasText: 'Could not create repository acme/e2e-new' });
+  await expect(alert).toBeVisible();
   await expect(alert).toContainText('bad day');
   await expect(alert).toContainText('retry here');
   await expect(alert.getByRole('button', { name: 'Dismiss' })).toBeVisible();
@@ -516,3 +537,26 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   expect(made).toHaveLength(1);
   expect(made[0].repo).toBe('e2e-new');
 });
+
+// A classic card moved to Finalize by hand has no review verdict, so the landing gate would send it back.
+// Record the review at the commit the build shift left on the branch, as a real review would. The server learns the
+// head only at the next shift start, so wait for the build shift to end and read the branch tip itself.
+async function bindReview(cardId: string): Promise<void> {
+  const tip = await waitFor(
+    'the build shift ended and the branch tip is known',
+    async () => {
+      const ended = await q<any>(`SELECT 1 FROM events WHERE type='ShiftEnded' AND payload->>'cardId'=$1`, [
+        cardId,
+      ]);
+      const started = await q<any>(
+        `SELECT payload->'worktree'->>'path' AS path FROM events WHERE type='ShiftStarted' AND payload->>'cardId'=$1 ORDER BY created_at DESC LIMIT 1`,
+        [cardId],
+      );
+      if (ended.length === 0 || !started[0]?.path) return [];
+      return [git(started[0].path, 'rev-parse', 'HEAD').trim()];
+    },
+    (r) => r.length > 0,
+    60_000,
+  );
+  await q(`UPDATE cards SET head_sha=$2, reviewed_sha=$2 WHERE id=$1`, [cardId, tip[0]]);
+}

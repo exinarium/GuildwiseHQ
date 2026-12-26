@@ -32,7 +32,7 @@ let host: Host;
 let remote: Remote;
 let page: ApprovalsPage;
 let orgId: string;
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 const writeRoot = join(E2E_DIR, 'combined', 'p3-write-root');
 
 test.afterAll(async () => {
@@ -204,24 +204,26 @@ test('[D10] deploy 6: an Urgent CEO notice about a Desk item closes once the own
   expect(open.every((i) => i.status !== 'open')).toBe(true);
 });
 
-test('[D11] Dismiss on the Desk notice of a held request only closes the notice: the local hold keeps its state and version, and a local yes runs it', async () => {
+test('[D11] the Desk item of a held request cannot be dismissed: the local hold keeps its state and version, and a local yes runs it', async () => {
   setBoxState(host, 'none');
   const req = await sendDevopsRequest(api, host.workstationId, 'inspect the patch folders and report');
   const held = await waitFor('one hold', waiting, (w) => w.length === 1, 120_000);
   const id = held[0]?.id as string;
   const version = held[0]?.version as string;
-  const notice = await waitFor(
-    'the Desk notice of the held request',
-    () =>
-      deskItems('workstation_local_step').then((d) =>
-        d.filter((x) => x.status === 'open' && String(x.data.key ?? '').endsWith(`held:${id}`)),
-      ),
-    (r) => r.length === 1,
-    90_000,
-  );
+  // a held item is one workstation_hold Desk item for the owner (622c0ef4e), not a workstation_local_step notice
+  const holdItems = () =>
+    deskItems('workstation_hold').then((d) => d.filter((x) => x.status === 'open' && x.data.holdId === id));
+  const notice = await waitFor('the Desk item of the held request', holdItems, (r) => r.length === 1, 90_000);
+  expect(
+    (await deskItems('workstation_local_step')).filter((x) =>
+      String(x.data.key ?? '').endsWith(`held:${id}`),
+    ),
+    'no second Desk item of the old kind',
+  ).toHaveLength(0);
   const dis = await api.post(`/api/desk/${notice[0]?.id}/dismiss`, { data: {} });
-  expect(dis.status(), await dis.text()).toBeLessThan(300);
-  // the runner reports its held items again (every few seconds): the notice stays closed and the hold is exactly as it was
+  expect(dis.status(), await dis.text()).toBe(409);
+  expect(await dis.text()).toContain('decided_on_workstation');
+  // the runner reports its held items again (every few seconds): the hold is exactly as it was, the item stays one and open
   await new Promise((r) => setTimeout(r, 10_000));
   const still = await waiting();
   expect(still.map((w) => [w.id, w.version])).toEqual([[id, version]]);
@@ -231,14 +233,10 @@ test('[D11] Dismiss on the Desk notice of a held request only closes the notice:
   >;
   expect((raw.record ?? raw.body ?? raw).state ?? 'held').toBe('held');
   expect((await devopsRequest(req))?.status).not.toBe('failed');
-  expect(
-    (await deskItems('workstation_local_step')).filter(
-      (x) => x.status === 'open' && String(x.data.key ?? '').endsWith(`held:${id}`),
-    ).length,
-    'the notice stays closed',
-  ).toBe(0);
+  expect((await holdItems()).length, 'the item stays one and open').toBe(1);
   expect((await page.approve(id)).status).toBe(200);
   expect((await waitRequest(req, 'done', (r) => TERMINAL(r?.status), 120_000))?.status).toBe('done');
+  await waitFor('the item closes by itself', holdItems, (r) => r.length === 0, 60_000);
 });
 
 const exactJob = () =>

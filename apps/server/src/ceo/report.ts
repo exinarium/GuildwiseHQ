@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import {
-  type ActionClass,
   agreementScores,
   CEO_OUTCOME,
   CeoDoneDataSchema,
   CeoReportDataSchema,
-  CLASS_LABEL,
+  type DecidedSection,
   type DeskActor,
   type FloorDigest,
   localParts,
   type RunnerToServerOf,
+  renderDecidedMarkdown,
   renderFloorReportFallback,
+  renderGapSection,
+  renderOperatorSection,
   streamId,
   sumScores,
 } from '@aom/shared';
@@ -21,18 +23,35 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { ceoReportMail } from '../mail/ceo.ts';
+import { ceoReportMail, decidedForMail } from '../mail/ceo.ts';
 import { backlogNoticeLines, unreportedSuggestions } from './backlog-report.ts';
 import { ensureCeoThread } from './chat.ts';
+import { consultationReportLines, unreportedConsultations } from './consultation-report.ts';
+import { decidedForYou } from './decided-for-you.ts';
 import { buildFloorDigest } from './digest.ts';
+import { gapFinishesOfPeriod } from './gap-report.ts';
 import { listOpenRepeats } from './jobs.ts';
+import { keyBatchMessages, rewakeUnanswered } from './key-chat.ts';
+import { operatorEntriesOfPeriod } from './operator-log.ts';
 import { listOrderTurns } from './order-turns.ts';
 import { reportingOf } from './prefs.ts';
 import { detectRepeats } from './signals.ts';
 import { loadCeo } from './state.ts';
 import { topicsReportLines } from './topics.ts';
 
+export { operatorEntriesOfPeriod, operatorSubjectsOfPeriod } from './operator-log.ts';
+
 const systemBy: DeskActor = { kind: 'system' };
+
+/** The CEO's real name (the words of the section say "Ada"). */
+async function ceoNameOf(db: Queryable, orgId: string): Promise<string> {
+  const r = await one<{ name: string }>(
+    db,
+    `SELECT a.name FROM agents a JOIN ceo_settings c ON c.agent_id = a.id WHERE c.org_id=$1`,
+    [orgId],
+  ).catch(() => null);
+  return r?.name ?? 'Ada';
+}
 
 async function actionsOfDay(db: Queryable, orgId: string, now: Date) {
   return rows(
@@ -43,14 +62,41 @@ async function actionsOfDay(db: Queryable, orgId: string, now: Date) {
   );
 }
 
+/** Puts the "What I did" section before the first later section of the report (Decided for you), else at the end. */
+export function placeOperatorSection(report: string, section: string): string {
+  if (/^## What I did\b/m.test(report)) return report;
+  return insertBeforeDecided(report, section);
+}
+
+/**
+ * Puts the "Finished with a gap" section after "What I did" (before Decided for you), else at the end. A report that
+ * already carries one gets the server's list in its place: the server's list is the record, the CEO's words under that
+ * heading are dropped.
+ */
+export function placeGapSection(report: string, section: string): string {
+  const at = report.search(/^## Finished with a gap\b/m);
+  if (at < 0) return insertBeforeDecided(report, section);
+  const next = report.slice(at + 3).search(/^## /m);
+  const end = next < 0 ? report.length : at + 3 + next;
+  const head = report.slice(0, at).trimEnd();
+  const tail = report.slice(end).trimStart();
+  return `${head}${head ? '\n\n' : ''}${section}${tail ? `\n\n${tail}` : ''}`;
+}
+
+/** Inserts a server-written section before "Decided for you" (or "Handled by the team"), else at the end. */
+function insertBeforeDecided(report: string, section: string): string {
+  const at = report.search(/^## (Decided for you|Handled by the team)\b/m);
+  return at < 0 ? `${report}\n\n${section}` : `${report.slice(0, at)}${section}\n\n${report.slice(at)}`;
+}
+
 /** The deterministic part of a CEO report when no CEO wrote it (the floor facts plus the CEO's activity). */
 export async function renderCeoReportFallback(
   db: Queryable,
   orgId: string,
   digest: FloorDigest,
   now: Date,
+  origin?: string,
 ): Promise<string> {
-  const acts = await actionsOfDay(db, orgId, now);
   const pending = await rows(
     db,
     `SELECT title FROM desk_items WHERE org_id=$1 AND status='open' AND subkind='ceo_recommendation' ORDER BY created_at LIMIT 20`,
@@ -64,14 +110,11 @@ export async function renderCeoReportFallback(
     '## Needs you',
     pending.length ? pending.map((p) => `- ${p.title}`).join('\n') : '- none',
     '',
-    '## Decisions the CEO took in the last 24 hours',
-    acts
-      .filter((a) => a.mode === 'decided')
-      .map(
-        (a) =>
-          `- ${CLASS_LABEL[a.class as ActionClass] ?? a.class}: ${a.subject_label}${a.status === 'undone' ? ' (undone)' : ''}`,
-      )
-      .join('\n') || '- none',
+    renderOperatorSection(await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000))),
+    '',
+    renderGapSection(await gapFinishesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000))),
+    '',
+    ...renderDecidedMarkdown(await decidedForYou(db, orgId), await ceoNameOf(db, orgId), origin),
     '',
     renderFloorReportFallback(digest).replace(/^# .*\n/, ''),
   ];
@@ -110,6 +153,7 @@ export async function postCeoReport(
   const digest = await buildFloorDigest(db, orgId, now, input.localDate);
   const thread = await ensureCeoThread(db, orgId);
   const acts = await actionsOfDay(db, orgId, now);
+  const decidedSection = await decidedForYou(db, orgId);
   // Repeated off-board jobs (4+ in 7 days, 10+ in 30): found now if the job log has not raised them yet, listed in the report.
   const found = await detectRepeats(db, orgId, now);
   if (found.length) await ctx.store.append(found, input.tx ? { tx: input.tx } : {});
@@ -141,7 +185,22 @@ export async function postCeoReport(
   // Agent suggestions added to project backlogs since the last report: a notice section, left out when there are none.
   const suggestions = await unreportedSuggestions(db, orgId);
   const backlogText = backlogNoticeLines(suggestions.rows, suggestions.more).join('\n');
-  const body = `${input.report.trim()}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
+  // Team consultations that ended since the last report: the outcomes only, never the conversation.
+  const consultations = await unreportedConsultations(db, orgId);
+  const consultationText = consultationReportLines(consultations.entries, consultations.more).join('\n');
+  // "What I did": the server writes it from the operator log, so Ada cannot leave it out (and the fallback has it too).
+  // A fallback report already carries the section.
+  const operatorEntries = await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
+  const operatorSection = renderOperatorSection(operatorEntries);
+  // "Finished with a gap": every item a card was finished without in the last 24 hours, also written by the server.
+  const gapFinishes = await gapFinishesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
+  const gapSection = renderGapSection(gapFinishes);
+  // Order: Needs you, What I did, Finished with a gap, Decided for you, Handled by the team: before the decided section
+  // when the report has one.
+  const withServerSections = (report: string): string =>
+    placeGapSection(placeOperatorSection(report, operatorSection), gapSection);
+  const reportText = input.fallback ? input.report.trim() : withServerSections(input.report.trim());
+  const body = `${reportText}${topicsText ? `\n${topicsText}` : ''}${backlogText}${consultationText}\n\n---\n${facts}${spendLine}`;
   const open = digest.signals.filter((s) => s.status === 'open');
   const events: AppendInput[] = [
     ...thread.events,
@@ -186,8 +245,13 @@ export async function postCeoReport(
                 undoable: a.undoable,
                 correctable: a.mode === 'decided',
               })),
+              decidedForYou: decidedSection.decided,
+              handledByTeam: decidedSection.handled,
               repeats,
               orderTurns,
+              operator: operatorEntries,
+              gapFinishes,
+              ...(consultations.entries.length ? { consultations } : {}),
               scores,
               totals: sumScores(scores),
             },
@@ -212,6 +276,26 @@ export async function postCeoReport(
       actor: input.agentId ? agentActor(input.agentId) : SYSTEM_ACTOR,
       scope: orgScope(orgId),
     },
+    ...(decidedSection.decided.length || decidedSection.handled.entries.length
+      ? [
+          {
+            streamId: streamId.ceo(orgId),
+            event: {
+              type: 'InvolvementDecisionsReported',
+              payload: {
+                orgId,
+                deskItemId,
+                decisionIds: [
+                  ...decidedSection.decided.map((d) => d.decisionId),
+                  ...decidedSection.handled.entries.map((d) => d.decisionId),
+                ],
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: orgScope(orgId),
+          } satisfies AppendInput,
+        ]
+      : []),
     ...(suggestions.rows.length
       ? [
           {
@@ -219,6 +303,24 @@ export async function postCeoReport(
             event: {
               type: 'BacklogSuggestionsReported',
               payload: { orgId, deskItemId, itemIds: suggestions.rows.map((s) => s.id) },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: orgScope(orgId),
+          } satisfies AppendInput,
+        ]
+      : []),
+    ...(consultations.entries.length
+      ? [
+          {
+            streamId: streamId.ceo(orgId),
+            event: {
+              type: 'ConsultationsReported',
+              payload: {
+                orgId,
+                deskItemId,
+                consultationIds: consultations.entries.map((e) => e.consultationId),
+                at: now.toISOString(),
+              },
             },
             actor: SYSTEM_ACTOR,
             scope: orgScope(orgId),
@@ -239,9 +341,11 @@ export async function postCeoReport(
   void sendReportMail(
     ctx,
     orgId,
-    `${input.report}${backlogText ? `\n${backlogText}` : ''}`,
+    `${input.fallback ? input.report : withServerSections(input.report)}${backlogText ? `\n${backlogText}` : ''}${consultationText ? `\n${consultationText}` : ''}`,
     input.localDate,
     input.fallback,
+    decidedSection,
+    deskItemId,
   ).catch((err) => ctx.log.error({ err }, 'ceo report mail failed'));
 }
 
@@ -251,6 +355,8 @@ async function sendReportMail(
   report: string,
   localDate: string,
   fallback: boolean,
+  decided: DecidedSection,
+  deskItemId: string,
 ): Promise<void> {
   const ceo = await loadCeo(ctx.pool, orgId);
   const ownerId = await orgOwnerId(ctx.pool, orgId);
@@ -268,10 +374,43 @@ async function sendReportMail(
       localDate,
       report,
       fallback,
+      // A fallback report already carries the section in its text.
+      ...(fallback ? {} : { decided: decidedForMail(decided, deskItemId) }),
     }),
     orgId,
     kind: 'ceo.report',
   });
+}
+
+/** The `done` summary of an operator batch is Ada's reply in the key's chat (API-1 D6). Other batches post nothing. */
+async function postKeyReply(ctx: Ctx, tx: Tx, batch: Row, agentId: string, summary: string): Promise<void> {
+  const b = await keyBatchMessages(tx, batch.id);
+  if (!b) return;
+  // Only the messages this batch was given (its snapshot): one posted while it ran is answered by the next batch.
+  const asked = b.messages;
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.thread(b.threadId),
+        event: {
+          type: 'ThreadMessagePosted',
+          payload: {
+            threadId: b.threadId,
+            messageId: randomUUID(),
+            authorKind: 'agent',
+            authorAgentId: agentId,
+            kind: 'chat',
+            body: summary,
+            data: { batchId: batch.id, replyTo: asked.map((m) => m.id) },
+          },
+        },
+        actor: agentActor(agentId),
+        scope: orgScope(batch.org_id as string),
+      },
+    ],
+    { tx },
+  );
+  await rewakeUnanswered(tx, batch.org_id as string, b, ctx.clock.now());
 }
 
 /** Terminal and non-terminal reports of a `ceo` shift (`aom ceo done|report`, `aom comment`). */
@@ -319,6 +458,7 @@ export async function applyCeoReport(
     const data = CeoDoneDataSchema.safeParse(report.data);
     if (!data.success) return { accepted: false, error: `invalid data: ${data.error.message}` };
     await exec(tx, 'UPDATE ceo_batches SET summary=$2 WHERE id=$1', [batch.id, data.data.summary]);
+    await postKeyReply(ctx, tx, batch, shift.agent_id as string, data.data.summary);
   }
   await exec(tx, `UPDATE ceo_batches SET status='done', updated_at=$2 WHERE id=$1`, [batch.id, now]);
   await exec(tx, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE batch_id=$1`, [batch.id, now]);
@@ -337,7 +477,7 @@ export async function postFallbackReview(
   const found = await detectRepeats(ctx.pool, orgId, now);
   if (found.length) await ctx.store.append(found);
   const digest = await buildFloorDigest(ctx.pool, orgId, now, localDate);
-  const text = await renderCeoReportFallback(ctx.pool, orgId, digest, now);
+  const text = await renderCeoReportFallback(ctx.pool, orgId, digest, now, ctx.config.publicOrigin);
   await postCeoReport(ctx, ctx.pool, orgId, { report: text, localDate, fallback: true });
   await exec(ctx.pool, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE id = ANY($1::uuid[])`, [
     wakeIds,

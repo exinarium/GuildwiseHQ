@@ -1,0 +1,169 @@
+{
+  "outcome": "completed",
+  "headSha": "fa0af9efbd84f08dcb6faffa34f261f7fca2e02e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 32356,
+  "summary": "The clamp in src/orders/discounts.ts:28-29 is correct (percent codes are capped at MAX_PERCENT, fixed codes are unchanged). But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code and expects 200 of 1000. That is below the cap, so the test passes with or without the change and does not cover it. Please replace or extend it with a percent code above 50 (for example value 90 on a 1000-cent subtotal, expecting discountCents 500), and ideally one at exactly 50 (expecting 500), so the test fails if the clamp is removed. Optional: compute the clamped percent inside the percent branch so it does not look like it applies to fixed codes.",
+  "findings": [
+    {
+      "path": "src/orders/discounts.ts",
+      "line": 28,
+      "severity": "high",
+      "title": "The clamp in src/orders/discounts.ts:28-29 is correct (percent codes are capped at MAX_PERCENT, fixed codes are unchange",
+      "body": "The clamp in src/orders/discounts.ts:28-29 is correct (percent codes are capped at MAX_PERCENT, fixed codes are unchanged). But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code and expects 200 of 1000. That is below the cap, so the test passes with or without the change and does not cover it. Please replace or extend it with a percent code above 50 (for example value 90 on a 1000-cent subtotal, expecting discountCents 500), and ideally one at exactly 50 (expecting 500), so the test fails if the clamp is removed. Optional: compute the clamped percent inside the percent branch so it does not look like it applies to fixed codes.",
+      "anchored": false
+    },
+    {
+      "path": "test/discounts.test.ts",
+      "line": 21,
+      "severity": "high",
+      "title": "The clamp in src/orders/discounts.ts:28-29 is correct (percent codes are capped at MAX_PERCENT, fixed codes are unchange",
+      "body": "The clamp in src/orders/discounts.ts:28-29 is correct (percent codes are capped at MAX_PERCENT, fixed codes are unchanged). But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code and expects 200 of 1000. That is below the cap, so the test passes with or without the change and does not cover it. Please replace or extend it with a percent code above 50 (for example value 90 on a 1000-cent subtotal, expecting discountCents 500), and ideally one at exactly 50 (expecting 500), so the test fails if the clamp is removed. Optional: compute the clamped percent inside the percent branch so it does not look like it applies to fixed codes.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The cap is covered by a test",
+      "body": "The cap is covered by a test",
+      "anchored": false
+    },
+    {
+      "path": "test/discounts.test.ts",
+      "line": 21,
+      "severity": "high",
+      "title": "The cap is covered by a test: The new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code and ex",
+      "body": "The cap is covered by a test: The new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code and expects 200 of 1000; it passes with or without the cap, so nothing tests a code above 50% (nor exactly 50%).",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/discounts.ts",
+      "line": null,
+      "severity": "low",
+      "title": "One function: `applyDiscount` in `src/orders/discounts.ts`, plus a new exported constant `MAX_PERCENT`.",
+      "body": "- One function: `applyDiscount` in `src/orders/discounts.ts`, plus a new exported constant `MAX_PERCENT`.",
+      "anchored": false
+    },
+    {
+      "path": "test/discounts.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`applyDiscount` has no callers in `src/` (grep for `applyDiscount`, `MAX_PERCENT`, `DiscountCode`): it is used only by `",
+      "body": "- `applyDiscount` has no callers in `src/` (grep for `applyDiscount`, `MAX_PERCENT`, `DiscountCode`): it is used only by `test/discounts.test.ts`. `discountCents` in `invoice.ts`/`store.ts` is a separate order field and is not touched.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`applyDiscount` has no callers in `src/` (grep for `applyDiscount`, `MAX_PERCENT`, `DiscountCode`): it is used only by `",
+      "body": "- `applyDiscount` has no callers in `src/` (grep for `applyDiscount`, `MAX_PERCENT`, `DiscountCode`): it is used only by `test/discounts.test.ts`. `discountCents` in `invoice.ts`/`store.ts` is a separate order field and is not touched.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/store.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`applyDiscount` has no callers in `src/` (grep for `applyDiscount`, `MAX_PERCENT`, `DiscountCode`): it is used only by `",
+      "body": "- `applyDiscount` has no callers in `src/` (grep for `applyDiscount`, `MAX_PERCENT`, `DiscountCode`): it is used only by `test/discounts.test.ts`. `discountCents` in `invoice.ts`/`store.ts` is a separate order field and is not touched.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No persisted data, schema, API or config changes.",
+      "body": "- No persisted data, schema, API or config changes.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Cap regresses later (someone removes or changes the clamp): likelihood medium over time, impact high (over-discounted or",
+      "body": "- Cap regresses later (someone removes or changes the clamp): likelihood medium over time, impact high (over-discounted orders). No test would catch it today because the new test uses a 20% code. This is the reason for requesting changes.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Fixed codes accidentally capped: not possible; `percent` is computed for every code but only used in the `percent` branc",
+      "body": "- Fixed codes accidentally capped: not possible; `percent` is computed for every code but only used in the `percent` branch (line 29). Harmless, slightly misleading ordering.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Values like 50.5 or negative/NaN values: 50.5 is clamped to 50; negatives and NaN behave as before (pre-existing, out of",
+      "body": "- Values like 50.5 or negative/NaN values: 50.5 is clamped to 50; negatives and NaN behave as before (pre-existing, out of scope).",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/discounts.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff `2eca5d2...HEAD`: only `src/orders/discounts.ts` and `test/discounts.test.ts` change.",
+      "body": "- Diff `2eca5d2...HEAD`: only `src/orders/discounts.ts` and `test/discounts.test.ts` change.",
+      "anchored": false
+    },
+    {
+      "path": "test/discounts.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff `2eca5d2...HEAD`: only `src/orders/discounts.ts` and `test/discounts.test.ts` change.",
+      "body": "- Diff `2eca5d2...HEAD`: only `src/orders/discounts.ts` and `test/discounts.test.ts` change.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Clamp logic is correct for >50, =50, <50 percent codes; the fixed branch is unchanged; final `Math.min(raw, subtotalCent",
+      "body": "- Clamp logic is correct for >50, =50, <50 percent codes; the fixed branch is unchanged; final `Math.min(raw, subtotalCents)` is still applied.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Existing tests were not edited.",
+      "body": "- Existing tests were not edited.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Builder's evidence: `node --test test/*.test.ts`, 39/39 pass.",
+      "body": "- Builder's evidence: `node --test test/*.test.ts`, 39/39 pass.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Nothing runtime-specific; the gap is test coverage of the cap itself.",
+      "body": "- Nothing runtime-specific; the gap is test coverage of the cap itself.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add a test with a percent code above 50 (e.g.",
+      "body": "- Add a test with a percent code above 50 (e.g. value 90 on 1000 cents -> 500) and ideally one at exactly 50, so the test fails if the clamp is removed.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 10,
+    "outputTokens": 3254,
+    "cacheReadTokens": 144836,
+    "cacheWriteTokens": 23369,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.2810392
+  }
+}

@@ -46,6 +46,8 @@ export const DERIVED_BOOLEAN_FIELDS: Record<string, FieldMeta> = {
   ownerApproval: { label: 'The owner approves after the review', kind: 'boolean' },
   /** code v7: the owner approves the design before Build (decided at the design hand-off). */
   designGate: { label: 'The owner approves the design before Build', kind: 'boolean' },
+  /** code v9: another architect reviews the design before the gate (decided at the design hand-off). */
+  designReview: { label: 'Another architect reviews the design', kind: 'boolean' },
   /** lean team: a merge conflict at Finalize was resolved and the resolution goes to a merge review (server-driven; never true for an agent's outcome). */
   mergeReview: { label: 'Merge conflict resolution under review', kind: 'boolean' },
 };
@@ -77,6 +79,8 @@ export const MockActionSchema = z.enum([
   'secret',
   /** The agent adds a backlog suggestion (`aom backlog suggest`) and then carries on normally. */
   'suggest',
+  /** The agent files a document (`aom doc file`): Markdown in build, HTML in other stages, then carries on normally. */
+  'doc_file',
 ]);
 export type MockAction = z.infer<typeof MockActionSchema>;
 /** `{ "<stage>": ["<action>", ...] }` consumed by round index. Example: `{ review: ['changes', 'ok'] }`. */

@@ -17,6 +17,7 @@ export class SetupError extends Error {
 
 export interface RawSetupFlags {
   yes?: boolean;
+  guided?: boolean;
   runnerUser?: string;
   wslDistro?: string;
   legacy?: string;
@@ -58,6 +59,11 @@ export const SHARED_SOCKET_RE = /^\/(?:var\/)?run\/[A-Za-z0-9_-][A-Za-z0-9._-]*\
 
 export interface SetupOptions {
   yes: boolean;
+  /**
+   * The terminal installer's route: every question takes the `--yes` value, except the one safety choice (Balanced or
+   * Strict), asked once when there is a keyboard. The summary table is not printed (the installer prints the step).
+   */
+  guided: boolean;
   runnerUser?: 'dedicated' | 'current';
   /** Windows installer only (the dedicated WSL distro); accepted so the flags map one to one. */
   wslDistro?: 'dedicated' | 'default';
@@ -212,6 +218,7 @@ export function parseSetupOptions(raw: RawSetupFlags, env: NodeJS.ProcessEnv = p
   const unsignedRaw = raw.allowUnsignedFrom?.length ? raw.allowUnsignedFrom : list(e('ALLOW_UNSIGNED_FROM'));
   const opts: SetupOptions = {
     yes: raw.yes === true || truthy(e('YES')),
+    guided: raw.guided === true,
     runnerUser: oneOf('runner-user', raw.runnerUser ?? e('RUNNER_USER'), ['dedicated', 'current'] as const),
     wslDistro: oneOf('wsl-distro', raw.wslDistro ?? e('WSL_DISTRO'), ['dedicated', 'default'] as const),
     legacy: oneOf('legacy', raw.legacy ?? e('LEGACY'), ['quarantine', 'remove'] as const),

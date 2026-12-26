@@ -1,20 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import {
   type AgentRuntimeSpec,
+  agentPlacementProblem,
   CEO_DEGRADED_FULL_POWER_OFF,
+  CEO_DEGRADED_FULL_POWER_RUNTIME,
+  CEO_EFFECTIVE_PERMISSIONS,
   CEO_FULL_POWER_CAPABILITY,
   CEO_QUEUE_STALE_HOURS,
   type ChatContext,
+  ceoFullPowerProblem,
   costUsdMicros,
   DIRECT_RUNTIME,
+  HISTORY_LIMITS,
   isKnownChoice,
   type ModelChoice,
   modelChoiceLabel,
   normalizeJobKind,
-  RUNTIME_GUARANTEES,
   type RunnerToServerOf,
+  renderConversationHistory,
   resolveModelChoice,
-  splitBackendModel,
   streamId,
   type ToolCounts,
 } from '@aom/shared';
@@ -29,6 +33,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentSpecFor } from '../runner-gateway/brief.ts';
 import { providersOf, type RuntimeReport, runtimeProblem } from '../sessions/offer.ts';
+import { chatExplicit, routeFor, workstationRouteContext } from '../workstations/model-route.ts';
 
 /** A CEO conversation is one long session (docs section 5.3): it rotates after this long or this much context. */
 export const CEO_SESSION_MAX_MS = 24 * 3_600_000;
@@ -76,17 +81,17 @@ export function resolveTurnModel(
   reports: readonly RuntimeReport[] = [],
 ): { choice: ModelChoice; source: 'message' | 'thread' | 'default' } | null {
   const providers = providersOf(reports);
-  // The CEO never runs on a CLI harness runtime (Codex, Gemini CLI, opencode: their sandboxes cannot give the CEO's restricted
-  // profile) nor on a Bedrock, Vertex or gateway model (it works with the owner's own Claude login): not a choice for it.
+  // The shared rule decides where the CEO runs (its restricted profile runs on every runtime that can limit the shell to aom,
+  // and on every Claude Code backend): no copy of it here.
+  const ceo = { roleKey: 'ceo', permissions: CEO_EFFECTIVE_PERMISSIONS };
   const known = (c: ModelChoice): boolean =>
-    !RUNTIME_GUARANTEES[c.runtime] &&
-    !(c.runtime === 'claude-code' && splitBackendModel(c.model) !== null) &&
+    agentPlacementProblem(c.runtime, c.model, ceo) === null &&
     isKnownChoice(c, c.runtime === DIRECT_RUNTIME && reports.length ? providers : undefined);
   const r = resolveModelChoice({
     message: message ?? null,
     thread: threadOverride(threadRow),
     default: defaultChoiceOf(agent, chat),
-    isAvailable: (c) => c.runtime !== DIRECT_RUNTIME || !runtimeProblem(reports, c),
+    isAvailable: (c) => !runtimeProblem(reports, c),
   });
   if (r.source !== 'default' && !known(r.choice)) return null;
   return r;
@@ -140,30 +145,34 @@ export async function sessionPlan(
     runtimeSessionId: string;
     cwd?: string;
     sessionStartedAt?: string;
-    usage?: { inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+    contextTokens?: number;
   };
   const startedAt = d.sessionStartedAt ? new Date(d.sessionStartedAt) : new Date(last.created_at);
   if ((d.cwd ?? '') !== cwd) return { sessionId: undefined, startedAt: now, fresh: 'cwd' };
-  const tokens =
-    (d.usage?.inputTokens ?? 0) + (d.usage?.cacheReadTokens ?? 0) + (d.usage?.cacheWriteTokens ?? 0);
+  // The context size after the previous turn (`chat.done.contextTokens`). Not `usage`: that is the sum over every model call
+  // of the turn, so a turn with a few tool calls reports several times its context. A reply without it (an older runner) is
+  // not rotated by size.
+  const tokens = typeof d.contextTokens === 'number' ? d.contextTokens : 0;
   if (now.getTime() - startedAt.getTime() > CEO_SESSION_MAX_MS || tokens > CEO_SESSION_MAX_CONTEXT_TOKENS)
     return { sessionId: undefined, startedAt: now, fresh: 'rotated' };
   return { sessionId: d.runtimeSessionId, startedAt, fresh: undefined };
 }
 
-/** The handover for a new session: the last 20 messages, open tasks and the corrections of this conversation. */
+/**
+ * The handover for a new session: why it is new, the open tasks and the corrections of this conversation. The conversation
+ * itself travels in `chat.start.history` (`conversationHistory`).
+ */
 export async function handoverSummary(
   ctx: Ctx,
   orgId: string,
   threadId: string,
 ): Promise<string | undefined> {
-  const msgs = await rows(
+  const any = await one(
     ctx.pool,
-    `SELECT author_kind, body FROM thread_messages WHERE thread_id=$1 AND kind IN ('chat','system')
-      ORDER BY created_at DESC, event_seq DESC LIMIT 20`,
+    `SELECT 1 FROM thread_messages WHERE thread_id=$1 AND kind IN ('chat','system') LIMIT 1`,
     [threadId],
   );
-  if (!msgs.length) return undefined;
+  if (!any) return undefined;
   const tasks = await rows(
     ctx.pool,
     `SELECT title, status FROM ceo_tasks WHERE org_id=$1 AND status IN ('open','in_progress','waiting_owner','waiting_work') ORDER BY created_at LIMIT 10`,
@@ -176,19 +185,65 @@ export async function handoverSummary(
   );
   return [
     '## Handover: this conversation continues in a new session',
-    'The earlier session ended (another runtime, another working directory, or it grew too long). What was said last, oldest first:',
-    msgs
-      .reverse()
-      .map(
-        (m) =>
-          `${m.author_kind === 'user' ? 'Owner' : m.author_kind === 'agent' ? 'You' : 'System'}: ${clip(String(m.body).replace(/\s+/g, ' '), 600)}`,
-      )
-      .join('\n'),
+    'The earlier session ended (another runtime, another working directory, or it grew too long). The conversation so far is given with this message.',
     tasks.length ? `Open tasks: ${tasks.map((t) => `${t.title} [${t.status}]`).join('; ')}` : '',
     corr.length ? `Corrections from this conversation: ${corr.map((c) => c.rule).join(' | ')}` : '',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** The newest messages read for the history; older ones (after the first owner message) are counted as left out. */
+const HISTORY_READ_MAX = 500;
+
+/**
+ * The conversation of a thread so far, trimmed by the shared rule (`renderConversationHistory`), without the message this
+ * turn answers (it travels as `message`). Undefined when there is nothing before it.
+ */
+export async function conversationHistory(
+  db: Queryable,
+  threadId: string,
+  opts: { exclude?: string | null; agentName: string; ownerName?: string },
+): Promise<string | undefined> {
+  const exclude = opts.exclude ?? null;
+  const recent = await rows(
+    db,
+    `SELECT id, author_kind, body FROM thread_messages
+      WHERE thread_id=$1 AND kind IN ('chat','system') AND ($2::uuid IS NULL OR id <> $2::uuid)
+      ORDER BY created_at DESC, event_seq DESC LIMIT ${HISTORY_READ_MAX}`,
+    [threadId, exclude],
+  );
+  if (!recent.length) return undefined;
+  recent.reverse();
+  let leftOut = 0;
+  if (recent.length === HISTORY_READ_MAX) {
+    const firstOwner = await one(
+      db,
+      `SELECT id, author_kind, body FROM thread_messages
+        WHERE thread_id=$1 AND kind='chat' AND author_kind='user'
+        ORDER BY created_at, event_seq LIMIT 1`,
+      [threadId],
+    );
+    const total = await one(
+      db,
+      `SELECT count(*)::int AS n FROM thread_messages
+        WHERE thread_id=$1 AND kind IN ('chat','system') AND ($2::uuid IS NULL OR id <> $2::uuid)`,
+      [threadId, exclude],
+    );
+    const inRecent = !!firstOwner && recent.some((m) => m.id === firstOwner.id);
+    if (firstOwner && !inRecent) recent.unshift(firstOwner);
+    leftOut = Math.max(0, Number(total?.n ?? 0) - recent.length);
+  }
+  const text = renderConversationHistory(
+    recent.map((m) => ({
+      author: m.author_kind === 'user' ? 'owner' : m.author_kind === 'agent' ? 'agent' : 'system',
+      body: String(m.body ?? ''),
+    })),
+    { owner: opts.ownerName ?? 'Owner', agent: opts.agentName },
+    HISTORY_LIMITS,
+    leftOut,
+  );
+  return text || undefined;
 }
 
 /** The first line of a message, for the title of an automatic job log. */
@@ -205,7 +260,17 @@ export async function loadTurn(db: Queryable, id: string): Promise<Row | undefin
 }
 
 /** Cards, requests and deploys the CEO started in this turn: the turn used the board, so no off-board job is logged. */
-const BOARD_ACTIONS = ['intake', 'draft-cards', 'specify', 'devops', 'deploy', 'invoke-order'];
+const BOARD_ACTIONS = [
+  'intake',
+  'draft-cards',
+  'specify',
+  'devops',
+  'deploy',
+  'invoke-order',
+  'depend-add',
+  'depend-change',
+  'depend-remove',
+];
 
 /**
  * The server backstop of the off-system job log (docs section 4.2): an owner turn that used tools, created no board object
@@ -259,13 +324,32 @@ export interface DispatchPlan {
   thread: Row;
 }
 
+/**
+ * Why a CEO turn cannot start on this model, by its mode: an order turn needs the full-power profile (the shared
+ * `ceoFullPowerProblem`), so off Claude Code on a Claude model it is refused with the guarantee's words. An owner turn always
+ * starts: where full power cannot run, it runs restricted and says so.
+ */
+export function orderTurnProblem(mode: string, model: Pick<ModelChoice, 'runtime' | 'model'>): string | null {
+  return mode === 'order' ? ceoFullPowerProblem(model.runtime, model.model) : null;
+}
+
+/**
+ * An owner turn tells Ada the id of the message it answers: the reference `aom ceo owner-word --message` needs (the server
+ * still checks it against the turn's own row).
+ */
+export function withOwnerMessageLine(dyn: string | undefined, turn: Row): string | undefined {
+  if (turn.mode !== 'owner' || !turn.message_id) return dyn;
+  const line = `The owner's message this turn answers: ${turn.message_id} (for aom ceo owner-word --message).`;
+  return dyn ? `${dyn}\n\n${line}` : line;
+}
+
 /** Everything `chat.start` needs for a CEO turn, or the reason it cannot start now. */
 export async function buildChatStart(
   ctx: Ctx,
   plan: DispatchPlan,
   opts: { message: string; order?: { entryId: string; hash: string } },
 ): Promise<
-  | { ok: false; reason: 'offline' | 'unavailable'; message: string }
+  | { ok: false; reason: 'offline' | 'unavailable' | 'refused'; message: string }
   | {
       ok: true;
       workstationId: string;
@@ -287,7 +371,27 @@ export async function buildChatStart(
   const ownerId = await orgOwnerId(ctx.pool, turn.org_id);
   // Full power belongs to the Owner and stays on his machine: another user's workstation runs the restricted profile.
   const fullPowerHost = ws.user_id === ownerId;
-  const model = turn.model as ModelChoice;
+  // The final route before the session plan (GWP-462): with the workstation's switch on, the chat's choice runs only when
+  // this workstation can run it, else the switch's backend; a session of another runtime is then never resumed.
+  const chosen = turn.model as ModelChoice;
+  const routeCtx = { ...(await workstationRouteContext(ctx.pool, ws.id)), orgId: turn.org_id as string };
+  // Only a message or thread choice is explicit (it beats the switch when reachable); the default choice follows the switch.
+  const explicit = chatExplicit(
+    chosen,
+    defaultChoiceOf(agent, ceo.settings.models.chat),
+    threadOverride(thread),
+  );
+  const routed = routeCtx.override ? routeFor(chosen, explicit, routeCtx, ctx.clock.now()) : null;
+  const model: ModelChoice = routed
+    ? ({
+        runtime: routed.runtime,
+        model: routed.model,
+        ...(routed.effort ? { effort: routed.effort } : {}),
+      } as ModelChoice)
+    : chosen;
+  // An order turn runs only with full power: where the CEO's runtime cannot hold it, refused with the guarantee it lacks.
+  const orderProblem = orderTurnProblem(turn.mode, model);
+  if (orderProblem) return { ok: false, reason: 'refused', message: orderProblem };
   const cwd = ceo.settings.ownerTurn.cwd;
   const plan2 = await sessionPlan(ctx, turn.thread_id, model, cwd);
   const brief = await buildOwnerBrief(ctx, ceo, agent);
@@ -300,19 +404,39 @@ export async function buildChatStart(
     `SELECT finished_at FROM ceo_turns WHERE thread_id=$1 AND status='done' AND id <> $2 ORDER BY finished_at DESC LIMIT 1`,
     [turn.thread_id, turn.id],
   );
-  const dyn = await buildOwnerContext(ctx, ceo, {
-    since: plan2.sessionId && lastDone?.finished_at ? new Date(lastDone.finished_at) : undefined,
-    handover,
-  });
-  const spec = await agentSpecFor(ctx, agent);
+  const dyn = withOwnerMessageLine(
+    await buildOwnerContext(ctx, ceo, {
+      since: plan2.sessionId && lastDone?.finished_at ? new Date(lastDone.finished_at) : undefined,
+      handover,
+    }),
+    turn,
+  );
+  // A turn that asks to resume also carries the full first-turn context: the runner starts a new session with it (and the
+  // history) when the session is not on its workstation, instead of starting one with only the delta.
+  const fresh = plan2.sessionId
+    ? await buildOwnerContext(ctx, ceo, {
+        since: undefined,
+        handover: await handoverSummary(ctx, turn.org_id, turn.thread_id),
+      })
+    : undefined;
+  // the route was decided above: the switch's mark is set only when the switch decided it
+  const { workstationOverride: _ws, ...spec } = await agentSpecFor(ctx, agent);
   const agentSpec: AgentRuntimeSpec = {
     ...spec,
     runtime: model.runtime,
     model: model.model,
+    ...(routed?.source === 'workstation' && routeCtx.override
+      ? { workstationOverride: { backend: routeCtx.override.backend, model: routeCtx.override.model } }
+      : {}),
   };
   if (model.effort) agentSpec.effort = model.effort;
   else delete agentSpec.effort;
   const orgGraph = await orgGraphScopeFor(ctx, turn.org_id);
+  // Sent with every turn of a conversation that has earlier messages: the runner uses it only when it cannot resume.
+  const history = await conversationHistory(ctx.pool, turn.thread_id, {
+    exclude: turn.message_id ?? null,
+    agentName: String(agent.name ?? 'You'),
+  });
   const context: ChatContext = { orgId: turn.org_id, ceo: { brief }, ...(orgGraph ? { orgGraph } : {}) };
   const payload: Record<string, unknown> = {
     chatId: turn.id,
@@ -326,6 +450,8 @@ export async function buildChatStart(
     ...((thread.dirs as string[] | null)?.length ? { addDirs: thread.dirs } : {}),
     ...(turn.queued ? { queuedAt: new Date(turn.queued_at).toISOString() } : {}),
     ...(dyn ? { briefDelta: dyn } : {}),
+    ...(fresh ? { briefFresh: fresh } : {}),
+    ...(history ? { history } : {}),
   };
   if (turn.mode === 'order' && opts.order) {
     const e = await one(
@@ -382,16 +508,23 @@ export function replyData(
   return {
     ...(msg.runtimeSessionId ? { runtimeSessionId: msg.runtimeSessionId } : {}),
     usage: msg.usage,
+    ...(typeof msg.contextTokens === 'number' ? { contextTokens: msg.contextTokens } : {}),
     runtime: info.model.runtime,
     model: modelChoiceLabel(info.model),
     modelChoice: info.model,
     cwd: info.cwd,
-    sessionStartedAt: info.runtimeSessionStartedAt.toISOString(),
+    // a resume that the runner could not do started a new session at this turn
+    sessionStartedAt: (msg.resumed === false ? info.queuedAt : info.runtimeSessionStartedAt).toISOString(),
     ...(waitedMs ? { waitedMs } : {}),
     ...(msg.degraded ? { degraded: msg.degraded } : {}),
     ...(msg.degraded === CEO_DEGRADED_FULL_POWER_OFF
       ? { notice: 'Full power is off on this workstation: this reply ran in the restricted mode.' }
-      : {}),
+      : msg.degraded === CEO_DEGRADED_FULL_POWER_RUNTIME
+        ? {
+            notice:
+              'Full power needs Claude Code with a Claude model: this reply ran in the restricted mode.',
+          }
+        : {}),
   };
 }
 

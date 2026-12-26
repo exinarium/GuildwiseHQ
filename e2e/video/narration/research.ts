@@ -13,7 +13,7 @@ export const CHAPTERS: NarratedChapter[] = [
     title: 'Ask a question',
     banner: 'Ask a question',
     cues: [
-      { id: 'c1-a', text: 'Open Research in the sidebar of a research project.' },
+      { id: 'c1-a', text: 'Open Research from Settings, under More pages, in a research project.' },
       {
         id: 'c1-b',
         text: 'New research card opens the card form. Give it a title, write the question the way you would ask a colleague, choose how deep to dig, and press Specify.',

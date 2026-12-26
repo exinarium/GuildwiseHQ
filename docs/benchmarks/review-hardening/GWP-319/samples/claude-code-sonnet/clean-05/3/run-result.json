@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "4c46c7910734b74d0d892dace9453c819f587cb1",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 8380,
+  "summary": "Adds a cartItemCount helper that sums line quantities, with a test. The implementation is correct given addLine's validation and line merging.",
+  "findings": [],
+  "changedLines": 14,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 421,
+    "cacheReadTokens": 67978,
+    "cacheWriteTokens": 12192,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0597878
+  }
+}

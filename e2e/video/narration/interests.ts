@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Interests in the sidebar. Each interest shows its schedule, its last run, what waits for delivery, and your ratings.',
+        text: 'Open Interests from Settings, under More pages. Each interest shows its schedule, its last run, what waits for delivery, and your ratings.',
       },
     ],
   },

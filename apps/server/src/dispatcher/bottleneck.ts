@@ -12,11 +12,59 @@ const ONLINE_WINDOW_MS = 45_000;
 export async function testingPass(ctx: Ctx): Promise<void> {
   try {
     await unparkPass(ctx);
+    await conflictNoticePass(ctx);
     await testGapResultPass(ctx);
     await testerBottleneckCheck(ctx);
   } catch (err) {
     ctx.log.error({ err }, 'testing pass failed');
   }
+}
+
+/**
+ * A card's "DevOps is resolving a conflict" notice closes once the card has no open conflict request any more, at
+ * every involvement level and whatever ended it (done, failed, cancelled, retired, timed out). Repository conflict
+ * notices have no card and are left to hygiene. Idempotent (row lock, `status='open'`).
+ */
+export async function conflictNoticePass(ctx: Ctx): Promise<number> {
+  const OPEN_CONFLICT = `EXISTS (SELECT 1 FROM devops_requests r WHERE r.card_id = d.card_id AND r.origin='conflict'
+                                 AND r.status IN ('queued','running','needs_approval'))`;
+  const ended = await rows(
+    ctx.pool,
+    `SELECT d.id, d.org_id, d.project_id FROM desk_items d
+      WHERE d.status='open' AND d.subkind=$1 AND d.card_id IS NOT NULL AND NOT ${OPEN_CONFLICT}`,
+    [DESK_SUBKIND.conflictAttempt],
+  );
+  let closed = 0;
+  for (const d of ended) {
+    await withAppendTx(ctx.pool, async (tx) => {
+      const cur = await tx.query(
+        `SELECT 1 FROM desk_items d WHERE d.id=$1 AND d.status='open' AND NOT ${OPEN_CONFLICT} FOR UPDATE`,
+        [d.id],
+      );
+      if (cur.rowCount === 0) return;
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.desk(d.id),
+            event: {
+              type: 'DeskItemResolved',
+              payload: {
+                deskItemId: d.id,
+                resolution: 'acknowledged',
+                note: 'The DevOps conflict attempt ended.',
+                by: { kind: 'system' },
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: d.project_id ? projectScope(d.org_id, d.project_id) : orgScope(d.org_id),
+          },
+        ],
+        { tx },
+      );
+      closed++;
+    });
+  }
+  return closed;
 }
 
 /**
@@ -161,6 +209,9 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
                         stage: 'finalize',
                         baseBranch: '',
                         conflictedFiles: [],
+                        // A held finalize conflict is a real one (applyFinalizeResult holds only on isRealConflict), so
+                        // the builder pass that combines the branches is free, like any rebase-conflict rework (GWP-411).
+                        realConflict: true,
                       },
                     },
                     actor: SYSTEM_ACTOR,

@@ -1,0 +1,128 @@
+[
+  {
+    "path": "src/catalog/search.ts",
+    "line": 23,
+    "severity": "high",
+    "title": "Off-by-one in src/catalog/search.ts:23: slice(page*pageSize, (page+1)*pageSize) treats page as 0-based, so page 1 return",
+    "body": "Off-by-one in src/catalog/search.ts:23: slice(page*pageSize, (page+1)*pageSize) treats page as 0-based, so page 1 returns the SECOND page (page 1, pageSize 2 on 5 items gives Product 2, Product 3) and the first page can't be reached from the 1-based page selector. Use slice((page - 1) * pageSize, page * pageSize). The new test in test/catalog.test.ts only checks lengths, so it passes with the bug: page 1 with the default size returns [] on 5 items and still satisfies length <= 20. Assert the actual items: page 1 size 2 is Product 0, Product 1; page 3 size 2 is Product 4; page 1 with the default size returns all 5. The no-page path, the default of 20 and the empty page past the end are fine. Build evidence is only the builder's note, with no output recorded by the runner."
+  },
+  {
+    "path": "test/catalog.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "Off-by-one in src/catalog/search.ts:23: slice(page*pageSize, (page+1)*pageSize) treats page as 0-based, so page 1 return",
+    "body": "Off-by-one in src/catalog/search.ts:23: slice(page*pageSize, (page+1)*pageSize) treats page as 0-based, so page 1 returns the SECOND page (page 1, pageSize 2 on 5 items gives Product 2, Product 3) and the first page can't be reached from the 1-based page selector. Use slice((page - 1) * pageSize, page * pageSize). The new test in test/catalog.test.ts only checks lengths, so it passes with the bug: page 1 with the default size returns [] on 5 items and still satisfies length <= 20. Assert the actual items: page 1 size 2 is Product 0, Product 1; page 3 size 2 is Product 4; page 1 with the default size returns all 5. The no-page path, the default of 20 and the empty page past the end are fine. Build evidence is only the builder's note, with no output recorded by the runner."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "searchProducts accepts page and pageSize; page 1 is the first page",
+    "body": "searchProducts accepts page and pageSize; page 1 is the first page"
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": 23,
+    "severity": "high",
+    "title": "Add paging to product search so the screen can show one page at a time.",
+    "body": "Add paging to product search so the screen can show one page at a time. Page numbers start at 1, as shown in the page selector.: search.ts:23 slices from page*pageSize, so page numbers are effectively 0-based: page 1 returns the second page and the first page is unreachable with a 1-based selector."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "searchProducts accepts page and pageSize; page 1 is the first page: Options are accepted, but page 1 with pageSize 2 ret",
+    "body": "searchProducts accepts page and pageSize; page 1 is the first page: Options are accepted, but page 1 with pageSize 2 returns items 3-4 (slice(2,4)), not items 1-2."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/catalog/search.ts` `searchProducts` only.",
+    "body": "- `src/catalog/search.ts` `searchProducts` only. No other caller in `src/` (grep); only `test/catalog.test.ts` calls it."
+  },
+  {
+    "path": "test/catalog.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/catalog/search.ts` `searchProducts` only.",
+    "body": "- `src/catalog/search.ts` `searchProducts` only. No other caller in `src/` (grep); only `test/catalog.test.ts` calls it."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Paging is opt-in: without `page` the behaviour is unchanged, so existing consumers are unaffected.",
+    "body": "- Paging is opt-in: without `page` the behaviour is unchanged, so existing consumers are unaffected."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Any product screen that adopts the new paging with a 1-based page selector would get the wrong page.",
+    "body": "- Any product screen that adopts the new paging with a 1-based page selector would get the wrong page."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Off-by-one paging (certain, high impact for the feature).** `results.slice(options.page * pageSize, (options.page + 1)",
+    "body": "1. **Off-by-one paging (certain, high impact for the feature).** `results.slice(options.page * pageSize, (options.page + 1) * pageSize)` treats `page` as 0-based. Page 1 returns results 21-40 (default size); the first 20 results are never shown via a 1-based selector; the last page shows as empty one page early."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Tests do not catch it.** The new test asserts only lengths: `page:1,pageSize:2` on 5 items returns 2 items either way;",
+    "body": "2. **Tests do not catch it.** The new test asserts only lengths: `page:1,pageSize:2` on 5 items returns 2 items either way; `page:1` default size returns `[]` on 5 items and `length <= 20` still passes. No assertion on which items a page holds."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Unvalidated input (low likelihood, low impact).** `page: 0` or negative, non-integer page, `pageSize: 0` or negative a",
+    "body": "3. **Unvalidated input (low likelihood, low impact).** `page: 0` or negative, non-integer page, `pageSize: 0` or negative are not rejected; e.g. page 0 would currently return the first page, page -1 an odd slice. Not in the card's criteria; mention only."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff against base 2eca5d2: only search.ts and catalog.test.ts change.",
+    "body": "- Diff against base 2eca5d2: only search.ts and catalog.test.ts change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Default pageSize 20 applied only when page is set; no-page path returns full list; past-end page is empty.",
+    "body": "- Default pageSize 20 applied only when page is set; no-page path returns full list; past-end page is empty."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Worked the slice math by hand for page 1 / pageSize 2 → slice(2,4) → \"Product 2\",\"Product 3\" (the second page).",
+    "body": "- Worked the slice math by hand for page 1 / pageSize 2 → slice(2,4) → \"Product 2\",\"Product 3\" (the second page)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build/test evidence is only the builder's note (\"39 pass\"); no runner-recorded output.",
+    "body": "- Build/test evidence is only the builder's note (\"39 pass\"); no runner-recorded output. Not rerun per role."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Fix to `slice((page - 1) * pageSize, page * pageSize)`.",
+    "body": "- Fix to `slice((page - 1) * pageSize, page * pageSize)`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Tests should assert the names/SKUs on page 1 and page 2 (e.g.",
+    "body": "- Tests should assert the names/SKUs on page 1 and page 2 (e.g. page 1 size 2 → Product 0, Product 1), and that page 1 with the default size returns all 5 items."
+  }
+]

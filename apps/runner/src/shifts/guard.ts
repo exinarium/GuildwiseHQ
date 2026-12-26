@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, readlink } from 'node:fs/promises';
+import { lstat, readlink, unlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
   type AgentPermissions,
@@ -25,8 +25,17 @@ import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
 import { trustedLocalBase } from '../git/local-only.ts';
 import { cloneRootOf } from '../git/merge-repo.ts';
+import type { JournalEntry } from '../git/ref-journal.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
 import { type TrustedHistory, TrustedHistoryError, withTrustedHistory } from '../git/trusted-history.ts';
+import {
+  type CompareOpts,
+  compareRepo,
+  pointerProblem,
+  type RepoChange,
+  type RepoSnapshot,
+  readRepoState,
+} from './repo-snapshot.ts';
 
 export interface BranchSnapshot {
   [branch: string]: string;
@@ -66,7 +75,7 @@ export async function siblingWorktreeBranches(worktree: string): Promise<Set<str
  * the clone's `refs/remotes/*` and object store are never trusted (sessions can write them). A tip that cannot be read
  * there is not a sync.
  */
-async function isSyncOnly(
+export async function isSyncOnly(
   h: TrustedHistory,
   tip: string,
   before: string | undefined,
@@ -153,6 +162,12 @@ export interface GuardInput {
   /** GWP-80: `baseSha` was read from origin (ls-remote), not from the clone's `origin/<base>`. */
   baseFromOrigin?: boolean;
   /**
+   * The conflict build of a stacked card: the base card's head recorded by the server that the builder merges. Used
+   * only as the trusted base of the builder end-to-end rule, and only when `baseFromOrigin` is not set; never a base
+   * tip, an origin tip or a merge exemption.
+   */
+  stackTargetSha?: string;
+  /**
    * GWP-108: shas origin had, as the runner itself learned them (the start-of-shift ls-remote, later ls-remote answers
    * and pushes of the runner, the recorded base tips and main shas). Never read from the clone's refs or reflogs.
    */
@@ -162,7 +177,43 @@ export interface GuardInput {
   /** gate-fixes-4 Rework 2: where the guard's warnings go (the supervisor's log); absent: dropped. */
   onWarn?: (message: string) => void;
   dirtyAtStart?: DirtySnapshot;
+  /**
+   * GWP-358: the repository snapshot of a read-only role's shift (refs, config, hooks, info, the worktree pointer). Set:
+   * the guard compares the shared repository with it, through the repository pinned at the start, never the worktree's
+   * `.git`; the otherwise warn-only handling of other branches does not apply.
+   */
+  repoAtStart?: RepoSnapshot;
+  /** GWP-358: the runner's own ref changes since the shift started (the reference-transaction journal). */
+  refJournal?: () => JournalEntry[];
+  /** GWP-358: branches checked out in a sibling worktree where a committing shift ran during this shift. */
+  committingBranches?: () => ReadonlySet<string>;
+  /** GWP-358: a fresh read of origin's heads and tags; null when it could not be read. */
+  originNow?: () => Promise<Map<string, string> | null>;
+  /** GWP-358: the config keys the runner's own git wrote since the shift started. */
+  runnerConfigKeys?: () => ReadonlySet<string>;
+  /**
+   * GWP-538: another session with a git write scope ran on this clone during the shift, or that cannot be known (the
+   * runner restarted since the shift began). A read-only shift then leaves an unexplained branch change as it is.
+   */
+  otherWriterLive?: () => boolean;
 }
+
+/** The GuardInput fields the read-only comparison reads. */
+type RepoCompareInput = Pick<
+  GuardInput,
+  | 'repoAtStart'
+  | 'refJournal'
+  | 'committingBranches'
+  | 'originNow'
+  | 'runnerConfigKeys'
+  | 'cardRef'
+  | 'projectKey'
+  | 'ownTicketBranchPart'
+  | 'cardBranchPrefix'
+  | 'protectedBranches'
+  | 'baseBranch'
+  | 'otherWriterLive'
+>;
 
 /**
  * The builder guard's E2E rule: a changed path inside the project's E2E globs that is real test content (a spec or its
@@ -546,7 +597,9 @@ async function committedPathsIn(
  * The globs a role may change, or null for the whole worktree. Testers use the project's E2E globs (resolved by the
  * runner); every other role, built-in or custom, uses its definition's `writableGlobs` (an empty list means nothing).
  */
-export function effectiveWritableGlobs(input: GuardInput): string[] | null {
+export function effectiveWritableGlobs(
+  input: Pick<GuardInput, 'roleKey' | 'e2eGlobs' | 'permissions' | 'extraWritableGlobs'>,
+): string[] | null {
   if (input.roleKey === 'tester') return input.e2eGlobs.length ? input.e2eGlobs : ['!**'];
   const g = input.permissions.writableGlobs;
   if (g === undefined || g === null) return null;
@@ -585,24 +638,121 @@ export function outOfScope(input: GuardInput, changed: string[]): string[] {
   return changed.filter((p) => !inScope(p));
 }
 
+/** A rollback of the worktree that did not complete or could not be verified: the branch may still be moved. */
+export class RollbackError extends Error {
+  override name = 'RollbackError';
+}
+
 /**
- * A role that may not commit leaves nothing behind: whatever it changed (committed, staged, edited, untracked) is
- * rolled back to the start of the shift. The worktree returns to its branch first so a stray checkout cannot make
- * the reset hit another branch. Returns true when something had to be undone.
+ * A role that may not commit leaves nothing behind: whatever it changed (committed, staged, edited, untracked, its
+ * branch ref) is rolled back to the start of the shift (`startSha`, or the runner's accepted tip). The branch ref is set
+ * first (`update-ref`, which needs no index and re-creates a deleted branch), then HEAD is attached to it, so a stray
+ * checkout cannot make the reset hit another branch. Every step is checked and the result verified: anything short of
+ * the branch at the target, HEAD on the branch and a clean tree throws a `RollbackError` (fail closed). A stale
+ * `index.lock` in the worktree's own git admin dir is removed first, only when no other shift uses the worktree
+ * (`otherShiftsUse`). Returns true when something had to be undone.
  */
 export async function resetReadOnlyWorktree(input: {
   worktree: string;
   branchName: string;
   startSha: string;
+  otherShiftsUse?: boolean;
 }): Promise<boolean> {
-  const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
-  const dirty = (await statusLinesWithoutStubs(input.worktree)).lines.length > 0;
-  const branch = await currentBranch(input.worktree);
-  if (head === input.startSha && !dirty && branch === input.branchName) return false;
-  await git(input.worktree, ['checkout', '-f', input.branchName]);
-  await git(input.worktree, ['reset', '--hard', input.startSha]);
-  await git(input.worktree, ['clean', '-fd']);
+  const { worktree: wt, branchName, startSha: target } = input;
+  const ref = `refs/heads/${branchName}`;
+  const state = async () => {
+    const status = await statusLinesWithoutStubs(wt);
+    return {
+      head: (await git(wt, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim(),
+      tip: (await git(wt, ['rev-parse', '--verify', '-q', ref])).stdout.trim(),
+      clean: status.ok && status.lines.length === 0,
+      branch: await currentBranch(wt),
+    };
+  };
+  const done = (s: Awaited<ReturnType<typeof state>>) =>
+    s.head === target && s.tip === target && s.clean && s.branch === branchName;
+  if (done(await state())) return false;
+  if (!input.otherShiftsUse) await removeStaleIndexLock(wt);
+  const step = async (what: string, args: string[]) => {
+    const r = await git(wt, args);
+    if (r.exitCode !== 0)
+      throw new RollbackError(`${what} failed: ${(r.stderr || r.stdout).trim().split('\n')[0] ?? ''}`);
+  };
+  await step('update-ref', ['update-ref', '-m', 'read-only rollback', ref, target]);
+  await step('symbolic-ref', ['symbolic-ref', 'HEAD', ref]);
+  await step('reset', ['reset', '--hard', '-q', target]);
+  await step('clean', ['clean', '-fdq']);
+  const after = await state();
+  if (!done(after))
+    throw new RollbackError(
+      `the worktree is not back at ${target.slice(0, 8)} on ${branchName} (HEAD ${after.head.slice(0, 8) || 'none'}, ` +
+        `${branchName} ${after.tip.slice(0, 8) || 'missing'}, ${after.branch ? `on ${after.branch}` : 'detached'}, ` +
+        `${after.clean ? 'clean' : 'not clean'})`,
+    );
   return true;
+}
+
+/** Removes `index.lock` from the worktree's own git admin dir, only when it is a regular file. */
+async function removeStaleIndexLock(worktree: string): Promise<void> {
+  const r = await git(worktree, ['rev-parse', '--absolute-git-dir']);
+  const admin = r.exitCode === 0 ? r.stdout.trim() : '';
+  if (!admin) return;
+  const lock = join(admin, 'index.lock');
+  try {
+    if ((await lstat(lock)).isFile()) await unlink(lock);
+  } catch {
+    // absent or not removable: the reset below fails and says so
+  }
+}
+
+/**
+ * A committing role that may not move branches (tester, writer, architect, a custom path-scoped role) must leave its
+ * branch descending from `restoreSha` (the shift's start, or the tip after its last accepted report). Returns the move
+ * (`from` restoreSha, `to` the tip) when the tip no longer descends from it, or null. Read in the runner's private
+ * repository; the runner's own recorded moves (a sign-off) are accepted. A history that cannot be read counts as a
+ * rewrite (fail closed); a missing branch too.
+ */
+export async function branchRewritten(input: {
+  worktree: string;
+  branchName: string;
+  restoreSha: string;
+  cardRef?: string;
+  baseBranch?: string;
+}): Promise<{ from: string; to: string } | null> {
+  const tip = (
+    await git(input.worktree, ['rev-parse', '--verify', '-q', `refs/heads/${input.branchName}`])
+  ).stdout.trim();
+  const move = { from: input.restoreSha, to: tip };
+  if (tip === input.restoreSha) return null;
+  if (!tip) return move;
+  try {
+    if (await withTrustedHistory(input.worktree, (h) => h.isAncestor(input.restoreSha, tip))) return null;
+  } catch (err) {
+    if (!(err instanceof TrustedHistoryError)) throw err;
+  }
+  const chain = await runnerChain(
+    {
+      worktree: input.worktree,
+      branchName: input.branchName,
+      ...(input.cardRef ? { cardRef: input.cardRef } : {}),
+      ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
+      startSha: input.restoreSha,
+    },
+    tip,
+  ).catch(() => null);
+  return chain ? null : move;
+}
+
+/** Roles that move their branch themselves (rebase, reset): the history rule of `branchRewritten` is not theirs. */
+const MOVES_BRANCH_ROLES = new Set(['builder', 'devops-box']);
+
+/** Does `branchRewritten` apply to this shift: a committing, path-scoped role that may not move its branch? */
+export function historyRuleApplies(input: GuardInput): boolean {
+  return (
+    input.permissions.mayCommit &&
+    !MOVES_BRANCH_ROLES.has(input.roleKey) &&
+    effectiveWritableGlobs(input) !== null
+  );
 }
 
 export interface DiscardResult {
@@ -820,6 +970,17 @@ export async function existedAtStart(input: GuardInput, path: string): Promise<b
 /** Post-shift guard (docs/ARCHITECTURE.md section 13.7). Returns the violations; empty means the report may go ahead. */
 export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
   const violations: GuardViolation[] = [];
+  const repoWatched = !!input.repoAtStart && readOnlyRole(input);
+  if (repoWatched && input.repoAtStart) {
+    // GWP-358 gap 4: the pointer first. A repointed `.git` shows every worktree check the answer of a repository of the
+    // agent's making, so those checks are not run; the pinned checks below still read the real one.
+    const problem = pointerProblem(input.repoAtStart.pin);
+    if (problem)
+      return [
+        { rule: 'readonly_git_pointer_changed', detail: problem },
+        ...(await readOnlyRepoViolations(input)).filter((v) => v.rule !== 'readonly_git_pointer_changed'),
+      ];
+  }
   // A main-branch merge the architect left half done (conflict markers, no merge commit) must not be handed on. While it
   // is in progress the files it brought in sit in the index, so no other path check is meaningful: this is the finding.
   if (
@@ -911,16 +1072,24 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
   if (input.roleKey === 'builder' && input.e2eGlobs.length > 0) {
     const isE2e = builderE2eMatcher(input.e2eGlobs);
     const e2e = changed.filter((p) => isE2e(p));
+    // the conflict build of a stacked card: the base card's recorded head it merges is the trusted base (its tester's
+    // specs are not the builder's); only content that equals that commit's is trusted
+    const stackTarget = input.baseFromOrigin ? undefined : input.stackTargetSha;
     // GWP-174: without a remote the trusted base is the local base branch, when it is a tip this runner made or recorded
     const local =
-      e2e.length > 0 && !input.baseFromOrigin && !!input.baseBranch && !(await hasRemote(input.worktree));
+      e2e.length > 0 &&
+      !input.baseFromOrigin &&
+      !stackTarget &&
+      !!input.baseBranch &&
+      !(await hasRemote(input.worktree));
     // (records of a clone without a remote are keyed by the clone's own path, not the worktree's)
     const clone = local ? await cloneRootOf(input.worktree) : null;
     const sha = input.baseFromOrigin
       ? input.baseSha
-      : clone && input.baseBranch
-        ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined)
-        : undefined;
+      : (stackTarget ??
+        (clone && input.baseBranch
+          ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined)
+          : undefined));
     const touched = await netChangedFromBase(
       input.worktree,
       { sha, branch: input.baseBranch, local },
@@ -943,8 +1112,18 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
       detail: `The worktree must stay on ${input.branchName} but is on ${branch ?? 'a detached HEAD'}`,
     });
   }
-  const other = await otherBranchViolation(input);
-  if (other) violations.push(other);
+  if (repoWatched) {
+    violations.push(...(await readOnlyRepoViolations(input)));
+    const pinnedTip = await pinnedBranchTip(input);
+    if (pinnedTip !== undefined && pinnedTip !== head)
+      violations.push({
+        rule: 'readonly_ref_changed',
+        detail: `refs/heads/${input.branchName} is at ${pinnedTip.slice(0, 8) || 'nothing'}, the worktree shows ${head.slice(0, 8)}`,
+      });
+  } else {
+    const other = await otherBranchViolation(input);
+    if (other) violations.push(other);
+  }
   if (input.clientRef && input.cardRef && input.permissions.mayCommit)
     violations.push(...(await internalRefViolations(input)));
   return violations;
@@ -1055,8 +1234,28 @@ export function cardRefOfBranch(
   return null;
 }
 
+/**
+ * GWP-538: the branch belongs to another card: it carries a card ref that is not this card's, or it sits under a card
+ * branch prefix without carrying this card's ref.
+ */
+export function isOtherCardBranch(
+  b: string,
+  input: Pick<GuardInput, 'cardRef' | 'projectKey' | 'ownTicketBranchPart' | 'cardBranchPrefix'>,
+): boolean {
+  const ownTicket =
+    input.cardRef && input.ownTicketBranchPart
+      ? { cardRef: input.cardRef, ticketPart: input.ownTicketBranchPart }
+      : undefined;
+  const ref = cardRefOfBranch(b, input.projectKey, ownTicket);
+  if (ref) return ref !== input.cardRef?.toUpperCase();
+  return (
+    CARD_BRANCH_PREFIXES.some((p) => b.startsWith(p)) ||
+    (!!input.cardBranchPrefix && b.startsWith(input.cardBranchPrefix))
+  );
+}
+
 /** Heads this worktree's HEAD pointed at through a commit-creating action since the shift began; null: unknown. */
-async function shiftHeadShas(input: GuardInput): Promise<Set<string> | null> {
+export async function shiftHeadShas(input: GuardInput): Promise<Set<string> | null> {
   const cfg = await git(input.worktree, ['config', '--get', 'core.logAllRefUpdates']);
   if (cfg.stdout.trim() === 'false') return null;
   const entries = await headReflogSince(input.worktree, input.startedAtMs);
@@ -1241,4 +1440,87 @@ async function judgeMoves(
       input.onWarn?.(`${b} gained commits during the shift outside this worktree; not counted`);
   }
   return moved;
+}
+
+/** The card branch's value read from the pinned repository (never through the worktree's `.git`); undefined when unreadable. */
+export async function pinnedBranchTip(input: GuardInput): Promise<string | undefined> {
+  const snap = input.repoAtStart;
+  if (!snap || !input.branchName) return undefined;
+  const r = await git(snap.pin.commonDir, ['rev-parse', '--verify', '-q', `refs/heads/${input.branchName}`], {
+    env: { GIT_DIR: snap.pin.commonDir },
+  });
+  return r.exitCode === 0 ? r.stdout.trim() : '';
+}
+
+const RULE_SUMMARY_MAX = 10;
+
+/** The changes to the shared repository a read-only shift may not make, as guard violations (one per rule). */
+export function violationsOf(changes: readonly RepoChange[]): GuardViolation[] {
+  const byRule = new Map<string, RepoChange[]>();
+  for (const c of changes) byRule.set(c.rule, [...(byRule.get(c.rule) ?? []), c]);
+  return [...byRule].map(([rule, list]) => ({
+    rule,
+    detail: `${list
+      .slice(0, RULE_SUMMARY_MAX)
+      .map((c) => c.detail)
+      .join('; ')}${list.length > RULE_SUMMARY_MAX ? `; and ${list.length - RULE_SUMMARY_MAX} more` : ''}`,
+    paths: list.map((c) => c.name).slice(0, GUARD_VIOLATION_PATHS_MAX),
+  }));
+}
+
+/**
+ * GWP-358: what a read-only shift changed in refs, config, hooks, info and the worktree pointer, judged by value.
+ * GWP-538: a ref change put on another writer is no violation of this shift; it is told through `onWarn`.
+ */
+export async function readOnlyRepoViolations(
+  input: RepoCompareInput & Pick<GuardInput, 'branchName' | 'onWarn'>,
+): Promise<GuardViolation[]> {
+  const snap = input.repoAtStart;
+  if (!snap) return [];
+  try {
+    const now = await readRepoState(snap.pin, input.branchName, snap.hookDirs);
+    const changes = await compareRepo(snap, now, repoCompareOpts(input));
+    for (const c of changes)
+      if (c.by === 'other')
+        input.onWarn?.(`${c.detail} during this shift: left as is (${c.why ?? 'another writer'})`);
+    return violationsOf(changes.filter((c) => c.by === 'shift'));
+  } catch (err) {
+    return [
+      {
+        rule: 'readonly_repo_unverifiable',
+        detail: `the repository could not be compared with its snapshot: ${err instanceof Error ? err.message : String(err)}`,
+      },
+    ];
+  }
+}
+
+/**
+ * The journal, sibling and origin knowledge the comparison excuses runner and owner writes with, and (GWP-538) what it
+ * tells another writer's branch change by: the protected branches, another card's branch name and a live writer.
+ */
+export function repoCompareOpts(input: RepoCompareInput): CompareOpts {
+  const pin = input.repoAtStart?.pin;
+  const protectedBranches = [
+    ...(input.protectedBranches ?? []),
+    ...(input.baseBranch ? [input.baseBranch] : []),
+  ];
+  return {
+    journal: input.refJournal?.() ?? [],
+    protectedBranches,
+    otherCardBranch: (b) => isOtherCardBranch(b, input),
+    ...(input.otherWriterLive ? { otherWriterLive: input.otherWriterLive } : {}),
+    ...(input.runnerConfigKeys ? { runnerConfigKeys: input.runnerConfigKeys() } : {}),
+    ...(input.committingBranches ? { committingBranches: input.committingBranches() } : {}),
+    ...(input.originNow ? { originNow: input.originNow } : {}),
+    ...(pin
+      ? {
+          isAncestor: async (a: string, b: string) =>
+            (
+              await git(pin.commonDir, ['merge-base', '--is-ancestor', a, b], {
+                env: { GIT_DIR: pin.commonDir },
+              })
+            ).exitCode === 0,
+        }
+      : {}),
+  };
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES, RuntimeInfoSchema } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -475,5 +475,143 @@ describe('B3: supervisor guard and spawning on an account', () => {
     await h.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId);
     expect(started[0]?.account).toBeUndefined();
     expect(started[0]?.sandbox.configDir).toMatch(/agents\/[^/]+\/claude$/);
+  });
+});
+
+describe('account registry: sign-in values for the benchmark output scan', () => {
+  it('returns every account token or key and the access and refresh token of each credentials file, once each', () => {
+    const t = setup([
+      { key: 'work', source: 'config_dir' },
+      { key: 'tok', source: 'token' },
+    ]);
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' },
+    });
+    writeCreds(join(t.home, '.claude-gw-work'), {
+      claudeAiOauth: { accessToken: 'WORK_ACCESS', refreshToken: 'WORK_REFRESH' },
+    });
+    const secrets = join(t.root, 'secrets');
+    mkdirSync(join(secrets, 'claude-accounts'), { recursive: true });
+    writeFileSync(
+      claudeAccountFile(secrets, 'tok'),
+      JSON.stringify({ authMode: 'oauth', oauthToken: 'TOK-TOKEN', savedAt: new Date().toISOString() }),
+    );
+    const values = t.make().signInValues();
+    expect([...values].sort()).toEqual(
+      ['ACCESS', 'MAIN-TOKEN', 'REFRESH', 'TOK-TOKEN', 'WORK_ACCESS', 'WORK_REFRESH'].sort(),
+    );
+  });
+
+  const bare = (home: string, root: string) =>
+    new ClaudeAccountRegistry({
+      home,
+      root,
+      accounts: () => [],
+      mainCredential: () => ({ authMode: 'default' }),
+    });
+
+  it('a missing or malformed credentials file adds nothing and never throws', () => {
+    const t = setup([]);
+    const reg = bare(t.home, t.root);
+    expect(reg.signInValues()).toEqual([]);
+    const file = join(t.home, '.claude', '.credentials.json');
+    mkdirSync(join(t.home, '.claude'), { recursive: true });
+    for (const body of [
+      'not json',
+      '[]',
+      '{"claudeAiOauth":"x"}',
+      '{"claudeAiOauth":{"accessToken":5,"refreshToken":""}}',
+      '{"claudeAiOauth":',
+    ]) {
+      writeFileSync(file, body);
+      expect(reg.signInValues()).toEqual([]);
+    }
+  });
+
+  it('an unreadable credentials file adds nothing', () => {
+    if (process.getuid?.() === 0) return;
+    const t = setup([]);
+    const reg = bare(t.home, t.root);
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' },
+    });
+    const file = join(t.home, '.claude', '.credentials.json');
+    chmodSync(file, 0o000);
+    try {
+      expect(reg.signInValues()).toEqual([]);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+  });
+
+  it('adds the access and refresh token of every MCP sign-in after the login tokens, main and config-dir account', () => {
+    const t = setup([{ key: 'work', source: 'config_dir' }]);
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' },
+      mcpOAuth: {
+        'plugin:atlassian:atlassian|ab12': {
+          accessToken: 'MCP_A_ACCESS',
+          refreshToken: 'MCP_A_REFRESH',
+          expiresAt: 1,
+        },
+        'plugin:linear:linear|cd34': {
+          accessToken: 'MCP_B_ACCESS',
+          refreshToken: 'MCP_B_REFRESH',
+          expiresAt: 1,
+        },
+      },
+    });
+    writeCreds(join(t.home, '.claude-gw-work'), {
+      mcpOAuth: { 'plugin:x:y|ef56': { accessToken: 'WORK_MCP_ACCESS', refreshToken: 'WORK_MCP_REFRESH' } },
+    });
+    const values = t.make().signInValues();
+    expect([...values].sort()).toEqual(
+      [
+        'ACCESS',
+        'MAIN-TOKEN',
+        'MCP_A_ACCESS',
+        'MCP_A_REFRESH',
+        'MCP_B_ACCESS',
+        'MCP_B_REFRESH',
+        'REFRESH',
+        'WORK_MCP_ACCESS',
+        'WORK_MCP_REFRESH',
+      ].sort(),
+    );
+    expect(values.indexOf('REFRESH')).toBeLessThan(values.indexOf('MCP_A_ACCESS'));
+  });
+
+  it('a malformed MCP sign-in map or entry adds nothing and never throws', () => {
+    const t = setup([]);
+    const reg = bare(t.home, t.root);
+    const file = join(t.home, '.claude', '.credentials.json');
+    mkdirSync(join(t.home, '.claude'), { recursive: true });
+    for (const body of [
+      '{"mcpOAuth":"x"}',
+      '{"mcpOAuth":[]}',
+      '{"mcpOAuth":null}',
+      '{"mcpOAuth":{"k":"x"}}',
+      '{"mcpOAuth":{"k":null}}',
+      '{"mcpOAuth":{"k":["a"]}}',
+      '{"mcpOAuth":{"k":{"accessToken":5,"refreshToken":""}}}',
+    ]) {
+      writeFileSync(file, body);
+      expect(reg.signInValues()).toEqual([]);
+    }
+    writeFileSync(file, '{"mcpOAuth":{"k":{"accessToken":5},"j":{"refreshToken":"ONLY_REFRESH"}}}');
+    expect(reg.signInValues()).toEqual(['ONLY_REFRESH']);
+  });
+
+  it('reads the file again at each call (a refreshed token is covered)', () => {
+    const t = setup([]);
+    const reg = bare(t.home, t.root);
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS-1', refreshToken: 'REFRESH-1' },
+    });
+    expect(reg.signInValues()).toEqual(['ACCESS-1', 'REFRESH-1']);
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS-2', refreshToken: 'REFRESH-2' },
+    });
+    expect(reg.signInValues()).toEqual(['ACCESS-2', 'REFRESH-2']);
   });
 });

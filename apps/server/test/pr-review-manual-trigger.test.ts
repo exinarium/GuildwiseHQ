@@ -51,7 +51,7 @@ describe('AC1: a by-hand review of a not reviewed PR starts a run and the state 
     expect(runs[1].rerun_of_run_id).toBeNull();
   });
 
-  it('completed and posted: the PR is reviewed and offers no action', async () => {
+  it('completed and posted: the PR is reviewed and offers only a review of new commits', async () => {
     const pr = await m.addPr();
     await m.addRun(pr, { state: 'failed', code: 'error' });
     const { cmd } = await triggerAndGetCommand(pr);
@@ -72,7 +72,10 @@ describe('AC1: a by-hand review of a not reviewed PR starts a run and the state 
       reviewUrl: 'https://github.com/acme/toy/pull/1#review-1',
       alreadyPosted: false,
     });
-    expect(await m.prOf(pr)).toMatchObject({ state: 'reviewed', manualAction: null });
+    expect(await m.prOf(pr)).toMatchObject({
+      state: 'reviewed',
+      manualAction: { kind: 'review_again', previousRunId: null },
+    });
   });
 
   it('failed: the PR stays not reviewed, the owner may start again, and nothing starts by itself', async () => {

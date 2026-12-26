@@ -11,6 +11,8 @@ export const RELAY_KINDS = [
   'webhook_in',
   'calendar_push',
   'generic',
+  /** A GitHub repository webhook: the runner turns a delivery into a hint to list the repository's pull requests now. */
+  'github_webhook',
 ] as const;
 export const RelayKindSchema = z.enum(RELAY_KINDS);
 export type RelayKind = z.infer<typeof RelayKindSchema>;
@@ -19,6 +21,8 @@ export const RELAY_PATH_PREFIX = '/relay/in/';
 export const RELAY_TOKEN_PREFIX = 'rly_';
 /** Announced in `welcome.features` by servers that accept `relay.serve`. */
 export const RELAY_FEATURE = 'relay:1';
+/** Announced in `welcome.features` by servers that accept `relay.forge_hint`. */
+export const RELAY_FORGE_HINT_FEATURE = 'relay-forge-hint:1';
 export const RELAY_RESPONSE_MAX_BYTES = 64 * 1024;
 /** Upper bound of the configurable body limit (a runner frame is capped at 8 MiB; base64 adds a third). */
 export const RELAY_BODY_HARD_MAX_BYTES = 4 * 1024 * 1024;

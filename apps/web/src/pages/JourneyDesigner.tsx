@@ -196,6 +196,9 @@ export function JourneyDesigner() {
           <Button variant="secondary" onClick={() => edit(addStep(def, 'webhook_call', 'Call a webhook'))}>
             Add a webhook call
           </Button>
+          <Button variant="secondary" onClick={() => edit(addStep(def, 'pr_review', 'Review on GitHub'))}>
+            Add a review on GitHub
+          </Button>
         </div>
       )}
       {id && <HookTriggerPanel journeyId={id} canEdit={canEdit} />}

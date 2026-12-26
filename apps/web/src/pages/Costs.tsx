@@ -178,15 +178,24 @@ export function Costs() {
           </span>
         }
         actions={
-          <a
-            href={costsCsvUrl(query)}
-            download
-            data-testid="costs-export"
-            className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken [@media(pointer:coarse)]:h-11"
-          >
-            <Download aria-hidden="true" className="size-4" />
-            Export CSV
-          </a>
+          <>
+            <Link
+              to="/costs/benchmark"
+              data-testid="costs-benchmark-link"
+              className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken [@media(pointer:coarse)]:h-11"
+            >
+              Builder benchmark
+            </Link>
+            <a
+              href={costsCsvUrl(query)}
+              download
+              data-testid="costs-export"
+              className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken [@media(pointer:coarse)]:h-11"
+            >
+              <Download aria-hidden="true" className="size-4" />
+              Export CSV
+            </a>
+          </>
         }
       />
       <div className="flex flex-wrap items-end gap-3" role="group" aria-label="Range">

@@ -12,6 +12,7 @@ import { applyReleaseShipResult } from '../src/release/ship.ts';
 import { enqueueRunnerCommand } from '../src/runner-gateway/commands-queue.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { addMember } from './helpers/members.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, markOnline, ok, type World } from './helpers/world.ts';
 
@@ -71,10 +72,11 @@ async function committed() {
   const item = (
     await q2(`SELECT * FROM desk_items WHERE subkind='ship_release' AND data->>'repoId'=$1`, [w.repoId])
   )[0];
+  const release = { version: '1.4.0', components: [], factsHeadSha: HEAD };
   await ok(
     w.t.req('POST', `/api/desk/${item.id}/resolve`, {
       cookie: w.owner.cookie,
-      body: { resolution: 'approved', release: { version: '1.4.0', components: [], factsHeadSha: HEAD } },
+      body: { resolution: 'approved', release, ...(await passkeyFor(w, item.id, { release })) },
     }),
   );
   const id = (await proposal()).id;

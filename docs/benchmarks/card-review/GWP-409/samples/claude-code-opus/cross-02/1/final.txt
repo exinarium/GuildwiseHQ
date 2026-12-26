@@ -1,0 +1,20 @@
+I requested changes on SHOP-277: score 2/5, risk rated high. The product endpoint itself works, but the way it was done breaks invoicing. I read the code and relied on the builder's test results (38 of 38 pass); I didn't rerun anything.
+
+**Acceptance criteria:**
+- **Price on the product endpoint: met.** `src/api/handlers.ts:80-81` returns the product and its price, and the test checks 12.5 for a €12.50 product.
+- **Unknown SKU still answers 200 with product null: met in the code.** The price is null too. No test covers this case.
+
+**The problem:** to get 12.5, the change redefines a shared function, `Catalog.unitPrice` in `src/catalog/products.ts:34`, so it returns euros where it used to return cents. Invoice building (`buildInvoice` in `src/orders/invoice.ts:25` and `:34`) uses the same function and still expects cents. After this change:
+- every invoice amount and VAT figure is 100 times too small;
+- the order discount is still in cents, so taking it off these too-small amounts can make line totals negative;
+- the cents fields on invoices get fractions like 4.99, which the project's money helper rejects.
+
+There's no invoice test, so the passing tests don't catch any of this.
+
+**Fix I asked for:**
+1. Put `unitPrice` back to returning cents.
+2. Work out the euro price in the product endpoint (`priceCents / 100`), or add a separate catalogue method for it.
+3. Add a test for an unknown SKU: status 200, product null, price null.
+4. Optionally, add a small invoice test that checks the cent amounts.
+
+The risk analysis is in `risk-SHOP-277.md` and the requirement checklist in `checklist-SHOP-277.json`, both in my scratch directory.

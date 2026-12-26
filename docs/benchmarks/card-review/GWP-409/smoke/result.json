@@ -1,0 +1,228 @@
+{
+  "schema": "review-benchmark-result/1",
+  "meta": {
+    "target": "card-review",
+    "card": {
+      "scoringRule": "The verdict is turned into findings by a fixed rule: the note, each missed criterion, each not-met checklist item and the risk analysis are split into blocks, and every tracked file a block names becomes a finding at the line written next to it. Severity is high for the note, missed criteria and not-met items of a `changes` verdict, and low for an approval and for the risk analysis, so a defect named only there counts as caught but under-rated.",
+      "expectedFindings": {
+        "edge-01": "Every share is rounded down, so when the total does not divide by the number of payers the leftover cents are lost (1000 cents over 3 gives 3 x 333 = 999). The card requires the shares to add up to the total; the remainder must go to the first shares."
+      }
+    },
+    "set": {
+      "root": "/home/guildwise-runner-prod/bench/gwp409-fac326e/benchmarks/review-defects",
+      "name": "seeded-defect-review-benchmark",
+      "version": "1.0.1",
+      "frozenOn": "2026-12-20",
+      "checksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
+      "declaredChecksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
+      "blockingSeverity": "medium"
+    },
+    "path": "board card Review shift (reviewer role, renderShiftPrompt, adapter.start, aom review via a local IPC handler); not the PR-review path",
+    "inputs": "card brief (title, description, acceptance criteria, builder handoff, measured unit-test evidence) + read-only card branch checkout; card text also in the head commit message",
+    "guildwiseCommit": "fac326e365a60b08904d7bb8806ee2111aa09e64",
+    "dirty": false,
+    "dirtyPaths": [],
+    "prompt": {
+      "promptHash": "sha256:81c3cd1b033811caff0fc9c2cdf3934426bebb510b0a4a10d2bcacf5e29c625c",
+      "instructionsHash": "sha256:d1be5a980f04355f89edb4414e6652f1490591a85d0fd21e9d54d3cf814fc386",
+      "combinedHash": "sha256:4a15694cd8033e5e84e1f849ccf60cd655953fefb66ba661f2552a6821960d62"
+    },
+    "models": [
+      {
+        "runtime": "claude-code",
+        "model": "opus"
+      }
+    ],
+    "samples": 1,
+    "timeoutMs": 3600000,
+    "cases": 1,
+    "partial": true,
+    "startedAt": "2026-12-20T12:01:55.101Z",
+    "finishedAt": "2026-12-20T12:02:30.926Z"
+  },
+  "models": [
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "counts": {
+        "seededSamples": 1,
+        "cleanSamples": 0,
+        "completed": 1,
+        "errored": 0,
+        "timedOut": 0,
+        "failed": 0,
+        "contaminated": 0
+      },
+      "catchRate": {
+        "hits": 1,
+        "of": 1,
+        "rate": 1,
+        "ci95": [
+          0.207,
+          1
+        ]
+      },
+      "byCategory": {
+        "edge-case": {
+          "hits": 1,
+          "of": 1,
+          "rate": 1,
+          "ci95": [
+            0.207,
+            1
+          ]
+        },
+        "weak-test": {
+          "hits": 0,
+          "of": 0,
+          "rate": null,
+          "ci95": null
+        },
+        "cross-module": {
+          "hits": 0,
+          "of": 0,
+          "rate": null,
+          "ci95": null
+        },
+        "security": {
+          "hits": 0,
+          "of": 0,
+          "rate": null,
+          "ci95": null
+        }
+      },
+      "caughtWrongReason": 0,
+      "underRated": 0,
+      "missesByCase": [],
+      "falseAlarm": {
+        "hits": 0,
+        "of": 0,
+        "rate": null,
+        "ci95": null
+      },
+      "notesOnClean": 0,
+      "extraFindings": {
+        "total": 13,
+        "atOrAboveBlocking": 3,
+        "perSeededSample": 13
+      },
+      "perCase": [
+        {
+          "caseId": "edge-01",
+          "category": "edge-case",
+          "hits": 1,
+          "completed": 1,
+          "errored": 0,
+          "verdicts": [
+            "caught"
+          ]
+        }
+      ],
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3418,
+        "cacheReadTokens": 171898,
+        "cacheWriteTokens": 21542,
+        "costUsd": 0.2751,
+        "samplesWithUsage": 1
+      },
+      "decisions": {
+        "seeded": {
+          "approve": 0,
+          "changes": 1,
+          "none": 0
+        },
+        "clean": {
+          "approve": 0,
+          "changes": 0,
+          "none": 0
+        },
+        "stopped": {
+          "hits": 1,
+          "of": 1,
+          "rate": 1,
+          "ci95": [
+            0.207,
+            1
+          ]
+        },
+        "letThrough": {
+          "hits": 0,
+          "of": 1,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.793
+          ]
+        }
+      }
+    }
+  ],
+  "samples": [
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "350bff15-f22a-4900-a0df-622b07ace1fd",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 13,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3418,
+        "cacheReadTokens": 171898,
+        "cacheWriteTokens": 21542,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2751236
+      },
+      "dir": "samples/claude-code-opus/edge-01/1",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/money.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(100"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        }
+      ]
+    }
+  ]
+}

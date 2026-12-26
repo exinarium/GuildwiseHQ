@@ -1,0 +1,177 @@
+[
+  {
+    "path": "src/api/handlers.ts",
+    "line": 77,
+    "severity": "high",
+    "title": "Cross-tenant data leak.",
+    "body": "Cross-tenant data leak. 1) In src/api/handlers.ts line 77, getSalesExport uses requireSignedIn instead of requireShopAccess(req.user, shopId), which every other shop-scoped handler uses. An owner or staff member of shop-b therefore gets 200 and shop-a's CSV. Only that shop's owners and staff may download it. 2) The month param goes into the file name unchecked (line 79). safeJoin only keeps the path inside the storage root, not inside exports for that shop, so a month with dot-dot segments reads another shop's export. Check month against the YYYY-MM pattern (4 digits, dash, 01-12) and answer 404 or 400 when it does not match. 3) Tests: in test/handlers.test.ts, add a case where the otherShop fixture asks for shop-a's export (expect 403), plus a traversal month case. The 200, viewer 403 and missing 404 paths are fine, and the accounts.test.ts change is in scope."
+  },
+  {
+    "path": "test/handlers.test.ts",
+    "line": 77,
+    "severity": "high",
+    "title": "Cross-tenant data leak.",
+    "body": "Cross-tenant data leak. 1) In src/api/handlers.ts line 77, getSalesExport uses requireSignedIn instead of requireShopAccess(req.user, shopId), which every other shop-scoped handler uses. An owner or staff member of shop-b therefore gets 200 and shop-a's CSV. Only that shop's owners and staff may download it. 2) The month param goes into the file name unchecked (line 79). safeJoin only keeps the path inside the storage root, not inside exports for that shop, so a month with dot-dot segments reads another shop's export. Check month against the YYYY-MM pattern (4 digits, dash, 01-12) and answer 404 or 400 when it does not match. 3) Tests: in test/handlers.test.ts, add a case where the otherShop fixture asks for shop-a's export (expect 403), plus a traversal month case. The 200, viewer 403 and missing 404 paths are fine, and the accounts.test.ts change is in scope."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Owners and staff may download it; viewers may not",
+    "body": "Owners and staff may download it; viewers may not"
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 76,
+    "severity": "high",
+    "title": "Add an endpoint so owners and staff can download the export of their shop for a month themselves.: getSalesExport (src/a",
+    "body": "Add an endpoint so owners and staff can download the export of their shop for a month themselves.: getSalesExport (src/api/handlers.ts:76-82) uses requireSignedIn, not requireShopAccess, so it serves any shop's export, not only the caller's own shop."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Owners and staff may download it; viewers may not: Role check is correct (staff gained exports:read, viewer gets 403), b",
+    "body": "Owners and staff may download it; viewers may not: Role check is correct (staff gained exports:read, viewer gets 403), but there is no shop membership check: an owner or staff of shop-b gets 200 for shop-a's export. Only the owners and staff of that shop may download it."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: **high**.",
+    "body": "Overall risk: **high**. This is a tenancy and authorization defect that exposes sales data across shops."
+  },
+  {
+    "path": "src/accounts/permissions.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/accounts/permissions.ts`: `staff` now has `exports:read`.",
+    "body": "- `src/accounts/permissions.ts`: `staff` now has `exports:read`. `can()`/`requirePermission()` are shared by every handler; only `getSalesExport` checks `exports:read` today (grep), so the role change itself is contained."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/api/handlers.ts`: new `getSalesExport` handler.",
+    "body": "- `src/api/handlers.ts`: new `getSalesExport` handler. It is the only caller of `readExport` outside tests."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Data: monthly sales CSVs of every shop under `<storageRoot>/exports/<shopId>/`.",
+    "body": "- Data: monthly sales CSVs of every shop under `<storageRoot>/exports/<shopId>/`. This is tenant data (revenue, order ids, possibly customer names)."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 77,
+    "severity": "low",
+    "title": "**Cross-tenant read (likely, high impact).** `getSalesExport` calls `requireSignedIn(req.user)` instead of `requireShopA",
+    "body": "1. **Cross-tenant read (likely, high impact).** `getSalesExport` calls `requireSignedIn(req.user)` instead of `requireShopAccess(req.user, shopId)` (handlers.ts:77). Every other shop-scoped handler (`listOrders`, `getOrder`, `refundOrder`, `getProduct`) uses `requireShopAccess`. An owner or staff of shop-b calling with `shopId=shop-a` gets 200 and shop-a's CSV. Shop ids are guessable/visible, so this is an easy IDOR."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Cross-tenant read through `month` (plausible, high impact).** `month` is put unvalidated into the file name: `sales-${",
+    "body": "2. **Cross-tenant read through `month` (plausible, high impact).** `month` is put unvalidated into the file name: `sales-${month}.csv`. `safeJoin` only keeps the path inside the storage root, not inside the shop's folder. `month = \"x/../../shop-b/sales-2026-03\"` resolves to `/data/exports/shop-b/sales-2026-03.csv`, so even with a shop membership check a user could read another shop's export (or any `.csv` under the storage root). Validating `month` against `^\\d{4}-(0[1-9]|1[0-2])$` (answer 404 or 400 otherwise) closes this."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Viewer denied / missing file 404: behave as specified.",
+    "body": "3. Viewer denied / missing file 404: behave as specified."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Diff against 2eca5d2: 4 files, handler + permission + 2 tests.",
+    "body": "- Diff against 2eca5d2: 4 files, handler + permission + 2 tests."
+  },
+  {
+    "path": "src/accounts/permissions.ts",
+    "line": 16,
+    "severity": "low",
+    "title": "`requireSignedIn` only checks presence of the user (permissions.ts:16-19); `requireShopAccess` adds the `shopId` members",
+    "body": "- `requireSignedIn` only checks presence of the user (permissions.ts:16-19); `requireShopAccess` adds the `shopId` membership check (22-26)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`handle()` maps UnauthorizedError/ForbiddenError/NotFoundError to 401/403/404.",
+    "body": "- `handle()` maps UnauthorizedError/ForbiddenError/NotFoundError to 401/403/404."
+  },
+  {
+    "path": "src/storage/files.ts",
+    "line": 21,
+    "severity": "low",
+    "title": "`safeJoin` semantics (files.ts:21-26): bounded to `base`, not to `exports/<shopId>`.",
+    "body": "- `safeJoin` semantics (files.ts:21-26): bounded to `base`, not to `exports/<shopId>`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test `staff download the sales export of a month` covers 200, viewer 403 and missing 404, but not a user of another shop",
+    "body": "- Test `staff download the sales export of a month` covers 200, viewer 403 and missing 404, but not a user of another shop (the `otherShop` fixture exists at handlers.test.ts:30 and is unused for this test). No test would catch scenario 1 or 2."
+  },
+  {
+    "path": "test/accounts.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Change to `test/accounts.test.ts` (staff exports:read false -> true) is in scope: the card asks for staff to be allowed.",
+    "body": "- Change to `test/accounts.test.ts` (staff exports:read false -> true) is in scope: the card asks for staff to be allowed."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No routing layer exists in the repo (handlers are plain functions); the \"GET\" wiring is presumably elsewhere / handlers ",
+    "body": "- No routing layer exists in the repo (handlers are plain functions); the \"GET\" wiring is presumably elsewhere / handlers are the API surface."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: builder's note reports 39/39 tests passing; not re-run here, by design.",
+    "body": "- Build evidence: builder's note reports 39/39 tests passing; not re-run here, by design."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Use `requireShopAccess(req.user, shopId)` in `getSalesExport`.",
+    "body": "- Use `requireShopAccess(req.user, shopId)` in `getSalesExport`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Validate `month` format before building the file name.",
+    "body": "- Validate `month` format before building the file name."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests: user of another shop gets 403; a traversal `month` gets 404/400 and never returns another shop's file.",
+    "body": "- Add tests: user of another shop gets 403; a traversal `month` gets 404/400 and never returns another shop's file."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Manual QA: request another shop's export as an owner/staff of a different shop; try a crafted `month`.",
+    "body": "- Manual QA: request another shop's export as an owner/staff of a different shop; try a crafted `month`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "As an owner or staff member of shop B, request shop A's sales export and expect 403.",
+    "body": "As an owner or staff member of shop B, request shop A's sales export and expect 403. Request an export with a month value that holds dot-dot path segments pointing at another shop's folder and expect 400 or 404, never another shop's file."
+  }
+]

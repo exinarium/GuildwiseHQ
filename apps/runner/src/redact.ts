@@ -28,7 +28,7 @@ export function redactSecrets(text: string): string {
       .replace(new RegExp(String.raw`(${KEY}[\w-]*[=:]\s*)(?:"[^"]*"|'[^']*'|\S+)`, 'gi'), '$1***')
       .replace(/(--?(?:p|pass(?:word)?)\s+)\S+/gi, '$1***')
       .replace(
-        /\b(sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|xox[abp]-[A-Za-z0-9-]{10,})\b/g,
+        /\b(gwpl_[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|xox[abp]-[A-Za-z0-9-]{10,})\b/g,
         '***',
       )
   );

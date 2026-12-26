@@ -54,7 +54,7 @@ const repoDto = async () =>
   (await ok<any>(owner('GET', `/api/projects/${w.projectId}`))).repos.find((x: any) => x.id === w.repoId);
 
 describe('PR-only review: pull requests opened after the switch are recorded as not reviewed', () => {
-  it('AC3: a new PR is recorded once; old PRs and card branches are left out; a complete list closes it', async () => {
+  it('AC3: a new PR is recorded once, card PRs included; old PRs are left out; a complete list closes it', async () => {
     const from = r.received.length;
     await setPrOnly(true);
     const cmd = await nextListCommand(from);
@@ -74,7 +74,7 @@ describe('PR-only review: pull requests opened after the switch are recorded as 
       ],
     });
     const rows = await reviews();
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       change_id: '11',
       review_state: 'not_reviewed',
@@ -82,9 +82,15 @@ describe('PR-only review: pull requests opened after the switch are recorded as 
       base_branch: 'main',
       closed_at: null,
     });
+    // a pull request a card opened is recorded too: an advisory second opinion next to the card's own review
+    expect(rows[1]).toMatchObject({
+      change_id: '12',
+      review_state: 'not_reviewed',
+      head_branch: 'aom/card-branch',
+    });
     const eligible = await listReviewEligiblePrs(db(), w.projectId);
-    expect(eligible.map((p) => p.changeId)).toEqual(['11']);
-    expect(await repoDto()).toMatchObject({ prOnly: true, prReview: { waiting: 1, problem: null } });
+    expect(eligible.map((p) => p.changeId)).toEqual(['11', '12']);
+    expect(await repoDto()).toMatchObject({ prOnly: true, prReview: { waiting: 2, problem: null } });
 
     // Throttled: no second request within five minutes.
     let before = r.received.length;
@@ -98,7 +104,7 @@ describe('PR-only review: pull requests opened after the switch are recorded as 
     await w.t.app.ctx.services.scheduler.run();
     const again = await nextListCommand(before);
     await answer(again, { ok: true, complete: true, changes: [fresh] });
-    expect(await reviews()).toHaveLength(1);
+    expect(await reviews()).toHaveLength(2);
 
     // A complete list without it marks it closed; an incomplete one would not.
     clock().advance(PR_POLL_MS + 1000);

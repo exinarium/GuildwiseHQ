@@ -179,7 +179,27 @@ async function level(
   return name && email ? { name, email } : null;
 }
 
-/** The identity commits get in `cwd` without a project setting: repository, then global, then system git config. */
+/** The GitHub profile identity kept on this computer at sign-in (lowest level); unbound means none. */
+let githubIdentity: () => { name: string; email: string } | null = () => null;
+
+/** Binds where the GitHub profile identity comes from (at start). `null` unbinds (tests). */
+export function setGitHubIdentity(fn: (() => { name: string; email: string } | null) | null): void {
+  githubIdentity = fn ?? (() => null);
+}
+
+function githubLevel(): { name: string; email: string } | null {
+  try {
+    const id = githubIdentity();
+    return id?.name.trim() && id.email.trim() ? { name: id.name.trim(), email: id.email.trim() } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The identity commits get in `cwd` without a project setting: repository, then global, then system git config, and
+ * last the GitHub profile kept at sign-in (it never overrides an identity set at any other level).
+ */
 export async function repoLevelIdentity(cwd: string): Promise<RepoIdentityFact | null> {
   for (const [scope, source] of [
     ['--local', 'repo'],
@@ -189,7 +209,8 @@ export async function repoLevelIdentity(cwd: string): Promise<RepoIdentityFact |
     const id = await level(cwd, scope);
     if (id) return { ...id, source };
   }
-  return null;
+  const gh = githubLevel();
+  return gh ? { ...gh, source: 'github' } : null;
 }
 
 /** The identity for a commit in `cwd` (a clone or one of its worktrees), or `null` when none is set anywhere. */

@@ -3,7 +3,13 @@ import { shiftCapMessage } from '../src/commands/shifts.ts';
 import type { Ctx } from '../src/context.ts';
 import type { RunnerConn } from '../src/runner-gateway/registry.ts';
 import {
+  BUSY_HOLD_MS,
+  dispatchShiftLimit,
+  freshReportedShifts,
+  REPORTED_SHIFTS_FRESH_MS,
+  recordBusyRefusal,
   recordEnforcedLimit,
+  recordReportedShifts,
   SLOT_KINDS_SQL,
   shiftLimitSourceFor,
   shiftLimitSync,
@@ -67,9 +73,9 @@ describe('recordEnforcedLimit', () => {
 });
 
 describe('the slot rule in SQL', () => {
-  it('leaves out chat and CEO shifts', () => {
-    expect(SLOT_KINDS_SQL()).toBe("kind NOT IN ('chat','ceo')");
-    expect(SLOT_KINDS_SQL('s')).toBe("s.kind NOT IN ('chat','ceo')");
+  it('leaves out chat, CEO and consult shifts', () => {
+    expect(SLOT_KINDS_SQL()).toBe("kind NOT IN ('chat','ceo','consult')");
+    expect(SLOT_KINDS_SQL('s')).toBe("s.kind NOT IN ('chat','ceo','consult')");
   });
 });
 
@@ -104,5 +110,40 @@ describe('shiftCapMessage', () => {
     expect(text).toBe(
       'Waiting: workstation Studio is at its shift limit (no limit, later; 0 running). The card is back in the queue.',
     );
+  });
+});
+
+// GWP-557: what the dispatcher knows about a full workstation.
+describe('reported shifts and the busy hold', () => {
+  const t0 = new Date('2026-12-23T10:00:00Z');
+  const A = '11111111-1111-4111-8111-111111111111';
+  const isId = (s: string) => s.length === 36;
+
+  it('the dispatch limit is the lower of the server limit and the one the runner enforces', () => {
+    expect(dispatchShiftLimit(conn())).toBe(5);
+    expect(dispatchShiftLimit(conn({ enforcedMaxShifts: 3 }))).toBe(3);
+    expect(dispatchShiftLimit(conn({ enforcedMaxShifts: 9 }))).toBe(5);
+  });
+
+  it('keeps the ids of a recent heartbeat only, and ignores a stale list', () => {
+    const c = conn();
+    expect(freshReportedShifts(c, t0.getTime())).toEqual([]);
+    recordReportedShifts(c, [A, 'not-an-id'], { runningShifts: 1 }, t0, isId);
+    expect(c.reportedShifts).toEqual([A]);
+    expect(freshReportedShifts(c, t0.getTime() + REPORTED_SHIFTS_FRESH_MS)).toEqual([A]);
+    expect(freshReportedShifts(c, t0.getTime() + REPORTED_SHIFTS_FRESH_MS + 1)).toEqual([]);
+  });
+
+  it('a busy refusal holds the workstation until a heartbeat shows a free slot', () => {
+    const c = conn({ maxShifts: 2 });
+    recordBusyRefusal(c, t0.getTime());
+    expect(c.busyUntil).toBe(t0.getTime() + BUSY_HOLD_MS);
+    expect(BUSY_HOLD_MS).toBe(30_000);
+    // still full: the hold stays
+    recordReportedShifts(c, [A, A], { runningShifts: 2 }, t0, isId);
+    expect(c.busyUntil).toBe(t0.getTime() + BUSY_HOLD_MS);
+    // a slot freed: the hold ends
+    recordReportedShifts(c, [A], { runningShifts: 1 }, t0, isId);
+    expect(c.busyUntil).toBeUndefined();
   });
 });

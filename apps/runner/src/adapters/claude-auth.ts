@@ -123,6 +123,28 @@ const expiryOf = (e: unknown): number => {
 /** When the model login's access token expires (ms since the epoch); 0 when unknown. */
 export const loginExpiresAt = (doc: CredentialsDoc | null): number => expiryOf(doc?.claudeAiOauth);
 
+/** The model login's access and refresh token (non-empty strings only); none when the doc or entry is missing. Never logged. */
+export function loginTokens(doc: CredentialsDoc | null): string[] {
+  const o: unknown = doc?.claudeAiOauth;
+  if (!isObj(o)) return [];
+  return [o.accessToken, o.refreshToken].filter((v): v is string => typeof v === 'string' && v.length > 0);
+}
+
+/**
+ * The access and refresh token of every MCP sign-in in the file (`mcpOAuth`, any server; non-empty strings only); none when
+ * the doc, the map or an entry is missing or malformed. Never logged.
+ */
+export function mcpTokens(doc: CredentialsDoc | null): string[] {
+  const m: unknown = doc?.mcpOAuth;
+  if (!isObj(m)) return [];
+  const out: string[] = [];
+  for (const e of Object.values(m)) {
+    if (!isObj(e)) continue;
+    for (const v of [e.accessToken, e.refreshToken]) if (typeof v === 'string' && v.length > 0) out.push(v);
+  }
+  return out;
+}
+
 /** Writes the file whole, atomically (a temp file in the same folder, then a rename), readable by this user only. */
 export function writeCredentialsAtomic(path: string, doc: CredentialsDoc): void {
   mkdirSync(dirname(path), { recursive: true });

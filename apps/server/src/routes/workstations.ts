@@ -1,5 +1,6 @@
 import {
   ForgeRepoListRequestSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   IdParamsSchema,
   PairingCodeResponseSchema,
@@ -7,6 +8,8 @@ import {
   RemoveToolchainRequestSchema,
   RetireWorkstationRequestSchema,
   RunnerPairRequestSchema,
+  SetDiskLimitsRequestSchema,
+  SetModelOverrideRequestSchema,
   SetOrgFolderRequestSchema,
   SetShiftLimitRequestSchema,
 } from '@aom/shared';
@@ -17,7 +20,7 @@ import { whoOf } from '../auth/org-context.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { readRepoList, requestGitRecheck, requestRepoList } from '../commands/forges.ts';
 import { requestOrgFolder } from '../commands/org-folders.ts';
-import { requestGitSsh } from '../commands/repo-access.ts';
+import { requestGitHubAccess, requestGitSsh } from '../commands/repo-access.ts';
 import { requestRepoSync } from '../commands/repo-sync.ts';
 import { requestToolchainRemove } from '../commands/toolchains.ts';
 import { requestUpdateCheck } from '../commands/update-check.ts';
@@ -26,6 +29,8 @@ import {
   createPairingCode,
   pairRunner,
   renameWorkstation,
+  setDiskLimits,
+  setModelOverride,
   setShiftLimit,
   unlinkImpact,
   unlinkWorkstation,
@@ -78,6 +83,30 @@ export function workstationRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await setShiftLimit(ctx, s.user, req.params.id, req.body.limit);
+        return own(s.user.id, req.params.id);
+      },
+    );
+
+    /** The low-disk limits of this workstation in GB (owner only; null: not chosen). Invalid pairs get a 400 with the reason. */
+    app.put(
+      '/api/workstations/:id/disk-limits',
+      { schema: { params: IdParamsSchema, body: SetDiskLimitsRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setDiskLimits(ctx, s.user, req.params.id, req.body);
+        return own(s.user.id, req.params.id);
+      },
+    );
+
+    /** Run every agent of this workstation on one backend and model, or turn that off (null). Agents are never changed. */
+    app.put(
+      '/api/workstations/:id/model-override',
+      { schema: { params: IdParamsSchema, body: SetModelOverrideRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setModelOverride(ctx, s.user, req.params.id, req.body.override, {
+          allowUnreported: req.body.allowUnreported === true,
+        });
         return own(s.user.id, req.params.id);
       },
     );
@@ -172,6 +201,18 @@ export function workstationRoutes(ctx: Ctx) {
       async (req, reply) => {
         const s = await requireUser(ctx, req);
         await requestGitSsh(ctx, s.user, req.params.id, req.body);
+        reply.code(202);
+        return { ok: true };
+      },
+    );
+
+    /** GitHub: where the team may work and the default owner, kept on the workstation (answered by the next report). */
+    app.post(
+      '/api/workstations/:id/github-access',
+      { schema: { params: IdParamsSchema, body: GitHubAccessPayloadSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        await requestGitHubAccess(ctx, s.user, req.params.id, req.body);
         reply.code(202);
         return { ok: true };
       },

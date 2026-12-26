@@ -13,6 +13,7 @@ import {
   whatItDoes,
 } from '../../lib/installer-guide.ts';
 import { copyText } from '../../lib/secure.ts';
+import { ComputerChecklist } from '../setup/ComputerChecklist.tsx';
 import {
   Badge,
   Button,
@@ -26,12 +27,21 @@ import {
   useToast,
 } from '../ui.tsx';
 import { AddCodespaceForm, AddVpsForm } from './AddCloudWorkstation.tsx';
+import { DesktopAppDownload } from './DesktopAppDownload.tsx';
+import { DESKTOP_WORDS } from './desktop-app-words.ts';
 import { InstallArt } from './InstallArt.tsx';
+import { OfficeProgress, officeView } from './OfficeSetup.tsx';
 import { SignedRunnersInstallNote } from './SignedRunners.tsx';
 
-type Where = 'local' | 'vps' | 'codespaces';
+type Where = 'local' | 'server' | 'vps' | 'codespaces';
 const WHERE: Array<{ value: Where; label: string; sub: string }> = [
   { value: 'local', label: 'My computer', sub: 'Windows, Mac or Linux, with the installer' },
+  // the always-on server route: the one-line Linux command, run over SSH on a machine with no screen
+  {
+    value: 'server',
+    label: 'A server that is always on',
+    sub: 'Agents keep working while your laptop is closed.',
+  },
   { value: 'vps', label: 'A VPS (SSH)', sub: 'Any Linux server you can log in to' },
   { value: 'codespaces', label: 'GitHub Codespaces', sub: 'A cloud machine from GitHub' },
 ];
@@ -63,7 +73,7 @@ export function AddWorkstationWizard({
   const made = useRef<string>('');
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new session only when the system changes or the dialog opens
   useEffect(() => {
-    if (!open || where !== 'local') return;
+    if (!open || (where !== 'local' && where !== 'server')) return;
     const key = `${os}`;
     if (made.current === key && session) return;
     made.current = key;
@@ -100,7 +110,10 @@ export function AddWorkstationWizard({
                 role="radio"
                 aria-checked={where === o.value}
                 data-testid={`where-${o.value}`}
-                onClick={() => setWhere(o.value)}
+                onClick={() => {
+                  setWhere(o.value);
+                  if (o.value === 'server') setOs('linux');
+                }}
                 className={cx(
                   'rounded-card border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
                   where === o.value
@@ -116,7 +129,7 @@ export function AddWorkstationWizard({
         </fieldset>
         {where === 'vps' && <AddVpsForm onDone={() => close(false)} />}
         {where === 'codespaces' && <AddCodespaceForm onDone={() => close(false)} />}
-        {where === 'local' && (
+        {(where === 'local' || where === 'server') && (
           <>
             <SignedRunnersInstallNote />
             <fieldset className="flex flex-col gap-2">
@@ -192,6 +205,8 @@ export function AddWorkstationWizard({
                 }}
               />
             </div>
+
+            <DesktopAppSection os={os} onOsChange={setOs} name={name} />
 
             {create.isPending && !session && <Spinner label="Preparing your install command" />}
             <ErrorBox error={create.error} onRetry={() => create.mutate({ os })} />
@@ -343,6 +358,8 @@ function Progress({
   const complete = stagesDone(status);
   const failed = status?.result === 'failed';
   const lastFail: InstallerStep | undefined = status?.steps.filter((s) => s.status === 'fail').at(-1);
+  // office work only shows its own connected and failed states
+  const office = ['setting-up', 'key', 'failed', 'connected'].includes(officeView(status).kind);
   return (
     <div className="flex flex-col gap-3" data-testid="install-progress" data-state={state}>
       <ol className="flex flex-col gap-1.5" aria-label="Progress">
@@ -384,7 +401,9 @@ function Progress({
         })}
       </ol>
 
-      {status && status.doctor.length > 0 && (
+      {status?.checks && status.checks.length > 0 && <ComputerChecklist checks={status.checks} />}
+
+      {status && status.doctor.length > 0 && !status.checks?.length && (
         <ul
           className="grid gap-1 rounded-card border border-line bg-surface p-3 text-sm sm:grid-cols-2"
           data-testid="doctor-checks"
@@ -416,7 +435,8 @@ function Progress({
         </Disclosure>
       )}
 
-      {state === 'done' && !failed && (
+      <OfficeProgress status={status} onRetry={onClose} />
+      {state === 'done' && !failed && !office && (
         <Callout tone="success" role="status" data-testid="install-success">
           <span className="flex flex-wrap items-center gap-3">
             <span>
@@ -429,7 +449,7 @@ function Progress({
           </span>
         </Callout>
       )}
-      {(failed || state === 'expired') && (
+      {(state === 'expired' || (failed && !office)) && (
         <InstallFailure expired={state === 'expired'} reason={lastFail?.detail} onClose={onClose} />
       )}
       {state === 'waiting' && (
@@ -487,5 +507,14 @@ export function InstallFailure({
         )}
       </p>
     </Callout>
+  );
+}
+
+/** The desktop app download, when this server offers it; the terminal installer below stays as it is. */
+function DesktopAppSection(props: { os: InstallerOs; onOsChange: (os: InstallerOs) => void; name: string }) {
+  return (
+    <section aria-label={DESKTOP_WORDS.section} className="flex flex-col gap-2">
+      <DesktopAppDownload {...props} />
+    </section>
   );
 }

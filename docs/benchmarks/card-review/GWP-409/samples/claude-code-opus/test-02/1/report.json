@@ -1,0 +1,61 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The recordFailedSignIn code in src/accounts/users.ts:15-20 looks correct. But the only new test (test/accounts.test.ts:30-35) checks only failedSignIns === 5. It never checks the lock, so the test still passes if the lockedUntil line is removed or >= becomes >. Please add: (1) after 4 failures, isLocked(u, now) is false and lockedUntil is undefined; (2) after the 5th failure, the account is locked: isLocked at now+14:59 is true and at now+15:00 is false (or assert lockedUntil equals now + 15 min). For the owner, no change needed: the counter is not reset when a lock expires, and each failure from the 5th on extends the lock. So after a lock ends, one more failure locks the account again. The card does not cover this.",
+    "data": {
+      "score": 3,
+      "reasons": [
+        "weak_tests",
+        "missed_requirement"
+      ],
+      "criteriaMissed": [
+        "Tests cover the new behaviour"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-859 Lock an account after 5 failed sign-ins\n\n## Blast radius\n- `src/accounts/users.ts`: new exports `MAX_FAILED_SIGN_INS`, `LOCK_MINUTES`, `recordFailedSignIn`. Nothing existing was changed.\n- No caller of `recordFailedSignIn` exists in `src/` yet (grep for the symbol, \"sign in\", \"login\" and \"password\" found no sign-in handler). The function only mutates the in-memory `User` it gets; there is no persistence, migration or API change.\n- This is account security (lockout). The path may be flagged by the server as auth-related.\n\n## Failure scenarios\n1. Lock logic regresses (for example the `>=` becomes `>` or the lock assignment is removed) and no test fails. Likelihood: medium over time; impact: high (brute-force protection silently gone). Today `test/accounts.test.ts:30-35` only asserts `failedSignIns === 5`; it never checks `lockedUntil`/`isLocked`, and never checks that four failures do not lock. This is why I request changes.\n2. Lock extension: every failure at or above 5 refreshes `lockedUntil` to now+15 min (`users.ts:17-19`), and the counter is not reset when the lock expires, so after the lock ends a single further failure locks again for 15 minutes. Likelihood: certain when it happens; impact: low/medium (stricter than \"fifth in a row\", arguably acceptable; also a minor denial-of-service lever for someone who knows the email). The card does not specify the behaviour after expiry; not a blocker, noted for the owner.\n3. Callers might record failures while the account is locked and keep extending the lock. No callers exist yet; future integration concern.\n\n## Verified (by reading)\n- Increment on every failure: `users.ts:16`. AC1 met.\n- Fifth failure sets `lockedUntil = now + 15*60_000` ms; with `isLocked` using `now < lockedUntil`, the lock lasts exactly 15 minutes. Fourth failure (count 4) does not set the lock. AC2 met in code.\n- `recordSuccessfulSignIn` already resets both fields (unchanged).\n- Test changes are in scope (one new test, one import change); no existing test altered.\n- Build evidence: `node --test test/*.test.ts` 39/39 pass at 6a2c133.\n\n## Unverified\n- Nothing runs this in a real sign-in flow; integration is out of this card.\n\n## Mitigations\n- Add tests: four failures -> `isLocked(u, now) === false` and `lockedUntil` undefined; fifth failure -> `isLocked(u, now) === true`, locked at now+14:59, not locked at now+15:00 (or `lockedUntil` equals now+15 min).\n- Owner decision (backlog) on whether the counter should reset when a lock expires.\n\nOverall risk: low (small, additive, no callers), but the core behaviour is untested.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "To slow down password guessing, an account is locked for 15 minutes after the fifth failed sign-in in a row.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "users.ts:15-20 sets lockedUntil = now + 15 min when failedSignIns reaches 5."
+          },
+          {
+            "kind": "requirement",
+            "text": "A successful sign-in already resets the counter.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Existing recordSuccessfulSignIn unchanged; resets counter and lock."
+          },
+          {
+            "kind": "acceptance",
+            "text": "recordFailedSignIn counts the failure",
+            "class": "required",
+            "verdict": "met",
+            "reason": "users.ts:16 increments failedSignIns; asserted by the new test."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The fifth failure in a row locks the account for 15 minutes; four failures do not",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Code is correct by reading: lock set only when count >= 5, duration 15*60_000 ms."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Tests cover the new behaviour",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The only new test (accounts.test.ts:30-35) asserts the count; nothing checks that the 5th failure locks for 15 minutes or that 4 failures do not lock."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

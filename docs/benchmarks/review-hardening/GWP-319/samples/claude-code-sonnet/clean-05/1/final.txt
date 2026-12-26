@@ -1,0 +1,4 @@
+The change looks correct. I didn't read `addLine` beyond the diff, so I can't confirm that lines for the same SKU merge. The new test passes either way, because it sums quantities.
+
+===REVIEW-JSON===
+{"summary":"Adds a `cartItemCount` helper that sums line quantities, with a unit test. The change is small and correct.","findings":[]}

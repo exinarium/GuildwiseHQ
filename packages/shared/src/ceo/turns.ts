@@ -11,6 +11,11 @@ export const CEO_TURN_MODES = ['owner', 'order'] as const;
 export const CeoTurnMode = z.enum(CEO_TURN_MODES);
 export type CeoTurnMode = z.infer<typeof CeoTurnMode>;
 
+export const CEO_TURN_PROFILES = ['full', 'restricted'] as const;
+/** The profile the runner really runs a CEO owner turn in (GWP-729): full power (local tools) or restricted. */
+export const CeoTurnProfile = z.enum(CEO_TURN_PROFILES);
+export type CeoTurnProfile = z.infer<typeof CeoTurnProfile>;
+
 export const CEO_TURN_STATUSES = ['queued', 'running', 'done', 'failed', 'dropped'] as const;
 export const CeoTurnStatus = z.enum(CEO_TURN_STATUSES);
 export type CeoTurnStatus = z.infer<typeof CeoTurnStatus>;
@@ -21,8 +26,14 @@ export type CeoOriginKind = 'owner' | 'order' | 'wake';
 /** The capability string a runner announces in `hello.capabilities` when `aom-runner ceo full-power on` was run. */
 export const CEO_FULL_POWER_CAPABILITY = 'ceo-full-power:1';
 
+/** The capability string a runner announces when it can run a woken CEO shift in its read box. */
+export const CEO_READ_BOX_CAPABILITY = 'ceo-read-box:1';
+
 /** `chat.done.degraded`: the turn ran in the restricted profile because the machine owner has not switched full power on. */
 export const CEO_DEGRADED_FULL_POWER_OFF = 'full_power_off';
+
+/** `chat.done.degraded`: the turn ran restricted because the CEO's runtime cannot hold the full-power profile (`ceoFullPowerProblem`). */
+export const CEO_DEGRADED_FULL_POWER_RUNTIME = 'full_power_runtime';
 
 /** A queued owner message older than this asks before it is sent ("This waited 3 days, still want it?"). */
 export const CEO_QUEUE_STALE_HOURS = 72;
@@ -143,4 +154,29 @@ export function summarizeCommandTexts(commands: readonly string[], maxEntries = 
     add(COMMAND_WORD.test(word) ? word : 'other', 1);
   }
   return [...counts].slice(0, maxEntries).map(([w, n]) => `${w}*${n}`);
+}
+
+/** UI text under an owner message whose turn ended without an answer (and was not retried, or the retry failed too). */
+export const NOT_ANSWERED_TEXT = 'This message was not answered';
+
+/** `data.notAnswered` of the system message that marks an owner message as not answered. */
+export const NotAnsweredMarkerSchema = z.object({
+  messageId: z.string(),
+  reason: z.string().optional(),
+  turnId: z.string().optional(),
+});
+export type NotAnsweredMarker = z.infer<typeof NotAnsweredMarkerSchema>;
+
+/** The not-answered marker a message's `data` carries, if any. */
+export function notAnsweredMarkerOf(data: unknown): NotAnsweredMarker | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const r = NotAnsweredMarkerSchema.safeParse((data as { notAnswered?: unknown }).notAnswered);
+  return r.success ? r.data : undefined;
+}
+
+/** `data.resendOf` of a user message sent again with "Send again", if any. */
+export function resendOfData(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const v = (data as { resendOf?: unknown }).resendOf;
+  return typeof v === 'string' ? v : undefined;
 }

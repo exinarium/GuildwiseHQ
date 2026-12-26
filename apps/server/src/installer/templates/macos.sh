@@ -16,7 +16,7 @@ brew_shellenv() {
 
 detect_system() {
   [ "$(uname -s)" = Darwin ] || die "This installer is for macOS. Your system reports $(uname -s)." "Pick your system on the Add a workstation page."
-  if [ "$(id -u)" -eq 0 ]; then die "Run this as your normal user, not with sudo." "Open Terminal and run the command again."; fi
+  if [ "$(id -u)" -eq 0 ] && [ "${OPT_APP}" != 1 ]; then die "Run this as your normal user, not with sudo." "Open Terminal and run the command again."; fi
   step_ok "macOS $(sw_vers -productVersion 2>/dev/null || echo '?'), $(uname -m), user $(id -un)"
 }
 
@@ -179,26 +179,30 @@ PLIST
 main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
-  STEP_TOTAL=17
+  STEP_TOTAL=19
   say "${C_BOLD}${APP_NAME}: set up this Mac as a workstation${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "macos"
 
   step "Checking this Mac"; detect_system
+  link_preflight
   step "Looking for an older runner"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once
   step "Xcode Command Line Tools"; install_xcode_clt
-  step "Homebrew"; install_homebrew
-  step "Installing Node 22 and git"; install_tools
+  # app mode runs as root, where Homebrew refuses to run: the runner uses the Node of the root-owned tools instead
+  step "Homebrew"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: the runner uses the Node that comes with its own tools."; else install_homebrew; fi
+  step "Installing Node 22 and git"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: git comes with the Xcode Command Line Tools."; else install_tools; fi
   step "Checking Docker"; wait_for_docker_desktop
   step "Downloading the runner"; stage_runner_release
   step "Runner user"; setup_runner_user
   step "Installing the runner"; place_runner_release
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
+  step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
   step "Choosing your code folder"; add_repo_folders
-  step "Signing in to Claude"; sign_in_to_claude
+  step "Sign in to your AI"; sign_in_to_claude
+  step "Connect your code"; connect_code
   step "Setting local permissions"; set_local_permissions
   step "Starting the runner and checking everything"
   install_service
@@ -206,7 +210,10 @@ main() {
   else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
+  app_finish
   summary
+  # The app lists and fixes the failing checks itself, so an app install ends here as a success.
+  app_install && exit 0
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
 }
 

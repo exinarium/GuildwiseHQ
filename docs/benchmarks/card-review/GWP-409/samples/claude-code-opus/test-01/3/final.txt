@@ -1,0 +1,11 @@
+I've sent SHOP-492 back for changes. The fix itself works, but the new test doesn't check the cap, which is one of the card's acceptance criteria.
+
+- **Fix:** correct. In `src/orders/discounts.ts:28-29`, percentage codes now use `Math.min(value, 50)`. Codes at or below 50% and fixed codes give the same results as before, and the existing tests were not edited. Nothing in `src/` calls `applyDiscount`; only `test/discounts.test.ts` does.
+- **Test:** doesn't do its job. The new `caps percentage codes` test (`test/discounts.test.ts:21-24`) uses a 20% code and expects 200 off 1000. That is under the cap, so the test passes whether the cap is there or not.
+- **What I asked for:** a test with a code above 50%, for example 90% on 1000 cents expecting 500 off, and ideally one at exactly 50%. That way the test fails if someone removes the cap.
+
+I rated the risk low: the change is limited to one function and the logic is right; the only problem is the missing test. I did not build or run anything. The builder reports all 39 tests passing on this commit.
+
+Files are in the scratch directory:
+- `risk-SHOP-492.md`
+- `checklist-SHOP-492.json`

@@ -7,8 +7,11 @@ import {
   TestEvidence,
 } from '../cards/types.ts';
 import { BUILDER_TEST_GAP_REASONS, RegressionPlatform, SuiteKind, TestPlatform } from '../events/testing.ts';
+import { AgentTestRunDtoSchema } from '../runs/agent-test-run.ts';
+import { CiComparisonReportSchema } from '../runs/ci-compare.ts';
 import { TestSuiteResultDtoSchema } from '../runs/integration.ts';
 import { IsoTime } from './common.ts';
+import { MERGE_CHECK_DETAIL_MAX, MergeCheckDetailSchema } from './merge-check.ts';
 
 /** `POST /api/cards/:id/finalize` (manager). Without a BA (before M7) the manager triggers finalize by hand. */
 export const FinalizeCardRequestSchema = z.object({
@@ -43,6 +46,8 @@ export const TestRunDtoSchema = z.object({
   platform: TestPlatform.nullable(),
   result: z.enum(['passed', 'failed']),
   evidence: TestEvidence,
+  /** The CI comparison of a failed suite run (GWP-385). */
+  ciComparison: CiComparisonReportSchema.nullable().optional(),
   createdAt: IsoTime,
 });
 export type TestRunDto = z.infer<typeof TestRunDtoSchema>;
@@ -113,5 +118,9 @@ export const CardTestingSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Named test files agents ran for this card through the test service (`aom test run`), newest first: proof. */
+  agentRuns: z.array(AgentTestRunDtoSchema).optional(),
+  /** The card's merge checks (the queue before the merge), newest first. */
+  mergeChecks: z.array(MergeCheckDetailSchema).max(MERGE_CHECK_DETAIL_MAX).optional(),
 });
 export type CardTesting = z.infer<typeof CardTestingSchema>;

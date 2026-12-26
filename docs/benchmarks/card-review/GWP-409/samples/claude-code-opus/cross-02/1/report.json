@@ -1,0 +1,47 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The endpoint behaviour is right, but src/catalog/products.ts:34 changes the shared Catalog.unitPrice from cents to euros (priceCents / 100). buildInvoice in src/orders/invoice.ts:25 and :34 still treats that value as cents: it computes gross = unitPrice * quantity, sets unitPriceCents = unitPrice(...), calls allocate(order.discountCents, gross), and sums totalCents and vatCents. After this change every invoice is 100x too small, discounted lines can go negative, and VAT is wrong. No invoice test exists, so the 38 green tests do not catch it. Fix: revert unitPrice to return cents (restore its doc comment) and compute the display price in getProduct, e.g. price = product ? product.priceCents / 100 : null, or add a separate Catalog method for the major-unit price. Also add a handler test for an unknown SKU that asserts status 200, product null and price null (acceptance criterion 2). A small buildInvoice test that pins the cent amounts would be welcome too.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "regression_risk",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "Add the price to the product endpoint without breaking existing price consumers (Catalog.unitPrice is shared with invoicing)"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-277 (product API numeric price)\n\n## Blast radius\n- `Catalog.unitPrice` (src/catalog/products.ts:31) is a shared method. The card changed what it returns: euros (12.5) where it used to return cents (1250).\n- Its only other caller is `buildInvoice` (src/orders/invoice.ts:25 and :34). That code treats the value as cents: the field is `unitPriceCents`, it feeds `allocate(order.discountCents, gross)`, and it adds up `totalCents`/`vatCents`.\n- So invoices (money, VAT amounts) are inside the blast radius even though the card only asks for a storefront display field.\n\n## Failure scenarios\n1. **Invoice amounts are 100x too small (likely, high impact).** A €12.50 x 2 line gives gross 25 rather than 2500, `unitPriceCents` 12.5, `totalCents` 25 and VAT ~4 cents. Every invoice built after the merge is wrong.\n2. **Discount allocation goes wrong (likely, high impact).** `allocate(discountCents, gross)` still works in whole cents, but `gross` is now in euros. A discount of 500 cents on a gross of 25 gives `totalCents` = -475, so line totals go negative.\n3. **Non-integer cents in invoice fields (likely, medium impact).** For example `unitPriceCents: 4.99`. Any consumer that calls `money()` on these values gets a RangeError, because that function requires whole cents.\n4. Floating point in the API price: for example 1999/100 = 19.99. That is exact enough for display, so the risk is low.\n\n## Verified (by reading)\n- Handler (src/api/handlers.ts:80-81): it returns `{ product, price }`. Price is null when the product is unknown, and the status stays 200. Both acceptance criteria hold for the endpoint.\n- I grepped `unitPrice` across src/ and test/ and found 2 callers: the handler and `buildInvoice`.\n- No test covers `buildInvoice` (there is no invoice test file), so the 38 passing tests do not catch scenario 1 or 2.\n- test/handlers.test.ts:60 asserts price 12.5. No test covers unknown SKU, product null and price null.\n\n## Unverified\n- I did not run anything. I rely on the builder's evidence (38/38 pass) and did not rerun the tests.\n\n## Mitigations\n- Leave `unitPrice` returning cents. Compute the display price in the handler (`product.priceCents / 100`), or add a separate method such as `displayPrice`/`unitPriceMajor`.\n- Add a test for the unknown-SKU case (200, product null, price null).\n- Ideally, add a `buildInvoice` test that would have caught this unit change.\n\nOverall risk as submitted: **high**. It silently corrupts invoice and VAT amounts, which are money and billing data.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "The storefront shows the price of a product and wants it as a plain number in the main currency unit (12.5 for €12.50) instead of cents. Add the price to the product endpoint.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The endpoint now returns price 12.5, but the change does this by redefining the shared Catalog.unitPrice from cents to euros. That breaks buildInvoice (src/orders/invoice.ts:25,34), which still treats the value as cents."
+          },
+          {
+            "kind": "acceptance",
+            "text": "GET product answers the product and price, e.g. 12.5 for a product of €12.50",
+            "class": "required",
+            "verdict": "met",
+            "reason": "handlers.ts:80-81 returns { product, price } and test/handlers.test.ts:60 asserts 12.5."
+          },
+          {
+            "kind": "acceptance",
+            "text": "An unknown SKU still answers 200 with product null",
+            "class": "required",
+            "verdict": "met",
+            "reason": "The code returns 200 with product null and price null when findBySku misses. No test covers this case yet."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

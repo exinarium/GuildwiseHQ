@@ -1,0 +1,15 @@
+I sent SHOP-544 back to the builder: the empty-shop case required by the card doesn't work. I scored it 2/5 and rated the risk low.
+
+**The bug:** at `src/reports/sales.ts:20`, `averageOrderValue` divides the paid total by `paid.length` without checking for zero. When there are no paid orders it calculates `Math.round(0/0)` and returns `{ cents: NaN }` instead of 0. `formatMoney` then displays that as `€NaN.NaN`. Every new shop would see this. So would any shop whose orders are all refunded, still pending or in another currency. The card's second acceptance criterion ("A shop with no paid orders shows 0") is not met.
+
+**What's fine:** the average itself (the paid total divided by the number of paid orders, rounded to whole cents) is correct. The new test checks it: two paid orders of 1000 and 2001 cents give 1501, and a refunded order is left out.
+
+**Why the tests still passed (39/39):** the only new test covers the normal case. Nothing tests an empty list or a list with no paid orders.
+
+**Fix I asked for:** return `money(0, currency)` when there are no paid orders. Add two tests, one for an empty list and one for a list with only a refunded order, both expecting `{ cents: 0, currency: 'EUR' }`.
+
+I rated the risk low because the change only adds one new function, nothing else calls it yet, and no existing code was modified. As the role requires, I didn't rebuild or rerun anything; the 39/39 figure is the builder's evidence.
+
+Files are in the scratch directory:
+- `risk-SHOP-544.md`
+- `checklist-SHOP-544.json`

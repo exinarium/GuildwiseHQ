@@ -1,8 +1,11 @@
 import { feedMaxItems } from '../cards/fields.ts';
 import type { CheckEvidence } from '../cards/lean-v6.ts';
+import { renderCardConsultations } from '../consultations/index.ts';
 import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
+import { guardTestPath, HANDOFF_GUARDS } from '../runs/handoff-guards.ts';
 import { commandForOutcome } from './commands.ts';
+import { renderOwnerNotes, renderThreadMessage, SEE_THREAD_READ, threadMoreLine } from './thread-notes.ts';
 import {
   hasOrgTextBlock,
   ORG_TEXT_NOTICE,
@@ -339,6 +342,42 @@ function workRefSection(card: ShiftBrief['card']): string | null {
 }
 
 /**
+ * The hand-off checklist block about the guard tests (`HANDOFF_GUARDS`) present in the card's repository (the runner fills
+ * `checks.guards` at shift start), for a builder or a tester; empty otherwise.
+ */
+export function guardChecklist(brief: Pick<ShiftBrief, 'role' | 'checks'>): string[] {
+  const role = brief.role.key;
+  if (role !== 'builder' && role !== 'tester') return [];
+  const names = new Set(brief.checks?.guards ?? []);
+  const guards = HANDOFF_GUARDS.filter((g) => names.has(g.name));
+  if (!guards.length) return [];
+  return [
+    'Guard tests: these check the whole codebase, not only the files you changed, so the related unit run never picks them. A card that adds or changes a web page, a file that pushes, a mail send or a CI trigger must pass them before hand-off. The runner runs each one at your hand-off when your diff touches its paths, and refuses while it fails. Run the matching ones yourself first:',
+    ...guards.map(
+      (g) =>
+        `- ${g.name}: \`${g.tests.map((t) => guardTestPath(g, t)).join(' ')}\` (in ${g.workspace}), when ${g.triggers.join(' or ')} changed: ${g.about}`,
+    ),
+    role === 'builder'
+      ? guards.some((g) => g.fixIn)
+        ? `A guard failure whose fix is in ${guards
+            .filter((g) => g.fixIn)
+            .map((g) => g.fixIn)
+            .join(
+              ', ',
+            )} (a file you may not edit) is owed by the tester and does not block you: name the page in your handoff note. Every other guard failure refuses your handoff.`
+        : 'A failing guard refuses your handoff.'
+      : `Run the guards that match the card's diff and report the result in \`aom test pass\` or \`aom test fail\`; a failing guard refuses your handoff.${
+          guards.some((g) => g.fixIn)
+            ? ` A failure owed by the builder's handoff is yours to fix: ${guards
+                .filter((g) => g.fixIn)
+                .map((g) => `${g.name} in ${g.fixIn}`)
+                .join(', ')}.`
+            : ''
+        }`,
+  ];
+}
+
+/**
  * Renders the card as a markdown prompt (`-p`): ref, title, type, risk tier, rework round; the card fields;
  * dependencies; all prior handoffs; latest review comments; last thread messages; then the job for this shift
  * (docs/ARCHITECTURE.md section 13.2). Pure and deterministic.
@@ -350,7 +389,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   const mail = card.untrusted;
   const outside = new Set(mail?.fields ?? []);
   const from = mail?.from ? ` from ${mail.from}` : '';
-  const what = mail?.kind === 'webhook' ? 'Webhook' : 'E-mail';
+  const what = mail?.label ?? (mail?.kind === 'webhook' ? 'Webhook' : 'E-mail');
   /**
    * A text field that came from an outside e-mail goes inside the untrusted block; every other field was written by
    * people or agents of the organisation and goes inside an ORG TEXT block (1.10.0, R18-T).
@@ -405,13 +444,26 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   parts.push(section('Constraints', renderOrgText('Constraints', constraintLines.join('\n'))));
   if (brief.ledger.length > 0) {
     const more = (brief.ledgerTotal ?? brief.ledger.length) - brief.ledger.length;
+    // An entry written through a public API key is outside content: its own untrusted block, never org text.
+    const own = brief.ledger.filter((l) => !l.untrusted);
+    const outsideEntries = brief.ledger.filter((l) => l.untrusted);
     parts.push(
       section(
         'Decisions on this card',
         [
-          renderOrgText(
-            'Decisions on this card',
-            brief.ledger.map((l) => `- (${l.scope}) ${l.title}: ${l.body.trim()}`).join('\n'),
+          ...(own.length
+            ? [
+                renderOrgText(
+                  'Decisions on this card',
+                  own.map((l) => `- (${l.scope}) ${l.title}: ${l.body.trim()}`).join('\n'),
+                ),
+              ]
+            : []),
+          ...outsideEntries.map((l) =>
+            renderUntrusted(
+              `Decision written through an API key (${l.scope})`,
+              `${l.title}: ${l.body.trim()}`,
+            ),
           ),
           ...(more > 0
             ? [
@@ -485,7 +537,8 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
           .join('\n') || 'None.',
       ),
     );
-  if (brief.checks?.suites.length || brief.checks?.units?.length)
+  const guardLines = guardChecklist(brief);
+  if (brief.checks?.suites.length || brief.checks?.units?.length || guardLines.length)
     parts.push(
       section(
         'Checks on handoff',
@@ -506,6 +559,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
                 "A unit run that runs out of time with no failing test is 'not finished, no failures': the first time on a card it refuses the handoff so you can try again; the second time the handoff goes on and the suite runs in full in Test. A failing test always refuses.",
               ]
             : []),
+          ...guardLines,
         ].join('\n'),
       ),
     );
@@ -540,6 +594,8 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   }
+  if (brief.consultations?.length)
+    parts.push(section('Consultations about this card', renderCardConsultations(brief.consultations)));
   if (brief.testGaps?.length)
     parts.push(
       section(
@@ -588,6 +644,13 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   if (brief.investigation) parts.push(section('Investigation', investigationContext(brief)));
+  if (brief.ownerNotes && (brief.ownerNotes.notes.length || brief.ownerNotes.omitted))
+    parts.push(
+      section(
+        'Notes from the owner and Ada',
+        renderOwnerNotes(brief.ownerNotes.notes, brief.ownerNotes.omitted),
+      ),
+    );
   parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs)));
   if (brief.reviewRisk) parts.push(section("Reviewer's risk analysis", renderReviewRisk(brief)));
   if (brief.e2eChanges?.length)
@@ -617,18 +680,18 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   }
-  parts.push(
-    section(
-      'Recent thread',
-      brief.thread
-        .map((m) =>
-          m.untrusted
-            ? `- ${m.authorName} (${m.kind}, ${m.at}):\n${renderUntrusted(`E-mail reply from ${m.authorName}`, m.body)}`
-            : `- ${oneLineText(m.authorName, 80)} (${m.kind}, ${m.at}):\n${renderOrgText(`Message from ${oneLineText(m.authorName, 80)}`, m.body)}`,
-        )
-        .join('\n'),
-    ),
-  );
+  {
+    const more =
+      brief.threadTotal === undefined
+        ? null
+        : threadMoreLine(brief.threadTotal, brief.thread.length + (brief.ownerNotes?.notes.length ?? 0));
+    const lines = [
+      brief.thread.map(renderThreadMessage).join('\n'),
+      ...(brief.thread.some((m) => m.cut) ? [`Some messages above are cut. ${SEE_THREAD_READ}`] : []),
+      ...(more ? [more] : []),
+    ].filter((l) => l !== '');
+    parts.push(section('Recent thread', lines.join('\n')));
+  }
 
   parts.push(
     [

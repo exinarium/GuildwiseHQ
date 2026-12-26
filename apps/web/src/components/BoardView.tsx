@@ -9,14 +9,17 @@ import { ageLabel } from '../lib/time.ts';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { BackoffBadge } from './BackoffBadge.tsx';
 import {
+  BaWaitNotice,
   BlockedReasonNotice,
   BudgetNotice,
+  GroupReservationNotice,
   HygieneNotice,
   WaitingOnYouNotice,
   waitingIdsOf,
 } from './BoardCardNotices.tsx';
 import { DesignHeldBadge } from './DesignHeldBadge.tsx';
 import { AgentAvatar } from './Face.tsx';
+import { MergeCheckRow } from './MergeCheckBadge.tsx';
 import { MobileBoard } from './MobileBoard.tsx';
 import { cx } from './ui/cx.ts';
 import { Badge } from './ui.tsx';
@@ -26,6 +29,7 @@ const WAITING_LABEL = {
   bug: 'waiting on bug',
   approval: 'Awaiting merge approval',
   finalizing: 'Finalizing',
+  merge_check: 'In merge check',
   devops: 'waiting on DevOps',
   subworkflow: 'waiting for sub-workflow',
   qa: 'waiting for QA',
@@ -168,7 +172,7 @@ export function CardTile({
               </Badge>
             </span>
           )}
-          {card.status === 'waiting' && (
+          {card.status === 'waiting' && !(card.waitingFor === 'merge_check' && card.mergeCheck) && (
             <span data-testid="waiting-badge">
               <Badge tone="amber">{WAITING_LABEL[card.waitingFor ?? 'bug']}</Badge>
             </span>
@@ -200,8 +204,11 @@ export function CardTile({
         </div>
       </Link>
       <DesignHeldBadge held={card.designHeld} />
+      <MergeCheckRow card={card} />
       <WaitingOnYouNotice card={card} />
       <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
+      <GroupReservationNotice reservation={card.groupReservation} />
+      <BaWaitNotice wait={card.baWait} />
       <BudgetNotice budget={card.budget} projectId={projectId} />
       <HygieneNotice findings={card.hygiene} projectId={projectId} />
       <BackoffBadge backoff={card.backoff} banner />
@@ -409,7 +416,7 @@ export function BoardView({
                   ))}
                   {col.cards.length === 0 && (
                     <li className="rounded-control border border-dashed border-control/60 px-3 py-4 text-center text-sm text-subtle">
-                      No cards
+                      Nothing here yet
                     </li>
                   )}
                 </ul>

@@ -5,6 +5,7 @@ import {
   cardBranchName,
   DEFAULT_RUN_PORT_RANGE,
   DESK_SUBKIND,
+  ENV_LIMIT_CODE,
   expandEnvId,
   FLAKY_NOTICE_COUNT,
   FLAKY_WINDOW_DAYS,
@@ -14,8 +15,10 @@ import {
   isLiveRunState,
   isSuiteCard,
   type RunnerToServerOf,
+  type RunStartAnswer,
   type RunStartPayload,
   RunStopProblemSchema,
+  regressionUnitSuites,
   resolveOutcome,
   type ShiftEnvironment,
   stopProblemText,
@@ -32,18 +35,32 @@ import {
 } from '@aom/shared';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
+import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { type Tx, withAppendTx } from '../db/tx.ts';
+import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { prReviewStagePass } from '../review/workflow-stage.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { workflowView } from './cards.ts';
 import { canPostAs, explicitPostAs, loadIdentityPlan, POST_AS_RUNNER_TOO_OLD_MESSAGE } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn } from './devops.ts';
+import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
-import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
+import { effectiveScope } from './regression-scope.ts';
+import {
+  branchKey,
+  capsOf,
+  findReplay,
+  pastPurpose,
+  requestStopIn,
+  stillPastPurpose,
+  sweepPastPurposeIn,
+} from './runs.ts';
+import { dueServerStageCards } from './server-stage-due.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
+import { keepsReviewedCommit, verdictLapsedEvents } from './verdict-binding.ts';
 
 export { testDeploySkipReason };
 
@@ -156,8 +173,255 @@ interface Provision {
   role?: string;
 }
 
-/** Why a card could not be provisioned right now (it waits and is tried again on the next pass). */
-type Skip = { skip: string };
+/**
+ * Why a card could not be provisioned right now (it waits and is tried again on the next pass). `code`: the workstation
+ * runs its limit of environments (the card waits for a free one, with its count and the limit).
+ */
+type Skip = { skip: string; code?: typeof ENV_LIMIT_CODE; live?: number; limit?: number };
+
+// ------------------------------------------------------------------------------- waiting for a free environment
+
+/** The runner said it was full this recently and nothing here has stopped since: starts are held (a safety net). */
+const ENV_FULL_HOLD_MS = 10 * 60_000;
+
+/** Who holds the environments of a workstation: card refs, or "a manual run of <project key>". */
+async function envHolders(db: Queryable, workstationId: string): Promise<string[]> {
+  const held = await rows(
+    db,
+    `SELECT e.purpose, c.ref, p.key FROM run_environments e
+       LEFT JOIN cards c ON c.id = e.card_id JOIN projects p ON p.id = e.project_id
+      WHERE e.workstation_id=$1 AND ${LIVE} ORDER BY e.created_at`,
+    [workstationId],
+  );
+  return held.map((h) => (h.ref ? String(h.ref) : `a manual run of ${h.key}`));
+}
+
+const holdersText = (holders: string[]): string => (holders.length ? holders.join(', ') : 'none known');
+
+/**
+ * Records that the card waits for a free environment on the workstation; `since` is kept while it waits there (queue
+ * order, the long-wait report). The first time, the card thread says why. `startedEnvId`: a start sent to the runner.
+ */
+async function noteEnvWaitIn(
+  ctx: Ctx,
+  tx: Tx,
+  card: Row,
+  ws: { id: string; name: string },
+  live: number,
+  limit: number,
+): Promise<void> {
+  const now = ctx.clock.now();
+  const w = await one(
+    tx,
+    `INSERT INTO test_env_waits (card_id, workstation_id, since, live, env_limit, env_id, updated_at)
+     VALUES ($1,$2,$3,$4,$5,NULL,$3)
+     ON CONFLICT (card_id) DO UPDATE SET live=EXCLUDED.live, env_limit=EXCLUDED.env_limit, env_id=NULL,
+        updated_at=EXCLUDED.updated_at,
+        since = CASE WHEN test_env_waits.workstation_id = EXCLUDED.workstation_id THEN test_env_waits.since ELSE EXCLUDED.since END,
+        workstation_id = EXCLUDED.workstation_id
+     RETURNING (xmax = 0) AS inserted`,
+    [card.id, ws.id, now, live, limit],
+  );
+  if (!w?.inserted) return;
+  await ctx.store.append(
+    [
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `${card.ref} waits for a free test environment: ${ws.name} runs ${live} of ${limit} (${holdersText(await envHolders(tx, ws.id))}). It starts by itself when one stops.`,
+      ),
+    ],
+    { tx },
+  );
+}
+
+/** Stops the environments of the workstation that no card needs any more (every project), so they do not hold a slot. */
+async function freeStaleSlotsIn(ctx: Ctx, tx: Tx, workstationId: string): Promise<void> {
+  for (const d of await pastPurpose(ctx, tx, { workstationId })) {
+    const cur = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [d.id]);
+    if (!cur || cur.stop_requested_at || !isLiveRunState(cur.state) || cur.state === 'stopping') continue;
+    if (!(await stillPastPurpose(tx, cur, d.cause))) continue;
+    if (!(await requestStopIn(ctx, tx, cur, null, d.cause))) continue;
+    if (d.cause === 'not_ready' && d.why)
+      await exec(tx, 'UPDATE run_environments SET last_error=$2 WHERE id=$1', [cur.id, d.why]);
+    // The waiting card returns nothing to deliver: the stop itself is sent to the runner after the commit.
+    afterCommit(tx, () => deliver(ctx, [workstationId]));
+  }
+}
+
+/**
+ * Does the card have to wait for a free environment on the workstation? Counts as the runner counts (an environment that
+ * is being stopped keeps its slot until its stop is reported) and keeps the queue order: cards that waited longer go first.
+ */
+async function envFullFor(
+  tx: Tx,
+  card: Row,
+  workstationId: string,
+  caps: Awaited<ReturnType<typeof capsOf>>,
+  now: Date,
+  ownStopsFree = false,
+): Promise<{ full: boolean; live: number }> {
+  // `ownStopsFree`: the card's own environment that was just sent a stop does not hold a slot against the card's new one.
+  const liveRow = await one(
+    tx,
+    `SELECT count(*)::int AS n FROM run_environments e WHERE e.workstation_id=$1 AND ${LIVE}
+        AND NOT ($2::boolean AND e.card_id=$3 AND e.stop_requested_at IS NOT NULL)`,
+    [workstationId, ownStopsFree, card.id],
+  );
+  const live = Number(liveRow?.n);
+  const fullAt = caps.envFullAt ? new Date(caps.envFullAt) : null;
+  const runnerFull =
+    !ownStopsFree &&
+    !!fullAt &&
+    fullAt.getTime() > now.getTime() - ENV_FULL_HOLD_MS &&
+    !(await one(
+      tx,
+      `SELECT 1 AS x FROM run_environments e
+        WHERE e.workstation_id=$1 AND e.state IN ('stopped','failed') AND e.stopped_at > $2
+          AND e.stop_cause IS DISTINCT FROM 'env_limit' LIMIT 1`,
+      [workstationId, fullAt],
+    ));
+  const ahead = await one(
+    tx,
+    `SELECT count(*)::int AS n FROM test_env_waits w JOIN cards c ON c.id = w.card_id
+        JOIN projects p ON p.id = c.project_id
+      WHERE w.workstation_id=$1 AND w.card_id <> $2 AND w.env_id IS NULL AND c.status='queued' AND c.claim_id IS NULL
+        AND ${WAITER_STILL_DUE} AND NOT $4::boolean
+        AND (w.since, w.card_id) < (COALESCE((SELECT since FROM test_env_waits WHERE card_id=$2), $3), $2)`,
+    [workstationId, card.id, now, ownStopsFree],
+  );
+  // The runner said it was full: it counts more than this server does, so the card is shown as waiting at the limit.
+  return {
+    full: runnerFull || live + Number(ahead?.n) >= caps.max,
+    live: runnerFull ? Math.max(live, caps.max) : live,
+  };
+}
+
+/**
+ * A waiting card the passes still pick up (`c` the card, `p` its project): the same conditions as NEEDS_ENV_SQL and the
+ * server stage queue. A waiter that no pass reaches (paused project, tests off) holds no place in the queue.
+ */
+const WAITER_STILL_DUE = `(p.status = 'active' AND p.paused_at IS NULL AND p.integration_tests->>'mode' = 'local'
+        AND c.test_deploy_state IS DISTINCT FROM 'skipped'
+        AND COALESCE((c.fields->>'integrationTests')::boolean, true) = true)`;
+
+/** The runner accepted a start: the card no longer waits. */
+export async function envWaitAcceptedIn(ctx: Ctx, envId: string): Promise<void> {
+  await exec(ctx.pool, 'DELETE FROM test_env_waits WHERE env_id=$1', [envId]);
+}
+
+/**
+ * A `test_deploy` server stage of the card's workflow (`c` the card, `st` its stage, `wv` its workflow version), whatever
+ * its `environment`: the Test deploy pass selects its cards by the action (as dueServerStageCards does) and makes them wait.
+ */
+const TEST_DEPLOY_STAGE = `(st.kind = 'server' AND wv.definition @> jsonb_build_object('stages', jsonb_build_array(
+        jsonb_build_object('id', c.stage, 'server', jsonb_build_object('action', 'test_deploy')))))`;
+
+/**
+ * Cards whose wait is over (moved on, claimed, left the stage) or whose start failed for another reason no longer wait.
+ * A card still waits in a stage with the project environment or in a `test_deploy` server stage (a custom workflow may
+ * leave out its environment): the passes reach it there, so its row, `since` and the note it already got are kept.
+ */
+async function pruneEnvWaits(ctx: Ctx): Promise<void> {
+  await exec(
+    ctx.pool,
+    `DELETE FROM test_env_waits w
+      WHERE NOT EXISTS (SELECT 1 FROM cards c JOIN projects p ON p.id = c.project_id
+                           JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+                           JOIN workflow_versions wv ON wv.id = c.workflow_version_id
+                         WHERE c.id = w.card_id AND c.status='queued' AND c.claim_id IS NULL
+                           AND (st.environment='project' OR ${TEST_DEPLOY_STAGE})
+                           AND ${WAITER_STILL_DUE})
+         OR (w.env_id IS NOT NULL AND EXISTS (SELECT 1 FROM run_environments e WHERE e.id = w.env_id AND e.state IN ('stopped','failed')))`,
+  );
+}
+
+/**
+ * The runner refused `run.start` with `env_limit`: a test environment of a card ends as stopped (not failed), so no Desk
+ * item, no DevOps request and no counted attempt follow, and the card waits for a free environment. Returns false when
+ * this is not such an environment (a manual start keeps today's path). The caller then ends the row.
+ */
+export async function applyEnvLimitRefusal(
+  ctx: Ctx,
+  workstationId: string,
+  envId: string,
+  answer: RunStartAnswer,
+): Promise<boolean> {
+  const wss = new Set<string>();
+  const handled = await withAppendTx(ctx.pool, async (tx) => {
+    const env = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 AND workstation_id=$2 FOR UPDATE', [
+      envId,
+      workstationId,
+    ]);
+    if (!env || env.purpose !== 'test' || !env.card_id || !isLiveRunState(env.state)) return false;
+    const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [env.card_id]);
+    const ws = await one(tx, 'SELECT id, name FROM workstations WHERE id=$1', [workstationId]);
+    if (!ws) return false;
+    const now = ctx.clock.now();
+    await exec(tx, `UPDATE run_environments SET stop_cause='env_limit', failure_handled=true WHERE id=$1`, [
+      env.id,
+    ]);
+    if (env.devops_request_id) {
+      const req = await one(tx, 'SELECT * FROM devops_requests WHERE id=$1 FOR UPDATE', [
+        env.devops_request_id,
+      ]);
+      if (req && ['queued', 'running', 'needs_approval'].includes(req.status))
+        await cancelDevopsRequestIn(ctx, tx, req, { kind: 'system', name: 'the server' }, 'system', {
+          reason: 'no_longer_needed',
+          note: 'the workstation had no free test environment; the card waits and starts again by itself',
+          cardNote: false,
+        });
+    }
+    await exec(
+      tx,
+      `INSERT INTO workstation_capabilities (workstation_id, capabilities, max_run_environments, env_full_at, updated_at)
+       VALUES ($1, '{}', $2, $3, $3)
+       ON CONFLICT (workstation_id) DO UPDATE SET env_full_at=$3,
+          max_run_environments = COALESCE($2, workstation_capabilities.max_run_environments)`,
+      [workstationId, answer.limit ?? null, now],
+    );
+    if (card && card.status === 'queued' && !card.claim_id)
+      await noteEnvWaitIn(
+        ctx,
+        tx,
+        card,
+        ws as { id: string; name: string },
+        answer.live ?? 0,
+        answer.limit ?? 0,
+      );
+    // Environments the runner still counts although the server has them as ended: stop them there. One that is live on
+    // the server is never touched.
+    const known = answer.liveEnvIds?.length
+      ? await rows(
+          tx,
+          `SELECT id, state FROM run_environments WHERE id = ANY($1::uuid[]) AND workstation_id=$2`,
+          [answer.liveEnvIds, workstationId],
+        )
+      : [];
+    for (const k of known)
+      if (k.state === 'stopped' || k.state === 'failed') {
+        await enqueueRunnerCommand(tx, workstationId, 'run.stop', { envId: k.id, reason: 'stopped' });
+        wss.add(workstationId);
+      }
+    return true;
+  });
+  if (wss.size) deliver(ctx, [...wss]);
+  return handled;
+}
+
+/**
+ * Does the card's stage test the commit it has (the server-run Test deploy, or a strict environment stage)? An
+ * environment started there never rebases the card branch, whichever pass starts it.
+ */
+async function stageKeepsCommit(db: Queryable, card: Row): Promise<boolean> {
+  const st = await one<{ kind: string; env_strict: boolean | null }>(
+    db,
+    'SELECT kind, env_strict FROM workflow_stages WHERE workflow_version_id=$1 AND stage_id=$2',
+    [card.workflow_version_id, card.stage],
+  );
+  return st?.kind === 'server' || st?.env_strict === true;
+}
 
 /**
  * Starts a test environment for the card on its workstation: the environment row, the `run.start` command (with the
@@ -168,7 +432,21 @@ export async function startTestRunIn(
   ctx: Ctx,
   tx: Tx,
   p: Provision,
-  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean } = {},
+  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean; ownStopsFree?: boolean } = {},
+): Promise<{ envId: string; requestId: string | null; wsId: string } | Skip> {
+  const r = await startTestRunInner(ctx, tx, p, opts);
+  if ('skip' in r) {
+    // A card that waits for something else does not hold its place in the queue for a free environment.
+    if (r.code !== ENV_LIMIT_CODE) await exec(tx, 'DELETE FROM test_env_waits WHERE card_id=$1', [p.card.id]);
+  } else await exec(tx, 'UPDATE test_env_waits SET env_id=$2 WHERE card_id=$1', [p.card.id, r.envId]);
+  return r;
+}
+
+async function startTestRunInner(
+  ctx: Ctx,
+  tx: Tx,
+  p: Provision,
+  opts: { forceDevops?: boolean; failure?: string; noRebase?: boolean; ownStopsFree?: boolean },
 ): Promise<{ envId: string; requestId: string | null; wsId: string } | Skip> {
   const { card, project, settings } = p;
   const role = p.role ?? 'tester';
@@ -185,20 +463,31 @@ export async function startTestRunIn(
   if (!ws?.connected) return { skip: 'its workstation is offline' };
   const caps = await capsOf(tx, ws.id);
   if (!caps.testEnv) return { skip: 'the runner on its workstation cannot start test environments' };
+  // A reviewed classic card is tested at its reviewed commit: rebasing here would lapse the review. The same holds for
+  // a server stage (Test deploy) or a strict stage, whichever pass starts the environment.
+  const noRebase =
+    opts.noRebase === true || (await stageKeepsCommit(tx, card)) || (await keepsReviewedCommit(tx, card));
   const { commitAs, postAs: appPlan } = await loadIdentityPlan(tx, project.id);
   // The card branch is rebased as the project's app: a runner that does not know post-as would rebase as the owner.
-  if (appPlan && !opts.noRebase && !(await canPostAs(tx, ws.id)))
-    return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
+  if (appPlan && !noRebase && !(await canPostAs(tx, ws.id))) return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
   // A post-as:2 runner gets the empty plan when no app is selected.
   const postAs = await explicitPostAs(tx, appPlan, ws.id);
   // Environments of this project on the workstation that are past their purpose go first (the runner waits for them).
-  await sweepPastPurposeIn(ctx, tx, { workstationId: ws.id, projectId: project.id });
-  const live = await one(
-    tx,
-    `SELECT count(*)::int AS n FROM run_environments e WHERE e.workstation_id=$1 AND ${LIVE} AND e.stop_requested_at IS NULL`,
-    [ws.id],
-  );
-  if (Number(live?.n) >= caps.max) return { skip: 'the workstation runs its maximum number of environments' };
+  const swept = await sweepPastPurposeIn(ctx, tx, { workstationId: ws.id, projectId: project.id });
+  // The card may now wait for those stops: the stop commands go out after the commit, not with a start.
+  if (swept.length) afterCommit(tx, () => deliver(ctx, [ws.id]));
+  // Environments no card needs any more (every project) go first, so they do not hold a place.
+  await freeStaleSlotsIn(ctx, tx, ws.id);
+  const slots = await envFullFor(tx, card, ws.id, caps, now, opts.ownStopsFree === true);
+  if (slots.full) {
+    await noteEnvWaitIn(ctx, tx, card, ws as { id: string; name: string }, slots.live, caps.max);
+    return {
+      skip: 'the workstation runs its maximum number of environments',
+      code: ENV_LIMIT_CODE,
+      live: slots.live,
+      limit: caps.max,
+    };
+  }
   // A tester must be there to use it.
   const tester = await one(
     tx,
@@ -276,6 +565,14 @@ export async function startTestRunIn(
       planRow?.version ?? null,
     ],
   );
+  await ensureCopyAddressIn(ctx, tx, {
+    orgId: project.org_id,
+    projectId: project.id,
+    kind: 'card',
+    cardId: card.id,
+    envId,
+    workstationId: ws.id,
+  });
   let requestId: string | null = null;
   if (!replay) {
     const summary = `Make ${project.name} run so the integration tests of ${card.ref} can start: ${sources
@@ -363,8 +660,8 @@ export async function startTestRunIn(
     ttlAt: expiresAt.toISOString(),
     allowDocker: runSettings.allowDocker === true,
     ...(runSettings.buildGuides?.length ? { buildGuides: runSettings.buildGuides } : {}),
-    // lean team: the commit under test is the reviewed commit, so the card branch is not rebased here.
-    ...(opts.noRebase
+    // lean team, and a reviewed classic card: the commit under test is the reviewed commit, so no rebase here.
+    ...(noRebase
       ? {}
       : {
           rebaseCard: {
@@ -384,9 +681,12 @@ export async function startTestRunIn(
 /** One dispatcher pass: failed environments are dealt with, finished ones stopped, and cards that wait get theirs. */
 export async function testEnvironmentPass(ctx: Ctx): Promise<void> {
   try {
+    await pruneEnvWaits(ctx);
     await sweepTestEnvironments(ctx);
     await handleFailedEnvironments(ctx);
     await testDeployPass(ctx);
+    // the 'Review on GitHub' stage after Finalize: requests the review and routes the card on when it ends
+    await prReviewStagePass(ctx).catch((err) => ctx.log.warn({ err }, 'review stage pass failed'));
     await provisionPass(ctx);
   } catch (err) {
     ctx.log.error({ err }, 'test environment pass failed');
@@ -409,7 +709,7 @@ SELECT c.id, COALESCE(st.claim_role, 'tester') AS role, st.env_strict AS strict 
  ORDER BY c.queued_at NULLS LAST, c.created_at
  LIMIT 20`;
 
-async function provisionPass(ctx: Ctx): Promise<void> {
+export async function provisionPass(ctx: Ctx): Promise<void> {
   const due = await rows<{ id: string; role: string; strict: boolean }>(ctx.pool, NEEDS_ENV_SQL);
   const wss = new Set<string>();
   for (const { id, role, strict } of due) {
@@ -437,13 +737,66 @@ async function provisionPass(ctx: Ctx): Promise<void> {
 
 // ------------------------------------------------------------------------------ test deploy (lean team)
 
-const TEST_DEPLOY_SQL = `
-SELECT c.id FROM cards c
-  JOIN projects p ON p.id = c.project_id AND p.status = 'active' AND p.paused_at IS NULL
-  JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
- WHERE st.kind = 'server' AND c.status = 'queued' AND c.claim_id IS NULL
- ORDER BY c.queued_at NULLS LAST, c.created_at
- LIMIT 20`;
+/**
+ * Was the environment already restarted once at this reviewed commit? The marker lives on the thread, so it survives a
+ * server restart; the old note text (no marker) counts too, so a card already in the loop lapses at once.
+ */
+async function restartedFor(db: Queryable, cardId: string, reviewed: string): Promise<boolean> {
+  return !!(await one(
+    db,
+    `SELECT 1 AS ok FROM thread_messages
+      WHERE thread_id=$1 AND (data->>'testDeployRestartOf' = $2
+         OR (author_kind = 'system' AND body LIKE $3)) LIMIT 1`,
+    [cardId, reviewed, `Test deploy: the environment runs % but ${reviewed.slice(0, 10)} was reviewed;%`],
+  ));
+}
+
+/**
+ * The events for a review that lapsed at Test deploy: back to Review at the present commit with one note saying why. A
+ * workflow without a Review stage uses the existing lapse (Build, fresh evidence).
+ */
+async function reviewLapsedAtTestDeployEvents(
+  db: Queryable,
+  card: Row,
+  def: Parameters<typeof getStage>[0],
+  i: { envId: string; reviewed: string; actual: string },
+): Promise<AppendInput[]> {
+  if (!getStage(def, 'review'))
+    return verdictLapsedEvents(
+      db,
+      card,
+      { verdict: 'review', boundSha: i.reviewed, actualSha: i.actual },
+      { reason: 'the card branch moved after the review (seen at Test deploy)' },
+    );
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'TestDeployReviewLapsed',
+        payload: {
+          cardId: card.id,
+          envId: i.envId,
+          reviewedSha: i.reviewed,
+          actualSha: i.actual,
+          fromStage: card.stage,
+          toStage: 'review',
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(card.org_id, card.project_id),
+    },
+    cardMessage(
+      card,
+      { kind: 'system' },
+      'system',
+      `Test deploy: the review approved ${i.reviewed.slice(0, 10)} but the branch of ${card.ref} is at ${i.actual.slice(0, 10)}, and the test environment still ran ${i.actual.slice(0, 10)} after a restart at the reviewed commit. The branch moved after the review, so the approval no longer counts: the environment is stopped and ${card.ref} goes back to Review at ${i.actual.slice(0, 10)}. After a new approval it goes through Test deploy again.`,
+      { envId: i.envId, testDeployLapseOf: i.reviewed },
+    ),
+  ];
+}
+
+/** The batch of cards one test deploy pass looks at (only cards waiting in a `test_deploy` stage). */
+const TEST_DEPLOY_BATCH = 20;
 
 /**
  * The server-run Test deploy stage (lean team, design 5.6): no agent works here. For a card queued in a `server` stage with the
@@ -454,7 +807,7 @@ SELECT c.id FROM cards c
  * environments, nobody to run the tests) raises one desk item and the card waits.
  */
 export async function testDeployPass(ctx: Ctx): Promise<void> {
-  const due = await rows<{ id: string }>(ctx.pool, TEST_DEPLOY_SQL);
+  const due = await dueServerStageCards(ctx.pool, 'test_deploy', TEST_DEPLOY_BATCH);
   const wss = new Set<string>();
   for (const { id } of due) {
     try {
@@ -516,20 +869,36 @@ export async function testDeployPass(ctx: Ctx): Promise<void> {
           const sources = (env.sources ?? []) as Array<{ repoId: string; commit?: string | null }>;
           const at = sources.find((s) => s.repoId === card.repo_id)?.commit ?? null;
           if (card.head_sha && at && at !== card.head_sha) {
-            // Healthy, but at another commit than the reviewed one: it is stopped and a new one is started next pass.
-            // The server stops it on purpose, so however it ends (the runner reports this stop as failed) it is not a
-            // failed start: it is marked handled so handleFailedEnvironments neither parks nor hard-stops the card.
+            // Healthy, but at another commit than the reviewed one. The server stops it on purpose, so however it
+            // ends (the runner reports this stop as failed) it is not a failed start: it is marked handled so
+            // handleFailedEnvironments neither parks nor hard-stops the card.
+            const reviewed = String(card.head_sha);
             await exec(tx, 'UPDATE run_environments SET failure_handled=true WHERE id=$1', [env.id]);
-            await requestStopIn(ctx, tx, env, null, 'failed');
+            if (!(await restartedFor(tx, card.id, reviewed))) {
+              // The first time for this reviewed commit: a new environment is started next pass.
+              await requestStopIn(ctx, tx, env, null, 'failed');
+              await ctx.store.append(
+                [
+                  cardMessage(
+                    card,
+                    { kind: 'system' },
+                    'system',
+                    `Test deploy: the environment runs ${String(at).slice(0, 10)} but ${reviewed.slice(0, 10)} was reviewed; it is restarted at the reviewed commit.`,
+                    { envId: env.id, testDeployRestartOf: reviewed },
+                  ),
+                ],
+                { tx },
+              );
+              return env.workstation_id as string;
+            }
+            // Restarted once already and it still runs another commit: the branch moved after the review.
+            await requestStopIn(ctx, tx, env, null, 'card_left_test');
             await ctx.store.append(
-              [
-                cardMessage(
-                  card,
-                  { kind: 'system' },
-                  'system',
-                  `Test deploy: the environment runs ${String(at).slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed; it is restarted at the reviewed commit.`,
-                ),
-              ],
+              await reviewLapsedAtTestDeployEvents(tx, card, wf.definition, {
+                envId: env.id,
+                reviewed,
+                actual: String(at),
+              }),
               { tx },
             );
             return env.workstation_id as string;
@@ -543,8 +912,10 @@ export async function testDeployPass(ctx: Ctx): Promise<void> {
           { noRebase: true },
         );
         if (!('skip' in started)) return started.wsId;
-        // Waiting for the workstation (offline, full) is normal; the rest needs a person, once.
-        if (/offline|maximum number|no worktree yet|no workstation yet/.test(started.skip)) return null;
+        // A full workstation: the card waits for a free environment (no Desk item, no DevOps request, no attempt).
+        if (started.code === ENV_LIMIT_CODE) return null;
+        // Waiting for the workstation (offline) is normal; the rest needs a person, once.
+        if (/offline|no worktree yet|no workstation yet/.test(started.skip)) return null;
         const subjectKey = `test_deploy:${card.id}`;
         if (!(await openItemForSubject(tx, card.org_id, subjectKey)))
           await raiseOrCoalesce(
@@ -746,6 +1117,12 @@ export async function endTestEnvironmentIn(
 
 // ---------------------------------------------------------------------- rejected: environment not ready
 
+/** What a run problem appends, and the workstations it queued runner commands for (deliver after the commit). */
+export interface RunProblemResult {
+  events: AppendInput[];
+  workstationIds: string[];
+}
+
 /**
  * A tester shift found no healthy environment (`environment_not_ready` with a run problem): the environment is over, and
  * the DevOps engineer is asked to get the project running (a new environment with a forced request); the card is parked
@@ -756,7 +1133,9 @@ export async function runProblemEvents(
   tx: Tx,
   card: Row,
   env: NonNullable<RunnerToServerOf<'shift.rejected'>['environment']>,
-): Promise<AppendInput[]> {
+): Promise<RunProblemResult> {
+  const wss = new Set<string>();
+  const out = (events: AppendInput[]): RunProblemResult => ({ events, workstationIds: [...wss] });
   const problem = env.problem as TestEnvProblem;
   const detail = env.detail ?? '';
   // A deployed target that does not answer is nobody's to start: the owner fixes it, then resolves the item.
@@ -764,11 +1143,13 @@ export async function runProblemEvents(
     await one(tx, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]),
   );
   if (problem === 'target_unreachable' || settings.mode === 'remote')
-    return testEnvironmentHardStop(
-      card,
-      problem,
-      detail,
-      'Check that the deployed target answers from the workstation of the tester, then resolve this item and the card returns to the Test queue.',
+    return out(
+      testEnvironmentHardStop(
+        card,
+        problem,
+        detail,
+        'Check that the deployed target answers from the workstation of the tester, then resolve this item and the card returns to the Test queue.',
+      ),
     );
   // The environment the runner could not use is over.
   const stale = await rows(
@@ -778,14 +1159,17 @@ export async function runProblemEvents(
   );
   for (const e of stale) {
     await exec(tx, 'UPDATE run_environments SET failure_handled=true WHERE id=$1', [e.id]);
-    if (!e.stop_requested_at) await requestStopIn(ctx, tx, e, null, 'not_ready');
+    if (!e.stop_requested_at && (await requestStopIn(ctx, tx, e, null, 'not_ready')))
+      wss.add(e.workstation_id as string);
   }
   if (Number(card.env_parks) >= MAX_ENV_ATTEMPTS)
-    return testEnvironmentHardStop(
-      card,
-      problem,
-      detail,
-      'The DevOps engineer already tried to make the project run twice.',
+    return out(
+      testEnvironmentHardStop(
+        card,
+        problem,
+        detail,
+        'The DevOps engineer already tried to make the project run twice.',
+      ),
     );
   const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
   const stageRole = await one(
@@ -804,21 +1188,35 @@ export async function runProblemEvents(
     },
     {
       forceDevops: true,
+      ownStopsFree: true,
       failure: detail || PROBLEM_TEXT[problem],
       ...(stageRole?.env_strict ? { noRebase: true } : {}),
     },
   );
+  // A full workstation is no fault: the card goes back to the queue and the Test deploy pass starts it when a slot is free.
+  if ('skip' in started && started.code === ENV_LIMIT_CODE)
+    return out([
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The workstation runs its limit of test environments; ${card.ref} waits for a free one.`,
+      ),
+    ]);
   if ('skip' in started || !started.requestId)
-    return testEnvironmentHardStop(
-      card,
-      problem,
-      detail,
-      'skip' in started
-        ? `It could not be started again: ${started.skip}.`
-        : 'The DevOps engineer could not be asked.',
+    return out(
+      testEnvironmentHardStop(
+        card,
+        problem,
+        detail,
+        'skip' in started
+          ? `It could not be started again: ${started.skip}.`
+          : 'The DevOps engineer could not be asked.',
+      ),
     );
-  deliver(ctx, [started.wsId]);
-  return [
+  // the stop and the new start go out after the commit: the handler delivers to these workstations
+  wss.add(started.wsId);
+  return out([
     {
       streamId: streamId.card(card.id),
       event: {
@@ -835,7 +1233,7 @@ export async function runProblemEvents(
       `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The DevOps engineer was asked to get the project running; ${card.ref} is parked until the request completes.`,
       { requestId: started.requestId, problem },
     ),
-  ];
+  ]);
 }
 
 // ----------------------------------------------------------------------------------- suite results
@@ -878,6 +1276,19 @@ export async function recordSuiteResult(
     const unit = unitSuites(settings, card.repo_id ?? null).find(
       (s) => s.name.toLowerCase() === parsed.data.name.toLowerCase(),
     );
+    // A unit suite that "What the regression runs" turns off is never run and never reported.
+    if (
+      unit &&
+      isSuiteCard(card.card_type, card.origin) &&
+      !regressionUnitSuites(settings, card.repo_id ?? null, effectiveScope(card, project)).some(
+        (u) => u.name === unit.name,
+      )
+    )
+      return [
+        false,
+        undefined,
+        `"${unit.name}" is off for this run (What the regression runs): it is not reported`,
+      ];
     // A unit suite is the runner's measurement on a suite card, never the agent's report.
     if (unit && !(parsed.data.kind === 'unit' && parsed.data.measured))
       return [
@@ -1019,24 +1430,34 @@ async function flakyNotice(ctx: Ctx, tx: Tx, card: Row, suite: string): Promise<
 
 /** The suites a `aom test pass` still waits for in this shift (empty: it may pass). */
 export async function openSuitesOf(db: Queryable, card: Row, shift: Row): Promise<string[]> {
-  const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
+  const project = await one(db, 'SELECT integration_tests, regression_scope FROM projects WHERE id=$1', [
+    card.project_id,
+  ]);
   const settings = integrationTestsOf(project);
   const results = await rows(
     db,
     `SELECT suite, status FROM test_suite_results WHERE shift_id=$1 ORDER BY created_at, event_seq`,
     [shift.id],
   );
-  return [...openUnits(card, settings, results), ...(await openTesterSuites(db, card, settings, results))];
+  return [
+    ...openUnits(card, settings, results, project),
+    ...(await openTesterSuites(db, card, settings, results)),
+  ];
 }
 
 /**
  * A suite card (regression, full suite) does not pass while a confirmed unit suite of its repository has no passing result
  * measured by the runner in this shift (failed, timed out, still running or unreported). Empty for any other card.
  */
-function openUnits(card: Row, settings: ReturnType<typeof integrationTestsOf>, results: Row[]): string[] {
+function openUnits(
+  card: Row,
+  settings: ReturnType<typeof integrationTestsOf>,
+  results: Row[],
+  project: Row | null | undefined,
+): string[] {
   if (!isSuiteCard(card.card_type, card.origin)) return [];
   return suitesWithoutPass(
-    unitSuites(settings, card.repo_id ?? null),
+    regressionUnitSuites(settings, card.repo_id ?? null, effectiveScope(card, project)),
     results.map((r) => ({ suite: r.suite, status: r.status })),
   );
 }
@@ -1044,13 +1465,15 @@ function openUnits(card: Row, settings: ReturnType<typeof integrationTestsOf>, r
 /** The unit suites a suite card's `aom test pass` still waits for in this shift (empty: it may pass). */
 export async function openUnitSuitesOf(db: Queryable, card: Row, shift: Row): Promise<string[]> {
   if (!isSuiteCard(card.card_type, card.origin)) return [];
-  const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
+  const project = await one(db, 'SELECT integration_tests, regression_scope FROM projects WHERE id=$1', [
+    card.project_id,
+  ]);
   const results = await rows(
     db,
     `SELECT suite, status FROM test_suite_results WHERE shift_id=$1 ORDER BY created_at, event_seq`,
     [shift.id],
   );
-  return openUnits(card, integrationTestsOf(project), results);
+  return openUnits(card, integrationTestsOf(project), results, project);
 }
 
 /**

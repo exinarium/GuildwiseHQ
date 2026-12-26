@@ -1,4 +1,4 @@
-import type { DevopsCommandLogEntry } from '@aom/shared';
+import { type DevopsCommandLogEntry, MAINTENANCE_WORDS } from '@aom/shared';
 import { formatDateTime } from '../lib/time.ts';
 import { Badge, EmptyState, ErrorBox, ListSkeleton, Panel } from './ui.tsx';
 
@@ -41,7 +41,13 @@ export function DevopsCommandLog({
               <span className="flex flex-wrap items-center gap-2 text-xs text-subtle">
                 <span>{formatDateTime(e.at)}</span>
                 {showWorkstation && e.workstationName && <span>{e.workstationName}</span>}
-                <span>{e.kind === 'chat' ? 'chat' : (e.shiftKind ?? 'shift')}</span>
+                <span>
+                  {e.kind === 'chat'
+                    ? 'chat'
+                    : e.kind === 'maintenance'
+                      ? MAINTENANCE_WORDS.logKind
+                      : (e.shiftKind ?? 'shift')}
+                </span>
                 <Badge tone={e.decision === 'refused' ? 'danger' : 'success'}>{e.decision}</Badge>
                 {e.rule && <span>rule {e.rule}</span>}
               </span>

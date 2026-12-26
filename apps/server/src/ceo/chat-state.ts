@@ -3,6 +3,7 @@ import {
   type CeoChatStateDto,
   DIRECT_RUNTIME,
   type ModelChoice,
+  parseWorkstationOverride,
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -30,7 +31,7 @@ export async function ceoChatState(ctx: Ctx, orgId: string): Promise<CeoChatStat
   if (!threadId) throw notFound('the CEO chat does not exist yet');
   const agent = await one(
     ctx.pool,
-    `SELECT a.*, w.name AS ws_name, w.runtimes AS ws_runtimes, (w.connected AND w.last_seen_at > $2) AS ws_online
+    `SELECT a.*, w.name AS ws_name, w.runtimes AS ws_runtimes, w.model_override AS ws_model_override, (w.connected AND w.last_seen_at > $2) AS ws_online
        FROM agents a LEFT JOIN workstations w ON w.id = a.workstation_id WHERE a.id=$1`,
     [ceo.agentId, new Date(ctx.clock.now().getTime() - 45_000)],
   );
@@ -66,12 +67,15 @@ export async function ceoChatState(ctx: Ctx, orgId: string): Promise<CeoChatStat
       default: defaultChoiceOf(agent, ceo.settings.models.chat) as ModelChoice,
       thread: (thread?.model_override as ModelChoice | null) ?? null,
       providers: providersOf(runtimes as RuntimeReport[]),
-      runtimes: // chats and the CEO run on the workstation's main Claude account: `available` only says some account works
+      runtimes: // chats and the CEO run on the workstation's main Claude account: `available` only says some account works.
+        // With the workstation switch on, Claude Code runs on the switch's backend, so no Claude login is needed for it.
         runtimes
           .filter(
             (r) =>
               r.available !== false &&
-              (r.id !== CLAUDE_RUNTIME || mainUsable(runtimes, r.id, ctx.clock.now())),
+              (r.id !== CLAUDE_RUNTIME ||
+                parseWorkstationOverride(agent.ws_model_override) !== null ||
+                mainUsable(runtimes, r.id, ctx.clock.now())),
           )
           .map((r) => r.id),
     },

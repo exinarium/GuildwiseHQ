@@ -61,6 +61,7 @@ export const ceoProjectors: Record<string, Projector> = {
           ...(p.correction ? { text: p.correction } : {}),
           ...(cur.at ? {} : { at: e.createdAt.toISOString() }),
           ...(p.applied ? { applied: p.applied } : {}),
+          ...(p.compensation ? { compensation: p.compensation } : {}),
           ...(p.reviewId ? { reviewId: p.reviewId } : {}),
           ...(p.memoryId ? { memoryId: p.memoryId } : {}),
           by: p.by,
@@ -228,6 +229,41 @@ export const ceoProjectors: Record<string, Projector> = {
       [p.shiftId, p.orgId, p.agentId, p.workstationId, a.runtime, a.model, e.createdAt],
     );
   },
+  InvolvementDecisionTaken: async (tx, e) => {
+    const p = ev<'InvolvementDecisionTaken'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO involvement_decisions (id, org_id, project_id, card_id, section, matter, basis, level, what, why, subject,
+         action_id, desk_item_id, change, reversible, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (id) DO NOTHING`,
+      [
+        p.decisionId,
+        p.orgId,
+        p.projectId ?? null,
+        p.cardId ?? null,
+        p.section,
+        p.matter,
+        p.basis,
+        p.level,
+        p.what,
+        p.why,
+        j(p.subject),
+        p.actionId ?? null,
+        p.deskItemId ?? null,
+        p.change ? j(p.change) : null,
+        p.reversible,
+        e.createdAt,
+      ],
+    );
+  },
+  InvolvementDecisionsReported: async (tx, e) => {
+    const p = ev<'InvolvementDecisionsReported'>(e).payload;
+    await exec(
+      tx,
+      'UPDATE involvement_decisions SET reported_in=$2 WHERE id = ANY($1::uuid[]) AND reported_in IS NULL',
+      [p.decisionIds, p.deskItemId],
+    );
+  },
   CeoActionTaken: async (tx, e) => {
     const p = ev<'CeoActionTaken'>(e).payload;
     const status = p.mode === 'decided' ? 'done' : p.mode;
@@ -356,12 +392,55 @@ export const ceoProjectors: Record<string, Projector> = {
     );
   },
 
+  CeoDelegationStarted: async (tx, e) => {
+    const p = ev<'CeoDelegationStarted'>(e).payload;
+    const ended = p.status === 'done' || p.status === 'failed';
+    await exec(
+      tx,
+      `INSERT INTO ceo_delegations (id, org_id, task_id, attempt, route, who, why, reason, target_kind, target_id,
+              action_id, status, deadline_at, thread_id, started_at, ended_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::timestamptz, CASE WHEN $16::boolean THEN $15::timestamptz END)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        p.delegationId,
+        p.orgId,
+        p.taskId,
+        p.attempt,
+        p.route,
+        p.who,
+        p.why,
+        p.reason,
+        p.target?.kind ?? null,
+        p.target?.id ?? null,
+        p.actionId ?? null,
+        p.status,
+        p.deadlineAt ?? null,
+        p.threadId ?? null,
+        e.createdAt,
+        ended,
+      ],
+    );
+  },
+  CeoDelegationEnded: async (tx, e) => {
+    const p = ev<'CeoDelegationEnded'>(e).payload;
+    const open = p.status === 'active' || p.status === 'waiting_owner';
+    await exec(
+      tx,
+      `UPDATE ceo_delegations SET status=$2, cause=$3, result=COALESCE($4, result),
+              result_untrusted = result_untrusted OR $5, ended_at = CASE WHEN $6::boolean THEN NULL ELSE $7::timestamptz END
+        WHERE id=$1`,
+      [p.delegationId, p.status, p.cause, p.result ?? null, p.untrusted === true, open, e.createdAt],
+    );
+  },
+
   CeoMemoryAdded: async (tx, e) => {
     const p = ev<'CeoMemoryAdded'>(e).payload;
     await exec(
       tx,
-      `INSERT INTO ceo_memories (id, org_id, kind, scope, source, source_ref, confidence, status, class, text_hash, created_at, last_confirmed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,CASE WHEN $8::text='active' THEN $11::timestamptz ELSE NULL END)
+      `INSERT INTO ceo_memories (id, org_id, kind, scope, source, source_ref, confidence, status, class, text_hash, created_at, last_confirmed_at,
+                                 action_id, subject_kind, subject_id, situation, refs, involvement_level, about_memory_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,CASE WHEN $8::text='active' THEN $11::timestamptz ELSE NULL END,
+               $12,$13,$14,$15,$16::text[],$17,$18)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.memoryId,
@@ -375,6 +454,13 @@ export const ceoProjectors: Record<string, Projector> = {
         p.class ?? null,
         p.textHash,
         e.createdAt,
+        p.decision?.actionId ?? null,
+        p.decision?.subjectKind ?? null,
+        p.decision?.subjectId ?? null,
+        p.decision?.situation ?? null,
+        p.decision?.refs ?? [],
+        p.decision?.level ?? null,
+        p.about ?? null,
       ],
     );
   },
@@ -447,7 +533,7 @@ export const ceoProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
-              answered_by_agent_id=NULL, ceo_action_id=NULL, updated_at=$2 WHERE id=$1`,
+              answered_by_agent_id=NULL, ceo_action_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
       [p.deskItemId, e.createdAt],
     );
     for (const cardId of p.blockedCardIds) {

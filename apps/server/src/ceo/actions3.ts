@@ -1,14 +1,76 @@
-import { type CeoActionName, ORDER_SUBJECT_HOURS, ORDER_TURNS_PER_DAY } from '@aom/shared';
+import {
+  type ActionClass,
+  type CeoActionName,
+  DependencyKind,
+  ORDER_SUBJECT_HOURS,
+  ORDER_TURNS_PER_DAY,
+} from '@aom/shared';
 import { z } from 'zod';
 import { orgOwnerId } from '../auth/org-context.ts';
 import { workstationFullPower } from '../chat/ceo-turns.ts';
+import { changeCardOrderIn, findOrderCycle, lockCard } from '../commands/card-order.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { badRequest } from '../errors.ts';
 import { refuse, truncate } from './actions.ts';
+import { OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { currentAuthority, orderVersionHash } from './orders.ts';
-import type { ActionDef } from './types.ts';
+import type { ActionDef, ActionEnv } from './types.ts';
 
 // ------------------------------------------------------------------------------------------------ draft-cards
+
+/** Why the order a batch asks for cannot be made (before anything is created), or undefined. */
+async function batchOrderRefusal(
+  env: ActionEnv,
+  projectId: string,
+  cards: Array<{ dependsOn: Array<number | string> }>,
+): Promise<string | undefined> {
+  const edges = new Map<string, string[]>();
+  const refs: string[] = [];
+  for (const [i, c] of cards.entries()) {
+    const at = i + 1;
+    for (const d of c.dependsOn) {
+      if (typeof d === 'string') {
+        refs.push(d.toUpperCase());
+        continue;
+      }
+      if (d === at) return `card ${at} cannot wait for itself`;
+      if (d > cards.length) return `card ${at} names position ${d}, but the file has ${cards.length} cards`;
+      edges.set(String(at), [...(edges.get(String(at)) ?? []), String(d)]);
+    }
+  }
+  for (const start of edges.keys()) {
+    const cycle = findOrderCycle(edges, start);
+    if (cycle)
+      return `the order between the cards is a cycle (${cycle.map((n) => `card ${n}`).join(' -> ')}): none of them could ever start. Nothing was created.`;
+  }
+  if (refs.length) {
+    const found = await rows(
+      env.ctx.pool,
+      'SELECT ref FROM cards WHERE project_id=$1 AND ref = ANY($2::text[])',
+      [projectId, refs],
+    );
+    const unknown = [...new Set(refs)].filter((r) => !found.some((f) => f.ref === r));
+    if (unknown.length)
+      return `${unknown.join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not ${unknown.length === 1 ? 'a card' : 'cards'} of this project: an order joins cards of one project. Nothing was created.`;
+  }
+  return undefined;
+}
+
+const MODE_RANK = { never: 0, recommend: 1, decide: 2 } as const;
+
+/** The class whose mode in the effective policy is stricter (never, then recommend, then decide); a tie keeps `a`. */
+function stricterClass(env: ActionEnv, a: ActionClass, b: ActionClass): ActionClass {
+  const mode = (c: ActionClass) => env.ceo.policy.classes[c]?.mode ?? 'recommend';
+  return MODE_RANK[mode(b)] < MODE_RANK[mode(a)] ? b : a;
+}
+
+const DependsOnTarget = z.union([z.coerce.number().int().min(1).max(10), z.string().trim().min(2).max(40)]);
+type DependsOnItem = number | string | { on: number | string; kind: DependencyKind };
+/** The card an item of `dependsOn` names (a position or a ref). */
+const onOf = (d: DependsOnItem): number | string => (typeof d === 'object' ? d.on : d);
+/** The kind of an item of `dependsOn` (a bare position or ref: 'code'). */
+const kindOf = (d: DependsOnItem): DependencyKind => (typeof d === 'object' ? d.kind : 'code');
 
 const DraftCardsP = z.object({
   project: z.string().min(2).max(10),
@@ -20,6 +82,19 @@ const DraftCardsP = z.object({
         cardType: z.enum(['feature', 'bug', 'support', 'refactor', 'docs']).default('feature'),
         ticket: z.string().trim().max(200).optional(),
         priority: z.coerce.number().int().min(1).max(9).optional(),
+        /**
+         * What this card waits for: a 1-based position of another card in this list, or the ref of an existing card, or
+         * `{ on, kind }` with the kind of the order ('code': needs the code, the default; 'order': only the order).
+         */
+        dependsOn: z
+          .array(
+            z.union([
+              DependsOnTarget,
+              z.object({ on: DependsOnTarget, kind: DependencyKind.default('code') }),
+            ]),
+          )
+          .max(10)
+          .default([]),
       }),
     )
     .min(1)
@@ -46,10 +121,20 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
       p.project,
     ]);
     if (!pr) return { ...base, refuse: `project ${p.project.toUpperCase()} not found` };
-    return { ...base, subjectId: pr.id as string, data: { pid: pr.id } };
+    const found = { ...base, subjectId: pr.id as string, data: { pid: pr.id } };
+    if (!p.cards.some((c) => c.dependsOn.length)) return found;
+    const bad = await batchOrderRefusal(
+      env,
+      pr.id as string,
+      p.cards.map((c) => ({ dependsOn: c.dependsOn.map(onOf) })),
+    );
+    if (bad) return { ...found, refuse: bad };
+    // A batch with an order is never allowed where either action alone would not be: the stricter class gates it.
+    return { ...found, classOverride: stricterClass(env, 'card.create_via_ba', 'card.order') };
   },
   async execute(env, p, pr) {
     const { createCardIn } = await import('../commands/cards.ts');
+    const orders: Array<{ position: number; on: DependsOnItem[] }> = [];
     const made = await withAppendTx(env.ctx.pool, async (tx) => {
       const out: Array<{ cardId: string }> = [];
       for (const c of p.cards) {
@@ -63,14 +148,67 @@ const draftCards: ActionDef<z.infer<typeof DraftCardsP>> = {
         } as never);
         out.push({ cardId: r.cardId });
       }
+      // The orders go in the same transaction: a failure here takes every card with it.
+      for (const [i, c] of p.cards.entries()) {
+        if (!c.dependsOn.length) continue;
+        const next: string[] = [];
+        // A card named twice keeps 'code' (needs the code wins, as in the BA's split).
+        const kinds: Record<string, DependencyKind> = {};
+        for (const item of c.dependsOn) {
+          const d = onOf(item);
+          let id: string;
+          if (typeof d === 'number') id = (out[d - 1] as { cardId: string }).cardId;
+          else {
+            const dep = await one(tx, 'SELECT id FROM cards WHERE project_id=$1 AND ref=$2', [
+              pr.data?.pid,
+              d.toUpperCase(),
+            ]);
+            if (!dep)
+              throw badRequest('invalid_dependency', `${d.toUpperCase()} is not a card of this project`);
+            id = dep.id as string;
+          }
+          kinds[id] = kinds[id] === 'code' || kindOf(item) === 'code' ? 'code' : 'order';
+          if (!next.includes(id)) next.push(id);
+        }
+        const orderKinds = Object.fromEntries(Object.entries(kinds).filter(([, k]) => k === 'order'));
+        orders.push({ position: i + 1, on: c.dependsOn });
+        await changeCardOrderIn(env.ctx, tx, {
+          card: await lockCard(tx, (out[i] as { cardId: string }).cardId),
+          next,
+          author: { kind: 'agent', agentId: env.agentId, name: env.agentName },
+          ...(Object.keys(orderKinds).length ? { kinds: orderKinds } : {}),
+        });
+      }
       return out;
     });
     const refs = await rows(env.ctx.pool, 'SELECT ref FROM cards WHERE id = ANY($1::uuid[]) ORDER BY ref', [
       made.map((m) => m.cardId),
     ]);
+    const refOf = new Map(
+      (
+        await rows(env.ctx.pool, 'SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])', [
+          made.map((m) => m.cardId),
+        ])
+      ).map((r) => [r.id as string, r.ref as string]),
+    );
+    const named = (n: number | string) =>
+      typeof n === 'number' ? refOf.get((made[n - 1] as { cardId: string }).cardId) : n.toUpperCase();
+    const orderText = orders.map((o) => {
+      const who = refOf.get((made[o.position - 1] as { cardId: string }).cardId);
+      const code = o.on.filter((d) => kindOf(d) === 'code').map(onOf);
+      const order = o.on.filter((d) => kindOf(d) === 'order').map(onOf);
+      return [
+        ...(code.length ? [`${who} waits for ${code.map(named).join(' and ')}`] : []),
+        ...(order.length ? [`${who} lands after ${order.map(named).join(' and ')}`] : []),
+      ].join('; ');
+    });
     return {
-      message: `${made.length} draft card${made.length === 1 ? '' : 's'} created (${refs.map((r) => r.ref).join(', ')}): they are drafts; specify them when they are ready.`,
-      result: { cardIds: made.map((m) => m.cardId), refs: refs.map((r) => r.ref) },
+      message: `${made.length} draft card${made.length === 1 ? '' : 's'} created (${refs.map((r) => r.ref).join(', ')}): they are drafts; specify them when they are ready.${orderText.length ? ` Order: ${orderText.join('; ')}.` : ''}`,
+      result: {
+        cardIds: made.map((m) => m.cardId),
+        refs: refs.map((r) => r.ref),
+        ...(orders.length ? { orders: orderText } : {}),
+      },
     };
   },
 };
@@ -140,6 +278,11 @@ const invokeOrder: ActionDef<z.infer<typeof InvokeOrderP>> = {
     if (auth.versionHash !== orderVersionHash(entry.title, entry.body))
       return { ...base, refuse: 'the order was edited since the Owner marked it' };
     const all = await rows(env.ctx.pool, 'SELECT * FROM ceo_wakes WHERE batch_id=$1', [env.batchId]);
+    if (all.some((w) => w.reason === OPERATOR_MESSAGE_REASON))
+      return {
+        ...base,
+        refuse: 'a message from an API key cannot start an order turn: recommend it to the owner',
+      };
     const candidates = p.wake ? all.filter((w) => w.id === p.wake) : all;
     if (p.wake && candidates.length === 0) return { ...base, refuse: 'that wake is not part of this shift' };
     const triggers = auth.scope.triggers ?? [];

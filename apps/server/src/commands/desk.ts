@@ -11,8 +11,11 @@ import {
   isOrgManager,
   isPhaseDeskSubkind,
   type MarkDeskItemsReadResponse,
+  type OutsideMark,
+  type OwnerWordMark,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
+  RECOMMENDABLE_CHOICES,
   type ResolveDeskItemRequest,
   type RestoreDeskItemsResponse,
   type ShipReleaseApproval,
@@ -20,19 +23,22 @@ import {
   streamId,
   TOPICS_DESK_SUBKIND,
   UNMAPPED_TICKET_SUBKIND,
+  type WatchAnswerMark,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { acceptRecommendation, rejectRecommendation } from '../ceo/accept.ts';
-import { onOwnerAnswer } from '../ceo/learning.ts';
+import { applyOwnersAnswer, backlogTriageAnswered } from '../ceo/backlog-triage.ts';
+import { onOwnerAnswer, onOwnerDecided } from '../ceo/learning.ts';
 import { rememberFromDeskAnswer } from '../ceo/memory.ts';
 import { resolveCeoPermissionItem } from '../ceo/permissions.ts';
 import { mayReviewTopics, reviewAllProposed } from '../ceo/topics.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { deskDecisionOf } from '../desk/choices.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
@@ -41,15 +47,25 @@ import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '..
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
 import { dismissReleaseShipIn, retryReleaseShipIn, startReleaseShipIn } from '../release/ship.ts';
+import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import {
   afterPlaybookRunDecision,
   PLAYBOOK_WORKSTATION_SUBKIND,
   resolvePlaybookRunIn,
 } from '../sessions/playbooks.ts';
+import { cardEscalationAnswered } from './card-escalation.ts';
+import { cancelCardIn } from './cards.ts';
 import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
 import { plannedVaultPath } from './decisions.ts';
+import { dependencyCancelledAnswered, requestBranchRebuild } from './dependency-decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
 import { resolveDefinitionIn } from './designer.ts';
+import {
+  assertBoundVersion,
+  type PasskeyProof,
+  passkeyApprovedEvents,
+  requiresPasskey,
+} from './desk-passkey.ts';
 import { resolveDevOpsApprovalIn } from './devops.ts';
 import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
@@ -59,6 +75,7 @@ import { continueIntake, mappingAnsweredEvents } from './intake.ts';
 import { batchAnsweredEvents, batchDismissedEvents } from './intake-batch.ts';
 import { editLedgerEntry } from './ledger.ts';
 import { findNearDuplicate } from './ledger-checks.ts';
+import { advanceLanes, laneResumedEvents, MERGE_CHECK_PAUSED_SUBKIND } from './merge-check-queue.ts';
 import { needsSplitAnswered } from './needs-split.ts';
 import { resolveOutboundIn } from './outbox.ts';
 import { relayAuthoredBundles } from './pack-authoring.ts';
@@ -69,6 +86,7 @@ import { resolveRepoCreateIn, retryRepoCreateIn } from './repo-create.ts';
 import { resolveSizeExceptionIn } from './size-exception.ts';
 import { testerLoopAnswered } from './tester-loop.ts';
 import { resolveVaultConflictIn } from './vaults.ts';
+import { environmentRequestEvents } from './workstation-setup.ts';
 
 const itemScope = (item: Row) =>
   item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id);
@@ -91,6 +109,14 @@ async function lockItem(
   return { item, mayAct: canAnswerItem(item, user.id, role, await orgRoleOf(tx, user.id, item.org_id)) };
 }
 
+/** The option id is an `answer` choice of the item's decision (the registry's choices for its kind). */
+function isAnswerChoice(item: Row, optionId: string): boolean {
+  const decision = deskDecisionOf(item);
+  return !!decision?.choices.some(
+    (ch) => ch.id === optionId && ch.effect.via === 'answer' && ch.effect.optionId === optionId,
+  );
+}
+
 const truncate = (s: string, n: number) => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
@@ -106,12 +132,15 @@ export async function answerDeskItem(
   user: AuthSession['user'],
   id: string,
   req: AnswerDeskItemRequest,
+  hooks: DeskTxHooks = {},
 ): Promise<{ ledgerEntryId: string; unblockedCardIds: string[] }> {
   const after: {
     mapped?: { intake: Row; projectKey: string };
     hygieneRepo?: string;
     batchQueued?: boolean;
     item?: Row;
+    backlogTriage?: Awaited<ReturnType<typeof backlogTriageAnswered>>;
+    laneResumed?: boolean;
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
@@ -135,7 +164,16 @@ export async function answerDeskItem(
         'an approval is decided on the card: approve or send back (POST /api/cards/:id/approval/...)',
       );
     if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can answer');
-    if (req.optionId && !(item.options as Array<{ id: string }>).some((o) => o.id === req.optionId))
+    // An outside answer (a public API key) is always a plain decision: no standing order, nothing remembered.
+    if (hooks.outside && (req.ledger.scope !== 'decision' || req.remember))
+      throw badRequest('validation_error', 'an API key answer is recorded as a decision only');
+    // An option id is one of the item's stored options, or an answer choice of the item's registry entry (so items
+    // that waited with no options, such as a parked loop, answer through their choices).
+    if (
+      req.optionId &&
+      !(item.options as Array<{ id: string }>).some((o) => o.id === req.optionId) &&
+      !isAnswerChoice(item, req.optionId)
+    )
       throw badRequest('unknown_option', 'optionId is not one of the item options');
 
     const entryId = randomUUID();
@@ -195,6 +233,8 @@ export async function answerDeskItem(
             ledgerEntryId: entryId,
             unblockedCardIds: req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
             ...(req.keepBlockedUntil ? { keepBlockedUntil: req.keepBlockedUntil } : {}),
+            ...(hooks.ownerWord ? { ownerWord: hooks.ownerWord } : {}),
+            ...(hooks.watch ? { watch: hooks.watch } : {}),
           },
         },
         actor: userActor(user.id),
@@ -214,6 +254,7 @@ export async function answerDeskItem(
             tags: [],
             sourceDeskItemId: item.id,
             ...(vaultPath ? { vaultPath } : {}),
+            ...(hooks.outside ? { outside: hooks.outside } : {}),
           },
         },
         actor: userActor(user.id),
@@ -226,6 +267,7 @@ export async function answerDeskItem(
         events.push(
           cardMessage(card, { kind: 'user', userId: user.id }, 'answer', req.answer, {
             deskItemId: item.id,
+            ...(hooks.outside ? { outside: hooks.outside } : {}),
           }),
         );
     }
@@ -236,7 +278,7 @@ export async function answerDeskItem(
         blocked.map((b) => b.card_id),
         { kind: 'user', userId: user.id },
         req.answer,
-        {},
+        hooks.outside ? { outside: hooks.outside } : {},
       )),
     );
     // M7: the answer to a mapping question maps the intake's ticket to the chosen project (the option id).
@@ -261,9 +303,41 @@ export async function answerDeskItem(
       events.push(...b.events);
       if (b.hygieneForRepo) after.hygieneRepo = b.hygieneForRepo;
     }
+    // A paused merge check ("It is fixed: test again"): the lane goes on; the waiting cards are tested after the commit.
+    if (item.subkind === MERGE_CHECK_PAUSED_SUBKIND) {
+      const resumed = await laneResumedEvents(tx, item);
+      events.push(...resumed);
+      after.laneResumed = resumed.length > 0;
+    }
     await ctx.store.append(events, { tx });
     // The tester loop: each option of that question performs its action (bug card, back to the tester, cancel).
     await testerLoopAnswered(ctx, tx, item, req.optionId, req.answer, {
+      user,
+      actor: userActor(user.id),
+      author: { kind: 'user', userId: user.id },
+    });
+    // A cancelled dependency: drop it, rebuild the card without its code, wait for a replacement, or cancel the card.
+    await dependencyCancelledAnswered(
+      ctx,
+      tx,
+      item,
+      req.optionId,
+      req.answer,
+      {
+        user,
+        actor: userActor(user.id),
+        author: { kind: 'user', userId: user.id },
+        by: { kind: 'user', userId: user.id },
+      },
+      {
+        cancel: async (b, reason) => {
+          await cancelCardIn(ctx, tx, user, b, reason);
+        },
+        rebuild: (b, decision) => requestBranchRebuild(ctx, tx, b, decision, userActor(user.id)),
+      },
+    );
+    // A card escalation (parked loop, repeated question, conflict, stop-loss): to the BA or cancel the card.
+    await cardEscalationAnswered(ctx, tx, item, req.optionId, req.answer, {
       user,
       actor: userActor(user.id),
       author: { kind: 'user', userId: user.id },
@@ -280,6 +354,8 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       name: user.displayName,
     });
+    const triageAnswer = await backlogTriageAnswered(ctx, tx, item, req.optionId, user);
+    if (triageAnswer) after.backlogTriage = triageAnswer;
     // An environment problem: "Let DevOps fix it" files the one request; any other answer withdraws the open ones.
     await environmentQuestionAnswered(
       ctx,
@@ -291,11 +367,15 @@ export async function answerDeskItem(
       req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
     );
     after.item = item;
+    if (hooks.withinTx) await hooks.withinTx(tx);
     return { ledgerEntryId: entryId, unblockedCardIds: blocked.map((b) => b.card_id) };
   });
+  if (after.backlogTriage) await applyOwnersAnswer(ctx, user, after.backlogTriage);
   if (after.mapped) continueIntake(ctx, after.mapped.intake, after.mapped.projectKey);
   if (after.batchQueued) ctx.services.dispatcher.trigger();
   if (after.hygieneRepo) await runHygieneForConfirmedRepo(ctx, after.hygieneRepo);
+  if (after.laneResumed)
+    await advanceLanes(ctx).catch((err) => ctx.log.warn({ err }, 'merge-check lanes not advanced'));
   // The CEO learns from the owner's own answers (training observation, pattern candidates) and keeps a rule on request.
   const ans = after.item;
   if (ans && (await orgRoleOf(ctx.pool, user.id, ans.org_id)) === 'owner') {
@@ -320,14 +400,23 @@ export async function resolveDeskItem(
   user: AuthSession['user'],
   id: string,
   req: ResolveDeskItemRequest,
+  hooks: DeskTxHooks = {},
+  proof?: PasskeyProof,
 ): Promise<void> {
   await closeItem(ctx, user, id, req.resolution, {
+    proof,
+    withinTx: hooks.withinTx,
+    outside: hooks.outside,
+    ownerWord: hooks.ownerWord,
+    ownerWordBoundSha: hooks.ownerWordBoundSha,
+    watch: hooks.watch,
     note: req.note,
     editedBody: req.editedBody,
     onDuplicate: req.onDuplicate,
     workstationId: req.workstationId,
     release: req.release,
     scope: req.scope,
+    gapListKey: req.gapListKey,
   });
 }
 
@@ -336,8 +425,14 @@ export async function dismissDeskItem(
   user: AuthSession['user'],
   id: string,
   note?: string,
+  hooks: DeskTxHooks = {},
 ): Promise<void> {
-  await closeItem(ctx, user, id, 'dismissed', { note });
+  await closeItem(ctx, user, id, 'dismissed', {
+    note,
+    withinTx: hooks.withinTx,
+    outside: hooks.outside,
+    ownerWord: hooks.ownerWord,
+  });
 }
 
 /** What a close leaves to do after its transaction commits. */
@@ -355,6 +450,8 @@ interface CloseAfter {
   packAccepted: boolean;
   packId?: string | undefined;
   playbookRun?: { requestId: string; accepted: boolean } | undefined;
+  /** A decision item Ada recommended on, decided by a person: the response is recorded after the commit. */
+  decidedItem?: Row;
 }
 
 interface CloseOptions {
@@ -367,6 +464,42 @@ interface CloseOptions {
   scope?: 'once' | 'always' | undefined;
   /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
   read?: boolean | undefined;
+  /** The verified passkey assertion that approves a merge or a release (GWP-259). */
+  proof?: PasskeyProof | undefined;
+  withinTx?: DeskTxHooks['withinTx'];
+  /** Closed through a public API key: the closing event carries the mark. */
+  outside?: DeskTxHooks['outside'];
+  ownerWord?: DeskTxHooks['ownerWord'];
+  ownerWordBoundSha?: DeskTxHooks['ownerWordBoundSha'];
+  /** Decided by the owner from their watch: the closing event carries the mark (it never stands in for a passkey). */
+  watch?: DeskTxHooks['watch'];
+  /** Finish anyway on a requirement gap: the key of the missing list the person decided on. */
+  gapListKey?: string | undefined;
+}
+
+/** A desk item the person may see, for the passkey challenge (the same visibility and rules as resolving it). */
+export async function deskItemForPasskey(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  id: string,
+): Promise<{ item: Row; mayAct: boolean }> {
+  return withAppendTx(ctx.pool, (tx) => lockItem(tx, user, id));
+}
+
+/** Work a caller runs inside the answer's own transaction, right before it commits; a throw rolls the answer back. */
+export interface DeskTxHooks {
+  withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+  /** Set when a public API key acts: the ledger entry, the thread answer and the closing event carry it as outside content. */
+  outside?: OutsideMark | undefined;
+  /** Decided on the owner's verified word, carried out by Ada (GWP-606): the closing event carries the mark. */
+  ownerWord?: OwnerWordMark | undefined;
+  /**
+   * Owner's decision D1: a passkey-bound merge approved on the owner's word, bound to the commit Ada showed (the server
+   * checked the target is the working branch). Stands in for the passkey on this path only.
+   */
+  ownerWordBoundSha?: string | undefined;
+  /** Answered by the owner from their watch (a direct answer): the event carries the mark. Never relaxes a passkey check. */
+  watch?: WatchAnswerMark | undefined;
 }
 
 async function closeItem(
@@ -378,7 +511,9 @@ async function closeItem(
 ) {
   const after = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
-    return closeLockedItemIn(ctx, tx, user, item, mayAct, resolution, opts);
+    const out = await closeLockedItemIn(ctx, tx, user, item, mayAct, resolution, opts);
+    if (opts.withinTx) await opts.withinTx(tx);
+    return out;
   });
   await afterClose(ctx, user, resolution, opts, after);
 }
@@ -406,6 +541,13 @@ async function closeLockedItemIn(
     phases: false,
     packAccepted: false,
   };
+  if (
+    item.status === 'open' &&
+    item.ceo_recommendation &&
+    RECOMMENDABLE_CHOICES[item.subkind ?? ''] &&
+    (resolution === 'approved' || resolution === 'rejected')
+  )
+    after.decidedItem = item;
   // A24: a hold is decided on the workstation (or with a passkey) and closes when the runner stops reporting it.
   if (item.subkind === DESK_SUBKIND.workstationHold)
     throw conflict(
@@ -424,6 +566,23 @@ async function closeLockedItemIn(
   if (item.kind === 'question' && resolution !== 'dismissed')
     throw badRequest('wrong_kind', 'questions are answered (POST /api/desk/:id/answer) or dismissed');
   if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can do this');
+  // A merge or a release that needs a passkey: approved only with the proof, and only at the version it was signed for
+  // (checked here, under the item's lock, so a push cannot slip in between). An approval step is decided on its card.
+  // The owner's word (D1) stands in only for a large merge, bound to the commit Ada showed (expectedSha below).
+  const ownerWordBound =
+    !!opts.ownerWord &&
+    !!opts.ownerWordBoundSha &&
+    item.subkind === 'large_merge' &&
+    resolution === 'approved';
+  const passkeyApproval =
+    item.subkind !== 'approval_step' && !ownerWordBound && requiresPasskey(item, resolution);
+  if (passkeyApproval) await assertBoundVersion(tx, item, opts.proof, release);
+  // The commit Ada showed must still be the card's head, checked under the card's lock as the passkey's version is.
+  if (ownerWordBound) {
+    const head = await one(tx, 'SELECT head_sha FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
+    if (!head?.head_sha || head.head_sha !== opts.ownerWordBoundSha)
+      throw conflict('stale', 'the code changed after it was shown: show it again');
+  }
   // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
   if (item.subkind === 'ceo_recommendation') {
     if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')
@@ -441,6 +600,31 @@ async function closeLockedItemIn(
   // server can ask, never choose").
   if (item.subkind === DESK_SUBKIND.workstationLocalStep) {
     // notice-only: nothing else happens in this transaction
+  } else if (item.kind === 'tool') {
+    // The server decides nothing about what may be installed: it relays the answer, the runner checks it again.
+    const d = (item.data ?? {}) as { workstationId?: string; requestId?: string; needsPasskey?: boolean };
+    if (resolution === 'approved' && d.needsPasskey)
+      throw conflict('needs_passkey', 'This tool needs your passkey; approve it with the passkey sheet.');
+    if (d.workstationId && d.requestId && (resolution === 'approved' || resolution === 'rejected')) {
+      await enqueueRunnerCommand(
+        tx,
+        d.workstationId,
+        resolution === 'approved' ? 'tool.install' : 'tool.decline',
+        { requestId: d.requestId },
+      );
+      after.workstationToDeliver = d.workstationId;
+      // the environment check runs again, so the project goes on with the tool in place
+      if (resolution === 'approved' && item.project_id) {
+        const events = await environmentRequestEvents(
+          ctx,
+          tx,
+          item.project_id,
+          d.workstationId,
+          'tool_approved',
+        );
+        if (events.length) await ctx.store.append(events, { tx });
+      }
+    }
   } else if (item.kind === 'approval' && item.subkind === 'devops') {
     // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
     if (resolution === 'acknowledged')
@@ -475,13 +659,20 @@ async function closeLockedItemIn(
     if (resolution === 'acknowledged')
       throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
     after.workstationToDeliver =
-      (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+      (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note, {
+        expectedSha: ownerWordBound
+          ? opts.ownerWordBoundSha
+          : passkeyApproval && typeof opts.proof?.versionInput.headSha === 'string'
+            ? opts.proof.versionInput.headSha
+            : undefined,
+      })) ?? undefined;
   } else if (item.kind === 'approval' && item.subkind === DESK_SUBKIND.requirementGap) {
     // The owner decides: Finish anyway (approved) or Keep it open (rejected). Never dismissed, so the card is not left waiting.
     if (resolution === 'dismissed' || resolution === 'acknowledged')
       throw badRequest('wrong_resolution', 'decide it: Finish anyway or Keep it open');
     after.workstationToDeliver =
-      (await resolveRequirementGapIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+      (await resolveRequirementGapIn(ctx, tx, user, item, resolution, note, opts.gapListKey ?? null)) ??
+      undefined;
   } else if (item.kind === 'approval' && item.subkind === SIZE_EXCEPTION_SUBKIND) {
     // A size exception: approved keeps the over-budget pull request as one, rejected sends it back to its author.
     await resolveSizeExceptionIn(ctx, tx, user, item, resolution, note);
@@ -531,6 +722,13 @@ async function closeLockedItemIn(
     // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
     // request must still be failed; the same request goes to the owner's workstation again.
     after.workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
+  } else if (
+    item.kind === 'escalation' &&
+    item.subkind === MERGE_CHECK_PAUSED_SUBKIND &&
+    (resolution === 'approved' || resolution === 'acknowledged')
+  ) {
+    // "It is fixed: test again": the lane goes on; the waiting cards are tested (advanceLanes below)
+    await ctx.store.append(await laneResumedEvents(tx, item), { tx });
   } else if (item.kind === 'escalation' && item.subkind === 'vault_conflict' && resolution !== 'dismissed') {
     if (resolution !== 'acknowledged')
       throw badRequest('wrong_resolution', 'a vault conflict is acknowledged once you have resolved it');
@@ -616,6 +814,7 @@ async function closeLockedItemIn(
       [
         ...batchEvents,
         ...orderEvents,
+        ...(passkeyApproval && opts.proof ? passkeyApprovedEvents(user.id, item, opts.proof) : []),
         {
           streamId: streamId.desk(item.id),
           event: {
@@ -623,11 +822,24 @@ async function closeLockedItemIn(
             payload: {
               deskItemId: item.id,
               resolution,
+              ...(passkeyApproval && opts.proof
+                ? {
+                    passkey: {
+                      versionHash: opts.proof.versionHash,
+                      versionLabel: opts.proof.versionLabel,
+                      passkeyId: opts.proof.passkeyId,
+                      challengeId: opts.proof.challengeId,
+                    },
+                  }
+                : {}),
               ...(note ? { note } : {}),
               ...(editedBody ? { editedBody } : {}),
               by: { kind: 'user', userId: user.id },
               ...(opts.read ? { read: true as const } : {}),
               ...(after.devopsAlways ? { scope: 'always' as const } : {}),
+              ...(opts.outside ? { outside: opts.outside } : {}),
+              ...(opts.ownerWord ? { ownerWord: opts.ownerWord } : {}),
+              ...(opts.watch ? { watch: opts.watch } : {}),
             },
           },
           actor: userActor(user.id),
@@ -663,7 +875,17 @@ async function afterClose(
     if (resolution === 'approved') await acceptRecommendation(ctx, user, ceoItem);
     else await rejectRecommendation(ctx, user, ceoItem, note);
   }
+  if (after.decidedItem)
+    await onOwnerDecided(
+      ctx,
+      after.decidedItem.org_id,
+      user.id,
+      after.decidedItem,
+      resolution === 'approved' ? 'approved' : 'rejected',
+    ).catch(() => undefined);
   if (workstationToDeliver) await ctx.services.gateway.deliverPending(workstationToDeliver);
+  // a merge approved on the desk may have entered the merge-check queue
+  void advanceLanes(ctx).catch((err) => ctx.log.warn({ err }, 'merge-check lanes not advanced'));
   // The kept release ref cleanup after a Dismiss: delivered without waiting, Dismiss never depends on the runner.
   for (const ws of cleanupWorkstations)
     void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);

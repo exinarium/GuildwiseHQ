@@ -7,12 +7,37 @@ import { PROJECTION_TABLES } from './index.ts';
 
 /** Operational tables that reference projection tables: saved before the truncate, restored after the replay. */
 export const SAVED: Array<{ table: string; restoreWhere: string }> = [
+  // owner-only addresses of running copies (migration 3053): operational; the state shown is derived from the environment
+  {
+    table: 'copy_addresses',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND project_id IN (SELECT id FROM projects) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
+  },
+  // cards that wait for a free test environment (migration 3076): operational, never replayed from events
+  { table: 'test_env_waits', restoreWhere: 'card_id IN (SELECT id FROM cards)' },
+  { table: 'copy_access_grants', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
+  { table: 'copy_sessions', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'auth_sessions', restoreWhere: 'user_id IN (SELECT id FROM users)' },
+  // organization API keys (migration 3058): operational, never replayed from events
+  {
+    table: 'org_api_keys',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND operator_user_id IN (SELECT id FROM users) AND created_by IN (SELECT id FROM users)',
+  },
+  { table: 'org_api_log', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
+  { table: 'api_idempotency', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
+  // outgoing webhooks of the public API (migration 3061): operational, never replayed from events
+  { table: 'api_webhooks', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
+  { table: 'api_webhook_deliveries', restoreWhere: 'webhook_id IN (SELECT id FROM api_webhooks)' },
+  { table: 'api_webhook_attempts', restoreWhere: 'delivery_id IN (SELECT id FROM api_webhook_deliveries)' },
   { table: 'pairing_codes', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   {
     table: 'installer_sessions',
     restoreWhere:
-      'user_id IN (SELECT id FROM users) AND (pairing_code_id IS NULL OR pairing_code_id IN (SELECT id FROM pairing_codes))',
+      'user_id IN (SELECT id FROM users) AND (pairing_code_id IS NULL OR pairing_code_id IN (SELECT id FROM pairing_codes))' +
+      // the desktop download's fallback code and organization (migration 3050)
+      ' AND (fallback_code_id IS NULL OR fallback_code_id IN (SELECT id FROM pairing_codes))' +
+      ' AND (org_id IS NULL OR org_id IN (SELECT id FROM organizations))',
   },
   {
     table: 'password_resets',
@@ -32,6 +57,19 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   { table: 'repo_release_facts', restoreWhere: 'project_repo_id IN (SELECT id FROM project_repos)' },
   // the last open pull request list request of a PR-only repository (migration 2900): operational, refreshed by polling
   { table: 'pr_review_polls', restoreWhere: 'project_repo_id IN (SELECT id FROM project_repos)' },
+  {
+    table: 'pr_review_requests',
+    restoreWhere:
+      'project_repo_id IN (SELECT id FROM project_repos) AND (pr_review_id IS NULL OR pr_review_id IN (SELECT id FROM pr_reviews))',
+  },
+  // the journey visits waiting on a PR review request (migration 3065): operational, after the requests they point at
+  {
+    table: 'pr_review_step_waits',
+    restoreWhere:
+      'request_id IN (SELECT id FROM pr_review_requests) AND project_id IN (SELECT id FROM projects)',
+  },
+  // the merge branch heads seen by the PR review merge trigger and schedule (migration 3064): operational
+  { table: 'pr_review_branch_heads', restoreWhere: 'project_repo_id IN (SELECT id FROM project_repos)' },
   // the open pull requests of a PR-only repository as last listed (migration 2970): operational, refreshed by polling
   { table: 'pr_open_changes', restoreWhere: 'project_repo_id IN (SELECT id FROM project_repos)' },
   // The hard size check (migration 2990): the commit status wanted and posted per open pull request, and the repositories
@@ -71,6 +109,8 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     restoreWhere:
       'workstation_id IN (SELECT id FROM workstations) AND user_id IN (SELECT id FROM users) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
   },
+  // Safety setting changes asked from the web (migration 3053): relayed to the runner and ended by its answer; not events.
+  { table: 'workstation_safety_requests', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
   // The Integrations page (migration 1870): facts the runner reported and short-lived requests; not events.
   { table: 'workstation_integrations', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
   {
@@ -109,6 +149,17 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     table: 'workstation_vaults',
     restoreWhere: 'workstation_id IN (SELECT id FROM workstations) AND vault_id IN (SELECT id FROM vaults)',
   },
+  // Project plan drafts (migration 3049): the user's draft and edits until "Start the project"; kept over a rebuild.
+  {
+    table: 'project_plan_drafts',
+    restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
+  },
+  // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
+  {
+    table: 'repo_inspections',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users) AND workstation_id IN (SELECT id FROM workstations)',
+  },
 ];
 
 /**
@@ -128,6 +179,65 @@ export async function unsavedCascadeTargets(db: Queryable, extra: PreservedTable
     [PROJECTION_TABLES, known],
   );
   return found.map((r) => r.t);
+}
+
+/** A sequence owned by a column of a saved table (serial, bigserial or identity), with where it stood before the rebuild. */
+export interface OwnedSequence {
+  table: string;
+  column: string;
+  sequence: string; // regclass text, quoted where needed
+  increment: string; // bigint as text
+  min: string;
+  nextBefore: string; // the value the next nextval() would have returned before the TRUNCATE
+}
+
+/** The sequences owned by columns of `tables` (pg_depend: 'a' = serial / OWNED BY, 'i' = identity), from the catalogue. */
+export async function ownedSequences(db: Queryable, tables: string[]): Promise<OwnedSequence[]> {
+  const found = await rows<{
+    table: string;
+    column: string;
+    sequence: string;
+    increment: string;
+    min: string;
+  }>(
+    db,
+    `SELECT c.relname AS "table", a.attname AS "column", s.oid::regclass::text AS sequence,
+            sq.seqincrement::text AS increment, sq.seqmin::text AS min
+       FROM pg_class c
+       JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = c.oid AND d.refobjsubid > 0
+                       AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+       JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+       JOIN pg_sequence sq ON sq.seqrelid = s.oid
+       JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.refobjsubid
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1::text[])
+      ORDER BY 1, 2`,
+    [tables],
+  );
+  const out: OwnedSequence[] = [];
+  for (const f of found) {
+    const st = (
+      await rows<{ last: string; called: boolean }>(
+        db,
+        `SELECT last_value::text AS last, is_called AS called FROM ${f.sequence}`,
+      )
+    )[0];
+    if (!st) continue;
+    const nextBefore = st.called ? (BigInt(st.last) + BigInt(f.increment)).toString() : st.last;
+    out.push({ ...f, nextBefore });
+  }
+  return out;
+}
+
+/** After the restore: every owned sequence's next value is past the restored rows and never behind where it was. */
+export async function resyncSequences(db: Queryable, owned: OwnedSequence[]): Promise<void> {
+  for (const o of owned) {
+    if (BigInt(o.increment) <= 0n) continue; // descending sequences: none exist; left untouched
+    await exec(
+      db,
+      `SELECT setval($1::regclass, GREATEST($2::bigint, COALESCE((SELECT max("${o.column}") FROM "${o.table}"), 0)::bigint + 1, $3::bigint), false)`,
+      [o.sequence, o.nextBefore, o.min],
+    );
+  }
 }
 
 /**
@@ -155,9 +265,10 @@ export async function rebuildProjections(
       tx,
       'CREATE TEMP TABLE _save_users ON COMMIT DROP AS SELECT id, last_login_at, last_org_id, tour_status, tour_step FROM users',
     );
+    // Columns of workstations the runner reports (not events), among them the safety settings it last reported (migration 3053).
     await exec(
       tx,
-      'CREATE TEMP TABLE _save_ws ON COMMIT DROP AS SELECT id, connected, last_seen_at, runtimes, hostname, platform, runner_version, runner_build, runner_build_stamp, runner_update, runner_update_check, org_folders, org_folder_errors, org_folder_candidates, org_folders_checked_at, mcp_servers, mcp_servers_checked_at, toolchains, toolchains_checked_at, jira_status, jira_checked_at, claude_account_ensure, status_tokens FROM workstations',
+      'CREATE TEMP TABLE _save_ws ON COMMIT DROP AS SELECT id, connected, last_seen_at, runtimes, hostname, platform, runner_version, runner_build, runner_build_stamp, runner_update, runner_update_check, org_folders, org_folder_errors, org_folder_candidates, org_folders_checked_at, mcp_servers, mcp_servers_checked_at, toolchains, toolchains_checked_at, jira_status, jira_checked_at, claude_account_ensure, status_tokens, safety_state FROM workstations',
     );
     // Live claims keep the lease the heartbeats extended: replay alone would reset it to `claimed_at + 1h`, which
     // for a long shift is already in the past and would make the reaper release a claim that is still working.
@@ -170,6 +281,11 @@ export async function rebuildProjections(
       'CREATE TEMP TABLE _save_shifts ON COMMIT DROP AS SELECT id, progress_tail, accepted_at, mcp_calls FROM shifts',
     );
 
+    // The CASCADE below restarts the id sequences of saved tables too, but their rows come back with their ids.
+    const sequences = await ownedSequences(
+      tx,
+      saved.map((s) => s.table),
+    );
     await exec(tx, `TRUNCATE ${PROJECTION_TABLES.map((t) => `"${t}"`).join(', ')} RESTART IDENTITY CASCADE`);
 
     let after = 0n;
@@ -187,6 +303,7 @@ export async function rebuildProjections(
     for (const s of saved) {
       await exec(tx, `INSERT INTO ${s.table} SELECT * FROM _save_${s.table} WHERE ${s.restoreWhere}`);
     }
+    await resyncSequences(tx, sequences);
     await exec(
       tx,
       'UPDATE users u SET last_login_at = s.last_login_at, last_org_id = s.last_org_id FROM _save_users s WHERE u.id = s.id',
@@ -206,7 +323,7 @@ export async function rebuildProjections(
             mcp_servers = s.mcp_servers, mcp_servers_checked_at = s.mcp_servers_checked_at,
             toolchains = s.toolchains, toolchains_checked_at = s.toolchains_checked_at,
             jira_status = s.jira_status, jira_checked_at = s.jira_checked_at, claude_account_ensure = s.claude_account_ensure,
-            status_tokens = s.status_tokens
+            status_tokens = s.status_tokens, safety_state = s.safety_state
          FROM _save_ws s WHERE w.id = s.id`,
     );
     await exec(

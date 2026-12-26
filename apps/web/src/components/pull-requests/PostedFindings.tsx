@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { usePostedFindings } from '../../api/queries/pr-reviews.ts';
-import { ErrorBox } from '../ui.tsx';
+import { Badge, ErrorBox } from '../ui.tsx';
 import { FindingMark } from './FindingMark.tsx';
+import { FINDING_KIND_LABEL, groupFindings } from './finding-groups.ts';
 
 const SEVERITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
@@ -46,21 +47,58 @@ export function PostedFindings({
           ) : q.isError ? (
             <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
           ) : (
-            <ul className="space-y-2" aria-label="Posted findings">
-              {q.data.findings.map((f) => (
-                <li key={f.id} className="rounded-control border border-border p-2 text-fg">
-                  <p className="break-words font-medium">
-                    [{SEVERITY_LABEL[f.severity]}] {f.title}
-                  </p>
-                  <p className="break-words text-muted">
-                    {f.path}
-                    {f.line != null ? `:${f.line}` : ''}
-                  </p>
-                  <p className="whitespace-pre-wrap break-words text-muted">{f.body}</p>
-                  <FindingMark finding={f} projectId={projectId} />
-                </li>
+            <div className="space-y-3" aria-label="Posted findings" role="group">
+              {groupFindings(q.data.findings).map((g) => (
+                <section
+                  key={g.key}
+                  aria-labelledby={`${panel}-${g.key}`}
+                  data-testid={`posted-group-${g.key}`}
+                >
+                  <h4 id={`${panel}-${g.key}`} className="font-medium text-fg">
+                    {g.title} ({g.findings.length})
+                  </h4>
+                  <ul className="space-y-2" aria-label={g.title}>
+                    {g.findings.map((f) => (
+                      <li
+                        key={f.id}
+                        className="rounded-control border border-border p-2 text-fg"
+                        data-testid={`posted-finding-${f.id}`}
+                      >
+                        <p className="break-words font-medium">
+                          {f.status === 'fixed' ? (
+                            <>
+                              <Badge tone="green">Fixed</Badge>{' '}
+                              <s>{`[${SEVERITY_LABEL[f.severity]}] ${f.title}`}</s>
+                            </>
+                          ) : (
+                            `[${SEVERITY_LABEL[f.severity]}] ${f.title}`
+                          )}
+                        </p>
+                        {f.secondOpinion && f.status !== 'fixed' && f.secondOpinionReason && (
+                          <p className="break-words" data-testid={`second-look-reason-${f.id}`}>
+                            Why: {f.secondOpinionReason}
+                          </p>
+                        )}
+                        <p className="break-words text-muted">
+                          {f.path}
+                          {f.line != null ? `:${f.line}` : ''}
+                          {g.key === 'second_look' || g.key === 'fixed'
+                            ? ` · ${FINDING_KIND_LABEL[f.kind ?? 'defect']}`
+                            : ''}
+                        </p>
+                        {f.status === 'fixed' && f.fixedNote && (
+                          <p className="break-words" data-testid={`fixed-note-${f.id}`}>
+                            {f.fixedNote}
+                          </p>
+                        )}
+                        <p className="whitespace-pre-wrap break-words text-muted">{f.body}</p>
+                        <FindingMark finding={f} projectId={projectId} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           ))}
       </div>
     </div>

@@ -16,12 +16,13 @@ async function recordRun(
     platform?: string | null;
     result: 'passed' | 'failed';
     evidence: unknown;
+    ciComparison?: unknown;
   },
 ): Promise<void> {
   await exec(
     tx,
-    `INSERT INTO test_runs (card_id, shift_id, kind, platform, result, evidence, event_seq, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    `INSERT INTO test_runs (card_id, shift_id, kind, platform, result, evidence, event_seq, created_at, ci_comparison)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [
       run.cardId,
       run.shiftId ?? null,
@@ -31,6 +32,7 @@ async function recordRun(
       JSON.stringify(run.evidence),
       e.seq.toString(),
       e.createdAt,
+      run.ciComparison ? JSON.stringify(run.ciComparison) : null,
     ],
   );
 }
@@ -117,6 +119,7 @@ export const testingProjectors: Record<string, Projector> = {
       platform: p.platform ?? card?.fields?.platform,
       result: 'failed',
       evidence: p.evidence,
+      ciComparison: p.ciComparison,
     });
     await finishSuiteCard(tx, e, p.suiteCardId);
     // P4: the regression loop follows this failed run
@@ -287,6 +290,36 @@ export const testingProjectors: Record<string, Projector> = {
               finalize_state=NULL, finalize_desk_item_id=NULL WHERE id=$1`,
       [p.cardId, JSON.stringify(agreed)],
     );
+    // The daily report's "Finished with a gap": one row per item (older events carry no gapId and add nothing).
+    for (const i of p.items) {
+      if (!i.gapId) continue;
+      await exec(
+        tx,
+        `INSERT INTO card_gap_finishes (id, org_id, project_id, card_id, desk_item_id, item_kind, item_text, reason_class,
+                reason, security, never_ran, check_run_id, check_run_status, decided_by, decided_by_agent_id,
+                backlog_item_id, created_at)
+         SELECT $1, c.org_id, c.project_id, c.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+           FROM cards c WHERE c.id = $2
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          i.gapId,
+          p.cardId,
+          p.deskItemId,
+          i.kind,
+          i.text,
+          i.reasonClass ?? null,
+          i.reasonText ?? i.reason,
+          i.security === true,
+          i.neverRan === true,
+          i.checkRun?.id ?? null,
+          i.checkRun?.status ?? null,
+          p.decidedBy?.kind ?? 'owner',
+          p.decidedBy?.agentId ?? null,
+          i.backlogItemId,
+          e.createdAt,
+        ],
+      );
+    }
   },
 
   // Also handled by the card projector (status waiting); this adds the finalize bookkeeping.
@@ -327,6 +360,140 @@ export const testingProjectors: Record<string, Projector> = {
       tx,
       `UPDATE cards SET finalize_action=$2, finalize_state=NULL, finalize_error=NULL, finalize_result=$3 WHERE id=$1`,
       [p.cardId, p.action, JSON.stringify(p.resultRef)],
+    );
+  },
+
+  SuiteJobQueued: async (tx, e) => {
+    const p = ev<'SuiteJobQueued'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO suite_jobs (id, card_id, project_id, org_id, repo_id, branch, job_timeout_ms, queued_at, event_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
+      [
+        p.jobId,
+        p.cardId,
+        p.projectId,
+        p.orgId,
+        p.repoId,
+        p.branch,
+        p.jobTimeoutMs,
+        p.queuedAt,
+        e.seq.toString(),
+      ],
+    );
+  },
+  SuiteJobDispatched: async (tx, e) => {
+    const p = ev<'SuiteJobDispatched'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET status='running', workstation_id=$2, command_id=$3, attempt=$4, deadline_at=$5, event_seq=$6
+        WHERE id=$1`,
+      [p.jobId, p.workstationId, p.commandId, p.attempt, p.deadlineAt, e.seq.toString()],
+    );
+    // the tester shift lands where the results are
+    await exec(tx, `UPDATE cards SET home_workstation_id=$2 WHERE id=$1`, [p.cardId, p.workstationId]);
+  },
+  SuiteJobProgress: async (tx, e) => {
+    const p = ev<'SuiteJobProgress'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET progress=$2::jsonb, deadline_at=COALESCE($3, deadline_at),
+          started_at=CASE WHEN $4 = 'started' THEN COALESCE(started_at, $5::timestamptz) ELSE started_at END,
+          event_seq=$6
+        WHERE id=$1 AND status='running'`,
+      [
+        p.jobId,
+        JSON.stringify({ ...p.progress, phase: p.phase, at: p.at }),
+        p.deadlineAt,
+        p.phase,
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+  },
+  SuiteJobRequeued: async (tx, e) => {
+    const p = ev<'SuiteJobRequeued'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET status='waiting', attempt=$2, reason=$3, command_id=NULL, event_seq=$4 WHERE id=$1`,
+      [p.jobId, p.attempt, p.reason, e.seq.toString()],
+    );
+  },
+  SuiteJobFinished: async (tx, e) => {
+    const p = ev<'SuiteJobFinished'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET status=$2, verdict=$3, commit=COALESCE($4, commit), reason=$5, reason_kind=$6,
+          summary=$7::jsonb, failures=$8::jsonb, results_sha256=$9, finished_at=$10, event_seq=$11
+        WHERE id=$1`,
+      [
+        p.jobId,
+        p.status,
+        p.verdict,
+        p.commit,
+        p.reason,
+        p.reasonKind,
+        JSON.stringify(p.summary),
+        JSON.stringify(p.failures),
+        p.resultsSha256,
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+  },
+
+  CardTestRunRequested: async (tx, e) => {
+    const p = ev<'CardTestRunRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO card_test_runs (id, card_id, project_id, repo_id, shift_id, agent_id, workstation_id, files, head_sha,
+          requested_at, event_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+      [
+        p.runId,
+        p.cardId,
+        p.projectId,
+        p.repoId,
+        p.shiftId,
+        p.agentId,
+        p.workstationId,
+        JSON.stringify(p.files),
+        p.headSha,
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+  },
+  CardTestRunProgress: async (tx, e) => {
+    const p = ev<'CardTestRunProgress'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE card_test_runs SET status=$2, place=$3,
+          started_at=CASE WHEN $2 = 'running' THEN COALESCE(started_at, $4::timestamptz) ELSE started_at END,
+          event_seq=$5
+        WHERE id=$1 AND status IN ('queued', 'running')`,
+      [p.runId, p.state, p.place, p.at, e.seq.toString()],
+    );
+  },
+  CardTestRunFinished: async (tx, e) => {
+    const p = ev<'CardTestRunFinished'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE card_test_runs SET status=$2, place=NULL, reason=$3, base_sha=$4, tested_sha=$5, duration_ms=$6,
+          result=$7::jsonb, log_attachment_ids=$8::jsonb, finished_at=$9, event_seq=$10
+        WHERE id=$1`,
+      [
+        p.runId,
+        p.status,
+        p.reason,
+        p.baseSha,
+        p.testedSha,
+        p.durationMs,
+        JSON.stringify(p.result),
+        JSON.stringify(p.logAttachmentIds),
+        p.at,
+        e.seq.toString(),
+      ],
     );
   },
 };

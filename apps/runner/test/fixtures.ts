@@ -1,8 +1,11 @@
 import { BUILTIN_ROLES, type ShiftBrief, uuidv7 } from '@aom/shared';
 
-export type Stage = 'investigate' | 'build' | 'review' | 'test' | 'finalize';
+export type Stage = 'planning' | 'investigate' | 'build' | 'review' | 'test' | 'finalize';
 
 const OUTCOMES: Record<Stage, ShiftBrief['shift']['outcomes']> = {
+  planning: [
+    { id: 'planned', label: 'Hand the planning note to the architect', kind: 'success', data: 'planning' },
+  ],
   investigate: [
     { id: 'handoff', label: 'Hand off the design to build', kind: 'success', data: 'investigation' },
   ],
@@ -18,6 +21,7 @@ const OUTCOMES: Record<Stage, ShiftBrief['shift']['outcomes']> = {
   finalize: [{ id: 'finalized', label: 'Finalized', kind: 'success', data: 'finalize' }],
 };
 const ROLE: Record<Stage, string> = {
+  planning: 'planner',
   investigate: 'architect',
   build: 'builder',
   review: 'reviewer',
@@ -27,6 +31,13 @@ const ROLE: Record<Stage, string> = {
 
 export interface ShiftOptions {
   stage?: Stage;
+  /** A built-in role other than the stage's usual one (for example `pre_reviewer` on a review stage). */
+  roleKey?: string;
+  /**
+   * A custom role: the built-in role (`roleKey`, else the stage's usual one) cloned under this key, optionally with
+   * another `mayCommit` (a project's own review or test role).
+   */
+  customRole?: { key: string; mayCommit?: boolean };
   remoteNormalized: string;
   projectKey?: string;
   ref?: string;
@@ -77,8 +88,19 @@ export function projectIdFor(key: string): string {
 /** A valid `shift.start` payload for the runner (the server's gateway builds the real one). */
 export function makeShiftStart(o: ShiftOptions): Record<string, unknown> {
   const stage = o.stage ?? 'build';
-  const role = BUILTIN_ROLES.find((r) => r.key === ROLE[stage]);
-  if (!role) throw new Error('role missing');
+  const builtin = BUILTIN_ROLES.find((r) => r.key === (o.roleKey ?? ROLE[stage]));
+  if (!builtin) throw new Error('role missing');
+  const role = o.customRole
+    ? {
+        ...builtin,
+        key: o.customRole.key,
+        name: `Custom ${builtin.name}`,
+        permissions: {
+          ...builtin.permissions,
+          ...(o.customRole.mayCommit !== undefined ? { mayCommit: o.customRole.mayCommit } : {}),
+        },
+      }
+    : builtin;
   const ref = o.ref ?? 'TOY-1';
   const title = o.title ?? 'Add greeting';
   const shiftId = o.shiftId ?? uuidv7();

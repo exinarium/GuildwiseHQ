@@ -4,6 +4,7 @@ import {
   type ThreadMessagesQuery,
   type ThreadMessagesResponse,
 } from '@aom/shared';
+import { keyAdaThreadVisible } from '../commands/chats.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
 
@@ -21,6 +22,8 @@ export async function threadMessages(
   userId: string,
   threadId: string,
   q: ThreadMessagesQuery,
+  /** A forward page (oldest first, after the given message), for the public API. Absent: the web's backward page. */
+  forward?: { afterId: string | null; kind?: string | undefined },
 ): Promise<ThreadMessagesResponse> {
   const t = await one(
     db,
@@ -28,6 +31,7 @@ export async function threadMessages(
       WHERE t.id = $1 AND t.deleted_at IS NULL
         AND (
         (t.kind = 'chat' AND (t.created_by = $2 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id=$2 AND status='active')))
+        OR ${keyAdaThreadVisible('$2')}
         OR (t.kind IN ('card','phase') AND t.project_id IN (SELECT project_id FROM project_members WHERE user_id=$2 AND status='active'))
         OR (t.kind = 'devops' AND EXISTS (SELECT 1 FROM devops_requests r JOIN workstations w ON w.id = r.workstation_id
               WHERE r.thread_id = t.id AND w.user_id = $2))
@@ -43,6 +47,26 @@ export async function threadMessages(
   // A boardroom's first round is sealed until every seat has answered (independent-first): until it is revealed its
   // answers are not returned to anyone, the session's own participants included. A read-time filter, so a replay is unaffected.
   const sealedIds = await sealedBoardMessageIds(db, t);
+  if (forward) {
+    const fwd = await rows(
+      db,
+      `SELECT m.*, u.display_name AS user_name, a.name AS agent_name, ${PERSONA_NAME_SQL} AS persona_name FROM thread_messages m
+         LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN agents a ON a.id = m.author_agent_id
+        WHERE m.thread_id = $1
+          AND NOT (m.id = ANY($5::uuid[]))
+          AND ($4::text IS NULL OR m.kind = $4)
+          AND ($2::uuid IS NULL OR (m.created_at, m.event_seq, m.id) > (
+                SELECT c.created_at, c.event_seq, c.id FROM thread_messages c WHERE c.id = $2 AND c.thread_id = $1))
+        ORDER BY m.created_at, m.event_seq, m.id LIMIT $3`,
+      [threadId, forward.afterId, q.limit + 1, forward.kind ?? null, sealedIds],
+    );
+    return {
+      threadId,
+      kind: t.kind,
+      hasMore: fwd.length > q.limit,
+      messages: fwd.slice(0, q.limit).map(messageDto),
+    };
+  }
   const list = await rows(
     db,
     `SELECT m.*, u.display_name AS user_name, a.name AS agent_name, ${PERSONA_NAME_SQL} AS persona_name FROM thread_messages m

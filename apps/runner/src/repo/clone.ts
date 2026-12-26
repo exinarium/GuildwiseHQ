@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { devopsWrittenFolderOf, devopsWrittenRoot, releaseAbsentGrantFolder } from '../box/grant-record.ts';
 import { forgeForUrl } from '../forge/index.ts';
+import { privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
 import { defaultMethodFor, sshGitAuth } from '../forge/ssh.ts';
 import type { ForgeEnv, GitAuth } from '../forge/types.ts';
 import { emptyRepoDetail, repoStartState } from '../git/empty-repo.ts';
@@ -20,6 +21,7 @@ import { ensureLocalBranch } from '../git/local-branch.ts';
 import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
 import { httpsRetryFor } from '../git/submodule-https-retry.ts';
 import type { Executor } from '../toolchain/exec.ts';
+import { RemoteAccess } from './remote-access.ts';
 
 /** `https://github.com/acme/My-App.git` -> `My-App`; null when nothing safe is left. */
 export function dirNameFromUrl(url: string): string | null {
@@ -30,6 +32,20 @@ export function dirNameFromUrl(url: string): string | null {
     .pop();
   const name = (last ?? '').replace(/\.git$/i, '');
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name) && name !== '.' && name !== '..' ? name : null;
+}
+
+/**
+ * The create decision for a clone request with "Create new" on GitHub: the full name (a bare name takes the default
+ * owner) must have an owner inside where the team may work. Other providers keep their own flow (no limit record).
+ */
+function createLimitFor(p: RepoClonePayload): { ok: true } | { ok: false; message: string } {
+  const c = p.create;
+  if (!c || (c.provider && c.provider !== 'github')) return { ok: true };
+  const host = c.host ?? 'github.com';
+  const named = resolveCreateName(c.name, host);
+  if (!named.ok) return named;
+  const v = repoLimit('create', { host, fullName: named.name });
+  return v.ok ? { ok: true } : { ok: false, message: v.message };
 }
 
 const AUTH =
@@ -86,31 +102,13 @@ export class RepoCloner {
     return job;
   }
 
-  /** The credential for the repository's host: its forge adapter's (gh login, saved token), else gh's login for https. */
-  private async authFor(url: string, forge?: RepoClonePayload['forge']): Promise<GitAuth | null> {
-    const env = this.deps.forge?.();
-    // An ssh remote uses this workstation's key (GIT_SSH_COMMAND), never a token.
-    const viaSsh = sshGitAuth(env?.ssh, url);
-    if (viaSsh) return viaSsh;
-    if (isSshRemote(url)) return null;
-    if (env) {
-      const hit = forgeForUrl(env, url, forge);
-      if (hit && hit.forge.kind !== 'git') {
-        const a = await hit.forge.gitAuth(url);
-        return a.args.length || Object.keys(a.env).length ? a : null;
-      }
-    }
-    if (!/^https?:\/\//.test(url)) return null;
-    const host = new URL(url).host;
-    return {
-      args: [
-        '-c',
-        `credential.https://${host}.helper=`,
-        '-c',
-        `credential.https://${host}.helper=!${this.deps.ghBin ?? 'gh'} auth git-credential`,
-      ],
-      env: {},
-    };
+  /** The shared way to reach a remote with this computer's own access (also used by the repository inspection). */
+  private get access(): RemoteAccess {
+    return new RemoteAccess(this.deps);
+  }
+
+  private authFor(url: string, forge?: RepoClonePayload['forge']): Promise<GitAuth | null> {
+    return this.access.authFor(url, forge);
   }
 
   /** Fills the submodules of a new clone; '' when there are none or all filled, else a sentence for `detail`. */
@@ -140,34 +138,11 @@ export class RepoCloner {
   }
 
   private git(args: string[], cwd?: string, timeoutMs = 600_000, env: Record<string, string> = {}) {
-    return this.deps.exec.run('git', hardenedGitArgs(args), {
-      ...(cwd ? { cwd } : {}),
-      timeoutMs,
-      env: { ...GIT_HARDEN_ENV, ...env },
-    });
+    return this.access.git(args, cwd, timeoutMs, env);
   }
 
-  /** `exists` plus the credential that was needed (null: none). */
-  private async probe(
-    url: string,
-    forge?: RepoClonePayload['forge'],
-  ): Promise<{ exists: boolean; auth: GitAuth | null; error: string }> {
-    if (isSshRemote(url)) {
-      // ssh would ask about an unknown host key on a terminal there is none of: always go through the pinned known_hosts.
-      const a = await this.authFor(url, forge);
-      const r = await this.git([...(a?.args ?? []), 'ls-remote', '--', url], undefined, 60_000, a?.env);
-      return r.exitCode === 0
-        ? { exists: true, auth: a, error: '' }
-        : { exists: false, auth: null, error: (r.stderr || r.stdout).trim().slice(0, 400) };
-    }
-    const plain = await this.git(['ls-remote', '--', url], undefined, 60_000);
-    if (plain.exitCode === 0) return { exists: true, auth: null, error: '' };
-    const auth = await this.authFor(url, forge);
-    if (auth) {
-      const viaAuth = await this.git([...auth.args, 'ls-remote', '--', url], undefined, 60_000, auth.env);
-      if (viaAuth.exitCode === 0) return { exists: true, auth, error: '' };
-    }
-    return { exists: false, auth: null, error: (plain.stderr || plain.stdout).trim().slice(0, 400) };
+  private probe(url: string, forge?: RepoClonePayload['forge']) {
+    return this.access.probe(url, forge);
   }
 
   /** Makes the project's working branch exist locally (tracking origin). Never throws; returns text for `detail`. */
@@ -217,6 +192,15 @@ export class RepoCloner {
         ...(start?.empty ? { empty: { branch: start.branch } } : {}),
       };
     }
+
+    // where the team may work on GitHub: refused before the probe reaches the network. "Create new" is the create
+    // decision (the owner must be inside the limit): a repository that does not exist yet is never on the created list,
+    // so the clone decision would refuse every create under "only repositories Guildwise creates".
+    const cloneLimit = repoLimit('clone', p.remoteUrl);
+    if (p.create) {
+      const createLimit = createLimitFor(p);
+      if (!createLimit.ok) return { ok: false, state: 'failed', error: createLimit.message };
+    } else if (!cloneLimit.ok) return { ok: false, state: 'failed', error: cloneLimit.message };
 
     const rootDir = this.deps.repoRoots()[0];
     if (!rootDir)
@@ -269,7 +253,11 @@ export class RepoCloner {
       // an empty folder is fine to clone into
     }
 
-    const probe = await this.probe(remoteUrl, p.forge);
+    // a create whose repository is not inside the clone limit yet is never probed or cloned as an existing repository:
+    // the creator makes it (or reuses an empty one of the account) and records it as created first
+    const probe = cloneLimit.ok
+      ? await this.probe(remoteUrl, p.forge)
+      : { exists: false, auth: null, error: '' };
     if (probe.exists) {
       const auth = probe.auth?.args ?? [];
       const r = await this.git([...auth, 'clone', '--', remoteUrl, target], root, 600_000, probe.auth?.env);
@@ -283,9 +271,15 @@ export class RepoCloner {
         const host = new URL(remoteUrl).host;
         // Later fetches and pushes in this clone keep using gh's login (token-based hosts pass theirs per command).
         await this.git(
-          ['config', `credential.https://${host}.helper`, `!${this.deps.ghBin ?? 'gh'} auth git-credential`],
+          [
+            'config',
+            `credential.https://${host}.helper`,
+            privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`,
+          ],
           target,
         );
+        if (privateGhFor(host))
+          await this.git(['config', `credential.https://${host}.useHttpPath`, 'true'], target);
       }
       if (isSshRemote(remoteUrl)) {
         const ssh = this.deps.forge?.().ssh;

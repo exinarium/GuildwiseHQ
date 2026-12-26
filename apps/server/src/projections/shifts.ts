@@ -32,6 +32,14 @@ export const shiftProjectors: Record<string, Projector> = {
       ],
     );
   },
+  ShiftEffortRecorded: async (tx, e) => {
+    const p = (e.event as EventOf<'ShiftEffortRecorded'>).payload;
+    await exec(tx, 'UPDATE shifts SET effort=$2 WHERE id=$1', [p.shiftId, p.effort]);
+  },
+  ShiftModelRecorded: async (tx, e) => {
+    const p = (e.event as EventOf<'ShiftModelRecorded'>).payload;
+    await exec(tx, 'UPDATE shifts SET start_model=$2 WHERE id=$1', [p.shiftId, p.model]);
+  },
   ShiftStarted: async (tx, e) => {
     const p = (e.event as EventOf<'ShiftStarted'>).payload;
     const a = await one<{ org_id: string }>(tx, 'SELECT org_id FROM agents WHERE id=$1', [p.agentId]);
@@ -110,7 +118,8 @@ export const shiftProjectors: Record<string, Projector> = {
       tx,
       `UPDATE shifts SET status='ended', outcome=CASE WHEN $2 = 'stopped' AND $3::text IS NOT NULL THEN 'reported' ELSE $2 END, report_outcome=$3, ended_at=$4, duration_ms=$5,
               tokens_input=$6, tokens_output=$7, tokens_cache_read=$8, tokens_cache_write=$9,
-              rejection_reason=COALESCE($10, rejection_reason)
+              rejection_reason=COALESCE($10, rejection_reason), rejection_code=COALESCE($11, rejection_code),
+              rejection_limit=COALESCE($12, rejection_limit)
         WHERE id=$1`,
       [
         p.shiftId,
@@ -123,6 +132,8 @@ export const shiftProjectors: Record<string, Projector> = {
         p.usage.cacheReadTokens,
         p.usage.cacheWriteTokens,
         p.rejectionReason ?? null,
+        p.rejectionCode ?? null,
+        p.rejectionLimit ?? null,
       ],
     );
     await exec(tx, 'UPDATE agents SET last_shift_ended_at=$2 WHERE id=$1', [p.agentId, e.createdAt]);

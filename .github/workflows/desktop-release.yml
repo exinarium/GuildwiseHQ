@@ -1,0 +1,309 @@
+# Desktop app release: builds the per-system packages, signs Windows and macOS when the signing settings exist, and
+# puts every file on a DRAFT GitHub release `desktop-v<version>` with an unsigned desktop-manifest.json. Nothing is
+# public and no app accepts the release until the owner signs the manifest offline (scripts/sign-desktop-release.sh)
+# and publishes the draft.
+#
+# Signing is switched on by configuration (owner decision 2026-12-16: unsigned for testing for now):
+#   Windows: vars.WIN_SIGNING_ENDPOINT set (Azure Artifact Signing: vars.WIN_SIGNING_ACCOUNT, vars.WIN_CERT_PROFILE,
+#            vars.WIN_PUBLISHER_NAME, vars.AZURE_CLIENT_ID/AZURE_TENANT_ID, and either this job's OIDC token
+#            (workload identity, preferred) or secrets.AZURE_CLIENT_SECRET). Incomplete settings fail the job by name.
+#   macOS:   secrets.MAC_CSC_LINK set (with MAC_CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER).
+# A release tag without a pre-release part (desktop-v2.0.0) fails when any Windows or macOS file is unsigned.
+# All secrets live in the `desktop-release` environment (owner as required reviewer); none are in the repository.
+name: Desktop app release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (must equal apps/desktop/package.json)
+        required: true
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version || github.ref_name }}
+  GUILDWISE_DEFAULT_SERVER: ${{ vars.GUILDWISE_DEFAULT_SERVER }}
+  GUILDWISE_TRUSTED_SERVERS: ${{ vars.GUILDWISE_TRUSTED_SERVERS }}
+
+jobs:
+  draft:
+    name: Draft release
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        name: Version equals package.json
+        shell: bash
+        run: |
+          v="${VERSION#desktop-v}"
+          pkg="$(node -p 'require("./apps/desktop/package.json").version')"
+          [ "$v" = "$pkg" ] || { echo "tag/input $v differs from apps/desktop/package.json $pkg" >&2; exit 1; }
+          # compiled into the app: without it an installed app neither pairs by default nor checks for updates
+          [ -n "$GUILDWISE_DEFAULT_SERVER" ] || { echo "vars.GUILDWISE_DEFAULT_SERVER is not set" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          gh release view "desktop-v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "desktop-v$V" -R "$GITHUB_REPOSITORY" --draft --title "Guildwise app $V" --notes "Draft: signed manifest pending."
+
+  windows:
+    needs: draft
+    runs-on: windows-2025
+    environment: desktop-release
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      V: ${{ needs.draft.outputs.version }}
+      SIGNED: ${{ vars.WIN_SIGNING_ENDPOINT != '' }}
+      # the secrets context is not allowed in a step's `if:`; only whether it is set is passed on here
+      HAS_AZURE_SECRET: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aom/desktop build
+      # Signed: electron-builder signs through Azure Artifact Signing, which signs in with the Azure environment
+      # credential (AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET) or, without a secret, with workload
+      # identity: this job's own GitHub OIDC token written to AZURE_FEDERATED_TOKEN_FILE (federated credential on the
+      # app registration for this repository's `desktop-release` environment). No login action is needed.
+      - name: Check the Azure sign-in for signing
+        if: env.SIGNED == 'true'
+        shell: bash
+        env:
+          WIN_SIGNING_ACCOUNT: ${{ vars.WIN_SIGNING_ACCOUNT }}
+          WIN_CERT_PROFILE: ${{ vars.WIN_CERT_PROFILE }}
+          WIN_PUBLISHER_NAME: ${{ vars.WIN_PUBLISHER_NAME }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+        run: |
+          missing=""
+          for n in WIN_SIGNING_ACCOUNT WIN_CERT_PROFILE WIN_PUBLISHER_NAME AZURE_TENANT_ID AZURE_CLIENT_ID; do
+            [ -n "${!n:-}" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::WIN_SIGNING_ENDPOINT is set but the Windows signing settings are incomplete; missing:$missing. Set them in the desktop-release environment, or clear WIN_SIGNING_ENDPOINT to build unsigned." >&2
+            exit 1
+          fi
+          if [ "$HAS_AZURE_SECRET" != "true" ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::error::No Azure sign-in for signing: set the AZURE_CLIENT_SECRET secret, or allow this job an OIDC token (id-token: write) with a federated credential for the desktop-release environment." >&2
+            exit 1
+          fi
+      - name: Azure workload identity token
+        if: env.SIGNED == 'true' && env.HAS_AZURE_SECRET != 'true'
+        shell: bash
+        run: |
+          f="$RUNNER_TEMP/azure-federated-token"
+          curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).value;if(!v)process.exit(1);process.stdout.write(v)})' > "$f"
+          [ -s "$f" ] || { echo "::error::could not get this job's OIDC token for the Azure sign-in" >&2; exit 1; }
+          echo "AZURE_FEDERATED_TOKEN_FILE=$f" >> "$GITHUB_ENV"
+      - name: Package (signed)
+        if: env.SIGNED == 'true'
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: >
+          pnpm exec electron-builder --win nsis --x64 --publish never
+          -c.win.azureSignOptions.endpoint="${{ vars.WIN_SIGNING_ENDPOINT }}"
+          -c.win.azureSignOptions.codeSigningAccountName="${{ vars.WIN_SIGNING_ACCOUNT }}"
+          -c.win.azureSignOptions.certificateProfileName="${{ vars.WIN_CERT_PROFILE }}"
+          -c.win.azureSignOptions.publisherName="${{ vars.WIN_PUBLISHER_NAME }}"
+      - name: Package (unsigned test build)
+        if: env.SIGNED != 'true'
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify the signature
+        if: env.SIGNED == 'true'
+        shell: pwsh
+        run: |
+          foreach ($f in @("apps/desktop/release/Guildwise-Setup-$env:V-x64.exe", "apps/desktop/release/win-unpacked/Guildwise.exe")) {
+            $s = Get-AuthenticodeSignature -LiteralPath $f
+            if ($s.Status -ne 'Valid') { throw "$f is not validly signed: $($s.Status)" }
+            if ($s.SignerCertificate.Subject -notmatch [regex]::Escape("${{ vars.WIN_PUBLISHER_NAME }}")) { throw "$f signer is $($s.SignerCertificate.Subject)" }
+          }
+      - name: Upload to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f="apps/desktop/release/Guildwise-Setup-$V-x64.exe"
+          echo "{\"name\":\"$(basename "$f")\",\"signed\":$SIGNED}" > "$f.meta.json"
+          gh release upload "desktop-v$V" "$f" "$f.meta.json" -R "$GITHUB_REPOSITORY" --clobber
+
+  macos:
+    needs: draft
+    runs-on: macos-15
+    environment: desktop-release
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.draft.outputs.version }}
+      SIGNED: ${{ secrets.MAC_CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aom/desktop build
+      - name: Package (signed and notarized)
+        if: env.SIGNED == 'true'
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          umask 077
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY"
+          pnpm exec electron-builder --mac dmg zip --universal --publish never -c.mac.notarize=true
+          dmg="release/Guildwise-$V-universal.dmg"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+      - name: Package (unsigned test build)
+        if: env.SIGNED != 'true'
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --mac dmg zip --universal --publish never -c.mac.identity=null
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify the signature and notarization
+        if: env.SIGNED == 'true'
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          app="mac-universal/Guildwise.app"
+          dmg="Guildwise-$V-universal.dmg"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute -vv "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type open --context context:primary-signature -vv "$dmg"
+          xcrun stapler validate "$dmg"
+          team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+          [ "$team" = "${{ vars.APPLE_TEAM_ID }}" ] || { echo "team $team is not ${{ vars.APPLE_TEAM_ID }}" >&2; exit 1; }
+      - name: Remove the key files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - name: Upload to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apps/desktop/release
+          for f in "Guildwise-$V-universal.dmg" "Guildwise-$V-universal-mac.zip"; do
+            echo "{\"name\":\"$f\",\"signed\":$SIGNED}" > "$f.meta.json"
+            gh release upload "desktop-v$V" "$f" "$f.meta.json" -R "$GITHUB_REPOSITORY" --clobber
+          done
+
+  linux:
+    needs: draft
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    environment: desktop-release
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.draft.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install rpm (electron-builder builds the rpm with it)
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aom/desktop build
+      - name: Package
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --linux deb rpm --publish never
+      - name: Check the packages
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          for f in guildwise_"$V"_*.deb; do dpkg-deb -f "$f" Package Version | tee /dev/stderr | grep -qx "Package: guildwise"; done
+          for f in guildwise-"$V".*.rpm; do [ "$(rpm -qp --qf '%{NAME} %{VERSION}' "$f")" = "guildwise ${V%%-*}" ] || [ "$(rpm -qp --qf '%{NAME}' "$f")" = guildwise ]; done
+      - name: Upload to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apps/desktop/release
+          for f in guildwise_"$V"_*.deb guildwise-"$V".*.rpm; do
+            echo "{\"name\":\"$f\",\"signed\":false}" > "$f.meta.json"
+            gh release upload "desktop-v$V" "$f" "$f.meta.json" -R "$GITHUB_REPOSITORY" --clobber
+          done
+
+  manifest:
+    needs: [draft, windows, macos, linux]
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.draft.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Write desktop-manifest.json and SHA256SUMS (unsigned)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          gh release download "desktop-v$V" -R "$GITHUB_REPOSITORY" -D out --clobber
+          rm -f out/desktop-manifest.json out/desktop-manifest.json.minisig out/SHA256SUMS
+          release=true; case "$V" in *-*) release=false ;; esac
+          node scripts/desktop-manifest.mjs out "$V" --require-signed="$release"
+          gh release upload "desktop-v$V" out/desktop-manifest.json out/SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber
+          if grep -q '"signed": false' out/desktop-manifest.json && [ "$release" = false ]; then
+            gh release edit "desktop-v$V" -R "$GITHUB_REPOSITORY" --title "Guildwise app $V (unsigned test build)"
+          fi

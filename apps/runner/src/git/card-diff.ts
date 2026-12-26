@@ -9,7 +9,7 @@ import {
 } from './diffstat.ts';
 import { gitOk } from './git.ts';
 import { cloneRootOf, hasCommitIn, revParseIn, withMergeRepo } from './merge-repo.ts';
-import { DiffBaseError, type ReviewRefs, resolveReviewRefsIn } from './review-refs.ts';
+import { DiffBaseError, type ReviewRefs, resolveReviewRefsIn, stackReviewRefs } from './review-refs.ts';
 
 export { DiffBaseError } from './review-refs.ts';
 
@@ -99,4 +99,18 @@ export async function computeCardDiff(
       refs,
     };
   });
+}
+
+/**
+ * Build ahead: the paths the card itself changes, the scope of its handoff checks. A card built on another card's branch
+ * that has not landed is measured from that card's commit (`stack.baseSha`), so the base card's files are not in it.
+ */
+export async function cardChangedPaths(
+  worktree: string,
+  baseBranch: string,
+  stack?: { baseCardRef: string; baseBranch: string; baseSha: string; landed?: boolean },
+  auth?: { args: string[]; env: Record<string, string> },
+): Promise<string[]> {
+  const refs = stack && !stack.landed ? await stackReviewRefs(worktree, stack, baseBranch, auth) : undefined;
+  return (await computeCardDiff(worktree, baseBranch, auth, refs)).changedPaths;
 }

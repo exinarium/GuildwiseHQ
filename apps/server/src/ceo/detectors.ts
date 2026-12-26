@@ -1,5 +1,6 @@
 import {
   budgetStatus,
+  DEFAULT_ENV_WAIT_ALERT_MIN,
   DESK_SUBKIND,
   formatMoney,
   HYGIENE_PROBLEM_LABEL,
@@ -224,7 +225,8 @@ export async function detectUnclaimed(ctx: Ctx, now: Date): Promise<Detected[]> 
   const out: Detected[] = [];
   for (const c of cards) {
     const v = verdicts.get(c.id);
-    if (!v || v.ok) continue;
+    // A card an order holds is a state Ada knows (she set it, or the owner did): it is not news, so no wake.
+    if (!v || v.ok || v.waitsFor?.length || v.envWait) continue;
     out.push({
       orgId: c.org_id,
       projectId: c.project_id,
@@ -240,6 +242,60 @@ export async function detectUnclaimed(ctx: Ctx, now: Date): Promise<Detected[]> 
         projectKey: c.project_key,
       },
       evidence: { level: v.level, queuedAt: iso(c.queued_at), cardTitle: c.title },
+    });
+  }
+  return out;
+}
+
+/**
+ * A card that waits longer than the project allows (`envWaitAlertMin`, default 2 hours) for a free test environment. One
+ * signal per wait: the fingerprint carries the start of the wait, so a longer wait reports nothing more and a new wait
+ * (after the card got an environment) reports again. The signal row in the database is the record of "already reported".
+ */
+export async function detectEnvWaits(db: Queryable, now: Date): Promise<Detected[]> {
+  const waits = await rows(
+    db,
+    `SELECT w.card_id, w.since, w.live, w.env_limit, w.workstation_id, ws.name AS ws_name, c.ref, c.title, c.org_id,
+            c.project_id, p.key, COALESCE((p.integration_tests->>'envWaitAlertMin')::int, $2) AS alert_min
+       FROM test_env_waits w JOIN cards c ON c.id = w.card_id JOIN projects p ON p.id = c.project_id
+       JOIN workstations ws ON ws.id = w.workstation_id
+      WHERE c.status = 'queued' AND p.status = 'active' AND w.env_id IS NULL
+        AND w.since <= $1::timestamptz - make_interval(mins => COALESCE((p.integration_tests->>'envWaitAlertMin')::int, $2))`,
+    [now, DEFAULT_ENV_WAIT_ALERT_MIN],
+  );
+  const out: Detected[] = [];
+  for (const w of waits) {
+    const holders = (
+      await rows(
+        db,
+        `SELECT c.ref, p.key FROM run_environments e LEFT JOIN cards c ON c.id = e.card_id JOIN projects p ON p.id = e.project_id
+          WHERE e.workstation_id=$1 AND e.state NOT IN ('stopped','failed') ORDER BY e.created_at`,
+        [w.workstation_id],
+      )
+    ).map((h) => (h.ref ? String(h.ref) : `a manual run of ${h.key}`));
+    out.push({
+      orgId: w.org_id,
+      projectId: w.project_id,
+      kind: 'env_wait',
+      fingerprint: `env_wait:card:${w.card_id}:${new Date(w.since).getTime()}`,
+      urgency: 'normal',
+      count: 1,
+      subject: {
+        title: `${w.ref} has waited more than ${w.alert_min} minutes for a free test environment on ${w.ws_name}`,
+        detail: 'It starts by itself when an environment on that workstation stops.',
+        cardId: w.card_id,
+        cardRef: w.ref,
+        projectKey: w.key,
+      },
+      evidence: {
+        since: iso(w.since),
+        waitedMinutes: Math.round((now.getTime() - new Date(w.since).getTime()) / 60_000),
+        workstation: w.ws_name,
+        live: Number(w.live),
+        limit: Number(w.env_limit),
+        holders,
+        cardTitle: w.title,
+      },
     });
   }
   return out;
@@ -432,5 +488,6 @@ export async function detectAll(ctx: Ctx, now: Date): Promise<Detected[]> {
     ...(await detectHygiene(ctx.pool)),
     ...(await detectBudgets(ctx.pool, now)),
     ...(await detectHighRiskWaiting(ctx.pool, now)),
+    ...(await detectEnvWaits(ctx.pool, now)),
   ];
 }

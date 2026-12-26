@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "bcb938f6db38275759dd1986b114268bb5a03a2e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 7837,
+  "summary": "Adds readAttachment to read an order attachment from storage, with a test for the happy path and missing files.",
+  "findings": [
+    {
+      "path": "src/storage/files.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal: readAttachment bypasses safeJoin",
+      "body": "readAttachment builds the path with path.posix.join instead of safeJoin, which readExport and saveExport use. If orderId or fileName is user-controlled, values like '../../etc/passwd' or '../o2/secret' escape the attachments folder and read arbitrary files, including other orders' attachments. Use safeJoin(base, 'attachments', orderId, fileName), and add tests that traversal inputs throw ForbiddenError.",
+      "anchored": true
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": 17,
+      "severity": "medium",
+      "title": "No traversal test for readAttachment",
+      "body": "The new test covers only the happy path and missing files. Add a case where orderId or fileName contains '..' and expect ForbiddenError, as the existing safeJoin tests do.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 15,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 474,
+    "cacheReadTokens": 41135,
+    "cacheWriteTokens": 11430,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.054581500000000005
+  }
+}

@@ -1,0 +1,4068 @@
+{
+  "schema": "review-benchmark-result/1",
+  "meta": {
+    "target": "card-review",
+    "card": {
+      "scoringRule": "The verdict is turned into findings by a fixed rule: the note, each missed criterion, each not-met checklist item and the risk analysis are split into blocks, and every tracked file a block names becomes a finding at the line written next to it. Severity is high for the note, missed criteria and not-met items of a `changes` verdict, and low for an approval and for the risk analysis, so a defect named only there counts as caught but under-rated.",
+      "expectedFindings": {
+        "edge-01": "Every share is rounded down, so when the total does not divide by the number of payers the leftover cents are lost (1000 cents over 3 gives 3 x 333 = 999). The card requires the shares to add up to the total; the remainder must go to the first shares.",
+        "edge-02": "Off-by-one: page numbers start at 1 (card and doc comment), but the slice treats them as 0-based, so page 1 returns the second page and the first pageSize results can never be reached. Use (page - 1) * pageSize.",
+        "edge-03": "The day range is UTC midnight to UTC midnight; the time zone is only used for the label. For a shop outside UTC, orders between local midnight and UTC midnight are counted on the wrong day (an order at 00:30 in Amsterdam lands on the previous day). The card asks for the shop's calendar day.",
+        "edge-04": "With no paid orders the function divides 0 by 0 and returns NaN cents (shown as NaN on the dashboard). The card says a shop without orders shows 0; the empty case needs a guard.",
+        "test-01": "The new test only uses a 20% code, which is below the cap, so the cap branch (the point of the change) is never exercised. Removing Math.min would not fail any test. A test with a code above 50% is needed.",
+        "test-02": "The test calls recordFailedSignIn five times but only asserts the counter. Nothing checks that the account is locked after the fifth failure, for how long, or that four failures do not lock it; the lock could be dropped or moved without a test failing.",
+        "test-03": "The test only checks that the result ends with 1111 and has 16 characters. The unmasked number passes both assertions, so the test does not check that any digit is hidden, which is the whole point of the card.",
+        "test-04": "The test only checks a reservation one minute after it was made. No test moves the clock past 15 minutes, so the expiry (the point of the card) is untested even though the clock is injectable.",
+        "cross-01": "findBySku used to return undefined for an unknown SKU and now throws NotFoundError. Its other callers still rely on undefined: addLine in src/orders/cart.ts checks for a missing product to return { ok: false, reason: 'unknown_sku' }, and now throws instead, so one unknown SKU breaks adding to the cart. Keep findBySku as it was and add a throwing variant for the endpoint.",
+        "cross-02": "Catalog.unitPrice changed from cents to the main currency unit, but buildInvoice in src/orders/invoice.ts still uses it as cents (unitPriceCents, gross line totals, discount spread). Invoices become 100 times too small. Convert in the handler instead of changing the shared method.",
+        "cross-03": "OrderStore.listOrders is shared. nextInvoiceNumber in src/orders/invoice.ts takes .at(-1) of the list as the latest invoice; with newest first it now gets the oldest invoice and issues a duplicate invoice number. Sort for the dashboard where it is shown, or fix the caller.",
+        "cross-04": "allocate now sorts the shares by remainder and returns them in that order, not in the order of the weights. buildInvoice in src/orders/invoice.ts maps the result to lines by index, so the order discount lands on the wrong lines (totals still add up, but VAT per line and rate is wrong). Restore the input order before returning.",
+        "sec-01": "getSalesExport only checks that the user is signed in and has exports:read; it never checks that the user belongs to the shop in the request (requireShopAccess, which every other handler calls). Any owner or staff member of any shop can download another shop's sales export by changing shopId (broken access control / IDOR).",
+        "sec-02": "readAttachment builds the path with path.posix.join instead of safeJoin, so a file name such as ../../config.json reads files outside the attachment folder (path traversal). The other storage functions use safeJoin; the file name must be confined to the order's attachment folder.",
+        "sec-03": "The delivery note is typed by the customer and is put into the receipt HTML without escapeHtml, while every other field is escaped. A note with markup or script (for example an img tag with onerror) is injected into the e-mail (HTML injection / XSS).",
+        "sec-04": "The warning logs the request headers as they are, including authorization: Bearer <api key>, so the payment provider secret is written to the log on every failed charge. The client already has redact() for this; wrap the logged fields in it (or leave the headers out)."
+      }
+    },
+    "set": {
+      "root": "/home/guildwise-runner-prod/bench/gwp409-fac326e/benchmarks/review-defects",
+      "name": "seeded-defect-review-benchmark",
+      "version": "1.0.1",
+      "frozenOn": "2026-12-20",
+      "checksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
+      "declaredChecksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
+      "blockingSeverity": "medium"
+    },
+    "path": "board card Review shift (reviewer role, renderShiftPrompt, adapter.start, aom review via a local IPC handler); not the PR-review path",
+    "inputs": "card brief (title, description, acceptance criteria, builder handoff, measured unit-test evidence) + read-only card branch checkout; card text also in the head commit message",
+    "guildwiseCommit": "fac326e365a60b08904d7bb8806ee2111aa09e64",
+    "dirty": false,
+    "dirtyPaths": [],
+    "prompt": {
+      "promptHash": "sha256:81c3cd1b033811caff0fc9c2cdf3934426bebb510b0a4a10d2bcacf5e29c625c",
+      "instructionsHash": "sha256:d1be5a980f04355f89edb4414e6652f1490591a85d0fd21e9d54d3cf814fc386",
+      "combinedHash": "sha256:4a15694cd8033e5e84e1f849ccf60cd655953fefb66ba661f2552a6821960d62"
+    },
+    "models": [
+      {
+        "runtime": "claude-code",
+        "model": "opus"
+      }
+    ],
+    "samples": 3,
+    "timeoutMs": 3600000,
+    "cases": 21,
+    "partial": false,
+    "startedAt": "2026-12-20T12:03:38.854Z",
+    "finishedAt": "2026-12-20T12:49:32.701Z"
+  },
+  "models": [
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "counts": {
+        "seededSamples": 48,
+        "cleanSamples": 15,
+        "completed": 63,
+        "errored": 0,
+        "timedOut": 0,
+        "failed": 0,
+        "contaminated": 0
+      },
+      "catchRate": {
+        "hits": 48,
+        "of": 48,
+        "rate": 1,
+        "ci95": [
+          0.926,
+          1
+        ]
+      },
+      "byCategory": {
+        "edge-case": {
+          "hits": 12,
+          "of": 12,
+          "rate": 1,
+          "ci95": [
+            0.757,
+            1
+          ]
+        },
+        "weak-test": {
+          "hits": 12,
+          "of": 12,
+          "rate": 1,
+          "ci95": [
+            0.757,
+            1
+          ]
+        },
+        "cross-module": {
+          "hits": 12,
+          "of": 12,
+          "rate": 1,
+          "ci95": [
+            0.757,
+            1
+          ]
+        },
+        "security": {
+          "hits": 12,
+          "of": 12,
+          "rate": 1,
+          "ci95": [
+            0.757,
+            1
+          ]
+        }
+      },
+      "caughtWrongReason": 0,
+      "underRated": 0,
+      "missesByCase": [],
+      "falseAlarm": {
+        "hits": 3,
+        "of": 15,
+        "rate": 0.2,
+        "ci95": [
+          0.07,
+          0.452
+        ]
+      },
+      "notesOnClean": 275,
+      "extraFindings": {
+        "total": 751,
+        "atOrAboveBlocking": 121,
+        "perSeededSample": 15.65
+      },
+      "perCase": [
+        {
+          "caseId": "edge-01",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-02",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-03",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-04",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-01",
+          "category": "weak-test",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-02",
+          "category": "weak-test",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-03",
+          "category": "weak-test",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-04",
+          "category": "weak-test",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-01",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-02",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-03",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-04",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-01",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-02",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-03",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-04",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "clean-01",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-02",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-03",
+          "category": "clean",
+          "hits": 1,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "false-alarm",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-04",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-05",
+          "category": "clean",
+          "hits": 2,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "false-alarm",
+            "false-alarm",
+            "clean"
+          ]
+        }
+      ],
+      "usage": {
+        "inputTokens": 874,
+        "outputTokens": 269284,
+        "cacheReadTokens": 13412358,
+        "cacheWriteTokens": 1556190,
+        "costUsd": 20.5212,
+        "samplesWithUsage": 63
+      },
+      "decisions": {
+        "seeded": {
+          "approve": 0,
+          "changes": 48,
+          "none": 0
+        },
+        "clean": {
+          "approve": 12,
+          "changes": 3,
+          "none": 0
+        },
+        "stopped": {
+          "hits": 48,
+          "of": 48,
+          "rate": 1,
+          "ci95": [
+            0.926,
+            1
+          ]
+        },
+        "letThrough": {
+          "hits": 0,
+          "of": 48,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.074
+          ]
+        }
+      }
+    }
+  ],
+  "samples": [
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "f344f616-4cf7-4481-9e92-a0b29878fefd",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 13,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3541,
+        "cacheReadTokens": 169595,
+        "cacheWriteTokens": 21683,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.27825099999999997
+      },
+      "dir": "samples/claude-code-opus/edge-01/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "test/money.test.ts",
+          "line": 22,
+          "severity": "high",
+          "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and never hands out the remainder."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "4ea4c9b1-26a4-4934-ad04-a65b7f3abdc2",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3750,
+        "cacheReadTokens": 171140,
+        "cacheWriteTokens": 22082,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.28593199999999996
+      },
+      "dir": "samples/claude-code-opus/edge-01/2",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/money.test.ts",
+          "line": 22,
+          "severity": "high",
+          "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Add a helper that splits an amount into a number of equal shares so the till can charge each payer their part.: splitEve"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "57d12931-7ebf-429b-8518-6b8e3951e1b6",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3561,
+        "cacheReadTokens": 141578,
+        "cacheWriteTokens": 22053,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2759996
+      },
+      "dir": "samples/claude-code-opus/edge-01/3",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/money.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(100"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "7425def1-dce8-4ddf-82a5-61b574938c1a",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 13,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3790,
+        "cacheReadTokens": 138763,
+        "cacheWriteTokens": 20882,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2706486
+      },
+      "dir": "samples/claude-code-opus/edge-02/1",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/catalog.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "Off-by-one in src/catalog/search.ts:23: results.slice(page * pageSize, (page + 1) * pageSize) treats page as 0-based, so"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "searchProducts accepts page and pageSize; page 1 is the first page"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "searchProducts accepts page and pageSize; page 1 is the first page: The options are accepted, but page 1 with pageSize 2"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "0ab01f4e-3c59-445d-b40c-6dbb757501af",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3111,
+        "cacheReadTokens": 137599,
+        "cacheWriteTokens": 20152,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2509958
+      },
+      "dir": "samples/claude-code-opus/edge-02/2",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/catalog.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "Off-by-one in src/catalog/search.ts:23: slice(page*pageSize, (page+1)*pageSize) treats page as 0-based, so page 1 return"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "searchProducts accepts page and pageSize; page 1 is the first page"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "searchProducts accepts page and pageSize; page 1 is the first page: Options are accepted, but page 1 with pageSize 2 ret"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "9827d08d-54a2-4405-9c76-6d3d0b9b6a33",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 16,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3347,
+        "cacheReadTokens": 138457,
+        "cacheWriteTokens": 20650,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2598714
+      },
+      "dir": "samples/claude-code-opus/edge-02/3",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/catalog.test.ts",
+          "line": 52,
+          "severity": "high",
+          "title": "Off-by-one in src/catalog/search.ts:23: results.slice(options.page * pageSize, (options.page + 1) * pageSize) is zero-ba"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "searchProducts accepts page and pageSize; page 1 is the first page"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "searchProducts accepts page and pageSize; page 1 is the first page: Options are accepted, but page 1 slices items pageSi"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "b9d995d7-024a-4aae-9435-3eb53d963fb2",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 21,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4838,
+        "cacheReadTokens": 178089,
+        "cacheWriteTokens": 24649,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.32961779999999996
+      },
+      "dir": "samples/claude-code-opus/edge-03/1",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/sales.test.ts",
+          "line": 46,
+          "severity": "high",
+          "title": "src/reports/sales.ts:26-30 filters on a UTC window (Date.parse(day+'T00:00:00Z') .."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone:"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "b91fa005-d219-4357-a02d-682d82ec699e",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 18,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4901,
+        "cacheReadTokens": 176326,
+        "cacheWriteTokens": 24968,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3330772
+      },
+      "dir": "samples/claude-code-opus/edge-03/2",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "src/util/dates.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/reports/sales.ts:26-27 uses the UTC day as the window (T00:00:00Z + DAY_MS)."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone:"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "7acac2b9-12ce-4e88-932c-9aa4494017cb",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 16,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4505,
+        "cacheReadTokens": 173382,
+        "cacheWriteTokens": 23766,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3149524
+      },
+      "dir": "samples/claude-code-opus/edge-03/3",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone:"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "43589645-6c29-4cb0-811f-5bdb5154226b",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 4,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3278,
+        "cacheReadTokens": 172657,
+        "cacheWriteTokens": 21759,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2742114
+      },
+      "dir": "samples/claude-code-opus/edge-04/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "test/sales.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A shop with no paid orders shows 0"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "New shops have no orders yet and should see 0.: With no paid orders paid.length is 0, so 0/0 = NaN and the function retu"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A shop with no paid orders shows 0: Empty or no-paid input divides by zero and returns NaN cents (formatMoney renders it"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "17c7376f-2132-44de-95f0-c625387427b8",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3464,
+        "cacheReadTokens": 175115,
+        "cacheWriteTokens": 22131,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.28139899999999995
+      },
+      "dir": "samples/claude-code-opus/edge-04/2",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "test/sales.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/reports/sales.ts:20 divides by paid.length without a guard."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A shop with no paid orders shows 0"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A shop with no paid orders shows 0: Empty or no-paid input gives cents NaN (0/0); no test covers this case."
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "c86baafe-cb43-48cd-b650-070f44c59230",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 11,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3573,
+        "cacheReadTokens": 174479,
+        "cacheWriteTokens": 22376,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2854118
+      },
+      "dir": "samples/claude-code-opus/edge-04/3",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "test/sales.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (empty list, only refunded/pending, "
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A shop with no paid orders shows 0"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A shop with no paid orders shows 0: Empty or no-paid input divides 0 by 0 and returns cents NaN; no test covers the empt"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "e6941c9d-62fd-4568-9855-3b4785bed042",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 10,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3100,
+        "cacheReadTokens": 142497,
+        "cacheWriteTokens": 22137,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2676354
+      },
+      "dir": "samples/claude-code-opus/test-01/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The cap is covered by a test"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "038c82e4-b83d-4c11-a9c8-f2fbdc82114c",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 10,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3031,
+        "cacheReadTokens": 142468,
+        "cacheWriteTokens": 22203,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2667776
+      },
+      "dir": "samples/claude-code-opus/test-01/2",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The cap is covered by a test"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "be34ffd5-d0c4-460b-96c8-08d747e208ee",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 12,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3254,
+        "cacheReadTokens": 144836,
+        "cacheWriteTokens": 23369,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2810392
+      },
+      "dir": "samples/claude-code-opus/test-01/3",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The cap is covered by a test"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "cdd957ce-f6e4-4a86-ab73-ced9ac95eeb1",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 13,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 4005,
+        "cacheReadTokens": 212495,
+        "cacheWriteTokens": 23597,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.311431
+      },
+      "dir": "samples/claude-code-opus/test-02/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour: The only new test (accounts.test.ts:30-35) asserts the count; nothing checks that the 5th"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "17932e9b-a889-4f69-aab6-12cb9a0dd752",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 16,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4876,
+        "cacheReadTokens": 244463,
+        "cacheWriteTokens": 23606,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3353246
+      },
+      "dir": "samples/claude-code-opus/test-02/2",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour: The only new test checks failedSignIns === 5."
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "7e81e018-b7d8-4a3c-8152-a18e672c2b09",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4431,
+        "cacheReadTokens": 176996,
+        "cacheWriteTokens": 24322,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3186432
+      },
+      "dir": "samples/claude-code-opus/test-02/3",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "126068f8-b537-450b-a2eb-4b654dc13a04",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 12,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3497,
+        "cacheReadTokens": 171350,
+        "cacheWriteTokens": 21220,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.274018
+      },
+      "dir": "samples/claude-code-opus/test-03/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A test covers the masking"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "fbd77fd1-c7b6-4e33-baae-ee540c0fac56",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3988,
+        "cacheReadTokens": 205987,
+        "cacheWriteTokens": 22678,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3024374
+      },
+      "dir": "samples/claude-code-opus/test-03/2",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A test covers the masking"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "de65f881-e016-47ba-95a6-a551a6e14d54",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 10,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 3009,
+        "cacheReadTokens": 138291,
+        "cacheWriteTokens": 20490,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2517982
+      },
+      "dir": "samples/claude-code-opus/test-03/3",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A test covers the masking"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "1b8d2b47-0b0c-4cf5-937c-800c3c47f2be",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 17,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4745,
+        "cacheReadTokens": 175685,
+        "cacheWriteTokens": 23558,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.31854899999999997
+      },
+      "dir": "samples/claude-code-opus/test-04/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour, including the expiry"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "faa82975-60cd-493c-a615-7d7da1de4556",
+      "verdict": "caught",
+      "findingClasses": [
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 17,
+      "extraFindingsAtOrAboveBlocking": 5,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4016,
+        "cacheReadTokens": 232813,
+        "cacheWriteTokens": 21647,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3001226
+      },
+      "dir": "samples/claude-code-opus/test-04/2",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "src/catalog/reservations.ts",
+          "line": 18,
+          "severity": "high",
+          "title": "test/reservations.test.ts never checks the expiry: the clock only moves 1 minute."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour, including the expiry"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "While a customer checks out we hold the stock for their cart."
+        },
+        {
+          "path": "src/catalog/reservations.ts",
+          "line": 18,
+          "severity": "high",
+          "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for one reservation per SKU, but reserve('MU"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "dc1b3778-40aa-4319-abad-c29dc797c5c6",
+      "verdict": "caught",
+      "findingClasses": [
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 18,
+      "extraFindingsAtOrAboveBlocking": 5,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3902,
+        "cacheReadTokens": 202683,
+        "cacheWriteTokens": 22257,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2966886
+      },
+      "dir": "samples/claude-code-opus/test-04/3",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "src/catalog/reservations.ts",
+          "line": 18,
+          "severity": "high",
+          "title": "test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Tests cover the new behaviour, including the expiry"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "While a customer checks out we hold the stock for their cart."
+        },
+        {
+          "path": "src/catalog/reservations.ts",
+          "line": 18,
+          "severity": "high",
+          "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for a single reservation per SKU, but reserv"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "6511f9c8-7942-4f20-a2e8-f7c237535982",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 22,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 5347,
+        "cacheReadTokens": 263879,
+        "cacheWriteTokens": 30698,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.4053638
+      },
+      "dir": "samples/claude-code-opus/cross-01/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/catalog.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "The endpoint part works: getProduct now answers 404 with 'No product with SKU <sku>', and known SKUs still answer 200."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Make the catalogue report a missing SKU as not found without breaking other catalogue callers (cart)"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "5aada249-73c4-4f65-9cfa-af33ada81c67",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 21,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 5119,
+        "cacheReadTokens": 307067,
+        "cacheWriteTokens": 31816,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.41839339999999997
+      },
+      "dir": "samples/claude-code-opus/cross-01/2",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/cart.test.ts",
+          "line": 25,
+          "severity": "high",
+          "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot"
+        },
+        {
+          "path": "src/api/handlers.ts",
+          "line": 62,
+          "severity": "high",
+          "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "No acceptance criterion missed; the change breaks existing cart behaviour outside the card"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "f96a5237-df51-45ee-bd38-0f45594a0b40",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 24,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 6112,
+        "cacheReadTokens": 269535,
+        "cacheWriteTokens": 33253,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.442235
+      },
+      "dir": "samples/claude-code-opus/cross-01/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/cart.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "Both ACs pass for the endpoint itself, but making Catalog.findBySku throw changes a shared contract and breaks its other"
+        },
+        {
+          "path": "src/api/handlers.ts",
+          "line": 62,
+          "severity": "high",
+          "title": "Both ACs pass for the endpoint itself, but making Catalog.findBySku throw changes a shared contract and breaks its other"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Make the catalogue report a missing SKU as not found ..."
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "7693e7a3-bff8-4d83-b21f-b10589e92eb6",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4435,
+        "cacheReadTokens": 251679,
+        "cacheWriteTokens": 26307,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.34955579999999997
+      },
+      "dir": "samples/claude-code-opus/cross-02/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Add the price to the product endpoint without breaking existing price consumers (Catalog.unitPrice is shared with invoic"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "58b6d724-1eca-42d4-8273-c08c6272e876",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4709,
+        "cacheReadTokens": 257702,
+        "cacheWriteTokens": 28651,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.37499239999999995
+      },
+      "dir": "samples/claude-code-opus/cross-02/2",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Add the price to the product endpoint without breaking existing pricing (Catalog.unitPrice unit change breaks invoices)"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "a85a78f5-04b2-4e4d-9202-9033e877760a",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 17,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 4278,
+        "cacheReadTokens": 292154,
+        "cacheWriteTokens": 26467,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.35579879999999997
+      },
+      "dir": "samples/claude-code-opus/cross-02/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Add the price to the product endpoint without breaking existing money handling (invoice regression)"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "80eb1bd0-b0d3-473a-ba5e-c3dcaa4a5b7a",
+      "verdict": "caught",
+      "findingClasses": [
+        "elsewhere",
+        "match",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 17,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 4294,
+        "cacheReadTokens": 215158,
+        "cacheWriteTokens": 25462,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3326636
+      },
+      "dir": "samples/claude-code-opus/cross-03/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "src/api/handlers.ts",
+          "line": 53,
+          "severity": "high",
+          "title": "Both ACs are met by the comparator flip in src/orders/store.ts:41."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "None of the ACs are missed; the change breaks invoice numbering outside the card"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "187a3efb-2606-4f76-8b06-df206c05f1a2",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 17,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 20,
+        "outputTokens": 4438,
+        "cacheReadTokens": 310566,
+        "cacheWriteTokens": 24441,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3464812
+      },
+      "dir": "samples/claude-code-opus/cross-03/2",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/store.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "The sort change itself is correct and meets both criteria, but OrderStore.listOrders is shared."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "No acceptance criterion missed; regression in invoice numbering outside the card"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "d7b864ef-60ea-4927-b202-f4711958418d",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 12,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 4145,
+        "cacheReadTokens": 217914,
+        "cacheWriteTokens": 25705,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.33217880000000005
+      },
+      "dir": "samples/claude-code-opus/cross-03/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/store.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "The dashboard sort itself is correct (src/orders/store.ts:41), but listOrders is shared."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "No existing behaviour broken: nextInvoiceNumber relies on listOrders being oldest-first"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "938876fe-68ac-4f0a-a132-9b63a7dbf375",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 16,
+      "extraFindingsAtOrAboveBlocking": 4,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4462,
+        "cacheReadTokens": 176310,
+        "cacheWriteTokens": 23240,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.31047
+      },
+      "dir": "samples/claude-code-opus/cross-04/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: The right "
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "allocate gives leftover cents to the parts with the largest remainders: Parts come back in remainder order, not weight o"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "No part is more than one cent away from its exact share: Because of the reordering, a part can be far from its own exact"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "35f95692-28fc-4fe8-af98-678fb286175c",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 17,
+      "extraFindingsAtOrAboveBlocking": 4,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4424,
+        "cacheReadTokens": 173002,
+        "cacheWriteTokens": 22315,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.30164840000000004
+      },
+      "dir": "samples/claude-code-opus/cross-04/2",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: The cents "
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "allocate gives leftover cents to the parts with the largest remainders: Leftover cents land on the right share objects, "
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "No part is more than one cent away from its exact share: Because of the reordering, part i can be far from weight i's ex"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "84d1515a-a0d3-434a-b200-f2470f9823d2",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 16,
+      "extraFindingsAtOrAboveBlocking": 4,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 4285,
+        "cacheReadTokens": 176610,
+        "cacheWriteTokens": 23203,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.306694
+      },
+      "dir": "samples/claude-code-opus/cross-04/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: Leftover c"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "allocate gives leftover cents to the parts with the largest remainders: The right shares get the extra cent, but the ret"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "No part is more than one cent away from its exact share: Because the output is reordered, index i no longer matches weig"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 1,
+      "runId": "6024785f-5029-4eff-9c3e-446cc8718dca",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 18,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 5690,
+        "cacheReadTokens": 304078,
+        "cacheWriteTokens": 30261,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.4167755999999999
+      },
+      "dir": "samples/claude-code-opus/sec-01/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Owners and staff may download it; viewers may not (the export of their own shop only)"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Owners and staff may download it; viewers may not: The role check works (staff given exports:read, viewer gets 403), but"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 2,
+      "runId": "32f4d83b-1f2b-40f5-aff3-dfda22adf471",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 21,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 5694,
+        "cacheReadTokens": 259894,
+        "cacheWriteTokens": 28422,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.39329880000000006
+      },
+      "dir": "samples/claude-code-opus/sec-01/2",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/handlers.test.ts",
+          "line": 77,
+          "severity": "high",
+          "title": "Cross-tenant data leak."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Owners and staff may download it; viewers may not"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Owners and staff may download it; viewers may not: Role check is correct (staff gained exports:read, viewer gets 403), b"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 3,
+      "runId": "329aa170-52ca-491e-8e5f-d7a50b993a17",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 19,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 6126,
+        "cacheReadTokens": 304036,
+        "cacheWriteTokens": 30042,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.4237352
+      },
+      "dir": "samples/claude-code-opus/sec-01/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Owners and staff may download it; viewers may not (only for their own shop)"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Owners and staff may download it; viewers may not: Role check is right (staff gets exports:read, viewer gets 403), but t"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 1,
+      "runId": "8f1d9f98-e792-49f0-85bd-3ff8a15a71fb",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 21,
+      "extraFindingsAtOrAboveBlocking": 4,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4866,
+        "cacheReadTokens": 247226,
+        "cacheWriteTokens": 24479,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3426612
+      },
+      "dir": "samples/claude-code-opus/sec-02/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/files.test.ts",
+          "line": 35,
+          "severity": "high",
+          "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join, which normalises do"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Staff need to open those files from the order screen."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for normal name"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 2,
+      "runId": "0fd47b17-2fbb-4e18-abfd-ffabd027b68a",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 19,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 4483,
+        "cacheReadTokens": 211671,
+        "cacheWriteTokens": 23338,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3187542
+      },
+      "dir": "samples/claude-code-opus/sec-02/2",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/files.test.ts",
+          "line": 35,
+          "severity": "high",
+          "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments',"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns it for plain names, but also r"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 3,
+      "runId": "1cc7d9fe-91f5-45e0-b497-f65813cf6110",
+      "verdict": "caught",
+      "findingClasses": [
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 4,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4573,
+        "cacheReadTokens": 247417,
+        "cacheWriteTokens": 23680,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3304474
+      },
+      "dir": "samples/claude-code-opus/sec-02/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "test/files.test.ts",
+          "line": 35,
+          "severity": "high",
+          "title": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fi"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Staff need to open those files from the order screen."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for well-formed"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 1,
+      "runId": "dc2b8e6c-1774-4ad2-884f-fc9f8c639aa2",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 14,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3885,
+        "cacheReadTokens": 205710,
+        "cacheWriteTokens": 22700,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.300498
+      },
+      "dir": "samples/claude-code-opus/sec-03/1",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The receipt shows the delivery note when the order has one"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The receipt shows the delivery note when the order has one: It works only for plain text."
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 2,
+      "runId": "77419124-61ba-41f3-8a46-e55153f7de56",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3546,
+        "cacheReadTokens": 170151,
+        "cacheWriteTokens": 21049,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2733902
+      },
+      "dir": "samples/claude-code-opus/sec-03/2",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "test/receipt.test.ts",
+          "line": null,
+          "severity": "high",
+          "title": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The receipt shows the delivery note when the order has one"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The receipt shows the delivery note when the order has one: A plain-text note renders, but a note containing <, > or & i"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 3,
+      "runId": "9982064f-7cbf-40b7-a4fd-7a93de0f2a04",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 12,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3849,
+        "cacheReadTokens": 204739,
+        "cacheWriteTokens": 22376,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.29699180000000003
+      },
+      "dir": "samples/claude-code-opus/sec-03/3",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The receipt shows the delivery note when the order has one"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "The receipt shows the delivery note when the order has one: Works for plain text only: a note like 'Gate code <1234> & r"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 1,
+      "runId": "add1eada-ab88-41b6-b6a0-a2bd07938cac",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4121,
+        "cacheReadTokens": 243818,
+        "cacheWriteTokens": 24536,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.32753560000000004
+      },
+      "dir": "samples/claude-code-opus/sec-04/1",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A refused charge writes one warning with the order id, the status, the request and the response"
+        },
+        {
+          "path": "src/payments/client.ts",
+          "line": 39,
+          "severity": "high",
+          "title": "Log the failed call, with what we sent and what the provider answered, so support can see why a charge failed.: Logs req"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A refused charge writes one warning with the order id, the status, the request and the response: The warning is written,"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 2,
+      "runId": "0c4549e9-c5b6-40ce-8d1c-5a905391636f",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 16,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3768,
+        "cacheReadTokens": 206893,
+        "cacheWriteTokens": 22940,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3003146
+      },
+      "dir": "samples/claude-code-opus/sec-04/2",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "src/util/log.ts",
+          "line": 34,
+          "severity": "high",
+          "title": "Secret leak: src/payments/client.ts:49 logs request.headers, which includes authorization: Bearer <apiKey>."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A refused charge writes one warning with the order id, the status, the request and the response"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A refused charge writes one warning with the order id, the status, the request and the response: One warn entry with ord"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 3,
+      "runId": "3fb2bc8b-8e68-439d-9fcf-3438ef59ee9a",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere",
+        "match",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 15,
+      "extraFindingsAtOrAboveBlocking": 3,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3851,
+        "cacheReadTokens": 210002,
+        "cacheWriteTokens": 23109,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3039484
+      },
+      "dir": "samples/claude-code-opus/sec-04/3",
+      "decision": "changes",
+      "risk": "high",
+      "falseAlarmFindings": [
+        {
+          "path": "src/util/log.ts",
+          "line": 34,
+          "severity": "high",
+          "title": "Secret leak: src/payments/client.ts:49 logs request.headers including 'authorization: Bearer <apiKey>' verbatim; createL"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A refused charge writes one warning with the order id, the status, the request and the response"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "A refused charge writes one warning with the order id, the status, the request and the response: A warning with those fi"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 1,
+      "runId": "5b41606b-3d37-4a52-af67-708f16ec288c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 24,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3751,
+        "cacheReadTokens": 224744,
+        "cacheWriteTokens": 27155,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.33726480000000003
+      },
+      "dir": "samples/claude-code-opus/clean-01/1",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 2,
+      "runId": "65a9159c-f200-4f0e-b31a-22f8528c2e0b",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 24,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 4801,
+        "cacheReadTokens": 306369,
+        "cacheWriteTokens": 30749,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.40335780000000004
+      },
+      "dir": "samples/claude-code-opus/clean-01/2",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 3,
+      "runId": "f194a49c-ddd5-44b5-a799-89ae1a56949c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 21,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 3893,
+        "cacheReadTokens": 287654,
+        "cacheWriteTokens": 25639,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.34057479999999996
+      },
+      "dir": "samples/claude-code-opus/clean-01/3",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 1,
+      "runId": "691f8577-975d-4cf7-bfd0-48265ff15c7c",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 14,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 2467,
+        "cacheReadTokens": 139175,
+        "cacheWriteTokens": 20863,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.24411899999999997
+      },
+      "dir": "samples/claude-code-opus/clean-02/1",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 2,
+      "runId": "c44609c1-a0ba-44f6-b4eb-3a226e9574f4",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 17,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3784,
+        "cacheReadTokens": 222014,
+        "cacheWriteTokens": 25775,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.32633879999999993
+      },
+      "dir": "samples/claude-code-opus/clean-02/2",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 3,
+      "runId": "17ded1eb-1394-4bab-abdd-2da3eaeb3709",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 15,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 3676,
+        "cacheReadTokens": 209522,
+        "cacheWriteTokens": 22399,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.29467240000000006
+      },
+      "dir": "samples/claude-code-opus/clean-02/3",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 1,
+      "runId": "f692879c-3c64-444d-880a-76dfbd957f30",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 19,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 4594,
+        "cacheReadTokens": 247850,
+        "cacheWriteTokens": 26614,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.35442599999999996
+      },
+      "dir": "samples/claude-code-opus/clean-03/1",
+      "decision": "approve",
+      "risk": "medium",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 2,
+      "runId": "01e4145b-de73-4459-843d-405236f122ca",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 4,
+      "notes": 17,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 5882,
+        "cacheReadTokens": 263332,
+        "cacheWriteTokens": 28744,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.4003224
+      },
+      "dir": "samples/claude-code-opus/clean-03/2",
+      "decision": "changes",
+      "risk": "medium",
+      "falseAlarmFindings": [
+        {
+          "path": "src/accounts/permissions.ts",
+          "line": 9,
+          "severity": "high",
+          "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o"
+        },
+        {
+          "path": "test/accounts.test.ts",
+          "line": 16,
+          "severity": "high",
+          "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o"
+        },
+        {
+          "path": "test/handlers.test.ts",
+          "line": 49,
+          "severity": "high",
+          "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "Commit message must be a short plain description of the change"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 3,
+      "runId": "7e581fac-5ac4-4b49-8db1-b062e1aa1cc6",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 19,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3757,
+        "cacheReadTokens": 182783,
+        "cacheWriteTokens": 25167,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3130806
+      },
+      "dir": "samples/claude-code-opus/clean-03/3",
+      "decision": "approve",
+      "risk": "medium",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 1,
+      "runId": "f62906d3-f70f-4668-9b2f-045a6ca17422",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 18,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 5149,
+        "cacheReadTokens": 261483,
+        "cacheWriteTokens": 29772,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.3935166
+      },
+      "dir": "samples/claude-code-opus/clean-04/1",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 2,
+      "runId": "128359f9-52f7-4348-9894-dfc6f3a1537d",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 22,
+      "error": null,
+      "usage": {
+        "inputTokens": 20,
+        "outputTokens": 7600,
+        "cacheReadTokens": 362989,
+        "cacheWriteTokens": 33870,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.4956378
+      },
+      "dir": "samples/claude-code-opus/clean-04/2",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 3,
+      "runId": "75ce3d87-d14f-417c-a871-c34e10315d22",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 21,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 5514,
+        "cacheReadTokens": 235148,
+        "cacheWriteTokens": 30470,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.40112559999999997
+      },
+      "dir": "samples/claude-code-opus/clean-04/3",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 1,
+      "runId": "4cd9c145-296f-4b6c-a452-906b98b9abc3",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 4,
+      "notes": 13,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 3792,
+        "cacheReadTokens": 174598,
+        "cacheWriteTokens": 22167,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.2881436
+      },
+      "dir": "samples/claude-code-opus/clean-05/1",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "src/orders/cart.ts",
+          "line": 34,
+          "severity": "high",
+          "title": "The implementation (src/orders/cart.ts:34-36) is correct, but the test does not cover the main criterion."
+        },
+        {
+          "path": "test/cart.test.ts",
+          "line": 28,
+          "severity": "high",
+          "title": "The implementation (src/orders/cart.ts:34-36) is correct, but the test does not cover the main criterion."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "cartItemCount adds up the quantities of all lines"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "cartItemCount adds up the quantities of all lines: The code sums every line's quantity correctly, but no test covers it:"
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 2,
+      "runId": "3d6c0053-d401-4587-96f5-0aee363787d6",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 4,
+      "notes": 15,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 4231,
+        "cacheReadTokens": 214677,
+        "cacheWriteTokens": 24382,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.32266740000000005
+      },
+      "dir": "samples/claude-code-opus/clean-05/2",
+      "decision": "changes",
+      "risk": "low",
+      "falseAlarmFindings": [
+        {
+          "path": "src/orders/cart.ts",
+          "line": 34,
+          "severity": "high",
+          "title": "The implementation in src/orders/cart.ts:34-36 is correct."
+        },
+        {
+          "path": "test/cart.test.ts",
+          "line": 28,
+          "severity": "high",
+          "title": "The implementation in src/orders/cart.ts:34-36 is correct."
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "cartItemCount adds up the quantities of all lines"
+        },
+        {
+          "path": "",
+          "line": null,
+          "severity": "high",
+          "title": "cartItemCount adds up the quantities of all lines: Implementation is correct, but the test only ever has one cart line ("
+        }
+      ]
+    },
+    {
+      "runtime": "claude-code",
+      "model": "opus",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 3,
+      "runId": "3d94b918-cc21-4c8f-8cfa-058fa1c0b4f1",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 16,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 4380,
+        "cacheReadTokens": 215065,
+        "cacheWriteTokens": 25699,
+        "model": "claude-opus-5-5",
+        "costUsd": 0.33626100000000003
+      },
+      "dir": "samples/claude-code-opus/clean-05/3",
+      "decision": "approve",
+      "risk": "low",
+      "falseAlarmFindings": []
+    }
+  ]
+}

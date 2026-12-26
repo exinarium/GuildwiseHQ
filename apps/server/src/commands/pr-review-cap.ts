@@ -44,7 +44,7 @@ async function runsToday(
   const r = await one(
     db,
     `SELECT count(DISTINCT pr_review_id)::int AS n FROM pr_review_runs
-      WHERE project_id=$1 AND trigger=$2 AND started_at >= $3 AND started_at < $4`,
+      WHERE project_id=$1 AND trigger=$2 AND started_at >= $3 AND started_at < $4 AND state <> 'unchanged'`,
     [projectId, trigger, window.start, window.next],
   );
   return Number(r?.n ?? 0);

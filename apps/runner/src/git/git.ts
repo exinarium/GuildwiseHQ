@@ -5,7 +5,15 @@ import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, appRepos, tripwireMessage } from '../forge/app-repos.ts';
 import { redactSecrets } from '../redact.ts';
 import { clearLockStub } from './config-lock.ts';
-import { GIT_HARDEN_ENV, gitlinkExcludes, gitPointerProblem, hardenedGitArgs } from './harden.ts';
+import { removeEmptyLooseRefs } from './empty-refs.ts';
+import {
+  GIT_HARDEN_ENV,
+  gitlinkExcludes,
+  gitPointerProblem,
+  hardenedGitArgs,
+  runnerGitArgs,
+} from './harden.ts';
+import { getRefJournal, REF_JOURNAL_DIR_ENV } from './ref-journal.ts';
 
 export interface GitResult {
   stdout: string;
@@ -30,6 +38,8 @@ export interface GitOptions {
   timeoutMs?: number;
   /** Keep stdout byte-exact: the final newline is not stripped (file contents read with `git show`). */
   keepFinalNewline?: boolean;
+  /** Text for git's standard input (`update-ref --stdin`); absent: no input. */
+  input?: string;
 }
 
 /** git lost a race for a lock file (two operations in one clone at once); it did nothing and can simply be run again. */
@@ -208,17 +218,23 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
   // a push to a repository that posts as an app must carry the app credential (fail closed, never another identity)
   const tripped = await pushTripwire(cwd, args, opts.env);
   if (tripped) return { stdout: '', stderr: tripped, exitCode: 128 };
+  // GWP-480: an empty ref file a sandbox left behind as a mount point makes every fetch fail; removed (and logged) first,
+  // inside this call, so under whatever repository lock the caller holds
+  beforeFetch(cwd, args, opts.env);
   for (let attempt = 0; ; attempt++) {
-    const r = await execa('git', hardenedGitArgs(args), {
+    const journal = getRefJournal();
+    const r = await execa('git', runnerGitArgs(args, journal?.hooksDir ?? null), {
       cwd,
       reject: false,
-      stdin: 'ignore',
-      env: { ...GIT_HARDEN_ENV, ...opts.env },
+      ...(opts.input !== undefined ? { input: opts.input } : { stdin: 'ignore' as const }),
+      env: { ...GIT_HARDEN_ENV, ...(journal ? { [REF_JOURNAL_DIR_ENV]: journal.dir } : {}), ...opts.env },
       extendEnv: true,
       stripFinalNewline: !opts.keepFinalNewline,
       ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
     });
     const res = { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? ''), exitCode: r.exitCode ?? 1 };
+    // GWP-358: the runner's own config writes are not a read-only shift's
+    if (res.exitCode === 0) journal?.noteConfigWrite(args);
     if (afterHook) await afterHook(args, cwd, res);
     const delay = lockRetry.delaysMs[attempt];
     // A sandbox's empty read-only config.lock stub (never a real lock) is removed; the command then runs again.
@@ -234,6 +250,33 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
     if (res.exitCode === 0 || delay === undefined || !LOCK_ERROR.test(res.stderr)) return res;
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
+}
+
+/** Where the empty-ref clean-up logs (runner.ts sets the runner logger's warn); default: stderr. */
+type EmptyRefLog = (line: string) => void;
+const stderrLog: EmptyRefLog = (line) => process.stderr.write(`WARN ${line}\n`);
+let emptyRefLog: EmptyRefLog = stderrLog;
+export const setEmptyRefLog = (fn: EmptyRefLog | null): void => {
+  emptyRefLog = fn ?? stderrLog;
+};
+
+/**
+ * Removes the empty loose ref files of the repository at `dir` (git/empty-refs.ts), logged like the pre-fetch clean-up:
+ * for a fetch whose SOURCE is a local clone (a private merge repository or a scratch clone fetching from a main clone),
+ * and (GWP-538) before the read-only snapshot and restore read the refs of a pinned `gitDir`.
+ */
+export function cleanEmptyRefs(dir: string, gitDir?: string): void {
+  removeEmptyLooseRefs(dir, emptyRefLog, gitDir ? { gitDir } : {});
+}
+
+/** For `fetch` and `pull`: removes the empty loose ref files of the repository the command runs in (git/empty-refs.ts). */
+function beforeFetch(cwd: string, args: readonly string[], env: Record<string, string> | undefined): void {
+  const at = subcommandIndex(args);
+  if (at < 0 || (args[at] !== 'fetch' && args[at] !== 'pull')) return;
+  let dir = cwd;
+  for (let i = 0; i < at; i += 2)
+    if (args[i] === '-C' && args[i + 1]) dir = resolve(dir, args[i + 1] as string);
+  removeEmptyLooseRefs(dir, emptyRefLog, env?.GIT_DIR ? { gitDir: env.GIT_DIR } : {});
 }
 
 /**
@@ -517,6 +560,12 @@ export async function gitOk(cwd: string, args: string[], opts: GitOptions = {}):
 
 export async function revParse(cwd: string, ref: string): Promise<string | null> {
   const r = await git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  return r.exitCode === 0 ? r.stdout.trim() : null;
+}
+
+/** The tree of `rev` (a commit or a tree); null when this clone does not have it. Not `revParse`: that peels to a commit. */
+export async function revParseTree(cwd: string, rev: string): Promise<string | null> {
+  const r = await git(cwd, ['rev-parse', '--verify', '--quiet', `${rev}^{tree}`]);
   return r.exitCode === 0 ? r.stdout.trim() : null;
 }
 

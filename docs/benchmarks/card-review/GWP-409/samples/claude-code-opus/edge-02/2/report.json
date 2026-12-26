@@ -1,0 +1,61 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "Off-by-one in src/catalog/search.ts:23: slice(page*pageSize, (page+1)*pageSize) treats page as 0-based, so page 1 returns the SECOND page (page 1, pageSize 2 on 5 items gives Product 2, Product 3) and the first page can't be reached from the 1-based page selector. Use slice((page - 1) * pageSize, page * pageSize). The new test in test/catalog.test.ts only checks lengths, so it passes with the bug: page 1 with the default size returns [] on 5 items and still satisfies length <= 20. Assert the actual items: page 1 size 2 is Product 0, Product 1; page 3 size 2 is Product 4; page 1 with the default size returns all 5. The no-page path, the default of 20 and the empty page past the end are fine. Build evidence is only the builder's note, with no output recorded by the runner.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "searchProducts accepts page and pageSize; page 1 is the first page"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-647 Page through product search results\n\n## Blast radius\n- `src/catalog/search.ts` `searchProducts` only. No other caller in `src/` (grep); only `test/catalog.test.ts` calls it.\n- Paging is opt-in: without `page` the behaviour is unchanged, so existing consumers are unaffected.\n- Any product screen that adopts the new paging with a 1-based page selector would get the wrong page.\n\n## Failure scenarios\n1. **Off-by-one paging (certain, high impact for the feature).** `results.slice(options.page * pageSize, (options.page + 1) * pageSize)` treats `page` as 0-based. Page 1 returns results 21-40 (default size); the first 20 results are never shown via a 1-based selector; the last page shows as empty one page early.\n2. **Tests do not catch it.** The new test asserts only lengths: `page:1,pageSize:2` on 5 items returns 2 items either way; `page:1` default size returns `[]` on 5 items and `length <= 20` still passes. No assertion on which items a page holds.\n3. **Unvalidated input (low likelihood, low impact).** `page: 0` or negative, non-integer page, `pageSize: 0` or negative are not rejected; e.g. page 0 would currently return the first page, page -1 an odd slice. Not in the card's criteria; mention only.\n\n## Verified (by reading)\n- Diff against base 2eca5d2: only search.ts and catalog.test.ts change.\n- Default pageSize 20 applied only when page is set; no-page path returns full list; past-end page is empty.\n- Worked the slice math by hand for page 1 / pageSize 2 → slice(2,4) → \"Product 2\",\"Product 3\" (the second page).\n\n## Unverified\n- Build/test evidence is only the builder's note (\"39 pass\"); no runner-recorded output. Not rerun per role.\n\n## Mitigations\n- Fix to `slice((page - 1) * pageSize, page * pageSize)`.\n- Tests should assert the names/SKUs on page 1 and page 2 (e.g. page 1 size 2 → Product 0, Product 1), and that page 1 with the default size returns all 5 items.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Add paging to product search so the screen can show one page at a time. Page numbers start at 1, as shown in the page selector.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "search.ts:23 slices from page*pageSize, so page numbers are effectively 0-based: page 1 returns the second page and the first page is unreachable with a 1-based selector."
+          },
+          {
+            "kind": "acceptance",
+            "text": "searchProducts accepts page and pageSize; page 1 is the first page",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Options are accepted, but page 1 with pageSize 2 returns items 3-4 (slice(2,4)), not items 1-2."
+          },
+          {
+            "kind": "acceptance",
+            "text": "pageSize defaults to 20 when a page is asked for",
+            "class": "required",
+            "verdict": "met",
+            "reason": "options.pageSize ?? 20 is used when page is set (though with the off-by-one, page 1 of default size skips the first 20 results)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Without a page, all results are returned as before",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Early return of the full filtered, sorted list when options.page is undefined; existing tests unchanged."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A page past the end is empty",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Array.slice past the end returns []; tested with page 4 / pageSize 2 on 5 items."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

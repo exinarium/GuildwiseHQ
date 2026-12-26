@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type CeoCorrectionDto, type CorrectCeoRequest, streamId } from '@aom/shared';
+import {
+  type CeoCorrectionDto,
+  type CompensationResult,
+  type CorrectCeoRequest,
+  streamId,
+} from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { orgScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
@@ -9,8 +14,11 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { undoCeoAction } from './commands.ts';
+import { acceptCompensation } from './compensation.ts';
+import { decisionById, decisionOfAction, parseTriageDecisionRef } from './decision-memory.ts';
 import { citedBy } from './decisions.ts';
 import { makeEnv, ownerPrincipal, runAction } from './engine.ts';
+import { onTriageUndo } from './learning.ts';
 import { addMemoryIn, editMemoryTextIn } from './memory.ts';
 import { loadCeo } from './state.ts';
 
@@ -27,6 +35,8 @@ export interface CorrectionOutcome {
   memoryId: string | null;
   message: string;
   remedyResult: string | null;
+  /** What the accepted way back made (GW2-07 4.3); null when none was taken. */
+  compensation: CompensationResult | null;
 }
 
 /** The class of what is corrected (an action's class, or the order turn's), for the memory's scope. */
@@ -70,28 +80,60 @@ export async function recordCorrection(
       throw forbidden('only the Owner can undo or redo what the CEO did: an Admin records the rule');
     if (req.orderTurnId) throw forbidden('only the Owner can correct a standing order turn');
   }
+  // "Decided for you": the correction is recorded against the decision; its action is the corrected action.
+  const decision = req.involvementDecisionId
+    ? await one(
+        ctx.pool,
+        'SELECT id, action_id, matter FROM involvement_decisions WHERE id=$1 AND org_id=$2',
+        [req.involvementDecisionId, orgId],
+      )
+    : undefined;
+  if (req.involvementDecisionId && !decision) throw notFound('that decision was not found');
+  if (decision?.action_id && !req.actionId) req = { ...req, actionId: decision.action_id as string };
+  if (decision && !decision.action_id && req.remedy !== 'none')
+    throw badRequest('nothing_to_undo', 'this decision has no action to undo: record the rule only');
+  if (req.compensate && req.remedy !== 'none')
+    throw badRequest('one_remedy', 'take one way back at a time: undo, redo or the offer');
+  // One of Ada's decision memories: one of an action behaves as that action; a triage park or next batch has none.
+  const memory = req.decisionId ? await decisionById(ctx.pool, orgId, req.decisionId) : undefined;
+  if (req.decisionId && !memory) throw notFound('that decision was not found');
+  if (memory?.action_id && !req.actionId) req = { ...req, actionId: memory.action_id as string };
+  const triage = memory && !memory.action_id ? parseTriageDecisionRef(memory.source_ref) : null;
+  if (memory && !memory.action_id && req.remedy !== 'none' && !(req.remedy === 'undo' && triage))
+    throw badRequest('nothing_to_undo', 'this decision has no action to undo: record the rule only');
   const subject = await subjectOf(ctx.pool, orgId, req);
   if (role === 'admin' && subject.action?.cause === 'reserved')
     throw forbidden('this action was owner-reserved: only the Owner can correct it');
-  if (req.remedy === 'undo' && !req.actionId) throw badRequest('nothing_to_undo', 'say which action to undo');
+  if (req.remedy === 'undo' && !req.actionId && !triage)
+    throw badRequest('nothing_to_undo', 'say which action to undo');
+  const cls = subject.cls ?? ((memory?.class as string | undefined) || null);
   const correctionId = randomUUID();
   const memoryRef = `correction:${correctionId}`;
   const outcome = await withAppendTx(ctx.pool, async (tx: Tx) => {
     let memoryId: string | undefined;
     if (req.makeRule) {
+      // The correction is stored next to the decision it is about (Ada's own decision memory of that action).
+      const about = memory ?? (req.actionId ? await decisionOfAction(tx, orgId, req.actionId) : undefined);
       memoryId = await addMemoryIn(ctx, tx, {
+        ...(about ? { about: about.id as string } : {}),
         orgId,
         kind: 'correction',
-        scope: subject.cls ? `class:${subject.cls}` : 'org',
+        scope: cls
+          ? `class:${cls}`
+          : decision
+            ? `involvement:${String(decision.matter).slice(0, 80)}`
+            : 'org',
         source: 'owner_correction',
         sourceRef: memoryRef,
         confidence: 1.0,
         status: 'active',
         text: subject.action
           ? `${rule} (the owner corrected: ${clip(String(subject.action.subject_label), 160)} was ${clip(String(subject.action.reason), 160)})`
-          : rule,
+          : memory
+            ? `${rule} (the owner corrected: ${clip(String(memory.text), 320)})`
+            : rule,
         quote: text.slice(0, 1000),
-        ...(subject.cls ? { cls: subject.cls } : {}),
+        ...(cls ? { cls } : {}),
         byUserId: user.id,
       });
     }
@@ -137,7 +179,9 @@ export async function recordCorrection(
           ...(memoryId ? { memoryId } : {}),
           remedy: req.remedy,
           ...(req.redo ? { redo: req.redo } : {}),
-          ...(subject.cls ? { class: subject.cls } : {}),
+          ...(cls ? { class: cls } : {}),
+          ...(decision ? { involvementDecisionId: decision.id as string } : {}),
+          ...(memory ? { decisionId: memory.id as string } : {}),
         },
       },
       actor: userActor(user.id),
@@ -154,16 +198,42 @@ export async function recordCorrection(
     } catch (err) {
       remedyResult = `Not undone: ${(err as Error).message}`;
     }
+  } else if (req.remedy === 'undo' && triage && memory) {
+    // A park or next batch changed nothing on the item: its undo keeps the item open as the owner's.
+    try {
+      // Loaded here: the triage module reaches the action registry, which imports this module.
+      const { keepTriagedItem } = await import('./backlog-triage.ts');
+      remedyResult = await keepTriagedItem(ctx, user, triage.runKey, triage.itemId);
+      if (remedyResult.startsWith('Kept open')) await onTriageUndo(ctx, orgId, user.id, memory);
+    } catch (err) {
+      remedyResult = `Not undone: ${(err as Error).message}`;
+    }
   } else if (req.remedy === 'redo' && req.redo) {
     remedyResult = await redoAction(ctx, user, orgId, correctionId, req);
   }
+  // The way back on offer for a decision that cannot be undone, also after the correction is on record.
+  const compensation = req.compensate
+    ? await acceptCompensation(
+        ctx,
+        user,
+        orgId,
+        {
+          actionId: req.actionId,
+          involvementDecisionId: req.involvementDecisionId,
+          deskItemId: req.deskItemId,
+        },
+        { correctionId },
+      )
+    : null;
+  const tail = [remedyResult, compensation?.message].filter(Boolean).join(' ');
   return {
     correctionId,
     memoryId: outcome.memoryId ?? null,
     message: outcome.memoryId
-      ? `Noted: ${rule}${remedyResult ? ` ${remedyResult}` : ''}`
-      : `Recorded.${remedyResult ? ` ${remedyResult}` : ''}`,
+      ? `Noted: ${rule}${tail ? ` ${tail}` : ''}`
+      : `Recorded.${tail ? ` ${tail}` : ''}`,
     remedyResult,
+    compensation,
   };
 }
 

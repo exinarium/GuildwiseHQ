@@ -12,6 +12,26 @@ import { DEFAULT_POLICY, type Policy, PolicySchema } from '../src/policy/schema.
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
+
+// The gatekeeper tests listen on unix sockets. The agent's bubblewrap sandbox refuses that (EPERM), so they cannot run
+// there; in CI ('Runner tests') and on a normal host they run. Probed once, not assumed from an environment variable.
+const unixSocketsWork = await new Promise<boolean>((done) => {
+  const probe = createServer();
+  probe.once('error', () => done(false));
+  probe.listen(join(mkdtempSync(join(tmpdir(), 'aom-probe-')), 'p.sock'), () =>
+    probe.close(() => done(true)),
+  );
+});
+const itSockets = it.skipIf(!unixSocketsWork);
+// Local approval settings are never written from an agent session (its env carries the shift id/token), so the tests
+// that write them cannot run inside one.
+const inAgentSession = Boolean(process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID);
+const itLocalSettings = it.skipIf(inAgentSession);
+if (!unixSocketsWork)
+  console.warn(
+    'quiet-approvals-phase-b: unix-socket tests skipped: this sandbox cannot listen on a unix socket',
+  );
+
 const servers: Server[] = [];
 afterAll(() => {
   for (const s of servers) s.close();
@@ -228,94 +248,99 @@ describe('R4-B2: the Docker gatekeeper', () => {
     expect(scopedQuery('/containers/json?all=1', 'i')).toContain(encodeURIComponent(`${LABEL}=i`));
   });
 
-  it('end to end against a fake daemon: lists are scoped, another stack’s container is out of reach, bodies are re-serialised', async () => {
-    const seen: Array<{ method: string; url: string; body: string }> = [];
-    const dir = mkdtempSync(join(tmpdir(), 'aom-dkp-'));
-    const upstream = join(dir, 'docker.sock');
-    const fake = createServer((req, res) => {
-      let b = '';
-      req.on('data', (c) => (b += c));
-      req.on('end', () => {
-        seen.push({ method: req.method ?? '', url: req.url ?? '', body: b });
-        res.setHeader('content-type', 'application/json');
-        if (req.url?.startsWith('/containers/mine/json'))
-          return res.end(JSON.stringify({ Config: { Labels: { [LABEL]: 'inst-1' } } }));
-        if (req.url?.startsWith('/containers/uat-db/json'))
-          return res.end(JSON.stringify({ Config: { Labels: { 'com.docker.compose.project': 'aom-uat' } } }));
-        if (req.method === 'GET' && req.url?.startsWith('/networks/')) {
-          res.statusCode = 404;
-          return res.end('{}');
-        }
-        if (req.url === '/networks/create') {
-          res.statusCode = 201;
-          return res.end(JSON.stringify({ Id: 'net-id-1' }));
-        }
-        res.end('{}');
+  itSockets(
+    'end to end against a fake daemon: lists are scoped, another stack’s container is out of reach, bodies are re-serialised',
+    async () => {
+      const seen: Array<{ method: string; url: string; body: string }> = [];
+      const dir = mkdtempSync(join(tmpdir(), 'aom-dkp-'));
+      const upstream = join(dir, 'docker.sock');
+      const fake = createServer((req, res) => {
+        let b = '';
+        req.on('data', (c) => (b += c));
+        req.on('end', () => {
+          seen.push({ method: req.method ?? '', url: req.url ?? '', body: b });
+          res.setHeader('content-type', 'application/json');
+          if (req.url?.startsWith('/containers/mine/json'))
+            return res.end(JSON.stringify({ Config: { Labels: { [LABEL]: 'inst-1' } } }));
+          if (req.url?.startsWith('/containers/uat-db/json'))
+            return res.end(
+              JSON.stringify({ Config: { Labels: { 'com.docker.compose.project': 'aom-uat' } } }),
+            );
+          if (req.method === 'GET' && req.url?.startsWith('/networks/')) {
+            res.statusCode = 404;
+            return res.end('{}');
+          }
+          if (req.url === '/networks/create') {
+            res.statusCode = 201;
+            return res.end(JSON.stringify({ Id: 'net-id-1' }));
+          }
+          res.end('{}');
+        });
       });
-    });
-    servers.push(fake);
-    await new Promise<void>((r) => fake.listen(upstream, () => r()));
-    const socketPath = join(dir, 'gate.sock');
-    const proxy = await startDockerProxy({
-      socketPath,
-      upstream,
-      policy: {
-        instance: 'inst-1',
-        bindRoots: [],
-        containerEgress: false,
-        owner: { requestId: 'req-1', shiftId: 'shift-1' },
-        now: () => Date.parse('2026-01-01T00:00:00Z'),
-      },
-    });
-    const call = (method: string, path: string, body?: string, headers: Record<string, string> = {}) =>
-      new Promise<number>((resolve) => {
-        const req = httpRequest(
-          { socketPath, path, method, headers: { 'content-type': 'application/json', ...headers } },
-          (res) => {
-            res.resume();
-            resolve(res.statusCode ?? 0);
-          },
-        );
-        req.on('error', () => resolve(0));
-        req.end(body);
-      });
-    expect(await call('GET', '/v1.45/containers/json?all=1')).toBe(200);
-    expect(seen.at(-1)?.url).toContain(encodeURIComponent(`${LABEL}=inst-1`));
-    expect(await call('POST', '/v1.45/containers/mine/stop')).toBe(200);
-    expect(await call('POST', '/v1.45/containers/uat-db/stop')).toBe(404);
-    expect(seen.some((s) => s.url.includes('uat-db/stop'))).toBe(false);
-    expect(
-      await call('POST', '/v1.45/containers/create', '{"Image":"redis","HostConfig":{"Privileged":true}}'),
-    ).toBe(403);
-    expect(await call('POST', '/v1.45/containers/create', '{"Image":"redis",   "Labels":{"a":"b"}}')).toBe(
-      200,
-    );
-    expect(seen.at(-1)?.body).toBe(
-      JSON.stringify({
-        Image: 'redis',
-        Labels: {
-          a: 'b',
-          [LABEL]: 'inst-1',
-          'guildwise.devops.request': 'req-1',
-          'guildwise.devops.shift': 'shift-1',
-          'guildwise.devops.created': '2026-01-01T00:00:00.000Z',
+      servers.push(fake);
+      await new Promise<void>((r) => fake.listen(upstream, () => r()));
+      const socketPath = join(dir, 'gate.sock');
+      const proxy = await startDockerProxy({
+        socketPath,
+        upstream,
+        policy: {
+          instance: 'inst-1',
+          bindRoots: [],
+          containerEgress: false,
+          owner: { requestId: 'req-1', shiftId: 'shift-1' },
+          now: () => Date.parse('2026-01-01T00:00:00Z'),
         },
-        // no network named: the gatekeeper's own internal network (made first), never the default bridge
-        HostConfig: { NetworkMode: proxy.gate.defaultNetworkName },
-      }),
-    );
-    expect(
-      await call('POST', '/v1.45/containers/create', '{"Image":"redis"}', {
-        'transfer-encoding': 'chunked',
-        'content-length': '18',
-      }),
-    ).not.toBe(200);
-    await proxy.close();
-  });
+      });
+      const call = (method: string, path: string, body?: string, headers: Record<string, string> = {}) =>
+        new Promise<number>((resolve) => {
+          const req = httpRequest(
+            { socketPath, path, method, headers: { 'content-type': 'application/json', ...headers } },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode ?? 0);
+            },
+          );
+          req.on('error', () => resolve(0));
+          req.end(body);
+        });
+      expect(await call('GET', '/v1.45/containers/json?all=1')).toBe(200);
+      expect(seen.at(-1)?.url).toContain(encodeURIComponent(`${LABEL}=inst-1`));
+      expect(await call('POST', '/v1.45/containers/mine/stop')).toBe(200);
+      expect(await call('POST', '/v1.45/containers/uat-db/stop')).toBe(404);
+      expect(seen.some((s) => s.url.includes('uat-db/stop'))).toBe(false);
+      expect(
+        await call('POST', '/v1.45/containers/create', '{"Image":"redis","HostConfig":{"Privileged":true}}'),
+      ).toBe(403);
+      expect(await call('POST', '/v1.45/containers/create', '{"Image":"redis",   "Labels":{"a":"b"}}')).toBe(
+        200,
+      );
+      expect(seen.at(-1)?.body).toBe(
+        JSON.stringify({
+          Image: 'redis',
+          Labels: {
+            a: 'b',
+            [LABEL]: 'inst-1',
+            'guildwise.devops.request': 'req-1',
+            'guildwise.devops.shift': 'shift-1',
+            'guildwise.devops.created': '2026-01-01T00:00:00.000Z',
+          },
+          // no network named: the gatekeeper's own internal network (made first), never the default bridge
+          HostConfig: { NetworkMode: proxy.gate.defaultNetworkName },
+        }),
+      );
+      expect(
+        await call('POST', '/v1.45/containers/create', '{"Image":"redis"}', {
+          'transfer-encoding': 'chunked',
+          'content-length': '18',
+        }),
+      ).not.toBe(200);
+      await proxy.close();
+    },
+  );
 });
 
 describe('the local page sets the ceiling (only there; nothing filled in from a link)', () => {
-  it('a never-list root is refused; a plain folder is kept by its real path', async () => {
+  itLocalSettings('a never-list root is refused; a plain folder is kept by its real path', async () => {
     const { applyChange } = await import('../src/window/api.ts');
     const { PolicyStore } = await import('../src/policy/store.ts');
     const { homedir } = await import('node:os');
@@ -331,7 +356,12 @@ describe('the local page sets the ceiling (only there; nothing filled in from a 
       now: Date.now,
     } as never;
     const set = (mountRoots: string[]) =>
-      applyChange(ctx, 'dev', { action: 'ceiling.set', docker: false, containerEgress: false, mountRoots });
+      applyChange(
+        ctx,
+        'dev',
+        { action: 'ceiling.set', docker: false, containerEgress: false, mountRoots },
+        'passkey',
+      );
     expect((await set([homedir()])).status).toBe(400);
     expect((await set([dir])).status).toBe(400); // the policy dir itself
     const plain = realpathSync(tmp('aom-plain-'));
@@ -340,13 +370,12 @@ describe('the local page sets the ceiling (only there; nothing filled in from a 
     expect(store.get().ceiling).toEqual({ docker: false, containerEgress: false, mountRoots: [plain] });
     expect(
       (
-        await applyChange(ctx, 'dev', {
-          action: 'ceiling.set',
-          docker: true,
-          containerEgress: true,
-          mountRoots: [],
-          extra: 1,
-        })
+        await applyChange(
+          ctx,
+          'dev',
+          { action: 'ceiling.set', docker: true, containerEgress: true, mountRoots: [], extra: 1 },
+          'passkey',
+        )
       ).status,
     ).toBe(403);
   });
@@ -383,31 +412,34 @@ describe('S6: the port bridge', () => {
 });
 
 describe('S5 wiring: the macOS box command (unit only: no Mac here)', () => {
-  it('sandbox-exec with the level profile, the proxy variables, and a missing sandbox-exec holds the work', async () => {
-    const { macBoxCommand, macBoxMissing, SANDBOX_EXEC, startTcpBridge } = await import(
-      '../src/box/macos-launch.ts'
-    );
-    const c = macBoxCommand(
-      '/t/devops-inner.sb',
-      { bin: '/c/claude', args: ['-p', 'x'], env: { A: '1' } },
-      4555,
-    );
-    expect(c.bin).toBe(SANDBOX_EXEC);
-    expect(c.args).toEqual(['-f', '/t/devops-inner.sb', '/c/claude', '-p', 'x']);
-    expect(c.env.HTTPS_PROXY).toBe('http://127.0.0.1:4555');
-    expect(macBoxMissing(() => false)).toMatch(/sandbox-exec/);
-    expect(macBoxMissing(() => true)).toBeNull();
-    // the runner-side loopback bridge to the proxy socket
-    const dir = mkdtempSync(join(tmpdir(), 'aom-br-'));
-    const sock = join(dir, 's.sock');
-    const echo = createServer((q, s) => s.end(`via ${q.url}`));
-    servers.push(echo);
-    await new Promise<void>((r) => echo.listen(sock, () => r()));
-    const b = await startTcpBridge(sock);
-    const body = await (await fetch(`http://127.0.0.1:${b.port}/hello`)).text();
-    await b.close();
-    expect(body).toBe('via /hello');
-  });
+  itSockets(
+    'sandbox-exec with the level profile, the proxy variables, and a missing sandbox-exec holds the work',
+    async () => {
+      const { macBoxCommand, macBoxMissing, SANDBOX_EXEC, startTcpBridge } = await import(
+        '../src/box/macos-launch.ts'
+      );
+      const c = macBoxCommand(
+        '/t/devops-inner.sb',
+        { bin: '/c/claude', args: ['-p', 'x'], env: { A: '1' } },
+        4555,
+      );
+      expect(c.bin).toBe(SANDBOX_EXEC);
+      expect(c.args).toEqual(['-f', '/t/devops-inner.sb', '/c/claude', '-p', 'x']);
+      expect(c.env.HTTPS_PROXY).toBe('http://127.0.0.1:4555');
+      expect(macBoxMissing(() => false)).toMatch(/sandbox-exec/);
+      expect(macBoxMissing(() => true)).toBeNull();
+      // the runner-side loopback bridge to the proxy socket
+      const dir = mkdtempSync(join(tmpdir(), 'aom-br-'));
+      const sock = join(dir, 's.sock');
+      const echo = createServer((q, s) => s.end(`via ${q.url}`));
+      servers.push(echo);
+      await new Promise<void>((r) => echo.listen(sock, () => r()));
+      const b = await startTcpBridge(sock);
+      const body = await (await fetch(`http://127.0.0.1:${b.port}/hello`)).text();
+      await b.close();
+      expect(body).toBe('via /hello');
+    },
+  );
 });
 
 describe('S6/D9: test services from a recipe', () => {
@@ -429,74 +461,80 @@ describe('S6/D9: test services from a recipe', () => {
       expect(() => parseRecipe(JSON.stringify(bad))).toThrow();
   });
 
-  it('internal network unless the ceiling allows it and exactly this recipe was approved', async () => {
-    const { parseRecipe, planTestServices, RecipeApprovals, recipeDigests } = await import(
-      '../src/box/test-services.ts'
-    );
-    const { ensurePolicyKey } = await import('../src/policy/integrity.ts');
-    const r = parseRecipe(recipeText);
-    const base = {
-      instance: 'abcdef0123456789',
-      projectKey: 'TOY',
-      recipe: r,
-      recipeText,
-      bridgeImage: `node@${dg('d')}`,
-    };
-    expect(planTestServices({ ...base, ceilingEgress: false }).network.Internal).toBe(true);
-    expect(planTestServices({ ...base, ceilingEgress: true }).network.Internal).toBe(true);
-    const pdir = tmp('aom-ra-');
-    ensurePolicyKey(pdir);
-    const store = new RecipeApprovals(pdir);
-    store.approve('p1', recipeText, recipeDigests(r));
-    const ok = planTestServices({ ...base, ceilingEgress: true, approved: store.get('p1') });
-    expect(ok.network.Internal).toBe(false);
-    expect(ok.egress).toBe(true);
-    // a changed recipe needs a new click
-    const changed = recipeText.replace('25432', '25433');
-    expect(
-      planTestServices({
-        ...base,
-        recipe: parseRecipe(changed),
-        recipeText: changed,
-        ceilingEgress: true,
-        approved: store.get('p1'),
-      }).network.Internal,
-    ).toBe(true);
-    // services publish nothing; only the bridge does, on 127.0.0.1
-    expect(ok.services[0]?.body.HostConfig).toMatchObject({ NetworkMode: ok.network.Name });
-    expect(JSON.stringify(ok.services)).not.toContain('PortBindings');
-    expect(ok.testServices).toEqual(['127.0.0.1:25432']);
-  });
+  itLocalSettings(
+    'internal network unless the ceiling allows it and exactly this recipe was approved',
+    async () => {
+      const { parseRecipe, planTestServices, RecipeApprovals, recipeDigests } = await import(
+        '../src/box/test-services.ts'
+      );
+      const { ensurePolicyKey } = await import('../src/policy/integrity.ts');
+      const r = parseRecipe(recipeText);
+      const base = {
+        instance: 'abcdef0123456789',
+        projectKey: 'TOY',
+        recipe: r,
+        recipeText,
+        bridgeImage: `node@${dg('d')}`,
+      };
+      expect(planTestServices({ ...base, ceilingEgress: false }).network.Internal).toBe(true);
+      expect(planTestServices({ ...base, ceilingEgress: true }).network.Internal).toBe(true);
+      const pdir = tmp('aom-ra-');
+      ensurePolicyKey(pdir);
+      const store = new RecipeApprovals(pdir);
+      store.approve('p1', recipeText, recipeDigests(r));
+      const ok = planTestServices({ ...base, ceilingEgress: true, approved: store.get('p1') });
+      expect(ok.network.Internal).toBe(false);
+      expect(ok.egress).toBe(true);
+      // a changed recipe needs a new click
+      const changed = recipeText.replace('25432', '25433');
+      expect(
+        planTestServices({
+          ...base,
+          recipe: parseRecipe(changed),
+          recipeText: changed,
+          ceilingEgress: true,
+          approved: store.get('p1'),
+        }).network.Internal,
+      ).toBe(true);
+      // services publish nothing; only the bridge does, on 127.0.0.1
+      expect(ok.services[0]?.body.HostConfig).toMatchObject({ NetworkMode: ok.network.Name });
+      expect(JSON.stringify(ok.services)).not.toContain('PortBindings');
+      expect(ok.testServices).toEqual(['127.0.0.1:25432']);
+    },
+  );
 
-  it('runs the plan on the daemon: network, services, bridge joined to the default network, started', async () => {
-    const { parseRecipe, planTestServices, runTestServices } = await import('../src/box/test-services.ts');
-    const calls: string[] = [];
-    const dir = mkdtempSync(join(tmpdir(), 'aom-ts-'));
-    const sock = join(dir, 'd.sock');
-    const fake = createServer((q, s) => {
-      q.resume();
-      q.on('end', () => {
-        calls.push(`${q.method} ${q.url?.replace(/^\/v1\.43/, '')}`);
-        s.statusCode = q.method === 'DELETE' ? 404 : 201;
-        s.end('{}');
+  itSockets(
+    'runs the plan on the daemon: network, services, bridge joined to the default network, started',
+    async () => {
+      const { parseRecipe, planTestServices, runTestServices } = await import('../src/box/test-services.ts');
+      const calls: string[] = [];
+      const dir = mkdtempSync(join(tmpdir(), 'aom-ts-'));
+      const sock = join(dir, 'd.sock');
+      const fake = createServer((q, s) => {
+        q.resume();
+        q.on('end', () => {
+          calls.push(`${q.method} ${q.url?.replace(/^\/v1\.43/, '')}`);
+          s.statusCode = q.method === 'DELETE' ? 404 : 201;
+          s.end('{}');
+        });
       });
-    });
-    servers.push(fake);
-    await new Promise<void>((r) => fake.listen(sock, () => r()));
-    const plan = planTestServices({
-      instance: 'abcdef0123456789',
-      projectKey: 'TOY',
-      recipe: parseRecipe(recipeText),
-      recipeText,
-      bridgeImage: `node@${dg('d')}`,
-      ceilingEgress: false,
-    });
-    expect(await runTestServices(sock, plan)).toEqual(['127.0.0.1:25432']);
-    const made = calls.filter((c) => !c.startsWith('DELETE'));
-    expect(made[0]).toBe('POST /networks/create');
-    expect(made).toContain(`POST /networks/bridge/connect`);
-    expect(made.filter((c) => c.endsWith('/start'))).toHaveLength(2);
-  });
+      servers.push(fake);
+      await new Promise<void>((r) => fake.listen(sock, () => r()));
+      const plan = planTestServices({
+        instance: 'abcdef0123456789',
+        projectKey: 'TOY',
+        recipe: parseRecipe(recipeText),
+        recipeText,
+        bridgeImage: `node@${dg('d')}`,
+        ceilingEgress: false,
+      });
+      expect(await runTestServices(sock, plan)).toEqual(['127.0.0.1:25432']);
+      const made = calls.filter((c) => !c.startsWith('DELETE'));
+      expect(made[0]).toBe('POST /networks/create');
+      expect(made).toContain(`POST /networks/bridge/connect`);
+      expect(made.filter((c) => c.endsWith('/start'))).toHaveLength(2);
+    },
+  );
 });
 
 describe('the gatekeeper in front of a real daemon on this computer (skipped without one)', () => {
@@ -621,7 +659,7 @@ describe('Rework 1 (REVIEW B1): the gatekeeper holes, one test each', () => {
     return { seen, call, proxy, socketPath, card };
   }
 
-  it('(d) an exec start the daemon refuses is never followed by smuggled bytes', async () => {
+  itSockets('(d) an exec start the daemon refuses is never followed by smuggled bytes', async () => {
     const d = await daemon();
     const { connect } = await import('node:net');
     const sock = connect(d.socketPath);
@@ -642,39 +680,44 @@ describe('Rework 1 (REVIEW B1): the gatekeeper holes, one test each', () => {
     await d.proxy.close();
   });
 
-  it('Rework 2 (REVIEW B1): exec start and containers/create in ONE write: the daemon never sees the create', async () => {
-    const d = await daemon();
-    const { connect } = await import('node:net');
-    const create =
-      'POST /v1.45/containers/create HTTP/1.1\r\nHost: d\r\nContent-Type: application/json\r\nContent-Length: 63\r\n\r\n{"Image":"x","HostConfig":{"Privileged":true,"Binds":["/:/h"]}}';
-    const oneWrite = async (startBody: string, extraHeaders = '') => {
-      const sock = connect(d.socketPath);
-      await new Promise<void>((r) => sock.on('connect', () => r()));
-      let got = '';
-      sock.on('data', (c) => (got += c));
-      sock.on('error', () => {});
-      sock.write(
-        `POST /v1.45/exec/abc/start HTTP/1.1\r\nHost: d\r\nConnection: Upgrade, keep-alive\r\nUpgrade: tcp\r\n${extraHeaders}` +
-          `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(startBody)}\r\n\r\n${startBody}${create}`,
+  itSockets(
+    'Rework 2 (REVIEW B1): exec start and containers/create in ONE write: the daemon never sees the create',
+    async () => {
+      const d = await daemon();
+      const { connect } = await import('node:net');
+      const create =
+        'POST /v1.45/containers/create HTTP/1.1\r\nHost: d\r\nContent-Type: application/json\r\nContent-Length: 63\r\n\r\n{"Image":"x","HostConfig":{"Privileged":true,"Binds":["/:/h"]}}';
+      const oneWrite = async (startBody: string, extraHeaders = '') => {
+        const sock = connect(d.socketPath);
+        await new Promise<void>((r) => sock.on('connect', () => r()));
+        let got = '';
+        sock.on('data', (c) => (got += c));
+        sock.on('error', () => {});
+        sock.write(
+          `POST /v1.45/exec/abc/start HTTP/1.1\r\nHost: d\r\nConnection: Upgrade, keep-alive\r\nUpgrade: tcp\r\n${extraHeaders}` +
+            `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(startBody)}\r\n\r\n${startBody}${create}`,
+        );
+        await new Promise((r) => setTimeout(r, 800));
+        sock.destroy();
+        return got;
+      };
+      // a well-formed body: the daemon answers 400 (keep-alive); the bytes after the body were held back, never sent
+      expect(await oneWrite('{"Detach":false,"Tty":false}')).toContain('400');
+      const starts = d.seen.filter((s) => s.url.includes('/exec/abc/start'));
+      expect(starts).toHaveLength(1);
+      expect(starts[0]?.body).toBe('{"Detach":false,"Tty":false}');
+      // a malformed body and a chunked upgrade are refused by the gate itself
+      expect(await oneWrite('{x}')).toContain('400 Bad Request');
+      expect(await oneWrite('{"Detach":false}', 'Transfer-Encoding: chunked\r\n')).toContain(
+        '400 Bad Request',
       );
-      await new Promise((r) => setTimeout(r, 800));
-      sock.destroy();
-      return got;
-    };
-    // a well-formed body: the daemon answers 400 (keep-alive); the bytes after the body were held back, never sent
-    expect(await oneWrite('{"Detach":false,"Tty":false}')).toContain('400');
-    const starts = d.seen.filter((s) => s.url.includes('/exec/abc/start'));
-    expect(starts).toHaveLength(1);
-    expect(starts[0]?.body).toBe('{"Detach":false,"Tty":false}');
-    // a malformed body and a chunked upgrade are refused by the gate itself
-    expect(await oneWrite('{x}')).toContain('400 Bad Request');
-    expect(await oneWrite('{"Detach":false}', 'Transfer-Encoding: chunked\r\n')).toContain('400 Bad Request');
-    // a body key outside the allowlist is refused, not relayed
-    expect(await oneWrite('{"Detach":false,"Privileged":true}')).toContain('400 Bad Request');
-    expect(d.seen.filter((s) => s.url.includes('/exec/abc/start'))).toHaveLength(1);
-    expect(d.seen.some((s) => s.url.includes('containers/create'))).toBe(false);
-    await d.proxy.close();
-  });
+      // a body key outside the allowlist is refused, not relayed
+      expect(await oneWrite('{"Detach":false,"Privileged":true}')).toContain('400 Bad Request');
+      expect(d.seen.filter((s) => s.url.includes('/exec/abc/start'))).toHaveLength(1);
+      expect(d.seen.some((s) => s.url.includes('containers/create'))).toBe(false);
+      await d.proxy.close();
+    },
+  );
 
   it('Rework 2 (REVIEW B1): the upgrade body allowlist', () => {
     expect(upgradeBody(Buffer.from(''))).toBe('');
@@ -686,36 +729,45 @@ describe('Rework 1 (REVIEW B1): the gatekeeper holes, one test each', () => {
     expect(upgradeBody(Buffer.from('[1]'))).toBeUndefined();
   });
 
-  it('network names: predefined and existing names refused; a failed create is not remembered', async () => {
-    const d = await daemon({ failNetworkCreate: true });
-    expect(await d.call('POST', '/v1.45/networks/create', { Name: 'host' })).toBe(403);
-    expect(await d.call('POST', '/v1.45/networks/create', { Name: 'bridge' })).toBe(403);
-    expect(await d.call('POST', '/v1.45/networks/create', { Name: 'mynet' })).toBe(400);
-    expect(d.proxy.gate.networks.has('mynet')).toBe(false);
-    expect(
-      await d.call('POST', '/v1.45/containers/create', { Image: 'x', HostConfig: { NetworkMode: 'mynet' } }),
-    ).toBe(403);
-    expect(
-      await d.call('POST', '/v1.45/containers/create', { Image: 'x', HostConfig: { NetworkMode: 'host' } }),
-    ).toBe(403);
-    await d.proxy.close();
-    const ok = await daemon();
-    expect(await ok.call('POST', '/v1.45/networks/create', { Name: 'mynet' })).toBe(201);
-    expect(ok.proxy.gate.networks.has('mynet') && ok.proxy.gate.networks.has('n1')).toBe(true);
-    await ok.proxy.close();
-  });
+  itSockets(
+    'network names: predefined and existing names refused; a failed create is not remembered',
+    async () => {
+      const d = await daemon({ failNetworkCreate: true });
+      expect(await d.call('POST', '/v1.45/networks/create', { Name: 'host' })).toBe(403);
+      expect(await d.call('POST', '/v1.45/networks/create', { Name: 'bridge' })).toBe(403);
+      expect(await d.call('POST', '/v1.45/networks/create', { Name: 'mynet' })).toBe(400);
+      expect(d.proxy.gate.networks.has('mynet')).toBe(false);
+      expect(
+        await d.call('POST', '/v1.45/containers/create', {
+          Image: 'x',
+          HostConfig: { NetworkMode: 'mynet' },
+        }),
+      ).toBe(403);
+      expect(
+        await d.call('POST', '/v1.45/containers/create', { Image: 'x', HostConfig: { NetworkMode: 'host' } }),
+      ).toBe(403);
+      await d.proxy.close();
+      const ok = await daemon();
+      expect(await ok.call('POST', '/v1.45/networks/create', { Name: 'mynet' })).toBe(201);
+      expect(ok.proxy.gate.networks.has('mynet') && ok.proxy.gate.networks.has('n1')).toBe(true);
+      await ok.proxy.close();
+    },
+  );
 
-  it('a container without a network mode goes on the gate’s internal network, never the default bridge', async () => {
-    const d = await daemon();
-    expect(await d.call('POST', '/v1.45/containers/create', { Image: 'x' })).toBe(200);
-    const made = d.seen.find((s) => s.url.endsWith('/networks/create'));
-    expect(JSON.parse(made?.body ?? '{}')).toMatchObject({ Internal: true, Labels: { [LABEL]: 'i' } });
-    const created = d.seen.find((s) => s.url.endsWith('/containers/create'));
-    expect(JSON.parse(created?.body ?? '{}').HostConfig.NetworkMode).toBe(d.proxy.gate.defaultNetworkName);
-    await d.proxy.close();
-  });
+  itSockets(
+    'a container without a network mode goes on the gate’s internal network, never the default bridge',
+    async () => {
+      const d = await daemon();
+      expect(await d.call('POST', '/v1.45/containers/create', { Image: 'x' })).toBe(200);
+      const made = d.seen.find((s) => s.url.endsWith('/networks/create'));
+      expect(JSON.parse(made?.body ?? '{}')).toMatchObject({ Internal: true, Labels: { [LABEL]: 'i' } });
+      const created = d.seen.find((s) => s.url.endsWith('/containers/create'));
+      expect(JSON.parse(created?.body ?? '{}').HostConfig.NetworkMode).toBe(d.proxy.gate.defaultNetworkName);
+      await d.proxy.close();
+    },
+  );
 
-  it('network connect and disconnect check the target container', async () => {
+  itSockets('network connect and disconnect check the target container', async () => {
     const d = await daemon();
     await d.call('POST', '/v1.45/networks/create', { Name: 'mynet' });
     // the network label check: a fake labelled network
@@ -735,22 +787,25 @@ describe('Rework 1 (REVIEW B1): the gatekeeper holes, one test each', () => {
     await d.proxy.close();
   });
 
-  it('a volume mount uses only the gate’s own labelled volumes; an anonymous one is fine', async () => {
-    const d = await daemon({ volumes: ['gw-vol'] });
-    const mount = (Source?: string) => ({
-      Image: 'x',
-      HostConfig: {
-        NetworkMode: 'none',
-        Mounts: [{ Type: 'volume', Target: '/d', ...(Source ? { Source } : {}) }],
-      },
-    });
-    expect(await d.call('POST', '/v1.45/containers/create', mount('aom-uat_pgdata'))).toBe(403);
-    expect(await d.call('POST', '/v1.45/containers/create', mount('gw-vol'))).toBe(200);
-    expect(await d.call('POST', '/v1.45/containers/create', mount())).toBe(200);
-    await d.proxy.close();
-  });
+  itSockets(
+    'a volume mount uses only the gate’s own labelled volumes; an anonymous one is fine',
+    async () => {
+      const d = await daemon({ volumes: ['gw-vol'] });
+      const mount = (Source?: string) => ({
+        Image: 'x',
+        HostConfig: {
+          NetworkMode: 'none',
+          Mounts: [{ Type: 'volume', Target: '/d', ...(Source ? { Source } : {}) }],
+        },
+      });
+      expect(await d.call('POST', '/v1.45/containers/create', mount('aom-uat_pgdata'))).toBe(403);
+      expect(await d.call('POST', '/v1.45/containers/create', mount('gw-vol'))).toBe(200);
+      expect(await d.call('POST', '/v1.45/containers/create', mount())).toBe(200);
+      await d.proxy.close();
+    },
+  );
 
-  it('exec create has a body allowlist: no Privileged, no User', async () => {
+  itSockets('exec create has a body allowlist: no Privileged, no User', async () => {
     const d = await daemon();
     expect(await d.call('POST', '/v1.45/containers/mine/exec', { Cmd: ['id'], Privileged: true })).toBe(403);
     expect(await d.call('POST', '/v1.45/containers/mine/exec', { Cmd: ['id'], User: 'root' })).toBe(403);
@@ -761,25 +816,30 @@ describe('Rework 1 (REVIEW B1): the gatekeeper holes, one test each', () => {
     await d.proxy.close();
   });
 
-  it('REVIEW S5: image pulls by name only (no fromSrc URL fetch); a card worktree is bound read-only', async () => {
-    const d = await daemon();
-    expect(await d.call('POST', '/v1.45/images/create?fromSrc=http://evil.example/x.tar')).toBe(403);
-    expect(await d.call('POST', '/v1.45/images/create?fromImage=postgres&tag=16')).toBe(200);
-    expect(
-      await d.call('POST', '/v1.45/containers/create', {
-        Image: 'x',
-        HostConfig: {
-          NetworkMode: 'none',
-          Binds: [`${d.card}:/w`],
-          Mounts: [{ Type: 'bind', Source: d.card, Target: '/m' }],
-        },
-      }),
-    ).toBe(200);
-    const body = JSON.parse(d.seen.filter((s) => s.url.endsWith('/containers/create')).at(-1)?.body ?? '{}');
-    expect(body.HostConfig.Binds).toEqual([`${d.card}:/w:ro`]);
-    expect(body.HostConfig.Mounts[0].ReadOnly).toBe(true);
-    await d.proxy.close();
-  });
+  itSockets(
+    'REVIEW S5: image pulls by name only (no fromSrc URL fetch); a card worktree is bound read-only',
+    async () => {
+      const d = await daemon();
+      expect(await d.call('POST', '/v1.45/images/create?fromSrc=http://evil.example/x.tar')).toBe(403);
+      expect(await d.call('POST', '/v1.45/images/create?fromImage=postgres&tag=16')).toBe(200);
+      expect(
+        await d.call('POST', '/v1.45/containers/create', {
+          Image: 'x',
+          HostConfig: {
+            NetworkMode: 'none',
+            Binds: [`${d.card}:/w`],
+            Mounts: [{ Type: 'bind', Source: d.card, Target: '/m' }],
+          },
+        }),
+      ).toBe(200);
+      const body = JSON.parse(
+        d.seen.filter((s) => s.url.endsWith('/containers/create')).at(-1)?.body ?? '{}',
+      );
+      expect(body.HostConfig.Binds).toEqual([`${d.card}:/w:ro`]);
+      expect(body.HostConfig.Mounts[0].ReadOnly).toBe(true);
+      await d.proxy.close();
+    },
+  );
 });
 
 describe('Rework 1 (REVIEW S1): the runner reads a box-written recipe safely', () => {

@@ -144,6 +144,7 @@ accounts: z.array(z.object({
     - `none` and `expired` both make the account unusable.
   - State is persisted to `<dataDir>/claude-accounts-state.json`: `{ [key]: { limitedUntil?: string, login?: 'expired' } }`. It is written on every change and loaded at start, so a restart no longer forgets a limit. Main is included, which replaces the in-memory-only `Runner.claudeUsage` / `claudeAuth`.
   - It watches the mtime of `<dir>/.credentials.json` for `config_dir` accounts (checked in the existing runner tick). A change while `none` or `expired` triggers an immediate `probeLogin` for that account, so a login made in a terminal (`claude-gw-work`, then `/login`) is picked up within seconds.
+  - For a machine-login main (`authMode: 'default'`) it also watches the mtime of `~/.claude/.credentials.json` (`pollMainUsage()`, baseline taken at start and after the runner's own "Make main" swap). A change while main is usage-limited runs one usage probe at once instead of waiting for the reset time: an ok probe clears the limit, a limited one stores the new login's reset time, and a failed or inconclusive one keeps the limit.
 - **`Runner`** (`apps/runner/src/runner.ts`):
   - It owns the registry.
   - `probeUsage()` and `probeAuth()` loop over the accounts, with the same timing rules per account and the account's own `probeEnv()`.

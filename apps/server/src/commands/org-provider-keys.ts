@@ -5,6 +5,7 @@ import {
   formatMoney,
   isOrgManager,
   type KeyUseReport,
+  normalizeGatewayBaseUrl,
   ORG_KEY_PROVIDERS,
   type OrgProvider,
   type OrgProvidersResponse,
@@ -57,25 +58,30 @@ function assertProvider(provider: string): asserts provider is ProviderKeyId {
   if (!isProvider(provider)) throw badRequest('unknown_provider', 'unknown provider');
 }
 
-/** Refuses an endpoint that carries credentials, a query or a non-http scheme (it is shown to admins and logged). */
-function checkBaseUrl(provider: ProviderKeyId, raw: string | undefined): string | null {
+/**
+ * Refuses an endpoint that carries credentials, a query or a non-http scheme (it is shown to admins and logged). A gateway's URL
+ * loses a trailing /v1 (Claude Code adds /v1/messages itself); an OpenAI-compatible endpoint keeps it.
+ */
+export function checkBaseUrl(provider: ProviderKeyId, raw: string | undefined): string | null {
   const needs = provider === 'openai-compatible' || provider === 'gateway';
   if (!raw?.trim()) {
     if (needs && provider === 'openai-compatible')
       throw badRequest('base_url_required', 'enter the endpoint (base URL)');
     return null;
   }
+  let url: string;
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('scheme');
     if (u.username || u.password || u.search || u.hash) throw new Error('parts');
-    return u.toString().replace(/\/+$/, '');
+    url = u.toString().replace(/\/+$/, '');
   } catch {
     throw badRequest(
       'invalid_base_url',
       'the endpoint must be a plain http:// or https:// URL without credentials or query',
     );
   }
+  return provider === 'gateway' ? normalizeGatewayBaseUrl(url).url : url;
 }
 
 /** The workstations a key of this organization may be sealed to: active workstations of its active members, serving it. */

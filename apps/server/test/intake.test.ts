@@ -289,12 +289,11 @@ describe('the BA drafts cards in the intake chat', () => {
       (await q('SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [b.id]))[0]!
         .depends_on_card_id,
     ).toBe(a.id);
-    // A on B would close the loop
-    await rpc(start.chatId, 'card.update', { ref: a.ref, dependencies: [b.ref] });
-    const cyc = await rpc(start.chatId, 'card.specify', { ref: a.ref });
+    // A on B would close the loop: refused when it is set, nothing is changed
+    const cyc = await rpc(start.chatId, 'card.update', { ref: a.ref, dependencies: [b.ref] });
     expect(cyc.ok).toBe(false);
-    expect(cyc.error).toMatch(/depends on itself/);
-    await rpc(start.chatId, 'card.update', { ref: a.ref, dependencies: [] });
+    expect(cyc.error).toMatch(/cycle/);
+    expect(await q('SELECT 1 FROM card_dependencies WHERE card_id=$1', [a.id])).toHaveLength(0);
     expect((await rpc(start.chatId, 'card.specify', { ref: a.ref })).ok).toBe(true);
     expect((await rpc(start.chatId, 'card.specify', { ref: b.ref })).ok).toBe(true);
   });

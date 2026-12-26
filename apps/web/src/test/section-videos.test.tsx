@@ -32,7 +32,7 @@ const unpublish = (...slugs: string[]) => {
   for (const s of slugs) (SECTION_VIDEOS[s] as { published: boolean }).published = false;
 };
 /** Registered but not recorded yet (published: false); empty while every registered video is recorded. */
-const waiting = new Set<string>();
+const waiting = new Set<string>(['tools']);
 let before: Record<string, boolean>;
 beforeEach(() => {
   resetVideoManifest();
@@ -44,20 +44,21 @@ afterEach(() => {
 });
 
 describe('the video registry', () => {
-  it('has 35 videos: the overview, Getting started, one per section and two cross-cutting ones, with unique kebab-case slugs', () => {
+  it('has 36 videos: the overview, Getting started, one per section and two cross-cutting ones, with unique kebab-case slugs', () => {
     const slugs = Object.keys(SECTION_VIDEOS);
-    expect(slugs).toHaveLength(35);
+    expect(slugs).toHaveLength(36);
     for (const s of slugs) expect(s).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
   });
 
   it('points every section video at a real sidebar entry (or the platform area) and a real Help anchor', () => {
-    const { sections, footer } = buildNav({
+    const { sections, footer, moved } = buildNav({
       projectKey: 'X',
       hasResearch: true,
       hasEnvironments: true,
       canManage: true,
     });
-    const navIds = new Set([...sections.flatMap((s) => s.items), ...footer].map((e) => e.id));
+    // the main menu and every page that moved to Settings (More pages)
+    const navIds = new Set([...sections.flatMap((s) => s.items), ...footer, ...moved].map((e) => e.id));
     const seen = new Set<string>();
     for (const [slug, e] of Object.entries(SECTION_VIDEOS)) {
       if (e.nav !== null) {
@@ -74,7 +75,8 @@ describe('the video registry', () => {
       ).toBe(true);
     }
     // every sidebar entry has a video
-    for (const id of navIds) expect(seen.has(id), `no video for ${id}`).toBe(true);
+    // every entry has a video, except Home (no page of its own yet: it opens the last board)
+    for (const id of navIds) if (id !== 'home') expect(seen.has(id), `no video for ${id}`).toBe(true);
     expect(ARTICLES.length).toBeGreaterThan(0);
   });
 
@@ -327,15 +329,15 @@ describe('every published video on its three places', () => {
   });
 });
 
-/** The sidebar link of a nav entry (with every optional entry on). */
+/** The link of a nav entry, in the main menu or on Settings (with every optional entry on). */
 function buildNavPath(nav: string): string | undefined {
-  const { sections, footer } = buildNav({
+  const { sections, footer, moved } = buildNav({
     projectKey: 'X',
     hasResearch: true,
     hasEnvironments: true,
     canManage: true,
   });
-  return [...sections.flatMap((s) => s.items), ...footer].find((i) => i.id === nav)?.to;
+  return [...sections.flatMap((s) => s.items), ...footer, ...moved].find((i) => i.id === nav)?.to;
 }
 
 describe('a video in a tour card', () => {

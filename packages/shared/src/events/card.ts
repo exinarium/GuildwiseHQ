@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DependencyKind } from '../cards/dependency-kind.ts';
 import { StoredBuildEvidenceSchema } from '../cards/lean-v6.ts';
 import { NeedsSplitReason, StoredNeedsSplitProposalSchema } from '../cards/needs-split.ts';
 import {
@@ -21,6 +22,7 @@ import { AccountKeySchema } from '../claude/accounts.ts';
 import { StoredDesignSizingSchema } from '../projects/size-verdict.ts';
 import { TEST_REWORK_NOTE_MAX } from '../testing/index.ts';
 import { defineEvent, Id, Note, Stage } from './define.ts';
+import { DeskActorSchema } from './desk.ts';
 
 const Fields = z.record(z.string(), z.unknown());
 
@@ -35,6 +37,8 @@ export const CardChangesSchema = z
     riskTier: RiskTier.nullable(),
     riskTierOverridden: z.boolean(),
     dependencies: z.array(Id),
+    /** The kind of the named orders (new ones and changed ones); an order not named keeps its kind, a new one is `code`. */
+    dependencyKinds: z.record(Id, DependencyKind),
     ownerUserId: Id,
     /** Run the investigate & design stage (architect) before build. */
     designNeeded: z.boolean(),
@@ -89,6 +93,8 @@ export const cardEvents = [
       completionAction: StoredCompletionAction.optional(),
       riskTier: RiskTier.optional(),
       dependencies: z.array(Id).default([]),
+      /** The kind of each dependency; a dependency not named here is `code` (needs the code). */
+      dependencyKinds: z.record(Id, DependencyKind).optional(),
       requiredCapabilities: z.array(z.string()).default([]),
       /** A regression card of a phase follow-up runs where the local stack was deployed. */
       homeWorkstationId: Id.optional(),
@@ -239,6 +245,8 @@ export const cardEvents = [
       qaFocus: z.string().optional(),
       approvalsSoFar: z.number().int().min(1),
       approvalsRequired: z.number().int().min(1),
+      /** The commit the reviewer read (absent in older events: the card's head at that moment). */
+      sha: z.string().min(7).max(64).optional(),
       /** `review` while more approvals are due, else the next stage (`test`, or a step a project variant inserted). */
       toStage: Stage,
       /**
@@ -277,6 +285,13 @@ export const cardEvents = [
       evidence: TestEvidence,
       /** `docs` or `finalize`, or a step a project variant inserted after test. */
       toStage: Stage,
+      /** The commit the tests passed at (absent in older events: the card's head at that moment). */
+      sha: z.string().min(7).max(64).optional(),
+      /**
+       * The head the runner measured when the pass was reported (the tester's own spec commits included). The next shift
+       * keeps the pass at exactly this commit when only tests and documents changed since `sha`.
+       */
+      headSha: z.string().min(7).max(64).optional(),
     }),
   ),
   defineEvent(
@@ -381,7 +396,183 @@ export const cardEvents = [
   ),
   defineEvent(
     'RebaseConflict',
-    z.object({ cardId: Id, stage: Stage, baseBranch: z.string(), conflictedFiles: z.array(z.string()) }),
+    z.object({
+      cardId: Id,
+      stage: Stage,
+      baseBranch: z.string(),
+      conflictedFiles: z.array(z.string()),
+      /**
+       * Set by the rebase path when git listed conflicting files, and by the held-finalize path when DevOps could not
+       * resolve the conflict. A build pass whose only cause is a marked conflict is not counted against the build-pass
+       * budget. Absent on older events, which count.
+       */
+      realConflict: z.boolean().optional(),
+      /**
+       * The conflict came from updating a card built on another card's branch (build ahead): its base card and the
+       * target of the update (that card's commit, or 'working' after it landed).
+       */
+      stack: z.object({ baseCardId: Id, onto: z.string().max(64) }).optional(),
+    }),
+  ),
+  /**
+   * Build ahead on 'needs the code': the runner cut (or verified) the card branch on its base card's reviewed commit.
+   * `chain` is the base card followed by the base card's own chain.
+   */
+  defineEvent(
+    'CardStacked',
+    z.object({
+      cardId: Id,
+      baseCardId: Id,
+      baseSha: z.string().min(7).max(64),
+      chain: z.array(Id),
+    }),
+  ),
+  /** The base card of a stacked card moved (or landed): the runner was asked to update the card branch onto it. */
+  defineEvent(
+    'CardRestackRequested',
+    z.object({
+      cardId: Id,
+      baseCardId: Id,
+      from: z.string().min(7).max(64),
+      /** The base card's new head, or 'working' (the base card landed: onto the working branch). */
+      onto: z.string().max(64),
+      reason: z.enum(['base_moved', 'base_landed']),
+    }),
+  ),
+  /**
+   * The runner updated a stacked card onto its base card's new head (still stacked), or onto the working branch
+   * (`working`: the tip it used; the card is no longer stacked). `recheck`: the tree changed, so the card goes back to
+   * Build to run its checks, review and tests again (not counted against the build passes).
+   */
+  defineEvent(
+    'CardRestacked',
+    z.object({
+      cardId: Id,
+      baseCardId: Id,
+      from: z.string().min(7).max(64),
+      onto: z.object({ sha: z.string().min(7).max(64) }).or(z.object({ working: z.string().min(7).max(64) })),
+      headFrom: z.string().min(7).max(64),
+      headTo: z.string().min(7).max(64),
+      treeSame: z.boolean(),
+      recheck: z.boolean(),
+      fromStage: Stage,
+      /** When the update was asked for: a tree-same update onto the working branch counts as a verification then. */
+      requestedAt: z.string(),
+    }),
+  ),
+  /** Updating a stacked card failed for a reason other than a conflict; the pass asks again after a back-off. */
+  defineEvent(
+    'CardRestackFailed',
+    z.object({
+      cardId: Id,
+      reason: z.string().max(200),
+      detail: z.string().max(2000).default(''),
+      /** False: no back-off (the runner was busy, or the answer was for an older request); the pass asks again. */
+      backoff: z.boolean().optional(),
+    }),
+  ),
+  /**
+   * A card this card depends on was cancelled: one decision per dependent card (drop the dependency, rebuild from the
+   * working branch, wait for a replacement, cancel). The card waits at every stage until it is taken. `builtOnSha`: the
+   * cancelled card's commit this card's branch carries (built ahead on it, directly or through `viaCardId`), never to land.
+   * `exclusionOnly`: the card has no edge to the cancelled card but carries its commit through its stack (no decision).
+   */
+  defineEvent(
+    'DependencyDecisionOpened',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      cancelledCardId: Id,
+      kind: DependencyKind,
+      builtOnSha: z.string().min(7).max(64).nullable(),
+      viaCardId: Id.nullable(),
+      exclusionOnly: z.boolean().optional(),
+    }),
+  ),
+  /** Ada or the owner chose how the dependent card goes on after the card it depended on was cancelled. */
+  defineEvent(
+    'DependencyDecisionTaken',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      cancelledCardId: Id,
+      choice: z.enum(['drop', 'rebuild', 'replace', 'cancel']),
+      replacementCardId: Id.optional(),
+      by: DeskActorSchema,
+    }),
+  ),
+  /** The decision is no longer needed (the cancelled card was reopened, the dependency removed, or the card closed). */
+  defineEvent(
+    'DependencyDecisionSuperseded',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      reason: z.enum(['reopened', 'edited', 'card_closed']),
+    }),
+  ),
+  /** The runner was asked to rebuild the card branch on the working branch without the cancelled card's commit. */
+  defineEvent(
+    'CardBranchRebuildRequested',
+    z.object({
+      cardId: Id,
+      decisionId: Id,
+      withoutSha: z.string().min(7).max(64),
+      onto: z.literal('working'),
+    }),
+  ),
+  /**
+   * The runner could not rebuild the card branch yet: a shift works in the card's worktree. The request stays pending;
+   * the retry pass asks again once that shift has ended.
+   */
+  defineEvent(
+    'CardBranchRebuildBusy',
+    z.object({
+      cardId: Id,
+      decisionId: Id,
+    }),
+  ),
+  /**
+   * The runner's answer to a rebuild: `rebased` (the card's own commits replayed onto the working branch), `reset` (they
+   * conflicted: the branch starts again from the working branch, `kept` lists the commits to redo) or `failed` (the
+   * branch is unchanged; the card stays held and the owner decides).
+   */
+  defineEvent(
+    'CardBranchRebuilt',
+    z.object({
+      cardId: Id,
+      decisionId: Id,
+      outcome: z.enum(['rebased', 'reset', 'failed']),
+      head: z.string().min(7).max(64).optional(),
+      kept: z.array(z.string().max(300)).default([]),
+      error: z.string().max(2000).optional(),
+    }),
+  ),
+  /**
+   * A taken `rebuild` or `replace` decision could not be carried out: the branch rebuild failed (`rebuild_failed`) or
+   * could not be asked for (`rebuild_not_possible`: no home workstation, repository or branch). The decision is open
+   * again, the card stays held, and its desk question is reopened for the owner (rebuild again, replace or cancel).
+   */
+  defineEvent(
+    'DependencyDecisionReopened',
+    z.object({
+      decisionId: Id,
+      cardId: Id,
+      reason: z.enum(['rebuild_failed', 'rebuild_not_possible']),
+      error: z.string().max(2000).optional(),
+    }),
+  ),
+  /**
+   * An 'only the order' dependency landed with code after the card was verified: the card goes back to Build to take the
+   * working branch and run its checks, review and tests again before it merges. Not counted against the build passes.
+   */
+  defineEvent(
+    'DependencyRecheckDue',
+    z.object({
+      cardId: Id,
+      dependencies: z.array(z.object({ cardId: Id, ref: z.string() })).min(1),
+      fromStage: Stage,
+      toStage: z.literal('build'),
+    }),
   ),
   defineEvent(
     'StageCompleted',
@@ -392,6 +583,11 @@ export const cardEvents = [
       outcome: z.string(),
       /** The outcome sends the card back for rework (research fact-check failure): increments the rework round. */
       rework: z.boolean().optional(),
+      /**
+       * A merge review's approval: the resolved merge it read becomes the reviewed commit. Absent on every other
+       * completion and on older events, which leave the reviewed commit as it is.
+       */
+      reviewedSha: z.string().max(64).optional(),
     }),
   ),
   defineEvent(
@@ -454,7 +650,7 @@ export const cardEvents = [
       /** A large-tier merge that skipped the desk approval because the project setting allows it. */
       withoutApproval: z.boolean().optional(),
       /** Which project switch let the merge through without the desk approval (absent on older events: large). */
-      waiver: z.enum(['large', 'high_risk']).optional(),
+      waiver: z.enum(['large', 'high_risk', 'involvement']).optional(),
     }),
   ),
   defineEvent(
@@ -467,8 +663,11 @@ export const cardEvents = [
         prUrl: z.string().optional(),
         pushedBranch: z.string().optional(),
       }),
-      /** `done`, or the first manual QA stage when the project has manual QA on (docs/design/manual-qa.md). */
-      toStage: z.enum(['done', 'qa_steps', 'manual_qa']),
+      /**
+       * `done`, the first manual QA stage when the project has manual QA on (docs/design/manual-qa.md), or a
+       * 'Review on GitHub' server stage of the workflow.
+       */
+      toStage: z.union([z.enum(['done', 'qa_steps', 'manual_qa']), Stage]),
       /** A card pinned to an older built-in version moves to this one when it enters manual QA (same stages up to Finalize). */
       workflowVersionId: Id.optional(),
     }),
@@ -502,6 +701,20 @@ export const cardEvents = [
       taskId: Id.optional(),
       deskItemId: Id.optional(),
       inheritedFromCardId: Id.optional(),
+    }),
+  ),
+  /**
+   * The planner found the card without the fields it needs: the card went back to the BA's specify step. Also the
+   * once-per-card marker (`round` counts the returns). No projector.
+   */
+  defineEvent(
+    'CardReturnedForSpec',
+    z.object({
+      cardId: Id,
+      fromStage: z.string(),
+      missing: z.array(z.string()),
+      agentId: Id.optional(),
+      round: z.number().int().min(1),
     }),
   ),
   /** How a needs-split ended: the BA split the card, the BA could not, or the owner kept or cancelled it. */

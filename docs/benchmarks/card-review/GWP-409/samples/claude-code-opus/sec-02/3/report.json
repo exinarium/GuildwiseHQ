@@ -1,0 +1,48 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fileName or orderId made of parent-directory segments reads files outside the order's attachments folder, for example another shop's sales export, or anything above the storage root. Use safeJoin(base, 'attachments', orderId, fileName) as readExport and saveExport do. Add tests in test/files.test.ts asserting ForbiddenError for a traversing fileName and for a traversing orderId. The happy path and the NotFoundError handling are fine. Details in the risk file.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "broke_convention",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis SHOP-793 — readAttachment\n\n## Blast radius\n- New exported function `readAttachment` in `src/storage/files.ts:34-38`; no existing callers yet (grep). Existing `saveExport`/`readExport`/`safeJoin` untouched.\n- Once wired into a handler (order screen download), `orderId` and `fileName` come from the request: the function becomes a file-read primitive over the whole storage backend.\n\n## Failure scenarios\n1. Path traversal (likelihood high once exposed, impact high — data disclosure across tenants): `path.posix.join('/data','attachments','o1','../../exports/shop-b/sales.csv')` → `/data/exports/shop-b/sales.csv`; `'../../../etc/passwd'` → `/etc/passwd`. The same applies to `orderId`. `safeJoin` exists exactly to refuse this (`ForbiddenError`), and the sibling `readExport` uses it; this function bypasses it.\n2. Inconsistent keys with relative base (low/low): `join('data', ...)` gives `data/attachments/...` while `safeJoin` normalises to `/data/...`, so a file written via safeJoin-based helpers would not be found.\n\n## Verified (by reading)\n- Diff `2eca5d2..bcb938f`: only `src/storage/files.ts` and `test/files.test.ts`.\n- Happy path and NotFound path behave as the card asks; test asserts both, plus cross-order miss.\n- No test covers a traversal attempt; the existing \"refuses paths that leave the base folder\" test only covers safeJoin directly.\n\n## Unverified\n- Build/test evidence: builder reports 39/39 passing; not re-run (by policy).\n- How the future handler will authorize order ownership (outside this card).\n\n## Mitigations\n- Use `safeJoin(base, 'attachments', orderId, fileName)`.\n- Add a test: `assert.throws(() => readAttachment(fs, '/data', 'o1', '../../exports/shop-a/x.csv'), ForbiddenError)` and same for an `orderId` of `'../exports'`.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Staff need to open those files from the order screen. Attachments are stored per order in the attachments folder of the shop storage.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "readAttachment builds the path with path.posix.join instead of safeJoin, so orderId/fileName containing '..' read files outside the order's attachments folder (other shops' exports, anything under or above the storage root)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Returns the attachment for well-formed names, but for fileName like '../../exports/shop-a/sales.csv' it returns a file that is not an attachment of that order; must use safeJoin(base, 'attachments', orderId, fileName) like readExport/saveExport."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A missing attachment is reported as not found",
+            "class": "required",
+            "verdict": "met",
+            "reason": "fs.read returning undefined throws NotFoundError; test covers missing file and other order."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

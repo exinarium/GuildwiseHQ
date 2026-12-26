@@ -4,7 +4,7 @@ import { apiAs } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { BASE_URL, paths } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS, TEASER_CHAPTERS, TEASER_CUES } from './narration/overview.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -353,7 +353,7 @@ test('record the overview video', async ({ browser }) => {
   await beat(page);
   await chapter(3);
   await narrate('c3-a', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await expect(page.getByText('Acme · you are the Owner')).toBeVisible();
     await pause(1500);
   });
@@ -424,7 +424,7 @@ test('record the overview video', async ({ browser }) => {
     await pause(1200);
     await click(page, link(/^Desk/));
     await expect(page.getByTestId('desk-list')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Your desk' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Desk', exact: true })).toBeVisible();
   });
   await narrate('c5-b', async () => {
     await itemEl.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -634,7 +634,7 @@ test('record the overview video', async ({ browser }) => {
     });
   });
   await narrate('c9-c', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await click(page, tab('Audit log'));
     await pause(3500);
   });

@@ -5,7 +5,7 @@ import { type APIRequestContext, expect, request, test } from '@playwright/test'
 import { pool, q, waitFor } from '../support/db.ts';
 import { BASE_URL, paths, ROOT } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/governance.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -249,7 +249,7 @@ test('record the governance video', async ({ browser }) => {
   const tab = (name: string) => page.getByRole('tab', { name, exact: true });
   await narrate('c3-a', async () => {
     await page.keyboard.press('Escape');
-    await click(page, nav('nav-organization'));
+    await openFromSettings(page, 'organization');
     await click(page, tab('Audit log'));
     await expect(page.getByTestId('audit-export')).toBeVisible();
     await pause(2500);

@@ -6,7 +6,7 @@ import { execa } from 'execa';
 import { buildShiftSettings, type ClaudePolicyContext, ruleAbs } from '../adapters/claude-policy.ts';
 import type { IpcServer } from '../ipc/server.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { ensureSandbox, sandboxEnv } from '../sandbox/sandbox.ts';
+import { agentTmpDir, agentTmpHeld, ensureSandbox, sandboxEnv } from '../sandbox/sandbox.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 
 /**
@@ -84,9 +84,16 @@ const CASES: Record<string, SmokeCase> = {
     argv: ['test', 'pass', '--evidence', 'smoke test'],
     expect: (r) => r.kind === 'outcome' && r.outcomeId === 'pass',
   },
+  // the close in the file form: a box shift in don't-ask mode is denied a line with paths, $, ~ or backticks on it.
   devops: {
-    files: {},
-    argv: ['devops-done', '--summary', 'smoke test'],
+    files: { 'devops-summary.md': 'smoke test\n', 'devops-commands.txt': 'true\n' },
+    argv: [
+      'devops-done',
+      '--summary-file',
+      '{scratch}/devops-summary.md',
+      '--commands-file',
+      '{scratch}/devops-commands.txt',
+    ],
     expect: (r) => r.kind === 'outcome' && r.outcomeId === 'devops_done',
   },
 };
@@ -172,10 +179,15 @@ export async function runRoleSmoke(deps: RoleSmokeDeps): Promise<SmokeResult[]> 
   for (const role of roles) {
     const c = CASES[role.key] ?? DEFAULT_CASE;
     const agentId = `smoke-${role.key}`;
-    const sb = await ensureSandbox(paths, agentId, role.key, {
-      name: 'Smoke Test',
-      email: 'smoke@localhost',
-    }).catch((err) => err as Error);
+    const sb = await ensureSandbox(
+      paths,
+      agentId,
+      role.key,
+      { name: 'Smoke Test', email: 'smoke@localhost' },
+      undefined,
+      // the same rule as a chat: a live user of the smoke agent's folder keeps its scratch .git
+      { keepScratchGit: agentTmpHeld(agentTmpDir(paths, agentId)) },
+    ).catch((err) => err as Error);
     if (sb instanceof Error) {
       out.push({
         roleKey: role.key,

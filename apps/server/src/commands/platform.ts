@@ -12,6 +12,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -538,6 +539,7 @@ export async function patchPlatformUser(
         { tx },
       );
       await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
+      await revokeUserPasskeys(tx, userId);
     } else {
       await ctx.store.append(
         [

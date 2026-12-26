@@ -6,7 +6,10 @@ import { PostAsPlanSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
 import { globToRegExp } from '../workflows/high-risk.ts';
 
+export * from './suite-batches.ts';
+export * from './suite-job.ts';
 export * from './suite-report.ts';
+export * from './test-file-results.ts';
 
 /**
  * M4 contract shared by the server and the runner: the `finalize.execute` runner command, the tester environment
@@ -22,6 +25,8 @@ export const FLAKY_WINDOW_DAYS = 7;
 
 /** Desk `subkind` values M4 introduces. */
 export const DESK_SUBKIND = {
+  /** Ada's backlog triage left items for the owner: do what she suggests, or keep them open (a question). */
+  backlogTriage: 'backlog_triage',
   largeMerge: 'large_merge',
   /** Finalize would skip a required requirement: the owner decides to finish anyway or keep the card open. */
   requirementGap: 'requirement_gap',
@@ -35,6 +40,8 @@ export const DESK_SUBKIND = {
   leftoverContainers: 'leftover_containers',
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
   handoffCheckBroken: 'handoff_check_broken',
+  /** A handoff check timed out while the workstation was overloaded (an environment problem): one alert per workstation. */
+  machineOverloaded: 'machine_overloaded',
   bugReported: 'bug_reported',
   /** A clone on a workstation where git fails (for example an empty `.git/commondir`) stayed broken for minutes: one item per clone. */
   brokenClone: 'broken_clone',
@@ -52,6 +59,13 @@ export const DESK_SUBKIND = {
   notPushed: 'not_pushed',
   /** Repository hygiene removed branches of finished cards (a notice, one per run). */
   branchCleanup: 'branch_cleanup',
+  /**
+   * Routine housekeeping left a worktree or branch it could not remove safely and no DevOps engineer could take it. One
+   * pinned item per repository, rule and path or branch (`subject_key` `housekeeping:<repoId>:<rule>:<path|branch>`).
+   */
+  housekeepingSkipped: 'housekeeping_skipped',
+  /** Routine housekeeping failed three runs in a row on a workstation (`subject_key` `housekeeping_failing:<ws>`). */
+  housekeepingFailing: 'housekeeping_failing',
   outbound: 'outbound',
   outboundFailed: 'outbound_failed',
   repoCreate: 'repo_create',
@@ -107,6 +121,8 @@ export const DESK_SUBKIND = {
   workstationLocalStep: 'workstation_local_step',
   /** A24: something a workstation holds until its owner approves it there (or with a passkey). One item per hold. */
   workstationHold: 'workstation_hold',
+  /** A workstation's disk is low (under its warning limit): one notice per low-disk episode, closed once there is room. */
+  workstationLowDisk: 'workstation_low_disk',
   /** easy-runner-setup: the approvals page on the workstation could not start (another program uses its port). */
   workstationWindowError: 'workstation_window_error',
   /** The runner's role smoke test failed for a role on a workstation: that role gets no work there (an alert). */
@@ -193,6 +209,18 @@ export const FinalizeExecutePayloadSchema = z.object({
    * commit (before its own rebase onto the working branch); absent: no check.
    */
   expectedSha: z.string().max(64).optional(),
+  /**
+   * The card is built on another card's branch (build ahead) and not yet moved onto the working branch: the runner
+   * refuses to land it (the server never sends it; defence in depth).
+   */
+  stack: z.object({ baseCardRef: z.string(), baseSha: z.string().max(64) }).optional(),
+  /**
+   * Commits of a cancelled card the card branch was built on: the runner refuses to land a branch that still carries one
+   * (the branch is rebuilt without it first).
+   */
+  excludedCommits: z
+    .array(z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/), ref: z.string() }))
+    .optional(),
 });
 export type FinalizeExecutePayload = z.infer<typeof FinalizeExecutePayloadSchema>;
 

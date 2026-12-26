@@ -1,0 +1,6 @@
+No defects found in this change.
+
+`cartItemCount` sums `line.quantity` over the cart lines. I did not open `cart.ts` to check how `addLine` stores quantities, so the one assumption left is that repeated adds of the same SKU either merge or add separate lines. The sum is the same either way, and the new test adds 2 and then 1 of the same SKU and expects 3. I did not run the tests.
+
+===REVIEW-JSON===
+{"summary": "Adds a cartItemCount helper that sums line quantities, with a unit test covering an empty cart and a repeated add of the same SKU.", "findings": []}

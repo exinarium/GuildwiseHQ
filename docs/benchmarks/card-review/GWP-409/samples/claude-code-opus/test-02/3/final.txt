@@ -1,0 +1,8 @@
+I've sent SHOP-859 back to the builder for more tests (`weak_tests`, score 3/5, risk low). The code is right, but nothing tests the lock itself.
+
+- **Code:** I checked it by reading only; I didn't build it or run the tests. In `src/accounts/users.ts:15-20`, `recordFailedSignIn` adds one to the failure count. The fifth failure in a row locks the account for 15 minutes; four failures don't. A successful sign-in still resets the count.
+- **Tests (the third acceptance criterion, not met):** the one new test only checks that the count reaches 5. You could delete the lock code or change the limit or the lock time, and every test would still pass. I asked for two tests: four failures leave the account unlocked, and five failures lock it for exactly 15 minutes.
+- **For you to decide, not blocking:** the count isn't reset when a lock runs out. So one more failure after it expires locks the account again straight away, and failures during a lock make it last longer. That fits "fifth failed sign-in in a row", but you may want the count to reset when the lock expires.
+- **Risk:** low. Nothing in `src/` calls the new function yet, and no stored data or routes change. Because it's about locking accounts, the server may still flag it as authentication code and ask for a second review.
+
+The risk analysis (`risk-SHOP-859.md`) and the requirement checklist (`checklist-SHOP-859.json`) are in my scratch directory.

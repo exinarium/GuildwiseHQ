@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   blockedSwitch,
   type CreateDevOpsRequest,
+  closestByTier,
   DEFAULT_AVATAR_STYLE,
   DESK_SUBKIND,
   DEVOPS_OUTCOME_APPROVAL,
@@ -17,17 +18,29 @@ import {
   type DevOpsRequestDto,
   type DevOpsRequester,
   type DevOpsRequestOrigin,
+  type DevOpsRuntimeRefusal,
   DevopsApprovalDataSchema,
   DevopsDoneDataSchema,
   DevopsNotNeededDataSchema,
   type DevopsSwitch,
+  devopsHomeRuntimeProblem,
   devopsSwitchOn,
+  devopsWorkProblem,
+  findModelOption,
   type HygieneSpec,
+  isDestructiveDevopsRequest,
   isDevopsQuestion,
+  isKnownChoice,
   isOrgManager,
   localCommandOk,
+  modelChoicesFor,
   type PatchDevOpsAccessRequest,
+  type RepairRequest,
+  RepairRequestSchema,
   type RunnerToServerOf,
+  type RuntimeEnvironment,
+  type RuntimeExtras,
+  type RuntimeInfo,
   randomAvatarSeed,
   streamId,
   WRITE_PLACES_NOTE,
@@ -36,6 +49,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard, loadVisibleProject } from '../authz/scope.ts';
 import { loadRole } from '../catalogue/loader.ts';
+import { startColleagueStep } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { APPEND_LOCK_ID, type Tx, withAppendTx } from '../db/tx.ts';
@@ -45,10 +59,13 @@ import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
+import { cardThreadNote } from './devops-ada.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
+import { refusedWorkKind, refusedWorkOf, runtimeRefusalText, runtimeReopenText } from './devops-refusal.ts';
 import {
   autoApprovalEvents,
   devopsQuestionEvents,
@@ -103,7 +120,7 @@ async function devopsName(db: Queryable, orgId: string, taken: Set<string> = new
  * `AgentHired{isDevops:true}` for one organization on one workstation (docs/ARCHITECTURE.md section 16.2, section 24
  * item 16): one DevOps engineer per organization and workstation, free (it does not count against the limits) and not
  * extendable (owner decisions 15 and 15a). The runtime is the role default; the first `hello` re-points it to an
- * available runtime when the default is missing on that workstation (`alignDevopsRuntime`). Null when the engineer
+ * available runtime DevOps may use when the default is missing on that workstation (`alignDevopsRuntime`). Null when the engineer
  * already exists or the role is unavailable.
  */
 export async function devopsHireEvent(
@@ -113,6 +130,8 @@ export async function devopsHireEvent(
   workstationId: string,
   taken?: Set<string>,
 ): Promise<AppendInput | null> {
+  // Office work only: no shell and no files, so a DevOps engineer could never run there.
+  if (await one(tx, `SELECT 1 FROM workstations WHERE id=$1 AND mode='office'`, [workstationId])) return null;
   const role = await loadRole(tx, orgId, DEVOPS_ROLE_KEY);
   if (!role) return null;
   if (
@@ -203,39 +222,180 @@ export async function hireDevopsForOrgIn(
   return events.length;
 }
 
-/** After `hello`: a DevOps agent whose runtime the workstation lacks moves to an available runtime. */
+/** What `alignDevopsRuntime` reads of a runtime the runner reports (`RuntimeInfo`); only `id` and `available` are required. */
+export type AlignRuntime = Pick<RuntimeInfo, 'id' | 'available'> &
+  Partial<Pick<RuntimeInfo, 'version' | 'auth' | 'usage' | 'accounts' | 'models' | 'providers' | 'backends'>>;
+
+/** `version` values a runner reports when the runtime's binary does not run (missing, broken) or is blocked. */
+const NOT_RUNNING = new Set(['unknown', 'blocked']);
+
+/**
+ * The runtime is installed and runs but is paused for a while: its sign-in expired or its usage limit was hit (on the
+ * main account or on an account). A runtime the report lacks, whose binary does not run, or that is unavailable for any
+ * other reason is not paused. A paused runtime never moves the DevOps engineer.
+ */
+export function runtimePaused(r: AlignRuntime | undefined): boolean {
+  if (!r || r.available) return false;
+  if (r.version !== undefined && NOT_RUNNING.has(r.version)) return false;
+  return (
+    r.auth === 'expired' ||
+    r.usage === 'limited' ||
+    (r.accounts ?? []).some((x) => x.login === 'expired' || x.usage === 'limited')
+  );
+}
+
+/**
+ * The model (and effort) the DevOps engineer gets on `next`: its own when `next` knows it, else the option of `next`
+ * closest to its model's size (medium when unknown, the DevOps role default), else its own (nothing to choose from).
+ * The effort is kept when the new model offers it, else `medium` when offered, else the model's first level, else none.
+ */
+export function devopsModelOn(
+  next: AlignRuntime,
+  cur: { runtime: string; model: string; effort: string | null },
+): { model: string; effort: string | null } {
+  const extras: RuntimeExtras = {
+    ...(next.backends ? { backends: next.backends } : {}),
+    ...(next.models ? { models: { [next.id]: next.models } } : {}),
+  };
+  if (isKnownChoice({ runtime: next.id, model: cur.model }, next.providers, extras))
+    return { model: cur.model, effort: cur.effort };
+  const options = modelChoicesFor([next.id], next.providers, extras).flatMap((g) => g.models);
+  const tier = findModelOption({ runtime: cur.runtime, model: cur.model })?.tier ?? 'medium';
+  const pick = closestByTier(options, tier) ?? options[0];
+  if (!pick) return { model: cur.model, effort: cur.effort };
+  const lv = pick.effortLevels;
+  const effort =
+    cur.effort && lv.includes(cur.effort) ? cur.effort : lv.includes('medium') ? 'medium' : (lv[0] ?? null);
+  return { model: pick.id, effort };
+}
+
+/**
+ * After `hello` and `runtimes.report`: a DevOps agent whose runtime the workstation lacks, or whose runtime DevOps may not use
+ * (`devopsHomeRuntimeProblem`), moves to an available runtime the shared DevOps rule accepts (not the mock first). When no
+ * available runtime is accepted, an agent whose runtime is present stays and one whose runtime is missing moves to the first
+ * available runtime as before, so the runner's DevOps runtime refusal still reaches the requests. A runtime that is only
+ * paused (`runtimePaused`: its sign-in expired or its usage limit was hit) counts as present: the engineer waits for it. A
+ * move sets a model the new runtime knows (`devopsModelOn`), never the old runtime's model name.
+ */
 export async function alignDevopsRuntime(
   ctx: Ctx,
   workstationId: string,
-  runtimes: Array<{ id: string; available: boolean }>,
+  runtimes: readonly AlignRuntime[],
 ): Promise<void> {
   const list = await rows(
     ctx.pool,
-    `SELECT id, org_id, runtime FROM agents WHERE workstation_id=$1 AND is_devops AND status='active'`,
+    `SELECT a.id, a.org_id, a.runtime, a.model, a.effort, w.model_override AS ws_model_override
+       FROM agents a JOIN workstations w ON w.id = a.workstation_id
+      WHERE a.workstation_id=$1 AND a.is_devops AND a.status='active'`,
     [workstationId],
   );
   const available = runtimes.filter((r) => r.available);
   if (available.length === 0) return;
+  // GWP-650: with the version the runner reported (Codex runs DevOps only on its proven versions; unreadable is refused)
+  const envOf = (id: string): RuntimeEnvironment => ({
+    runtimeVersion: runtimes.find((r) => r.id === id)?.version ?? null,
+  });
+  const accepted = (id: string): boolean => devopsHomeRuntimeProblem(id, envOf(id)) === null;
+  const fits = available.filter((r) => accepted(r.id));
   for (const a of list) {
-    if (available.some((r) => r.id === a.runtime)) continue;
-    const next = available.find((r) => r.id !== 'mock') ?? available[0];
-    if (!next) continue;
-    // The model names are runtime specific: the role default model applies to the claude-code runtime only.
-    await ctx.store.append([
-      {
-        streamId: streamId.agent(a.id),
-        event: {
-          type: 'AgentChanged',
-          payload: {
-            agentId: a.id,
-            changes: { runtime: next.id, ...(next.id === 'mock' ? { model: 'mock' } : {}) },
+    // A paused runtime (sign-in expired, usage limit) counts as here: it comes back, and the engineer waits for it.
+    const here =
+      available.some((r) => r.id === a.runtime) || runtimePaused(runtimes.find((r) => r.id === a.runtime));
+    // Stays: its runtime is here and DevOps may use it, or nothing here is accepted (no move between refused runtimes).
+    if (here && (accepted(a.runtime) || fits.length === 0)) continue;
+    const pool = fits.length > 0 ? fits : available;
+    const next = pool.find((r) => r.id !== 'mock') ?? pool[0];
+    if (!next || next.id === a.runtime) continue;
+    // The model names are runtime specific: the new runtime gets one it knows.
+    const curEffort = a.effort == null ? null : String(a.effort);
+    const { model, effort } = devopsModelOn(next, {
+      runtime: String(a.runtime),
+      model: String(a.model ?? ''),
+      effort: curEffort,
+    });
+    const eff = effectiveAgentRow({ runtime: next.id, model, ws_model_override: a.ws_model_override });
+    // One transaction: the runtime never changes without the requests it can now do reopened.
+    await withAppendTx(ctx.pool, async (tx) => {
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.agent(a.id),
+            event: {
+              type: 'AgentChanged',
+              payload: {
+                agentId: a.id,
+                changes: {
+                  runtime: next.id,
+                  ...(model !== a.model ? { model } : {}),
+                  ...(effort !== curEffort ? { effort } : {}),
+                },
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: orgScope(a.org_id),
           },
+          ...(await runtimeReopenEvents(tx, a.id, eff.runtime, eff.model, envOf(eff.runtime))),
+        ],
+        { tx },
+      );
+    });
+  }
+}
+
+/**
+ * The DevOps engineer `agentId` now runs on `runtime`/`model` (effective, after the workstation's switch). Every request
+ * of that engineer closed for another runtime (GWP-562), never reopened this way before, that Retry would allow and whose
+ * work the new runtime can do is queued again, with one line on its thread and one on its card. The marker the reopen
+ * leaves is never cleared, so a later change reopens it no more; a request the new runtime still cannot do keeps no
+ * marker and waits for a change that can.
+ */
+export async function runtimeReopenEvents(
+  tx: Tx,
+  agentId: string,
+  runtime: string,
+  model: string,
+  /** What the workstation reported about `runtime` (its version), when the caller has it; the runner still decides. */
+  env: RuntimeEnvironment = {},
+): Promise<AppendInput[]> {
+  const list = await rows(
+    tx,
+    `SELECT r.*, a.status AS agent_status, w.status AS workstation_status,
+            (SELECT e.id FROM run_environments e WHERE e.devops_request_id = r.id LIMIT 1) AS env_id
+       FROM devops_requests r
+       JOIN agents a ON a.id = r.devops_agent_id
+       JOIN workstations w ON w.id = r.workstation_id
+      WHERE r.devops_agent_id = $1 AND r.status = 'failed'
+        AND r.context ? 'runtimeRefusal'
+        AND NOT (r.context ? 'runtimeReopened')
+        AND r.context->'runtimeRefusal'->>'runtime' IS DISTINCT FROM $2
+      ORDER BY r.created_at
+      FOR UPDATE OF r`,
+    [agentId, runtime],
+  );
+  const out: AppendInput[] = [];
+  for (const req of list) {
+    if (retryBlockedReason(req)) continue;
+    if (devopsWorkProblem(runtime, model, refusedWorkKind(req), env)) continue;
+    const card = req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : null;
+    if (card && (card.status === 'done' || card.status === 'cancelled')) continue;
+    const from = String((req.context as { runtimeRefusal: { runtime: string } }).runtimeRefusal.runtime);
+    const attempt = Number(req.attempt ?? 1) + 1;
+    const text = runtimeReopenText(from, runtime, refusedWorkOf(req), attempt);
+    out.push(
+      {
+        streamId: streamId.thread(req.id),
+        event: {
+          type: 'DevOpsRequestReopened',
+          payload: { requestId: req.id, attempt, agentId, fromRuntime: from, toRuntime: runtime },
         },
         actor: SYSTEM_ACTOR,
-        scope: orgScope(a.org_id),
+        scope: orgScope(req.org_id),
       },
-    ]);
+      threadMessage(req.thread_id, req.org_id, { kind: 'system' }, 'system', text, { runtimeReopened: true }),
+      ...cardThreadNote(card, text, { devopsRequestId: req.id, runtimeReopened: true }),
+    );
   }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------- requests
@@ -293,6 +453,25 @@ export async function devopsAgentOn(
   );
 }
 
+/**
+ * GWP-597: the repair action a requester names on a DevOps request (`{ action, params }`), checked against the fixed
+ * catalogue. Absent: undefined; invalid: the refusal text (nothing is filed).
+ */
+export function parseRequestedRepair(
+  raw: unknown,
+): { request: RepairRequest } | { error: string } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const r = RepairRequestSchema.safeParse(
+    raw && typeof raw === 'object' && !('params' in raw) ? { ...raw, params: {} } : raw,
+  );
+  if (!r.success)
+    return {
+      error: `invalid repair: ${r.error.issues.map((i) => `${i.path.join('.') || 'action'}: ${i.message}`).join('; ')}`,
+    };
+  if (r.data.action === 'list') return { error: 'invalid repair: list is not a repair' };
+  return { request: r.data };
+}
+
 /** Creates the request, its thread and the first message. `tx` must be an append transaction. */
 export async function createDevOpsRequestIn(
   ctx: Ctx,
@@ -316,6 +495,8 @@ export async function createDevOpsRequestIn(
     repeatOf?: { id: string; jobRef: string; summary: string };
     /** The environment problem this request is about (an answered environment question withdraws it by this key). */
     problemKey?: string;
+    /** GWP-597: a repair action the requester named for the card (validated with RepairRequestSchema by the caller). */
+    repair?: RepairRequest;
   },
 ): Promise<{ requestId: string; threadId: string }> {
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
@@ -359,6 +540,7 @@ export async function createDevOpsRequestIn(
             // p3 card 4: the job a CEO request runs (its own, or the repeated one's); never set for other origins
             ...(input.origin === 'ceo' ? { jobRef: input.repeatOf?.jobRef ?? requestId } : {}),
             ...(input.problemKey ? { problemKey: input.problemKey } : {}),
+            ...(input.repair && input.cardId ? { repair: input.repair } : {}),
           },
         },
         actor:
@@ -561,7 +743,32 @@ function toRequestDto(r: Row, held = false): DevOpsRequestDto {
             reason: r.cancel_reason ?? null,
           }
         : null,
+    closedByAda: r.ada_closed_at
+      ? {
+          at: iso(r.ada_closed_at) as string,
+          outcome: r.ada_close_outcome,
+          note: r.ada_close_note ?? '',
+          byName: r.ada_close_by_name ?? 'Ada',
+        }
+      : null,
+    ...(Array.isArray(r.ada_repairs) && r.ada_repairs.length
+      ? {
+          repairs: (r.ada_repairs as Array<Record<string, unknown>>).map((x) => ({
+            ref: String(x.ref),
+            at: iso(x.at as string) as string,
+            action: String(x.action),
+            ground: x.ground as 'stuck' | 'offline' | 'devops_problem',
+            why: String(x.why ?? ''),
+            ...(x.decision ? { decision: x.decision as 'done' } : {}),
+            ...(x.report ? { report: String(x.report) } : {}),
+          })),
+        }
+      : {}),
     held,
+    // Queued and next to start, but its workstation is at its shift limit (absent otherwise, never null).
+    ...(r.status === 'queued' && r.wait_reason === 'shift_limit' && r.wait_since
+      ? { wait: { reason: 'shift_limit' as const, since: iso(r.wait_since) as string } }
+      : {}),
     actions: {
       cancel: (DEVOPS_REQUEST_OPEN as readonly string[]).includes(r.status),
       retry: (r.status === 'failed' || r.status === 'cancelled') && retryBlockedReason(r) === null,
@@ -1117,9 +1324,10 @@ export async function resolveDevOpsApproval(
   resolution: 'approved' | 'rejected',
   note?: string,
   scope?: 'once' | 'always',
+  involvement?: { level: string; kind: string },
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
-    const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note, scope);
+    const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note, scope, involvement);
     if (r.final)
       await closeDeskItemIn(
         ctx,
@@ -1146,6 +1354,7 @@ export async function resolveDevOpsApprovalIn(
   resolution: 'approved' | 'rejected',
   note?: string,
   scope?: 'once' | 'always',
+  involvement?: { level: string; kind: string },
 ): Promise<{ deskItemId: string; final: boolean; always: boolean }> {
   const r = await one(
     tx,
@@ -1281,14 +1490,34 @@ export async function resolveDevOpsApprovalIn(
         streamId: streamId.thread(requestId),
         event: {
           type: 'DevOpsApprovalResolved',
-          payload: { requestId, deskItemId: ap.deskItemId, resolution, resolvedBy: user.id, note },
+          payload: {
+            requestId,
+            deskItemId: ap.deskItemId,
+            resolution,
+            resolvedBy: user.id,
+            note,
+            ...(involvement ? { involvement } : {}),
+          },
         },
         actor: userActor(user.id),
         scope: orgScope(r.org_id),
       },
-      message(`${resolution === 'approved' ? 'Approved' : 'Rejected'}${note ? `: ${note}` : ''}`, {
-        resolution,
-      }),
+      message(
+        `${involvement ? `${resolution === 'approved' ? 'Approved' : 'Rejected'} by Ada: your involvement level is ${involvement.level.replace('_', '-')} (DevOps work outside the private space: Ada decides)` : resolution === 'approved' ? 'Approved' : 'Rejected'}${note ? `: ${note}` : ''}`,
+        { resolution, ...(involvement ? { involvement } : {}) },
+      ),
+      // The card's thread says it too, so the owner sees afterwards why nobody asked (requirement 6).
+      ...(involvement && r.card_id
+        ? await (async () => {
+            const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [r.card_id]);
+            const cmds = ((ap as { commands?: string[] }).commands ?? []).slice(0, 10);
+            return cardThreadNote(
+              card,
+              `DevOps outside the private space ${resolution === 'approved' ? 'approved' : 'rejected'} by Ada: your involvement level is ${involvement.level.replace('_', '-')}.${cmds.length ? ` Commands: ${cmds.join('; ').slice(0, 500)}` : ''}`,
+              { devopsRequestId: requestId, involvement },
+            );
+          })()
+        : []),
     ],
     { tx },
   );
@@ -1492,6 +1721,19 @@ export async function applyDevopsReport(
         ],
         { tx },
       );
+      // GWP-615: a question routed to a colleague is asked as a linked read-only consultation when it can be (the same
+      // colleague step as a card question); else today's question shift carries it.
+      if (q.route.level === 'peer' && q.route.routedAgentId && req.card_id)
+        await startColleagueStep(ctx, tx, {
+          orgId: req.org_id,
+          projectId: project?.project_id ?? null,
+          cardId: req.card_id,
+          deskItemId: q.deskItemId,
+          askerAgentId: agentRow.id,
+          colleagueAgentId: q.route.routedAgentId,
+          question: data.data.action.replace(/^\s*question:\s*/i, '').trim() || data.data.action,
+          routing: q.route.reason ?? null,
+        });
       return { accepted: true };
     }
     // gate-fixes-3 (AC4): a repeat of commands that are ALL approved already for this request changes nothing (the yes was
@@ -1656,7 +1898,14 @@ export async function applyDevopsReport(
       cardId: req.card_id,
       routeToUserId: ws.userId,
       context: { requestId: req.id, workstationId: ws.id, commands: data.data.commands },
-      data: { devopsRequestId: req.id },
+      data: {
+        devopsRequestId: req.id,
+        destructive: isDestructiveDevopsRequest({
+          action: data.data.action,
+          reason: data.data.reason,
+          commands: data.data.commands,
+        }),
+      },
     });
     await ctx.store.append(
       [
@@ -1707,8 +1956,27 @@ export function devopsShiftEndEvents(
   refusedLocally = false,
   /** A20: the request waits in a park: the thread gets this one message (`''`: none, a probe was refused again). */
   parkedMessage?: string,
+  /** GWP-562: refused for the workstation's DevOps runtime: closed as failed with the reason, never re-queued. */
+  runtimeRefused?: { refusal: DevOpsRuntimeRefusal; card?: Row | null },
 ): AppendInput[] {
   if (req.status !== 'running') return [];
+  if (runtimeRefused) {
+    const { refusal, card } = runtimeRefused;
+    const text = runtimeRefusalText(refusal).slice(0, 2000);
+    return [
+      {
+        streamId: streamId.thread(req.id),
+        event: {
+          type: 'DevOpsRequestCompleted',
+          payload: { requestId: req.id, status: 'failed', summary: text, refusal },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(orgId),
+      },
+      threadMessage(req.thread_id, orgId, { kind: 'system' }, 'system', text, { runtimeRefusal: refusal }),
+      ...cardThreadNote(card, text, { devopsRequestId: req.id, runtimeRefusal: refusal }),
+    ];
+  }
   // REVIEW S1: refused at the workstation (a local no, or no answer in 24 h) ends the request; a re-queue held it again
   const requeue = !refusedLocally && (outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped');
   const text = refusedLocally
@@ -1751,9 +2019,22 @@ export async function endDevopsShift(
     refusedLocally?: boolean;
     /** A20: the work is parked (grant or box setup missing): one thread message at the start, none later. */
     parkedMessage?: string;
+    /** GWP-562: the runner refused the shift for its DevOps runtime (the request is closed, not re-queued). */
+    runtimeRefused?: { runtime: string; why: string };
   } = {},
 ): Promise<AppendInput[]> {
   const req = await runningRequestOfShift(tx, shift.id);
+  const refused =
+    req && req.status === 'running' && extra.runtimeRefused
+      ? {
+          refusal: {
+            runtime: extra.runtimeRefused.runtime.slice(0, 60) || 'unknown',
+            what: refusedWorkOf(req),
+            why: extra.runtimeRefused.why.slice(0, 2000),
+          },
+          card: req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : null,
+        }
+      : undefined;
   const events: AppendInput[] = [
     {
       streamId: streamId.shift(shift.id),
@@ -1782,6 +2063,7 @@ export async function endDevopsShift(
         extra.finalText,
         extra.refusedLocally,
         extra.parkedMessage,
+        refused,
       ),
     );
   events.push(...cardFenceNotice(shift, extra.guardViolations ?? []));

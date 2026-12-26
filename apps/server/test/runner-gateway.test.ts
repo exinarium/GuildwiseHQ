@@ -37,7 +37,7 @@ async function dispatchTo(r: FakeRunner, agentName: string, from = 0) {
   return r.waitFor('shift.start', (f) => f.agent.name === agentName, 5000, from);
 }
 
-async function startShift(r: FakeRunner, start: Awaited<ReturnType<typeof dispatchTo>>, headSha = 'abc123') {
+async function startShift(r: FakeRunner, start: Awaited<ReturnType<typeof dispatchTo>>, headSha = 'abc1234') {
   r.accepted(start.shiftId);
   r.started(start.shiftId, {
     path: `/work/${start.brief.card.ref}`,

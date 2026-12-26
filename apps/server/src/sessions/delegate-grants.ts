@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   agentHandle,
+  agentPlacementProblem,
   DELEGATE_GRANT_LIMITS,
   type DelegateGrantDto,
   type DelegateGrantsDto,
@@ -15,7 +16,6 @@ import {
   type ModelChoice,
   profileOfPermissions,
   RoleDefinitionSchema,
-  runtimeRoleProblem,
   type SetDelegateExclusionRequest,
   type SetDelegateGrantRequest,
   streamId,
@@ -383,7 +383,7 @@ async function assertGrantModel(
     (target ? profileOfPermissions(target.permissions ?? { allowedTools: [] }) : 'read_only');
   const tools =
     profile === 'shell' ? ['read', 'edit', 'shell'] : profile === 'edit' ? ['read', 'edit'] : ['read'];
-  const bad = runtimeRoleProblem(model.runtime, {
+  const bad = agentPlacementProblem(model.runtime, model.model, {
     roleKey: target ? String(target.role_key) : 'delegate',
     isDevops: false,
     permissions: {

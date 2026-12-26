@@ -1,0 +1,10 @@
+I approved SHOP-718 (score 5/5, low risk). The runner recorded the approval.
+
+- **What changed:** in `src/money/money.ts`, `'GBP'` is added to the `Currency` type (line 1) and `GBP: '£'` to the `SYMBOLS` table (line 8). One new test in `test/money.test.ts` checks that 1250 GBP formats as `£12.50`, that GBP amounts add up, and that GBP can't be added to EUR. No existing tests were changed.
+- **Acceptance criteria:** both are met: GBP is a supported currency, and GBP amounts show the £ symbol.
+- **Impact on the rest of the code:** I searched the whole code base. Every place that handles money (catalog, cart, invoice, order store, sales report, receipt, payments) uses the same `Currency` type. None of them keeps its own list of allowed currencies or branches on the currency, so nothing else had to change. EUR and USD behave exactly as before.
+- **Tests:** I didn't build the project or run the tests myself. I relied on the builder's evidence for commit `aa291ca`: 39 of 39 tests passed. That evidence includes no type-check, but the change can't break the types.
+
+One thing for the UK launch that the code can't settle: the payment client sends the currency as-is to the payment provider, so the provider account must accept GBP.
+
+The risk analysis and the checklist are in my scratch directory, as `risk-SHOP-718.md` and `checklist-SHOP-718.json`.

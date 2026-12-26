@@ -1,5 +1,8 @@
 import {
   DEFAULT_CARD_PRIORITY,
+  DESIGN_GATE_STAGE,
+  type DependencyKind,
+  dependencyKindOf,
   type EventOf,
   type EventType,
   LEGACY_DEFAULT_CARD_PRIORITY,
@@ -7,7 +10,9 @@ import {
 import { mergeRisk, type StoredRisk } from '../commands/review-risk.ts';
 import { exec, one, type Row, rows as selectRows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { actsAsSql, decisionHoldSql, landedSql } from '../dispatcher/dependencies.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
+import { designActivity, designGateDecided } from './design-approval.ts';
 import { getCard, leaseExpiry, mutateCard, recordTransition } from './util.ts';
 
 /** A timeline row (kind `edited`) for an attachment added or removed. */
@@ -55,6 +60,26 @@ const EDIT_LABELS: Record<string, string> = {
   completionAction: 'completion action',
   dependencies: 'dependencies',
 };
+
+/**
+ * One order ("cardId waits for dep") with its kind, who set it (the event's actor) and when; an order that exists stays
+ * as it is (kind and provenance included: a kind change is an explicit `dependencyKinds` entry).
+ */
+async function insertOrder(tx: Tx, cardId: string, dep: string, e: StoredEvent, kind: DependencyKind) {
+  await exec(
+    tx,
+    `INSERT INTO card_dependencies (card_id, depends_on_card_id, kind, added_by_kind, added_by_id, added_at)
+     VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (card_id, depends_on_card_id) DO NOTHING`,
+    [
+      cardId,
+      dep,
+      kind,
+      e.actor.kind === 'user' || e.actor.kind === 'agent' ? e.actor.kind : 'system',
+      e.actor.kind === 'user' || e.actor.kind === 'agent' ? e.actor.id : null,
+      e.createdAt,
+    ],
+  );
+}
 
 /** Timeline rows for a CardUpdated: a risk tier override, and/or a list of what was edited. */
 async function recordActivity(
@@ -239,12 +264,16 @@ const DISTINCT_EXCLUDED = `ARRAY(SELECT DISTINCT x FROM unnest(ARRAY[original_bu
  * every event that can land or remove a dependency (see `releaseHeldAfter` in projections/index.ts).
  */
 export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> {
+  // Only orders that act as 'needs the code' hold a design (the same rule as shifts.ts): an 'only the order' card is
+  // built at once and waits at Finalize, except on a workflow that cannot build ahead, where it acts as 'needs the code'.
   const held = await selectRows<{ id: string }>(
     tx,
     `SELECT c.id FROM cards c
       WHERE c.status = 'held' AND c.claim_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM card_dependencies d JOIN cards dc ON dc.id = d.depends_on_card_id
-                         WHERE d.card_id = c.id AND NOT (dc.status IN ('done','cancelled') OR dc.merged_into_working_at IS NOT NULL))
+                         WHERE d.card_id = c.id AND ${actsAsSql('d', 'c')} = 'code' AND NOT ${landedSql('dc')})
+        -- nor while a cancelled dependency waits for a decision (or its branch is rebuilt without that card's code)
+        AND NOT ${decisionHoldSql('c')}
       ORDER BY c.number`,
   );
   for (const c of held)
@@ -255,6 +284,26 @@ export async function releaseHeldDesigns(tx: Tx, e: StoredEvent): Promise<void> 
         [c.id, e.createdAt],
       ),
     );
+}
+
+/**
+ * Stamps `landed_at` on every card that counts as landed (done, cancelled or merged into the working branch) and has no
+ * stamp yet, with the event's time: the first event after which it counted as landed. Runs after every event, so a replay
+ * gives the same values. The 'only the order' re-check compares it with the dependent card's last verification. A card
+ * that no longer counts as landed (reopened) loses its stamp, so its next landing is stamped again.
+ */
+export async function markLanded(tx: Tx, e: StoredEvent): Promise<void> {
+  await exec(
+    tx,
+    `UPDATE cards SET landed_at=NULL
+      WHERE landed_at IS NOT NULL AND status NOT IN ('done','cancelled') AND merged_into_working_at IS NULL`,
+  );
+  await exec(
+    tx,
+    `UPDATE cards SET landed_at=$1
+      WHERE landed_at IS NULL AND (status IN ('done','cancelled') OR merged_into_working_at IS NOT NULL)`,
+    [e.createdAt],
+  );
 }
 
 export const cardProjectors: Record<string, Projector> = {
@@ -304,12 +353,8 @@ export const cardProjectors: Record<string, Projector> = {
         p.mergeMainFirst ?? null,
       ],
     );
-    for (const dep of p.dependencies) {
-      await exec(tx, 'INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES ($1,$2)', [
-        p.cardId,
-        dep,
-      ]);
-    }
+    for (const dep of p.dependencies)
+      await insertOrder(tx, p.cardId, dep, e, dependencyKindOf(p.dependencyKinds?.[dep]));
     await exec(tx, 'UPDATE projects SET next_card_number = GREATEST(next_card_number, $2) WHERE id=$1', [
       p.projectId,
       p.number + 1,
@@ -334,14 +379,22 @@ export const cardProjectors: Record<string, Projector> = {
     await exec(tx, `UPDATE cards SET ${[...sets, 'updated_at = $2'].join(', ')} WHERE id=$1`, params);
     await recordActivity(tx, e, p, before);
     if (p.changes.dependencies) {
-      await exec(tx, 'DELETE FROM card_dependencies WHERE card_id=$1', [p.cardId]);
-      for (const dep of p.changes.dependencies) {
-        await exec(tx, 'INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES ($1,$2)', [
-          p.cardId,
-          dep,
-        ]);
-      }
+      // A diff, so an order that did not change keeps who set it and when.
+      await exec(
+        tx,
+        'DELETE FROM card_dependencies WHERE card_id=$1 AND NOT (depends_on_card_id = ANY($2::uuid[]))',
+        [p.cardId, p.changes.dependencies],
+      );
+      for (const dep of p.changes.dependencies)
+        await insertOrder(tx, p.cardId, dep, e, dependencyKindOf(p.changes.dependencyKinds?.[dep]));
     }
+    // An explicit kind sets the kind of an order that already existed; who set the order and when stay as they are.
+    for (const [dep, kind] of Object.entries(p.changes.dependencyKinds ?? {}))
+      await exec(tx, 'UPDATE card_dependencies SET kind=$3 WHERE card_id=$1 AND depends_on_card_id=$2', [
+        p.cardId,
+        dep,
+        dependencyKindOf(kind),
+      ]);
   },
 
   CardAttachmentAdded: async (tx, e) => {
@@ -643,7 +696,7 @@ export const cardProjectors: Record<string, Projector> = {
        head_sha = COALESCE($5, head_sha), build_evidence = COALESCE($6::jsonb, build_evidence),
        high_risk = COALESCE($7::boolean, high_risk), high_risk_paths = COALESCE($8::jsonb, high_risk_paths),
        owner_approval_required = NULL, owner_approval_reason = NULL, owner_approved_sha = NULL,
-       test_deploy_state = NULL, merge_review = NULL`,
+       test_deploy_state = NULL, merge_review = NULL, reviewed_sha = NULL, tested_sha = NULL, tested_head_sha = NULL`,
       [
         p.riskTier,
         p.headSha ?? null,
@@ -667,6 +720,11 @@ export const cardProjectors: Record<string, Projector> = {
 
   ReviewApproved: async (tx, e) => {
     const p = ev<'ReviewApproved'>(e).payload;
+    // The commit the reviewer read (older events: the head at this position, which the review shift had to match).
+    await exec(tx, 'UPDATE cards SET reviewed_sha = COALESCE($2::text, head_sha) WHERE id=$1', [
+      p.cardId,
+      p.sha ?? null,
+    ]);
     // The reviewer's risk call (backlog #70): the highest risk of this round's approvals, with every analysis.
     {
       const cur = (await one(tx, 'SELECT review_risk FROM cards WHERE id=$1', [p.cardId])) as Row | null;
@@ -714,7 +772,14 @@ export const cardProjectors: Record<string, Projector> = {
 
   TestPassed: async (tx, e) => {
     const p = ev<'TestPassed'>(e).payload;
-    await moveTo(tx, e, p.cardId, p.toStage, `excluded_agent_ids = '{}'`);
+    await moveTo(
+      tx,
+      e,
+      p.cardId,
+      p.toStage,
+      `excluded_agent_ids = '{}', tested_sha = COALESCE($4::text, head_sha), tested_head_sha = $5::text`,
+      [p.sha ?? null, p.headSha ?? null],
+    );
   },
 
   TestFailed: async (tx, e) => {
@@ -760,10 +825,91 @@ export const cardProjectors: Record<string, Projector> = {
   RebaseConflict: async (tx, e) => {
     const p = ev<'RebaseConflict'>(e).payload;
     await moveTo(tx, e, p.cardId, 'build', `rework_round = rework_round + 1`);
+    // A conflicted update of a card built ahead: its conflict build resolves onto this target; no update is out any more.
+    if (p.stack)
+      await exec(tx, 'UPDATE cards SET stack_conflict_onto=$2, stack_restack_pending_at=NULL WHERE id=$1', [
+        p.cardId,
+        p.stack.onto,
+      ]);
+  },
+
+  // Build ahead: the card branch was cut from (or verified on) its base card's reviewed commit.
+  CardStacked: async (tx, e) => {
+    const p = ev<'CardStacked'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE cards SET stack_base_card_id=$2, stack_base_sha=$3, stack_chain=$4::uuid[],
+              stacked_at=COALESCE(CASE WHEN stack_base_card_id = $2 THEN stacked_at END, $5), updated_at=$5
+        WHERE id=$1`,
+      [p.cardId, p.baseCardId, p.baseSha, p.chain, e.createdAt],
+    );
+  },
+
+  CardRestackRequested: async (tx, e) => {
+    const p = ev<'CardRestackRequested'>(e).payload;
+    await exec(tx, 'UPDATE cards SET stack_restack_pending_at=$2 WHERE id=$1', [p.cardId, e.createdAt]);
+  },
+
+  // Onto the base card's new head: still stacked on it. Onto the working branch: no longer stacked (the history stays in
+  // the event); a tree-same move counts as a verification at the time it was asked for. A changed tree goes back to
+  // Build for its checks, review and tests (a free build pass, like a real conflict).
+  CardRestacked: async (tx, e) => {
+    const p = ev<'CardRestacked'>(e).payload;
+    if ('sha' in p.onto) {
+      await exec(
+        tx,
+        `UPDATE cards c SET stack_base_sha=$2,
+                stack_chain = ARRAY[c.stack_base_card_id] || COALESCE((SELECT sb.stack_chain FROM cards sb WHERE sb.id = c.stack_base_card_id), '{}'),
+                stack_restack_pending_at=NULL, stack_conflict_onto=NULL
+          WHERE c.id=$1`,
+        [p.cardId, p.onto.sha],
+      );
+    } else {
+      await exec(
+        tx,
+        `UPDATE cards SET stack_base_card_id=NULL, stack_base_sha=NULL, stack_chain='{}', stacked_at=NULL,
+                stack_restack_pending_at=NULL, stack_conflict_onto=NULL,
+                stack_verified_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE stack_verified_at END
+          WHERE id=$1`,
+        [p.cardId, p.treeSame, p.requestedAt],
+      );
+    }
+    if (p.recheck)
+      await mutateCard(tx, e, p.cardId, () =>
+        exec(
+          tx,
+          `UPDATE cards SET stage='build', status='queued', queued_at=$2, updated_at=$2, head_sha=$3,
+                  excluded_agent_ids='{}', review_approvals=0, build_evidence=NULL,
+                  finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
+                  claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                  claimed_at=NULL, lease_expires_at=NULL
+            WHERE id=$1`,
+          [p.cardId, e.createdAt, p.headTo],
+        ),
+      );
+  },
+
+  // Not a conflict (an untrusted base, a git failure): no update is out; the pass asks again after a back-off.
+  CardRestackFailed: async (tx, e) => {
+    const p = ev<'CardRestackFailed'>(e).payload;
+    if (p.backoff === false) {
+      await exec(tx, 'UPDATE cards SET stack_restack_pending_at=NULL WHERE id=$1', [p.cardId]);
+      return;
+    }
+    await exec(
+      tx,
+      `UPDATE cards SET stack_restack_pending_at=NULL,
+              retry_after = GREATEST(COALESCE(retry_after, $2::timestamptz), $2::timestamptz + interval '10 minutes')
+        WHERE id=$1`,
+      [p.cardId, e.createdAt],
+    );
   },
 
   StageCompleted: async (tx, e) => {
     const p = ev<'StageCompleted'>(e).payload;
+    // A merge review's approval: the resolved merge it read is the reviewed commit from now on.
+    if (p.reviewedSha)
+      await exec(tx, 'UPDATE cards SET reviewed_sha=$2 WHERE id=$1', [p.cardId, p.reviewedSha]);
     const card = await getCard(tx, p.cardId);
     const st = card
       ? await one<{ kind: string }>(
@@ -936,7 +1082,8 @@ export const cardProjectors: Record<string, Projector> = {
           [
             p.cardId,
             p.toStage,
-            p.toStage === 'qa_steps' ? 'queued' : 'waiting',
+            // the QA steps and a 'Review on GitHub' server stage are worked (queued); manual QA waits for the person
+            p.toStage === 'manual_qa' ? 'waiting' : 'queued',
             e.createdAt,
             p.workflowVersionId ?? null,
           ],
@@ -1069,6 +1216,31 @@ export const cardProjectors: Record<string, Projector> = {
     });
     if (p.decision === 'approved' && p.sha)
       await exec(tx, 'UPDATE cards SET owner_approved_sha=$2 WHERE id=$1', [p.cardId, p.sha]);
+    if (p.stageId === DESIGN_GATE_STAGE) {
+      // The design gate records who decided the design: Ada (deciding for the owner) or the owner.
+      const name = p.byAgentId
+        ? String((await one(tx, 'SELECT name FROM agents WHERE id=$1', [p.byAgentId]))?.name ?? 'Ada')
+        : 'the owner';
+      await designGateDecided(
+        tx,
+        e,
+        p.cardId,
+        p.decision,
+        p.byAgentId ? { role: 'ada', agentId: p.byAgentId, name } : { role: 'owner', userId: p.by, name },
+        p.note ?? null,
+      );
+      if (p.byAgentId) {
+        await designActivity(
+          tx,
+          e,
+          p.cardId,
+          sentBack ? 'Ada sent the design back' : 'Ada approved the design',
+          p.note ?? null,
+          { agentId: p.byAgentId },
+        );
+        return;
+      }
+    }
     await approvalActivity(
       tx,
       e,

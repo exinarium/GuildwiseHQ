@@ -148,7 +148,7 @@ describe('the one screen: choices model', () => {
     const text = renderScreen(c).join('\n');
     expect(text).not.toContain('DevOps helpers that may work');
     expect(text).not.toContain('Install scripts');
-    expect(editableKeys(c)).toEqual(['2', '3', '4', '6', '7', '8', '9', '10a', '10b']);
+    expect(editableKeys(c)).toEqual(['2', '3', '4', '6', '7', '9', '10a', '10b']);
   });
 });
 

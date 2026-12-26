@@ -5,6 +5,7 @@ import {
   type ForgeRepoList,
   ForgeRepoListSchema,
   type GitAccessMethod,
+  type GitHubAccessPayload,
   type GitSshPayload,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -171,6 +172,24 @@ export function usePrepareRelease(projectId: string) {
         setTimeout(() => qc.invalidateQueries({ queryKey: ['desk'] }), ms);
         setTimeout(() => qc.invalidateQueries({ queryKey: ['project', projectId] }), ms);
       }
+    },
+  });
+}
+
+/**
+ * GitHub (GWP-247): where the team may work and the default owner, changed on the workstation that holds the sign-in.
+ * The answer is its next report, so the Workstations list is refreshed a few times.
+ */
+export function useSetGitHubAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { workstationId: string } & GitHubAccessPayload) => {
+      const { workstationId, ...body } = v;
+      return post(`/workstations/${workstationId}/github-access`, body);
+    },
+    onSuccess: () => {
+      for (const ms of [1500, 4000, 8000])
+        setTimeout(() => qc.invalidateQueries({ queryKey: ['workstations'] }), ms);
     },
   });
 }

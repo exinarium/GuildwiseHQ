@@ -1,0 +1,73 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 16,
+  "extraFindingsAtOrAboveBlocking": 4,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-04",
+  "sample": 3,
+  "runId": "84d1515a-a0d3-434a-b200-f2470f9823d2",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: Leftover c"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "allocate gives leftover cents to the parts with the largest remainders: The right shares get the extra cent, but the ret"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "No part is more than one cent away from its exact share: Because the output is reordered, index i no longer matches weig"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

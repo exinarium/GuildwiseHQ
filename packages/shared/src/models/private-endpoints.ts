@@ -209,7 +209,7 @@ export function normalizePrivateEndpoints(
 }
 
 /** The comparison form of a host: an IPv6 literal in any notation becomes its eight groups, a name its lower case. */
-function hostKey(host: string): string {
+export function hostKey(host: string): string {
   const h = host.replace(/^\[|\]$/g, '').toLowerCase();
   const g = h.includes(':') ? ipv6Groups(h) : undefined;
   return g ? `[${g.map((x) => x.toString(16)).join(':')}]` : h;

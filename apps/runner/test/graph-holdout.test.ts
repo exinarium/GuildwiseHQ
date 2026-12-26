@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { type GraphScope, graphArmOf, graphHoldout } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
 import { GraphService } from '../src/graph/service.ts';
 import { makeGraphRepo } from './graph-fixtures.ts';
@@ -17,6 +18,7 @@ async function service() {
     vaults: { vault: () => ({ vaultId: 'v1', storage: 'local' }), dir: () => vaultDir } as never,
     findRepo: async () => ({ localPath: fx.repo }),
     version: 't',
+    indexLoader: inProcessIndexLoader,
   });
   await indexRepository({
     repoPath: fx.repo,
@@ -56,9 +58,9 @@ describe('the holdout arm of a card (design section 11)', () => {
       ['graph.path', { a: 'format', b: 'Ledger.add' }],
     ];
     for (const [m, p] of verbs) {
-      expect(svc.rpc(m, p, scope('off')), m).toMatchObject({ ok: false });
-      expect(svc.rpc(m, p, undefined), m).toMatchObject({ ok: false });
-      const on = svc.rpc(m, p, scope('on'));
+      expect(await svc.rpc(m, p, scope('off')), m).toMatchObject({ ok: false });
+      expect(await svc.rpc(m, p, undefined), m).toMatchObject({ ok: false });
+      const on = await svc.rpc(m, p, scope('on'));
       expect(on, m).toMatchObject({ ok: true });
       // names come from the repository: the answer is data, fenced, and cannot close its own fence
       const text = (on.result as { text: string }).text;
@@ -66,8 +68,8 @@ describe('the holdout arm of a card (design section 11)', () => {
       expect(text.endsWith('\n</untrusted-data>'), m).toBe(true);
       expect(text.split('</untrusted-data>').length - 1, m).toBe(1);
     }
-    expect(svc.briefSection(scope('off'), card)).toBeNull();
-    expect(svc.briefSection(undefined, card)).toBeNull();
-    expect(svc.briefSection(scope('on'), card)).toContain('## Graph context');
+    expect(await svc.briefSection(scope('off'), card)).toBeNull();
+    expect(await svc.briefSection(undefined, card)).toBeNull();
+    expect(await svc.briefSection(scope('on'), card)).toContain('## Graph context');
   });
 });

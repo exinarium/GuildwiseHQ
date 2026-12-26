@@ -4,6 +4,7 @@ import type {
   MergedChange,
   OpenChange,
   PostAsAppIdentity,
+  PrRepoVisibility,
   RepoRef,
 } from '@aom/shared';
 import type { Executor } from '../toolchain/exec.ts';
@@ -118,6 +119,8 @@ export interface CreateRepoInput {
  * Optional members are the capabilities the plain-git fallback lacks (`caps`).
  */
 export interface Forge {
+  /** GitHub only: a read-only API call for one repository, as text (GWP-385: Actions runs and job logs). */
+  apiGet?(fullName: string, path: string): Promise<string>;
   readonly kind: ForgeKind;
   readonly host: string;
   readonly caps: {
@@ -151,13 +154,28 @@ export interface Forge {
    * there were more. Absent: the git host is not supported for PR-only review yet.
    */
   listOpenChanges?(repo: RemoteRepo, limit: number): Promise<{ changes: OpenChange[]; complete: boolean }>;
+  /**
+   * The visibility of the repository as the git host reports it (read-only; PR-only review decides from it whether a
+   * fork pull request may be linked to a card). Null when it cannot be read.
+   */
+  repoVisibility?(repo: RemoteRepo): Promise<PrRepoVisibility | null>;
   /** The most recently merged pull requests, newest first, at most `limit` (read-only; the 20-PR replay). */
   listMergedChanges?(repo: RemoteRepo, limit: number): Promise<MergedChange[]>;
+  /** The head of a branch and the pull request it is the merge commit of (read-only); null when it cannot be read. */
+  branchHead?(repo: RemoteRepo, branch: string): Promise<{ headSha: string; mergedPr: number | null } | null>;
   /**
    * The head and base commits of an open pull request right now (read-only; reviewer runs). Absent: the git host is
    * not supported for reviews.
    */
   changeHeads?(repo: RemoteRepo, id: string): Promise<{ headSha: string; baseSha: string }>;
+  /**
+   * The description of a pull request and its first closing issue of the same repository (read-only; reviewer runs).
+   * Absent: the host cannot tell, and the reviewer reads both as not available.
+   */
+  changeIntent?(
+    repo: RemoteRepo,
+    id: string,
+  ): Promise<{ body: string; issue: { title: string; body: string } | null }>;
   /**
    * Sets a commit status with the size check status token (never the CLI login). Absent: not supported on this host.
    */

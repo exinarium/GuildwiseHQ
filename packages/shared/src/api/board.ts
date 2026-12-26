@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { DependencyWaitSchema } from '../cards/dependency-wait.ts';
 import { CardStatus, CardType, RiskTier } from '../cards/types.ts';
 import { Seniority } from '../roles/schema.ts';
 import { IsoTime } from './common.ts';
 import { DeskHoldAction } from './desk.ts';
+import { MergeCheckBriefSchema } from './merge-check.ts';
 
 /**
  * Could any agent ever take this card's current stage? `blocked`: nobody hired could (hire one); `waiting`: agents
@@ -12,12 +14,50 @@ export const WorkabilitySchema = z.object({
   ok: z.boolean(),
   level: z.enum(['blocked', 'waiting']).optional(),
   reason: z.string().optional(),
+  /** Refs of the unlanded cards an order holds this card for (a `blocked` verdict; it moves on its own when they land). */
+  waitsFor: z.array(z.string()).optional(),
+  /** On which dependencies the card waits, what it awaits from each and since when (a dependency hold only). */
+  dependencyWait: DependencyWaitSchema.optional(),
+  /** The card waits for a free test environment on its workstation (the limit is reached). */
+  envWait: z
+    .object({
+      since: IsoTime,
+      workstation: z.string(),
+      live: z.number().int(),
+      limit: z.number().int(),
+      holders: z.array(z.string()),
+    })
+    .optional(),
   /** What to hire to fix a `blocked` card: the HR board's Hire form is prefilled with it. */
   hire: z.object({ roleKey: z.string(), seniority: Seniority.optional() }).optional(),
   /** Set when the cause is a project setting (a working branch the runner rejected): the tab to open in project settings. */
   settings: z.enum(['repositories']).optional(),
 });
 export type Workability = z.infer<typeof WorkabilitySchema>;
+
+/**
+ * The shared wait shape: why a queued item waits (`shift_limit`: the workstation that would work it is at its shift
+ * limit) and since when. Used for a card's queued BA task and for a question routed to an agent.
+ */
+export const BaWaitSchema = z.object({ reason: z.literal('shift_limit'), since: IsoTime });
+export type BaWait = z.infer<typeof BaWaitSchema>;
+
+/** The phrase of a wait for a free shift: the same on the board, the card page, the DevOps panel and `aom question --wait`. */
+export const FREE_SHIFT_WAIT = 'waits for a free shift';
+/** "waits for a free shift since 14:05" (`clock`: the time already formatted for the reader). */
+export const freeShiftWaitSince = (clock: string): string => `${FREE_SHIFT_WAIT} since ${clock}`;
+/** Why a question routed to an agent waits (the board's Blocked notice detail). */
+export const FREE_SHIFT_WAIT_QUESTION_DETAIL =
+  'The question is with an agent whose workstation is at its shift limit. It starts when a shift is free there.';
+
+/** The wait to show, or null: only a `shift_limit` wait with a valid time counts. */
+export function freeShiftWaitOf(
+  w: { reason?: string | null; since?: string | null } | null | undefined,
+): BaWait | null {
+  if (!w || w.reason !== 'shift_limit' || !w.since) return null;
+  if (Number.isNaN(Date.parse(w.since))) return null;
+  return { reason: 'shift_limit', since: w.since };
+}
 
 /** Why a `blocked` card is blocked: the open desk item holding it (the question or approval waiting on a manager). */
 export const BlockedReasonSchema = z.object({
@@ -26,8 +66,27 @@ export const BlockedReasonSchema = z.object({
   title: z.string(),
   /** More items hold the card when above zero. */
   others: z.number().int().default(0),
+  /** The question is routed to an agent whose workstation is at its shift limit: it waits for a free shift. */
+  wait: BaWaitSchema.optional(),
 });
 export type BlockedReason = z.infer<typeof BlockedReasonSchema>;
+
+/** A queued build card the group's reservation holds for its builder: who, and what that builder works on. */
+export const GroupReservationSchema = z.object({
+  agentId: z.uuid(),
+  name: z.string(),
+  /** The card of the same group the builder is building; null when the builder is free (it is offered the card next). */
+  workingOn: z.object({ id: z.uuid(), ref: z.string() }).nullable(),
+  /** Free but its workstation is offline: the card waits until it is back, at most until `waitsUntil`. */
+  online: z.boolean(),
+  until: IsoTime,
+  /**
+   * The latest time the card waits for this holder: set while the holder is free and its workstation is offline (the
+   * offline grace ends then, or the reservation if that is sooner); null or absent otherwise.
+   */
+  waitsUntil: IsoTime.nullable().optional(),
+});
+export type GroupReservation = z.infer<typeof GroupReservationSchema>;
 
 /** An open repository hygiene finding on the card's repository (a conflict, failed auth, an unconfirmed branch, ...). */
 export const CardHygieneSchema = z.object({
@@ -88,10 +147,10 @@ export const BoardCardSchema = z.object({
     .optional(),
   /**
    * Why a `waiting` card waits: a bug it spawned, the manager's merge approval, a running merge, DevOps, or the child
-   * card of its sub-workflow step.
+   * card of its sub-workflow step, or the merge check queue (`merge_check`).
    */
   waitingFor: z
-    .enum(['bug', 'approval', 'finalizing', 'devops', 'subworkflow', 'qa', 'approval_step'])
+    .enum(['bug', 'approval', 'finalizing', 'merge_check', 'devops', 'subworkflow', 'qa', 'approval_step'])
     .nullable()
     .optional(),
   /** An approval step: who the card waits for (absent outside approval steps). */
@@ -124,6 +183,10 @@ export const BoardCardSchema = z.object({
   designHeld: z.object({ waitingFor: z.array(z.string()) }).optional(),
   /** Present on a `blocked` card: the reason, so the card can say it. */
   blockedReason: BlockedReasonSchema.nullable().optional(),
+  /** Present on a queued build card a group reservation holds for its builder (absent when nothing holds it). */
+  groupReservation: GroupReservationSchema.optional(),
+  /** Present on a card whose queued BA task waits for a free shift (every BA's workstation is at its limit), and since when. */
+  baWait: BaWaitSchema.optional(),
   /** Open Desk items waiting on the viewer that hold this card, in Desk order. The server always sends it (empty when none). */
   waitingOnYou: z.array(WaitingOnYouSchema).optional(),
   /** Open hygiene findings on this card's repository (absent when none). */
@@ -137,6 +200,8 @@ export const BoardCardSchema = z.object({
     .object({ id: z.uuid(), ref: z.string(), assignment: z.enum(['proposed', 'confirmed']) })
     .nullable()
     .optional(),
+  /** The card's latest merge check (absent when the card never entered the merge queue). */
+  mergeCheck: MergeCheckBriefSchema.optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 

@@ -15,7 +15,7 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { EnvEnsurePayload } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   binTrustCode,
   depsBoxPlan,
@@ -55,6 +55,25 @@ import { installerExecutor, stepRefusal } from '../src/toolchain/user-install.ts
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
+
+// Pins are written by the owner at the terminal: running inside an agent shift (AOM_SHIFT_*) must not change the result.
+const shiftEnv = ['AOM_SHIFT_TOKEN', 'AOM_SHIFT_ID'] as const;
+let savedShiftEnv: Partial<Record<(typeof shiftEnv)[number], string>> = {};
+beforeEach(() => {
+  savedShiftEnv = {};
+  for (const k of shiftEnv) {
+    const v = process.env[k];
+    if (v !== undefined) savedShiftEnv[k] = v;
+    delete process.env[k];
+  }
+});
+afterEach(() => {
+  for (const k of shiftEnv) {
+    const v = savedShiftEnv[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
 
 /**
  * tool-pin-lib: the Guildwise tool folder is pinned as a whole (every file and link), links out of it are refused unless

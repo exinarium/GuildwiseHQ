@@ -1,0 +1,8 @@
+I found no defects in this change, but my check was limited. The shell sandbox failed on every command, and I couldn't list the source tree. I read the diff and `src/accounts/permissions.ts`, but I never opened the order handlers.
+
+The viewer role now gets `orders:list` and `orders:read`, and still can't refund or export. `requireShopAccess` still limits viewers to their own shop. The new tests cover the allowed actions, the denied `exports:read`, and a viewer from another shop getting a 403.
+
+I couldn't check whether order responses include fields that viewers shouldn't see, such as customer contact details or payment data. Someone should look at that before merging.
+
+===REVIEW-JSON===
+{"summary": "Grants the viewer role orders:list and orders:read while keeping refunds and exports denied, with tests for the permission table and for shop scoping. I found no defects in the diff, but I couldn't inspect the order handlers' response contents.", "findings": []}

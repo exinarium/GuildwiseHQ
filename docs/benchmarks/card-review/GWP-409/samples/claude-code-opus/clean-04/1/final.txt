@@ -1,0 +1,17 @@
+I approved SHOP-957 with score 4 and rated the risk low. I read the code but did not build it or run the tests; for those I'm relying on the builder's evidence that `node --test test/*.test.ts` passed 39 of 39 on commit 31f37ed.
+
+The change adds one function, `saveInvoice`, in `src/storage/files.ts:36-42`. Nothing calls it yet, and no existing code was changed.
+
+**Acceptance criteria (all met):**
+- **File path:** invoices are written to `invoices/<shop>/invoice-000042.json`. The number is padded to six digits, and the path still goes through the existing `safeJoin` guard.
+- **Invoice number:** anything that is not a whole number of at least 1 is refused with a `RangeError`. This also catches NaN and Infinity.
+- **Shop id:** an id that isn't only lowercase letters, digits and hyphens is refused with a `ForbiddenError` before anything is written.
+
+**Tests:** they would catch a break. The two bad shop ids in the test (`../shop-b` and `shop-a/../../etc`) still land inside the base folder, so `safeJoin` alone would let them through. Only the new check stops them. The test also confirms that nothing was written after a refusal.
+
+**Things to watch when this is wired into a request handler (none block this card):**
+- A bad invoice number would come back as a 500 error rather than a 400, because the handlers don't map `RangeError` to a status.
+- A real shop id with capital letters or underscores would be refused. Every id in the code and tests looks like `shop-a`, but the real format isn't written down anywhere in the repo.
+- From invoice 1,000,000 on, the number has seven digits and those files no longer sort after `invoice-999999.json`.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-957.json` and `risk-SHOP-957.md`.

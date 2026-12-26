@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkGuideLinks, renderCodeBlock } from './guide-meta.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MD = path.join(here, '..', 'USER-GUIDE.md');
@@ -118,6 +119,19 @@ while (i < lines.length) {
     continue;
   }
   let m;
+  if ((m = /^```([A-Za-z0-9-]*)\s*$/.exec(l))) {
+    const start = i;
+    const code = [];
+    i++;
+    while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++]);
+    if (i >= lines.length) {
+      console.error(`unclosed code block that starts at line ${start + 1}`);
+      process.exit(1);
+    }
+    i++;
+    out.push(renderCodeBlock(m[1], code));
+    continue;
+  }
   if ((m = /^# (.*)$/.exec(l))) {
     title = m[1];
     i++;
@@ -193,7 +207,7 @@ while (i < lines.length) {
   // a paragraph: until a blank line or a block start
   const para = [l];
   i++;
-  while (i < lines.length && lines[i].trim() !== '' && !/^(#|>|\||- |\d+\. |!\[|<!--)/.test(lines[i])) {
+  while (i < lines.length && lines[i].trim() !== '' && !/^(#|>|\||- |\d+\. |!\[|<!--|```)/.test(lines[i])) {
     para.push(lines[i]);
     i++;
   }
@@ -250,6 +264,11 @@ const missing = [...html.matchAll(/src="assets\/([\w-]+\.jpg)"/g)]
 if (missing.length) {
   console.warn('MISSING images:', [...new Set(missing)].join(', '));
   process.exitCode = process.argv.includes('--allow-missing') ? 0 : 1;
+}
+const broken = checkGuideLinks(md, (f) => fs.existsSync(f), path.join(here, '..'));
+if (broken.length) {
+  console.error(`BROKEN links in USER-GUIDE.md:\n  ${broken.join('\n  ')}`);
+  process.exitCode = 1;
 }
 void title;
 void tagline;

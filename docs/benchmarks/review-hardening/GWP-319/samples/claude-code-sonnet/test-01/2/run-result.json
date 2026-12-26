@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "fa0af9efbd84f08dcb6faffa34f261f7fca2e02e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 8610,
+  "summary": "Adds a 50% cap on percentage discount codes in applyDiscount. The logic is fine, but the added test uses a 20% code, so it never reaches the cap.",
+  "findings": [
+    {
+      "path": "test/discounts.test.ts",
+      "line": 29,
+      "severity": "medium",
+      "title": "Cap test does not exercise the cap",
+      "body": "The 'caps percentage codes' test uses a 20% code, which is below MAX_PERCENT. It passes with or without the change. Add a case with a value above 50 (for example 80 on 1000 cents, expecting 500) and one at exactly 50, so the cap is actually covered.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/discounts.ts",
+      "line": 28,
+      "severity": "low",
+      "title": "Cap computed for fixed codes too",
+      "body": "`percent` is computed from `found.value` even when the kind is 'fixed'. It is unused in that case, so there is no bug, but it is misleading. Compute it only inside the percent branch. Also consider whether negative percent values should be clamped to 0.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 11,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 517,
+    "cacheReadTokens": 41286,
+    "cacheWriteTokens": 11457,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.055134600000000006
+  }
+}

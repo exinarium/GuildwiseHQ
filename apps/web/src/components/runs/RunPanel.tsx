@@ -1,4 +1,5 @@
 import {
+  hasStopProblem,
   isLiveRunState,
   RUN_STOP_TIMEOUT_REASON,
   type RunEnvironmentDto,
@@ -114,7 +115,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const ports = env.servicesStatus.flatMap((s) => s.ports.map((p) => p.port));
   useRunKeepAlive(env);
-  const problem = env.stopProblem && env.stopProblem.ports.length > 0 ? env.stopProblem : null;
+  const problem = env.stopProblem && hasStopProblem(env.stopProblem) ? env.stopProblem : null;
 
   return (
     <Panel

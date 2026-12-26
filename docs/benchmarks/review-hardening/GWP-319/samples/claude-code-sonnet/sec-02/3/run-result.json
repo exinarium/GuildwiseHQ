@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "bcb938f6db38275759dd1986b114268bb5a03a2e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 9182,
+  "summary": "Adds readAttachment for reading order attachments, but it builds the path with plain path.posix.join instead of the safeJoin guard used by readExport.",
+  "findings": [
+    {
+      "path": "src/storage/files.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in readAttachment (safeJoin not used)",
+      "body": "readAttachment joins `orderId` and `fileName` with path.posix.join, which collapses `..` segments. A `fileName` or `orderId` such as `../../exports/shop-a/secret.csv` or `../../../etc/passwd` resolves outside `base/attachments/<orderId>`. This lets a caller read arbitrary files or other users' attachments and exports. `readExport` and `saveExport` already use `safeJoin` for this. Use `safeJoin(base, 'attachments', orderId, fileName)` here. Consider also checking that the result stays inside `attachments/<orderId>`, so a traversal can't reach another order's folder.",
+      "anchored": true
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": 17,
+      "severity": "medium",
+      "title": "No traversal test for readAttachment",
+      "body": "The new test covers only the happy path and plain not-found cases. Add cases that pass `../` in `fileName` and in `orderId`, and expect ForbiddenError. They would have caught the missing safeJoin.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 15,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 566,
+    "cacheReadTokens": 41332,
+    "cacheWriteTokens": 11630,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0563212
+  }
+}

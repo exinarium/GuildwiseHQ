@@ -1,0 +1,2 @@
+===REVIEW-JSON===
+{"summary":"Adds `saveInvoice`, which validates the shop id against a strict pattern and the invoice number as a positive integer. It then writes to a path built through `safeJoin`. I found no defects: path traversal is blocked by the shop id check and `safeJoin`, and the tests cover the main cases.","findings":[]}

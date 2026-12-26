@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or other currency) it computes 0/0 and returns { cents: NaN }, which formatMoney renders as 'EUR NaN.NaN'. Add 'if (paid.length === 0) return money(0, currency);' and preferably build the result with money(...) so the whole-cents check applies. Add a test in test/sales.test.ts for averageOrderValue([], 'EUR') and for a list with only refunded / other-currency orders, both expecting { cents: 0, currency: 'EUR' }. The averaging and rounding for the non-empty case are correct and tested.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "A shop with no paid orders shows 0"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis SHOP-544 (Average order value)\n\n## Blast radius\n- New exported function `averageOrderValue` in `src/reports/sales.ts`; no other callers in the repo yet (grep). Existing `paidOrders` / `totalSales` unchanged.\n- Any future dashboard/API consumer receives the returned Money; a NaN there propagates into `formatMoney` and any JSON output (NaN serialises as `null`).\n\n## Failure scenarios\n- New shop / shop with only pending or refunded orders / orders in another currency: `paid.length === 0` -> `0 / 0 = NaN` -> `{ cents: NaN }`. Likelihood: certain for every new shop (the case the card names). Impact: dashboard shows `€NaN.NaN` instead of 0; violates AC2.\n- Result bypasses `money()` so the whole-cents invariant check is skipped; harmless today because Math.round gives an integer for finite input, but it is how the NaN slips through unchecked.\n- Rounding: Math.round rounds .5 up (1500.5 -> 1501), consistent with `multiply` in money.ts. Fine for positive amounts.\n\n## Verified (by reading)\n- Diff against base 2eca5d2: only sales.ts and sales.test.ts changed.\n- `totalSales(paid, currency)` re-filters an already-filtered list: idempotent, correct.\n- Test 'averages the paid orders' would fail if refunded orders were counted or rounding were floor.\n- No test for the empty / no-paid case; the existing suite passes despite the bug.\n\n## Unverified\n- Nothing material; the builder's test run (39/39) was not repeated, per role. No dashboard UI exists in this repo to inspect.\n\n## Mitigations\n- Guard: `if (paid.length === 0) return money(0, currency);` and build the result through `money()`.\n- Add a test: `averageOrderValue([], 'EUR')` and a list with only refunded/other-currency orders -> `{ cents: 0, currency: 'EUR' }`.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Shop owners want to see the average value of their paid orders next to total sales.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "averageOrderValue added next to totalSales in src/reports/sales.ts, filters paid orders in the given currency."
+          },
+          {
+            "kind": "requirement",
+            "text": "New shops have no orders yet and should see 0.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "With no paid orders paid.length is 0, so 0/0 = NaN and the function returns { cents: NaN }."
+          },
+          {
+            "kind": "acceptance",
+            "text": "averageOrderValue(orders, currency) is the total of paid orders divided by their number, rounded to whole cents",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Math.round(total.cents / paid.length) for a non-empty paid set; test covers 3001/2 -> 1501 and excludes refunded orders."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A shop with no paid orders shows 0",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Empty or no-paid input divides by zero and returns NaN cents (formatMoney renders it as '€NaN.NaN'); no test covers this case."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

@@ -54,6 +54,10 @@ export function registerSetupCommand(program: Command): void {
       'set the local permissions of this workstation (DevOps organizations, Docker, deploy approvals); writes only policy.json and prints the root steps for guildwise-admin',
     )
     .option('--yes', 'no questions: every step not given by a flag takes the safest value')
+    .option(
+      '--guided',
+      'the terminal installer: as --yes, but asks the one safety choice (Balanced or Strict) when there is a keyboard',
+    )
     .option('--runner-user <mode>', 'dedicated|current (Linux and macOS)')
     .option('--wsl-distro <mode>', 'dedicated|default (Windows installer only)')
     .option('--legacy <mode>', 'quarantine|remove (installer only)')

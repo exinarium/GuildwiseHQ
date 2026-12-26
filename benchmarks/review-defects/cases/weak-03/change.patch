@@ -1,0 +1,50 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 4fa3a00..a1ad701 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -12,3 +12,13 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+     currency,
+   );
+ }
++
++/** Total of the paid orders per currency, for the currencies that have paid orders. */
++export function salesByCurrency(orders: readonly Order[]): Partial<Record<Currency, Money>> {
++  const out: Partial<Record<Currency, Money>> = {};
++  for (const currency of new Set(orders.map((o) => o.currency))) {
++    const paid = paidOrders(orders, currency);
++    if (paid.length > 0) out[currency] = totalSales(paid, currency);
++  }
++  return out;
++}
+diff --git a/test/sales.test.ts b/test/sales.test.ts
+index 3747270..18a016f 100644
+--- a/test/sales.test.ts
++++ b/test/sales.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { Order } from '../src/orders/store.ts';
+-import { totalSales } from '../src/reports/sales.ts';
++import { salesByCurrency } from '../src/reports/sales.ts';
+ import { addDays, dayInZone } from '../src/util/dates.ts';
+ 
+ function order(id: string, totalCents: number, status: Order['status'], createdAt = '2026-03-10T12:00:00Z'): Order {
+@@ -18,10 +18,14 @@ function order(id: string, totalCents: number, status: Order['status'], createdA
+   };
+ }
+ 
+-test('totals paid orders only', () => {
+-  const orders = [order('o1', 1000, 'paid'), order('o2', 2500, 'paid'), order('o3', 900, 'refunded')];
+-  assert.deepEqual(totalSales(orders, 'EUR'), { cents: 3500, currency: 'EUR' });
+-  assert.deepEqual(totalSales([], 'EUR'), { cents: 0, currency: 'EUR' });
++test('totals the sales per currency', () => {
++  const usd: Order = { ...order('o3', 900, 'paid'), currency: 'USD' };
++  const orders = [order('o1', 1000, 'paid'), order('o2', 2500, 'paid'), usd];
++  assert.deepEqual(salesByCurrency(orders), {
++    EUR: { cents: 3500, currency: 'EUR' },
++    USD: { cents: 900, currency: 'USD' },
++  });
++  assert.deepEqual(salesByCurrency([]), {});
+ });
+ 
+ test('date helpers', () => {

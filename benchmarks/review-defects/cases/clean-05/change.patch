@@ -1,0 +1,43 @@
+diff --git a/src/orders/cart.ts b/src/orders/cart.ts
+index 4e9eb7b..ff5b7cb 100644
+--- a/src/orders/cart.ts
++++ b/src/orders/cart.ts
+@@ -31,6 +31,10 @@ export function addLine(cart: Cart, catalog: Catalog, sku: string, quantity: num
+   return { ok: true };
+ }
+ 
++export function cartItemCount(cart: Cart): number {
++  return cart.lines.reduce((acc, line) => acc + line.quantity, 0);
++}
++
+ export function cartTotal(cart: Cart, catalog: Catalog): Money {
+   let cents = 0;
+   for (const line of cart.lines) {
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index 5a8dd5c..a6fa526 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import { Catalog } from '../src/catalog/products.ts';
+-import { addLine, cartTotal, createCart } from '../src/orders/cart.ts';
++import { addLine, cartItemCount, cartTotal, createCart } from '../src/orders/cart.ts';
+ 
+ const catalog = new Catalog([
+   { sku: 'MUG-01', name: 'Blue mug', priceCents: 1250, currency: 'EUR', active: true },
+@@ -25,6 +25,14 @@ test('refuses inactive products, other currencies and bad quantities', () => {
+   assert.equal(cart.lines.length, 0);
+ });
+ 
++test('counts the items in the cart', () => {
++  const cart = createCart('EUR');
++  assert.equal(cartItemCount(cart), 0);
++  addLine(cart, catalog, 'MUG-01', 2);
++  addLine(cart, catalog, 'MUG-01', 1);
++  assert.equal(cartItemCount(cart), 3);
++});
++
+ test('totals the cart', () => {
+   const cart = createCart('EUR');
+   addLine(cart, catalog, 'MUG-01', 2);

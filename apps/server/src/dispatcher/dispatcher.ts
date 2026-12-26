@@ -1,10 +1,15 @@
 import { UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
+import { bootstrapPass } from '../bootstrap/pass.ts';
 import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
+import { rebuildRetryPass, stackCancelledPass } from '../commands/dependency-decisions.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
+import { stackPass } from '../commands/stack.ts';
+import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { testEnvironmentPass } from '../commands/test-environments.ts';
+import { consultChainPass } from '../consultations/chain.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { DISPATCH_LOCK_ID } from '../db/tx.ts';
@@ -14,10 +19,12 @@ import { platformPass } from '../platform-team/detectors.ts';
 import { orgCapPaused, type ProviderCapState } from '../provider-keys/caps.ts';
 import { releasePrepTaskPass } from '../release/docs-prep-tasks.ts';
 import { buildShiftStart } from '../runner-gateway/brief.ts';
-import { takesSlotSql } from '../runner-gateway/shift-limit.ts';
+import { dispatchShiftLimit, freshReportedShifts, takesSlotSql } from '../runner-gateway/shift-limit.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow, shiftRouteOf } from '../workstations/model-route.ts';
 import { accountForAgent, loadProjectAccounts, runtimeUsable, accountScope as scopeOf } from './accounts.ts';
 import { baTaskPass } from './ba-tasks.ts';
 import { testingPass } from './bottleneck.ts';
@@ -29,10 +36,14 @@ import {
   previousBuilderSql,
 } from './candidates.ts';
 import { type ClaimResult, claim } from './claim.ts';
+import { consultationPass } from './consultations.ts';
 import { devopsPass } from './devops.ts';
+import { EndpointLoad } from './endpoint-load.ts';
+import { orderGatePass } from './order-gate.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';
+import { reservedPass } from './waiting-work.ts';
 
 /** Events that make a dispatch pass worthwhile (docs/ARCHITECTURE.md section 9.1). */
 const TRIGGER_TYPES = new Set([
@@ -46,6 +57,7 @@ const TRIGGER_TYPES = new Set([
   'ReviewApproved',
   'TestPassed',
   'TestFailed',
+  'TestDeployReviewLapsed',
   'StageCompleted',
   'ChildCardResolved',
   'TestReworkRequested',
@@ -68,6 +80,13 @@ const TRIGGER_TYPES = new Set([
   'RebaseConflict',
   'InternalRefInHistory',
   'RequirementGapKeptOpen',
+  'DependencyRecheckDue',
+  'CardRestacked',
+  'CardRestackFailed',
+  'DependencyDecisionTaken',
+  'DependencyDecisionSuperseded',
+  'CardBranchRebuilt',
+  'DependencyDecisionReopened',
   'CardMovedByManager',
   'CardReopened',
   'CardFinalized',
@@ -75,6 +94,7 @@ const TRIGGER_TYPES = new Set([
   'QaSentBack',
   'DevOpsRequested',
   'DevOpsRequestRequeued',
+  'DevOpsRequestReopened',
   'DevOpsApprovalResolved',
   'DevOpsRequestCompleted',
   'FinalizeFailed',
@@ -204,7 +224,7 @@ export class Dispatcher {
     const onlineSince = new Date(now.getTime() - ONLINE_WINDOW_MS);
     const list = await rows(
       this.ctx.pool,
-      `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts,
+      `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts, ws.model_override AS ws_model_override,
               (SELECT count(*)::int FROM cards c WHERE c.claimed_by_agent_id = a.id AND c.claim_id IS NOT NULL) AS active
          FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
                  JOIN users wu ON wu.id = ws.user_id AND wu.status = 'active'
@@ -235,7 +255,9 @@ export class Dispatcher {
     // named account or the workstation's own key still runs.
     const capCache = new Map<string, ProviderCapState>();
     const out: FreeAgent[] = [];
-    for (const a of list) {
+    for (const own of list) {
+      // While the workstation's switch is on, the gates see the switch's runtime and model, never the agent's own (GWP-462).
+      const a = effectiveAgentRow(own as Row & { runtime: string; model: string });
       if (blocked.has(`${a.workstation_id}|${a.role_key}`)) continue;
       const capped = await orgCapPaused(this.ctx.pool, a as never, now, capCache);
       const rt = (
@@ -244,7 +266,7 @@ export class Dispatcher {
       // An expired login (Claude Code `/login`) or a hit model usage limit (backlog #73) pauses an account; the
       // workstation is offered work while any account of the runtime is usable (which account a card runs on is
       // decided per card: docs/design/claude-accounts.md).
-      if (!rt || !runtimeUsable(a.runtimes, a.runtime, now)) continue;
+      if (!rt || !runtimeUsable(a.runtimes, a.runtime, now, a.model)) continue;
       out.push({ row: a, caps: rt.capabilities, active: Number(a.active), capped });
     }
     return out;
@@ -252,12 +274,25 @@ export class Dispatcher {
 
   /**
    * Agent shifts that are not finished and take a slot, per workstation (`takesShiftSlot`: chats and the CEO shift are
-   * not counted, as on the runner and the Workstations page).
+   * not counted, as on the runner and the Workstations page). A shift the server already ended but the workstation's
+   * recent heartbeat still lists counts too: the runner holds its slot until its end-of-shift cleanup is done, and a
+   * shift offered in that window is refused as busy. Paired by workstation, so a runner only makes itself look fuller.
    */
-  private async shiftLoad(): Promise<Map<string, number>> {
+  private async shiftLoad(nowMs: number): Promise<Map<string, number>> {
+    const wsIds: string[] = [];
+    const shiftIds: string[] = [];
+    for (const conn of this.ctx.services.runners.all())
+      for (const id of freshReportedShifts(conn, nowMs)) {
+        wsIds.push(conn.workstationId);
+        shiftIds.push(id);
+      }
     const list = await rows<{ workstation_id: string; n: number }>(
       this.ctx.pool,
-      `SELECT workstation_id, count(*)::int AS n FROM shifts WHERE status <> 'ended' AND ${takesSlotSql()} GROUP BY workstation_id`,
+      `SELECT s.workstation_id, count(*)::int AS n FROM shifts s
+        WHERE ${takesSlotSql('s')}
+          AND (s.status <> 'ended' OR (s.workstation_id, s.id) IN (SELECT * FROM unnest($1::uuid[], $2::uuid[])))
+        GROUP BY s.workstation_id`,
+      [wsIds, shiftIds],
     );
     return new Map(list.map((r) => [r.workstation_id, r.n]));
   }
@@ -275,8 +310,19 @@ export class Dispatcher {
     const nowMs = this.ctx.clock.now().getTime();
     // Phases first: the requests, cards and tasks it creates are dispatched in this same pass.
     await this.safely('phase', () => phasePass(this.ctx), undefined);
+    // Build ahead: cards built on another card's branch follow that card's new head, or move onto the working branch.
+    await this.safely('stack', () => stackPass(this.ctx), 0);
+    await this.safely('stack-cancelled', () => stackCancelledPass(this.ctx), 0);
+    // A rebuild without a cancelled dependency's commit that the runner answered busy (once the shift ends) or did not
+    // answer in time is asked again.
+    await this.safely('dependency-rebuild', () => rebuildRetryPass(this.ctx), 0);
+    // 'Only the order' cards whose dependency landed after they were verified go back to be checked again with it.
+    await this.safely('order-gate', () => orderGatePass(this.ctx), 0);
+    await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);
     // The regression loop files its DevOps requests and reruns before the claims, so they are dispatched in this pass.
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);
+    // Every suite card gets its regression suite job (the runner runs the suite, the tester reads the results).
+    await this.safely('suite-jobs', () => suiteJobPass(this.ctx), undefined);
     const made: ClaimResult[] = [];
     const agents = await this.freeAgents();
     // The account each project names for the provider or runtime the agent spends (docs/design/claude-accounts.md, S-A): chosen
@@ -287,21 +333,54 @@ export class Dispatcher {
       accountForAgent(settings, projectId, row as never, at, capped);
     const accountScope = (row: Row, capped = false) => scopeOf(settings, row as never, at, capped);
     // Shifts each workstation runs now against the limit its owner set (backlog #76): a full workstation is not offered more.
-    const load = await this.shiftLoad();
-    // What the runner reports it enforces counts too, so a runner that would turn a shift away is not offered it.
-    const full = (workstationId: string): boolean => {
+    const load = await this.shiftLoad(nowMs);
+    // What the runner reports it enforces counts too, so a runner that would turn a shift away is not offered it. A
+    // runner that just answered busy is full until a heartbeat shows a free slot (or the hold runs out).
+    const slotsFull = (workstationId: string): boolean => {
       const conn = this.ctx.services.runners.get(workstationId);
       if (!conn) return false;
-      const limit = Math.min(conn.maxShifts, conn.enforcedMaxShifts ?? UNLIMITED_SHIFTS);
+      if (conn.busyUntil !== undefined && conn.busyUntil > nowMs) return true;
+      const limit = dispatchShiftLimit(conn);
       return limit < UNLIMITED_SHIFTS && (load.get(workstationId) ?? 0) >= limit;
     };
+    // Low disk: the runner starts no new shift until there is room again; the card stays queued. DevOps is exempt (the
+    // runner starts DevOps shifts on a low disk too), so it gets `slotsFull` only.
+    const full = (workstationId: string): boolean =>
+      this.ctx.services.runners.get(workstationId)?.disk?.hold === true || slotsFull(workstationId);
+    // Shifts on each local model endpoint against its limit (default 1): a single-slot server shared by several shifts thrashes its
+    // prompt cache. Cloud backends map to no endpoint. A held card is simply not claimed this pass: it stays queued.
+    const endpoints = await this.safely(
+      'endpoint-load',
+      () => EndpointLoad.load(this.ctx.pool),
+      EndpointLoad.empty(),
+    );
+    const identOf = (row: Row, override: unknown, accountKey: string) => ({
+      ...shiftRouteOf(row as never, override as { model: string; runtime?: string } | null, at),
+      accountKey,
+      orgId: row.org_id as string,
+    });
+    // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
+    // start counts, so the next pass sees it). An overflow claim takes a slot too.
+    const counted = <T extends { workstationId: string }>(started: T[]): void => {
+      for (const s of started) load.set(s.workstationId, (load.get(s.workstationId) ?? 0) + 1);
+    };
+    const cooling = (agentId: string) => (this.cooldown.get(agentId) ?? 0) > nowMs;
+    // Waiting work that waited too long (a BA task, a question, a DevOps request) gets one reserved shift per
+    // workstation before the cards claim the free slots (GWP-694). With nothing overdue it starts nothing.
+    await this.safely(
+      'reserved',
+      () => reservedPass(this.ctx, cooling, full, slotsFull, endpoints, counted),
+      0,
+    );
     for (const [cardId, p] of [...this.preferred]) {
       if (p.until < nowMs) {
         this.preferred.delete(cardId);
         continue;
       }
       const a = agents.find((x) => x.row.id === p.agentId);
-      const card = await one(this.ctx.pool, 'SELECT stage, status FROM cards WHERE id=$1', [cardId]);
+      const card = await one(this.ctx.pool, 'SELECT stage, status, model_override FROM cards WHERE id=$1', [
+        cardId,
+      ]);
       if (
         !a ||
         !card ||
@@ -314,6 +393,8 @@ export class Dispatcher {
       const pcard = await one(this.ctx.pool, 'SELECT project_id FROM cards WHERE id=$1', [cardId]);
       const acct = accountOf(a.row, pcard?.project_id, a.capped);
       if (!acct) continue;
+      const ident = identOf(a.row, card.model_override, acct.key);
+      if (endpoints.held(a.row.workstation_id, ident)) continue;
       const r = await claim(this.ctx, {
         cardId,
         agentId: a.row.id,
@@ -325,6 +406,7 @@ export class Dispatcher {
         made.push(r);
         a.active++;
         load.set(a.row.workstation_id, (load.get(a.row.workstation_id) ?? 0) + 1);
+        endpoints.add(a.row.workstation_id, ident);
       }
     }
     // The previous builder of a card back at a build stage is its preferred pick (a tie-breaker, not a reservation): an
@@ -341,7 +423,14 @@ export class Dispatcher {
           if (a.active >= a.row.capacity || this.skip(a.row, nowMs) || full(a.row.workstation_id))
             return null;
           const cands = await offers(a);
-          return cands.find((c) => accountOf(a.row, c.project_id, a.capped))?.id ?? null;
+          return (
+            cands.find((c) => {
+              const acct = accountOf(a.row, c.project_id, a.capped);
+              return (
+                !!acct && !endpoints.held(a.row.workstation_id, identOf(a.row, c.model_override, acct.key))
+              );
+            })?.id ?? null
+          );
         })();
         firstPicks.set(a.row.id, pick);
       }
@@ -361,6 +450,8 @@ export class Dispatcher {
       for (const c of cands) {
         const acct = accountOf(row, c.project_id, capped);
         if (!acct) continue;
+        const ident = identOf(row, c.model_override, acct.key);
+        if (endpoints.held(row.workstation_id, ident)) continue; // its local model endpoint is at its limit
         if (await yieldsTo(row.id, c)) continue; // its previous builder takes it later in this pass
         const r = await claim(this.ctx, {
           cardId: c.id,
@@ -371,6 +462,7 @@ export class Dispatcher {
         if (r) {
           made.push(r);
           load.set(row.workstation_id, (load.get(row.workstation_id) ?? 0) + 1);
+          endpoints.add(row.workstation_id, ident);
           firstPicks.clear(); // a claim changes what the others can take (workstation load, project limits)
           break;
         }
@@ -378,21 +470,29 @@ export class Dispatcher {
     }
     // Every sub-pass below is isolated: a throw in one is logged and the others (and `sendShiftStart` for the claims
     // already made above) still run. Without this a throw released claims that never got their `shift.start`.
-    made.push(
-      ...(await this.safely('overflow', () => this.overflowPass(agents, nowMs, full, accountOf), [])),
+    const overflow = await this.safely(
+      'overflow',
+      () => this.overflowPass(agents, nowMs, full, accountOf, endpoints),
+      [],
     );
-    // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
-    // start counts, so the next pass sees it).
-    const cooling = (agentId: string) => (this.cooldown.get(agentId) ?? 0) > nowMs;
-    const counted = <T extends { workstationId: string }>(started: T[]): void => {
-      for (const s of started) load.set(s.workstationId, (load.get(s.workstationId) ?? 0) + 1);
-    };
-    counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, full), []));
+    counted(overflow);
+    made.push(...overflow);
+    counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, slotsFull), []));
     await this.safely('blocked-questions', () => blockedQuestionPass(this.ctx), undefined);
-    counted(await this.safely('question', () => questionPass(this.ctx, cooling, full), []));
-    counted(await this.safely('ba-task', () => baTaskPass(this.ctx, cooling, full), []));
-    counted(await this.safely('release-prep-task', () => releasePrepTaskPass(this.ctx, cooling, full), []));
+    counted(await this.safely('question', () => questionPass(this.ctx, cooling, full, endpoints), []));
+    counted(await this.safely('ba-task', () => baTaskPass(this.ctx, cooling, full, endpoints), []));
+    counted(
+      await this.safely(
+        'release-prep-task',
+        () => releasePrepTaskPass(this.ctx, cooling, full, endpoints),
+        [],
+      ),
+    );
     await this.safely('ceo', () => ceoPass(this.ctx), undefined);
+    // Consultations run in their own reserved capacity: never given the build limit (`full`) and never counted.
+    // The chain's time limit per step: a colleague step nobody took up goes on to Ada, then the owner.
+    await this.safely('consultation-chain', () => consultChainPass(this.ctx), []);
+    await this.safely('consultation', () => consultationPass(this.ctx, cooling, endpoints), []);
     // Delivery: merge triggers that are due become deploy requests; deploys nobody collected expire (never throws).
     await deliveryPass(this.ctx).catch((err) => this.ctx.log.error({ err }, 'delivery pass failed'));
     // A CEO decision review the CEO never answered continues without it after the timeout.
@@ -424,10 +524,11 @@ export class Dispatcher {
     accountOf: (row: Row, projectId: string, capped?: boolean) => { key: string } | null = () => ({
       key: 'main',
     }),
+    endpoints: EndpointLoad = EndpointLoad.empty(),
   ): Promise<ClaimResult[]> {
     const late = await rows(
       this.ctx.pool,
-      `SELECT id, org_id, stage, project_id FROM cards WHERE status='queued' AND scheduled AND claim_id IS NULL AND queued_at < $1
+      `SELECT id, org_id, stage, project_id, model_override FROM cards WHERE status='queued' AND scheduled AND claim_id IS NULL AND queued_at < $1
         ORDER BY queued_at, created_at, number`,
       [new Date(nowMs - LATE_SCHEDULED_MS)],
     );
@@ -452,6 +553,12 @@ export class Dispatcher {
         if (!(await isCandidate(this.ctx.pool, agentView(a.row, a.caps), card.id, new Date(nowMs)))) continue;
         const acct = accountOf(a.row, card.project_id, a.capped);
         if (!acct) continue;
+        const ident = {
+          ...shiftRouteOf(a.row as never, card.model_override, new Date(nowMs)),
+          accountKey: acct.key,
+          orgId: a.row.org_id as string,
+        };
+        if (endpoints.held(a.row.workstation_id, ident)) continue;
         const r = await claim(this.ctx, {
           cardId: card.id,
           agentId: a.row.id,
@@ -461,6 +568,7 @@ export class Dispatcher {
         });
         if (r) {
           made.push(r);
+          endpoints.add(a.row.workstation_id, ident);
           break;
         }
       }
@@ -483,12 +591,7 @@ export class Dispatcher {
       ...(playbookGrants.length ? { playbookGrants } : {}),
       ...(delegation ? { delegation } : {}),
     };
-    const sent = this.ctx.services.runners.send(
-      c.workstationId,
-      'shift.start',
-      payload,
-      this.ctx.clock.now(),
-    );
+    const sent = await sendShiftStartMessage(this.ctx, c.workstationId, payload, this.ctx.clock.now());
     if (!sent)
       this.ctx.log.warn(
         { shiftId: c.shiftId, workstationId: c.workstationId },

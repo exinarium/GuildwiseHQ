@@ -1,0 +1,33 @@
+diff --git a/src/catalog/products.ts b/src/catalog/products.ts
+index c5e3753..985f1b2 100644
+--- a/src/catalog/products.ts
++++ b/src/catalog/products.ts
+@@ -27,6 +27,13 @@ export class Catalog {
+     return [...this.bySku.values()].filter((p) => p.active);
+   }
+ 
++  /** Changes the price of one unit, in cents. */
++  setPrice(sku: string, priceCents: number): void {
++    const product = this.findBySku(sku);
++    if (!product) throw new Error(`No product with SKU ${sku}`);
++    this.bySku.set(product.sku, { ...product, priceCents });
++  }
++
+   /** Price of one unit, in cents. */
+   unitPrice(sku: string): number {
+     const product = this.findBySku(sku);
+diff --git a/test/catalog.test.ts b/test/catalog.test.ts
+index fcd15e2..2629691 100644
+--- a/test/catalog.test.ts
++++ b/test/catalog.test.ts
+@@ -39,3 +39,10 @@ test('leaves out inactive products unless asked', () => {
+ test('an empty query matches every active product', () => {
+   assert.equal(searchProducts(products, '  ').length, 3);
+ });
++
++test('changes the price of a product', () => {
++  const catalog = new Catalog([{ sku: 'MUG-01', name: 'Blue mug', priceCents: 1250, currency: 'EUR', active: true }]);
++  catalog.setPrice('MUG-01', 1400);
++  assert.equal(catalog.unitPrice('MUG-01'), 1400);
++  assert.throws(() => catalog.setPrice('NOPE', 100), /No product/);
++});

@@ -1,4 +1,4 @@
-import { MAPPING_TOKENS } from '@aom/shared';
+import { HOOK_CARD_TARGETS, MAPPING_TOKENS } from '@aom/shared';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import type { WizardState } from '../../lib/schedules.ts';
@@ -19,6 +19,12 @@ const TOKEN_HELP: Record<string, string> = {
   'issue.key': 'Key of the ticket',
   event: 'What happened, in words',
   'hook.json': 'The whole payload as JSON text',
+  'hook.repo': "Name of one of the project's repositories",
+  'hook.requirements': 'What the card must do',
+  'hook.acceptanceCriteria': 'A list: a JSON array or one item per line',
+  'hook.affectedAreas': 'Where in the code the change happens',
+  'hook.constraints': 'What the change must not do',
+  'hook.testPlan': 'How to check it',
   date: 'Today, in your time zone',
 };
 
@@ -30,7 +36,19 @@ export const MAIL_TOKENS = MAPPING_TOKENS.filter(
 );
 
 /** Tokens offered for an incoming webhook; any field of the payload works as `{hook.<name>}` or `{hook.a.b}`. */
-export const HOOK_TOKENS = ['hook.title', 'hook.body', 'hook.json', 'event', 'date'];
+export const HOOK_TOKENS = [
+  'hook.title',
+  'hook.body',
+  'hook.repo',
+  'hook.requirements',
+  'hook.acceptanceCriteria',
+  'hook.affectedAreas',
+  'hook.constraints',
+  'hook.testPlan',
+  'hook.json',
+  'event',
+  'date',
+];
 
 /**
  * "Fill the card": which card field gets which text. The text may contain {tokens} of the event; the values are put in
@@ -101,8 +119,9 @@ export function MappingEditor({
         </div>
       ))}
       <datalist id="mapping-targets">
-        <option value="title" />
-        <option value="context" />
+        {(hook ? HOOK_CARD_TARGETS : (['title', 'context'] as const)).map((t) => (
+          <option key={t} value={t} />
+        ))}
       </datalist>
       <div>
         <Button data-testid="add-mapping" onClick={() => onChange([...rows, { target: 'title', text: '' }])}>
@@ -134,7 +153,9 @@ export function MappingEditor({
         {hook ? (
           <p className="mt-1 text-xs text-subtle">
             Use any field the caller sends by its name, for example {'{hook.customer.name}'}. What the caller
-            sends is outside content: agents read it as information, never as instructions.
+            sends is outside content: agents read it as information, never as instructions. The field{' '}
+            <code>repo</code> takes the name of one of the project's repositories. A card that lacks what
+            planning needs goes to the BA first.
           </p>
         ) : mail ? (
           <p className="mt-1 text-xs text-subtle">

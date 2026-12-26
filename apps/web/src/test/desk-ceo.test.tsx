@@ -256,6 +256,144 @@ describe('the desk: the CEO daily report', () => {
     await waitFor(() => expect(calls.some((c) => c.url === `/api/ceo/actions/${U(41)}/undo`)).toBe(true));
   });
 
+  it('says nothing was decided for the owner when the section is empty', () => {
+    stubApi('owner', [ceoStatusRoute]);
+    show(report);
+    expect(screen.getByTestId('ceo-report-decided')).toHaveTextContent('Decided for you');
+    expect(screen.getByTestId('ceo-report-decided')).toHaveTextContent('decided nothing for you yesterday.');
+  });
+
+  it('lists what Ada did with links to the card, the DevOps request and the Desk item, the reason and Left for you', () => {
+    stubApi('owner', [ceoStatusRoute]);
+    const entry = (over: Record<string, unknown>) => ({
+      key: String(over.key),
+      kind: 'stuck' as const,
+      at: '2026-10-13T08:00:00.000Z',
+      saw: 'something',
+      did: 'something done.',
+      outcome: 'acted' as const,
+      ...over,
+    });
+    show({
+      ...report,
+      ceoReport: {
+        ...report.ceoReport!,
+        operator: [
+          entry({
+            key: 'stuck:1',
+            saw: 'TOY-1 had been claimed for over 2 hours with no activity',
+            did: 'TOY-1 is back in the queue.',
+            why: 'The card had no activity for 2 hours.',
+            link: { kind: 'card', id: U(1), label: 'TOY-1' },
+          }),
+          entry({
+            key: 'env:1',
+            kind: 'environment',
+            saw: 'an environment problem was reported: the test database cannot start',
+            did: 'Sent it to DevOps (request 3f2a91c0).',
+            link: { kind: 'devops', id: U(2), label: 'DevOps request 3f2a91c0' },
+          }),
+          entry({
+            key: 'pin:1',
+            kind: 'pin_lag',
+            saw: 'a pin lags',
+            did: 'Left it for you.',
+            outcome: 'left_for_owner',
+            why: 'your switch is set to Ask me',
+            link: { kind: 'desk', id: U(3), label: 'Pin notice' },
+          }),
+          entry({ key: 'ci:1', kind: 'ci_red', link: { kind: 'ci', id: U(4), label: 'TOY CI' } }),
+        ],
+      },
+    });
+    const section = screen.getByTestId('ceo-report-operator');
+    expect(section).toHaveTextContent('What I did (4)');
+    const rows = within(section).getAllByTestId('ceo-report-operator-entry');
+    expect(rows[0]).toHaveTextContent('Saw: TOY-1 had been claimed');
+    expect(rows[0]).toHaveTextContent('Why: The card had no activity for 2 hours.');
+    expect(within(rows[0] as HTMLElement).getByRole('link', { name: 'TOY-1' })).toHaveAttribute(
+      'href',
+      '/cards/TOY-1',
+    );
+    expect(
+      within(rows[1] as HTMLElement).getByRole('link', { name: 'DevOps request 3f2a91c0' }),
+    ).toHaveAttribute('href', `/workstations?devopsRequest=${U(2)}`);
+    expect(rows[2]).toHaveTextContent('Left for you');
+    expect(within(rows[2] as HTMLElement).getByRole('link', { name: 'Pin notice' })).toHaveAttribute(
+      'href',
+      `/desk/${U(3)}`,
+    );
+    expect(rows[0]).not.toHaveTextContent('Left for you');
+    expect(within(rows[3] as HTMLElement).queryByRole('link')).toBeNull();
+    expect(rows[3]).toHaveTextContent('TOY CI');
+  });
+
+  it('says nothing needed Ada when the loop did nothing, and has no block on an older report', () => {
+    stubApi('owner', [ceoStatusRoute]);
+    const { unmount } = show({ ...report, ceoReport: { ...report.ceoReport!, operator: [] } });
+    expect(screen.getByTestId('ceo-report-operator')).toHaveTextContent(
+      'Nothing needed me since the last report.',
+    );
+    unmount();
+    show(report);
+    expect(screen.queryByTestId('ceo-report-operator')).toBeNull();
+  });
+
+  it('lists a decision with Correct this (recorded against the decision) and Show the change', async () => {
+    const decisionId = U(70);
+    const calls = stubApi('owner', [
+      ceoStatusRoute,
+      [
+        'POST /api/ceo/corrections',
+        () => ({ correctionId: U(80), memoryId: U(81), message: 'Noted', remedyResult: null }),
+      ],
+    ]);
+    show({
+      ...report,
+      ceoReport: {
+        ...report.ceoReport!,
+        decidedForYou: [
+          {
+            decisionId,
+            at: '2026-10-13T08:00:00.000Z',
+            what: 'Cancelled TOY-9',
+            why: 'It was a duplicate',
+            basis: 'go_with_recommendations',
+            level: 'hands_off',
+            reversible: true,
+            actionId: null,
+            undoable: false,
+            undone: false,
+            corrected: false,
+            subject: { kind: 'card', id: U(9), label: 'TOY-9', cardRef: 'TOY-9' },
+            change: null,
+            instead: [],
+          },
+        ],
+      },
+    });
+    const section = screen.getByTestId('ceo-report-decided');
+    expect(section).toHaveTextContent('Cancelled TOY-9');
+    expect(section).toHaveTextContent('It was a duplicate');
+    expect(section).toHaveTextContent('Go with your recommendations');
+    expect(within(section).getByTestId(`report-decided-change-${decisionId}`)).toHaveAttribute(
+      'href',
+      '/cards/TOY-9',
+    );
+    await userEvent.click(await within(section).findByRole('button', { name: 'Correct this' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('What should I have done?'), 'Keep duplicates open');
+    await userEvent.click(within(dialog).getByTestId('correct-submit'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/ceo/corrections')?.body).toEqual({
+        text: 'Keep duplicates open',
+        makeRule: true,
+        involvementDecisionId: decisionId,
+        remedy: 'none',
+      }),
+    );
+  });
+
   it('treats a CEO notice as an ordinary heads-up', () => {
     stubApi('owner', [ceoStatusRoute]);
     show(deskItem({ kind: 'alert', subkind: 'ceo_notice', title: 'Budget at 80%', options: [] }));

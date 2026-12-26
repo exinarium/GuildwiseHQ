@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { pool, q } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/roles-and-workflows.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -139,7 +139,7 @@ test('record the roles-and-workflows video', async ({ browser }) => {
   const { page, narrate, chapter, finish } = await startRecording(prepared, browser, api);
 
   // ---- the walk-through ----------------------------------------------------------------------------------------------
-  const nav = page.locator('[data-tour="nav-org"]');
+  const nav = page.getByTestId('nav-settings');
   await page.goto('/p/SHOP/board');
   await expect(nav).toBeVisible();
   await narrate('intro-1');
@@ -147,7 +147,7 @@ test('record the roles-and-workflows video', async ({ browser }) => {
   const tab = (name: string) => page.getByRole('tab', { name, exact: true });
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, nav);
+    await openFromSettings(page, 'org');
     await expect(page.getByTestId('role-copywriter')).toBeVisible();
     await pause(1500);
   });

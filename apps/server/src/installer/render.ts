@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseMinisignPublicKey } from '@aom/shared';
+import { GH_CLI_PIN, GH_PLATFORMS, type GhPin, isPinnedDigest, parseMinisignPublicKey } from '@aom/shared';
 import { BRAND_NAME } from './brand.ts';
+import { type OfficeNodePins, usableOfficeNode } from './office-node.ts';
 
 /**
  * The workstation installers.
@@ -40,6 +41,22 @@ export interface InstallerParams {
    * `AOM_RUNNER_RELEASE_PUBKEY`); null or anything that is not a public key line: none. Public data, never a secret.
    */
   releasePubkey?: string | null;
+  /** GitHub's command-line tool the scripts install into the runner's own folder; default: the shared pin. */
+  gh?: GhPin;
+}
+
+/** `GH_VERSION` and, per platform, the pinned file and its sha256 (empty while not pinned: the step then skips it). */
+function ghLines(pin: GhPin): string[] {
+  const lines = [`GH_VERSION=${shq(pin.version)}`];
+  for (const k of GH_PLATFORMS) {
+    const f = pin.files[k];
+    const v = k.toUpperCase().replace('-', '_');
+    lines.push(
+      `GH_FILE_${v}=${shq(f.file)}`,
+      `GH_SHA256_${v}=${shq(isPinnedDigest(f.sha256) ? f.sha256 : '')}`,
+    );
+  }
+  return lines;
 }
 
 /** The release key as the scripts carry it: a valid minisign public key line, or empty. */
@@ -132,6 +149,7 @@ function bashHeader(os: string, p: InstallerParams): string {
     `EXPERT_MODE=${p.expertMode ? '1' : '0'}`,
     `REQUIRE_SIGNED_RUNNERS=${p.requireSignedRunners ? '1' : '0'}`,
     `RELEASE_PUBKEY=${shq(pubkeyLine(p.releasePubkey))}`,
+    ...ghLines(p.gh ?? GH_CLI_PIN),
     'CURRENT_STEP=installer',
     'DOCTOR_FAILED=0',
     '',
@@ -148,6 +166,11 @@ export interface WindowsParams extends InstallerParams {
   scriptUrl: string;
   /** URL of the Linux installer the script runs inside Ubuntu. */
   linuxScriptUrl: string;
+  /**
+   * Office work only (no WSL): the pinned Node zip per CPU. Absent or null for a CPU: the option is listed as not available
+   * on this server yet.
+   */
+  officeNode?: OfficeNodePins | null;
 }
 
 export function renderPowerShell(p: WindowsParams): string {
@@ -160,8 +183,40 @@ export function renderPowerShell(p: WindowsParams): string {
     `$LinuxScriptUrl = ${psq(p.linuxScriptUrl)}`,
     `$DefaultName = ${psq(cleanName(p.workstationName))}`,
     `$RequireSignedRunners = ${p.requireSignedRunners ? '$true' : '$false'}`,
+    // office work only: the native runner pairs with this code and checks the release manifest with this key
+    `$PairingCode = ${psq(p.pairingCode)}`,
+    `$ReleasePubkey = ${psq(pubkeyLine(p.releasePubkey))}`,
+    ...(['x64', 'arm64'] as const).flatMap((arch) => {
+      const pin = usableOfficeNode(p.officeNode?.[arch]);
+      const Arch = arch === 'x64' ? 'X64' : 'Arm64';
+      return [
+        `$OfficeNode${Arch}Url = ${psq(pin?.url ?? '')}`,
+        `$OfficeNode${Arch}Sha256 = ${psq(pin?.sha256 ?? '')}`,
+      ];
+    }),
     '',
   ].join('\n')}\n${template('windows.ps1')}`.replace(/\r?\n/g, '\r\n');
+}
+
+/** The two lines an expired, unknown or used install link shows. */
+export function linkFailedLines(origin: string): [string, string] {
+  return [
+    'This install link has expired or was already used.',
+    `Make a new one: ${origin}/workstations > Add a workstation, then run the new command.`,
+  ];
+}
+
+/**
+ * What an expired or unknown install link serves instead of a 404 (curl -f would print only "error 22" and bash would run
+ * nothing): a script that prints how to get a new link and stops before it changes anything. It holds no token, name or
+ * state, so it is safe to serve to anyone.
+ */
+export function renderLinkFailed(kind: 'bash' | 'powershell', origin: string): string {
+  const lines = linkFailedLines(origin);
+  if (kind === 'powershell')
+    // return, not exit: `irm | iex` runs in the person's own window, which exit would close
+    return `${[...lines.map((l) => `Write-Host ${psq(l)}`), 'return', ''].join('\r\n')}`;
+  return `${['#!/usr/bin/env bash', ...lines.map((l) => `printf '%s\\n' ${shq(l)} >&2`), 'exit 1', ''].join('\n')}`;
 }
 
 const WINDOWS_TLS12 = '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12';

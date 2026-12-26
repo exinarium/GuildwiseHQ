@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   type ChecklistItem,
   type CompletionAction,
@@ -10,10 +10,17 @@ import {
   type FinalizeExecutePayload,
   type FinalizeResult,
   FinalizeResultSchema,
+  GAP_LIST_CHANGED,
+  GAP_LIST_UNCONFIRMED,
+  GAP_REASON_LABEL,
+  type GapReasonClass,
+  gapReasonText,
   getStage,
   guardsInternalRef,
   isLeanTeamWorkflow,
+  isNeverRan,
   isSafeGitRef,
+  isSecurityItem,
   missingRequired,
   normaliseItemText,
   ownerApprovalSwitchesOf,
@@ -29,18 +36,25 @@ import {
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { involvementLevelOf, involvementSwitch } from '../ceo/involvement.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { dependencyRefs, orderGate } from '../dispatcher/dependencies.ts';
 import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { annotatedGapItems } from './agent-test-runs.ts';
 import { addBacklogItemIn } from './backlog.ts';
 import { loadManageable } from './cards.ts';
 import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { excludedCommits } from './dependency-decisions.ts';
+import { enqueueHousekeepingAfterFinalize } from './housekeeping.ts';
+import { assertNotLocalProject } from './local-repo.ts';
+import { advanceLanes, armLaneEvents, mergeCheckRoute, queuedEvents } from './merge-check-queue.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
@@ -48,6 +62,7 @@ import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
+import { landingBinding, landingCheck, landingLapseEvents, unboundLandingText } from './verdict-binding.ts';
 
 /** A large-tier merge, the kind that waits for the manager unless the owner's project setting lets it through. */
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
@@ -60,7 +75,7 @@ export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean
 export const isHighRiskMerge = (card: Row, action: StoredCompletionAction): boolean =>
   action === 'merge' && isHighRisk(card);
 
-export type MergeGate = 'none' | 'approval' | 'waived' | 'waived_high_risk';
+export type MergeGate = 'none' | 'approval' | 'waived' | 'waived_high_risk' | 'waived_involvement';
 
 /**
  * Does finalizing `card` with `action` wait for the manager's desk approval? `waived`: it is a large merge but the
@@ -89,20 +104,35 @@ export async function mergeGate(
     [card.project_id],
   );
   const sw = ownerApprovalSwitchesOf(p ?? {});
-  if (high && sw.highRisk) return 'approval';
-  if (large && sw.large) return 'approval';
+  // The owner's involvement level (GW2-07): Ada and the team merge reviewed work without asking. A high-risk merge is
+  // waived by the sensitive-code switch, a large one by the level (Hands-off and Check-ins); both need an active CEO.
+  // Each approval the project asks for is handed over by its own rule: a card both large and high-risk needs both, and at
+  // Hands-on the large-merge approval stays the owner's whatever the sensitive-code switch says.
+  const needHigh = high && sw.highRisk;
+  const needLarge = large && sw.large;
+  if (needHigh && (await involvementSwitch(db, card.org_id, 'sensitive_code')) !== 'ada') return 'approval';
+  if (needLarge && (await involvementLevelOf(db, card.org_id)) === 'hands_on') return 'approval';
+  if (needHigh || needLarge) return 'waived_involvement';
   return high ? 'waived_high_risk' : 'waived';
 }
 
 /** Which project switch a gate's waiver comes from (null: no waiver). */
-export const gateWaiver = (g: MergeGate): 'large' | 'high_risk' | null =>
-  g === 'waived' ? 'large' : g === 'waived_high_risk' ? 'high_risk' : null;
+export const gateWaiver = (g: MergeGate): 'large' | 'high_risk' | 'involvement' | null =>
+  g === 'waived'
+    ? 'large'
+    : g === 'waived_high_risk'
+      ? 'high_risk'
+      : g === 'waived_involvement'
+        ? 'involvement'
+        : null;
 
 /** The thread text of a merge that skipped the desk approval. */
-export const waiverText = (w: 'large' | 'high_risk'): string =>
-  w === 'high_risk'
-    ? 'merged without owner approval: the project turned off owner approval for high-risk cards'
-    : 'merged without manager approval (project setting)';
+export const waiverText = (w: 'large' | 'high_risk' | 'involvement'): string =>
+  w === 'involvement'
+    ? 'merged without asking you: your involvement level lets Ada and the team merge reviewed work'
+    : w === 'high_risk'
+      ? 'merged without owner approval: the project turned off owner approval for high-risk cards'
+      : 'merged without manager approval (project setting)';
 
 /** Is an agent that worked on the card (built or last touched it) gated on the `merge_push` class? */
 export async function builderGatedForLanding(db: Queryable, card: Row): Promise<boolean> {
@@ -211,8 +241,67 @@ export function finalizeNaming(
   };
 }
 
+/**
+ * Why the card may not land now because of its order (null when it may): a dependency of any kind that has not landed,
+ * or a dependency that landed after the card was verified ahead of it (it is checked again with that code first).
+ */
+export async function orderGateRefusal(
+  db: Queryable,
+  card: Row,
+): Promise<{
+  code: 'dependency_decision_open' | 'stacked_unlanded' | 'waits_for_dependency' | 'dependency_recheck_due';
+  message: string;
+} | null> {
+  const g = await orderGate(db, card as { id: string });
+  if (g.decisions.length)
+    return {
+      code: 'dependency_decision_open',
+      message: `${card.ref} waits for a decision on cancelled ${g.decisions.map((d) => d.cancelledRef).join(', ')}${
+        g.decisions.some((d) => d.state === 'rebuild_pending')
+          ? ' (its branch is being rebuilt without that code)'
+          : ''
+      }: it does not merge until then`,
+    };
+  if (g.stackedOn)
+    return {
+      code: 'stacked_unlanded',
+      message: `${card.ref} is built on ${g.stackedOn.ref}'s branch: it is moved onto the working branch and checked again after ${g.stackedOn.ref} has landed, and only then merged`,
+    };
+  if (g.waitingFor.length)
+    return {
+      code: 'waits_for_dependency',
+      message: `${card.ref} waits for ${dependencyRefs(g.waitingFor)} to land before it merges`,
+    };
+  if (g.recheck.length)
+    return {
+      code: 'dependency_recheck_due',
+      message: `${dependencyRefs(g.recheck)} landed after ${card.ref} was reviewed: ${card.ref} is checked again with that code before it merges`,
+    };
+  return null;
+}
+
 /** `finalize.execute` for the card's home workstation (the runner executes the completion action; no agent). */
-export async function queueExecute(tx: Tx, card: Row, action: CompletionAction): Promise<string> {
+export async function queueExecute(
+  tx: Tx,
+  card: Row,
+  action: CompletionAction,
+  opts: { expectedSha?: string | undefined } = {},
+): Promise<string> {
+  const payload = await finalizePayload(tx, card, action, opts);
+  await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
+  return card.home_workstation_id;
+}
+
+/** What the runner needs to land the card (`finalize.execute`, or one card of a merge-check landing). */
+export async function finalizePayload(
+  tx: Tx,
+  card: Row,
+  action: CompletionAction,
+  opts: { expectedSha?: string | undefined } = {},
+): Promise<FinalizeExecutePayload> {
+  // Every landing path comes here: a card never lands before a card it depends on, nor untested after it landed.
+  const held = await orderGateRefusal(tx, card);
+  if (held) throw conflict(held.code, held.message);
   if (!card.home_workstation_id || !card.repo_id || !card.branch_name)
     throw conflict('no_worktree', 'the card has no worktree on a workstation to finalize from');
   const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [card.repo_id])) as Row;
@@ -254,10 +343,17 @@ export async function queueExecute(tx: Tx, card: Row, action: CompletionAction):
     ...(repo.forge_kind ? { forge: repo.forge_kind } : {}),
     ...(await identityFieldsFor(tx, project.id, card.home_workstation_id)),
     // lean team: the runner lands only the commit that was reviewed (and approved).
-    ...(card.head_sha && card.build_evidence ? { expectedSha: card.head_sha as string } : {}),
+    // A passkey approval is for one commit: the runner lands that one and no other.
+    ...(opts.expectedSha
+      ? { expectedSha: opts.expectedSha }
+      : card.head_sha && card.build_evidence
+        ? { expectedSha: card.head_sha as string }
+        : {}),
   };
-  await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
-  return card.home_workstation_id;
+  // A cancelled card's commit the branch was built on: the runner refuses to land a branch that still carries it.
+  const excluded = await excludedCommits(tx, card.id);
+  if (excluded.length) payload.excludedCommits = excluded;
+  return payload;
 }
 
 /**
@@ -374,9 +470,33 @@ function requirementGapBody(ref: string, missing: ChecklistItem[]): string {
   ].join('\n');
 }
 
-/** Identity of a missing list, to tell whether an open Desk item still asks about the same items. */
-function gapKey(missing: ChecklistItem[]): string {
-  return JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
+/**
+ * Identity of a missing list, to tell whether an open Desk item still asks about the same items: a gap added, removed,
+ * reordered or reworded gives another key. Computed from the stored list, never stored itself; short enough for a URL
+ * or a CLI flag. "Finish anyway" and the CEO's finish with a gap send the key of the list they decided on.
+ */
+export function gapListKey(missing: readonly ChecklistItem[]): string {
+  const id = JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
+  return createHash('sha256').update(id).digest('hex').slice(0, 24);
+}
+
+/** The missing list a requirement-gap Desk item asks about. */
+export const gapListOf = (item: Row): ChecklistItem[] =>
+  ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+
+/**
+ * When the item's gap list was last set: its creation, or the last rewrite (`DeskItemUpdated`, which only the
+ * requirement-gap rewrite emits for this item). Never `updated_at`, which an annotation or an escalation also moves.
+ */
+export async function gapListedAt(db: Queryable, item: Row): Promise<Date> {
+  const created = new Date(item.created_at as string | Date);
+  const last = await one(
+    db,
+    `SELECT max(created_at) AS at FROM events WHERE stream_id=$1 AND type='DeskItemUpdated'`,
+    [streamId.desk(item.id as string)],
+  );
+  const at = last?.at ? new Date(last.at as string | Date) : null;
+  return at && at > created ? at : created;
 }
 
 /**
@@ -391,8 +511,11 @@ export async function requirementGapEvents(
   who: { requestedBy: string; actor: AppendInput['actor']; via: 'ba' | 'manager' },
 ): Promise<{ deskItemId: string; events: AppendInput[] }> {
   const scope = projectScope(card.org_id, card.project_id);
-  const title = requirementGapTitle(card.ref, missing);
-  const body = requirementGapBody(card.ref, missing);
+  // "Would finish without" never names a test the test service can run: only the title and body are marked, the
+  // stored items (what "Finish anyway" files) stay as they are.
+  const shown = await annotatedGapItems(tx, card, missing);
+  const title = requirementGapTitle(card.ref, shown);
+  const body = requirementGapBody(card.ref, shown);
   const open = await one(
     tx,
     `SELECT id, data FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open' ORDER BY created_at LIMIT 1`,
@@ -402,8 +525,7 @@ export async function requirementGapEvents(
     // Re-hold the card on the item that is still open (the manager may have moved it meanwhile): no second item. When
     // the missing items changed (a rework, a new checklist), the item is rewritten first: the owner decides on the
     // current list, and "Finish anyway" files and agrees to exactly that list.
-    const before = ((open.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
-    const changed = gapKey(before) !== gapKey(missing);
+    const changed = gapListKey(gapListOf(open)) !== gapListKey(missing);
     return {
       deskItemId: open.id as string,
       events: [
@@ -508,9 +630,10 @@ export async function finalizeTail(
   card: Row,
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; by: string },
-  text: (waiver: 'large' | 'high_risk' | null) => string,
+  text: (waiver: 'large' | 'high_risk' | 'involvement' | null) => string,
+  opts: { expectedSha?: string | undefined; now: Date },
 ): Promise<{
-  state: 'awaiting_approval' | 'running';
+  state: 'awaiting_approval' | 'running' | 'checking';
   deskItemId: string | null;
   events: AppendInput[];
   workstationId?: string;
@@ -527,7 +650,37 @@ export async function finalizeTail(
     });
     return { state: 'awaiting_approval', deskItemId: approval.deskItemId, events: approval.events };
   }
-  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action);
+  const involvement = waiver === 'involvement' ? [await involvementMergeDecision(tx, card, action)] : [];
+  // The merge check: the card waits in the queue of its working branch and lands only when the check is green.
+  const route = await mergeCheckRoute(tx, card, action);
+  if (route.mode === 'queue' && route.lane)
+    return {
+      state: 'checking',
+      deskItemId: null,
+      events: [
+        ...(await queuedEvents(
+          tx,
+          card,
+          action,
+          route.lane,
+          {
+            requestedBy: who.requestedBy,
+            actor: who.actor,
+            waiver,
+            text: text(waiver),
+            expectedSha: opts.expectedSha,
+          },
+          opts.now,
+        )),
+        ...involvement,
+      ],
+    };
+  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, {
+    expectedSha: opts.expectedSha,
+  });
+  const routeNote = route.mode === 'direct' ? route.note : null;
+  // the lane's first job on the working branch alone goes to the same workstation; once green, cards wait for the check
+  const arming = route.arm ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, opts.now) : [];
   return {
     state: 'running',
     deskItemId: null,
@@ -548,18 +701,54 @@ export async function finalizeTail(
         scope,
       },
       cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
+      ...(routeNote ? [cardMessage(card, { kind: 'system' }, 'system', `${card.ref}: ${routeNote}.`)] : []),
+      ...involvement,
+      ...arming,
     ],
+  };
+}
+
+/** The record of a merge the owner's involvement level let through (what, why and the change to show). */
+async function involvementMergeDecision(tx: Tx, card: Row, action: CompletionAction): Promise<AppendInput> {
+  const high = isHighRiskMerge(card, action as StoredCompletionAction);
+  const level = await involvementLevelOf(tx, card.org_id);
+  return {
+    streamId: streamId.ceo(card.org_id),
+    event: {
+      type: 'InvolvementDecisionTaken',
+      payload: {
+        decisionId: randomUUID(),
+        orgId: card.org_id,
+        projectId: card.project_id,
+        cardId: card.id,
+        section: 'decided',
+        matter: high ? 'sensitive_code' : 'section3:large_merge',
+        basis: high ? 'switch' : 'level',
+        level,
+        what: `Merged ${card.ref ?? 'a card'} (${action}) without asking you`,
+        why: high
+          ? 'The card changes sensitive code; your involvement settings let Ada and the team merge it after the full review.'
+          : 'A large merge is reported, not asked, at your involvement level; the full review had already run.',
+        subject: { kind: 'card', id: card.id, label: String(card.title ?? card.ref ?? '').slice(0, 300) },
+        change: { kind: 'card_diff', cardId: card.id },
+        reversible: false,
+      },
+    },
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(card.org_id, card.project_id),
   };
 }
 
 export interface FinalizeOutcome {
   cardId: string;
   ref: string;
-  state: 'awaiting_approval' | 'running';
+  state: 'awaiting_approval' | 'running' | 'checking';
   action: CompletionAction;
   deskItemId: string | null;
-  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. */
-  gate?: 'requirement_gap';
+  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. `verdict_lapsed`: the
+   * review or test verdict is for another commit; nothing was queued and the card went back. `verdict_unbound`: the
+   * review of a classic card recorded no commit at all; nothing was queued and the card stays where it is. */
+  gate?: 'requirement_gap' | 'verdict_lapsed' | 'verdict_unbound';
 }
 
 /**
@@ -580,6 +769,40 @@ export async function requestFinalize(
     const inherited = await effectiveCompletionAction(tx, card);
     const action: CompletionAction | null = req.action ?? inherited;
     if (!action) throw conflict('no_completion_action', 'the card has no completion action');
+    const held = await orderGateRefusal(tx, card);
+    if (held) throw conflict(held.code, held.message);
+    // code kept on a computer has no pull requests: never queue one against the local origin
+    if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
+    // The review and test verdicts are for one commit: a branch that moved since goes back, nothing is landed.
+    // Classic workflows also fail closed on a review with no commit and land only the bound commit.
+    const check = landingCheck(card, await landingBinding(tx, card));
+    if (check.kind === 'lapsed') {
+      await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
+      return {
+        cardId: card.id,
+        ref: card.ref,
+        state: 'awaiting_approval',
+        action,
+        deskItemId: null,
+        gate: 'verdict_lapsed',
+      };
+    }
+    if (check.kind === 'unbound') {
+      await ctx.store.append(
+        [cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))],
+        {
+          tx,
+        },
+      );
+      return {
+        cardId: card.id,
+        ref: card.ref,
+        state: 'awaiting_approval',
+        action,
+        deskItemId: null,
+        gate: 'verdict_unbound',
+      };
+    }
     const lapse = await ownerApprovalLapse(tx, card);
     if (lapse) {
       await ctx.store.append(ownerApprovalLapsedEvents(card, lapse), { tx });
@@ -620,6 +843,7 @@ export async function requestFinalize(
       { requestedBy: user.id, actor: userActor(user.id), by: user.displayName },
       (waiver) =>
         `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+      { expectedSha: check.expectedSha, now: ctx.clock.now() },
     );
     events.push(...tail.events);
     await ctx.store.append(events, { tx });
@@ -633,7 +857,42 @@ export async function requestFinalize(
     };
   });
   if (workstationId) await ctx.services.gateway.deliverPending(workstationId);
+  if (out.state === 'checking') await advanceLanes(ctx);
   return out;
+}
+
+/**
+ * A landing that cannot happen because of the card's order (a desk approval, or a green merge check): the finalize
+ * attempt ends (`FinalizeFailed`, the card returns to the Finalize queue, where the dispatcher holds it until its order
+ * allows), with a note on the thread. `deskItemId` is the refused approval, when there is one.
+ */
+export function orderHeldEvents(
+  card: Row,
+  action: CompletionAction,
+  message: string,
+  deskItemId: string | null,
+  actor: AppendInput['actor'],
+  scope: AppendInput['scope'],
+  extra = '',
+): AppendInput[] {
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'FinalizeFailed',
+        payload: {
+          cardId: card.id,
+          action,
+          error: message,
+          conflictedFiles: [],
+          ...(deskItemId ? { deskItemId } : {}),
+        },
+      },
+      actor,
+      scope,
+    },
+    cardMessage(card, { kind: 'system' }, 'system', `Not merged: ${message}.${extra ? ` ${extra}` : ''}`),
+  ];
 }
 
 /** Desk resolution of a large-merge approval (called inside the desk resolve transaction). */
@@ -644,13 +903,81 @@ export async function resolveLargeMergeIn(
   item: Row,
   resolution: 'approved' | 'rejected' | 'acknowledged' | 'dismissed',
   note?: string,
+  opts: { expectedSha?: string | undefined } = {},
 ): Promise<string | null> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
   if (!card || card.status !== 'waiting' || card.finalize_state !== 'awaiting_approval') return null;
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const scope = projectScope(card.org_id, card.project_id);
   if (resolution === 'approved') {
-    const ws = await queueExecute(tx, card, action);
+    const held = await orderGateRefusal(tx, card);
+    if (held) {
+      await ctx.store.append(
+        orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope),
+        { tx },
+      );
+      return null;
+    }
+    // The approval waited, so the verdicts are checked again (lean and classic); a classic landing is bound to their commit.
+    let expectedSha = opts.expectedSha;
+    if (!expectedSha) {
+      const check = landingCheck(card, await landingBinding(tx, card));
+      if (check.kind === 'lapsed') {
+        await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
+        return null;
+      }
+      if (check.kind === 'unbound') {
+        // nothing to bind the landing to: the approval cannot be used, the card leaves the waiting state as on a rejection
+        await ctx.store.append(
+          [
+            {
+              streamId: streamId.card(card.id),
+              event: {
+                type: 'FinalizeFailed',
+                payload: {
+                  cardId: card.id,
+                  action,
+                  error: unboundLandingText(card.ref),
+                  conflictedFiles: [],
+                  deskItemId: item.id,
+                },
+              },
+              actor: userActor(user.id),
+              scope,
+            },
+            cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref)),
+          ],
+          { tx },
+        );
+        return null;
+      }
+      expectedSha = check.expectedSha;
+    }
+    const route = await mergeCheckRoute(tx, card, action);
+    if (route.mode === 'queue' && route.lane) {
+      await ctx.store.append(
+        await queuedEvents(
+          tx,
+          card,
+          action,
+          route.lane,
+          {
+            requestedBy: user.id,
+            actor: userActor(user.id),
+            waiver: null,
+            text: 'Merge approved on the desk.',
+            expectedSha,
+          },
+          ctx.clock.now(),
+        ),
+        { tx },
+      );
+      return null;
+    }
+    const ws = await queueExecute(tx, card, action, { expectedSha });
+    const arming = route.arm
+      ? await armLaneEvents(tx, route.arm.lane, route.arm.workstationId, ctx.clock.now())
+      : [];
     await ctx.store.append(
       [
         {
@@ -660,6 +987,7 @@ export async function resolveLargeMergeIn(
           scope,
         },
         cardMessage(card, { kind: 'system' }, 'system', 'Merge approved on the desk; the runner is merging.'),
+        ...arming,
       ],
       { tx },
     );
@@ -688,10 +1016,27 @@ export async function resolveLargeMergeIn(
   return null;
 }
 
+/** One gap the CEO finishes with, for the missing item at the same index (its rules are checked before this runs). */
+export interface GapDecision {
+  reasonClass: GapReasonClass;
+  reason: string;
+  neverRan: boolean;
+  checkRun: { id: string; status: string } | null;
+}
+
+/**
+ * Who decides a requirement gap: the owner on the Desk (no gap rules), or the CEO with one gap decision per missing item.
+ * The owner who accepts the CEO's recommendation decides as the owner, with her gaps and her name (`recommendedBy`).
+ */
+export type GapDecider =
+  | { kind: 'owner'; gaps?: readonly GapDecision[]; recommendedBy?: string }
+  | { kind: 'ceo'; agentId: string; agentName: string; gaps: readonly GapDecision[] };
+
 /**
  * Desk resolution of a requirement gap (inside the desk resolve transaction). "Finish anyway" (`approved`) records the
  * owner's agreement, files one linked backlog item per missing item, then finalizes as usual. "Keep it open"
- * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone.
+ * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone. "Finish
+ * anyway" names the list it was decided on (`expectedListKey`, `gapListKey`): none, or another list, is a 409.
  */
 export async function resolveRequirementGapIn(
   ctx: Ctx,
@@ -699,7 +1044,9 @@ export async function resolveRequirementGapIn(
   user: AuthSession['user'],
   item: Row,
   resolution: 'approved' | 'rejected',
-  note?: string,
+  note: string | undefined,
+  expectedListKey: string | null,
+  decider: GapDecider = { kind: 'owner' },
 ): Promise<string | null> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
   if (
@@ -710,8 +1057,8 @@ export async function resolveRequirementGapIn(
   )
     return null;
   const scope = projectScope(card.org_id, card.project_id);
-  const who = user.displayName ?? 'The owner';
-  const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+  const who = decider.kind === 'ceo' ? decider.agentName : (user.displayName ?? 'The owner');
+  const missing = gapListOf(item);
   if (resolution === 'rejected') {
     const builder = (card.original_builder_agent_id ?? card.last_agent_id) as string | null;
     await ctx.store.append(
@@ -742,15 +1089,37 @@ export async function resolveRequirementGapIn(
     );
     return null;
   }
+  // The list decided on must be the list of the locked item (a finalize in between rewrites it): checked before any
+  // write, so a refusal leaves no follow-up, no gap finish and the item open.
+  if (!expectedListKey) throw conflict('gap_list_unconfirmed', GAP_LIST_UNCONFIRMED);
+  if (expectedListKey !== gapListKey(missing)) throw conflict('gap_list_changed', GAP_LIST_CHANGED);
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
+  const held = await orderGateRefusal(tx, card);
+  if (held) {
+    await ctx.store.append(orderHeldEvents(card, action, held.message, item.id, userActor(user.id), scope), {
+      tx,
+    });
+    return null;
+  }
+  const gaps: readonly GapDecision[] = decider.gaps ?? [];
   const created: {
     text: string;
     kind: 'requirement' | 'acceptance';
     reason: string;
     backlogItemId: string;
+    gapId: string;
+    security: boolean;
+    neverRan: boolean;
+    reasonClass?: GapReasonClass;
+    reasonText?: string;
+    checkRun?: { id: string; status: string };
   }[] = [];
-  for (const m of missing) {
+  for (const [i, m] of missing.entries()) {
     const label = m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement';
+    const gap = gaps[i];
+    const gapText = gap
+      ? `\n\nFinished with a gap: ${GAP_REASON_LABEL[gap.reasonClass]}. ${gap.reason}${gap.checkRun ? `\nCheck run: ${gap.checkRun.id} (${gap.checkRun.status})` : ''}`
+      : '';
     const dto = await addBacklogItemIn(
       ctx,
       tx,
@@ -758,32 +1127,73 @@ export async function resolveRequirementGapIn(
       card.project_id,
       {
         title: `Follow-up to ${card.ref}: ${m.text}`.slice(0, 300),
-        description: `${card.ref} (${card.title}) was finished without this ${label}, by ${who}'s decision on the Desk.\n\nReason given at finalize: ${m.reason}`,
+        description: `${card.ref} (${card.title}) was finished without this ${label}, by ${who}'s decision on the Desk.\n\nReason given at finalize: ${m.reason}${gapText}`,
         priority: 'normal',
         tags: ['follow-up'],
         flagged: false,
       } as never,
     );
-    created.push({ text: m.text, kind: m.kind, reason: m.reason, backlogItemId: dto.id });
+    created.push({
+      text: m.text,
+      kind: m.kind,
+      reason: m.reason,
+      backlogItemId: dto.id,
+      gapId: randomUUID(),
+      security: isSecurityItem(m),
+      neverRan: isNeverRan(m) || gap?.neverRan === true,
+      ...(gap
+        ? {
+            reasonClass: gap.reasonClass,
+            reasonText: gap.reason.slice(0, 1000),
+            ...(gap.checkRun ? { checkRun: gap.checkRun } : {}),
+          }
+        : {}),
+    });
   }
   const events: AppendInput[] = [
     {
       streamId: streamId.card(card.id),
       event: {
         type: 'RequirementGapAccepted',
-        payload: { cardId: card.id, deskItemId: item.id, acceptedBy: user.id, items: created },
+        payload: {
+          cardId: card.id,
+          deskItemId: item.id,
+          acceptedBy: user.id,
+          decidedBy: decider.kind === 'ceo' ? { kind: 'ceo', agentId: decider.agentId } : { kind: 'owner' },
+          items: created,
+        },
       },
       actor: userActor(user.id),
       scope,
     },
-    cardMessage(
-      card,
-      { kind: 'system' },
-      'system',
-      `${who} chose to finish ${card.ref} anyway. Follow-ups on the backlog: ${created.map((c) => c.text).join('; ')}.`,
-    ),
+    gaps.length > 0
+      ? cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          gapFinishNote(card.ref, who, created, decider.kind === 'owner' ? decider.recommendedBy : undefined),
+          { gaps: created },
+        )
+      : cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          `${who} chose to finish ${card.ref} anyway. Follow-ups on the backlog: ${created.map((c) => c.text).join('; ')}.`,
+        ),
   ];
   const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
+  const check = landingCheck(fresh, await landingBinding(tx, fresh));
+  if (check.kind === 'lapsed') {
+    await ctx.store.append([...events, ...(await landingLapseEvents(tx, card, check))], { tx });
+    return null;
+  }
+  if (check.kind === 'unbound') {
+    await ctx.store.append(
+      [...events, cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))],
+      { tx },
+    );
+    return null;
+  }
   const lapse = await ownerApprovalLapse(tx, fresh);
   if (lapse) {
     await ctx.store.append([...events, ...ownerApprovalLapsedEvents(card, lapse)], { tx });
@@ -795,9 +1205,43 @@ export async function resolveRequirementGapIn(
     action,
     { requestedBy: user.id, actor: userActor(user.id), by: who },
     (waiver) => `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+    { expectedSha: check.expectedSha, now: ctx.clock.now() },
   );
   await ctx.store.append([...events, ...tail.events], { tx });
   return tail.workstationId ?? null;
+}
+
+/**
+ * The thread note of a finish with a gap by the CEO (or by the owner on her recommendation, `recommendedBy`): one line per
+ * item with the criterion, the reason class, her reason and the check run (or why none was needed).
+ */
+export function gapFinishNote(
+  ref: string,
+  who: string,
+  items: readonly {
+    text: string;
+    kind: 'requirement' | 'acceptance';
+    security: boolean;
+    neverRan: boolean;
+    reasonClass?: GapReasonClass;
+    reasonText?: string;
+    checkRun?: { id: string; status: string };
+  }[],
+  recommendedBy?: string,
+): string {
+  return [
+    `${who} finished ${ref} with a gap${recommendedBy ? `, on ${recommendedBy}'s recommendation` : ''}.`,
+    ...items.map((c) => {
+      const line = gapReasonText({
+        reasonClass: c.reasonClass ?? null,
+        reason: c.reasonText ?? '',
+        checkRun: c.checkRun ?? null,
+      });
+      const noRun = c.checkRun ? '' : ' No check run (its check ran, not security).';
+      return `- [${c.kind === 'acceptance' ? 'acceptance criterion' : 'requirement'}] ${c.text}: ${line}${noRun}`;
+    }),
+    `Follow-ups on the backlog: ${items.map((c) => c.text).join('; ')}.`,
+  ].join('\n');
 }
 
 /**
@@ -857,6 +1301,7 @@ export async function applyFinalizeResult(
   const parsed = FinalizeResultSchema.safeParse(raw);
   const result: FinalizeResult | null = parsed.success ? parsed.data : null;
   let postMerge: PostMergeMerge | null = null;
+  let finalized = false;
   await withAppendTx(ctx.pool, async (tx) => {
     const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [cardId]);
     if (!card || card.status !== 'waiting' || card.finalize_state !== 'running') return;
@@ -894,8 +1339,9 @@ export async function applyFinalizeResult(
       }
       // With manual QA the card goes to the person who started it instead of straight to done (docs/design/manual-qa.md).
       const next = await finalizeNext(tx, card);
-      const assignee = next.toStage === 'done' ? null : await qaAssignee(tx, card);
-      const toStage = assignee ? next.toStage : 'done';
+      const assignee = next.toStage === 'done' || next.prReview ? null : await qaAssignee(tx, card);
+      // a 'Review on GitHub' stage needs no person: the server reviews the change and routes the card on
+      const toStage = next.prReview || assignee ? next.toStage : 'done';
       events.push(
         {
           streamId: streamId.card(card.id),
@@ -1015,43 +1461,39 @@ export async function applyFinalizeResult(
           branchName: card.branch_name ?? undefined,
           deleteBranch: action === 'merge' && !!result.mergeCommit,
         });
+      finalized = true;
     } else if (ok && result?.headMoved) {
       // lean team: the branch is not at the commit that was reviewed: nothing was landed.
-      const actualSha = result.headSha ?? (card.head_sha as string);
-      if (card.owner_approval_required === true)
-        events.push(
-          ...ownerApprovalLapsedEvents(card, {
-            approvedSha: (card.owner_approved_sha ?? card.head_sha) as string,
-            actualSha,
-          }),
-        );
-      else
-        events.push(
-          {
-            streamId: streamId.card(card.id),
-            event: {
-              type: 'EvidenceLapsed',
-              payload: {
-                cardId: card.id,
-                stage: card.stage,
-                expectedSha: card.head_sha as string,
-                actualSha,
-              },
+      // The server never observed that commit and cannot judge it: back to Build, also for owner-approval cards.
+      // A classic card with no recorded head landed on its reviewed commit (landingCheck).
+      const bound = (card.head_sha ?? card.reviewed_sha) as string;
+      const actualSha = result.headSha ?? bound;
+      events.push(
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'EvidenceLapsed',
+            payload: {
+              cardId: card.id,
+              stage: card.stage,
+              expectedSha: bound,
+              actualSha,
             },
-            actor: SYSTEM_ACTOR,
-            scope,
           },
-          cardMessage(
-            card,
-            { kind: 'system' },
-            'system',
-            // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
-            // the runner's reason, not "at X but X was reviewed"
-            actualSha === card.head_sha && result.error
-              ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
-              : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
-          ),
-        );
+          actor: SYSTEM_ACTOR,
+          scope,
+        },
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
+          // the runner's reason, not "at X but X was reviewed"
+          actualSha === bound && result.error
+            ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
+            : `The card branch is at ${actualSha.slice(0, 10)} but ${String(bound).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
+        ),
+      );
     } else if (ok && result?.internalRef && !result.ok) {
       // An intake card's commits name its internal ref: nothing was pushed or merged; the builder rewords them.
       events.push(...internalRefEvents(card, result.internalRef));
@@ -1146,4 +1588,6 @@ export async function applyFinalizeResult(
     await queuePostMergeRun(ctx, postMerge).catch((err) =>
       ctx.log.warn({ err, cardId }, 'post-merge unit run not queued'),
     );
+  // Routine housekeeping after the card is done (queued after its worktree.remove): sync and finished-branch cleanup.
+  if (finalized) await enqueueHousekeepingAfterFinalize(ctx, cardId);
 }

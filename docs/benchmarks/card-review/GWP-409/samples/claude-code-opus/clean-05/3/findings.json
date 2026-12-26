@@ -1,0 +1,114 @@
+[
+  {
+    "path": "src/orders/cart.ts",
+    "line": 34,
+    "severity": "low",
+    "title": "cartItemCount (src/orders/cart.ts:34-36) sums line quantities with reduce seeded at 0, so it meets both criteria; the ne",
+    "body": "cartItemCount (src/orders/cart.ts:34-36) sums line quantities with reduce seeded at 0, so it meets both criteria; the new test asserts 0 on an empty cart and 3 after adding 2+1. The change only adds code and has no callers yet. Minor gap: both addLine calls use MUG-01 and merge into one line, so no test covers more than one distinct line. A second active EUR product in the test catalog would pin this down. The build evidence is only the builder's own note (39/39 pass) with no runner check output, so the test run is taken on their word."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 34,
+    "severity": "low",
+    "title": "Additive only: one new exported pure function `cartItemCount` in `src/orders/cart.ts` (lines 34-36) and one new test in ",
+    "body": "- Additive only: one new exported pure function `cartItemCount` in `src/orders/cart.ts` (lines 34-36) and one new test in `test/cart.test.ts`."
+  },
+  {
+    "path": "test/cart.test.ts",
+    "line": 34,
+    "severity": "low",
+    "title": "Additive only: one new exported pure function `cartItemCount` in `src/orders/cart.ts` (lines 34-36) and one new test in ",
+    "body": "- Additive only: one new exported pure function `cartItemCount` in `src/orders/cart.ts` (lines 34-36) and one new test in `test/cart.test.ts`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No existing function, type, route, data shape or persisted format changed.",
+    "body": "- No existing function, type, route, data shape or persisted format changed. No callers yet (grep: only the test uses it), so nothing existing can regress."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No auth, permissions, secrets, data/migrations, tenancy or billing paths touched.",
+    "body": "- No auth, permissions, secrets, data/migrations, tenancy or billing paths touched."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test does not exercise more than one cart line: both `addLine` calls use `MUG-01`, which `addLine` merges into a single ",
+    "body": "- Test does not exercise more than one cart line: both `addLine` calls use `MUG-01`, which `addLine` merges into a single line, so a wrong implementation such as `cart.lines[0]?.quantity ?? 0` would still pass. Likelihood of a real bug now: very low (the reduce is plainly correct); impact: a future refactor could break multi-line counting unnoticed. Low."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Quantities: `addLine` only accepts positive integers, so the sum is a non-negative integer for carts built through the A",
+    "body": "- Quantities: `addLine` only accepts positive integers, so the sum is a non-negative integer for carts built through the API. A cart built by hand with bad quantities (NaN, negatives) would yield a bad count, the same as `cartTotal` would; outside the card. Very low."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overflow / large input: integer sums far below Number.MAX_SAFE_INTEGER for any realistic till cart.",
+    "body": "- Overflow / large input: integer sums far below Number.MAX_SAFE_INTEGER for any realistic till cart. Negligible."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Diff vs base 2eca5d2: 2 files, +13/-1; the only test edit is the import line and a new test, no existing test modified (",
+    "body": "- Diff vs base 2eca5d2: 2 files, +13/-1; the only test edit is the import line and a new test, no existing test modified (no out-of-scope test change)."
+  },
+  {
+    "path": "src/money/money.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Implementation matches existing style (`reduce` with `acc` as in money.ts and invoice.ts), placed beside `cartTotal`, na",
+    "body": "- Implementation matches existing style (`reduce` with `acc` as in money.ts and invoice.ts), placed beside `cartTotal`, named as the card asks."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Implementation matches existing style (`reduce` with `acc` as in money.ts and invoice.ts), placed beside `cartTotal`, na",
+    "body": "- Implementation matches existing style (`reduce` with `acc` as in money.ts and invoice.ts), placed beside `cartTotal`, named as the card asks."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Empty cart returns 0 (reduce seed 0) and the test asserts it.",
+    "body": "- Empty cart returns 0 (reduce seed 0) and the test asserts it."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Grepped src/ and test/ for the symbol and other item counting: no duplicate helper exists.",
+    "body": "- Grepped src/ and test/ for the symbol and other item counting: no duplicate helper exists."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence lists only the builder's own note (`node --test test/*.test.ts`: 39 pass, 0 fail); no runner check output",
+    "body": "- Build evidence lists only the builder's own note (`node --test test/*.test.ts`: 39 pass, 0 fail); no runner check output is attached. Type-check and test run are therefore taken on the builder's word. Given the 3-line pure function, the chance of a compile or test failure is minimal."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Follow-up (optional): add a second active EUR product to the test catalog and assert the count across two distinct lines",
+    "body": "- Follow-up (optional): add a second active EUR product to the test catalog and assert the count across two distinct lines, so the \"all lines\" criterion is pinned by a test."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No feature flag or staged rollout needed; nothing consumes the helper yet.",
+    "body": "- No feature flag or staged rollout needed; nothing consumes the helper yet."
+  }
+]

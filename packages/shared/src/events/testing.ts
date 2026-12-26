@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { ChecklistItemSchema } from '../cards/requirement-checklist.ts';
+import { ChecklistItemSchema, GapReasonClass } from '../cards/requirement-checklist.ts';
 import { StoredCompletionAction, TestEvidence } from '../cards/types.ts';
+import { CiComparisonReportSchema } from '../runs/ci-compare.ts';
 import { defineEvent, Id } from './define.ts';
 
 /** Platforms a regression run can target; `both` creates one card per platform. */
@@ -93,6 +94,8 @@ export const testingEvents = [
           line: z.string().max(500),
         })
         .optional(),
+      /** What the failures were compared with in CI (GWP-385): counts, the sandbox-only list and the CI sources. */
+      ciComparison: CiComparisonReportSchema.optional(),
       /** The project runs the regression loop: this failed run is followed (`iteration` 1 = the run a person started). */
       loop: z
         .object({ iteration: z.number().int().positive(), rootCardId: Id, workstationId: Id.optional() })
@@ -112,6 +115,8 @@ export const testingEvents = [
       deskItemId: Id,
       /** The dedupe key of the bug (`test:...` or `title:...`, see `parseSuiteBugs`). Absent on older events. */
       failureKey: z.string().max(300).optional(),
+      /** Which CI case applied when this bug was filed (GWP-385). */
+      ciCase: z.enum(['ci_failed', 'ci_not_run', 'no_ci_result']).optional(),
     }),
   ),
   /**
@@ -267,6 +272,8 @@ export const testingEvents = [
       cardId: Id,
       deskItemId: Id,
       acceptedBy: Id,
+      /** Who decided: the owner on the Desk, or the CEO under the gap rules (older events: the owner). */
+      decidedBy: z.object({ kind: z.enum(['owner', 'ceo']), agentId: Id.optional() }).optional(),
       items: z
         .array(
           z.object({
@@ -274,6 +281,13 @@ export const testingEvents = [
             kind: z.enum(['requirement', 'acceptance']),
             reason: z.string(),
             backlogItemId: Id,
+            /** The row of the daily report's "Finished with a gap" (absent on older events). */
+            gapId: Id.optional(),
+            reasonClass: GapReasonClass.optional(),
+            reasonText: z.string().max(1000).optional(),
+            security: z.boolean().optional(),
+            neverRan: z.boolean().optional(),
+            checkRun: z.object({ id: z.string().max(64), status: z.string().max(20) }).optional(),
           }),
         )
         .max(60),
@@ -283,5 +297,117 @@ export const testingEvents = [
   defineEvent(
     'RequirementGapKeptOpen',
     z.object({ cardId: Id, deskItemId: Id, keptBy: Id, note: z.string().max(2000).optional() }),
+  ),
+  /** A suite card (full suite or regression) got a regression suite job: the runner runs the whole suite in batches. */
+  defineEvent(
+    'SuiteJobQueued',
+    z.object({
+      jobId: Id,
+      orgId: Id,
+      projectId: Id,
+      repoId: Id,
+      cardId: Id,
+      branch: z.string().max(255),
+      jobTimeoutMs: z.number().int().positive(),
+      queuedAt: z.string(),
+    }),
+  ),
+  /** The job was sent to a workstation as `suite.run` (first time or a resume). */
+  defineEvent(
+    'SuiteJobDispatched',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      cardId: Id,
+      workstationId: Id,
+      commandId: Id,
+      attempt: z.number().int().min(1),
+      deadlineAt: z.string(),
+      at: z.string(),
+    }),
+  ),
+  /** The runner started, planned, or began or finished a batch (dozens per job, never per test). */
+  defineEvent(
+    'SuiteJobProgress',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      phase: z.string().max(30),
+      progress: z.record(z.string(), z.unknown()),
+      deadlineAt: z.string().nullable(),
+      at: z.string(),
+    }),
+  ),
+  /** The job lost its runner (a restart or no answer): it is sent again with `resume`. */
+  defineEvent(
+    'SuiteJobRequeued',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      attempt: z.number().int().min(1),
+      reason: z.string().max(500),
+      at: z.string(),
+    }),
+  ),
+  /** The job ended. `verdict` is the server's own reading of the summary, never a bare claim of the runner. */
+  defineEvent(
+    'SuiteJobFinished',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      cardId: Id,
+      status: z.enum(['done', 'timed_out', 'not_run', 'lost', 'cancelled']),
+      verdict: z.enum(['passed', 'failed', 'incomplete', 'no_suite']),
+      commit: z.string().max(64).nullable(),
+      reason: z.string().max(500).nullable(),
+      reasonKind: z.string().max(40).nullable(),
+      summary: z.record(z.string(), z.unknown()).nullable(),
+      failures: z.array(z.record(z.string(), z.unknown())).max(500),
+      resultsSha256: z.string().max(64).nullable(),
+      at: z.string(),
+    }),
+  ),
+  /** An agent asked in its shift for named test files of its card (`aom test run`); sent to its workstation. */
+  defineEvent(
+    'CardTestRunRequested',
+    z.object({
+      runId: Id,
+      cardId: Id,
+      projectId: Id,
+      repoId: Id,
+      shiftId: Id,
+      agentId: Id.nullable(),
+      workstationId: Id,
+      files: z.array(z.string().max(300)).max(20),
+      headSha: z.string().max(64),
+      at: z.string(),
+    }),
+  ),
+  /** The run waits in the merge-check queue (its place) or runs. */
+  defineEvent(
+    'CardTestRunProgress',
+    z.object({
+      runId: Id,
+      cardId: Id,
+      state: z.enum(['queued', 'running']),
+      place: z.number().int().min(0).nullable(),
+      at: z.string(),
+    }),
+  ),
+  /** The run ended. `result` is the service's result (per suite); the logs are card attachments. */
+  defineEvent(
+    'CardTestRunFinished',
+    z.object({
+      runId: Id,
+      cardId: Id,
+      status: z.enum(['passed', 'failed', 'conflict', 'no_verdict', 'error', 'cancelled']),
+      reason: z.string().max(500).nullable(),
+      baseSha: z.string().max(64).nullable(),
+      testedSha: z.string().max(64).nullable(),
+      durationMs: z.number().int().min(0).nullable(),
+      result: z.record(z.string(), z.unknown()).nullable(),
+      logAttachmentIds: z.record(z.string(), z.string()),
+      at: z.string(),
+    }),
   ),
 ] as const;

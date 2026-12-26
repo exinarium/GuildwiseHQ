@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Guildwise 2.0 prototype</title>
+<meta name="claude:search" content="Clickable prototype of Guildwise 2.0: first-run setup without a terminal, new project from one sentence with stack, team and tools, and approvals from phone and watch.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Guildwise 2.0 prototype. Tokens follow the round 1 canvas (lib.py): calm surface, loud signal.
+   Lime means "you are needed" and nothing else. */
+:root{--canvas:#f2f3f7;--surface:#fff;--sunken:#eef0f4;--line:#e2e5ea;--control:#838c9f;--fg:#12161f;--muted:#4b5365;--subtle:#5e687a;--brand:#3446d9;--brand-h:#2b3bc0;--brand-text:#2d3dc4;--brand-soft:#e8ebfd;--brand-soft-fg:#2433a8;--accent:#d4f24a;--accent-line:#b9d633;--success:#17724a;--success-soft:#e3f4eb;--success-soft-fg:#0f5a38;--warning:#9a5b00;--warning-soft:#fcefd2;--warning-soft-fg:#7a4500;--danger:#c0262f;--danger-soft:#fbe5e7;--danger-soft-fg:#9e1c25;--info:#0a64b4;--info-soft:#e1effb;--info-soft-fg:#084e8c;--neutral-soft:#e9ecf1;--neutral-soft-fg:#3b4252;--ink:#0d1220;--side:#e9ecf2;--side-fg:#3b4252;--side-label:#5e687a;--violet:#6d28d9;--violet-soft:#ede7fb;
+--sans:'Geist',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;--monof:'Geist Mono',ui-monospace,Menlo,Consolas,monospace}
+.dk{--canvas:#080b12;--surface:#0f141f;--sunken:#151b28;--line:#262e3f;--control:#6f7a93;--fg:#f3f5f9;--muted:#a9b3c6;--subtle:#8f9ab0;--brand:#8796ff;--brand-h:#a2adff;--brand-text:#a9b4ff;--brand-soft:#1c2347;--brand-soft-fg:#c7ceff;--neutral-soft:#1b2231;--neutral-soft-fg:#c4cbda;--success-soft:#10291f;--success-soft-fg:#7be0ae;--warning-soft:#2f2410;--warning-soft-fg:#f2c36b;--danger-soft:#33151a;--danger-soft-fg:#ff9aa3;--info-soft:#102338;--info-soft-fg:#8cc7ff;--violet-soft:#241a45;--side:#0b0f18;--side-fg:#c4cbda;--side-label:#8f9ab0;--success:#4fcb8e;--warning:#f2b544;--danger:#ff7a85;--info:#62b3ff}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--sans);color:var(--fg);font-size:14px;line-height:20px;background:#dfe2ea;-webkit-font-smoothing:antialiased}
+a{color:var(--brand-text);text-decoration:none;cursor:pointer}a:hover{text-decoration:underline}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,p,dl,dd{margin:0}
+svg{display:block}
+.mono{font-family:var(--monof);font-size:12px}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+
+/* ---------- prototype chrome (not part of the product) ---------- */
+#pbar{position:fixed;left:0;right:0;top:0;height:44px;z-index:90;background:#0d1220;color:#c9d0e4;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:12px}
+#pbar b{color:#fff;font-weight:600;white-space:nowrap}
+#pbar .seg{display:flex;background:#1b2337;border-radius:8px;padding:2px}
+#pbar .seg button{border:0;background:transparent;color:#c9d0e4;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;white-space:nowrap}
+#pbar .seg button.on{background:#d4f24a;color:#0d1220}
+#pbar select{background:#1b2337;color:#fff;border:0;border-radius:8px;height:32px;padding:0 8px;font-size:12px;max-width:42vw}
+#pbar .sp{flex:1}
+#pbar .lnk{color:#c9d0e4;background:transparent;border:0;font-size:12px;white-space:nowrap}
+#pbar .lnk:hover{color:#fff}
+#stage{position:fixed;left:0;right:0;top:44px;bottom:0;display:flex;align-items:stretch;justify-content:center;overflow:hidden}
+body.bare #pbar{display:none}body.bare #stage{top:0}
+#frame{flex:1;min-width:0;display:flex;justify-content:center;align-items:stretch}
+#dev{container-type:inline-size;container-name:dev;background:var(--canvas);position:relative;display:flex;flex-direction:column;overflow:hidden;width:100%}
+#scroll{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;position:relative}
+body.m-phone #frame{align-items:center;padding:14px}
+body.m-phone #dev{width:390px;max-width:100%;height:min(844px,100%);border-radius:44px;box-shadow:0 0 0 10px #0d1220,0 0 0 12px #3a4358,0 40px 80px -30px rgb(13 18 32/.6);flex:0 0 auto}
+body.m-phone.real #frame{padding:0}body.m-phone.real #dev{width:100%;height:100%;border-radius:0;box-shadow:none}
+#wrist{flex:0 0 300px;background:#151b28;display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 14px;overflow:auto;color:#c9d0e4}
+body:not(.wrist) #wrist{display:none}
+@media(max-width:760px){body.wrist #frame{display:none}#wrist{flex:1}}
+
+/* ---------- layout ---------- */
+.app{display:flex;flex:1;min-height:100%;align-items:stretch}
+.side{flex:0 0 236px;background:var(--side);color:var(--side-fg);display:flex;flex-direction:column;padding:14px 10px;gap:2px;position:sticky;top:0;align-self:flex-start;height:100cqh;max-height:100vh;overflow:auto}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:12px;padding:10px 32px;background:var(--surface);border-bottom:1px solid var(--line);min-height:56px;position:sticky;top:0;z-index:5}
+.crumbs{display:flex;align-items:center;gap:6px;color:var(--subtle);font-size:13px;min-width:0;white-space:nowrap;overflow:hidden}
+.crumbs b{color:var(--fg);font-weight:500}
+.page{padding:24px 32px 56px;display:flex;flex-direction:column;gap:20px;min-width:0;max-width:1240px;width:100%;margin:0 auto}
+.page.narrow{max-width:860px}
+.ph{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;justify-content:space-between}
+.ph h1,.h1{font-size:24px;line-height:30px;font-weight:600;letter-spacing:-0.015em}
+.sub{color:var(--muted);font-size:14px;margin-top:4px;max-width:68ch}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ni{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:8px;color:var(--side-fg);font-size:14px;font-weight:500;border:0;background:transparent;width:100%;text-align:left}
+.ni:hover{background:rgb(255 255 255/.6);text-decoration:none;color:var(--fg)}
+.ni.on{background:var(--surface);color:var(--fg);box-shadow:0 1px 2px rgb(16 24 40/.10),0 0 0 1px var(--line)}
+.ni .bd{margin-left:auto;background:var(--accent);color:#0d1220;box-shadow:0 0 0 1px var(--accent-line) inset;border-radius:99px;font-size:11px;line-height:16px;padding:0 7px;font-weight:600}
+.ni .dt{margin-left:auto;width:8px;height:8px;border-radius:99px;background:#b45f06}
+.dk .ni:hover{background:rgb(255 255 255/.06)}
+.ks{display:flex;align-items:center;gap:8px;height:38px;padding:0 10px;border-radius:12px;background:var(--surface);box-shadow:0 0 0 1px var(--line) inset;color:var(--subtle);font-size:13px;margin:2px 0 8px;border:0;width:100%}
+.ks kbd{margin-left:auto;font-family:var(--monof);font-size:11px;background:var(--sunken);border-radius:6px;padding:1px 6px;color:var(--muted)}
+.org{display:flex;align-items:center;gap:10px;padding:4px 6px 10px}
+.org b{display:block;font-size:14px;line-height:18px;font-weight:600}.org span{font-size:12px;color:var(--subtle);line-height:16px}
+.sl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--side-label);padding:14px 10px 4px;font-weight:600}
+.health{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;font-size:12px;color:var(--side-fg);background:transparent;border:0;width:100%;text-align:left}
+.health:hover{background:rgb(255 255 255/.6)}
+
+/* phone tab bar, shown by container width */
+.tabbar{display:none}
+@container dev (max-width:820px){
+  .side{display:none}
+  .top{padding:10px 16px}
+  .top .search,.top .hide-s{display:none}
+  .page{padding:16px 16px 110px;gap:16px}
+  .ph h1,.h1{font-size:22px;line-height:28px}
+  .tabbar{display:flex;gap:8px;align-items:center;padding:6px 10px 14px;position:absolute;left:0;right:0;bottom:0;z-index:20;background:linear-gradient(transparent,var(--canvas) 38%)}
+  .tabbar nav{flex:1;display:flex;height:60px;border-radius:30px;background:var(--surface);box-shadow:0 0 0 1px var(--line) inset,0 10px 30px -14px rgb(13 18 32/.35);padding:0 4px}
+  .tabbar a{flex:1;min-height:52px;margin:4px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:10px;font-weight:600;border-radius:24px;color:var(--muted);text-decoration:none;position:relative}
+  .tabbar a.on{background:var(--sunken);color:var(--fg)}
+  .tabbar .fab{flex:0 0 56px;width:56px;height:56px;border-radius:99px;background:var(--accent);color:#0d1220;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 12px 26px -8px rgb(132 204 22/.7);border:0}
+  .tabbar .bd2{position:absolute;top:2px;right:calc(50% - 22px);min-width:16px;height:16px;border-radius:8px;background:#c0262f;color:#fff;font-size:10px;line-height:16px;text-align:center;padding:0 4px}
+  .cols,.cols3,.cols-desk{grid-template-columns:minmax(0,1fr)!important}
+  .hide-s{display:none!important}
+  .btn,.inp,.pill{min-height:44px}
+  .btn.sm{min-height:36px}
+}
+@container dev (min-width:821px){.only-s{display:none!important}}
+
+/* ---------- components ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgb(16 24 40/.06);min-width:0}
+.cp{padding:16px 18px}
+.ch{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ch h2,.ct{font-size:14px;font-weight:600;line-height:20px}
+.ch .r{margin-left:auto;display:flex;gap:8px;align-items:center}
+.cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:start}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px}
+.stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+.row{display:flex;align-items:center;gap:10px;min-width:0}
+.rw{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fx{flex:1;min-width:0}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:99px;font-size:12px;font-weight:500;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.chip.b{background:var(--brand-soft);color:var(--brand-soft-fg)}.chip.s{background:var(--success-soft);color:var(--success-soft-fg)}.chip.w{background:var(--warning-soft);color:var(--warning-soft-fg)}.chip.d{background:var(--danger-soft);color:var(--danger-soft-fg)}.chip.i{background:var(--info-soft);color:var(--info-soft-fg)}.chip.v{background:var(--violet-soft);color:#4c1d95}.chip.ac{background:var(--accent);color:#0d1220}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--control);background:var(--surface);color:var(--fg);font-weight:500;font-size:14px;white-space:nowrap;text-decoration:none!important}
+.btn:hover{background:var(--sunken)}
+.btn.p{background:var(--brand);border-color:var(--brand);color:#fff}.btn.p:hover{background:var(--brand-h)}
+.btn.g{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.dg{border-color:var(--danger);color:var(--danger)}
+.btn.ac{background:var(--accent);border-color:var(--accent-line);color:#0d1220}
+.btn.ink{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{height:30px;padding:0 10px;font-size:13px}
+.btn.lg{height:48px;padding:0 22px;font-size:15px;border-radius:12px}
+.btn[disabled]{opacity:.5;cursor:default}
+.dk .btn.p,.dk .btn.ink{background:var(--accent);border-color:var(--accent-line);color:#0d1220}
+.inp{display:block;width:100%;min-height:36px;padding:7px 12px;border:1px solid var(--control);border-radius:8px;background:var(--surface);font-size:14px}
+textarea.inp{min-height:84px;resize:none}
+.fl{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fl label,.lab{font-size:13px;font-weight:500;color:var(--fg)}
+.hint{font-size:12px;color:var(--subtle);line-height:16px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs a{padding:9px 14px;font-size:14px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a:hover{text-decoration:none;color:var(--fg)}
+.tabs a.on{color:var(--brand-text);border-bottom-color:var(--brand)}
+.dot{width:8px;height:8px;border-radius:99px;display:inline-block;flex:0 0 8px;background:var(--control)}
+.dot.s{background:#17724a}.dot.w{background:#b45f06}.dot.d{background:#c0262f}.dot.b{background:#3446d9}
+.dot.live{box-shadow:0 0 0 0 rgb(23 114 74/.5);animation:pulse 1.6s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgb(23 114 74/0)}100%{box-shadow:0 0 0 0 rgb(23 114 74/0)}}
+.av{width:28px;height:28px;border-radius:99px;background:var(--brand-soft);color:var(--brand-soft-fg);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px}
+.av.ag{background:#0d1220;color:var(--accent)}
+.av.sm{width:22px;height:22px;flex-basis:22px;font-size:10px}
+.av.lg{width:44px;height:44px;flex-basis:44px;font-size:15px}
+.av.g1{background:linear-gradient(135deg,#7c3aed,#3446d9);color:#fff}.av.g2{background:linear-gradient(135deg,#0f766e,#2563eb);color:#fff}.av.g3{background:linear-gradient(135deg,#9a5b00,#c0262f);color:#fff}.av.g4{background:linear-gradient(135deg,#15803d,#0f766e);color:#fff}.av.g5{background:linear-gradient(135deg,#be185d,#7c3aed);color:#fff}
+.callout{display:flex;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);align-items:flex-start;font-size:13px}
+.callout.w{background:var(--warning-soft);border-color:#ecd49a;color:var(--warning-soft-fg)}
+.callout.i{background:var(--info-soft);border-color:#b8d7f2;color:var(--info-soft-fg)}
+.callout.s{background:var(--success-soft);border-color:#b4dcc6;color:var(--success-soft-fg)}
+.callout.d{background:var(--danger-soft);border-color:#f0b9be;color:var(--danger-soft-fg)}
+.callout.b{background:var(--brand-soft);border-color:#c3caf7;color:var(--brand-soft-fg)}
+.dk .callout.w{border-color:#5a4415}.dk .callout.i{border-color:#1f4a75}.dk .callout.s{border-color:#1d5a40}.dk .callout.d{border-color:#6b2a31}.dk .callout.b{border-color:#33407f}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:8px 12px;font-size:13px}
+.kv dt{color:var(--subtle)}
+.sw{display:inline-flex;align-items:center;width:40px;height:24px;border-radius:99px;background:var(--control);padding:2px;flex:0 0 40px;border:0}
+.sw i{width:20px;height:20px;border-radius:99px;background:#fff;display:block;transition:transform .15s}
+.sw.on{background:var(--brand)}.sw.on i{transform:translateX(16px)}
+.pr{height:6px;border-radius:99px;background:var(--sunken);overflow:hidden}
+.pr i{display:block;height:100%;background:var(--brand);border-radius:99px;transition:width .4s}
+.sep{height:1px;background:var(--line);border:0;margin:0}
+.muted{color:var(--muted)}.subtle{color:var(--subtle)}.b6{font-weight:600}.b5{font-weight:500}
+.ib{display:inline-flex;width:34px;height:34px;align-items:center;justify-content:center;border:1px solid var(--control);border-radius:8px;background:var(--surface);color:var(--muted);padding:0;flex:0 0 34px}
+.ib.g{border-color:transparent;background:transparent}
+.li{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);min-width:0}
+.li:last-child{border-bottom:0}
+a.li,button.li{color:var(--fg);text-decoration:none;width:100%;text-align:left;background:transparent;border-left:0;border-right:0;border-top:0}
+a.li:hover,button.li:hover{background:var(--sunken)}
+.sm{font-size:13px}.xs{font-size:12px;line-height:16px}
+.lbl{font-size:11px;line-height:16px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--subtle)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:99px;border:1px solid var(--control);background:var(--surface);font-size:13px;font-weight:500;color:var(--muted)}
+.pill.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-soft-fg)}
+.opt{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);text-align:left;width:100%;color:var(--fg)}
+button.opt:hover{border-color:var(--control)}
+.opt.on{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset;background:var(--brand-soft)}
+.rad{width:18px;height:18px;border:1.5px solid var(--control);border-radius:99px;background:var(--surface);flex:0 0 18px}
+.rad.on{border:5.5px solid var(--brand)}
+.chk{width:18px;height:18px;border:1.5px solid var(--control);border-radius:5px;background:var(--surface);flex:0 0 18px;display:inline-flex;align-items:center;justify-content:center;color:#fff}
+.chk.on{background:var(--brand);border-color:var(--brand)}
+.tile{width:40px;height:40px;border-radius:12px;background:var(--sunken);display:inline-flex;align-items:center;justify-content:center;flex:0 0 40px;color:var(--muted)}
+.tile.lime{background:var(--accent);color:#0d1220}.tile.ink{background:var(--ink);color:#fff}.tile.ok{background:var(--success-soft);color:var(--success)}.tile.br{background:var(--brand-soft);color:var(--brand)}
+.tile.sm{width:28px;height:28px;flex-basis:28px;border-radius:99px}
+.key{font-family:var(--monof);font-size:11px;color:var(--subtle)}
+.hero{background:var(--ink);color:#fff;border-radius:20px;padding:22px 24px;background-image:radial-gradient(120% 140% at 100% 0%,#26357f 0,rgb(13 18 32/0) 60%)}
+.hero .sub,.hero .muted{color:#c9d0e4}
+.banner{background:var(--accent);color:#0d1220;border-radius:16px;padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.banner b.n{font-size:30px;line-height:30px;font-weight:700;letter-spacing:-.04em}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.stat .v{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.02em}
+.rec{display:flex;gap:12px;align-items:flex-start;background:var(--brand-soft);color:var(--brand-soft-fg);border-radius:14px;padding:14px 16px}
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:40px 20px;color:var(--muted)}
+.spin{width:16px;height:16px;border-radius:99px;border:2px solid var(--line);border-top-color:var(--brand);animation:sp .8s linear infinite;flex:0 0 16px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.fade{animation:fd .25s ease-out}
+@keyframes fd{from{opacity:0;transform:translateY(6px)}}
+
+/* overlays */
+.scrim{position:absolute;inset:0;background:rgb(13 18 32/.42);z-index:40;display:flex;align-items:flex-start;justify-content:center;padding:6cqh 16px 16px;overflow:auto}
+.modal{background:var(--surface);border:1px solid var(--line);border-radius:22px;box-shadow:0 40px 90px -30px rgb(13 18 32/.5);display:flex;flex-direction:column;min-width:0;width:100%;max-width:640px}
+.mh{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.mh h2{font-size:18px;line-height:24px;font-weight:600}
+.mb{padding:18px 20px;display:flex;flex-direction:column;gap:16px}
+.mf{display:flex;align-items:center;gap:10px;padding:14px 20px;border-top:1px solid var(--line);flex-wrap:wrap}
+@container dev (max-width:820px){.scrim{padding:0;align-items:flex-end}.modal{border-radius:22px 22px 0 0;max-height:92%;overflow:auto}}
+#toast{position:absolute;left:50%;transform:translateX(-50%);bottom:28px;background:#0d1220;color:#fff;border-radius:14px;padding:12px 16px;display:flex;align-items:center;gap:10px;font-size:14px;font-weight:500;box-shadow:0 20px 40px -16px rgb(0 0 0/.5);z-index:60;max-width:92%;animation:fd .2s}
+#toast i{width:24px;height:24px;border-radius:99px;background:var(--accent);color:#0d1220;display:inline-flex;align-items:center;justify-content:center;flex:0 0 24px}
+@container dev (max-width:820px){#toast{bottom:96px}}
+
+/* ---------- first run ---------- */
+.fr{flex:1;display:flex;flex-direction:column;min-height:100%}
+.fr-top{display:flex;align-items:center;gap:12px;padding:14px 28px}
+.fr-body{flex:1;display:flex;justify-content:center;padding:8px 20px 60px}
+.fr-col{width:100%;max-width:720px;display:flex;flex-direction:column;gap:18px}
+.fr-col.wide{max-width:1040px}
+.fr h1{font-size:32px;line-height:38px;font-weight:600;letter-spacing:-.025em}
+.fr .lead{font-size:16px;line-height:24px;color:var(--muted);max-width:60ch}
+.steps{display:flex;gap:6px;align-items:center}
+.steps i{height:4px;width:36px;border-radius:2px;background:var(--line)}
+.steps i.on{background:var(--brand)}.steps i.done{background:var(--success)}
+.stepcard{display:flex;gap:14px;align-items:center;padding:16px 18px;border-radius:16px;border:1px solid var(--line);background:var(--surface);width:100%;text-align:left;color:var(--fg);text-decoration:none!important}
+.stepcard.now{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset,0 10px 30px -18px rgb(52 70 217/.6)}
+.stepcard.todo{opacity:.62}
+.stepnum{width:36px;height:36px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;font-weight:600;flex:0 0 36px;background:var(--sunken);color:var(--muted)}
+.stepcard.now .stepnum{background:var(--brand);color:#fff}
+.stepcard.done .stepnum{background:var(--success-soft);color:var(--success)}
+.check{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line)}
+.check:first-child{border-top:0}
+.check .st{width:24px;height:24px;border-radius:99px;flex:0 0 24px;display:inline-flex;align-items:center;justify-content:center}
+.check.ok .st{background:var(--success-soft);color:var(--success)}
+.check.run .st{border:2px solid var(--line);border-top-color:var(--brand);animation:sp .8s linear infinite}
+.check.wait .st{border:2px solid var(--line)}
+.check.need .st{background:var(--accent);color:#0d1220}
+.check.bad .st{background:var(--danger-soft);color:var(--danger)}
+.check.wait{color:var(--subtle)}
+/* desktop app window mock */
+.win{border-radius:14px;overflow:hidden;border:1px solid #c9ceda;box-shadow:0 30px 60px -30px rgb(13 18 32/.45);background:var(--surface)}
+.win-bar{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;background:#e6e9f0;color:#3b4252;font-size:12px;font-weight:500}
+.win-bar .wc{margin-left:auto;display:flex;gap:14px;color:#5e687a}
+.win-bar.mac{justify-content:center;position:relative}.win-bar.mac .tl{position:absolute;left:12px;display:flex;gap:6px}.win-bar.mac .tl i{width:11px;height:11px;border-radius:99px;background:#ff5f57}.win-bar.mac .tl i:nth-child(2){background:#febc2e}.win-bar.mac .tl i:nth-child(3){background:#28c840}
+.win-body{padding:18px 20px;display:flex;flex-direction:column;gap:6px}
+.sysdlg{border-radius:10px;background:#fff;border:1px solid #c9ceda;box-shadow:0 30px 70px -20px rgb(0 0 0/.55);width:100%;max-width:400px;overflow:hidden;color:#12161f}
+.sysdlg .hd{background:#f3d34a22;padding:14px 18px;font-weight:600;font-size:15px;border-bottom:1px solid #e2e5ea}
+.sysdlg .bd{padding:14px 18px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.sysdlg .ft{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 18px;background:#f2f3f7}
+.code{font-family:var(--monof);font-size:28px;letter-spacing:.14em;font-weight:500;background:var(--sunken);border-radius:12px;padding:12px 18px;text-align:center}
+.gh{background:#0d1117;color:#e6edf3;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px;font-size:13px}
+.gh .ghb{background:#238636;color:#fff;border:0;border-radius:6px;height:36px;font-weight:600;font-size:14px}
+.gh .box{border:1px solid #30363d;border-radius:8px;padding:10px 12px}
+.term{background:#0d1220;color:#c9d0e4;border-radius:12px;padding:12px 14px;font-family:var(--monof);font-size:12px;line-height:18px;overflow:auto;white-space:pre-wrap}
+.term .ok{color:#7be0ae}.term .dim{color:#6f7a93}
+.strike{text-decoration:line-through;color:var(--subtle)}
+
+/* board */
+.kb{display:grid;grid-template-columns:repeat(5,minmax(150px,1fr));gap:8px;overflow-x:auto}
+.bcol{background:var(--sunken);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.bcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0;font-size:13px}
+.bcard.wait{box-shadow:0 0 0 2px var(--accent) inset}
+.bar{display:flex;gap:2px;height:6px;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%}
+.preview{border-radius:12px;border:1px solid var(--line);overflow:hidden;background:#fff;color:#12161f}
+.preview .ub{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;background:#eef0f4;font-size:11px;color:#5e687a}
+.preview .ub span{flex:1;background:#fff;border-radius:99px;padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{display:flex;flex-direction:column;gap:10px}
+.bub{max-width:82%;padding:10px 14px;border-radius:16px;font-size:14px;line-height:20px}
+.bub.me{align-self:flex-end;background:var(--brand);color:#fff;border-bottom-right-radius:6px}
+.bub.ada{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:6px}
+
+/* ---------- lock screen + watch (simulators) ---------- */
+.lock{position:absolute;inset:0;z-index:70;background:linear-gradient(160deg,#1c2347,#0d1220 55%,#26357f);color:#fff;display:flex;flex-direction:column;align-items:center;padding:56px 14px 20px;gap:6px}
+.lock .tm{font-size:76px;line-height:80px;font-weight:600;letter-spacing:-.04em}
+.note{width:100%;background:rgb(255 255 255/.16);backdrop-filter:blur(18px);border-radius:22px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:18px}
+.note .na{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.note .na button{height:40px;border-radius:12px;border:0;background:rgb(255 255 255/.2);color:#fff;font-weight:600;font-size:14px}
+.note .na button.ok{background:var(--accent);color:#0d1220}
+.watch{width:214px;height:262px;border-radius:54px;background:#000;box-shadow:0 0 0 7px #2a3040,0 0 0 9px #4b5365,0 24px 50px -18px rgb(0 0 0/.8);position:relative;flex:0 0 auto}
+.watch::after{content:"";position:absolute;right:-15px;top:62px;width:9px;height:38px;border-radius:4px;background:#4b5365}
+.watch::before{content:"";position:absolute;right:-13px;top:122px;width:6px;height:52px;border-radius:3px;background:#3a4358}
+.wscr{position:absolute;inset:8px;border-radius:46px;overflow:hidden;color:#fff;font-size:13px;line-height:17px;display:flex;flex-direction:column;background:#000}
+.wscr .wt{display:flex;justify-content:space-between;align-items:center;padding:10px 18px 2px;font-size:12px;font-weight:600}
+.wscr .wb{flex:1;overflow:auto;padding:4px 12px 12px;display:flex;flex-direction:column;gap:7px;scrollbar-width:none}
+.wscr .wb::-webkit-scrollbar{display:none}
+.wbtn{border:0;border-radius:99px;min-height:36px;font-weight:600;font-size:13px;line-height:15px;width:100%;background:#262e3f;color:#fff;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;flex:0 0 auto}
+.wbtn.ok{background:var(--accent);color:#0d1220}.wbtn.no{background:#33151a;color:#ff9aa3}
+.wcard{background:#151b28;border-radius:16px;padding:8px 11px;font-size:12.5px;line-height:16px}
+.hold{position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+.hold .fill{position:absolute;left:0;top:0;bottom:0;width:0;background:rgb(13 18 32/.22)}
+.hold.go .fill{width:100%;transition:width 1.1s linear}
+.hold span{position:relative}
+.wcap{font-size:12px;line-height:17px;text-align:center;max-width:250px}
+.wface{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.comp{display:flex;align-items:center;gap:6px;border-radius:99px;padding:5px 12px;background:#151b28;font-size:12px;font-weight:600;border:0;color:#fff}
+.comp.n{background:var(--accent);color:#0d1220}
+
+</style>
+</head>
+<body>
+<div id="pbar"></div>
+<div id="stage"><div id="frame"><div id="dev"><div id="scroll"></div></div></div><aside id="wrist" aria-label="Watch simulator"></aside></div>
+<script>
+// Sample data. New org: Sam Okafor starts "Pawsome Studio" on a Windows PC. Busy org: Northwind Labs from round 1.
+const STACKS={
+ next:{n:'Next.js web app',tag:'Website with accounts, payments and a database',why:'Bookings need pages, sign-in, payments and a database. This is the most common way to build that, so your agents make fewer mistakes with it.',parts:['Next.js 16 · TypeScript','Postgres (in a container on this computer)','Stripe test mode','Playwright tests'],tools:[['Node.js 22','58 MB'],['pnpm','9 MB'],['Postgres 17 (container)','160 MB'],['Playwright browser','140 MB']],cmd:'npx create-next-app@latest pawsome-booking --yes'},
+ astro:{n:'Astro site',tag:'Fast content site, little logic',why:'Best when the site is mostly pages and a contact form. Bookings with payments would outgrow it.',parts:['Astro 5','Markdown content','No database'],tools:[['Node.js 22','58 MB'],['pnpm','9 MB']],cmd:'npm create astro@latest pawsome-booking -- --template minimal --yes'},
+ django:{n:'Django web app',tag:'Python, built-in admin screens',why:'A good fit if you or your team know Python. Comes with staff admin screens for free.',parts:['Django 5 · Python 3.13','Postgres','Stripe test mode','pytest'],tools:[['Python 3.13','31 MB'],['uv','14 MB'],['Postgres 17 (container)','160 MB']],cmd:'django-admin startproject pawsome_booking'},
+ expo:{n:'Phone app (Expo)',tag:'iPhone and Android from one codebase',why:'Choose this when customers should install an app. A booking site reaches people faster.',parts:['Expo · React Native','TypeScript'],tools:[['Node.js 22','58 MB'],['pnpm','9 MB']],cmd:'npx create-expo-app@latest pawsome-booking --yes'},
+};
+const MORE_STACKS=['Vite + React','SvelteKit','FastAPI','Rails','Laravel','.NET','Go','Flutter','Empty repository'];
+const CREWS={
+ solo:{n:'Solo builder',d:'One builder and a reviewer. For small sites and scripts.',who:['ba','builder','reviewer'],par:1},
+ product:{n:'Product crew',d:'Spec, design, build, review, test. The default for an app people will pay for.',who:['ba','architect','builder','reviewer','tester'],par:3},
+ full:{n:'Full crew',d:'Adds a second builder and a writer. Needs more AI capacity than you have connected.',who:['ba','architect','builder','builder2','reviewer','tester','writer'],par:5},
+};
+const ROLES={
+ ceo:{n:'Ada',r:'Chief of staff',g:'ag',i:'G',does:'Plans the week, routes work, decides what she is allowed to and asks you the rest.'},
+ ba:{n:'Margaret',r:'Business analyst',g:'g1',i:'M',does:'Turns what you say into cards with clear acceptance checks.'},
+ architect:{n:'Olga',r:'Architect',g:'g3',i:'O',does:'Chooses how it is built and splits big work into small cards.'},
+ builder:{n:'Linus',r:'Builder',g:'g2',i:'L',does:'Writes the code for one card at a time.'},
+ builder2:{n:'Grace',r:'Senior builder',g:'g5',i:'Gr',does:'Takes the harder cards.'},
+ reviewer:{n:'Edsger',r:'Reviewer',g:'g2',i:'E',does:'Reads every change and pushes back.'},
+ tester:{n:'Barbara',r:'Tester',g:'g4',i:'B',does:'Runs the app for real in a browser before you see it.'},
+ writer:{n:'Hopper',r:'Writer',g:'g1',i:'H',does:'Docs, release notes and posts.'},
+ devops:{n:'Atlas',r:'DevOps',g:'g3',i:'At',does:'Looks after this computer: tools, test copies and releases. Hired automatically.'},
+};
+const DATA={
+ desk(scene){
+  if(scene!=='day30')return [];
+  return [
+   {id:'d1',kind:'question',tier:'wrist',from:'ba',proj:'SHOP',title:'Should saved carts expire?',body:'Margaret needs this to finish SHOP-41. Most shops keep carts 30 days.',opts:['Keep 30 days','Never expire'],rec:0,age:'12 min'},
+   {id:'d2',kind:'merge',tier:'phone',from:'reviewer',proj:'GWP',title:'Merge GWP-209: passkey sign-in',body:'14 files, 412 lines. Edsger found 1 issue, fixed. Barbara ran 38 browser checks, all passed.',hash:'a3f9c1e',rec:0,age:'25 min'},
+   {id:'d3',kind:'tool',tier:'wrist',from:'devops',proj:'FADE',title:'Install Android build tools on Build PC',body:'Atlas needs Android SDK 36 and Gradle to build FADE-14. From the trusted list, 1.1 GB.',rec:0,age:'1 h'},
+   {id:'d4',kind:'release',tier:'phone',from:'devops',proj:'SHOP',title:'Release Web shop 1.4.3 to the live site',body:'Test site healthy for 2 hours. 6 cards since 1.4.2. You can go back to 1.4.2 in one step.',hash:'c41d07b',rec:0,age:'2 h'},
+  ];
+ },
+ firstDesk(){return [
+   {id:'n1',kind:'question',tier:'wrist',from:'ba',proj:'PAW',title:'Is the booking deposit refundable?',body:'Margaret needs this for PAW-2. Most salons refund up to 24 hours before the appointment.',opts:['Refund until 24 h before','Never refund'],rec:0,age:'now'},
+   {id:'n2',kind:'tool',tier:'wrist',from:'devops',proj:'PAW',title:'Install the Stripe tool on Sam’s PC',body:'Atlas needs it so Barbara can test payments without real money. From the trusted list, 24 MB.',rec:0,age:'now'},
+   {id:'n3',kind:'secret',tier:'phone',from:'devops',proj:'PAW',title:'Let the team use your Stripe test account',body:'Atlas needs a test key so Barbara can try payments without real money. The key is stored on Sam’s PC only. Agents use it but never see it.',rec:0,age:'now'},
+ ]},
+ projects(scene){
+  if(scene!=='day30')return [];
+  return [
+   {key:'SHOP',name:'Web shop',stack:'Next.js web app',phase:'Phase 3 · Checkout · ETA Wed 16 Dec',pct:58,bar:[4,3,3,2,14],state:['1 question','w']},
+   {key:'GWP',name:'Guildwise Platform',stack:'TypeScript monorepo',phase:'2.0.0 rework · ETA Fri 18 Dec',pct:64,bar:[3,5,4,1,23],state:['Approve','ac']},
+   {key:'FADE',name:'FADE fitness app',stack:'Phone app (Expo)',phase:'Phase 1 · Wearables · ETA Jan',pct:31,bar:[6,3,1,1,5],state:['On track','']},
+   {key:'RDG',name:'Research digest',stack:'No code · research',phase:'Weekly issue 14 · Fri',pct:88,bar:[0,1,1,0,15],state:['Ahead','s']},
+  ];
+ },
+ team(scene){return scene==='day30'?['ceo','ba','architect','builder2','builder','reviewer','tester','writer','devops']:['ceo']},
+ paw(){return {key:'PAW',name:'Pawsome Booking',stack:'Next.js web app',phase:'Phase 1 · Booking · just started',pct:4,bar:[4,0,0,0,0],state:['Starting','b']}},
+};
+const TIER={wrist:{t:'Routine',c:'s',where:'Watch, phone or computer',why:'Easy to undo and stays inside the sandbox.'},phone:{t:'Needs your passkey',c:'w',where:'Phone or computer, with a passkey',why:'Changes your main code, your live site or what the team can reach.'}};
+const KIND={question:['help','Question'],merge:['branch','Merge'],tool:['wrench','Tool install'],release:['rocket','Release'],hire:['user','Hire'],secret:['key','Access']};
+
+// ---------- helpers ----------
+const ICONS = Object.assign({"touch": "<path d=\"M6.2 6.6A8 8 0 0 1 19.8 12v1.5M4.2 10a8 8 0 0 0-.2 2v1M8 20a14 14 0 0 1-1.3-6v-2a5.3 5.3 0 0 1 10.6 0v2.2M12 12v2.5c0 2.6.6 4.9 1.7 6.6M9.4 12a2.6 2.6 0 0 1 5.2 0v2.5c0 1.5.2 3 .7 4.3\"/>", "faceid": "<path d=\"M3.5 8V6A2.5 2.5 0 0 1 6 3.5h2M16 3.5h2A2.5 2.5 0 0 1 20.5 6v2M20.5 16v2a2.5 2.5 0 0 1-2.5 2.5h-2M8 20.5H6A2.5 2.5 0 0 1 3.5 18v-2M8.5 9v1.5M15.5 9v1.5M12 9v4h-1M9 16c1.7 1.3 4.3 1.3 6 0\"/>", "wave": "<path d=\"M6.5 9v6M10 5v14M13.5 8v8M17 10.5v3\"/>", "shuffle": "<path d=\"M3.5 7h3c4.5 0 6.5 10 11 10h3M3.5 17h3c1.6 0 2.8-1.2 3.9-2.8M13.6 9.8C14.7 8.2 15.9 7 17.5 7h3M18 4l3 3-3 3M18 14l3 3-3 3\"/>", "hammer": "<path d=\"m14 6.5 3.5 3.5M4 20l9.5-9.5M12 5l2-2 7 7-2 2-2.5-.5-3.5-3.5z\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "cloud": "<path d=\"M7 18.5a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 9a4.8 4.8 0 0 1-.5 9.5z\"/>", "camera": "<path d=\"M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z\"/><circle cx=\"12\" cy=\"13\" r=\"3.5\"/>", "lightbulb": "<path d=\"M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z\"/>", "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4\"/>", "moon": "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>", "tray": "<path d=\"M3.5 13.5 6 5h12l2.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19z\"/><path d=\"M3.5 13.5H8l1.5 2.5h5l1.5-2.5h4.5\"/>", "ring": "<circle cx=\"12\" cy=\"12\" r=\"8\"/>", "desk": "<path d=\"M22 12h-6l-2 3h-4l-2-3H2\"/><path d=\"M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z\"/>", "route": "<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>", "apps": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01\"/>", "users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75\"/>", "settings": "<path d=\"M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6\"/>", "kanban": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M8 7v7M12 7v4M16 7v10\"/>", "briefcase": "<rect x=\"2\" y=\"7\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16\"/>", "chat": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "book": "<path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z\"/><path d=\"M4 19.5V22h16\"/>", "chart": "<path d=\"M3 3v18h18\"/><path d=\"M7 16v-5M12 16V7M17 16v-8\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "chevr": "<path d=\"m9 18 6-6-6-6\"/>", "chevd": "<path d=\"m6 9 6 6 6-6\"/>", "chevl": "<path d=\"m15 18-6-6 6-6\"/>", "check": "<path d=\"M20 6 9 17l-5-5\"/>", "x": "<path d=\"M18 6 6 18M6 6l12 12\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>", "bell": "<path d=\"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>", "db": "<ellipse cx=\"12\" cy=\"5\" rx=\"9\" ry=\"3\"/><path d=\"M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0\"/>", "server": "<rect x=\"2\" y=\"2\" width=\"20\" height=\"8\" rx=\"2\"/><rect x=\"2\" y=\"14\" width=\"20\" height=\"8\" rx=\"2\"/><path d=\"M6 6h.01M6 18h.01\"/>", "plug": "<path d=\"M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z\"/>", "lock": "<rect x=\"3\" y=\"11\" width=\"18\" height=\"11\" rx=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>", "shield": "<path d=\"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z\"/>", "coins": "<circle cx=\"8\" cy=\"8\" r=\"6\"/><path d=\"M18.09 10.37A6 6 0 1 1 10.34 18M7 6h1v4\"/>", "rocket": "<path d=\"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09zM12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z\"/>", "grip": "<circle cx=\"9\" cy=\"6\" r=\"1\"/><circle cx=\"9\" cy=\"12\" r=\"1\"/><circle cx=\"9\" cy=\"18\" r=\"1\"/><circle cx=\"15\" cy=\"6\" r=\"1\"/><circle cx=\"15\" cy=\"12\" r=\"1\"/><circle cx=\"15\" cy=\"18\" r=\"1\"/>", "bot": "<rect x=\"3\" y=\"8\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M12 8V4M9 13v1M15 13v1\"/><circle cx=\"12\" cy=\"3\" r=\"1\"/>", "spark": "<path d=\"M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z\"/><path d=\"M19 17v4M17 19h4\"/>", "branch": "<circle cx=\"6\" cy=\"5\" r=\"2\"/><circle cx=\"6\" cy=\"19\" r=\"2\"/><circle cx=\"18\" cy=\"9\" r=\"2\"/><path d=\"M6 7v10M18 11c0 4-6 3-12 6\"/>", "file": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6\"/>", "mail": "<rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/><path d=\"m22 7-10 6L2 7\"/>", "cal": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/>", "alert": "<path d=\"m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3zM12 9v4M12 17h.01\"/>", "play": "<polygon points=\"6 3 20 12 6 21 6 3\"/>", "eye": "<path d=\"M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>", "edit": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "trash": "<path d=\"M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6\"/>", "layers": "<path d=\"m12 2 10 5-10 5L2 7z\"/><path d=\"m2 17 10 5 10-5M2 12l10 5 10-5\"/>", "flask": "<path d=\"M10 2v7.5L4 20a1 1 0 0 0 .9 1.5h14.2A1 1 0 0 0 20 20l-6-10.5V2M8.5 2h7\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20\"/>", "phone": "<rect x=\"5\" y=\"2\" width=\"14\" height=\"20\" rx=\"2\"/><path d=\"M12 18h.01\"/>", "folder": "<path d=\"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2z\"/>", "home": "<path d=\"M3 12 12 3l9 9M5 10v10h14V10\"/>", "list": "<path d=\"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01\"/>", "more": "<circle cx=\"5\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/>", "arr": "<path d=\"M5 12h14m-7-7 7 7-7 7\"/>", "arrd": "<path d=\"M12 5v14m-7-7 7 7 7-7\"/>", "repeat": "<path d=\"m17 2 4 4-4 4\"/><path d=\"M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4\"/><path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>", "user": "<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/>", "building": "<rect x=\"4\" y=\"2\" width=\"16\" height=\"20\" rx=\"2\"/><path d=\"M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01\"/>", "filter": "<path d=\"M22 3H2l8 9.5V19l4 2v-8.5z\"/>", "link": "<path d=\"M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7\"/>", "type": "<path d=\"M4 7V4h16v3M9 20h6M12 4v16\"/>", "hash": "<path d=\"M4 9h16M4 15h16M10 3 8 21M16 3l-2 18\"/>", "star": "<path d=\"m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.3-6.2 3.3L7 14.2 2 9.3l6.9-1z\"/>", "pen": "<path d=\"M3 17c3 0 4-5 6-5s1 5 4 5 3-9 8-9\"/>", "table": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M3 9h18M3 15h18M9 3v18\"/>", "image": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-5-5L5 21\"/>", "undo": "<path d=\"M3 7v6h6\"/><path d=\"M21 17a9 9 0 0 0-15-6.7L3 13\"/>", "split": "<path d=\"M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.2-2.8L3 3M21 3l-7.8 7.9\"/>", "merge": "<path d=\"m8 6 4-4 4 4M12 2v10.3a4 4 0 0 1-1.2 2.8L4 22M20 22l-5-5\"/>", "webhook": "<path d=\"M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2\"/><path d=\"m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06M12 6l3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8\"/>", "cube": "<path d=\"M21 8 12 3 3 8v8l9 5 9-5z\"/><path d=\"m3 8 9 5 9-5M12 13v8\"/>", "git": "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M3 12h6M15 12h6\"/>", "download": "<path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3\"/>", "cpu": "<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><rect x=\"9\" y=\"9\" width=\"6\" height=\"6\"/><path d=\"M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2\"/>", "pause": "<rect x=\"6\" y=\"4\" width=\"4\" height=\"16\"/><rect x=\"14\" y=\"4\" width=\"4\" height=\"16\"/>", "scale": "<path d=\"M12 3v18M5 7h14M5 7l-3 8a4 4 0 0 0 6 0zM19 7l-3 8a4 4 0 0 0 6 0z\"/>", "mic": "<rect x=\"9\" y=\"2\" width=\"6\" height=\"12\" rx=\"3\"/><path d=\"M19 10a7 7 0 0 1-14 0M12 17v5\"/>", "send": "<path d=\"m22 2-7 20-4-9-9-4zM22 2 11 13\"/>", "slack": "<rect x=\"3\" y=\"9\" width=\"7\" height=\"3\" rx=\"1.5\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"3\" rx=\"1.5\"/><rect x=\"9\" y=\"3\" width=\"3\" height=\"7\" rx=\"1.5\"/><rect x=\"12\" y=\"14\" width=\"3\" height=\"7\" rx=\"1.5\"/>"}, {
+  watch:'<rect x="7" y="7" width="10" height="10" rx="3"/><path d="M9 7l.7-4h4.6L15 7M9 17l.7 4h4.6l.7-4M12 10.5V12l1 1"/>',
+  laptop:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14 9l2 2"/>',
+  wrench:'<path d="M14.7 6.3a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3l8.7-8.7a4 4 0 0 1-2-2z"/>',
+  refresh:'<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/>',
+  power:'<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',
+  term:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+  github:'<path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>',
+  windows:'<path d="M3 5.5 11 4v7.5H3zM13 3.7 21 2.5v9H13zM3 12.5h8V20l-8-1.5zM13 12.5h8v9l-8-1.2z"/>',
+  apple:'<path d="M16.5 13c0-2.5 2-3.4 2-3.4-1.2-1.7-3-1.8-3.600-1.800-1.500 0-2.400.900-3.300.900s-2-.900-3.300-.900C6.300 7.800 4.500 9.500 4.500 12.700c0 3.300 2.400 7.800 4.300 7.800.9 0 1.500-.700 3-.700s1.900.700 3 .700c1.600 0 3.300-3 3.800-4.800-1.400-.500-2.100-1.600-2.100-2.700zM14.500 5.500c.700-.900.800-2 .800-2.500-1 .100-2 .700-2.600 1.500-.600.700-.900 1.700-.800 2.400 1 .100 2-.500 2.600-1.400z"/>',
+  linux:'<path d="M9 3h6v5c0 1 3 4 3 8v3H6v-3c0-4 3-7 3-8zM6 19l-2 2h16l-2-2M10.500 7h.01M13.500 7h.01"/>',
+  qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M20 20h.01M17 20h.01M20 17h.01"/>',
+  box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8M7.500 5.500l9 5"/>',
+  zap:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+  ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  info:'<circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.500h.01"/>',
+});
+const ico=(n,s=16,st='')=>`<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 ${s}px;${st}">${ICONS[n]||ICONS.ring}</svg>`;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const chip=(t,k='',i)=>`<span class="chip ${k}">${i?ico(i,12):''}${t}</span>`;
+const dot=(k='')=>`<span class="dot ${k}"></span>`;
+const av=(t,cls='')=>`<span class="av ${cls}" aria-hidden="true">${t}</span>`;
+const btn=(t,o={})=>{const a=[`class="btn ${o.k||''}"`];if(o.go)a.push(`data-go="${o.go}"`);if(o.act)a.push(`data-act="${o.act}"`);if(o.arg!=null)a.push(`data-arg="${esc(o.arg)}"`);if(o.dis)a.push('disabled');if(o.st)a.push(`style="${o.st}"`);return `<button type="button" ${a.join(' ')}>${o.i?ico(o.i,15):''}${t}${o.ir?ico(o.ir,15):''}</button>`};
+const card=(title,body,o={})=>`<section class="card" style="${o.st||''}">${title?`<div class="ch"><h2>${title}</h2><div class="r">${o.r||''}</div></div>`:''}${o.nopad?body:`<div class="cp">${body}</div>`}</section>`;
+const callout=(t,k='',i='info',title='')=>`<div class="callout ${k}">${ico(i,16,'margin-top:2px')}<div class="fx">${title?`<div class="b6">${title}</div>`:''}${t}</div></div>`;
+const lbl=t=>`<div class="lbl">${t}</div>`;
+const sw=(on,act,arg,label)=>`<button type="button" class="sw ${on?'on':''}" role="switch" aria-checked="${!!on}" aria-label="${esc(label||'')}" data-act="${act}" data-arg="${esc(arg??'')}"><i></i></button>`;
+const LOGO=(s=34)=>`<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 34 34" style="flex:0 0 ${s}px"><rect width="34" height="34" rx="10" fill="#0d1220"/><path d="M23.5 11.5A8 8 0 1 0 25 17h-7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="23.8" cy="11.2" r="2.4" fill="#d4f24a"/></svg>`;
+function gring(pct,size=64,sw_=7,fill='#d4f24a',track='rgb(13 18 32/.12)',center=''){
+  const r=(size-sw_)/2,c=size/2,pt=a=>{const t=(a-90)*Math.PI/180;return [c+r*Math.cos(t),c+r*Math.sin(t)]};
+  const segs=[[14,106],[134,226],[254,346]],prog=pct/100*3;let p='';
+  segs.forEach(([a0,a1],i)=>{[[track,1],[fill,Math.max(0,Math.min(1,prog-i))]].forEach(([col,f])=>{if(f<=0)return;const e=a0+(a1-a0)*f,[x0,y0]=pt(a0),[x1,y1]=pt(e);p+=`<path d="M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}" fill="none" stroke="${col}" stroke-width="${sw_}" stroke-linecap="round"/>`})});
+  return `<span style="position:relative;display:inline-block;width:${size}px;height:${size}px;flex:0 0 ${size}px"><svg aria-hidden="true" width="${size}" height="${size}">${p}</svg>${center?`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">${center}</div>`:''}</span>`;
+}
+
+// ---------- store ----------
+const KEY='gw2-proto-v1';
+let S;
+function fresh(scene='day1'){
+  const done=scene==='day30';
+  return {scene, mode:null, theme:'light', os:'windows', osCase:'happy',
+    setup:{computer:done?'done':'todo',ai:done?'done':'todo',github:done?'done':'todo',project:done?'done':'todo',devices:done?'done':'todo'},
+    comp:{phase:'idle'}, ai:{phase:'idle',pick:'claude'}, gh:{phase:'idle',scope:'new',owner:'sam-okafor'},
+    np:{step:1,text:'',stack:'next',repo:'new',crew:'product',phase:0,fail:false},
+    dev:{phone:done,watch:done,wrist:'routine'},
+    desk:DATA.desk(scene), deskSel:null, projects:DATA.projects(scene), team:DATA.team(scene),
+    tools:{policy:'trusted'}, lock:null, watch:{view:'face'}, modal:null, chat:[], log:[]};
+}
+function load(){try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){} if(!S||!S.setup)S=fresh();}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const setupDone=()=>['computer','ai','github','project'].every(k=>S.setup[k]==='done');
+const pendingDesk=()=>S.desk.filter(d=>!d.done);
+
+// ---------- router ----------
+const ROUTES=[];const A={};let timers=[];
+const route=(re,fn)=>ROUTES.push([re,fn]);
+const path=()=>location.hash.replace(/^#/,'')||'/';
+function go(p){if(path()===p)render();else location.hash=p}
+function later(ms,fn){const t=setTimeout(()=>{timers=timers.filter(x=>x!==t);fn();save();render()},FAST?Math.min(ms,30):ms);timers.push(t);return t}
+let FAST=false;
+function clearTimers(){timers.forEach(clearTimeout);timers=[]}
+function toast(msg){S.toast=msg;render();setTimeout(()=>{if(S.toast===msg){S.toast=null;render()}},2600)}
+let lastPath=null;
+function render(){
+  const p=path(),scroll=document.getElementById('scroll');
+  let html=null;
+  for(const [re,fn] of ROUTES){const m=p.match(re);if(m){html=fn(...m.slice(1));break}}
+  if(html==null){location.hash=setupDone()?'/home':'/welcome';return}
+  const keep=lastPath===p?scroll.scrollTop:0;
+  const ae=document.activeElement,fid=ae&&ae.id&&ae.tagName!=='BUTTON'?ae.id:null,sel=fid?[ae.selectionStart,ae.selectionEnd]:null;
+  scroll.innerHTML=html+overlays();
+  scroll.scrollTop=keep;lastPath=p;
+  if(fid){const el=document.getElementById(fid);if(el){el.focus();try{el.setSelectionRange(sel[0],sel[1])}catch(e){}}}
+  document.getElementById('dev').className=S.theme==='dark'?'dk':'';
+  renderChrome();renderWrist();save();
+}
+window.addEventListener('hashchange',()=>{clearTimers();S.modal=null;render()});
+document.addEventListener('click',e=>{
+  const g=e.target.closest('[data-go]');
+  const a=e.target.closest('[data-act]');
+  if(a&&A[a.dataset.act]){e.preventDefault();A[a.dataset.act](a.dataset.arg,a);save();render();if(a.dataset.go)go(a.dataset.go);return}
+  if(g){e.preventDefault();go(g.dataset.go)}
+});
+document.addEventListener('input',e=>{const k=e.target.dataset&&e.target.dataset.bind;if(k){const [o,f]=k.split('.');S[o][f]=e.target.value;save()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.modal){S.modal=null;render()}});
+
+// ---------- prototype chrome ----------
+const SCENES=[
+ ['First run',[['/welcome','Sign up'],['/start','Setup hub'],['/start/computer','1 · Connect this computer'],['/start/ai','2 · Sign in to your AI'],['/start/github','3 · Connect your code'],['/new','4 · First project'],['/start/devices','Phone and watch']]],
+ ['Working day',[['/home','Home'],['/desk','Desk'],['/projects','Projects'],['/project/PAW','Project overview'],['/team','Team'],['/ada','Ada'],['/journeys','Journeys'],['/apps','Apps and forms']]],
+ ['Settings',[['/settings','Overview and health'],['/settings/computers','Computers'],['/settings/ai','AI accounts'],['/settings/code','Code hosting'],['/settings/tools','Tools'],['/settings/devices','Phones and watches'],['/settings/org','Organization']]],
+];
+function renderChrome(){
+  const p=path(),bar=document.getElementById('pbar');
+  const opts=SCENES.map(([g,l])=>`<optgroup label="${g}">${l.map(([r,t])=>`<option value="${r}" ${p===r?'selected':''}>${t}</option>`).join('')}</optgroup>`).join('');
+  const m=S.mode||'desktop';
+  bar.innerHTML=`<b>Guildwise 2.0 prototype</b><select id="pjump" aria-label="Jump to a screen"><option value="">Jump to…</option>${opts}</select>
+  <div class="seg" role="group" aria-label="Device">${[['desktop','laptop','Computer'],['phone','phone','Phone']].map(([k,i,t])=>`<button class="${m===k?'on':''}" data-act="mode" data-arg="${k}">${ico(i,14)}<span class="pl">${t}</span></button>`).join('')}<button class="${S.wrist?'on':''}" data-act="wrist">${ico('watch',14)}<span class="pl">Watch</span></button></div>
+  <span class="sp"></span>
+  <div class="seg" role="group" aria-label="Data"><button class="${S.scene==='day1'?'on':''}" data-act="scene" data-arg="day1">New org</button><button class="${S.scene==='day30'?'on':''}" data-act="scene" data-arg="day30">Busy org</button></div>
+  <button class="lnk" data-act="theme">${ico(S.theme==='dark'?'sun':'moon',15)}</button><button class="lnk" data-act="reset">Restart</button>`;
+  document.getElementById('pjump').onchange=e=>{if(e.target.value)go(e.target.value)};
+  const real=window.innerWidth<760;
+  document.body.className=[(m==='phone'||real)?'m-phone':'',real?'real':'',S.wrist?'wrist':'',BARE?'bare':''].join(' ');
+}
+let BARE=false;
+A.mode=k=>{S.mode=k};
+A.wrist=()=>{S.wrist=!S.wrist};
+A.theme=()=>{S.theme=S.theme==='dark'?'light':'dark'};
+A.reset=()=>{S=fresh('day1');location.hash='/welcome'};
+A.scene=k=>{const m=S.mode,w=S.wrist,t=S.theme;S=fresh(k);S.mode=m;S.wrist=w;S.theme=t;location.hash=k==='day30'?'/home':'/welcome'};
+A.close=()=>{S.modal=null};
+A.modal=k=>{S.modal=k};
+A.toast=m=>{toast(m)};
+A.set=(arg)=>{const [o,f,v]=arg.split('|');S[o][f]=v};
+
+// ---------- app shell ----------
+function shell(active,crumbs,content,o={}){
+  const n=pendingDesk().length,org=S.scene==='day30'?'Northwind Labs':'Pawsome Studio';
+  const ni=(id,label,icon,to,badge)=>`<button class="ni ${active===id?'on':''}" data-go="${to}">${ico(icon,18)}${label}${badge?`<span class="bd">${badge}</span>`:''}</button>`;
+  const hs=healthSummary();
+  const side=`<aside class="side" aria-label="Main navigation">
+   <div class="org">${LOGO()}<div><b>${org}</b><span>Owner · ${S.projects.length} project${S.projects.length===1?'':'s'}</span></div></div>
+   <button class="ks" data-go="/ada">${ico('search',15)}Ask Ada or search<kbd>Ctrl K</kbd></button>
+   <button class="btn ac" data-go="/new" data-act="npReset" style="margin:0 0 10px;justify-content:flex-start;width:100%">${ico('plus',16)}New project</button>
+   ${ni('home','Home','home','/home')}${ni('desk','Desk','desk','/desk',n||'')}${ni('projects','Projects','kanban','/projects')}${ni('team','Team','users','/team')}
+   <div class="sl">Business</div>${ni('journeys','Journeys','route','/journeys')}${ni('apps','Apps &amp; forms','apps','/apps')}
+   <div style="flex:1;min-height:24px"></div>
+   <button class="health" data-go="/settings" title="Setup health">${dot(hs.k+(hs.k==='s'?' live':''))}<span class="fx">${hs.t}</span>${ico('chevr',14)}</button>
+   <hr class="sep" style="margin:6px 0">
+   ${ni('settings','Settings','settings','/settings')}
+   <div class="row" style="padding:8px 8px 0">${av('SO')}<div class="fx"><div class="sm b5">Sam Okafor</div><div class="xs subtle">Owner</div></div></div></aside>`;
+  const c=crumbs.map((t,i)=>i===crumbs.length-1?`<b>${t}</b>`:`<span>${t}</span>${ico('chevr',14)}`).join('');
+  const top=`<header class="top"><span class="only-s">${LOGO(28)}</span><nav class="crumbs" aria-label="Breadcrumb">${c}</nav><span class="fx"></span>
+   <button class="ib only-s" aria-label="Settings" data-go="/settings">${ico('settings')}</button>
+   <button class="ib hide-s" aria-label="Notifications" data-act="notifyTest">${ico('bell')}</button><button class="ib hide-s" aria-label="Ask Ada" data-go="/ada">${ico('spark')}</button></header>`;
+  const tb=(id,label,icon,to,b)=>`<a class="${active===id?'on':''}" data-go="${to}">${ico(icon,20)}${label}${b?`<span class="bd2">${b}</span>`:''}</a>`;
+  const tabbar=`<div class="tabbar"><nav aria-label="Main">${tb('home','Home','home','/home')}${tb('projects','Projects','kanban','/projects')}${tb('ada','Ada','spark','/ada')}${tb('desk','Desk','desk','/desk',n||'')}${tb('team','Team','users','/team')}</nav><button class="fab" aria-label="New project" data-go="/new" data-act="npReset">${ico('plus',24)}</button></div>`;
+  return `<div class="app">${side}<div class="main">${top}<main class="page ${o.narrow?'narrow':''} fade">${content}</main></div></div>${tabbar}`;
+}
+function healthSummary(){
+  if(S.scene==='day30')return {k:'w',t:'1 thing to check'};
+  if(!setupDone())return {k:'w',t:'Setup not finished'};
+  return {k:'s',t:'Everything is running'};
+}
+function ph(title,sub,acts=''){return `<div class="ph"><div><h1>${title}</h1>${sub?`<p class="sub">${sub}</p>`:''}</div><div class="acts">${acts}</div></div>`}
+function overlays(){
+  let h='';
+  if(S.modal&&MODALS[S.modal])h+=`<div class="scrim" data-act="scrimClose">${MODALS[S.modal]()}</div>`;
+  if(S.lock)h+=lockScreen();
+  if(S.toast)h+=`<div id="toast"><i>${ico('check',14)}</i>${S.toast}</div>`;
+  return h;
+}
+const MODALS={};
+A.scrimClose=(a,el)=>{if(event.target===el)S.modal=null};
+function modal(title,body,foot,o={}){return `<div class="modal fade" role="dialog" aria-modal="true" aria-label="${esc(title)}" style="${o.w?`max-width:${o.w}px`:''}"><div class="mh">${o.icon||''}<h2 class="fx">${title}</h2><button class="ib g" aria-label="Close" data-act="close">${ico('x')}</button></div><div class="mb">${body}</div>${foot?`<div class="mf">${foot}</div>`:''}</div>`}
+
+// ---------- first run ----------
+const PC=()=>({windows:'Sam’s PC',mac:'Sam’s MacBook',linux:'Sam’s workstation'}[S.os]);
+const STEPS=[['computer','Connect this computer','Install one app. It checks and fixes everything it needs.','laptop','/start/computer','2 min, plus one restart on Windows'],
+ ['ai','Sign in to your AI','Use the Claude, ChatGPT or Gemini plan you already pay for.','spark','/start/ai','1 min'],
+ ['github','Connect your code','Sign in to GitHub once. No keys to make, no settings to find.','github','/start/github','1 min'],
+ ['project','Start your first project','Say what you want. Ada picks the stack, the team and the tools.','rocket','/new','3 min']];
+function frame(n,body,o={}){
+  const st=n?`<div class="steps" aria-label="Step ${n} of 4">${[1,2,3,4].map(i=>`<i class="${i<n?'done':i===n?'on':''}"></i>`).join('')}</div>`:'';
+  return `<div class="fr fade"><div class="fr-top">${LOGO(30)}<b class="hide-s">Guildwise</b><span class="fx"></span>${st}<span class="fx"></span>${n?`<button class="btn g sm" data-go="/start">Save and close</button>`:''}</div><div class="fr-body"><div class="fr-col ${o.wide?'wide':''}">${body}</div></div></div>`;
+}
+route(/^\/welcome$/,()=>frame(0,`
+  <div style="padding-top:4cqh" class="stack">
+   <h1>Run a team of AI agents like a company.</h1>
+   <p class="lead">You say what you want built. A chief of staff, analysts, builders, reviewers and testers do the work on your own computer, with your own AI plan. They come to you only when a decision is yours.</p>
+  </div>
+  <div class="card cp stack" style="gap:14px">
+   <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))"><div class="fl"><label for="wn">Your name</label><input id="wn" class="inp" value="Sam Okafor"></div><div class="fl"><label for="wo">Name your organization</label><input id="wo" class="inp" value="Pawsome Studio"></div></div>
+   <div class="rw">${btn('Continue with GitHub',{k:'ink lg',i:'github',go:'/start',act:'signup',arg:'github'})}${btn('Continue with a passkey',{k:'lg',i:'touch',go:'/start',act:'signup',arg:'passkey'})}</div>
+   <p class="hint">Signing up with GitHub also saves a step later. Free. No card. Your code and your AI account never leave your computer.</p>
+  </div>
+  <div class="grid3">${[['laptop','Runs on your computer','Guildwise hosts the screens. The work happens on your machine.'],['lock','Your accounts stay yours','Sign-ins are stored on your computer, not with us.'],['watch','Decide from anywhere','Approve from your computer, phone or watch.']].map(([i,t,s])=>`<div class="row" style="align-items:flex-start"><span class="tile">${ico(i,18)}</span><div><div class="b6 sm">${t}</div><div class="xs muted">${s}</div></div></div>`).join('')}</div>
+  <p class="xs subtle">Want to look around first? <a data-act="scene" data-arg="day30">Open a sample organization</a></p>`));
+A.signup=k=>{S.signedWith=k;if(k==='github')S.gh.identity=true};
+
+route(/^\/start$/,()=>{
+  const cur=STEPS.findIndex(s=>S.setup[s[0]]!=='done'),all=cur<0;
+  const cards=STEPS.map(([k,t,s,i,to,eta],n)=>{const d=S.setup[k]==='done',now=n===cur;
+    return `<button class="stepcard ${d?'done':now?'now':'todo'}" data-go="${to}"><span class="stepnum">${d?ico('check',18):n+1}</span><span class="fx"><span class="b6" style="display:block;font-size:15px">${t}</span><span class="sm muted">${d?doneLine(k):s}</span></span>${d?chip('Done','s'):now?`<span class="btn p">Start${ico('chevr',15)}</span>`:`<span class="xs subtle hide-s">${eta}</span>`}</button>`}).join('');
+  return frame(0,`<div class="stack"><h1>${all?'You are set up.':'Four steps to a working team'}</h1><p class="lead">${all?'Your team is working. Add your phone and watch so decisions reach you anywhere.':'About seven minutes. You can stop anywhere and carry on later. Nothing here needs a terminal.'}</p></div>
+   <div class="stack">${cards}</div>
+   <button class="stepcard ${all&&S.setup.devices!=='done'?'now':S.setup.devices==='done'?'done':''}" data-go="/start/devices"><span class="stepnum">${S.setup.devices==='done'?ico('check',18):ico('watch',18)}</span><span class="fx"><span class="b6" style="display:block;font-size:15px">Add your phone and watch</span><span class="sm muted">${S.setup.devices==='done'?'Sam’s phone and watch get approvals.':'Optional. Approve from your wrist while the team keeps going.'}</span></span>${S.setup.devices==='done'?chip('Done','s'):`<span class="xs subtle hide-s">1 min</span>`}</button>
+   ${all?`<div class="rw">${btn('Go to Home',{k:'p lg',go:'/home',ir:'chevr'})}</div>`:''}
+   ${card('What gets installed, and what stays with you',`<dl class="kv" style="grid-template-columns:minmax(110px,160px) 1fr"><dt>On your computer</dt><dd>The Guildwise app, a private space the agents work in, and only the tools your projects need.</dd><dt>Stays on your computer</dt><dd>Your code, your AI sign-in, your GitHub access, your passwords and keys.</dd><dt>With Guildwise</dt><dd>These screens, your board and cards, and messages to your phone. No AI runs on our side.</dd></dl>`)}`)});
+function doneLine(k){return {computer:`${PC()} is connected and passed 6 checks.`,ai:'Claude, signed in as sam@pawsome.studio. Room for 3 agents at once.',github:'GitHub, sam-okafor. New repositories are created for you.',project:'Pawsome Booking is running. 5 agents hired.'}[k]}
+
+// ----- step 1: computer -----
+const OSN={windows:'Windows',mac:'macOS',linux:'Linux'};
+function compChecks(){
+  const w=S.os==='windows';
+  return [
+   ['pc',w?'Check this PC':'Check this computer',w?'Windows 11, 16 GB memory, 212 GB free':'16 GB memory, 212 GB free'],
+   ['space',w?'Turn on the Windows feature that keeps agents separate':S.os==='mac'?'Create a separate account for the agents':'Install the sandbox and a separate account for the agents',w?'Agents work in their own Linux space. They cannot see your documents or your Windows files.':'Agents cannot see your documents or your own account.'],
+   ['sandbox','Build the agents’ private space','A locked room on this computer for code and tools.'],
+   ['safety','Choose how careful to be','One choice now. You can change the details later.'],
+   ['passkey','Create your approval passkey',w?'Windows Hello signs your approvals. Replaces pairing codes and fingerprints.':'Touch ID signs your approvals.'],
+   ['link','Connect to Pawsome Studio','Signed, outgoing connection. No ports opened on this computer.']];
+}
+const ORDER=['pc','space','sandbox','safety','passkey','link'];
+route(/^\/start\/computer$/,()=>{
+  const c=S.comp,w=S.os==='windows';
+  const osPick=`<div class="rw">${['windows','mac','linux'].map(o=>`<button class="pill ${S.os===o?'on':''}" data-act="os" data-arg="${o}">${ico(o==='mac'?'apple':o,14)}${OSN[o]}</button>`).join('')}</div>`;
+  let body;
+  if(c.phase==='idle'){
+    body=`<div class="stack"><h1>Connect this computer</h1><p class="lead">Your agents work here, in a private space they cannot leave. One app sets it all up and keeps it updated.</p></div>
+    <div class="card cp stack" style="gap:16px">
+      <div class="row" style="flex-wrap:wrap;gap:14px"><span class="tile ink" style="width:56px;height:56px;border-radius:16px;flex-basis:56px">${ico(S.os==='mac'?'apple':S.os,28)}</span><div class="fx" style="min-width:200px"><div class="b6" style="font-size:17px">Guildwise for ${OSN[S.os]}</div><div class="sm muted">We think this computer runs ${OSN[S.os]}. 84 MB, signed by Guildwise.</div></div>${btn('Download and open',{k:'p lg',i:'download',act:'compDownload'})}</div>
+      <hr class="sep"><div class="row" style="flex-wrap:wrap"><span class="sm muted">Not this computer’s system?</span>${osPick}</div>
+    </div>
+    <div class="grid3">${[['zap','It already knows you','The download is tied to this sign-in. No code to copy.'],['wrench','It fixes what is missing','Each check has a Fix button. You never open a terminal.'],['refresh','It picks up where it stopped',w?'If Windows needs a restart, setup carries on by itself afterwards.':'Close the lid; it carries on when you are back.']].map(([i,t,s])=>`<div class="row" style="align-items:flex-start"><span class="tile">${ico(i,18)}</span><div><div class="b6 sm">${t}</div><div class="xs muted">${s}</div></div></div>`).join('')}</div>
+    <details class="card cp"><summary class="b5 sm" style="cursor:pointer">My agents should work on another machine</summary><div class="stack" style="margin-top:12px">
+      <button class="opt" data-act="toast" data-arg="Prototype: sends a link to open on the other computer">${ico('mail',18)}<span class="fx"><b class="sm">Another computer of mine</b><br><span class="xs muted">Email yourself a link and open it there.</span></span></button>
+      <button class="opt" data-act="toast" data-arg="Prototype: guided setup for a rented server">${ico('server',18)}<span class="fx"><b class="sm">A server that is always on</b><br><span class="xs muted">Give its address; Guildwise installs itself over a secure connection. Work continues while your laptop is closed.</span></span></button>
+      <button class="opt" data-act="toast" data-arg="Prototype: one-line install for people who prefer a terminal">${ico('term',18)}<span class="fx"><b class="sm">I prefer a terminal</b><br><span class="xs muted">The one-line installer still exists and does the same checks.</span></span></button></div></details>
+    <div class="rw xs subtle">Prototype: try a problem case ${['happy','virt','noadmin'].map(k=>`<button class="pill ${S.osCase===k?'on':''}" style="height:26px" data-act="osCase" data-arg="${k}">${{happy:'All fine',virt:'Virtualization off',noadmin:'No admin rights'}[k]}</button>`).join('')}</div>`;
+  } else if(c.phase==='done'){
+    body=`<div class="stack"><h1>${PC()} is connected</h1><p class="lead">Six checks passed. The app sits in your ${w?'system tray':'menu bar'} and keeps itself up to date.</p></div>
+    ${card('',`<div class="row">${dot('s live')}<div class="fx"><b>${PC()}</b><div class="xs muted">${OSN[S.os]} · agents’ private space ready · careful by default</div></div>${chip('Online','s')}</div>`)}
+    <div class="rw">${btn('Next: sign in to your AI',{k:'p lg',go:'/start/ai',ir:'chevr'})}</div>`;
+  } else body=compRun();
+  return frame(1,body);
+});
+function compRun(){
+  const c=S.comp,w=S.os==='windows',at=ORDER.indexOf(c.at);
+  const rows=compChecks().map(([k,t,s],i)=>{
+    let st=i<at?'ok':i===at?(c.need?'need':c.bad?'bad':'run'):'wait';
+    let extra='';
+    if(i===at&&k==='space'&&c.need==='restart')extra=`<div class="callout w" style="margin-top:8px">${ico('power',16)}<div class="fx"><b>Windows needs one restart to finish this.</b><br>Save your work first. Setup carries on by itself when you sign back in.</div></div><div class="rw" style="margin-top:8px">${btn('Restart now',{k:'p',i:'power',act:'compRestart'})}${btn('Later',{k:'g',act:'toast',arg:'Setup waits. The tray icon reminds you.'})}</div>`;
+    if(i===at&&k==='space'&&c.bad==='virt')extra=`<div class="callout d" style="margin-top:8px">${ico('alert',16)}<div class="fx"><b>A setting inside this PC is switched off.</b><br>It is called virtualization and only you can switch it on, in the screen that appears before Windows starts. We found your model: Dell XPS 15.</div></div>
+      <div class="stack" style="margin-top:8px;gap:8px"><button class="opt" data-act="modal" data-arg="bios">${ico('book',18)}<span class="fx"><b class="sm">Show me how on a Dell XPS 15</b><br><span class="xs muted">4 steps with pictures, about 3 minutes. Sent to your phone too, because this PC will be restarting.</span></span>${ico('chevr')}</button>
+      <button class="opt" data-act="toast" data-arg="Prototype: guided setup for a rented server">${ico('server',18)}<span class="fx"><b class="sm">Use an always-on server instead</b><br><span class="xs muted">Skip this PC. Agents work on a server you rent.</span></span>${ico('chevr')}</button></div><div class="rw" style="margin-top:8px">${btn('I switched it on, check again',{k:'p',i:'refresh',act:'compRetry'})}</div>`;
+    if(i===at&&k==='pc'&&c.bad==='noadmin')extra=`<div class="callout d" style="margin-top:8px">${ico('lock',16)}<div class="fx"><b>This PC is managed by someone else.</b><br>Setup needs an administrator once, to turn on one Windows feature. After that, nothing runs as administrator.</div></div>
+      <div class="stack" style="margin-top:8px;gap:8px"><button class="opt" data-act="toast" data-arg="Prototype: copies a short request for your IT person">${ico('mail',18)}<span class="fx"><b class="sm">Ask my IT person</b><br><span class="xs muted">A ready-made note saying exactly what gets switched on, and why.</span></span></button>
+      <button class="opt" data-act="toast" data-arg="Prototype: guided setup for another machine">${ico('laptop',18)}<span class="fx"><b class="sm">Use another computer or a server</b><br><span class="xs muted">Agents work there. You still run everything from this PC.</span></span></button>
+      <button class="opt" data-act="toast" data-arg="Prototype: office-work agents only, no code">${ico('briefcase',18)}<span class="fx"><b class="sm">Start with office work only</b><br><span class="xs muted">Agents that write, research and answer, with no access to files or tools on this PC. Needs an AI key instead of a plan.</span></span></button></div><div class="rw" style="margin-top:8px">${btn('Try again as administrator',{k:'p',i:'refresh',act:'compRetry'})}</div>`;
+    if(i===at&&k==='safety'&&c.need==='safety')extra=`<div class="stack" style="margin-top:10px;gap:8px">
+      <button class="opt ${c.safety==='standard'?'on':''}" data-act="compSafety" data-arg="standard"><span class="rad ${c.safety==='standard'?'on':''}"></span><span class="fx"><b class="sm">Balanced</b> <span class="chip b">Most people choose this</span><br><span class="xs muted">Agents may install tools from a trusted list and run tests in containers. Anything that reaches outside the private space asks you first.</span></span></button>
+      <button class="opt ${c.safety==='strict'?'on':''}" data-act="compSafety" data-arg="strict"><span class="rad ${c.safety==='strict'?'on':''}"></span><span class="fx"><b class="sm">Strict</b><br><span class="xs muted">Every tool install and every network destination asks you first. Slower, with more approvals.</span></span></button>
+      <div class="rw"><a class="xs" data-act="modal" data-arg="safety">See the 12 settings behind this choice</a><span class="fx"></span>${btn('Continue',{k:'p',act:'compSafetyOk',dis:!c.safety})}</div></div>`;
+    if(i===at&&k==='passkey'&&c.need==='passkey')extra=`<div class="rw" style="margin-top:8px">${btn(w?'Create with Windows Hello':'Create with Touch ID',{k:'ac',i:'touch',act:'compPasskey'})}</div>`;
+    return `<div class="check ${st}"><span class="st">${st==='ok'?ico('check',14):st==='need'?ico('arr',14):st==='bad'?ico('x',14):''}</span><div class="fx"><div class="${st==='wait'?'':'b5'}">${t}</div><div class="xs ${st==='wait'?'subtle':'muted'}">${st==='ok'&&k==='safety'?(c.safety==='strict'?'Strict':'Balanced'):s}</div>${extra}</div></div>`}).join('');
+  const bar=w?`<div class="win-bar">${LOGO(18)}Guildwise setup<span class="wc">${ico('x',14)}</span></div>`:`<div class="win-bar mac"><span class="tl"><i></i><i></i><i></i></span>Guildwise setup</div>`;
+  let over='';
+  if(c.phase==='uac')over=`<div class="scrim" style="align-items:center"><div class="sysdlg fade"><div class="hd">${w?'Do you want to allow this app to make changes to your device?':'Guildwise wants to make changes.'}</div><div class="bd"><div class="row">${LOGO(30)}<div><b>Guildwise Setup</b><div class="xs muted">Verified publisher: Guildwise</div></div></div><div class="xs muted">${w?'Asked once. Used to turn on one Windows feature and nothing else.':'Enter your password once, to create the agents’ separate account.'}</div></div><div class="ft"><button class="btn p" data-act="compUac">${w?'Yes':'Allow'}</button><button class="btn" data-act="compCancel">No</button></div></div></div>`;
+  if(c.phase==='reboot')return `<div style="position:absolute;inset:0;background:#0b3d91;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;z-index:30"><div class="spin" style="width:38px;height:38px;border-width:3px;border-color:rgb(255 255 255/.3);border-top-color:#fff"></div><div style="font-size:18px">Restarting</div><div class="xs" style="opacity:.8">Prototype: Guildwise setup opens by itself after sign-in</div></div>`;
+  return `<div class="stack"><h1>Setting up ${PC()}</h1><p class="lead">This is the Guildwise app on your computer. This page follows along; you can close it.</p></div>
+   <div class="win">${bar}<div class="win-body">${rows}</div></div>${over}
+   <p class="xs subtle">Today this takes a terminal, an administrator password, a typed sentence, twelve questions, a pairing code and up to three restarts.</p>`;
+}
+A.os=o=>{S.os=o};A.osCase=k=>{S.osCase=k};
+A.compDownload=()=>{S.comp={phase:'uac',at:'pc'}};
+A.compCancel=()=>{S.comp={phase:'idle'}};
+A.compUac=()=>{S.comp.phase='run';
+  if(S.osCase==='noadmin'&&S.os==='windows'){S.comp.bad='noadmin';return}
+  later(900,()=>{S.comp.at='space';
+    if(S.os==='windows'&&S.osCase==='virt'){later(900,()=>{S.comp.bad='virt'});return}
+    later(1400,()=>{if(S.os==='windows')S.comp.need='restart';else compSandbox()})})};
+A.compRetry=()=>{S.osCase='happy';S.comp={phase:'run',at:'pc'};A.compUac()};
+A.compRestart=()=>{S.comp.need=null;S.comp.phase='reboot';later(2200,()=>{S.comp.phase='run';compSandbox()})};
+function compSandbox(){S.comp.at='sandbox';S.comp.need=null;later(1600,()=>{S.comp.at='safety';S.comp.need='safety'})}
+A.compSafety=k=>{S.comp.safety=k};
+A.compSafetyOk=()=>{S.comp.at='passkey';S.comp.need='passkey'};
+A.compPasskey=()=>{S.comp.need=null;later(900,()=>{S.comp.at='link';later(1100,()=>{S.comp.phase='done';S.setup.computer='done'})})};
+MODALS.bios=()=>modal('Switch on virtualization: Dell XPS 15',`<div class="stack">${['Restart this PC. When the Dell logo appears, tap F2 a few times.','Open “Virtualization Support”.','Tick “Enable Intel Virtualization Technology”.','Choose “Apply”, then “Exit”. Windows starts and Guildwise setup carries on.'].map((t,i)=>`<div class="row" style="align-items:flex-start"><span class="stepnum" style="width:28px;height:28px;flex-basis:28px">${i+1}</span><span class="sm">${t}</span></div>`).join('')}${callout('We sent these steps to your phone, so you can read them while the PC restarts.','i','phone')}</div>`,btn('Done',{k:'p',act:'close'}));
+MODALS.safety=()=>modal('What “Balanced” and “Strict” set',`<div class="stack" style="gap:0">${[['Tools from the trusted list','Install without asking','Ask every time'],['Other tools','Ask','Ask'],['Project install scripts','Run inside the private space','Ask per project'],['Containers for tests','Private engine, no access to this PC','Off'],['Network destinations','Trusted list open, others ask','All ask'],['Releases to your live site','Always ask, with passkey','Always ask, with passkey'],['Changing these settings','Passkey on this computer','Passkey on this computer']].map(([a,b,c])=>`<div class="li" style="padding:9px 0"><span class="fx sm b5">${a}</span><span class="xs muted" style="flex:1">${b}</span><span class="xs muted" style="flex:1">${c}</span></div>`).join('')}</div><p class="xs subtle">Columns: setting, Balanced, Strict. All twelve are in Settings, Computers.</p>`,btn('Close',{k:'p',act:'close'}));
+
+// ----- step 2: AI -----
+const AIS={claude:['Claude','Pro or Max plan','sam@pawsome.studio',3],chatgpt:['ChatGPT','Plus or Pro plan, runs Codex','sam@pawsome.studio',2],gemini:['Gemini','Google AI plan','sam.okafor@gmail.com',2],key:['An API key','Pay per use, from any provider','',4]};
+route(/^\/start\/ai$/,()=>{
+  const a=S.ai;let body;
+  if(a.phase==='done'){const [n,,who,par]=AIS[a.pick];
+    body=`<div class="stack"><h1>${n} is signed in</h1><p class="lead">Your sign-in is stored on ${PC()} and nowhere else. Guildwise never sees it.</p></div>
+    ${card('',`<div class="row" style="flex-wrap:wrap">${ico('spark',22)}<div class="fx"><b>${n}</b><div class="xs muted">${who||'Key ending 9f2c'} · on ${PC()}</div></div>${chip('Signed in','s')}</div><hr class="sep" style="margin:14px 0"><div class="row" style="flex-wrap:wrap;gap:16px"><div class="fx" style="min-width:200px"><div class="b6">Room for about ${par} agents at once</div><div class="xs muted">Based on your plan’s limits. When the plan runs out for the day, agents wait and you get a note; nothing is charged.</div></div><div class="row" style="gap:4px">${Array.from({length:5},(_,i)=>`<span class="av ${i<par?'g2':''}" style="${i<par?'':'background:var(--sunken);color:var(--subtle)'}">${ico('user',14)}</span>`).join('')}</div></div>`)}
+    <div class="rw">${btn('Next: connect your code',{k:'p lg',go:'/start/github',ir:'chevr'})}${btn('Add another AI',{k:'g',act:'aiAgain'})}</div>`;
+  } else if(a.phase==='browser'){const [n]=AIS[a.pick];
+    body=`<div class="stack"><h1>Finish in the ${n} window</h1><p class="lead">We opened ${n}’s own sign-in page. Approve there and come back; this page moves on by itself.</p></div>
+    <div class="preview"><div class="ub">${ico('lock',12)}<span>${a.pick==='claude'?'claude.ai/oauth/authorize':a.pick==='chatgpt'?'auth.openai.com/authorize':'accounts.google.com'}</span></div><div style="padding:28px 20px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center"><div class="b6" style="font-size:17px">Guildwise on ${PC()} would like to use your ${n} plan</div><div class="sm" style="color:#4b5365">Signed in as sam@pawsome.studio</div><button class="btn ink" data-act="aiApprove">Authorize</button></div></div>
+    <div class="row sm muted"><span class="spin"></span>Waiting for ${n}…</div>`;
+  } else {
+    const found=S.os!=='linux';
+    body=`<div class="stack"><h1>Sign in to your AI</h1><p class="lead">Agents think with the AI plan you already have. Guildwise adds no AI charge of its own.</p></div>
+    ${found?`<div class="card cp stack" style="border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset"><div class="row" style="flex-wrap:wrap">${ico('check',20,'color:var(--success)')}<div class="fx" style="min-width:200px"><b>Found on this computer: Claude Code, signed in</b><div class="xs muted">sam@pawsome.studio · Max plan</div></div>${btn('Use this',{k:'p',act:'aiUseFound'})}</div><div class="xs muted">The agents get their own copy of this sign-in inside their private space. Your own Claude Code keeps working as before.</div></div><div class="lbl">Or sign in to something else</div>`:''}
+    <div class="stack" style="gap:8px">${Object.entries(AIS).map(([k,[n,s]])=>`<button class="opt ${a.pick===k&&!found?'on':''}" data-act="aiPick" data-arg="${k}">${ico(k==='key'?'key':'spark',18)}<span class="fx"><b class="sm">${n}</b><br><span class="xs muted">${s}</span></span><span class="btn sm">${k==='key'?'Paste key':'Sign in'}</span></button>`).join('')}</div>
+    ${callout('Each AI company has its own rules about using a personal plan for automated work. <a data-act="toast" data-arg="Prototype: opens a short page per provider">See what each plan allows</a>.','','info')}`;
+  }
+  return frame(2,body);
+});
+A.aiUseFound=()=>{S.ai={phase:'done',pick:'claude'};S.setup.ai='done'};
+A.aiPick=k=>{S.ai={phase:k==='key'?'done':'browser',pick:k};if(k==='key')S.setup.ai='done'};
+A.aiApprove=()=>{S.ai.phase='done';S.setup.ai='done'};
+A.aiAgain=()=>{S.ai.phase='idle'};
+
+// ----- step 3: code -----
+route(/^\/start\/github$/,()=>{
+  const g=S.gh;let body;
+  if(g.phase==='done'){
+    body=`<div class="stack"><h1>GitHub is connected</h1><p class="lead">No keys were made and nothing was pasted. Access is stored on ${PC()} only, and you can switch it off here or on GitHub.</p></div>
+    ${card('',`<div class="row" style="flex-wrap:wrap">${ico('github',22)}<div class="fx"><b>sam-okafor</b><div class="xs muted">${g.scope==='new'?'Guildwise creates new repositories here, and keeps to those.':g.scope==='pick'?'Guildwise keeps to 3 repositories you chose, plus new ones it creates.':'Guildwise may work in all your repositories.'}</div></div>${chip('Connected','s')}</div>
+     <hr class="sep" style="margin:14px 0"><dl class="kv"><dt>Commits appear as</dt><dd>Sam Okafor, with “built with Guildwise” in the message <a class="xs" data-act="toast" data-arg="Prototype: choose your name or a bot name">Change</a></dd><dt>New repositories</dt><dd>Private, in <b>sam-okafor</b></dd><dt>Agents</dt><dd>Never hold this access. ${PC()} pushes for them after review.</dd></dl>`)}
+    <div class="rw">${btn('Next: start your first project',{k:'p lg',go:'/new',act:'npReset',ir:'chevr'})}</div>`;
+  } else if(g.phase==='device'){
+    body=`<div class="stack"><h1>Approve on GitHub</h1><p class="lead">GitHub opened in a new window with this code already filled in. Check that it matches, then choose Authorize. GitHub names its own sign-in tool, “GitHub CLI”, which Guildwise installed for you.</p></div>
+    <div class="cols" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div class="card cp stack"><div class="lbl">Your code</div><div class="code">7K2M-Q9XD</div><div class="row sm muted"><span class="spin"></span>Waiting for GitHub…</div><p class="xs subtle">The code goes from GitHub straight to ${PC()}. It does not pass through Guildwise.</p></div>
+    <div class="gh"><div class="row">${ico('github',22)}<b>Authorize GitHub CLI</b></div><div class="box"><div class="xs" style="color:#8b949e">Device code</div><div class="mono" style="font-size:16px">7K2M-Q9XD</div></div><div class="xs" style="color:#8b949e">GitHub CLI by GitHub wants access to your account: repositories · organizations (read)</div><button class="ghb" data-act="ghAuth">Authorize github</button></div></div>`;
+  } else if(g.phase==='scope'){
+    body=`<div class="stack"><h1>Where may the team work?</h1><p class="lead">Your GitHub sign-in can reach all your repositories. This sets which ones Guildwise lets the team touch. You can change it any time.</p></div>
+    <div class="stack" style="gap:8px">${[['new','Only repositories Guildwise creates','Safest start. Your existing code is untouched.','Recommended'],['pick','Repositories I choose','Pick from your 14 repositories next.',''],['all','All my repositories','Includes ones you create later.','']].map(([k,t,s,r])=>`<button class="opt ${g.scope===k?'on':''}" data-act="set" data-arg="gh|scope|${k}"><span class="rad ${g.scope===k?'on':''}"></span><span class="fx"><b class="sm">${t}</b> ${r?chip(r,'b'):''}<br><span class="xs muted">${s}</span></span></button>`).join('')}</div>
+    <div class="fl" style="max-width:340px"><label for="gho">Create new repositories in</label><select id="gho" class="inp"><option>sam-okafor (personal)</option><option>pawsome-studio (organization)</option></select><span class="hint">Some organizations ask an owner to approve GitHub’s sign-in tool once.</span></div>
+    <div class="rw">${btn('Finish',{k:'p lg',act:'ghDone'})}</div>`;
+  } else {
+    body=`<div class="stack"><h1>Connect your code</h1><p class="lead">Your projects live in repositories. Sign in once and Guildwise creates them, copies them to ${PC()} and sends changes back. ${g.identity?'You signed up with GitHub, so this is one click.':''}</p></div>
+    <div class="card cp stack" style="gap:14px"><div class="row" style="flex-wrap:wrap;gap:14px"><span class="tile ink" style="width:56px;height:56px;border-radius:16px;flex-basis:56px">${ico('github',28)}</span><div class="fx" style="min-width:200px"><div class="b6" style="font-size:17px">GitHub</div><div class="sm muted">Approve in your browser. Takes about 20 seconds.</div></div>${btn('Connect GitHub',{k:'p lg',act:'ghStart'})}</div>
+     <div class="rw xs muted"><span class="strike">Make an SSH key</span><span class="strike">Paste it into GitHub settings</span><span class="strike">Install the GitHub tool</span><span class="strike">Create a token</span><span>None of this any more.</span></div></div>
+    <div class="grid3">${[['GitLab','Sign in with GitLab'],['Bitbucket','Sign in with Bitbucket'],['Azure DevOps','Sign in with Microsoft']].map(([n,s])=>`<button class="opt" data-act="toast" data-arg="Prototype: same flow as GitHub">${ico('git',18)}<span class="fx"><b class="sm">${n}</b><br><span class="xs muted">${s}</span></span></button>`).join('')}</div>
+    <button class="opt" data-act="ghLocal">${ico('folder',18)}<span class="fx"><b class="sm">I don’t have an account anywhere yet</b><br><span class="xs muted">Keep the code on ${PC()} for now. Connect GitHub later and it moves across with its history.</span></span>${ico('chevr')}</button>
+    <details><summary class="xs subtle" style="cursor:pointer">My company requires SSH keys or its own git server</summary><div class="stack card cp" style="margin-top:8px"><div class="sm">Guildwise makes a key on ${PC()} and shows one button that opens the right page on your git server with the key filled in. You still never see a terminal.</div>${btn('Use an SSH key',{act:'toast',arg:'Prototype: key made, “Add to GitHub” opens the prefilled page'})}</div></details>`;
+  }
+  return frame(3,body);
+});
+A.ghStart=()=>{S.gh.phase='device'};
+A.ghAuth=()=>{S.gh.phase='scope'};
+A.ghDone=()=>{S.gh.phase='done';S.setup.github='done'};
+A.ghLocal=()=>{S.gh.phase='done';S.gh.scope='new';S.gh.local=true;S.setup.github='done'};
+
+// ----- phone and watch -----
+route(/^\/start\/devices$/,()=>{
+  const d=S.dev;
+  const inApp=setupDone()&&S.setup.devices==='done';
+  const body=`<div class="stack"><h1>Decide from your phone and your wrist</h1><p class="lead">The team stops only when a decision is yours. Answer it wherever you are and they carry on.</p></div>
+  <div class="card cp"><div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">
+    <div style="width:132px;height:132px;border-radius:12px;background:#fff;border:1px solid var(--line);padding:10px;flex:0 0 132px">${fakeQR()}</div>
+    <div class="fx stack" style="min-width:220px"><div><div class="b6" style="font-size:16px">1. Scan with your phone</div><div class="sm muted">Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications.</div></div>
+    ${d.phone?`<div class="row">${ico('check',18,'color:var(--success)')}<span class="sm"><b>Sam’s phone</b> is connected.</span></div>`:btn('Prototype: I scanned it',{k:'p',act:'devPhone'})}</div></div></div>
+  <div class="card cp stack ${d.phone?'':'todo'}" style="${d.phone?'':'opacity:.55'}"><div class="row" style="align-items:flex-start;gap:16px"><span class="tile ink" style="width:56px;height:56px;border-radius:16px;flex-basis:56px">${ico('watch',28)}</span><div class="fx"><div class="b6" style="font-size:16px">2. Approve from your watch</div><div class="sm muted">Routine decisions get Approve and Not now buttons on your wrist. Anything that changes your main code, your live site or what the team can reach shows “Open on phone” and asks for your passkey.</div></div></div>
+    ${d.phone?`<div class="stack" style="gap:8px">
+     <div class="row" style="padding:10px 12px;border-radius:12px;background:var(--sunken)">${ico('watch',18)}<div class="fx sm"><b>Wear OS and Galaxy Watch</b><div class="xs muted">Buttons on your wrist, straight from your Android phone. Nothing to install.</div></div>${d.watch?chip('On','s'):btn('Turn on',{k:'sm p',act:'devWatch'})}</div>
+     <div class="row" style="padding:10px 12px;border-radius:12px;background:var(--sunken)">${ico('apple',18)}<div class="fx sm"><b>Apple Watch</b><div class="xs muted">Shows each decision. A tap opens it on your iPhone. Buttons on the watch itself come later.</div></div>${chip('Shows, tap to open','')}</div></div>`:''}</div>
+  ${d.watch?wristPolicy()+`<div class="rw">${btn('Send a test to my wrist',{k:'ac lg',i:'watch',act:'notifyTest'})}${btn(setupDone()?'Done':'Back to setup',{k:'lg',go:setupDone()?'/home':'/start',act:'devDone'})}</div>`:`<div class="rw">${btn('Skip for now',{k:'g',go:setupDone()?'/home':'/start'})}</div>`}`;
+  return frame(0,body);
+});
+function wristPolicy(){const d=S.dev;return card('What your wrist may decide',`<div class="stack" style="gap:8px">${[['routine','Routine decisions','Answer questions, approve plans, tool installs from the trusted list, retries. All can be undone for 30 seconds.'],['none','Nothing: just tell me','The watch shows what is waiting. You decide on the phone.']].map(([k,t,s])=>`<button class="opt ${d.wrist===k?'on':''}" data-act="set" data-arg="dev|wrist|${k}"><span class="rad ${d.wrist===k?'on':''}"></span><span class="fx"><b class="sm">${t}</b>${k==='routine'?' '+chip('On unless you change it','b'):''}<br><span class="xs muted">${s}</span></span></button>`).join('')}</div><p class="xs subtle" style="margin-top:10px">Never from the wrist: code merges, releases to your live site, new access for an agent, secrets, spending, deleting. Saying no never needs a passkey.</p>`)}
+function fakeQR(){let r='';let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;for(let y=0;y<21;y++)for(let x=0;x<21;x++){const f=(x<7&&y<7)||(x>13&&y<7)||(x<7&&y>13);const on=f?((x%6===0||y%6===0||(x>1&&x<5&&y>1&&y<5)||(x>15&&x<19&&y>1&&y<5)||(x>1&&x<5&&y>15&&y<19)||x===14||x===20||y===14||y===20)&&!((x===7)||(y===7))):rnd()>.52;if(on)r+=`<rect x="${x}" y="${y}" width="1" height="1"/>`}return `<svg viewBox="0 0 21 21" width="100%" height="100%" fill="#0d1220" shape-rendering="crispEdges" role="img" aria-label="QR code">${r}</svg>`}
+A.devPhone=()=>{S.dev.phone=true};
+A.devWatch=()=>{S.dev.watch=true;S.wrist=true};
+A.devDone=()=>{S.setup.devices='done'};
+
+// ---------- new project: one sentence to a running app ----------
+const SAMPLE='A booking site for my dog-grooming salon, with text reminders and a deposit at booking.';
+A.npReset=()=>{S.np={step:1,text:'',stack:'next',repo:'new',crew:'product',phase:0,fail:false,open:null}};
+const firstRun=()=>S.setup.project!=='done'&&S.scene==='day1';
+function npFrame(body,wide){
+  if(firstRun())return frame(4,body,{wide});
+  return shell('projects',['Projects','New project'],`<div class="fr-col ${wide?'wide':''}" style="margin:0 auto">${body}</div>`);
+}
+route(/^\/new$/,()=>{
+  const n=S.np,pc=PC();
+  if(!S.setup.computer||S.setup.computer!=='done'||S.setup.ai!=='done')
+    return npFrame(`<div class="stack"><h1>Two things first</h1><p class="lead">A project needs a computer for the agents to work on and an AI for them to think with.</p></div>${[['computer','Connect this computer','/start/computer'],['ai','Sign in to your AI','/start/ai'],['github','Connect your code (optional for now)','/start/github']].map(([k,t,to])=>`<button class="stepcard ${S.setup[k]==='done'?'done':'now'}" data-go="${to}"><span class="stepnum">${S.setup[k]==='done'?ico('check',18):ico('arr',18)}</span><span class="fx b6">${t}</span>${S.setup[k]==='done'?chip('Done','s'):`<span class="btn p sm">Do this</span>`}</button>`).join('')}`);
+  if(n.step===1)return npFrame(`<div class="stack"><h1>What do you want to build?</h1><p class="lead">One sentence is enough. Ada, your chief of staff, drafts the plan: what it is built with, who works on it and what they need. You check it before anything starts.</p></div>
+    <div class="card cp stack"><textarea id="npt" class="inp" rows="3" style="font-size:17px;line-height:26px;min-height:104px;border:0;padding:0;outline:0" placeholder="${SAMPLE}" data-bind="np.text">${esc(n.text)}</textarea>
+     <div class="rw">${btn('Say it',{k:'sm',i:'mic',act:'npSample'})}${btn('Add a sketch or screenshot',{k:'sm',i:'camera',act:'toast',arg:'Prototype: attach an image'})}<span class="fx"></span>${btn('Draft the plan',{k:'p',i:'spark',act:'npDraft'})}</div></div>
+    <div class="lbl">Or start from</div>
+    <div class="grid4">${[['globe','A website'],['cube','An online shop'],['phone','A phone app'],['layers','A web app'],['webhook','An API'],['repeat','An automation'],['search','Research, no code'],['briefcase','Office work, no code']].map(([i,t])=>`<button class="opt" style="padding:10px 12px" data-act="npSample">${ico(i,18)}<b class="sm">${t}</b></button>`).join('')}</div>
+    <button class="opt" data-act="toast" data-arg="Prototype: pick a repository; Atlas reads it and reports what it is built with">${ico('github',18)}<span class="fx"><b class="sm">I already have code</b><br><span class="xs muted">Pick a repository. Atlas reads it, works out what it is built with and installs what it needs.</span></span>${ico('chevr')}</button>`);
+  if(n.step===2&&n.drafting)return npFrame(`<div class="stack" style="align-items:center;text-align:center;padding-top:10cqh"><span class="av ag lg">G</span><h1 style="font-size:24px">Ada is drafting the plan</h1><div class="stack" style="gap:6px;text-align:left">${['Reading what you asked for','Checking what '+pc+' can run','Choosing a stack and a team that fits your Claude plan'].map((t,i)=>`<div class="row sm ${i>n.drafting-1?'subtle':''}">${i<n.drafting-1?ico('check',16,'color:var(--success)'):i===n.drafting-1?'<span class="spin"></span>':ico('ring',16)}${t}</div>`).join('')}</div></div>`);
+  if(n.step===2)return npFrame(npPlan(),true);
+  if(n.step===3)return npFrame(npRun());
+  return npFrame(npReady(),true);
+});
+A.npSample=()=>{S.np.text=SAMPLE};
+A.npDraft=()=>{if(!S.np.text)S.np.text=SAMPLE;S.np.step=2;S.np.drafting=1;later(900,()=>{S.np.drafting=2;later(900,()=>{S.np.drafting=3;later(1000,()=>{S.np.drafting=0})})})};
+function sect(k,icon,title,summary,detail){const o=S.np.open===k;
+  return `<section class="card"><button class="li" style="border:0;border-radius:16px" data-act="npOpen" data-arg="${k}" aria-expanded="${o}"><span class="tile ${o?'br':''}">${ico(icon,18)}</span><span class="fx"><span class="lbl" style="display:block">${title}</span><span class="b5">${summary}</span></span><span class="xs subtle hide-s">${o?'Close':'Change'}</span>${ico(o?'chevd':'chevr')}</button>${o?`<div class="cp" style="border-top:1px solid var(--line)">${detail}</div>`:''}</section>`}
+A.npOpen=k=>{S.np.open=S.np.open===k?null:k};
+function npPlan(){
+  const n=S.np,st=STACKS[n.stack],cr=CREWS[n.crew],par=AIS[S.ai.pick][3],over=cr.par>par,pc=PC();
+  const stackDetail=`<div class="stack" style="gap:8px">${Object.entries(STACKS).map(([k,s])=>`<button class="opt ${n.stack===k?'on':''}" data-act="set" data-arg="np|stack|${k}"><span class="rad ${n.stack===k?'on':''}"></span><span class="fx"><b class="sm">${s.n}</b> ${k==='next'?chip('Ada’s pick','b'):''}<br><span class="xs muted">${s.why}</span></span></button>`).join('')}
+    <details><summary class="xs" style="cursor:pointer;color:var(--brand-text)">I know what I want</summary><div class="rw" style="margin-top:8px">${MORE_STACKS.map(t=>`<button class="pill" data-act="toast" data-arg="Prototype: ${t} starter chosen">${t}</button>`).join('')}</div><p class="hint" style="margin-top:8px">Or tell Ada in your own words: “Use our company template” or “Same as the Web shop project”.</p></details></div>`;
+  const repoDetail=`<div class="stack" style="gap:8px">${[['new',`A new private repository: <span class="mono">sam-okafor/pawsome-booking</span>`,'Created for you on GitHub, with the starter app as its first commit.'],['existing','A repository I already have','Pick from the ones you shared with Guildwise.'],['local','Keep it on '+pc+' for now','No GitHub needed. Move it there later with its history.']].map(([k,t,s])=>`<button class="opt ${n.repo===k?'on':''}" data-act="set" data-arg="np|repo|${k}"><span class="rad ${n.repo===k?'on':''}"></span><span class="fx"><span class="sm b6">${t}</span><br><span class="xs muted">${s}</span></span></button>`).join('')}</div>`;
+  const crewDetail=`<div class="stack" style="gap:8px">${Object.entries(CREWS).map(([k,c])=>`<button class="opt ${n.crew===k?'on':''}" data-act="set" data-arg="np|crew|${k}"><span class="rad ${n.crew===k?'on':''}"></span><span class="fx"><b class="sm">${c.n}</b> ${k==='product'?chip('Ada’s pick','b'):''} ${c.par>par?chip('More than your plan runs at once','w'):''}<br><span class="xs muted">${c.d}</span></span><span class="row hide-s" style="gap:0">${c.who.slice(0,5).map(r=>av(ROLES[r].i,'sm '+ROLES[r].g)).join('')}</span></button>`).join('')}</div>
+    <div class="stack" style="gap:0;margin-top:10px">${cr.who.map(r=>`<div class="li" style="padding:9px 0">${av(ROLES[r].i,ROLES[r].g)}<div class="fx"><span class="sm b6">${ROLES[r].n}</span> <span class="xs subtle">${ROLES[r].r}</span><div class="xs muted">${ROLES[r].does}</div></div></div>`).join('')}<div class="li" style="padding:9px 0">${av('At','g3')}<div class="fx"><span class="sm b6">Atlas</span> <span class="xs subtle">DevOps, comes with ${pc}</span><div class="xs muted">${ROLES.devops.does}</div></div></div></div>`;
+  const toolsDetail=`<div class="stack" style="gap:0">${st.tools.map(([t,sz])=>`<div class="li" style="padding:9px 0">${ico('box',16)}<span class="fx sm">${t}</span><span class="xs subtle">${sz}</span>${chip('Trusted list','s')}</div>`).join('')}</div><p class="hint" style="margin-top:8px">Installed inside the agents’ private space on ${pc}, not on your own account. Later, when an agent needs something else, Atlas asks you on the Desk.</p>`;
+  return `<div class="row" style="align-items:flex-start;gap:14px">${av('G','ag lg')}<div class="fx"><h1 style="font-size:26px;line-height:32px">Here is the plan for Pawsome Booking</h1><p class="sub">“${esc(n.text)}” <a class="xs" data-act="set" data-arg="np|step|1">Edit</a></p></div></div>
+   <div class="cols" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)"><div class="stack">
+    ${sect('stack','layers','Built with',st.n+' · '+st.tag,stackDetail)}
+    ${sect('repo','github','Code lives in',n.repo==='new'?'New private repository, sam-okafor/pawsome-booking':n.repo==='local'?'On '+pc+' for now':'An existing repository',repoDetail)}
+    ${sect('crew','users','Team',`${cr.n}: ${cr.who.length} agents and Atlas`+(over?' · more than your plan runs at once':''),crewDetail)}
+    ${sect('tools','wrench','Tools to install on '+pc,st.tools.map(t=>t[0].split(' ')[0]).join(', ')+' · '+st.tools.length+' items',toolsDetail)}
+    ${sect('run','globe','Where it runs','A test copy on '+pc+' now. A live site when you are ready.',`<p class="sm muted">Every card gets its own test copy, so you can click through the change before you approve it. Going live is a separate decision: Atlas will offer two or three places to host it with their costs, when the first version is ready.</p>`)}
+   </div><div class="stack">
+    ${card('First cards',`<div class="stack" style="gap:8px">${[['PAW-1','Book a slot: service, groomer, time'],['PAW-2','Deposit at booking'],['PAW-3','Text reminder the day before'],['PAW-4','Salon calendar for staff']].map(([k,t])=>`<div class="row sm"><span class="key" style="width:44px">${k}</span>${t}</div>`).join('')}</div><p class="hint" style="margin-top:10px">Margaret writes these out in full and asks you when something is unclear.</p>`)}
+    ${card('Your AI plan',`<div class="row"><div class="fx"><div class="b6">${Math.min(cr.par,par)} agents at once</div><div class="xs muted">${over?`This crew wants ${cr.par}. With your plan they take turns, so it is slower, not more expensive.`:'Fits your '+AIS[S.ai.pick][0]+' plan. No extra AI charge from Guildwise.'}</div></div></div>`)}
+    ${n.repo==='new'&&S.setup.github!=='done'?callout('GitHub is not connected yet. <a data-go="/start/github">Connect it</a>, or keep the code on this computer for now.','w','alert'):''}
+    <div class="stack" style="gap:8px">${btn('Start the project',{k:'p lg',i:'rocket',act:'npStart',st:'width:100%'})}<p class="xs subtle" style="text-align:center">About 3 minutes. You can keep using this computer.</p></div>
+   </div></div>`;
+}
+const RUNSTEPS=()=>{const st=STACKS[S.np.stack],pc=PC();return [
+  ['Create the project','Pawsome Booking, key PAW'],
+  [S.np.repo==='local'?'Create the code folder on '+pc:'Create the repository on GitHub',S.np.repo==='local'?'~/guildwise/pawsome-booking':'sam-okafor/pawsome-booking, private'],
+  ['Install the tools',st.tools.map(t=>t[0]).join(' · ')],
+  ['Create the starter app',st.cmd],
+  ['Save the first version','First commit by Sam Okafor, built with Guildwise'],
+  ['Start a test copy','Runs on '+pc+', only you can open it'],
+  ['Hire the team',CREWS[S.np.crew].who.map(r=>ROLES[r].n).join(', ')],
+  ['Hand over to Margaret','She writes the first four cards']]};
+function npRun(){
+  const n=S.np,steps=RUNSTEPS();
+  const rows=steps.map(([t,s],i)=>{const fail=n.fail&&i===n.phase;const st=i<n.phase?'ok':i===n.phase?(fail?'bad':'run'):'wait';
+    return `<div class="check ${st}"><span class="st">${st==='ok'?ico('check',14):st==='bad'?ico('x',14):''}</span><div class="fx"><div class="${st==='wait'?'':'b5'}">${t}</div><div class="xs ${i===3?'mono':''} ${st==='wait'?'subtle':'muted'}">${s}</div>${fail?`<div class="callout d" style="margin-top:8px">${ico('alert',16)}<div class="fx"><b>The browser for tests did not download.</b><br>The connection dropped at 61%. Nothing is broken; the other tools are installed.</div></div><div class="rw" style="margin-top:8px">${btn('Try again',{k:'p',i:'refresh',act:'npRetry'})}${btn('Skip, install it later',{act:'npSkip'})}${btn('Ask Atlas to look',{k:'g',act:'toast',arg:'Atlas is looking. You will get a Desk note.'})}</div>`:''}</div></div>`}).join('');
+  return `<div class="stack"><h1>Setting up Pawsome Booking</h1><p class="lead">Each line is something you used to do by hand. Leave this page if you like; Home shows the progress.</p></div>
+   <div class="card cp"><div class="pr" style="margin-bottom:8px"><i style="width:${Math.round(n.phase/steps.length*100)}%"></i></div>${rows}</div>
+   <div class="rw xs subtle">Prototype: <button class="pill" style="height:26px" data-act="npFail">Show a failed step</button></div>`;
+}
+A.npStart=()=>{S.np.step=3;S.np.phase=0;S.np.fail=false;npTick()};
+function npTick(){const T=[700,1100,2200,1800,700,1400,1100,800];later(T[S.np.phase]||800,()=>{if(S.np.fail)return;S.np.phase++;if(S.np.phase>=8){npFinish()}else npTick()})}
+A.npFail=()=>{clearTimers();S.np.phase=2;S.np.fail=true};
+A.npRetry=()=>{S.np.fail=false;npTick()};A.npSkip=()=>{S.np.fail=false;S.np.phase=3;npTick()};
+function npFinish(){S.np.step=4;S.setup.project='done';
+  if(!S.projects.find(p=>p.key==='PAW'))S.projects.unshift(DATA.paw());
+  CREWS[S.np.crew].who.concat(['devops']).forEach(r=>{if(!S.team.includes(r))S.team.push(r)});
+  if(!S.desk.find(d=>d.id==='n1'))S.desk=DATA.firstDesk().concat(S.desk);}
+function starterPreview(){return `<div class="preview"><div class="ub">${ico('lock',12)}<span>paw-test.${S.os==='windows'?'sams-pc':'sams-mac'}.guildwise.run</span></div><div style="padding:22px 20px;background:linear-gradient(180deg,#fff,#f6f7fb)"><div style="font-size:20px;font-weight:600;letter-spacing:-.02em">Pawsome Booking</div><div class="sm" style="color:#5e687a;margin:4px 0 14px">Your starter app is running. The team builds from here.</div><div class="rw"><span class="btn ink sm">Book a slot</span><span class="btn sm" style="color:#12161f;background:#fff">Sign in</span></div></div></div>`}
+function npReady(){
+  const first=S.setup.devices!=='done';
+  return `<div class="row" style="align-items:flex-start;gap:14px;flex-wrap:wrap"><span class="tile lime" style="width:56px;height:56px;border-radius:99px;flex-basis:56px">${ico('check',28)}</span><div class="fx" style="min-width:240px"><h1 style="font-size:28px;line-height:34px">Pawsome Booking is running</h1><p class="sub">Three minutes ago this was one sentence. The starter app is live on a test address and Margaret is writing the first card.</p></div></div>
+  <div class="cols"><div class="stack">${starterPreview()}
+    <div class="card"><div class="li">${av('M','g1')}<div class="fx"><div class="sm b6">Margaret is writing PAW-1</div><div class="xs muted">Book a slot: service, groomer, time</div><div class="pr" style="margin-top:6px"><i style="width:35%"></i></div></div>${chip('Spec','v')}</div><div class="li">${av('At','g3')}<div class="fx"><div class="sm b6">Atlas is watching the test copy</div><div class="xs muted">Healthy · restarts by itself</div></div>${chip('Running','s')}</div></div></div>
+   <div class="stack">
+    <div class="banner" style="align-items:flex-start">${ico('bell',20)}<div class="fx"><div class="b6">${pendingDesk().length} things already need you</div><div class="sm">Margaret has a question about deposits. Atlas asks for one tool and a test account.</div></div>${btn('Open Desk',{k:'ink',go:'/desk'})}</div>
+    ${first?`<button class="stepcard now" data-go="/start/devices"><span class="stepnum">${ico('watch',18)}</span><span class="fx"><span class="b6" style="display:block">Answer from your phone or watch</span><span class="sm muted">One scan. Then the team never waits for you to be at this desk.</span></span>${ico('chevr')}</button>`:''}
+    ${card('What was set up',`<dl class="kv" style="grid-template-columns:96px 1fr"><dt>Code</dt><dd class="mono">${S.np.repo==='local'?'On '+PC():'github.com/sam-okafor/pawsome-booking'}</dd><dt>Built with</dt><dd>${STACKS[S.np.stack].n}</dd><dt>Team</dt><dd>${CREWS[S.np.crew].who.map(r=>ROLES[r].n).join(', ')}, Atlas</dd><dt>Tools</dt><dd>${STACKS[S.np.stack].tools.length} installed on ${PC()}</dd></dl>`)}
+    <div class="rw">${btn('Open the project',{k:'p lg',go:'/project/PAW',ir:'chevr'})}${btn('Home',{k:'lg',go:'/home'})}</div></div></div>`;
+}
+
+// ---------- projects ----------
+const STAGE=['#7c3aed','#2563eb','#ca8a04','#0f766e','#15803d'],STAGEN=['Spec','Build','Review','Test','Done'];
+const stagebar=b=>`<div class="bar" style="flex:1;min-width:60px;max-width:220px">${b.map((n,i)=>n?`<i style="flex:${n};background:${STAGE[i]}"></i>`:'').join('')}</div>`;
+route(/^\/projects$/,()=>{
+  const rows=S.projects.map(p=>`<a class="li" data-go="/project/${p.key}">${gring(p.pct,40,5,'#3446d9')}<div class="fx"><div class="row"><b>${p.name}</b><span class="key">${p.key}</span></div><div class="xs muted">${p.phase}</div><div class="xs subtle">${p.stack}</div></div><span class="hide-s" style="flex:1;display:flex;justify-content:flex-end">${stagebar(p.bar)}</span>${chip(p.state[0],p.state[1])}${ico('chevr')}</a>`).join('');
+  return shell('projects',['Projects'],ph('Projects','Everything your team is building.',btn('New project',{k:'p',i:'plus',go:'/new',act:'npReset'}))+
+   (S.projects.length?card('',rows,{nopad:true}):`<div class="card empty">${ico('kanban',32)}<div class="b6" style="color:var(--fg);font-size:16px">No projects yet</div><p class="sm" style="max-width:44ch">Describe what you want in a sentence. Ada picks what it is built with, hires the team and installs the tools.</p>${btn('Start your first project',{k:'p',i:'spark',go:'/new',act:'npReset'})}</div>`))});
+const PTABS=[['','Overview'],['board','Board'],['setup','Stack and tools'],['env','Where it runs']];
+route(/^\/project\/(\w+)\/?(\w*)$/,(key,tab)=>{
+  const p=S.projects.find(x=>x.key===key);if(!p)return shell('projects',['Projects'],`<div class="card empty">${ico('search',28)}<div class="b6">No project with the key ${esc(key)}</div>${btn('All projects',{go:'/projects'})}</div>`);
+  const paw=key==='PAW',pc=paw?PC():'Studio Mac';
+  const tabs=`<nav class="tabs" aria-label="Project sections">${PTABS.map(([k,t])=>`<a class="${tab===k?'on':''}" data-go="/project/${key}${k?'/'+k:''}">${t}</a>`).join('')}</nav>`;
+  const head=`<div class="row" style="justify-content:space-between;flex-wrap:wrap"><div class="row"><span class="key">${p.key}</span><h1 class="h1">${p.name}</h1></div><div class="acts">${btn('New card',{i:'plus',act:'toast',arg:'Prototype: tell Margaret what you want'})}</div></div>${tabs}`;
+  let body;
+  const cards=paw?[[['PAW-1','Book a slot','M g1',0],['PAW-2','Deposit at booking','',1],['PAW-3','Text reminder',''],['PAW-4','Salon calendar','']],[],[],[],[]]:[[['SHOP-41','Saved carts expire','M g1',1],['SHOP-45','Gift cards','']],[['SHOP-44','Shipping by postcode','L g2']],[['SHOP-38','Carts survive sign-in','E g2']],[['SHOP-37','Stock check before pay','B g4']],[['SHOP-36','Address autocomplete',''],['SHOP-35','Order email','']]];
+  if(tab==='board')body=`<div class="kb">${cards.map((col,i)=>`<div class="bcol"><div class="row xs b6" style="padding:2px 4px"><i style="width:8px;height:8px;border-radius:99px;background:${STAGE[i]}"></i>${STAGEN[i]}<span class="subtle" style="margin-left:auto">${col.length}</span></div>${col.map(([k,t,a,w])=>`<div class="bcard ${w?'wait':''}"><div class="row"><span class="key fx">${k}</span>${a?av(a.split(' ')[0],'sm '+a.split(' ')[1]):''}</div>${t}${w?`<div style="margin-top:6px">${chip('Needs you','ac')}</div>`:''}</div>`).join('')||`<div class="xs subtle" style="padding:8px 4px">Nothing here yet</div>`}</div>`).join('')}</div>`;
+  else if(tab==='setup'){const st=paw?STACKS[S.np.stack]:STACKS.next;
+    body=`<div class="cols"><div class="stack">${card('Built with',`<div class="b6" style="font-size:16px">${st.n}</div><p class="sm muted" style="margin:4px 0 12px">${st.why}</p><div class="rw">${st.parts.map(t=>chip(t)).join('')}</div>`,{r:btn('Ask Ada to change it',{k:'sm g',go:'/ada'})})}
+      ${card('Tools on '+pc,`<div class="stack" style="gap:0">${st.tools.map(([t,sz])=>`<div class="li" style="padding:9px 0">${ico('box',16)}<span class="fx sm">${t}</span><span class="xs subtle">${sz}</span>${chip('Installed','s')}</div>`).join('')}${paw&&pendingDesk().find(d=>d.id==='n2')?`<div class="li" style="padding:9px 0">${ico('box',16)}<span class="fx sm">Stripe tool</span>${chip('Waiting for you','ac')}${btn('Decide',{k:'sm',go:'/desk/n2'})}</div>`:''}</div>`,{r:`<span class="xs subtle">Atlas keeps these up to date</span>`})}</div>
+     <div class="stack">${card('Code',`<dl class="kv" style="grid-template-columns:96px 1fr"><dt>Repository</dt><dd class="mono">${paw?'sam-okafor/pawsome-booking':'northwind/web-shop'}</dd><dt>Access</dt><dd>GitHub sign-in on ${pc}. No keys.</dd><dt>Commits as</dt><dd>Sam Okafor</dd><dt>Main branch</dt><dd>Protected. Merges ask you, with a passkey.</dd></dl>`)}
+      ${card('Team on this project',`<div class="rw">${(paw?CREWS[S.np.crew].who:['ba','builder','reviewer','tester']).map(r=>`<span class="chip">${av(ROLES[r].i,'sm '+ROLES[r].g)}&nbsp;${ROLES[r].n}</span>`).join('')}</div>`,{r:btn('Team',{k:'sm g',go:'/team'})})}</div></div>`}
+  else if(tab==='env')body=`<div class="cols3">${[['Test copies','One per card, on '+pc+'. You click through a change before approving it.','Ready','s'],['Test site','A shared address for people you invite. '+(paw?'Not set up yet.':'uat.shop.northwind.dev'),paw?'Later':'Healthy',paw?'':'s'],['Live site',paw?'Atlas offers hosting choices with costs when version 1 is ready.':'shop.northwind.dev · version 1.4.2',paw?'Later':'1.4.2',paw?'':'s']].map(([t,s,c,k])=>`<div class="card cp stack"><div class="row"><b class="fx">${t}</b>${chip(c,k)}</div><p class="sm muted">${s}</p></div>`).join('')}</div>${paw?callout('You do not need to decide hosting today. The team builds and tests on this computer until you say “go live”.','b','info'):''}`;
+  else body=`<div class="cols3" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr)"><div class="hero"><div class="row" style="gap:16px">${gring(p.pct,96,9,'#d4f24a','rgb(255 255 255/.14)',`<b style="font-size:20px">${p.pct}%</b>`)}<div><div class="xs muted">Current phase</div><div style="font-size:18px;font-weight:600">${p.phase.split(' · ')[1]||p.phase}</div><div class="xs muted" style="margin-top:4px">${paw?'4 cards planned · first one in spec':'14 of 24 cards done · 1 day ahead'}</div></div></div></div>
+     <div class="stat">${lbl('Working now')}<div class="stack" style="gap:6px;margin-top:6px">${paw?`<div class="row sm">${av('M','sm g1')}<b>Margaret</b>&nbsp;writes PAW-1</div><div class="row sm">${av('At','sm g3')}<b>Atlas</b>&nbsp;runs the test copy</div>`:`<div class="row sm">${av('E','sm g2')}<b>Edsger</b>&nbsp;reviews SHOP-38</div><div class="row sm">${av('L','sm g2')}<b>Linus</b>&nbsp;builds SHOP-44</div>`}</div></div>
+     <div class="stat">${lbl('Needs you')}<div class="v">${pendingDesk().filter(d=>d.proj===key).length}</div>${btn('Open Desk',{k:'sm',go:'/desk'})}</div></div>
+     ${paw?`<div class="cols">${starterPreview()}${card('Next up',`<div class="stack" style="gap:8px">${[['PAW-1','Book a slot'],['PAW-2','Deposit at booking'],['PAW-3','Text reminder'],['PAW-4','Salon calendar']].map(([k,t])=>`<div class="row sm"><span class="key" style="width:44px">${k}</span>${t}</div>`).join('')}</div>`)}</div>`:''}`;
+  return shell('projects',['Projects',p.name],head+body);
+});
+
+// ---------- home ----------
+route(/^\/home$/,()=>{
+  const n=pendingDesk(),busy=S.scene==='day30',has=S.projects.length>0;
+  const banner=n.length?`<div class="banner">${ico('bell',22)}<b class="n">${n.length}</b><div class="fx" style="min-width:160px"><div class="b6">thing${n.length===1?'':'s'} need${n.length===1?'s':''} you</div><div class="rw" style="margin-top:6px">${n.slice(0,3).map(d=>`<span class="chip" style="background:rgb(13 18 32/.1);color:#0d1220">${ico(KIND[d.kind][0],12)}${d.title.length>34?d.title.slice(0,32)+'…':d.title}</span>`).join('')}</div></div>${btn('Open Desk',{k:'ink',go:'/desk',ir:'chevr'})}</div>`:(has?`<div class="callout s">${ico('check',16)}<div class="fx"><b>Nothing needs you.</b> The team is working. You will hear from them on your ${S.dev.watch?'watch':S.dev.phone?'phone':'Desk'}.</div></div>`:'');
+  const setupCard=!setupDone()?`<div class="card cp stack"><div class="row"><div class="fx"><div class="b6" style="font-size:16px">Finish setting up</div><div class="sm muted">${STEPS.filter(s=>S.setup[s[0]]==='done').length} of 4 steps done</div></div>${btn('Continue',{k:'p',go:'/start',ir:'chevr'})}</div><div class="steps">${STEPS.map(s=>`<i style="flex:1" class="${S.setup[s[0]]==='done'?'done':''}"></i>`).join('')}</div></div>`:(S.setup.devices!=='done'?`<button class="stepcard" data-go="/start/devices"><span class="stepnum">${ico('watch',18)}</span><span class="fx"><span class="b6" style="display:block">Add your phone and watch</span><span class="sm muted">Approve from anywhere so the team never waits.</span></span>${ico('chevr')}</button>`:'');
+  const p0=S.projects[0];
+  const hero=p0?`<div class="hero"><div class="row" style="gap:20px;flex-wrap:wrap">${gring(p0.pct,116,9,'#d4f24a','rgb(255 255 255/.14)',busy?`<span style="font-size:26px;font-weight:700">14<span style="font-size:15px;opacity:.6">/24</span></span><span style="font-size:9px;letter-spacing:.06em">CARDS DONE</span>`:`<span style="font-size:26px;font-weight:700">0<span style="font-size:15px;opacity:.6">/4</span></span><span style="font-size:9px;letter-spacing:.06em">CARDS DONE</span>`)}<div class="fx" style="min-width:180px"><div class="xs muted" style="letter-spacing:.06em">${p0.name.toUpperCase()}</div><div style="font-size:20px;line-height:26px;font-weight:600">${p0.phase.split(' · ')[1]||''}</div><div class="xs muted">${p0.phase.split(' · ').slice(2).join(' · ')||p0.phase.split(' · ')[0]}</div><div style="margin-top:12px">${btn('Open project',{k:'sm',go:'/project/'+p0.key,st:'background:rgb(255 255 255/.12);border-color:transparent;color:#fff'})}</div></div></div></div>`:'';
+  const live=busy?[['Gr g5','Passkey sign-in for people','GWP-212 · Grace builds',55,'Build','i'],['E g2','Carts survive sign-in','SHOP-38 · Edsger reviews',70,'Review','w'],['At g3','Release 1.4.3 to the test site','Atlas, health checks 4 of 5',82,'Release','s']]:has?[['M g1','Book a slot','PAW-1 · Margaret writes the spec',35,'Spec','v'],['At g3','Test copy of Pawsome Booking','Atlas keeps it running',100,'Running','s']]:[];
+  const stats=`<div class="grid2" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${[['Agents working',busy?'5 of 9':has?'2 of '+(S.team.length):'0',busy?'Grace, Edsger, Atlas…':has?'Margaret, Atlas':'Hire a team with your first project'],['AI plan today',busy?'62% used':has?'8% used':'Not used yet',AIS[S.ai.pick][0]+(busy?' · resets 05:00':'')],['Computers',busy?'2 of 3 online':S.setup.computer==='done'?'1 online':'None yet',busy?'Cloud VPS is offline':S.setup.computer==='done'?PC():'Connect one to start'],['Cards done this week',busy?'9':'0',busy?'2 more than last week':'First card is in spec']].map(([l,v,s])=>`<div class="stat">${lbl(l)}<div class="v">${v}</div><div class="xs muted">${s}</div></div>`).join('')}</div>`;
+  const body=`<div><div class="lbl">Tuesday 15 December</div><h1 style="font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em">Good ${busy?'morning':'afternoon'}, Sam</h1></div>${banner}${setupCard}
+   ${has?`<div class="cols" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)">${hero}${stats}</div>
+   <div class="cols" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)">${card('Projects',S.projects.map(p=>`<a class="li" data-go="/project/${p.key}">${gring(p.pct,36,4,'#3446d9')}<div class="fx"><div class="row"><b class="sm">${p.name}</b><span class="key">${p.key}</span></div><div class="xs muted">${p.phase}</div></div>${chip(p.state[0],p.state[1])}</a>`).join(''),{nopad:true,r:btn('All',{k:'sm g',go:'/projects'})})}
+    ${card('Live now',live.map(([a,t,s,pc,c,k])=>`<div class="li">${av(a.split(' ')[0],a.split(' ')[1])}<div class="fx"><div class="sm b5">${t}</div><div class="xs muted">${s}</div><div class="pr" style="margin-top:6px"><i style="width:${pc}%"></i></div></div>${chip(c,k)}</div>`).join(''),{nopad:true,r:chip(live.length+' working','s')})}</div>`
+   :`<div class="card empty">${av('G','ag lg')}<div class="b6" style="color:var(--fg);font-size:18px">Your organization is empty, for now</div><p class="sm" style="max-width:46ch">Tell Ada what you want to build. She plans it, hires the team and gets a first version running on your computer.</p>${btn('Start your first project',{k:'p lg',i:'spark',go:setupDone()||S.setup.ai==='done'?'/new':'/start',act:'npReset'})}</div>`}`;
+  return shell('home',['Home'],body);
+});
+
+// ---------- desk ----------
+function deskItem(d,sel){const r=ROLES[d.from];return `<a class="li" style="${sel?'background:var(--brand-soft)':''}" data-go="/desk/${d.id}">${av(r.i,r.g)}<div class="fx"><div class="sm b6" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${d.title}</div><div class="xs muted">${r.n} · ${d.proj} · ${d.age}</div></div>${d.tier==='phone'?ico('touch',16,'color:var(--warning)'):ico('watch',16,'color:var(--subtle)')}</a>`}
+function deskDetail(d){
+  const r=ROLES[d.from],t=TIER[d.tier];
+  let acts;
+  if(d.kind==='question')acts=d.opts.map((o,i)=>btn(o,{k:i===d.rec?'p lg':'lg',act:'deskDo',arg:d.id+'|'+o})).join('')+btn('Answer in my own words',{k:'g',go:'/ada'});
+  else if(d.tier==='phone')acts=btn(d.kind==='release'?'Release with passkey':d.kind==='secret'?'Allow with passkey':'Approve with passkey',{k:'ac lg',i:'touch',act:'deskPasskey',arg:d.id})+btn('Not now',{k:'lg',act:'deskNo',arg:d.id})+btn('Ask a question',{k:'g',go:'/ada'});
+  else acts=btn('Approve',{k:'p lg',i:'check',act:'deskDo',arg:d.id+'|Approved'})+btn('Not now',{k:'lg',act:'deskNo',arg:d.id});
+  return `<div class="card fade"><div class="cp stack" style="gap:16px">
+    <div class="row" style="align-items:flex-start">${av(r.i,r.g+' lg')}<div class="fx"><div class="xs muted">${r.n}, ${r.r.toLowerCase()} · ${d.proj} · ${d.age}</div><h2 style="font-size:20px;line-height:26px;font-weight:600">${d.title}</h2></div>${chip(KIND[d.kind][1],'',KIND[d.kind][0])}</div>
+    <p style="font-size:15px;line-height:23px">${d.body}</p>
+    ${d.kind==='merge'||d.kind==='release'?`<div class="cols" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${(d.kind==='merge'?[['Review','Passed','Edsger'],['Browser tests','Passed','Barbara'],['Test copy','Open it','Try the change']]:[['Test site','Healthy 2 h','Atlas'],['Cards','6 since last','All reviewed'],['Go back','One step','To the last version']]).map(([a,b,c])=>`<div class="stat" style="padding:10px 12px;border-radius:12px"><div class="lbl">${a}</div><div class="b6">${b}</div><div class="xs muted">${c}</div></div>`).join('')}</div>`:''}
+    <div class="rec">${av('G','ag')}<div class="fx sm"><b>Ada recommends: ${d.kind==='question'?d.opts[d.rec]:'approve'}</b><div>${d.kind==='question'?'It is what most businesses like yours do, and it is easy to change later.':d.kind==='tool'?'It is on the trusted list and stays inside the agents’ private space.':d.kind==='secret'?'It is a test key, so no real money can move. You can take it away again in Settings.':'Review and tests passed, and you can undo it in one step.'}</div></div></div>
+    <div class="rw">${acts}</div>
+    <hr class="sep"><div class="row xs muted" style="flex-wrap:wrap">${chip(t.t,t.c,d.tier==='phone'?'touch':'watch')}<span>${t.why} Can be decided on: ${t.where.toLowerCase()}.</span>${d.hash?`<span class="mono" style="margin-left:auto">You approve exactly version ${d.hash}</span>`:''}</div>
+  </div></div>`;
+}
+route(/^\/desk\/?(\w*)$/,(id)=>{
+  const items=pendingDesk(),sel=items.find(d=>d.id===id)||null;
+  if(!items.length)return shell('desk',['Desk'],ph('Desk','Decisions that are yours. Everything else, the team handles.')+`<div class="card empty"><span class="tile ok" style="width:56px;height:56px;border-radius:99px;flex-basis:56px">${ico('check',28)}</span><div class="b6" style="color:var(--fg);font-size:18px">Nothing needs you</div><p class="sm" style="max-width:44ch">${S.projects.length?'The team is working. New decisions reach your '+(S.dev.watch?'watch and phone':S.dev.phone?'phone':'Desk')+'.':'Decisions from your team will appear here once a project is running.'}</p>${S.desk.length?btn('See what you decided',{k:'g',act:'modal',arg:'history'}):''}</div>`);
+  const first=sel||items[0];
+  const list=card(`${items.length} waiting`,items.map(d=>deskItem(d,d===first)).join(''),{nopad:true,r:btn('History',{k:'sm g',act:'modal',arg:'history'})});
+  // phone: list, then detail as its own page
+  const body=`<div class="hide-s">${ph('Desk','Decisions that are yours. Everything else, the team handles.')}</div>
+   <div class="cols-desk hide-s" style="display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;align-items:start">${list}${deskDetail(first)}</div>
+   <div class="only-s stack">${sel?`<button class="btn g sm" style="align-self:flex-start" data-go="/desk">${ico('chevl',15)}All ${items.length}</button>${deskDetail(sel)}`:ph('Desk','Decisions that are yours.')+list}</div>`;
+  return shell('desk',['Desk'],body);
+});
+function deskResolve(id,ans,via){const d=S.desk.find(x=>x.id===id);if(!d||d.done)return;d.done=true;d.answer=ans;d.via=via||(S.mode==='phone'?'Phone':'Computer');S.lastDone=id;}
+A.deskDo=arg=>{const [id,ans]=arg.split('|');deskResolve(id,ans);S.modal=null;const d=S.desk.find(x=>x.id===id);location.hash='/desk';toast(`${ans==='Approved'?'Approved':'Answered'}. ${ROLES[d.from].n} carries on. <a data-act="deskUndo" data-arg="${id}" style="color:#d4f24a;margin-left:6px">Undo</a>`)};
+A.deskNo=id=>{deskResolve(id,'Not now');location.hash='/desk';toast('Sent back. '+ROLES[S.desk.find(x=>x.id===id).from].n+' will ask what to change.')};
+A.deskUndo=id=>{const d=S.desk.find(x=>x.id===id);if(d){d.done=false;S.toast=null}};
+A.deskPasskey=id=>{S.pk=id;S.modal='passkey'};
+MODALS.passkey=()=>{const d=S.desk.find(x=>x.id===S.pk);return `<div class="modal fade" role="dialog" aria-modal="true" aria-label="Passkey" style="max-width:340px;padding:22px 24px;align-items:center;gap:12px;text-align:center;margin-top:10cqh"><div class="row xs muted">${ico('lock',13)}app.guildwise.com</div><button data-act="deskDo" data-arg="${d.id}|Approved" aria-label="Use passkey" style="width:88px;height:88px;border-radius:99px;background:var(--brand-soft);color:var(--brand);display:flex;align-items:center;justify-content:center;border:0;box-shadow:0 0 0 3px var(--brand-soft),0 0 0 5px var(--brand)">${ico('touch',44)}</button><div class="b6" style="font-size:18px">${S.mode==='phone'?'Fingerprint':S.os==='windows'?'Windows Hello':'Touch ID'} to approve</div><p class="sm muted">${d.title}${d.hash?`, version <span class="mono">${d.hash}</span>. Your passkey signs this exact version.`:'. Your passkey signs this exact request.'}</p><p class="xs subtle">Prototype: tap the circle.</p><button class="btn" data-act="close" style="width:100%">Cancel</button></div>`};
+MODALS.history=()=>modal('What you decided',S.desk.filter(d=>d.done).map(d=>`<div class="li" style="padding:10px 0">${ico(d.answer==='Not now'?'x':'check',16)}<div class="fx"><div class="sm b5">${d.title}</div><div class="xs muted">${d.answer} · on your ${String(d.via).toLowerCase()}</div></div></div>`).join('')||'<p class="sm muted">Nothing yet.</p>',btn('Close',{k:'p',act:'close'}));
+
+// ---------- team ----------
+route(/^\/team$/,()=>{
+  const par=AIS[S.ai.pick][3],busy=S.scene==='day30',t=S.team;
+  const doing={ceo:'Planning the week',ba:busy?'Waiting on you, SHOP-41':'Writing PAW-1',architect:busy?'Designing FADE-14':'Free',builder:busy?'Building SHOP-44':'Waiting for PAW-1',builder2:'Building GWP-212',reviewer:busy?'Reviewing SHOP-38':'Free',tester:busy?'Testing SHOP-37':'Free',writer:'Release notes 1.4.3',devops:busy?'Releasing to the test site':'Running the test copy'};
+  const grid=t.length>1?`<div class="grid3">${t.map(r=>{const R=ROLES[r];return `<div class="card cp stack" style="gap:8px"><div class="row">${av(R.i,R.g+' lg')}<div class="fx"><div class="b6">${R.n}</div><div class="xs muted">${R.r}</div></div></div><div class="xs muted">${R.does}</div><div class="row xs">${dot(doing[r]==='Free'?'':'s')}${doing[r]}</div></div>`}).join('')}</div>`
+   :`<div class="card empty">${av('G','ag lg')}<div class="b6" style="color:var(--fg);font-size:18px">So far it is you and Ada</div><p class="sm" style="max-width:46ch">You do not need to work out who to hire. Start a project and Ada proposes the team it needs, sized to your AI plan.</p>${btn('Start a project',{k:'p',i:'spark',go:'/new',act:'npReset'})}</div>`;
+  return shell('team',['Team'],ph('Team','Agents with a role, limits and a log of everything they did.',btn('Hire',{k:'p',i:'plus',act:'modal',arg:'hire'}))+
+   (t.length>1?`<div class="cols" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)"><div class="callout b">${av('G','ag')}<div class="fx"><b>Ada suggests: ${busy?'a second tester':'nobody else yet'}</b><div>${busy?'Cards waited 3.4 hours for Barbara this week. A junior tester would clear the queue.':'This crew fits Pawsome Booking. I will say when a card waits too long for someone.'}</div></div>${busy?btn('Hire a tester',{k:'sm p',act:'modal',arg:'hire'}):''}</div>
+    <div class="stat"><div class="row"><div class="fx">${lbl('AI plan capacity')}<div class="b6">${Math.min(par,t.length-1)} of ${par} seats busy</div></div><div class="row" style="gap:3px">${Array.from({length:par},(_,i)=>`<i style="width:10px;height:22px;border-radius:3px;background:${i<Math.min(par,busy?3:2)?'var(--brand)':'var(--line)'}"></i>`).join('')}</div></div><div class="xs muted">${t.length-1} agents take turns on ${par} seats. <a data-go="/settings/ai">Add an AI account</a> for more at once.</div></div></div>`:'')+grid);
+});
+MODALS.hire=()=>{const h=S.hire||(S.hire={role:'tester'});
+  return modal('Hire an agent',`${lbl('Role')}<div class="grid4">${['ba','architect','builder','reviewer','tester','writer'].map(r=>`<button class="opt ${h.role===r?'on':''}" style="flex-direction:column;align-items:flex-start;gap:4px;padding:10px 12px" data-act="hireRole" data-arg="${r}"><b class="sm">${ROLES[r].r}</b><span class="xs muted">${ROLES[r].does.split('.')[0]}.</span></button>`).join('')}</div>
+   <div class="grid2" style="grid-template-columns:1fr 1fr"><div class="fl"><label for="hn">Name</label><input id="hn" class="inp" value="Kestrel"></div><div class="fl"><label for="hp">Works on</label><select id="hp" class="inp">${S.projects.map(p=>`<option>${p.name}</option>`).join('')||'<option>All projects</option>'}</select></div></div>
+   <details><summary class="xs" style="cursor:pointer;color:var(--brand-text)">Model, effort, computer</summary><p class="hint" style="margin-top:6px">Ada picks these: balanced model, on the least busy computer. Change them here if you want to.</p></details>
+   ${callout('A new agent may read and change code in its projects, inside the private space. It cannot merge, release, spend or install tools without you.','','shield')}`,
+   `<span class="fx xs muted">No extra charge. Shares your AI plan.</span>${btn('Cancel',{act:'close'})}${btn('Hire',{k:'p',act:'hireDo'})}`,{icon:av('K','g4')})};
+A.hireRole=r=>{S.hire.role=r};
+A.hireDo=()=>{S.modal=null;if(!S.team.includes('writer')&&S.hire.role==='writer')S.team.push('writer');toast('Kestrel joined as '+ROLES[S.hire.role].r.toLowerCase()+'.')};
+
+// ---------- ada ----------
+route(/^\/ada$/,()=>{
+  const has=S.projects.length>0,msgs=S.chat.length?S.chat:[['ada',has?`Good afternoon, Sam. ${pendingDesk().length?pendingDesk().length+' decisions are waiting on your Desk.':'Nothing needs you right now.'} What would you like to do?`:'Hello Sam. I am Ada, your chief of staff. Tell me what you want to build and I will plan it, hire the team and get it running.']];
+  const sugg=has?['What is the team doing?','Add a waiting list to the booking site','Can we go live this week?']:['A booking site for my salon','Bring in code I already have','What can a team of agents do?'];
+  return shell('ada',['Ada'],`<div class="row">${av('G','ag lg')}<div class="fx"><h1 class="h1">Ada</h1><p class="sub" style="margin:0">Chief of staff. Plans, routes work, decides what she may and asks you the rest.</p></div></div>
+   <div class="chat">${msgs.map(([w,t])=>`<div class="bub ${w==='me'?'me':'ada'}">${t}</div>`).join('')}</div>
+   <div class="rw">${sugg.map(s=>`<button class="pill" data-act="adaSay" data-arg="${esc(s)}">${s}</button>`).join('')}</div>
+   <div class="card row" style="padding:8px 8px 8px 14px"><input id="adain" class="fx" style="border:0;outline:0;background:transparent;min-height:36px" placeholder="Message Ada"><button class="ib" aria-label="Speak">${ico('mic')}</button><button class="ib" style="background:var(--brand);border-color:var(--brand);color:#fff" aria-label="Send" data-act="adaSay" data-arg="What is the team doing?">${ico('send')}</button></div>`,{narrow:true});
+});
+A.adaSay=s=>{if(!S.chat.length)S.chat=[['ada','Hello Sam.']];S.chat.push(['me',esc(s)]);
+  const r=/booking site|bring in/i.test(s)?'I can plan that now. <a data-go="/new" data-act="npReset">Open the new project plan</a>':/go live/i.test(s)?'Not yet: PAW-1 is still in spec. When version 1 passes tests, Atlas will put three hosting choices on your Desk with what each costs per month.':/waiting list/i.test(s)?'Margaret will write it up as PAW-5 and ask you one question about how people are told a slot is free.':'Margaret is writing PAW-1 and Atlas keeps the test copy running. Linus starts building as soon as you answer the deposit question on your Desk.';
+  later(700,()=>{S.chat.push(['ada',r])})};
+
+// ---------- business: carried from round 1 ----------
+const carried=(active,title,sub,rows,note)=>shell(active,[title],ph(title,sub,btn('Describe an app',{k:'p',i:'spark',act:'toast',arg:'Prototype: opens “Describe an app” (round 1 boards describe-1, describe-2)'}))+callout(note,'b','info')+card('',rows.map(([i,t,s,c,k])=>`<div class="li">${ico(i,18)}<div class="fx"><div class="sm b5">${t}</div><div class="xs muted">${s}</div></div>${chip(c,k)}</div>`).join(''),{nopad:true}));
+route(/^\/journeys$/,()=>carried('journeys','Journeys','Work that moves between people and agents: a quote, a new client, a support ticket.',[['route','Quote to paid','12 runs this month · 2 waiting on clients','2 waiting','w'],['route','Support ticket triage','212 runs · agents handle 91%','Healthy','s'],['route','Bug report to release','7 runs · linked to Web shop','Healthy','s']],'This round changes setup, projects and approvals. The journey designer keeps its round 1 design, with the corrections listed in the design notes (list editor B, quote-to-paid as the example).'));
+route(/^\/apps$/,()=>carried('apps','Apps and forms','Forms your clients and staff fill in. Each one starts a journey.',[['apps','Enquiry form','Public link and QR code · 31 answers','Live','s'],['apps','Bug report','Team only · 7 answers','Live','s'],['apps','Client onboarding','Draft','Draft','']],'The form designer keeps its round 1 design with the corrections listed in the design notes.'));
+
+// ---------- settings ----------
+const SNAV=[['','Overview','home'],['computers','Computers','laptop'],['ai','AI accounts','spark'],['code','Code hosting','github'],['tools','Tools','wrench'],['devices','Phones and watches','watch'],['org','Organization','building']];
+function sshell(sec,content){
+  const nav=`<div class="card" style="padding:6px;align-self:start"><div class="hide-s stack" style="gap:2px">${SNAV.map(([k,t,i])=>`<button class="ni ${sec===k?'on':''}" style="${sec===k?'background:var(--brand-soft);color:var(--brand-soft-fg);box-shadow:none':''}" data-go="/settings${k?'/'+k:''}">${ico(i,18)}${t}</button>`).join('')}</div>
+   <div class="only-s rw" style="padding:4px">${SNAV.map(([k,t])=>`<button class="pill ${sec===k?'on':''}" data-go="/settings${k?'/'+k:''}">${t}</button>`).join('')}</div></div>`;
+  return shell('settings',['Settings',SNAV.find(s=>s[0]===sec)[1]],`<div class="cols" style="grid-template-columns:220px minmax(0,1fr)">${nav}<div class="stack" style="gap:16px">${content}</div></div>`);
+}
+function health(){
+  const busy=S.scene==='day30',pc=busy?'Studio Mac':PC(),ok=k=>S.setup[k]==='done';
+  return [
+   ['Computer',ok('computer')?(busy?'Studio Mac and Build PC online':pc+' online, private space ready'):'No computer connected',ok('computer')?'s':'d','/settings/computers',ok('computer')?'':'Connect'],
+   ...(busy?[['Cloud VPS','Offline for 2 days. 1 project release waits for it.','w','/settings/computers','Fix']]:[]),
+   ['AI account',ok('ai')?AIS[S.ai.pick][0]+' signed in, '+(busy?'62':'8')+'% of today used':'Not signed in',ok('ai')?'s':'d','/settings/ai',ok('ai')?'':'Sign in'],
+   ['Code hosting',ok('github')?(S.gh.local?'Code kept on this computer. GitHub not connected.':'GitHub connected, checked 2 hours ago'):'Not connected',ok('github')?(S.gh.local?'w':'s'):'d','/settings/code',ok('github')&&!S.gh.local?'':'Connect'],
+   ['Tools',ok('project')?'All tools your projects need are installed':'Installed when a project needs them',ok('project')?'s':'','/settings/tools',''],
+   ['Phone and watch',S.dev.watch?'Phone and watch get approvals':S.dev.phone?'Phone connected, no watch':'No phone yet. Decisions wait until you are at a computer.',S.dev.phone?'s':'w','/settings/devices',S.dev.watch?'':'Add'],
+   ['Approval passkey',ok('computer')?'Created on '+pc:'Created when you connect a computer',ok('computer')?'s':'','/settings/devices',''],
+  ];
+}
+route(/^\/settings\/?(\w*)$/,(sec)=>{
+  const busy=S.scene==='day30',pc=busy?'Studio Mac':PC();
+  if(sec==='')return sshell('',ph('Is everything working?','One list of what your team depends on. Each line that is not green has a button that fixes it.',btn('Check again',{i:'refresh',act:'toast',arg:'Checked 7 things just now'}))+
+   card('',health().map(([t,s,k,to,fix])=>`<div class="li"><span class="tile sm ${k==='s'?'ok':''}" style="${k==='w'?'background:var(--warning-soft);color:var(--warning)':k==='d'?'background:var(--danger-soft);color:var(--danger)':''}">${ico(k==='s'?'check':k===''?'ring':'alert',14)}</span><div class="fx"><div class="sm b6">${t}</div><div class="xs muted">${s}</div></div>${fix?btn(fix,{k:'sm p',go:to==='/settings/computers'&&S.setup.computer!=='done'?'/start/computer':to==='/settings/ai'&&S.setup.ai!=='done'?'/start/ai':to==='/settings/code'&&(S.setup.github!=='done'||S.gh.local)?'/start/github':to==='/settings/devices'?'/start/devices':to}):`<button class="ib g" aria-label="Open ${t}" data-go="${to}">${ico('chevr')}</button>`}</div>`).join(''),{nopad:true})+
+   `<p class="xs subtle">This page replaces the Workstations box in the sidebar and the <span class="mono">doctor</span> command.</p>`);
+  if(sec==='computers'){
+    const list=busy?[['Studio Mac','macOS · 3 agents working','s','Online'],['Build PC','Windows · 1 agent working','s','Online'],['Cloud VPS','Linux · last seen 2 days ago','w','Offline']]:S.setup.computer==='done'?[[pc,OSN[S.os]+' · '+(S.projects.length?'2 agents working':'idle'),'s','Online']]:[];
+    return sshell(sec,ph('Computers','Where your agents work. Each one has a private space the agents cannot leave.',btn('Add a computer',{k:'p',i:'plus',go:'/start/computer',act:'compAdd'}))+
+     (list.length?list.map(([n,s,k,c],i)=>card('',`<div class="row" style="flex-wrap:wrap">${dot(k+(k==='s'?' live':''))}<div class="fx"><b>${n}</b><div class="xs muted">${s}</div></div>${chip(c,k)}</div>
+       ${k==='w'?`<div class="callout w" style="margin-top:12px">${ico('alert',16)}<div class="fx"><b>The server stopped answering on Sunday.</b><br>Most often it was restarted and Guildwise did not start again. Web shop’s release to the test site waits for it.</div></div><div class="rw" style="margin-top:10px">${btn('Try to reconnect',{k:'p',i:'refresh',act:'toast',arg:'Trying… the server did not answer'})}${btn('Move its work to Studio Mac',{act:'toast',arg:'Prototype: Atlas moves the test site'})}</div>`
+       :i===0?`<hr class="sep" style="margin:14px 0"><div class="stack" style="gap:0">${[['Agents’ private space','Healthy'],['Careful by default','Balanced · 12 settings'],['Guildwise app','2.0.0, updates itself'],['Disk used by projects and tools','3.2 GB of 212 GB free']].map(([a,b])=>`<div class="li" style="padding:9px 0">${ico('check',16,'color:var(--success)')}<span class="fx sm">${a}</span><span class="xs muted">${b}</span></div>`).join('')}</div><div class="rw" style="margin-top:10px">${btn('Safety settings',{k:'sm',act:'modal',arg:'safety'})}${btn('Pause all work here',{k:'sm'})}${btn('Remove',{k:'sm g'})}</div>`:''}`)).join('')
+     :`<div class="card empty">${ico('laptop',32)}<div class="b6" style="color:var(--fg)">No computer yet</div><p class="sm">Agents need one to work on.</p>${btn('Connect this computer',{k:'p',go:'/start/computer'})}</div>`));
+  }
+  if(sec==='ai'){const a=AIS[S.ai.pick],on=S.setup.ai==='done';
+    return sshell(sec,ph('AI accounts','The plans your agents think with. Sign-ins stay on your computers.',btn('Add an AI account',{k:'p',i:'plus',go:'/start/ai',act:'aiAgain'}))+
+     (on?card('',`<div class="row" style="flex-wrap:wrap">${ico('spark',22)}<div class="fx"><b>${a[0]}</b><div class="xs muted">${a[2]||'API key ending 9f2c'} · on ${pc}</div></div>${chip('Signed in','s')}</div><hr class="sep" style="margin:14px 0"><div class="row"><div class="fx">${lbl('Used today')}<div class="pr" style="margin-top:8px;height:8px"><i style="width:${busy?62:8}%"></i></div><div class="xs muted" style="margin-top:6px">${busy?'62':'8'}% of the plan’s daily allowance · resets 05:00 · ${a[3]} agents at once</div></div></div>`)+
+      card('When the plan runs out',`<div class="stack" style="gap:8px">${[['Wait until it resets','Agents pause, you get one note. Nothing is charged.',1],['Switch to my API key','Carry on and pay per use, up to a limit you set.',0]].map(([t,s,o])=>`<div class="opt ${o?'on':''}"><span class="rad ${o?'on':''}"></span><span class="fx"><b class="sm">${t}</b><br><span class="xs muted">${s}</span></span></div>`).join('')}</div>`)
+     :`<div class="card empty">${ico('spark',32)}<div class="b6" style="color:var(--fg)">Not signed in</div>${btn('Sign in to your AI',{k:'p',go:'/start/ai'})}</div>`));
+  }
+  if(sec==='code'){const on=S.setup.github==='done'&&!S.gh.local;
+    return sshell(sec,ph('Code hosting','Where your repositories live and how your team reaches them.')+
+     (on?card('',`<div class="row" style="flex-wrap:wrap">${ico('github',22)}<div class="fx"><b>GitHub · sam-okafor</b><div class="xs muted">Signed in on ${pc} with GitHub’s own sign-in tool. Checked 2 hours ago.</div></div>${chip('Connected','s')}</div><hr class="sep" style="margin:14px 0"><dl class="kv"><dt>Guildwise keeps to</dt><dd>${S.gh.scope==='all'?'All repositories':S.gh.scope==='pick'?'3 chosen repositories and ones it creates':'Only repositories Guildwise creates'} <a class="xs" data-act="toast" data-arg="Prototype: opens the repository picker">Change</a></dd><dt>New repositories</dt><dd>Private, in sam-okafor</dd><dt>Commits appear as</dt><dd>Sam Okafor</dd><dt>Keys</dt><dd>None.</dd></dl><div class="rw" style="margin-top:12px">${btn('Disconnect',{k:'sm dg',act:'toast',arg:'Prototype: access removed from every computer'})}</div>`)+
+      card('Repositories',(S.projects.length?S.projects:[]).map(p=>`<div class="li">${ico('git',16)}<span class="fx sm mono">${p.key==='PAW'?'sam-okafor/pawsome-booking':'northwind/'+p.name.toLowerCase().replace(/ /g,'-')}</span><span class="xs muted">${p.name}</span></div>`).join('')||`<div class="cp sm muted">Created with your first project.</div>`,{nopad:true})
+     :`<div class="card empty">${ico('github',32)}<div class="b6" style="color:var(--fg)">${S.gh.local?'Code is kept on this computer':'Not connected'}</div><p class="sm" style="max-width:44ch">${S.gh.local?'Connect GitHub and your projects move there with their history.':'Sign in once. No keys to make.'}</p>${btn('Connect GitHub',{k:'p',go:'/start/github',act:'ghReset'})}</div>`));
+  }
+  if(sec==='tools'){
+    const rows=S.projects.length?(busy?[['Node.js 22','Web shop, Guildwise Platform'],['pnpm','Web shop, Guildwise Platform'],['Postgres 17 (container)','Web shop'],['Playwright browser','Web shop, Guildwise Platform'],['Expo tools','FADE fitness app']]:STACKS[S.np.stack].tools.map(t=>[t[0],'Pawsome Booking'])):[];
+    return sshell(sec,ph('Tools','What is installed for your agents, and who may install more. You do not install anything yourself.')+
+     card('When an agent needs a tool',`<div class="stack" style="gap:8px">${[['trusted','Install from the trusted list, ask me for anything else','The tools the starter stacks need, about 30, checked and pinned by Guildwise.'],['ask','Always ask me','Each request comes to your Desk and watch.'],['never','Never install','Agents work with what is there and tell you what is missing.']].map(([k,t,s])=>`<button class="opt ${S.tools.policy===k?'on':''}" data-act="set" data-arg="tools|policy|${k}"><span class="rad ${S.tools.policy===k?'on':''}"></span><span class="fx"><b class="sm">${t}</b>${k==='trusted'?' '+chip('Recommended','b'):''}<br><span class="xs muted">${s}</span></span></button>`).join('')}</div>`)+
+     card('Installed on '+pc,rows.map(([t,p])=>`<div class="li">${ico('box',16)}<span class="fx sm">${t}</span><span class="xs muted hide-s">${p}</span>${chip('Up to date','s')}</div>`).join('')+(pendingDesk().filter(d=>d.kind==='tool').map(d=>`<div class="li">${ico('box',16)}<span class="fx sm">${d.title}</span>${chip('Waiting for you','ac')}${btn('Decide',{k:'sm',go:'/desk/'+d.id})}</div>`).join(''))||`<div class="cp sm muted">Nothing yet. Tools are installed when a project needs them, inside the agents’ private space.</div>`,{nopad:true,r:`<span class="xs subtle">In the agents’ private space, not on your account</span>`}));
+  }
+  if(sec==='devices')return sshell(sec,ph('Phones and watches','Where decisions reach you, and what each device may decide.',btn('Add a device',{k:'p',i:'plus',go:'/start/devices'}))+
+     card('',`${[['laptop',pc,'Passkey · may decide everything',S.setup.computer==='done'],['phone','Sam’s phone','Passkey with fingerprint · may decide everything',S.dev.phone],['watch','Sam’s Galaxy Watch','No passkey · routine decisions only',S.dev.watch]].map(([i,t,s,on])=>`<div class="li">${ico(i,18)}<div class="fx"><div class="sm b6">${t}</div><div class="xs muted">${on?s:'Not added'}</div></div>${on?chip('Active','s'):btn('Add',{k:'sm',go:'/start/devices'})}</div>`).join('')}`,{nopad:true})+
+     (S.dev.watch?wristPolicy():'')+
+     card('Quiet hours',`<div class="row"><div class="fx sm">Hold routine decisions between 22:00 and 07:00. Anything blocking a release still comes through.</div>${sw(true,'toast','Quiet hours saved','Quiet hours')}</div>`)+
+     `<div class="rw">${btn('Send a test',{i:'bell',act:'notifyTest'})}</div>`);
+  return sshell('org',ph('Organization','Name, people and what leaves your computer.')+card('',`<dl class="kv"><dt>Name</dt><dd>${busy?'Northwind Labs':'Pawsome Studio'}</dd><dt>People</dt><dd>Sam Okafor, owner <a class="xs" data-act="toast" data-arg="Prototype: invite by email">Invite someone</a></dd><dt>View</dt><dd>Software and business</dd><dt>Stored with Guildwise</dt><dd>Board, cards, decisions and their history. Not your code, sign-ins or keys.</dd></dl>`));
+});
+A.compAdd=()=>{S.comp={phase:'idle'}};A.ghReset=()=>{S.gh.phase='idle'};
+
+// ---------- phone lock screen and watch simulators ----------
+function nextWrist(){return pendingDesk()[0]||null}
+A.notifyTest=()=>{const d=nextWrist();S.wrist=true;
+  if(!d){S.watch={view:'face'};toast('Nothing is waiting, so there is nothing to send.');return}
+  S.watch={view:'note',id:d.id};S.lock={id:d.id}};
+function lockScreen(){const d=S.desk.find(x=>x.id===S.lock.id);if(!d||d.done){S.lock=null;return ''}
+  const r=ROLES[d.from],wr=d.tier==='wrist';
+  return `<div class="lock fade"><div class="sm" style="opacity:.8">Tuesday 15 December</div><div class="tm">14:32</div><span class="fx"></span>
+   <div class="note"><div class="row">${LOGO(22)}<b class="fx">Guildwise</b><span class="xs" style="opacity:.7">now</span></div><div><b>${r.n}: ${d.title}</b><br>${d.body.split('. ')[0]}.</div>
+   <div class="na">${wr?(d.kind==='question'?d.opts.map((o,i)=>`<button class="${i===d.rec?'ok':''}" data-act="lockDo" data-arg="${d.id}|${o}">${o}</button>`).join(''):`<button class="ok" data-act="lockDo" data-arg="${d.id}|Approved">Approve</button><button data-act="lockDo" data-arg="${d.id}|Not now">Not now</button>`):`<button class="ok" data-act="lockOpen" data-arg="${d.id}">Review</button><button data-act="lockDo" data-arg="${d.id}|Not now">Not now</button>`}</div></div>
+   <button class="btn g sm" style="color:#fff" data-act="lockClose">Prototype: unlock</button></div>`}
+A.lockDo=arg=>{const [id,ans]=arg.split('|');deskResolve(id,ans,'Phone');S.lock=null;S.watch={view:'done',id,ans}};
+A.lockOpen=id=>{S.lock=null;S.mode='phone';location.hash='/desk/'+id};
+A.lockClose=()=>{S.lock=null};
+
+function renderWrist(){
+  const el=document.getElementById('wrist');if(!S.wrist){el.innerHTML='';return}
+  const w=S.watch,n=pendingDesk(),d=S.desk.find(x=>x.id===w.id);
+  let scr,cap;
+  const top=`<div class="wt"><span style="color:#d4f24a">${w.view==='face'?'':'Guildwise'}</span><span>14:32</span></div>`;
+  if(!S.dev.watch){scr=`${top}<div class="wface"><div style="font-size:44px;font-weight:600;letter-spacing:-.04em">14:32</div><div class="xs" style="opacity:.6">TUE 15</div></div>`;cap='This watch is not paired yet. Pair it under “Phone and watch”.'}
+  else if(w.view==='face'||!d){scr=`${top}<div class="wface"><div style="font-size:44px;line-height:46px;font-weight:600;letter-spacing:-.04em">14:32</div><div class="xs" style="opacity:.6;margin-bottom:8px">TUE 15</div><button class="comp ${n.length?'n':''}" data-act="wOpen">${ico('desk',14)}${n.length?n.length+' need you':'All clear'}</button></div>`;cap='Watch face. The Guildwise complication shows how many decisions wait. Tap it.'}
+  else if(w.view==='done'){const no=w.ans==='Not now';scr=`${top}<div class="wface"><span class="tile ${no?'':'lime'}" style="width:54px;height:54px;border-radius:99px;flex-basis:54px">${ico(no?'x':'check',28)}</span><b>${no?'Sent back':w.ans==='Approved'?'Approved':'Answered'}</b><div class="xs" style="opacity:.7;text-align:center;padding:0 10px">${ROLES[d.from].n} carries on</div>${no?'':`<button class="wbtn" style="width:auto;min-height:32px;margin-top:4px" data-act="wUndo" data-arg="${d.id}">Undo · 30 s</button>`}<button class="wbtn" style="width:auto;min-height:32px;background:transparent;color:#8f9ab0" data-act="wFace">${n.length?'Next ('+n.length+')':'Done'}</button></div>`;cap='A tap on the wrist, with 30 seconds to undo. The phone and Desk update at once.'}
+  else{const r=ROLES[d.from],wr=d.tier==='wrist'&&S.dev.wrist!=='none';
+    const acts=wr?(d.kind==='question'?d.opts.map((o,i)=>`<button class="wbtn ${i===d.rec?'ok':''}" data-act="wDo" data-arg="${d.id}|${o}">${o}</button>`).join(''):`<button class="wbtn ok" data-act="wDo" data-arg="${d.id}|Approved">${ico('check',16)}Approve</button>`)+`<button class="wbtn" data-act="wDo" data-arg="${d.id}|Not now">Not now</button>`
+      :`<button class="wbtn ok" data-act="wPhone" data-arg="${d.id}">${ico('phone',16)}Open on phone</button><button class="wbtn" data-act="wDo" data-arg="${d.id}|Not now">Not now</button>`;
+    scr=`${top}<div class="wb"><div class="wcard"><div class="xs" style="color:#d4f24a;font-weight:600">${r.n} · ${d.proj}</div><b>${d.title}</b><div class="xs" style="opacity:.75;margin-top:3px">${d.body.split('. ')[0].replace(/\.$/,'')}.</div></div>${!wr?`<div class="xs" style="opacity:.75;text-align:center">${ico('touch',14,'display:inline;vertical-align:-2px')} Needs your passkey</div>`:''}${acts}</div>`;
+    cap=wr?'A routine decision: answer on the wrist. Scroll the watch for the buttons.':'This one needs your passkey. The watch can only say no or hand over to the phone.'}
+  el.innerHTML=`<div class="lbl" style="color:#8f9ab0">Sam’s watch</div><div class="watch"><div class="wscr">${scr}</div></div><p class="wcap">${cap}</p>
+   <div class="rw" style="justify-content:center">${btn('Send next decision',{k:'sm',act:'notifyTest',st:'background:#262e3f;border-color:#262e3f;color:#fff'})}</div>
+   <p class="wcap" style="opacity:.6;margin-top:auto">Shown: a Wear OS watch, which gets these buttons from the web app. Apple Watch shows the decision and a tap opens the iPhone; buttons there come later.</p>`;
+}
+A.wOpen=()=>{const d=nextWrist();S.watch=d?{view:'note',id:d.id}:{view:'face'}};
+A.wFace=()=>{const d=nextWrist();S.watch=d?{view:'note',id:d.id}:{view:'face'}};
+A.wDo=arg=>{const [id,ans]=arg.split('|');deskResolve(id,ans,'Watch');S.lock=null;S.watch={view:'done',id,ans}};
+A.wUndo=id=>{const d=S.desk.find(x=>x.id===id);d.done=false;S.watch={view:'note',id}};
+A.wPhone=id=>{S.mode='phone';S.lock=null;S.watch={view:'face'};location.hash='/desk/'+id};
+
+// ---------- boot ----------
+load();
+(function(){const q=new URLSearchParams(location.search);
+  if(q.get('bare'))BARE=true;if(q.get('fast'))FAST=true;
+  if(q.get('state')){try{Object.assign(S,JSON.parse(q.get('state')))}catch(e){}}})();
+window.GW={get S(){return S},set(fn){fn(S);save();render()},fresh(k){S=fresh(k);save()},A,finishProject(){npFinish()}};
+window.addEventListener('resize',renderChrome);
+if(!location.hash)location.hash=setupDone()?'/home':'/welcome';
+render();
+
+
+</script>
+</body>
+</html>

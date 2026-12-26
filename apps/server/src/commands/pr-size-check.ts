@@ -70,7 +70,8 @@ export async function writeOpenChangeSnapshot(
         c.id,
         c.head,
         c.base,
-        c.crossRepo ?? false,
+        // unknown fork status stays unknown (NULL): the card link treats it as a fork; the size chain reads it as false
+        c.crossRepo ?? null,
         c.headSha ?? null,
         c.changedLines ?? null,
         c.changedFiles ?? null,
@@ -163,6 +164,7 @@ async function lockRecordedPrs(tx: Tx, repoId: string): Promise<RecordedPr[]> {
       tx,
       `SELECT id, change_id, review_state FROM pr_reviews
         WHERE project_repo_id=$1 AND closed_at IS NULL AND review_state IN ('not_reviewed','needs_split')
+          AND subject_kind='pull_request'
         ORDER BY change_id FOR UPDATE`,
       [repoId],
     )
@@ -333,7 +335,7 @@ async function tellOwnerTimedOutTwice(
   const prReviewId = pr.id as string;
   const owner = await one(
     tx,
-    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' ORDER BY (status='active') DESC LIMIT 1`,
+    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY (status='active') DESC LIMIT 1`,
     [projectId],
   );
   if (!owner) {

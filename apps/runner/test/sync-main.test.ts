@@ -1,10 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { architectMergeMain } from '../src/git/architect-git.ts';
 import { git } from '../src/git/git.ts';
 import { withRepoLock } from '../src/git/repo-lock.ts';
 import { abortMerge, mergeInProgress, mergeMainIntoCard, syncMainIntoWorking } from '../src/git/sync-main.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
+import { outsideScope, writeScopeFor } from '../src/sandbox/write-scope.ts';
+import { mainSyncNote } from '../src/shifts/supervisor.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -236,5 +239,154 @@ describe('integration worktree hygiene', () => {
     ).stdout.trim();
     expect(branches).toBe('');
     expect(existsSync(join(t.input().integrationDir, 'TOY-1-sync'))).toBe(false);
+  });
+});
+
+describe('path-limited edit: a merge of main that conflicts outside the write scope is undone', () => {
+  /** card branch and main both change `src/a.ts`, `docs/x.md` and the link `link` (each side differently) */
+  async function conflicted(o: { src?: boolean; link?: boolean } = {}) {
+    const t = setup();
+    const both = (branch: string, side: string) => {
+      if (o.src !== false) t.push(branch, 'src/a.ts', `${side}\n`, `${branch} edits a.ts`);
+      t.push(branch, 'docs/x.md', `${side}\n`, `${branch} edits x.md`);
+    };
+    // the shared ancestor has the files, so both sides change them
+    t.push('main', 'docs/x.md', 'base\n', 'base');
+    if (o.src !== false) t.push('main', 'src/a.ts', 'base\n', 'base');
+    sh(t.repo.clone, 'git', ['fetch', 'origin']);
+    sh(t.repo.clone, 'git', ['push', 'origin', 'refs/remotes/origin/main:refs/heads/work']);
+    if (o.link) {
+      sh(t.other, 'git', ['fetch', 'origin']);
+      sh(t.other, 'git', ['checkout', 'main']);
+      sh(t.other, 'git', ['reset', '--hard', 'origin/main']);
+      sh(t.other, 'ln', ['-s', 'base-target', 'link']);
+      sh(t.other, 'git', ['add', 'link']);
+      sh(t.other, 'git', ['commit', '-m', 'link']);
+      sh(t.other, 'git', ['push', 'origin', 'main', 'main:work', '--force']);
+    }
+    both('work', 'card side');
+    if (o.link) {
+      sh(t.other, 'git', ['checkout', 'work']);
+      sh(t.other, 'ln', ['-sfn', 'work-target', 'link']);
+      sh(t.other, 'git', ['commit', '-am', 'work link']);
+      sh(t.other, 'git', ['push', 'origin', 'work']);
+    }
+    both('main', 'main side');
+    if (o.link) {
+      sh(t.other, 'git', ['checkout', 'main']);
+      sh(t.other, 'ln', ['-sfn', 'main-target', 'link']);
+      sh(t.other, 'git', ['commit', '-am', 'main link']);
+      sh(t.other, 'git', ['push', 'origin', 'main']);
+    }
+    const { path } = await t.cardWorktree();
+    return { t, path, head: sh(path, 'git', ['rev-parse', 'HEAD']) };
+  }
+
+  const expectUndone = async (path: string, head: string) => {
+    expect(sh(path, 'git', ['rev-parse', 'HEAD'])).toBe(head);
+    expect(await mergeInProgress(path)).toBe(false);
+    expect(sh(path, 'git', ['diff', '--name-only', '--diff-filter=U'])).toBe('');
+    expect(sh(path, 'git', ['status', '--porcelain'])).toBe('');
+    expect(readFileSync(join(path, 'src/a.ts'), 'utf8')).toBe('card side\n');
+    expect((await git(path, ['grep', '-n', '<<<<<<<'])).stdout).toBe('');
+  };
+
+  it('mid-shift: a conflict outside the running scope is undone, the worktree checked, the paths reported', async () => {
+    const { path, head } = await conflicted();
+    const scope = { dirs: [join(path, 'docs')], files: [] };
+    const r = await mergeMainIntoCard(path, {
+      mainBranch: 'main',
+      ref: 'TOY-1',
+      scopeCheck: (files) => outsideScope(path, scope, files),
+    });
+    expect(r).toMatchObject({
+      result: 'aborted_out_of_scope',
+      files: ['docs/x.md', 'src/a.ts'],
+      outOfScope: ['src/a.ts'],
+    });
+    await expectUndone(path, head);
+  });
+
+  it('mid-shift: `aom git merge-main` refuses with the paths and records no main commit', async () => {
+    const { path, head } = await conflicted();
+    const recorded: string[] = [];
+    const scope = { dirs: [join(path, 'docs')], files: [] };
+    const r = await architectMergeMain({
+      worktree: path,
+      branchName: 'aom/toy-1-x',
+      mainBranch: 'main',
+      ref: 'TOY-1',
+      recordMainSha: (sha) => recorded.push(sha),
+      scopeCheck: (files) => outsideScope(path, scope, files),
+    });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toMatch(/cannot write \(src\/a\.ts\); it was undone/);
+    expect(recorded).toEqual([]);
+    await expectUndone(path, head);
+  });
+
+  it('a conflict only inside the scope, or with no scope, is left in place as before', async () => {
+    const inside = await conflicted({ src: false });
+    const scope = { dirs: [join(inside.path, 'docs')], files: [] };
+    const r = await mergeMainIntoCard(inside.path, {
+      mainBranch: 'main',
+      ref: 'TOY-1',
+      scopeCheck: (files) => outsideScope(inside.path, scope, files),
+    });
+    expect(r).toMatchObject({ result: 'conflict_in_card', files: ['docs/x.md'] });
+    expect(await mergeInProgress(inside.path)).toBe(true);
+
+    const none = await conflicted();
+    const n = await mergeMainIntoCard(none.path, { mainBranch: 'main', ref: 'TOY-1' });
+    expect(n).toMatchObject({ result: 'conflict_in_card', files: ['docs/x.md', 'src/a.ts'] });
+    expect(await mergeInProgress(none.path)).toBe(true);
+  });
+
+  it('shift start: a conflicted regular code file joins the scope (the architect resolves it), as today', async () => {
+    const { path } = await conflicted();
+    const r = await mergeMainIntoCard(path, {
+      mainBranch: 'main',
+      ref: 'TOY-1',
+      scopeCheck: (files) => {
+        const sc = writeScopeFor(path, ['docs/**', '*.md'], { conflicted: files });
+        return sc.ok ? outsideScope(path, sc.scope, files) : files;
+      },
+    });
+    expect(r).toMatchObject({ result: 'conflict_in_card', files: ['docs/x.md', 'src/a.ts'] });
+    expect(await mergeInProgress(path)).toBe(true);
+  });
+
+  it('shift start: a conflicted path that cannot be bound (a symlink) is undone', async () => {
+    const { path, head } = await conflicted({ link: true });
+    const r = await mergeMainIntoCard(path, {
+      mainBranch: 'main',
+      ref: 'TOY-1',
+      scopeCheck: (files) => {
+        const sc = writeScopeFor(path, ['docs/**', '*.md'], { conflicted: files });
+        return sc.ok ? outsideScope(path, sc.scope, files) : files;
+      },
+    });
+    expect(r).toMatchObject({ result: 'aborted_out_of_scope', outOfScope: ['link'] });
+    await expectUndone(path, head);
+  });
+});
+
+describe('path-limited edit: the report of a merge of main that was undone', () => {
+  it('names the paths the session cannot write and says the merge was undone', () => {
+    const note = mainSyncNote({ result: 'skipped_conflict', files: ['src/a.ts', 'link'] }, [
+      'link',
+      'docs/x.md',
+    ]);
+    expect(note).toContain('files you cannot write (link, docs/x.md)');
+    expect(note).toContain('the merge was undone and the card branch is as before');
+    // the in-scope conflicted file is not named as one it cannot write
+    expect(note).not.toContain('src/a.ts');
+  });
+
+  it('without out-of-scope paths (or an empty list) the note is the one from before', () => {
+    const before =
+      '## Main branch\nThe latest main branch conflicts with the working branch; it was not merged.';
+    expect(mainSyncNote({ result: 'skipped_conflict', files: ['a'] })).toBe(before);
+    expect(mainSyncNote({ result: 'skipped_conflict', files: ['a'] }, [])).toBe(before);
   });
 });

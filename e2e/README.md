@@ -11,8 +11,11 @@ anyone: when a check fails, step 10 says whom to ask for what.
 1. **Toolchains.** `node-nvm 22.23.4`, `pnpm-12.8.1`, `gwp-core-caa6a44` (cached dependencies),
    `gwp98-hosted-app` (the hosted build). Do not run `pnpm install`.
 2. **Copy the cached dependencies** (instead of installing): `bash e2e/scripts/copy-cached-deps.sh`. It refuses when the
-   cache's `pnpm-lock.yaml` differs from this worktree's and says so. Then build once:
-   `env pnpm_config_verify_deps_before_run=false pnpm build`.
+   cache's `pnpm-lock.yaml` differs from this worktree's and says so. The build needs no hand step: before your shift
+   the runner builds the worktree (`apps/runner/dist`, `apps/server/dist`, `apps/web/dist`) from the card's current
+   commit and rebuilds it when a source outside `e2e/` and `docs/` changed. The progress shows `Built the worktree for
+   E2E at <commit>` or `Build up to date at <commit>`; a failed build returns the card to the queue as a preparation
+   problem, not as a test failure.
 3. **Environment.** In a tester shift the runner already sets `AOM_E2E_DIR`, `AOM_AGENT_TMP_ROOT` and
    `PLAYWRIGHT_HTML_OUTPUT_DIR`; do not override them. Add `AOM_E2E_RESULTS="$TMPDIR/e2e-results"`. The runner
    **Browser.** On a platform whose Chromium download is pinned in the runner (`PLAYWRIGHT_CHROMIUM` in
@@ -47,24 +50,33 @@ anyone: when a check fails, step 10 says whom to ask for what.
    `full:shift` sets `AOM_E2E_NO_DOCKER=1`, which leaves the Docker projects and `storage-vault` out and lists them
    in the report as "not run here". Baseline outside the sandbox at `caa6a44f`: 154 passed, 5 failed, 19 skipped, 201 did not run, 13.2 min
    (that includes the Docker projects).
-   - **6a. Projects outside the sandbox.** (Docker projects and `storage-vault`.) `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me the pnpm -C e2e summary output"`.
-     Record DevOps's counts as a separate line in your report. Do not wait for the answer; finish the rest first.
+   - **Suite and regression cards.** The runner runs the whole suite itself as a job, in batches, outside the sandbox
+     (Docker projects included when the computer has Docker; otherwise they are listed as "not run: no Docker"). The
+     tester reads the results in `$AOM_SUITE_RESULTS` (`summary.json`, `tests.json`) and does not rerun the suite.
+   - **6a. Projects outside the session.** (Docker projects, `storage-vault`, `approval-passkey` and the local-approval
+     tests, see [Agent sessions and local approvals](#agent-sessions-and-local-approvals).)
+     `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me its output"`.
+     Record DevOps's result (command, commit, the per-project lines and `outside-shift: PASS|FAIL`) in the card and as a
+     separate line in your report. Do not wait for the answer; finish the rest first. A full regression is `full:shift`
+     plus `outside-shift`.
 7. **Regression subset:** `aom-env --timeout 20 -- pnpm -C e2e regression -- --project=<name> [--project=<name>]`. Dependencies
-   of a project run automatically; `pnpm -C e2e regression -- --list` shows the names. A Docker project or `storage-vault` goes to DevOps (6a).
+   of a project run automatically; `pnpm -C e2e regression -- --list` shows the names. A Docker project, `storage-vault`,
+   `approval-passkey` or a local-approval test goes to DevOps (6a): inside a session it skips with the local-approval reason.
 8. **Results and logs.** `$AOM_E2E_RESULTS/results.json` (counts), `$AOM_E2E_RESULTS/test-results/` (traces, screenshots),
    `$AOM_E2E_RESULTS/screenshots/`, `$AOM_E2E_RESULTS/report/` (HTML; in a shift `$PLAYWRIGHT_HTML_OUTPUT_DIR` wins and
    lies inside `$AOM_E2E_DIR`, which the next run deletes). Server log `$AOM_E2E_DIR/server.log`, runner logs
    `$AOM_E2E_DIR/runner*.out.log`. `$TMPDIR` is emptied at shift end: attach what must be kept.
 9. **Report.** `pnpm -C e2e summary` prints `passed N, failed N, skipped N, did not run N, flaky N, duration N min`, the
    failed titles, the did-not-run count per project and the "not run here" lines. Paste it with DevOps's Docker result.
+   On a suite or regression card, report from `$AOM_SUITE_RESULTS` instead: the job already ran the suite.
    Known failures that also occur outside the sandbox (ceo-chat "Archive all", devops AC4, release-docs-prep AC2/AC9,
    business-card-types Software view) are reported as failures. Never skip or change a spec to make a run green.
    - **Storage vault test in a tester shift.** `storage-vault.spec.ts` (the vault folder of Storage connections) needs its
      test runner to clone a new organization vault. That needs the owner's local approval, which the runner never writes
      from an agent session; in a shift its log shows `could not hold the command for a local approval: the local approval
      settings are never written from an agent session`. Option chosen: leave the project out (`full:shift`, "not run here"
-     with that reason) and skip it with the same reason on a direct run with `AOM_SHIFT_TOKEN`/`AOM_SHIFT_ID` set; DevOps runs
-     it with `outside-shift`. Outside a shift the spec writes the approval into its own runner's policy folder
+     with that reason) and skip it with the same reason on a direct run inside an agent session (`IN_AGENT_SESSION`);
+     DevOps runs it with `outside-shift`. Outside a shift the spec writes the approval into its own runner's policy folder
      (`$AOM_E2E_DIR/runner-storage-vault-policy`) before the first start, never into `~/.config/aom-runner`.
    - **Other vault specs.** Every suite runner has its own policy folder `<runner home>-policy` in `$AOM_E2E_DIR`, never
      `~/.config/aom-runner`; global teardown removes the folders. Outside a shift, research, architect, interests,
@@ -101,6 +113,28 @@ anyone: when a check fails, step 10 says whom to ask for what.
    on the card branch, run the affected spec(s), and report every entry on `aom test pass|fail` with
    `--e2e-change-made <n>` (the runner finds the commit) or `--e2e-change-not-made "<n>: <why>"`. The report is refused
    while an entry is not accounted for.
+
+## Agent sessions and local approvals
+
+- **The rule.** `IN_AGENT_SESSION` in `support/env.ts` is the only place that reads the shift variables. Every spec and
+  helper that must know whether it runs inside an agent session imports it; none reads the variables itself. The runner
+  never writes local approval settings (approvals, grants, a local yes or no on a held request) from an agent session
+  (`assertNotAgentSession`), and the owner helpers in `support/runner.ts` refuse the same way. No spec or helper sets,
+  clears or fakes the shift variables to get around it.
+- **What skips inside a session**, with the shared reason `LOCAL_APPROVAL_REASON`:
+  - `storage-vault` and `approval-passkey`: the whole spec.
+  - the local-approval tests of `devops`, `devops-cancel` (its three local-yes tests), `hygiene`, `test-loop` ("app not
+    deployed": the step where the DevOps request is done and the card goes on to finalize; the park itself runs
+    everywhere), `research`, `architect`, `interests`, `interests-migration`, `ranking`, `project-convert`, `phases` (AC4 and AC5: the
+    deploy follow-ups need a DevOps shift), `run-steps` (the two DevOps scan tests) and `journey-waits` (its local-yes tests).
+- **The outside-session command.** `pnpm -C e2e outside-shift` runs exactly these projects (and the Docker projects).
+  Inside an agent session it refuses to start (exit code 2) and runs nothing. Outside, it prints the summary, one
+  `ran` or `NOT RUN` line per project and a last line `outside-shift: PASS` or `outside-shift: FAIL`.
+- **Who runs it.** DevOps or the owner, outside any shift. A tester asks
+  `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me its output"` and records the
+  command, the commit and the result in the card.
+- **Full regression** = `full:shift` (in the shift) plus `outside-shift` (DevOps or the owner). The report lists
+  `storage-vault` and `approval-passkey` as run, with their result, from the `outside-shift` run.
 
 ## Database and port of a run
 
@@ -143,8 +177,23 @@ Concurrent runs share one Mailpit (`AOM_MAILPIT_API` / `AOM_E2E_SMTP_URL`; in a 
 - **Why a tag.** A Mailpit per run cannot work in a tester shift (one shared Mailpit, no containers), and a test-only
   mail header would change the production sender. A plus tag needs neither.
 
+## A test's limit follows its waits
+
+A test that waits for several things can have waits whose own limits add up to more than the test limit (120 s), and a busy
+computer then stops it in the middle of a step that is still fine. `withWaitBudget(limitMs, wait)` in
+`support/wait-budget.ts` fixes that in one place: while a wait runs, the limit of the running test is raised to cover the
+wait's own limit (plus 5 s), and when the last overlapping wait ends the test keeps only the time it really waited. Code,
+page actions and assertions between waits count against the normal limit.
+
+- `waitFor` (`support/db.ts`) uses it, and so does every local poll helper with its own deadline. A new poll helper must
+  wrap its loop in `withWaitBudget(<its own limit>, ...)`; a helper with no limit of its own must not.
+- Each wait keeps its own limit and message: a wait that never ends still fails inside itself.
+- `TEST_TIMEOUT_CAP_MS` (15 minutes) is the upper limit of a whole test; a test that set a higher limit is never lowered.
+- Outside a running test (global setup, worker fixtures, scripts, unit tests) the wait just runs.
+- Inline `expect(...).toX({ timeout })`, `expect.poll` and `page.waitFor*` in a spec are not covered.
+
 ## Unit tests of the harness
 
 `pnpm -C e2e test:unit` (node:test): seeding, test-services declaration, TLS proxy, preflight, summary, journey containers,
-the mail helpers (two runs on a fake Mailpit; `AOM_E2E_MAIL_LIVE=1` adds a check against the real Mailpit) and the Docker
+the wait budget (`wait-budget.test.ts`), the mail helpers (two runs on a fake Mailpit; `AOM_E2E_MAIL_LIVE=1` adds a check against the real Mailpit) and the Docker
 switch in `playwright.config.ts`.

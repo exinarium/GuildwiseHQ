@@ -1,6 +1,12 @@
 import {
+  type CreateDesktopLinkRequest,
   type CreateInstallerRequest,
   type CreateInvitationRequest,
+  type DesktopLinkSession,
+  DesktopLinkSessionSchema,
+  type DesktopReleaseResponse,
+  DesktopReleaseResponseSchema,
+  type InstallerOs,
   type InstallerSession,
   InstallerSessionSchema,
   type InstallerStatus,
@@ -11,6 +17,8 @@ import {
   RetirePreviewSchema,
   type RetireWorkstationRequest,
   RetireWorkstationResponseSchema,
+  type SetDiskLimitsRequest,
+  type SetModelOverrideRequest,
   type SetShiftLimitRequest,
   type SetWorkstationServingResponse,
   SetWorkstationServingResponseSchema,
@@ -80,13 +88,13 @@ export function useSetWorkstationServing() {
   });
 }
 
-export function useWorkstations(opts: { enabled?: boolean } = {}) {
+export function useWorkstations(opts: { enabled?: boolean; refetchInterval?: number | false } = {}) {
   return useQuery({
     enabled: opts.enabled ?? true,
     queryKey: ['workstations'],
     queryFn: async () => (await get('/workstations', WorkstationsResponseSchema)).workstations,
     // Repo matching (workstation_repos) is an operational projection that emits no event, so poll lightly.
-    refetchInterval: 5000,
+    refetchInterval: opts.refetchInterval ?? 5000,
   });
 }
 
@@ -134,15 +142,43 @@ export function useCreateInstaller() {
   });
 }
 
-/** Follows one wizard session until it is done or expired. */
+/** A desktop app download: a one-time link token (in the download and app links only, never shown) and a code. */
+export function useCreateDesktopLink() {
+  return useMutation({
+    mutationFn: (v: CreateDesktopLinkRequest) =>
+      post<DesktopLinkSession>('/workstations/desktop-links', v, DesktopLinkSessionSchema),
+  });
+}
+
+/** Whether this server offers the desktop app for a system (no release: the page shows the terminal installer only). */
+export function useDesktopRelease(
+  os: InstallerOs,
+  pick: { arch?: 'x64' | 'arm64'; pkg?: 'deb' | 'rpm' } = {},
+) {
+  const q = new URLSearchParams();
+  if (pick.arch) q.set('arch', pick.arch);
+  if (pick.pkg) q.set('pkg', pick.pkg);
+  const query = q.toString();
+  return useQuery({
+    queryKey: ['desktop-release', os, pick.arch ?? null, pick.pkg ?? null],
+    queryFn: () =>
+      get<DesktopReleaseResponse>(
+        `/desktop/release/${os}${query ? `?${query}` : ''}`,
+        DesktopReleaseResponseSchema,
+      ),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Follows one wizard session until it is done, expired or (desktop) its workstation is connected. */
 export function useInstallerStatus(id: string | undefined) {
   return useQuery({
     queryKey: ['installer', id],
     enabled: !!id,
     queryFn: () => get<InstallerStatus>(`/workstations/installers/${id}`, InstallerStatusSchema),
     refetchInterval: (q) => {
-      const s = q.state.data?.state;
-      return s === 'done' || s === 'expired' ? false : 1500;
+      const d = q.state.data;
+      return d?.state === 'done' || d?.state === 'expired' || d?.workstationConnected ? false : 1500;
     },
   });
 }
@@ -153,6 +189,27 @@ export function useSetShiftLimit(id: string) {
   return useMutation({
     mutationFn: (limit: SetShiftLimitRequest['limit']) => put(`/workstations/${id}/shift-limit`, { limit }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
+}
+
+/** The low-disk limits of the workstation in GB (null: not chosen). */
+export function useSetDiskLimits(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SetDiskLimitsRequest) => put(`/workstations/${id}/disk-limits`, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
+}
+
+/** Run every agent of the workstation on one backend and model, or turn that off (null). Agents are never changed. */
+export function useSetModelOverride(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SetModelOverrideRequest) => put(`/workstations/${id}/model-override`, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workstations'] });
+      qc.invalidateQueries({ queryKey: ['agents'] });
+    },
   });
 }
 

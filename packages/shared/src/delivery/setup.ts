@@ -385,7 +385,14 @@ export const DeployStepSchema = z.discriminatedUnion('kind', [
   /** The server builds the image from those files with `compose build` (only the app service). */
   z.object({ kind: z.literal('build_image_server') }),
   /** This computer: rebuild and restart only the app service. */
-  z.object({ kind: z.literal('compose_up_local') }),
+  z.object({
+    kind: z.literal('compose_up_local'),
+    /**
+     * The other services of the compose file this environment starts when they are not running (never rebuilt, never
+     * recreated). Absent: every service that is not under a profile.
+     */
+    companions: z.array(ServiceNameSchema).max(20).optional(),
+  }),
   /** The server: restart only the app service. */
   z.object({ kind: z.literal('compose_up_remote') }),
   /**
@@ -938,10 +945,15 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
       return 'Put the approved version’s files on the server (in their own folder; nothing there is overwritten).';
     case 'build_image_server':
       return `The server builds the new image from those files (only "${env.app.service}" is built).`;
-    case 'compose_up_local':
+    case 'compose_up_local': {
+      // a saved list is where one-time services are ticked; without one, none runs
+      const jobs = s.companions?.length
+        ? ' Ticked services that run once (such as a migration) run first, once for each new version, with that version; if one fails, the update stops and the running version stays.'
+        : '';
       if (env.app.alsoRebuild)
-        return `Rebuild ${[env.app.service, ...env.app.alsoRebuild.map((x) => x.service)].map((x) => `"${x}"`).join(', ')} on this computer from the approved version, then restart only those (nothing else is stopped). If a build fails, nothing is switched.`;
-      return `Rebuild and restart only "${env.app.service}" on this computer, from the approved version (nothing else is stopped).`;
+        return `Rebuild ${[env.app.service, ...env.app.alsoRebuild.map((x) => x.service)].map((x) => `"${x}"`).join(', ')} on this computer from the approved version, then restart only those (nothing else is stopped). If a build fails, nothing is switched.${jobs}`;
+      return `Rebuild and restart only "${env.app.service}" on this computer, from the approved version (nothing else is stopped).${jobs}`;
+    }
     case 'compose_up_remote':
       return `Restart only "${env.app.service}" on the server (nothing else is stopped).`;
     case 'compose_run':

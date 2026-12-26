@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
@@ -80,6 +80,12 @@ export interface Archive {
    * with a complete install (Playwright's `INSTALLATION_COMPLETE`).
    */
   markers?: string[];
+  /**
+   * Top-level entries (relative names, after `strip`) of the unpacked content to keep; every other entry is removed
+   * before the markers and the move. Each must be there (pnpm's native binary from `@pnpm/exe.<target>`, merged beside
+   * the wrapper package without its `package.json`).
+   */
+  keep?: string[];
   /** Link name in `<root>/bin` -> path relative to the install folder. */
   bins?: Record<string, string>;
 }
@@ -138,6 +144,8 @@ export interface UserInstallDeps {
   };
   /** The staging lock's clock, wait and pid check (tests); real defaults when absent. */
   stageLock?: Partial<StageLockDeps>;
+  /** Install into this folder instead of the toolchains root (the runner's private gh). Must be inside the account home. */
+  root?: string;
 }
 
 /**
@@ -228,7 +236,7 @@ export function defaultUserInstallDeps(): UserInstallDeps {
  * The account check: never as root, and only when `$HOME` is the runner account's own home (a foreign HOME would put
  * tools into another user's folder). Returns the toolchains root.
  */
-export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accountHome'>): string {
+export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accountHome' | 'root'>): string {
   if (deps.uid() === 0)
     throw new UserInstallError('refused: Guildwise never installs stack tools as root (uid 0)');
   const passwd = resolve(deps.accountHome());
@@ -237,6 +245,12 @@ export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accou
     throw new UserInstallError(
       `refused: HOME (${home}) is not the runner account's home (${passwd}); tools go only into the runner's own home`,
     );
+  if (deps.root !== undefined) {
+    const own = resolve(deps.root);
+    if (own === passwd || !own.startsWith(passwd + sep))
+      throw new UserInstallError(`refused: ${own} is not inside the runner account's home (${passwd})`);
+    return own;
+  }
   return toolchainsRoot(passwd);
 }
 
@@ -403,6 +417,14 @@ async function installArchive(
             if (!only || !statSync(only).isDirectory())
               throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
             content = only;
+          }
+          if (a.keep) {
+            for (const k of a.keep) {
+              if (!/^[\w.-]+$/.test(k)) throw new UserInstallError(`bad keep name ${k}`);
+              if (!exists(join(content, k))) throw new UserInstallError(`${basename(file)} has no ${k}`);
+            }
+            for (const name of readdirSync(content))
+              if (!a.keep.includes(name)) rmSync(join(content, name), { recursive: true, force: true });
           }
           for (const m of a.markers ?? []) {
             if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);

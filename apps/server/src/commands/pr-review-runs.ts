@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import {
-  applyFindingsCap,
+  applyRepoFindingsPolicy,
+  autoReviewsLeft,
+  effectivePrReviewRepoSettings,
   type FindingDisposition,
+  type FindingKind,
+  findingLabel,
   type HeldBackFindingsResponse,
+  type HouseRulesUsed,
+  HouseRulesUsedSchema,
   type MergeInput,
   mergeFindings,
+  normaliseKind,
   type OrgRole,
+  PR_REVIEW_DAILY_CAP_DEFAULT,
+  PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PrReviewDto,
   type PrReviewer,
@@ -19,21 +28,40 @@ import {
   type PrReviewState,
   type PrReviewTriggerRequest,
   prReviewMarker,
+  type ReviewAssessment,
+  ReviewAssessmentSchema,
+  rangeChangeId,
+  rangeTitle,
+  renderReviewBody,
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
+import {
+  type AdvisoryFinding,
+  buildAdvisoryPost,
+  buildCommitRangePost,
+  repeatsOfEarlier,
+} from '../review/advisory-post.ts';
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
+import { loadPrReviewRepoSettings, loadPrReviewSettingsOfPr } from '../review/repo-settings.ts';
+import {
+  linkQueuedRequestsToRound,
+  listQueuedRequests,
+  settleEndedRequests,
+  skipRequest,
+} from '../review/requests.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 import { ownerPendingOf } from './owner-pending.ts';
+import { PR_REVIEW_POLL_SQL } from './pr-only.ts';
 import { applyReplayRunResult, timeOutReplayRun } from './pr-replays.ts';
-import { prReviewQueue, requireSpendOwner } from './pr-review-cap.ts';
+import { autoReviewsUsed, prReviewQueue, requireSpendOwner, reviewDayFor } from './pr-review-cap.ts';
 import { RUN_GRACE_MS, type StartResult, startPrReviewRound } from './pr-review-rounds.ts';
 import { loadSizeContext, onPrReviewTimedOut, resolveTimedOutTwice, verdictOf } from './pr-size-check.ts';
 
@@ -72,7 +100,9 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
     ctx.pool,
     `SELECT DISTINCT p.id FROM project_repos r JOIN projects p ON p.id = r.project_id
        JOIN organizations o ON o.id = p.org_id
-      WHERE r.pr_only AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
+      WHERE (r.pr_only OR ${PR_REVIEW_POLL_SQL} OR EXISTS (SELECT 1 FROM pr_review_requests q
+                                   WHERE q.project_repo_id = r.id AND q.state IN ('queued','started')))
+        AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
   );
   let started = 0;
   for (const p of projects) {
@@ -87,10 +117,27 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
   return started;
 }
 
+/**
+ * The same pass for one project, now (a webhook-driven list, a step or a schedule asked for a review): the review starts
+ * within seconds instead of on the next tick. The tick stays as the safety net. Returns the rounds started.
+ */
+export async function dispatchProjectNow(ctx: Ctx, projectId: string): Promise<number> {
+  const targets = await dispatchProject(ctx, projectId).catch((err) => {
+    ctx.log.error({ err, projectId }, 'starting pull request reviews failed');
+    return [] as string[];
+  });
+  for (const target of new Set(targets))
+    void Promise.resolve(ctx.services.gateway.deliverPending(target)).catch(() => undefined);
+  return targets.length;
+}
+
 /** One project, one transaction: the project row lock keeps two passes (or a pass and a manual trigger) from both using the last slot. */
 async function dispatchProject(ctx: Ctx, projectId: string): Promise<string[]> {
   return withAppendTx(ctx.pool, async (tx) => {
     await one(tx, 'SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    const now = ctx.clock.now();
+    // requests whose round finished end first, so a follow-up of the same pull request may start below
+    await settleEndedRequests(tx, projectId, now);
     const queue = await prReviewQueue(tx, ctx, projectId);
     const targets: string[] = [];
     for (const item of queue.items) {
@@ -102,10 +149,187 @@ async function dispatchProject(ctx: Ctx, projectId: string): Promise<string[]> {
         requestedBy: null,
         enforceConcurrency: true,
       });
-      if (r.started) targets.push(r.target); // not started (concurrency): keeps its place in the window
+      if (r.started) {
+        targets.push(r.target);
+        await linkQueuedRequestsToRound(tx, item.prReviewId, r.roundId, now);
+      } // not started (concurrency): keeps its place in the window
     }
+    // range requests first get their subject (a merged pull request, or a range subject row)
+    await resolveRangeSubjects(ctx, tx, projectId, now);
+    targets.push(...(await startQueuedFollowUps(ctx, tx, projectId, now)));
+    targets.push(...(await startQueuedRanges(ctx, tx, projectId, now)));
     return targets;
   });
+}
+
+/**
+ * The queued follow-up requests (an updated pull request): a follow-up round on the new commits, inside the same
+ * daily cap as the first reviews (an automatic request counts; a manual one never does). A request that cannot start
+ * for good (closed, never posted, gone) is skipped with the reason; one that waits (concurrency, no workstation)
+ * stays queued.
+ */
+async function startQueuedFollowUps(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<string[]> {
+  const queued = (await listQueuedRequests(tx, projectId)).filter((q) => q.followUp && q.prReviewId);
+  if (!queued.length) return [];
+  const project = await one(tx, 'SELECT org_id, pr_review_daily_cap FROM projects WHERE id=$1', [projectId]);
+  const cap = Number(project?.pr_review_daily_cap ?? PR_REVIEW_DAILY_CAP_DEFAULT);
+  const day = await reviewDayFor(tx, project?.org_id as string, now);
+  let left = autoReviewsLeft(await autoReviewsUsed(tx, projectId, day), cap);
+  const targets: string[] = [];
+  for (const q of queued) {
+    const prReviewId = q.prReviewId as string;
+    if (q.capClass === 'auto' && left <= 0) continue; // past the cap: waits for a following day
+    const r = await startPrReviewRound(ctx, tx, {
+      projectId,
+      prReviewId,
+      trigger: q.capClass,
+      requestedBy: null,
+      enforceConcurrency: q.capClass === 'auto',
+      followUp: true,
+    });
+    if (r.started) {
+      targets.push(r.target);
+      if (q.capClass === 'auto') left--;
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, now);
+      continue;
+    }
+    if (r.reason === 'gone' || r.reason === 'closed' || r.reason === 'not_eligible')
+      await skipRequest(
+        tx,
+        q.id,
+        r.reason === 'not_eligible' ? 'no posted review to follow up' : r.reason,
+        now,
+      );
+  }
+  return targets;
+}
+
+/**
+ * A queued commit range request (a merge, a step, a schedule) gets its subject: the open pull request the merge came
+ * from when one is recorded (reviewed as that pull request: a follow-up when it was reviewed), otherwise a range subject
+ * row (`PrReviewRangeRecorded`), reviewed once and posted as a commit comment on the head.
+ */
+export async function resolveRangeSubjects(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<number> {
+  const open = (await listQueuedRequests(tx, projectId)).filter(
+    (q) => q.target.kind === 'commit_range' && !q.prReviewId,
+  );
+  let n = 0;
+  for (const q of open) {
+    if (q.target.kind !== 'commit_range') continue;
+    const t = q.target;
+    if (t.mergedPr !== null) {
+      const pr = await one(
+        tx,
+        `SELECT id, review_state FROM pr_reviews
+          WHERE project_repo_id=$1 AND change_id=$2 AND subject_kind='pull_request' AND closed_at IS NULL`,
+        [q.repoId, String(t.mergedPr)],
+      );
+      if (pr) {
+        await exec(tx, 'UPDATE pr_review_requests SET pr_review_id=$2, follow_up=$3 WHERE id=$1', [
+          q.id,
+          pr.id,
+          pr.review_state === 'reviewed',
+        ]);
+        n++;
+        continue;
+      }
+    }
+    const changeId = rangeChangeId(t.branch, t.headSha);
+    let subject = await one(tx, 'SELECT id FROM pr_reviews WHERE project_repo_id=$1 AND change_id=$2', [
+      q.repoId,
+      changeId,
+    ]);
+    if (!subject) {
+      const repo = await one(
+        tx,
+        'SELECT r.remote_url_normalized, p.org_id FROM project_repos r JOIN projects p ON p.id = r.project_id WHERE r.id=$1',
+        [q.repoId],
+      );
+      if (!repo) {
+        await skipRequest(tx, q.id, 'gone', now);
+        continue;
+      }
+      const prReviewId = randomUUID();
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.project(projectId),
+            event: {
+              type: 'PrReviewRangeRecorded',
+              payload: {
+                projectId,
+                repoId: q.repoId,
+                prReviewId,
+                branch: t.branch,
+                baseSha: t.baseSha,
+                headSha: t.headSha,
+                mergedPr: t.mergedPr,
+                title: rangeTitle(q.source, t.branch, t.baseSha, t.headSha),
+                url: commitUrlOf(repo.remote_url_normalized as string, t.headSha),
+                at: now.toISOString(),
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: projectScope(repo.org_id as string, projectId),
+          },
+        ],
+        { tx },
+      );
+      subject = { id: prReviewId };
+    }
+    await exec(tx, 'UPDATE pr_review_requests SET pr_review_id=$2, follow_up=false WHERE id=$1', [
+      q.id,
+      subject.id,
+    ]);
+    n++;
+  }
+  return n;
+}
+
+/** The web address of a commit on GitHub (empty for another host: the subject row still works without it). */
+export function commitUrlOf(remoteUrlNormalized: string, sha: string): string {
+  const m = /^github\.com\/([^/\s]+)\/([^/\s]+)$/.exec(remoteUrlNormalized);
+  return m ? `https://github.com/${m[1]}/${m[2]}/commit/${sha}` : '';
+}
+
+/**
+ * The queued requests on a range subject: one round each, inside the same daily cap as the other automatic reviews
+ * (a step, a merge and a schedule count; a manual one never does). One that cannot start for good is skipped with the
+ * reason; one that waits (concurrency, no range-capable workstation) stays queued.
+ */
+async function startQueuedRanges(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<string[]> {
+  const queued = (await listQueuedRequests(tx, projectId)).filter(
+    (q) => q.target.kind === 'commit_range' && q.prReviewId && !q.followUp,
+  );
+  if (!queued.length) return [];
+  const project = await one(tx, 'SELECT org_id, pr_review_daily_cap FROM projects WHERE id=$1', [projectId]);
+  const cap = Number(project?.pr_review_daily_cap ?? PR_REVIEW_DAILY_CAP_DEFAULT);
+  const day = await reviewDayFor(tx, project?.org_id as string, now);
+  let left = autoReviewsLeft(await autoReviewsUsed(tx, projectId, day), cap);
+  const targets: string[] = [];
+  for (const q of queued) {
+    const prReviewId = q.prReviewId as string;
+    const subject = await one(tx, 'SELECT subject_kind FROM pr_reviews WHERE id=$1', [prReviewId]);
+    // a merge linked to its open pull request is started by the pull request passes
+    if (subject?.subject_kind !== 'commit_range') continue;
+    if (q.capClass === 'auto' && left <= 0) continue; // past the cap: waits for a following day
+    const r = await startPrReviewRound(ctx, tx, {
+      projectId,
+      prReviewId,
+      trigger: q.capClass,
+      requestedBy: null,
+      enforceConcurrency: q.capClass === 'auto',
+    });
+    if (r.started) {
+      targets.push(r.target);
+      if (q.capClass === 'auto') left--;
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, now);
+      continue;
+    }
+    if (r.reason === 'gone' || r.reason === 'closed' || r.reason === 'not_eligible')
+      await skipRequest(tx, q.id, r.reason === 'not_eligible' ? 'already reviewed' : r.reason, now);
+  }
+  return targets;
 }
 
 /**
@@ -124,6 +348,10 @@ export async function triggerPrReview(
   await withAppendTx(ctx.pool, async (tx) => {
     await requireSpendOwner(tx, user, org, projectId);
     await one(tx, 'SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    // the repository's settings may turn reviews by hand off
+    const settings = effectivePrReviewRepoSettings(await loadPrReviewSettingsOfPr(tx, prReviewId));
+    if (!settings.triggers.manual)
+      throw conflict('trigger_off', 'Manual reviews are turned off for this repository');
     const r = await startPrReviewRound(ctx, tx, {
       projectId,
       prReviewId,
@@ -131,9 +359,13 @@ export async function triggerPrReview(
       requestedBy: user.id,
       enforceConcurrency: false,
       expectedPreviousRunId: req.previousRunId,
+      // a reviewed pull request is reviewed again on its new commits only
+      followUp: true,
     });
     if (r.started) {
       target = r.target;
+      // a queued request of this pull request (opened, updated) is answered by this round
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, ctx.clock.now());
       // the owner acted on a "timed out twice" item by re-running: it stops waiting for them
       await resolveTimedOutTwice(ctx, tx, prReviewId, 'owner_acted', user.id);
       return;
@@ -178,7 +410,14 @@ export function selectFindingsToPost<T extends { disposition?: FindingDispositio
  * refusal of the whole review. The text never names the model or the reviewer slot.
  */
 export function buildReviewPost(
-  run: { runId: string; summary: string; headSha: string; baseSha: string },
+  run: {
+    runId: string;
+    summary: string;
+    headSha: string;
+    baseSha: string;
+    /** The run's assessment; absent (an older runner): the body is the summary alone, as before. */
+    assessment?: ReviewAssessment | null;
+  },
   spec: {
     projectId: string;
     projectRepoId: string;
@@ -190,7 +429,8 @@ export function buildReviewPost(
 ): PrReviewPostPayload {
   const chosen = selectFindingsToPost(findings);
   const marker = prReviewMarker(run.runId);
-  const text = (run.summary.trim() || (chosen.length ? '' : 'No findings.')).slice(0, BODY_LIMIT - 1000);
+  const summary = run.summary.trim() || (chosen.length || run.assessment ? '' : 'No findings.');
+  const text = renderReviewBody({ summary, assessment: run.assessment ?? null }).slice(0, BODY_LIMIT - 1000);
   return {
     runId: run.runId,
     spec: {
@@ -209,7 +449,7 @@ export function buildReviewPost(
       finding: {
         path: f.path,
         ...(f.anchored && f.line ? { line: f.line, side: 'RIGHT' as const } : {}),
-        title: `[${f.severity}] ${f.title}`.slice(0, 200),
+        title: findingLabel(f).slice(0, 200),
         body: (f.line && !f.anchored
           ? `Line ${f.line}, outside the changed lines.\n\n${f.body}`
           : f.body
@@ -317,6 +557,9 @@ async function endRound(
 
 interface RoundFinding extends MergeInput {
   runId: string;
+  kind: FindingKind;
+  secondOpinion: boolean;
+  secondOpinionReason: string | null;
 }
 
 /**
@@ -358,7 +601,8 @@ async function mergeAndPostRound(
   for (const run of runs) {
     const list = await rows(
       tx,
-      `SELECT id, idx, path, line, anchored, severity, title, body FROM pr_review_findings WHERE run_id=$1 ORDER BY idx`,
+      `SELECT id, idx, path, line, anchored, severity, title, body, kind, second_opinion, second_opinion_reason
+         FROM pr_review_findings WHERE run_id=$1 ORDER BY idx`,
       [run.id],
     );
     perRun.push(
@@ -371,12 +615,45 @@ async function mergeAndPostRound(
         line: f.line === null ? null : Number(f.line),
         anchored: Boolean(f.anchored),
         severity: f.severity as 'high' | 'medium' | 'low',
+        kind: normaliseKind(f.kind),
         title: f.title as string,
         body: f.body as string,
+        secondOpinion: Boolean(f.second_opinion),
+        secondOpinionReason: (f.second_opinion_reason as string | null) ?? null,
       })),
     );
   }
-  const merged = mergeFindings(perRun);
+  // a follow-up round: the earlier open findings of the pull request (other rounds) and what the runs found fixed
+  const followUpOf = (round.follow_up_of_round_id as string | null) ?? null;
+  const earlier = followUpOf
+    ? await rows(
+        tx,
+        `SELECT f.id, f.path, f.line, f.title, f.comment_id FROM pr_review_findings f
+           JOIN pr_review_runs r ON r.id = f.run_id
+          WHERE f.pr_review_id=$1 AND f.posted AND f.status='open' AND f.disposition='posted' AND r.round_id <> $2
+          ORDER BY r.started_at, f.rank NULLS LAST, f.idx`,
+        [prReviewId, roundId],
+      )
+    : [];
+  const earlierList = earlier.map((e) => ({
+    findingId: e.id as string,
+    path: e.path as string,
+    line: e.line === null ? null : Number(e.line),
+    title: e.title as string,
+    commentId: e.comment_id === null || e.comment_id === undefined ? null : Number(e.comment_id),
+  }));
+  const notes = new Map<string, string>();
+  for (const run of runs)
+    for (const r of (run.resolved as Array<{ findingId: string; note: string }> | null) ?? [])
+      if (!notes.has(r.findingId)) notes.set(r.findingId, r.note);
+  const closed = earlierList.filter((e) => notes.has(e.findingId));
+  const stillOpen = earlierList.filter((e) => !notes.has(e.findingId));
+  // a new finding that repeats an earlier open one is never posted again (it is merged into the earlier one)
+  const repeats = repeatsOfEarlier(
+    perRun.flat().map((f) => ({ findingId: f.id, path: f.path, line: f.line, title: f.title })),
+    stillOpen,
+  );
+  const merged = mergeFindings(perRun.map((list) => list.filter((f) => !repeats.has(f.id))));
   const known = runs.map((r) => r.changed_lines).find((v) => v !== null && v !== undefined);
   let changedLines: number | null = known === undefined ? null : Number(known);
   if (changedLines === null && runs.length > 1) {
@@ -384,10 +661,14 @@ async function mergeAndPostRound(
     if (pr?.changed_lines !== null && pr?.changed_lines !== undefined)
       changedLines = Number(pr.changed_lines);
   }
-  const { cap, ordered } = applyFindingsCap(
-    merged.map((m) => ({ ...m.canonical, severity: m.severity })),
+  // the repository's kind filter and caps apply to the new findings only (closing earlier findings is never capped)
+  const settings = await loadPrReviewSettingsOfPr(tx, prReviewId);
+  const { cap, ordered: withReason } = applyRepoFindingsPolicy(
+    merged.map((m) => ({ ...m.canonical, severity: m.severity, kind: m.kind })),
     changedLines,
+    settings,
   );
+  const ordered = withReason.map(({ heldReason: _reason, ...f }) => f);
   await emit('PrReviewRoundMerged', {
     projectId,
     prReviewId,
@@ -401,6 +682,7 @@ async function mergeAndPostRound(
         rank: o.rank,
         mergedInto: null,
         severity: o.severity,
+        kind: o.kind,
       })),
       ...merged.flatMap((m) =>
         m.duplicates.map((d) => ({
@@ -411,6 +693,20 @@ async function mergeAndPostRound(
           severity: d.severity,
         })),
       ),
+      ...perRun.flat().flatMap((f) => {
+        const into = repeats.get(f.id);
+        return into
+          ? [
+              {
+                findingId: f.id,
+                disposition: 'merged' as const,
+                rank: null,
+                mergedInto: into,
+                severity: f.severity,
+              },
+            ]
+          : [];
+      }),
     ],
     at,
   });
@@ -422,19 +718,96 @@ async function mergeAndPostRound(
       : chosen.length === 0
         ? 'Automated review: no findings.'
         : `Automated review: ${chosen.length} finding${chosen.length === 1 ? '' : 's'} posted.`;
+  // the first completed run (reviewer order) that has an assessment; not attributed, so blind marking holds
+  const withAssessment = runs.find((r) => r.assessment);
+  const assessment = withAssessment ? ReviewAssessmentSchema.safeParse(withAssessment.assessment) : undefined;
   const spec = await one(
     tx,
-    `SELECT r.remote_url_normalized, r.id AS repo_id, pr.change_id, pr.base_branch
+    `SELECT r.remote_url_normalized, r.id AS repo_id, pr.change_id, pr.base_branch, pr.subject_kind
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id WHERE pr.id=$1`,
     [prReviewId],
   );
   if (!spec) return undefined;
+  const postTo = round.workstation_id as string;
+  const advisory = await one(
+    tx,
+    'SELECT 1 AS x FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
+    [postTo, PR_REVIEW_FOLLOWUP_CAPABILITY],
+  );
+  const findingsToPost = ordered.map(
+    (o): AdvisoryFinding => ({
+      findingId: o.id,
+      path: o.path,
+      line: o.line,
+      anchored: o.anchored,
+      severity: o.severity,
+      title: o.title,
+      body: o.body,
+      kind: o.kind,
+      secondOpinion: o.secondOpinion,
+      secondOpinionReason: o.secondOpinionReason,
+      disposition: o.disposition,
+    }),
+  );
+  if (spec.subject_kind === 'commit_range') {
+    // a merged or requested commit range: one commit comment on its head (no pull request to review)
+    const post = buildCommitRangePost(
+      {
+        roundId,
+        summary: first.summary as string,
+        headSha: first.head_sha as string,
+        baseSha: first.base_sha as string,
+        assessment: assessment?.success ? assessment.data : null,
+      },
+      {
+        projectId,
+        projectRepoId: spec.repo_id as string,
+        remoteUrlNormalized: spec.remote_url_normalized as string,
+        baseRef: spec.base_branch as string,
+      },
+      findingsToPost,
+      { kinds: settings?.postedKinds, houseRules: houseRulesOf(runs) },
+    );
+    await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
+    return postTo;
+  }
+  if (advisory) {
+    const post = buildAdvisoryPost(
+      {
+        roundId,
+        summary: first.summary as string,
+        headSha: first.head_sha as string,
+        baseSha: first.base_sha as string,
+        assessment: assessment?.success ? assessment.data : null,
+      },
+      {
+        projectId,
+        projectRepoId: spec.repo_id as string,
+        remoteUrlNormalized: spec.remote_url_normalized as string,
+        prNumber: Number(spec.change_id),
+        baseRef: spec.base_branch as string,
+      },
+      findingsToPost,
+      followUpOf
+        ? {
+            sinceSha: (round.since_sha as string | null) ?? (first.head_sha as string),
+            rewritten: runs.some((r) => r.follow_up_rewritten === true),
+            stillOpen: stillOpen.length,
+            closed: closed.map((c) => ({ ...c, note: notes.get(c.findingId) ?? '' })),
+          }
+        : undefined,
+      { kinds: settings?.postedKinds, houseRules: houseRulesOf(runs) },
+    );
+    await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
+    return postTo;
+  }
   const post = buildReviewPost(
     {
       runId: roundId,
       summary,
       headSha: first.head_sha as string,
       baseSha: first.base_sha as string,
+      assessment: assessment?.success ? assessment.data : null,
     },
     {
       projectId,
@@ -449,13 +822,13 @@ async function mergeAndPostRound(
       line: o.line,
       anchored: o.anchored,
       severity: o.severity,
+      kind: o.kind,
       title: o.title,
       body: o.body,
       rank: o.rank,
       disposition: o.disposition,
     })),
   );
-  const postTo = round.workstation_id as string;
   await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
   return postTo;
 }
@@ -552,9 +925,31 @@ export async function applyPrReviewRunResult(
       await end('failed', r.code, 'partner_failed');
       return;
     }
+    // in a pair round the partner already found the head unchanged: this run ends unchanged too, nothing is posted
+    if (round.state === 'unchanged') {
+      await emit('PrReviewRunUnchanged', {
+        ...base,
+        roundId: round.id as string,
+        headSha: (round.head_sha as string | null) ?? r.headSha,
+        durationMs: r.durationMs,
+      });
+      return;
+    }
     if (round.state !== 'running') return;
+    if (r.outcome === 'unchanged') {
+      // nothing new to review: no post, and the pull request stays reviewed
+      await emit('PrReviewRunUnchanged', {
+        ...base,
+        roundId: round.id as string,
+        headSha: r.headSha,
+        durationMs: r.durationMs,
+      });
+      return;
+    }
     // the cap is decided here, from the runner's line count (the round decides it again over the merged findings)
-    const { cap, ordered } = applyFindingsCap(r.findings, r.changedLines);
+    const settings = await loadPrReviewRepoSettings(tx, p.projectRepoId);
+    const { cap, ordered: withReason } = applyRepoFindingsPolicy(r.findings, r.changedLines, settings);
+    const ordered = withReason.map(({ heldReason: _reason, ...f }) => f);
     if (r.changedLines === undefined)
       ctx.log.info({ runId: p.runId }, 'no changed-line count from the runner; findings cap 5');
     const findings = ordered.map((f) => ({ ...f, findingId: randomUUID() }));
@@ -567,6 +962,10 @@ export async function applyPrReviewRunResult(
       durationMs: r.durationMs,
       summary: r.summary,
       findings,
+      ...(r.resolved?.length ? { resolved: r.resolved } : {}),
+      ...(r.followUp ? { followUp: r.followUp } : {}),
+      ...(r.assessment ? { assessment: r.assessment } : {}),
+      ...(r.houseRules ? { houseRules: r.houseRules } : {}),
     });
     const waiting = await one(
       tx,
@@ -633,6 +1032,9 @@ export async function applyPrReviewPostResult(
         reviewer: reviewers[0] ?? first.reviewer,
         reviewUrl: r.reviewUrl,
         postedFindingIds: ids,
+        ...(typeof first.head_sha === 'string' ? { headSha: first.head_sha } : {}),
+        ...(r.comments?.length ? { comments: r.comments.filter((c) => ids.includes(c.findingId)) } : {}),
+        ...(round.follow_up_of_round_id ? { fixed: await fixedOfRound(tx, roundId, prReviewId) } : {}),
         at,
       });
       return;
@@ -664,6 +1066,29 @@ export async function applyPrReviewPostResult(
         at,
       });
   });
+}
+
+/** The earlier open findings of the pull request the round's runs found fixed, with the reviewer's note. */
+async function fixedOfRound(
+  tx: Queryable,
+  roundId: string,
+  prReviewId: string,
+): Promise<Array<{ findingId: string; note: string }>> {
+  const runs = await rows(tx, `SELECT resolved FROM pr_review_runs WHERE round_id=$1 ORDER BY reviewer, id`, [
+    roundId,
+  ]);
+  const notes = new Map<string, string>();
+  for (const run of runs)
+    for (const r of (run.resolved as Array<{ findingId: string; note: string }> | null) ?? [])
+      if (!notes.has(r.findingId)) notes.set(r.findingId, r.note.slice(0, 300));
+  if (notes.size === 0) return [];
+  const open = await rows(
+    tx,
+    `SELECT f.id FROM pr_review_findings f JOIN pr_review_runs r ON r.id = f.run_id
+      WHERE f.pr_review_id=$1 AND f.id = ANY($2::uuid[]) AND f.status='open' AND f.posted AND r.round_id <> $3`,
+    [prReviewId, [...notes.keys()], roundId],
+  );
+  return open.slice(0, 50).map((f) => ({ findingId: f.id as string, note: notes.get(f.id as string) ?? '' }));
 }
 
 // ---- backstop --------------------------------------------------------------------------------------------------
@@ -831,7 +1256,8 @@ function manualActionOf(l: Record<string, unknown>): PrReviewManualAction {
   return 'refused' in a ? null : a;
 }
 
-const ROUND_STATE: Record<string, 'running' | 'completed' | 'posted' | 'timed_out' | 'failed'> = {
+const ROUND_STATE: Record<string, PrReviewRunState> = {
+  unchanged: 'unchanged',
   running: 'running',
   posting: 'completed',
   posted: 'posted',
@@ -856,6 +1282,12 @@ export async function listPrReviews(
             nt.state AS notice_state, nt.posted_at AS notice_posted_at, nt.review_url AS notice_url, nt.error AS notice_error,
             rd.id AS round_id, rd.state AS round_state, rd.started_at, rd.finished_at, rd.end_code, rd.review_url,
             rd.trigger, rd.rerun_of_round_id, prev.started_at AS rerun_of_started_at, rd.held_back_count, rd.findings_cap, rd.changed_lines, rd.merged_count, rd.reviewers,
+            rd.follow_up_of_round_id, rd.since_sha, rd.closed_count,
+            (SELECT y.review_url FROM pr_review_rounds y WHERE y.pr_review_id = pr.id AND y.state = 'posted'
+              AND y.review_url IS NOT NULL ORDER BY y.posted_at DESC NULLS LAST LIMIT 1) AS last_posted_review_url,
+            (SELECT count(*)::int FROM pr_review_findings f WHERE f.pr_review_id = pr.id AND f.posted) AS all_posted_count,
+            (SELECT count(*)::int FROM pr_review_findings f JOIN pr_review_runs x ON x.id = f.run_id
+              WHERE x.round_id = rd.id AND f.posted AND f.second_opinion) AS second_opinion_count,
             (SELECT max(x.duration_ms) FROM pr_review_runs x WHERE x.round_id = rd.id) AS duration_ms,
             (SELECT max(x.timeout_ms) FROM pr_review_runs x WHERE x.round_id = rd.id) AS timeout_ms,
             (SELECT x.error FROM pr_review_runs x WHERE x.round_id = rd.id AND x.error IS NOT NULL
@@ -874,7 +1306,7 @@ export async function listPrReviews(
        LEFT JOIN pr_review_rounds prev ON prev.id = rd.rerun_of_round_id
        LEFT JOIN pr_split_notices nt ON nt.id = (
               SELECT y.id FROM pr_split_notices y WHERE y.pr_review_id = pr.id ORDER BY y.created_at DESC LIMIT 1)
-      WHERE pr.project_id=$1
+      WHERE pr.project_id=$1 AND pr.subject_kind='pull_request'
       ORDER BY (pr.closed_at IS NULL) DESC, pr.opened_at DESC, pr.change_id DESC
       LIMIT 200`,
     [projectId],
@@ -1012,6 +1444,12 @@ export async function listPrReviews(
             runCount: ((l.reviewers as string[] | null) ?? []).length || runs.length,
             mergedCount: hide ? null : Number(l.merged_count ?? 0),
             runs,
+            secondOpinionCount: Number(l.second_opinion_count ?? 0),
+            closedCount:
+              l.closed_count === null || l.closed_count === undefined ? null : Number(l.closed_count),
+            followUp: l.follow_up_of_round_id ? { sinceSha: (l.since_sha as string | null) ?? '' } : null,
+            lastPostedReviewUrl: (l.last_posted_review_url as string | null) ?? null,
+            allPostedCount: Number(l.all_posted_count ?? 0),
           }
         : null,
     };
@@ -1041,7 +1479,7 @@ export async function heldBackFindings(
     : [{ id: latest.id }];
   const list = await rows(
     db,
-    `SELECT id, rank, severity, path, line, title, body FROM pr_review_findings
+    `SELECT id, rank, severity, path, line, title, body, kind, second_opinion, second_opinion_reason FROM pr_review_findings
       WHERE run_id = ANY($1::uuid[]) AND disposition='held_back' ORDER BY rank NULLS LAST, idx`,
     [runs.map((r) => r.id as string)],
   );
@@ -1051,10 +1489,22 @@ export async function heldBackFindings(
       id: f.id as string,
       rank: f.rank === null ? null : Number(f.rank),
       severity: f.severity as 'high' | 'medium' | 'low',
+      kind: normaliseKind(f.kind),
       path: f.path as string,
       line: f.line === null ? null : Number(f.line),
       title: f.title as string,
       body: f.body as string,
+      secondOpinion: Boolean(f.second_opinion),
+      secondOpinionReason: (f.second_opinion_reason as string | null) ?? null,
     })),
   };
+}
+
+/** The REVIEW.md of the first run (reviewer order) that read one; null when none did. */
+function houseRulesOf(runs: ReadonlyArray<Record<string, unknown>>): HouseRulesUsed | null {
+  for (const run of runs) {
+    const r = HouseRulesUsedSchema.safeParse(run.house_rules);
+    if (r.success) return r.data;
+  }
+  return null;
 }

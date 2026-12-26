@@ -1,6 +1,6 @@
 import { expect, type Locator, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/research.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -108,12 +108,12 @@ test('record the research video', async ({ browser }) => {
 
   // ---- the walk-through ----------------------------------------------------------------------------------------------
   await page.goto('/p/INS/board');
-  await expect(page.getByTestId('nav-research')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-research'));
+    await openFromSettings(page, 'research');
     await expect(page.getByTestId('research-tab')).toBeVisible();
     await expect(page.getByTestId('research-note')).toHaveCount(1);
   });
@@ -150,7 +150,7 @@ test('record the research video', async ({ browser }) => {
 
   await chapter(2);
   await narrate('c2-a', async () => {
-    await click(page, page.getByTestId('nav-research'));
+    await openFromSettings(page, 'research');
     const list = page.getByTestId('research-open');
     await expect(list).toBeVisible();
     await expect(list).toContainText('Which delivery times do customers accept?');

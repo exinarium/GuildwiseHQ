@@ -1,0 +1,15 @@
+I requested changes on SHOP-793: score 2 out of 5, risk high.
+
+**What's wrong:** `readAttachment` (`src/storage/files.ts:35`) is open to path traversal. It builds the file path with `path.posix.join` instead of the repo's `safeJoin` helper. If `fileName` or `orderId` contains `..`, the function reads files outside the order's attachments folder. That includes another shop's exports and anything above the storage root. Nothing calls the function yet, so nothing is exposed today. But the order-screen download will pass request values straight into it.
+
+**Acceptance criteria:**
+- **Returns the attachment of that order:** not met. A normal file name works, but a crafted name returns a file that isn't that order's attachment.
+- **A missing attachment is reported as not found:** met. It throws `NotFoundError`, and the test covers a missing file and a different order.
+
+**Fix requested:**
+- Build the path with `safeJoin(base, 'attachments', orderId, fileName)`, the same way `readExport` and `saveExport` do.
+- Add tests in `test/files.test.ts` that expect `ForbiddenError` for a traversing `fileName` and for a traversing `orderId`.
+
+The builder reported 39 of 39 tests passing. I didn't re-run them, as review policy says.
+
+The checklist and the risk analysis are in my scratch directory as `checklist-SHOP-793.json` and `risk-SHOP-793.md`.

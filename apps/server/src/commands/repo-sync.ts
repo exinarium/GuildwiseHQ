@@ -1,11 +1,19 @@
 import { maskSecrets, type RepoSyncStatus, RepoSyncStatusSchema } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
-import { exec, one, rows } from '../db/sql.ts';
+import { exec, one, type Queryable, rows } from '../db/sql.ts';
+import { withAppendTx } from '../db/tx.ts';
 import { notFound } from '../errors.ts';
 import { requestReleaseFacts } from '../release/facts.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
+import {
+  deliver,
+  firstBranchEvents,
+  hasOpenEmptyRepoItem,
+  type RepoReportRefusal,
+  repoReportRefusal,
+} from './workstation-setup.ts';
 
 /**
  * The local working branch against origin (backlog #57). The runner fetches, fast-forwards when that is safe and
@@ -19,14 +27,60 @@ const FRESH_MS = 10 * 60_000;
  * `repo.sync_status` (periodic check) or the result of `repo.sync`: stores the latest state. Invalid input is dropped.
  * The reason is always written, so a status without one (an update, or an older runner) clears the earlier reason.
  */
-export async function applyRepoSyncStatus(ctx: Ctx, workstationId: string, raw: unknown): Promise<void> {
+export async function applyRepoSyncStatus(
+  ctx: Ctx,
+  workstationId: string,
+  raw: unknown,
+  opts: { expectedRepoId?: string } = {},
+): Promise<void> {
   const p = RepoSyncStatusSchema.safeParse(raw);
   if (!p.success) return;
   const s: RepoSyncStatus = p.data;
-  const repo = await one(ctx.pool, 'SELECT 1 FROM project_repos WHERE id=$1', [s.repoId]);
-  if (!repo) return;
+  // GWP-536: a runner reports only on a clone it holds, for a project its user is an active member of. Anything else
+  // writes nothing, asks nothing and sends nothing back (the release facts would carry the project's settings).
+  const refused: RepoReportRefusal | 'not_the_command_repo' | null =
+    opts.expectedRepoId !== undefined && opts.expectedRepoId !== s.repoId
+      ? 'not_the_command_repo'
+      : await repoReportRefusal(ctx.pool, workstationId, s.repoId);
+  if (refused) {
+    ctx.log.warn({ workstationId, repoId: s.repoId, check: refused }, `repo sync status refused: ${refused}`);
+    return;
+  }
+  // GWP-458: the first branch of a repository reported empty re-runs the environment check of its projects. The cheap
+  // read keeps the global append lock off the periodic heartbeat; the read under the lock is the one that counts.
+  // GWP-476: only the projects where the reporting workstation's user is an active member are matched.
+  if (branchOnOrigin(s) && (await hasOpenEmptyRepoItem(ctx.pool, s.repoId, workstationId))) {
+    const asked = await withAppendTx(ctx.pool, async (tx) => {
+      await writeSyncStatus(tx, workstationId, s);
+      const { events, workstationIds } = await firstBranchEvents(
+        ctx,
+        tx,
+        s.repoId,
+        workstationId,
+        s.workingBranch,
+      );
+      if (events.length) await ctx.store.append(events, { tx });
+      return workstationIds;
+    });
+    if (asked.length) deliver(ctx, asked);
+    ctx.services.dispatcher.trigger();
+  } else await writeSyncStatus(ctx.pool, workstationId, s);
+  // The heartbeat doubles as the "working branch ahead of main" trigger (throttled to 30 minutes per repository).
+  await requestReleaseFacts(ctx, s.repoId, 'sync', { workstationId }).catch((err) =>
+    ctx.log.error({ err }, 'release facts request failed'),
+  );
+}
+
+/**
+ * States the runner reports only after it found the working branch on origin (every state but `error` and
+ * `no_remote`): proof that a repository reported empty has its first branch now.
+ */
+const branchOnOrigin = (s: RepoSyncStatus): boolean => s.state !== 'error' && s.state !== 'no_remote';
+
+/** Stores the latest report of one clone. */
+async function writeSyncStatus(db: Queryable, workstationId: string, s: RepoSyncStatus): Promise<void> {
   await exec(
-    ctx.pool,
+    db,
     `INSERT INTO repo_sync_status (workstation_id, project_repo_id, working_branch, state, ahead, behind, dirty,
                                    on_branch, checked_out_branch, detail, checked_at, reason, reason_message)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
@@ -49,10 +103,6 @@ export async function applyRepoSyncStatus(ctx: Ctx, workstationId: string, raw: 
       s.reason ?? null,
       s.reasonMessage ? maskSecrets(s.reasonMessage) : null,
     ],
-  );
-  // The heartbeat doubles as the "working branch ahead of main" trigger (throttled to 30 minutes per repository).
-  await requestReleaseFacts(ctx, s.repoId, 'sync', { workstationId }).catch((err) =>
-    ctx.log.error({ err }, 'release facts request failed'),
   );
 }
 

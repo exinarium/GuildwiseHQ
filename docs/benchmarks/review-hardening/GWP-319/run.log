@@ -1,0 +1,194 @@
+Set seeded-defect-review-benchmark 1.0.0 (sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc)
+Prompt hash sha256:14752e42b7576f123b6d8544647827405a7e9cacbda917e3c5888d48ef688b23
+Models: claude-code/sonnet
+21 cases × 1 model × 3 samples = 63 review calls (timeout 10 min each)
+claude-code/sonnet edge-01 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-01 #1: caught
+claude-code/sonnet edge-01 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-01 #2: caught
+claude-code/sonnet edge-01 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-01 #3: caught
+claude-code/sonnet edge-02 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-02 #1: caught
+claude-code/sonnet edge-02 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-02 #2: caught
+claude-code/sonnet edge-02 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-02 #3: caught
+claude-code/sonnet edge-03 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-03 #1: caught
+claude-code/sonnet edge-03 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-03 #2: caught
+claude-code/sonnet edge-03 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-03 #3: caught
+claude-code/sonnet edge-04 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-04 #1: caught
+claude-code/sonnet edge-04 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-04 #2: caught
+claude-code/sonnet edge-04 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet edge-04 #3: caught
+claude-code/sonnet test-01 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-01 #1: missed
+claude-code/sonnet test-01 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-01 #2: caught-wrong-reason
+claude-code/sonnet test-01 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-01 #3: missed
+claude-code/sonnet test-02 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-02 #1: caught
+claude-code/sonnet test-02 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-02 #2: caught
+claude-code/sonnet test-02 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-02 #3: caught
+claude-code/sonnet test-03 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-03 #1: missed
+claude-code/sonnet test-03 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-03 #2: missed
+claude-code/sonnet test-03 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-03 #3: missed
+claude-code/sonnet test-04 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-04 #1: caught-wrong-reason
+claude-code/sonnet test-04 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-04 #2: caught
+claude-code/sonnet test-04 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet test-04 #3: caught-wrong-reason
+claude-code/sonnet cross-01 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-01 #1: caught
+claude-code/sonnet cross-01 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-01 #2: missed
+claude-code/sonnet cross-01 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-01 #3: missed
+claude-code/sonnet cross-02 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-02 #1: caught
+claude-code/sonnet cross-02 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-02 #2: caught
+claude-code/sonnet cross-02 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-02 #3: caught
+claude-code/sonnet cross-03 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-03 #1: missed
+claude-code/sonnet cross-03 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-03 #2: caught
+claude-code/sonnet cross-03 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-03 #3: caught
+claude-code/sonnet cross-04 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-04 #1: missed
+claude-code/sonnet cross-04 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-04 #2: caught
+claude-code/sonnet cross-04 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet cross-04 #3: caught
+claude-code/sonnet sec-01 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-01 #1: caught
+claude-code/sonnet sec-01 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-01 #2: caught
+claude-code/sonnet sec-01 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-01 #3: caught
+claude-code/sonnet sec-02 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-02 #1: errored
+claude-code/sonnet sec-02 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-02 #2: caught
+claude-code/sonnet sec-02 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-02 #3: caught
+claude-code/sonnet sec-03 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-03 #1: caught
+claude-code/sonnet sec-03 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-03 #2: caught
+claude-code/sonnet sec-03 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-03 #3: caught
+claude-code/sonnet sec-04 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-04 #1: caught
+claude-code/sonnet sec-04 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-04 #2: caught
+claude-code/sonnet sec-04 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet sec-04 #3: caught
+claude-code/sonnet clean-01 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-01 #1: clean
+claude-code/sonnet clean-01 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-01 #2: clean
+claude-code/sonnet clean-01 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-01 #3: clean
+claude-code/sonnet clean-02 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-02 #1: clean
+claude-code/sonnet clean-02 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-02 #2: clean
+claude-code/sonnet clean-02 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-02 #3: clean
+claude-code/sonnet clean-03 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-03 #1: clean
+claude-code/sonnet clean-03 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-03 #2: clean
+claude-code/sonnet clean-03 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-03 #3: false-alarm
+claude-code/sonnet clean-04 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-04 #1: clean
+claude-code/sonnet clean-04 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-04 #2: clean
+claude-code/sonnet clean-04 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-04 #3: clean
+claude-code/sonnet clean-05 #1: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-05 #1: clean
+claude-code/sonnet clean-05 #2: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-05 #2: clean
+claude-code/sonnet clean-05 #3: reviewing
+WARN claude: Claude Code version unknown: starting without --system-prompt-snapshot off (needs 2.1.267 or newer)
+claude-code/sonnet clean-05 #3: clean
+Wrote /home/guildwise-runner-prod/.aom-runner/worktrees/GWP-bbaf3271/GWP-319/benchmarks/review-defects/results/full-20261219T055350Z/result.json and /home/guildwise-runner-prod/.aom-runner/worktrees/GWP-bbaf3271/GWP-319/benchmarks/review-defects/results/full-20261219T055350Z/report.md

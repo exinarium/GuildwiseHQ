@@ -50,6 +50,8 @@ export interface LoginSpec {
   }): Promise<IntegrationStatus | { error: string }>;
   /** Command line for "use the terminal" in a failure message. */
   terminalHint: string;
+  /** Runs once the process has ended (any outcome: done, failed, cancelled, expired), before `finish`. Never throws. */
+  afterExit?(): Promise<void>;
 }
 
 export const SESSION_LIMIT_MS = 10 * 60_000;
@@ -66,6 +68,8 @@ const isStatus = (r: IntegrationStatus | { error: string }): r is IntegrationSta
 export class LoginSession {
   state: IntegrationSessionState = 'starting';
   private proc: LoginProcess | undefined;
+  /** The process's end, after `afterExit` ran. */
+  private done: Promise<number> | undefined;
   private prompt: IntegrationPrompt | undefined;
   private error: string | undefined;
   private status: IntegrationStatus | undefined;
@@ -110,15 +114,20 @@ export class LoginSession {
         timeoutMs: (this.opts.limitMs ?? SESSION_LIMIT_MS) + 5000,
       });
     } catch {
+      void this.after();
       return void this.fail(`The sign-in could not start. Use the terminal: ${this.spec.terminalHint}`);
     }
+    this.done = this.proc.done.then(async (code) => {
+      await this.after();
+      return code;
+    });
     this.timer = setTimeout(
       () => this.end('expired', 'The sign-in took too long. Start it again.'),
       this.opts.limitMs ?? SESSION_LIMIT_MS,
     );
     this.timer.unref();
     this.proc.onOutput(() => this.onOutput());
-    void this.proc.done.then((code) => void this.onExit(code));
+    void this.done.then((code) => void this.onExit(code));
     this.onOutput();
   }
 
@@ -169,7 +178,15 @@ export class LoginSession {
     }, this.opts.settleMs ?? 3000);
     settle.unref();
     void this.proc?.done.then(() => clearTimeout(settle));
-    void this.proc?.done.then((code) => void this.complete(code));
+    void this.done?.then((code) => void this.complete(code));
+  }
+
+  private async after(): Promise<void> {
+    try {
+      await this.spec.afterExit?.();
+    } catch {
+      // the spec's own step logs what it could not do
+    }
   }
 
   private async onExit(code: number): Promise<void> {

@@ -16,6 +16,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard } from '../authz/scope.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { onOwnerDecided } from '../ceo/learning.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -25,7 +26,14 @@ import { workflowView } from './cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { approveHeldDraftEvents } from './drafts.ts';
 import { queueOutboundPost } from './outbox.ts';
-import { inQaStage, QA_STAGE, QA_STEPS_STAGE, type QaAssigneeSource, qaStageOf } from './qa-flow.ts';
+import {
+  inQaStage,
+  QA_STAGE,
+  QA_STEPS_STAGE,
+  type QaAssigneeSource,
+  qaAssignee,
+  qaStageOf,
+} from './qa-flow.ts';
 
 /**
  * Manual QA (docs/design/manual-qa.md): the events that open it when a card leaves Finalize, and the person's actions on it:
@@ -130,6 +138,23 @@ const nameOf = async (db: Queryable, userId: string): Promise<string> =>
   (await one(db, 'SELECT display_name FROM users WHERE id=$1', [userId]))?.display_name ?? 'someone';
 
 /**
+ * A server stage (Review on GitHub) routes a card into a built-in QA stage: QA opens as it does after Finalize. A custom
+ * `human` QA step is opened by `enterHumanStep`. Already open: nothing (once per entry). Nobody to test it: done.
+ */
+export async function qaEntryEvents(
+  db: Queryable,
+  card: Row,
+  toStage: string,
+): Promise<{ toStage: string; events: AppendInput[] }> {
+  if (toStage !== QA_STEPS_STAGE && toStage !== QA_STAGE) return { toStage, events: [] };
+  const qa = card.qa as { state?: string } | null;
+  if (qa && (qa.state === 'open' || qa.state === 'steps')) return { toStage, events: [] };
+  const assignee = await qaAssignee(db, card);
+  if (!assignee) return { toStage: 'done', events: [] };
+  return { toStage, events: qaOpenEvents(card, assignee, toStage, await nameOf(db, assignee.userId)) };
+}
+
+/**
  * The desk item of the card's QA, when it is still open: deciding on the card closes it too. A question normally needs
  * a ledger entry to be answered; a test result is not a decision to remember, so the item is resolved instead (pass =
  * approved, skip = acknowledged, send back = rejected) with the person's note as the answer.
@@ -165,6 +190,13 @@ async function deskItemOpen(db: Queryable, qa: QaDoc): Promise<boolean> {
   if (!qa.deskItemId) return false;
   const r = await one(db, 'SELECT status FROM desk_items WHERE id=$1', [qa.deskItemId]);
   return r?.status === 'open';
+}
+
+/** The QA desk item when Ada put a recommendation on it, for the response recorded after the decision commits. */
+async function recommendedQaItem(db: Queryable, qa: QaDoc): Promise<Row | undefined> {
+  if (!qa.deskItemId) return undefined;
+  const r = await one(db, 'SELECT * FROM desk_items WHERE id=$1', [qa.deskItemId]);
+  return r?.status === 'open' && r.ceo_recommendation ? r : undefined;
 }
 
 /** May this user act on the card's QA? The assignee, project owners and managers, organization Owners and Admins. */
@@ -225,11 +257,13 @@ async function finish(
   text: string | undefined,
 ): Promise<void> {
   let deliverTo: string | null = null;
+  let recommended: Row | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
     const { card, qa, qaStage } = await lockQaCard(tx, user, idOrRef);
     const scope = projectScope(card.org_id, card.project_id);
     const who = await nameOf(tx, user.id);
     const open = await deskItemOpen(tx, qa);
+    recommended = open ? await recommendedQaItem(tx, qa) : undefined;
     // A custom workflow's QA step may lead on to another step; the built-in one always ends in done.
     const target = await outcomeTarget(tx, card, kind === 'passed' ? 'pass' : 'skip', qaStage);
     const wf = await loadWorkflowById(tx, card.workflow_version_id);
@@ -286,6 +320,14 @@ async function finish(
     );
     for (const d of released.drafts) deliverTo = (await queueOutboundPost(tx, d)) ?? deliverTo;
   });
+  if (recommended)
+    await onOwnerDecided(
+      ctx,
+      recommended.org_id,
+      user.id,
+      recommended,
+      kind === 'passed' ? 'pass' : 'skip',
+    ).catch(() => undefined);
   if (deliverTo) await ctx.services.gateway.deliverPending(deliverTo);
 }
 
@@ -307,12 +349,14 @@ export async function sendBackQa(
 ): Promise<void> {
   const comment = req.comment.trim();
   if (!comment) throw badRequest('comment_required', 'say what failed: the builder reads this comment');
+  let recommended: Row | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
     const { card, qa, qaStage } = await lockQaCard(tx, user, idOrRef);
     const scope = projectScope(card.org_id, card.project_id);
     const toStage = await outcomeTarget(tx, card, 'send_back', qaStage);
     const who = await nameOf(tx, user.id);
     const open = await deskItemOpen(tx, qa);
+    recommended = open ? await recommendedQaItem(tx, qa) : undefined;
     await ctx.store.append(
       [
         {
@@ -345,6 +389,8 @@ export async function sendBackQa(
       { tx },
     );
   });
+  if (recommended)
+    await onOwnerDecided(ctx, recommended.org_id, user.id, recommended, 'send_back').catch(() => undefined);
   ctx.services.dispatcher.trigger();
 }
 

@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
-import { DocumentsList, DocumentView } from '../pages/Documents.tsx';
+import { ApprovalBadge, DocumentProvenance, DocumentsList, DocumentView } from '../pages/Documents.tsx';
 import { initSocket } from '../ws/socket.ts';
 
 const DOC = '0192f3a0-0000-7000-8000-0000000000e1';
@@ -251,6 +251,18 @@ describe('Document view: tags and file', () => {
     expect(screen.queryByRole('button', { name: 'Edit tags' })).toBeNull();
   });
 
+  it('shows nothing about filing, Ada or approval for an owner upload', async () => {
+    stub({ ...me('owner'), ...TAGS, [`GET /api/documents/${DOC}`]: () => ({ body: view() }) });
+    mount(`/documents/${DOC}`);
+    expect(await screen.findByText('No tags')).toBeInTheDocument();
+    expect(screen.queryByTestId('document-provenance')).toBeNull();
+    expect(screen.queryByTestId('document-approval-badge')).toBeNull();
+    expect(screen.queryByTestId('document-ceo-chip')).toBeNull();
+    expect(screen.queryByTestId('document-ceo-recommendation')).toBeNull();
+    expect(screen.queryByText(/Ada/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   it('shows the file with a download link and an image preview', async () => {
     stub({
       ...me('owner'),
@@ -273,5 +285,137 @@ describe('Document view: tags and file', () => {
       `/api/documents/${DOC}/file`,
     );
     expect(panel).toHaveTextContent('2.0 KB');
+  });
+});
+
+describe('Document provenance: Ada recommendation and approver', () => {
+  const ADA = '0192f3a0-0000-7000-8000-0000000000a1';
+  const BUILDER = '0192f3a0-0000-7000-8000-0000000000b1';
+  const OWNER = '0192f3a0-0000-7000-8000-0000000000c1';
+  const ACTION = '0192f3a0-0000-7000-8000-0000000000d1';
+  const CARD = { id: '0192f3a0-0000-7000-8000-0000000000e2', ref: 'GWP-9' };
+  const shiftFiled = (over: Partial<DocumentDto> = {}): DocumentDto =>
+    doc({
+      status: 'in_review',
+      origin: 'agent',
+      filedBy: { kind: 'agent', agentId: BUILDER, name: 'Barbara', shiftId: null },
+      card: CARD,
+      approval: { state: 'awaiting' },
+      ...over,
+    });
+  const show = (d: DocumentDto) => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter>
+            <ApprovalBadge doc={d} />
+            <DocumentProvenance doc={d} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  };
+  const rec = (verdict: 'approve' | 'reject', why: string) => ({
+    verdict,
+    why,
+    confidence: 0.82,
+    agentName: 'Ada',
+    at: AT,
+  });
+
+  it('shows Ada recommending approval on an awaiting document filed by a shift, with no Undo', () => {
+    show(shiftFiled({ ceoRecommendation: rec('approve', 'Matches the design brief') }));
+    expect(screen.getByTestId('document-approval-badge')).toHaveTextContent('Awaiting approval');
+    expect(screen.getByTestId('document-ceo-chip')).toHaveTextContent('Ada: approve');
+    const r = screen.getByTestId('document-ceo-recommendation');
+    expect(r).toHaveTextContent('Ada recommends approving: Matches the design brief');
+    expect(r).toHaveTextContent('82% sure');
+    expect(screen.getByTestId('document-provenance')).toHaveTextContent('Filed by Barbara from GWP-9');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.queryByText(/Approved by/)).toBeNull();
+  });
+
+  it('shows Ada recommending rejection, with her reason', () => {
+    show(shiftFiled({ ceoRecommendation: rec('reject', 'A duplicate of the existing handbook') }));
+    expect(screen.getByTestId('document-ceo-chip')).toHaveTextContent('Ada: reject');
+    expect(screen.getByTestId('document-ceo-recommendation')).toHaveTextContent(
+      'Ada recommends rejecting: A duplicate of the existing handbook',
+    );
+  });
+
+  it('shows no recommendation on an awaiting document Ada has not looked at yet', () => {
+    show(shiftFiled());
+    expect(screen.getByTestId('document-approval-badge')).toHaveTextContent('Awaiting approval');
+    expect(screen.queryByTestId('document-ceo-chip')).toBeNull();
+    expect(screen.queryByTestId('document-ceo-recommendation')).toBeNull();
+  });
+
+  it('says the owner decides after Ada’s decision was taken back', () => {
+    show(shiftFiled({ ownerDecides: true }));
+    expect(screen.getByTestId('document-owner-decides')).toHaveTextContent('you decide this one');
+  });
+
+  it('shows "Approved by Ada" with Undo when she approved it under decide', () => {
+    show(
+      shiftFiled({
+        status: 'approved',
+        ceoRecommendation: rec('approve', 'old view'),
+        approval: {
+          state: 'approved',
+          by: { kind: 'agent', id: ADA, name: 'Ada' },
+          at: AT,
+          ceoActionId: ACTION,
+        },
+      }),
+    );
+    const p = screen.getByTestId('document-provenance');
+    expect(p).toHaveTextContent('Approved by Ada (you let her decide document approvals)');
+    expect(screen.getByTestId(`undo-${ACTION}`)).toHaveTextContent('Undo');
+    expect(screen.queryByTestId('document-approval-badge')).toBeNull();
+    expect(screen.queryByTestId('document-ceo-recommendation')).toBeNull();
+  });
+
+  it('shows Undo on a rejection Ada made under decide', () => {
+    show(
+      shiftFiled({
+        status: 'archived',
+        approval: {
+          state: 'rejected',
+          by: { kind: 'agent', id: ADA, name: 'Ada' },
+          at: AT,
+          reason: 'Out of scope',
+          ceoActionId: ACTION,
+        },
+      }),
+    );
+    expect(screen.getByTestId('document-approval-badge')).toHaveTextContent('Rejected');
+    expect(screen.getByTestId(`undo-${ACTION}`)).toBeInTheDocument();
+  });
+
+  it('shows "Approved by <owner>" with no Undo when the owner approved it', () => {
+    show(
+      shiftFiled({
+        status: 'approved',
+        approval: { state: 'approved', by: { kind: 'user', id: OWNER, name: 'Pat Owner' }, at: AT },
+      }),
+    );
+    const p = screen.getByTestId('document-provenance');
+    expect(p).toHaveTextContent('Approved by Pat Owner on');
+    expect(p).not.toHaveTextContent('let her decide');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('says a document Ada filed came from her chat, for the named card', () => {
+    show(
+      shiftFiled({
+        filedBy: { kind: 'agent', agentId: ADA, name: 'Ada', shiftId: null, via: 'ceo_chat' },
+      }),
+    );
+    expect(screen.getByTestId('document-provenance')).toHaveTextContent(
+      'Filed by Ada from her chat for GWP-9',
+    );
   });
 });

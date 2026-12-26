@@ -2,8 +2,9 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { computeCardDiff } from '../../../apps/runner/src/git/card-diff.ts';
+import { MERGE_REPO_DIR, setMergeRepoRoot } from '../../../apps/runner/src/git/merge-repo.ts';
 import { q, waitFor } from '../../support/db.ts';
-import { git, makeRemote, pushToMain, type Remote } from '../fixtures/remotes.ts';
+import { git, makeRemote, pushToMain, type Remote, remotesDir } from '../fixtures/remotes.ts';
 import {
   addRepo,
   createCard,
@@ -35,6 +36,7 @@ let repoId: string;
 let workstationId: string;
 
 test.afterAll(async () => {
+  setMergeRepoRoot(null);
   await host?.stop();
 });
 
@@ -116,6 +118,7 @@ test('[A7] the architect hands over with the 0-byte stubs in its worktree: accep
   expect(files.some((f) => f.startsWith('docs/investigations/'))).toBe(true);
   expect(stubsIn(files)).toEqual([]);
   // the reviewer's diff (the product's own function on the card worktree) lists no stub either
+  setMergeRepoRoot(join(remotesDir('placeholders'), MERGE_REPO_DIR));
   const diff = await computeCardDiff(worktreeOf('PLH', ref), 'main');
   const text = JSON.stringify(diff);
   for (const p of PLACEHOLDERS)

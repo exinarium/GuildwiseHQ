@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import {
   CI_POSTGRES_VERSIONS,
   ClaudeAccountKeySchema,
+  OfficeReasonSchema,
   ProviderAccountKeySchema,
   RelayKindSchema,
 } from '@aom/shared';
@@ -272,7 +273,70 @@ export const UploadScanConfigSchema = z.object({
 });
 export type UploadScanConfig = z.infer<typeof UploadScanConfigSchema>;
 
+/**
+ * The typed browser tool (docs/RUNNER.md "Runner browser tool", "Typed tool"): the runtimes, and optionally the models
+ * (an exact id, or a prefix ending in `*`), whose browser shifts get `aom browser` as a typed MCP tool as well. Off by
+ * default (no runtime listed).
+ */
+export const BrowserMcpConfigSchema = z.object({
+  runtimes: z.array(z.string().min(1)).default([]),
+  /** Empty: every model of a listed runtime. */
+  models: z.array(z.string().min(1)).default([]),
+});
+export type BrowserMcpConfig = z.infer<typeof BrowserMcpConfigSchema>;
+
+/** Whether `browserMcp` switches the typed browser tool on for this runtime and model. */
+export function browserMcpWanted(
+  cfg: BrowserMcpConfig | undefined,
+  runtime: string,
+  model: string | undefined,
+): boolean {
+  if (!cfg?.runtimes.includes(runtime)) return false;
+  if (cfg.models.length === 0) return true;
+  if (!model) return false;
+  return cfg.models.some((m) => (m.endsWith('*') ? model.startsWith(m.slice(0, -1)) : model === m));
+}
+
+/** The runner's start warnings: each runtime `browserMcp` lists whose adapter cannot serve the typed browser tool. */
+export function browserMcpIgnored(
+  cfg: BrowserMcpConfig | undefined,
+  adapters: ReadonlyMap<string, { readonly browserMcp?: true }>,
+): string[] {
+  return (cfg?.runtimes ?? [])
+    .filter((r) => adapters.get(r)?.browserMcp !== true)
+    .map((r) => `browserMcp: ${r} cannot serve the typed browser tool; ignored`);
+}
+
+/** The `mergeCheck` block of config.json: the merge-check service's per-job limits (see `merge-check/limits.ts`). */
+export const MergeCheckConfigSchema = z.object({
+  cpus: z.number().int().positive().max(1024).optional(),
+  memoryMb: z.number().int().positive().optional(),
+  pids: z.number().int().positive().max(32_768).optional(),
+  jobMinutes: z
+    .number()
+    .int()
+    .positive()
+    .max(24 * 60)
+    .optional(),
+  tmpfsMb: z.number().int().positive().optional(),
+  concurrency: z.number().int().min(1).max(2).optional(),
+});
+export type MergeCheckConfig = z.infer<typeof MergeCheckConfigSchema>;
+
+/**
+ * The CPU priority of agent sessions (docs/RUNNER.md, "Session priority"): each session, and every process it starts,
+ * runs `nice` this much nicer than the runner (0: off). The runner and its handoff checks keep their priority.
+ */
+export const SessionPriorityConfigSchema = z.object({
+  nice: z.number().int().min(0).max(19).default(10),
+  /** Linux: also lower the scheduler autogroup of each session (best effort; a session can reset it). */
+  autogroup: z.boolean().default(true),
+});
+export type SessionPriorityConfig = z.infer<typeof SessionPriorityConfigSchema>;
+
 export const RunnerConfigSchema = z.object({
+  /** The typed browser tool's switch (`BrowserMcpConfigSchema`); off by default. */
+  browserMcp: BrowserMcpConfigSchema.default({ runtimes: [], models: [] }),
   /**
    * quiet-approvals S6: the port bridge image for test services, pinned by its digest (`name@sha256:...`). Absent: test
    * services from a recipe are not started on this computer.
@@ -287,6 +351,13 @@ export const RunnerConfigSchema = z.object({
     .optional(),
   /** CI runs at once on this computer (they never take shift slots). */
   maxConcurrentCiRuns: z.number().int().min(1).max(8).default(2),
+  /**
+   * `office`: office work only (native Windows with no Linux feature). Only the API-key, model-only runtime runs: no coding
+   * CLI, no sandbox, no repositories, no files and no shell. Setup writes it; rerunning setup in full mode sets `full` again.
+   */
+  mode: z.enum(['full', 'office']).default('full'),
+  /** Why this PC cannot run the Linux feature (office mode only); shown on the workstations screen. */
+  officeReason: OfficeReasonSchema.optional(),
   serverUrl: z.string().min(1),
   workstationId: z.string().min(1),
   runnerToken: z.string().min(1),
@@ -324,6 +395,14 @@ export const RunnerConfigSchema = z.object({
    */
   dotnetRoot: z.string().optional(),
   maxConcurrentShifts: z.number().int().positive().default(4),
+  /** Agent sessions and everything they start run at a lower CPU priority (see `SessionPriorityConfigSchema`). */
+  sessionPriority: SessionPriorityConfigSchema.default(SessionPriorityConfigSchema.parse({})),
+  /**
+   * Low disk space (GB): below the warning limit the owner is told once, below the stop limit no new shift starts. The
+   * owner's setting on Settings > Computers wins; defaults 15 / 5.
+   */
+  diskWarnGb: z.number().positive().optional(),
+  diskStopGb: z.number().positive().optional(),
   /** Run a branch (#58): how many run environments this workstation holds at once, and the range allocated ports come from. */
   maxRunEnvironments: z.number().int().positive().default(3),
   runPortRange: z
@@ -345,6 +424,13 @@ export const RunnerConfigSchema = z.object({
    */
   prepareWorktrees: z.boolean().default(true),
   /**
+   * Build a card worktree (the root build script of the detected stack, run-step sandbox) before a tester's shift of a
+   * repository with an E2E suite, when its build inputs changed. False: the Test shift starts without building.
+   */
+  e2eBuild: z.boolean().default(true),
+  /** The time limit of that build, in minutes. */
+  e2eBuildTimeoutMin: z.number().int().min(1).max(60).default(15),
+  /**
    * The worktree preparation installs offline, from the shared package store, with no network: it trusts the committed
    * lockfile (`pnpm_config_trust_lockfile`), because pnpm cannot re-verify a lockfile against its supply-chain policies
    * without the registry. False: such an install fails fast with a plain reason (and the checks then report the missing
@@ -352,11 +438,29 @@ export const RunnerConfigSchema = z.object({
    */
   prepTrustLockfile: z.boolean().default(true),
   /**
+   * The maintenance permission: the largest tool folder (bytes) the runner copies as a restore point before a DevOps run
+   * outside the box. Absent: 2 GiB. Over it no copy is kept and the folder cannot be put back.
+   */
+  maintenanceRestoreMaxBytes: z.number().int().positive().optional(),
+  /**
    * How many unit runs of one handoff may run at once. Absent: half the CPUs (one on 2 CPUs or fewer), shared between the
    * handoffs running their checks at that moment. 1 runs them one after another. Always 1 when the checks have no sandbox
    * and network namespace of their own.
    */
   handoffChecksConcurrency: z.number().int().min(1).max(16).optional(),
+  /**
+   * A handoff check that times out while the load average (the larger of the 1- and 5-minute figures) is above this x the
+   * cores counts as "the machine was overloaded": an environment problem, retried once after the load drops. Default 1.5.
+   */
+  handoffOverloadFactor: z.number().min(0.5).max(10).optional(),
+  /** The longest an overloaded check timeout waits for the load to drop before its one retry (minutes; default 5; 0: at once). */
+  handoffOverloadWaitMin: z.number().int().min(0).max(30).optional(),
+  /**
+   * Per-job limits of the merge-check service (`aom-runner merge-check serve`). Each value is clamped to the service's
+   * totals (the unit's `CPUQuota` and `MemoryMax`); an absent value takes the default (the whole total for CPU and memory,
+   * 120 minutes, 4096 processes, a 1 GiB /dev/shm, one job at a time).
+   */
+  mergeCheck: MergeCheckConfigSchema.optional(),
 });
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 

@@ -422,6 +422,13 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
       enteredAt: iso(r.entered_at),
       startedAt: iso(r.started_at),
       endedAt: iso(r.ended_at),
+      outcome: r.outcome ?? null,
+      // a 'Review on GitHub' step ends `cancelled` only when it failed; rows from before the outcome column have none
+      failed:
+        r.outcome === 'failed' ||
+        (r.status === 'cancelled' && def.steps.find((s) => s.id === r.step_id)?.kind === 'pr_review'),
+      // redacted when it was written (advanceIn); null for a step that failed before the reason was stored
+      failureReason: r.failure_reason ?? null,
     })),
   };
 }

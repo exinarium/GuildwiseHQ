@@ -1,10 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
+import { type AiPlanFacts, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
 import type { ClaudeAccountConfig } from '../config.ts';
 import { displayDir, expandHome } from '../home-path.ts';
 import { ClaudeCredentialStore, claudeAccountFile } from '../integrations/claude-store.ts';
-import { ClaudeAuthMonitor, type CredentialPaths, readCredentials } from './claude-auth.ts';
+import {
+  ClaudeAuthMonitor,
+  type CredentialPaths,
+  loginTokens,
+  mcpTokens,
+  readCredentials,
+} from './claude-auth.ts';
 import { ClaudeUsageMonitor, formatLimitTime } from './claude-usage-limit.ts';
 
 /**
@@ -14,7 +20,8 @@ import { ClaudeUsageMonitor, formatLimitTime } from './claude-usage-limit.ts';
  * persisted so a restart does not forget a limit, and its own canonical credentials file, lock and probe environment, so
  * a credential write-back can never reach another account.
  *
- * Nothing here logs, returns or sends a token value.
+ * Nothing here logs, returns or sends a token value, except `signInValues`, which returns them to the in-process
+ * benchmark output scan only.
  */
 
 export interface AccountCredential {
@@ -54,6 +61,52 @@ export function readProfile(configDir: string): Profile {
   }
 }
 
+/** A short, printable plan word or nothing (plan facts never carry anything else). */
+const planWord = (v: unknown): string | undefined => {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t && t.length <= 60 && /^[\w .:-]+$/.test(t) ? t : undefined;
+};
+const factsCache = new Map<string, { sig: string; facts: AiPlanFacts | undefined }>();
+
+/**
+ * The plan facts of one account: `claudeAiOauth.subscriptionType` and `rateLimitTier` from the account's own credentials
+ * file (only those two strings are kept), else `oauthAccount.organizationType` from `<profileDir>/.claude.json`. Only the
+ * files this account's own login already uses. Cached by mtime. Never a token.
+ */
+export function readPlanFacts(
+  credFile: string | undefined,
+  profileDir: string | undefined,
+): AiPlanFacts | undefined {
+  const sigOf = (f: string | undefined) => {
+    if (!f) return '-';
+    try {
+      const st = statSync(f);
+      return `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return '-';
+    }
+  };
+  const cacheKey = `${credFile ?? ''}|${profileDir ?? ''}`;
+  const sig = `${sigOf(credFile)}|${sigOf(profileDir ? join(profileDir, '.claude.json') : undefined)}`;
+  const hit = factsCache.get(cacheKey);
+  if (hit?.sig === sig) return hit.facts;
+  let facts: AiPlanFacts | undefined;
+  const oauth = credFile ? readCredentials(credFile)?.claudeAiOauth : undefined;
+  if (oauth && typeof oauth === 'object') {
+    const o = oauth as Record<string, unknown>;
+    const type = planWord(o.subscriptionType);
+    const tier = planWord(o.rateLimitTier);
+    if (type || tier) facts = { ...(type ? { type } : {}), ...(tier ? { tier } : {}) };
+  }
+  if (!facts && profileDir) {
+    const plan = planWord(readProfile(profileDir).plan);
+    if (plan) facts = { type: plan };
+  }
+  factsCache.set(cacheKey, { sig, facts });
+  return facts;
+}
+
 const mtimeOf = (file: string | undefined): number => {
   if (!file) return 0;
   try {
@@ -73,6 +126,9 @@ export interface AccountCtx {
   mainCredential: () => AccountCredential;
   now: () => Date;
   zone: string | undefined;
+  /** Test hooks: the environment and platform main's credential presence is read from (default: this process's). */
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
 }
 
 type AccountSource = 'default' | 'config_dir' | 'token';
@@ -112,7 +168,12 @@ export class ClaudeAccount {
       this.configDir = expandHome(cfg.configDir ?? defaultAccountDir(key, ctx.home), ctx.home);
       this.store = undefined;
     }
-    this.watchedMtime = mtimeOf(this.credentialFile());
+    this.watchedMtime = mtimeOf(this.watchedFile());
+  }
+
+  /** The file whose mtime the registry watches: the credentials file, or for main the machine login's canonical file. */
+  watchedFile(): string | undefined {
+    return this.main ? this.canonicalFile() : this.credentialFile();
   }
 
   /** The credentials file whose change means a login was made or lost (a token account: its secrets file). */
@@ -175,7 +236,44 @@ export class ClaudeAccount {
     return env;
   }
 
-  /** Does the account hold a login at all? (Main is trusted: today's behaviour.) */
+  /**
+   * Main only: positive evidence that this workstation holds a Claude credential at all. A configured token or API key, a
+   * token or key in the runner's environment, an `apiKeyHelper` in `~/.claude/settings.json`, or the machine login (the
+   * `claudeAiOauth` entry of `~/.claude/.credentials.json`; on macOS, where that login lives in the keychain, the signed-in
+   * profile in `~/.claude.json`). Reads files only; never a token value, never a call.
+   */
+  mainHoldsCredential(): boolean {
+    const c = this.credential();
+    if ((c.authMode === 'oauth' && c.oauthToken) || (c.authMode === 'api_key' && c.apiKey)) return true;
+    const env = this.ctx.env ?? process.env;
+    if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return true;
+    const home = this.ctx.home;
+    try {
+      const s = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8')) as {
+        apiKeyHelper?: unknown;
+      };
+      if (typeof s.apiKeyHelper === 'string' && s.apiKeyHelper.trim()) return true;
+    } catch {
+      // no settings file, or not JSON: no helper
+    }
+    if (readCredentials(join(home, '.claude', '.credentials.json'))?.claudeAiOauth) return true;
+    if ((this.ctx.platform ?? process.platform) === 'darwin') {
+      try {
+        const doc = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')) as {
+          oauthAccount?: unknown;
+        };
+        return typeof doc.oauthAccount === 'object' && doc.oauthAccount !== null;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Does the account hold a login at all? Main is trusted here (today's behaviour for the probes and sign-in flows); its
+   * presence is judged by `mainHoldsCredential` through the registry's `refreshMainPresence`.
+   */
   hasLogin(): boolean {
     if (this.main) return true;
     if (this.source === 'token') return this.store?.load() !== undefined;
@@ -204,8 +302,13 @@ export class ClaudeAccount {
   info(): ClaudeAccountInfo {
     const limited = this.usage.state === 'limited';
     const until = this.usage.limitedUntil;
-    const profile = this.configDir ? readProfile(this.configDir) : {};
     const cred = this.credential();
+    const defaultMain = this.main && cred.authMode === 'default';
+    // The main machine login keeps its profile in the home folder; a config dir in its own folder.
+    const profileDir = this.configDir ?? (defaultMain ? this.ctx.home : undefined);
+    const profile = profileDir ? readProfile(profileDir) : {};
+    const planFacts =
+      this.configDir || defaultMain ? readPlanFacts(this.canonicalFile(), profileDir) : undefined;
     const source: ClaudeAccountInfo['source'] = this.main
       ? cred.authMode === 'oauth'
         ? 'token'
@@ -235,6 +338,7 @@ export class ClaudeAccount {
           : {}),
       ...(profile.email ? { email: profile.email } : {}),
       ...(profile.plan ? { plan: profile.plan } : {}),
+      ...(planFacts ? { planFacts } : {}),
       login,
       usage: limited ? 'limited' : 'ok',
       ...(limited && until
@@ -262,6 +366,9 @@ export interface AccountRegistryDeps {
   mainUsage?: ClaudeUsageMonitor;
   now?: () => Date;
   zone?: string;
+  /** Test hooks: see `AccountCtx`. */
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
 }
 
 export interface PersistedAccountState {
@@ -284,6 +391,8 @@ export class ClaudeAccountRegistry {
       mainCredential: deps.mainCredential,
       now: deps.now ?? (() => new Date()),
       zone: deps.zone,
+      ...(deps.env ? { env: deps.env } : {}),
+      ...(deps.platform ? { platform: deps.platform } : {}),
     };
     this.persisted = this.readState();
     this.add(
@@ -422,8 +531,8 @@ export class ClaudeAccountRegistry {
     const sb = snap(b);
     apply(a, sb);
     apply(b, sa);
-    a.watchedMtime = mtimeOf(a.credentialFile());
-    b.watchedMtime = mtimeOf(b.credentialFile());
+    a.watchedMtime = mtimeOf(a.watchedFile());
+    b.watchedMtime = mtimeOf(b.watchedFile());
     this.persist();
   }
 
@@ -444,6 +553,17 @@ export class ClaudeAccountRegistry {
     return this.accountsByKey.get(MAIN_ACCOUNT) as ClaudeAccount;
   }
 
+  /**
+   * Main's sign-in presence: a workstation with no Claude credential at all (`mainHoldsCredential`) marks main `none`, so
+   * it is reported as not signed in instead of a trusted `ok`; a credential that appeared while main was `none` (the owner
+   * signed in) marks it `ok` again. True when the state changed.
+   */
+  refreshMainPresence(): boolean {
+    const a = this.main;
+    if (!a.mainHoldsCredential()) return a.auth.state === 'none' ? false : a.auth.markNone();
+    return a.auth.state === 'none' ? a.auth.markOk() : false;
+  }
+
   /** Any account whose login and usage are fine: the runtime is available. */
   anyUsable(): boolean {
     return this.list().some((a) => a.usable);
@@ -451,6 +571,41 @@ export class ClaudeAccountRegistry {
 
   infos(): ClaudeAccountInfo[] {
     return this.list().map((a) => a.info());
+  }
+
+  /**
+   * Every sign-in value of this workstation's Claude accounts right now, for the benchmark output scan only: each
+   * account's token or key, and the access and refresh token of the model login and of every MCP sign-in (`mcpOAuth`) in
+   * its credentials file (main: ~/.claude/.credentials.json; a config-dir account: its own), login tokens first. Read fresh
+   * at each call; a missing, unreadable or malformed file or entry adds nothing. Never throws, never logs.
+   */
+  signInValues(): string[] {
+    const out = new Set<string>();
+    let accounts: ClaudeAccount[];
+    try {
+      accounts = this.list();
+    } catch {
+      accounts = [this.main];
+    }
+    for (const a of accounts) {
+      try {
+        const c = a.credential();
+        if (c.oauthToken) out.add(c.oauthToken);
+        if (c.apiKey) out.add(c.apiKey);
+      } catch {
+        /* no configured credential readable: nothing */
+      }
+      try {
+        const f = a.canonicalFile();
+        if (f) {
+          const doc = readCredentials(f);
+          for (const v of [...loginTokens(doc), ...mcpTokens(doc)]) out.add(v);
+        }
+      } catch {
+        /* no file readable: nothing */
+      }
+    }
+    return [...out];
   }
 
   onChange(fn: (a: ClaudeAccount) => void): void {
@@ -475,4 +630,65 @@ export class ClaudeAccountRegistry {
     }
     return probe;
   }
+
+  /**
+   * Checked in the runner's tick next to poll(): the main machine login's credentials file changed (the owner signed main in
+   * again, maybe to another Claude account) while main is usage-limited. True once per change: the caller probes usage at
+   * once instead of waiting for the reset time. Compares mtimes only; never reads the file.
+   */
+  pollMainUsage(): boolean {
+    const a = this.main;
+    const m = mtimeOf(a.watchedFile());
+    if (m === a.watchedMtime) return false;
+    // baseline first: one probe per change, even when the probe is slow or fails
+    a.watchedMtime = m;
+    // file gone: nothing to probe; its return is a change
+    if (m === 0) return false;
+    let shared = false;
+    try {
+      shared = a.usesSharedLogin();
+    } catch {
+      // unreadable config: treated as no machine login
+    }
+    return shared && a.usage.state === 'limited';
+  }
+
+  /** After a change-triggered probe: the probe itself may have refreshed the token and rewritten the file. */
+  rebaselineMain(): void {
+    this.main.watchedMtime = mtimeOf(this.main.watchedFile());
+  }
+}
+
+/** What a usage check after a new main sign-in found. */
+export type MainRecheckResult = 'ok' | 'limited' | 'unknown' | 'failed' | 'skipped';
+
+/**
+ * One tick of the main sign-in watch: when main's credentials file changed while main is usage-limited, probe usage at
+ * once (the probe clears the limit only on an ok answer, and stores the new reset time on a limited one). A failing probe
+ * keeps the limit. Returns 'skipped' when there was nothing to check.
+ */
+export async function recheckMainUsage(
+  registry: ClaudeAccountRegistry,
+  probe: () => Promise<'ok' | 'limited' | 'unknown'>,
+  log: { info(msg: string): void; warn(msg: string): void },
+): Promise<MainRecheckResult> {
+  if (!registry.pollMainUsage()) return 'skipped';
+  const before = registry.main.usage.limitedUntil;
+  let r: MainRecheckResult;
+  try {
+    r = await probe();
+  } catch (err) {
+    r = 'failed';
+    log.warn(
+      `the Claude usage check after a new sign-in failed (${err instanceof Error ? err.message : String(err)}); the pause until ${before ?? 'the reset time'} stays`,
+    );
+  } finally {
+    registry.rebaselineMain();
+  }
+  if (r === 'unknown')
+    log.warn(
+      `the Claude login changed but its usage could not be checked: the pause until ${before ?? 'the reset time'} stays; it is checked again at the next sign-in or at the reset time`,
+    );
+  else if (r !== 'failed') log.info(`the Claude login changed: usage checked (${r})`);
+  return r;
 }

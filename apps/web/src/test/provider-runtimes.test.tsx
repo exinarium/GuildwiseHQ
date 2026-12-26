@@ -323,17 +323,11 @@ describe('the hire form: which roles a runtime can take', () => {
     );
   });
 
-  it('says a tester cannot run on the Gemini CLI (browsers, path-limited writes) and refuses to send it', async () => {
+  it('lets a tester run on the Gemini CLI (the runner gives it a browser)', async () => {
     const { user, form } = await open();
     await user.selectOptions(within(form).getByLabelText('Role'), 'tester');
     await user.selectOptions(within(form).getByLabelText('Runtime'), 'gemini');
-    expect(await within(form).findByTestId('hire-runtime-problem')).toHaveTextContent(
-      /cannot run on gemini.*browsers/,
-    );
-    await user.type(within(form).getByLabelText('Name'), 'Tess');
-    await user.click(within(form).getByRole('button', { name: 'Hire' }));
-    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/agents')).toBe(false);
-    // a builder runs there
+    expect(within(form).queryByTestId('hire-runtime-problem')).toBeNull();
     await user.selectOptions(within(form).getByLabelText('Role'), 'builder');
     expect(within(form).queryByTestId('hire-runtime-problem')).toBeNull();
   });

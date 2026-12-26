@@ -1,4 +1,4 @@
-import { ACTION_CLASSES, type CeoActionDto } from '@aom/shared';
+import { ACTION_CLASSES, type CeoActionDto, COMPENSATION_WORDS } from '@aom/shared';
 import { CheckCircle2, CircleSlash, Lightbulb } from 'lucide-react';
 import { useState } from 'react';
 import { type CeoActionFilters, ceoActionsCsvUrl, useCeoActions } from '../../api/queries/ceo.ts';
@@ -95,6 +95,13 @@ function ActionRow({ a, owner }: { a: CeoActionDto; owner: boolean }) {
         {a.correction ? (
           <span className="block text-xs text-muted" data-testid="ceo-action-corrected">
             Corrected: {a.correction.rule}
+            {a.compensation && (
+              <span data-testid="ceo-action-compensation">
+                {' '}
+                · {COMPENSATION_WORDS.wayBack}
+                {a.compensation.message}
+              </span>
+            )}
           </span>
         ) : (
           a.mode === 'decided' && (
