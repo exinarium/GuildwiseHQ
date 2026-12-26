@@ -58,7 +58,13 @@ const NAMES = [
 const GLUED: string[] = [];
 for (const b of ['export', 'declare', 'typeset', 'local', 'readonly']) {
   for (const n of NAMES) {
-    GLUED.push(`${b} ${n}\${X}=5`, `${b} \${X}${n}=5`, `${b} ${n}\`:\`=5`, `${b} ${n}\${X}"="5`, `${b} \${X:-${n}}=5`);
+    GLUED.push(
+      `${b} ${n}\${X}=5`,
+      `${b} \${X}${n}=5`,
+      `${b} ${n}\`:\`=5`,
+      `${b} ${n}\${X}"="5`,
+      `${b} \${X:-${n}}=5`,
+    );
   }
 }
 GLUED.push('export y= GIT_CONFIG_COUNT`:`=5', 'declare GIT_CONFIG_COUNT${X}"="6');
@@ -99,7 +105,9 @@ test('bash really runs the command in ${ cmd; } and sets a name glued to an empt
   const marker = join(WORK, 'ran');
   spawnSync('bash', ['-c', `echo \${ touch ${marker}; }`], { encoding: 'utf8' });
   expect(existsSync(marker)).toBe(true);
-  const r = spawnSync('bash', ['-c', 'export GIT_CONFIG_COUNT`:`=5; echo $GIT_CONFIG_COUNT'], { encoding: 'utf8' });
+  const r = spawnSync('bash', ['-c', 'export GIT_CONFIG_COUNT`:`=5; echo $GIT_CONFIG_COUNT'], {
+    encoding: 'utf8',
+  });
   expect(r.stdout.trim()).toBe('5');
 });
 
