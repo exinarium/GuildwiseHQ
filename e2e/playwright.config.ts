@@ -97,6 +97,9 @@ const config = defineConfig({
     // The DevOps guard and a value with a command in an array subscript: the built hook and guard shell, and real bash;
     // no server or browser.
     { name: 'devops-guard-subscript-value', testMatch: 'devops-guard-subscript-value.spec.ts' },
+    // The DevOps guard and arithmetic text with a command in an array subscript (let, [[ -eq ]], substring offsets,
+    // names given to builtins): the built hook and real bash; no server or browser.
+    { name: 'devops-guard-arith-code', testMatch: 'devops-guard-arith-code.spec.ts' },
     { name: 'sharing', testMatch: 'sharing.spec.ts', dependencies: ['devops'] },
     { name: 'test-loop', testMatch: 'test-loop.spec.ts', dependencies: ['sharing'] },
     { name: 'research', testMatch: 'research.spec.ts', dependencies: ['sharing'] },
