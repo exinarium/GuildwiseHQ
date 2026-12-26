@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import type { StopEvidence } from '../devops/repair/types.ts';
 import { envOf, type Proc, readProcs } from './orphans.ts';
+import { listPsEnv, psEnvProcs } from './ps-procs.ts';
 
 /**
  * When a shift counts as stopped (`aom repair clear-stopped-shift`): no process of it is alive, its session ended a grace
@@ -98,28 +98,7 @@ export function shiftSweepPids(
   return [...all].sort((a, b) => a - b);
 }
 
-/**
- * macOS: every process of this user with its environment (`ps -A -ww -E -o pid=,ppid=,command=`). The environment
- * follows the command, so each line's words are searched for the variables.
- */
-export function psEnvProcs(text: string): Array<Proc & { words: string[] }> {
-  const out: Array<Proc & { words: string[] }> = [];
-  for (const line of text.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (!m) continue;
-    out.push({ pid: Number(m[1]), ppid: Number(m[2]), words: (m[3] ?? '').split(/\s+/) });
-  }
-  return out;
-}
-
-function listPsEnv(): string | undefined {
-  const r = spawnSync('ps', ['-A', '-ww', '-E', '-o', 'pid=,ppid=,command='], {
-    encoding: 'utf8',
-    timeout: 10_000,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return r.error || r.status !== 0 ? undefined : r.stdout;
-}
+export { psEnvProcs } from './ps-procs.ts';
 
 export interface ShiftSweepDeps {
   platform?: NodeJS.Platform;

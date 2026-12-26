@@ -9,7 +9,9 @@ import { descendants } from './proc-tree.ts';
  * (docs/RUNNER.md, "Session priority"). The session is started through `nice -n <offset>`, which sets the value and then
  * execs the agent (same pid, every thread niced, inherited by every child). Lowering a nice value needs root, so a
  * session cannot undo it. On Linux the scheduler autogroup of each session is lowered too (best effort: the session's
- * owner may reset it). When the platform refuses, sessions run unwrapped and one warning is logged.
+ * owner may reset it). When the platform refuses, sessions run unwrapped and one warning is logged. A probe that gets no
+ * answer (a loaded machine: it timed out, or the child could not be started for want of resources) decides nothing:
+ * sessions run unwrapped until a probe answers, which is tried again before the next session starts.
  */
 
 export interface SessionPriorityConfig {
@@ -39,8 +41,11 @@ export interface SessionPriorityDeps {
   log?: { warn(msg: string): void };
   /** The `nice` program (absent: looked for). `null`: there is none. */
   niceBin?: string | null;
-  /** Runs a child through the prefix and returns the nice value it printed (undefined when it could not run). */
-  probe?: (prefix: string[]) => number | undefined;
+  /**
+   * Runs a child through the prefix and returns the nice value it printed (undefined when it could not run,
+   * `PROBE_NO_ANSWER` when it got no answer in time).
+   */
+  probe?: (prefix: string[]) => ProbeResult;
   /** `/proc/self/limits` text (Linux). */
   readLimits?: () => string | undefined;
   /** Whether the scheduler autogroup is on (Linux). */
@@ -50,7 +55,15 @@ export interface SessionPriorityDeps {
   ownNice?: () => number;
 }
 
+/** The probe got no answer (timed out, or no resources to start the child): it says nothing about the platform. */
+export const PROBE_NO_ANSWER = 'no-answer';
+export type ProbeResult = number | undefined | typeof PROBE_NO_ANSWER;
+
 let current: SessionPriority | undefined;
+/** The configuration to decide again with before the next session, after a probe that got no answer. */
+let retry: { cfg: SessionPriorityConfig; deps: SessionPriorityDeps } | undefined;
+/** The no-answer warning is logged once per runner lifetime. */
+let noAnswerWarned = false;
 
 const defaultLog = { warn: (m: string) => process.stderr.write(`${new Date().toISOString()} WARN ${m}\n`) };
 
@@ -79,15 +92,40 @@ function findNice(): string | undefined {
   return findOnPath('nice', process.env.PATH);
 }
 
-function realProbe(prefix: string[]): number | undefined {
+/** Spawn errors of a loaded machine: they say nothing about whether `nice` works. */
+const TRANSIENT = new Set(['ETIMEDOUT', 'EAGAIN', 'EMFILE', 'ENFILE', 'ENOMEM']);
+
+/**
+ * What a probe child's result says: the nice value it printed; `PROBE_NO_ANSWER` when it timed out, was killed, or
+ * could not start for want of resources; undefined (refused) for anything else (no such program, not allowed, a
+ * non-zero exit, no number printed).
+ */
+export function probeResultOf(r: {
+  error?: { code?: string } | undefined;
+  signal?: NodeJS.Signals | null;
+  status: number | null;
+  stdout?: string | null;
+}): ProbeResult {
+  if (r.error?.code && TRANSIENT.has(r.error.code)) return PROBE_NO_ANSWER;
+  if (r.error) return undefined;
+  if (r.signal) return PROBE_NO_ANSWER;
+  if (r.status !== 0) return undefined;
+  const n = Number.parseInt(String(r.stdout ?? '').trim(), 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function realProbe(prefix: string[]): ProbeResult {
   const r = spawnSync(
     prefix[0] as string,
     [...prefix.slice(1), process.execPath, '-e', 'process.stdout.write(String(require("os").getPriority()))'],
     { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'pipe'] },
   );
-  if (r.error || r.status !== 0) return undefined;
-  const n = Number.parseInt(String(r.stdout).trim(), 10);
-  return Number.isFinite(n) ? n : undefined;
+  return probeResultOf({
+    error: r.error as NodeJS.ErrnoException | undefined,
+    signal: r.signal,
+    status: r.status,
+    stdout: r.stdout,
+  });
 }
 
 function readOwnLimits(): string | undefined {
@@ -126,11 +164,32 @@ export function configureSessionPriority(
   cfg: SessionPriorityConfig,
   deps: SessionPriorityDeps = {},
 ): SessionPriority {
-  current = decide(cfg, deps);
+  noAnswerWarned = false;
+  current = settle(cfg, deps);
   return current;
 }
 
-function decide(cfg: SessionPriorityConfig, deps: SessionPriorityDeps): SessionPriority {
+/** Decides; a probe with no answer leaves sessions unwrapped for now and the decision open for the next session. */
+function settle(cfg: SessionPriorityConfig, deps: SessionPriorityDeps): SessionPriority {
+  const d = decide(cfg, deps);
+  if (d !== PROBE_NO_ANSWER) {
+    retry = undefined;
+    return d;
+  }
+  retry = { cfg, deps };
+  if (!noAnswerWarned) {
+    noAnswerWarned = true;
+    (deps.log ?? defaultLog).warn(
+      "session priority: the test child got no answer within 2 s (a busy machine?); sessions run at the runner's priority until it answers, tried again before each session",
+    );
+  }
+  return OFF;
+}
+
+function decide(
+  cfg: SessionPriorityConfig,
+  deps: SessionPriorityDeps,
+): SessionPriority | typeof PROBE_NO_ANSWER {
   const log = deps.log ?? defaultLog;
   const platform = deps.platform ?? process.platform;
   if (cfg.nice <= 0 || platform === 'win32') return OFF;
@@ -151,6 +210,7 @@ function decide(cfg: SessionPriorityConfig, deps: SessionPriorityDeps): SessionP
   }
   const prefix = [niceBin, '-n', String(cfg.nice)];
   const got = (deps.probe ?? realProbe)(prefix);
+  if (got === PROBE_NO_ANSWER) return PROBE_NO_ANSWER;
   if (got !== target) {
     log.warn(
       `session priority could not be lowered (a test child ran at ${got === undefined ? 'no known' : `nice ${got}`}, expected ${target}); sessions run at the runner's priority`,
@@ -168,15 +228,21 @@ function decide(cfg: SessionPriorityConfig, deps: SessionPriorityDeps): SessionP
   return { prefix, target, autogroup };
 }
 
-/** The decision in force (configured with the defaults on first use when the runner did not configure it). */
+/**
+ * The decision in force (configured with the defaults on first use when the runner did not configure it). While the
+ * last probe got no answer, it probes again first (at most the probe's 2 s), so a session uses the answer once one comes.
+ */
 export function sessionPriority(): SessionPriority {
-  current ??= decide(DEFAULT_SESSION_PRIORITY, {});
+  if (retry) current = settle(retry.cfg, retry.deps);
+  current ??= settle(DEFAULT_SESSION_PRIORITY, {});
   return current;
 }
 
 /** Tests: forget the decision (the next `sessionPriority()` decides again). */
 export function resetSessionPriority(): void {
   current = undefined;
+  retry = undefined;
+  noAnswerWarned = false;
 }
 
 /**
