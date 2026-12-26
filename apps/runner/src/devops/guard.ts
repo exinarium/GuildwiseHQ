@@ -5439,9 +5439,11 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
   else if ((cmd === 'for' || cmd === 'select') && args[0] !== undefined && GIT_SESSION_VARS.test(args[0]))
     target = args[0];
   else if (cmd === 'let') {
-    // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`)
+    // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`); on its own, and joined with the
+    // words a `${ }` may take in (`let ${X:- GIT_CONFIG_COUNT|=8 }`)
     for (let k = 0; k < args.length; k++) {
-      const name = arithWrite(args[k] as string) ?? redirectHidden(braceJoined(args, k)[0], seg);
+      const [w, last] = braceJoined(args, k);
+      const name = arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
       if (name !== null) return gitSessionArith(name, '`let`');
     }
   } else if (cmd === 'printf') {
@@ -5644,6 +5646,8 @@ const subscriptOf = (w: string): string | null => {
  * `${ }`, where bash keeps them as text, so the write operator is not in the words. When the segment has a redirect, a
  * protected name inside a `${ }` of a value or operand that may be arithmetic counts as written; null otherwise. The
  * parameter a `${ }` reads (`${GIT_CONFIG_COUNT}`, `${#GIT_CONFIG_COUNT}`, `${!GIT_CONFIG_COUNT}`) is not such a name.
+ * A `<<` counts as a redirect too: read as a heredoc whose body never comes (`let ${X:- GIT_CONFIG_COUNT<<=1 }`), it
+ * leaves no heredoc in the segment.
  */
 function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
   const redirected =
@@ -5651,7 +5655,7 @@ function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
       (seg.inputs?.length ?? 0) +
       (seg.heredocs?.length ?? 0) +
       (seg.herestrings?.length ?? 0) >
-    0;
+      0 || seg.raw.includes('<<');
   const at = w.indexOf('${');
   if (!redirected || at < 0) return null;
   // drop each parameter a `${` reads before the quotes go: `\${`, `$${` and `$"{` are text, not a `${`

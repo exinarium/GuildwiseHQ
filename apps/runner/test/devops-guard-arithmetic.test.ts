@@ -148,9 +148,16 @@ const REFUSED: string[] = [
   'y=${X:-GIT_CONFIG_COUNT|=8}; (( y ))',
   'declare -i n=1 m=${X:- GIT_CONFIG_COUNT\\<<=1 }',
   'let ${X:- GIT_CONFIG_COUNT\\<<=1 }',
+  // `let` with spaces inside `${ }` before `|`, `&` or `<<`: the argument is judged joined with the words after it
+  'let ${X:- GIT_CONFIG_COUNT|=8 }',
+  'let ${X:- GIT_CONFIG_COUNT&=1 }',
+  'let ${X:-x GIT_CONFIG_COUNT|=8 }',
+  // `<<` read as a heredoc whose body never comes: the segment has no heredoc, but it is a redirect all the same
+  'let ${X:- GIT_CONFIG_COUNT<<=1 }',
   // with a redirect, only the parameter a `${ }` reads is skipped: a protected name in its other word still counts
   'declare -i n=${GIT_CONFIG_COUNT:+ GIT_CONFIG_COUNT\\<<=1 }',
   'let ${GIT_CONFIG_COUNT:+ GIT_CONFIG_COUNT\\<<=1 }',
+  'declare -i n=1 m=${GIT_CONFIG_COUNT}${X:- GIT_CONFIG_COUNT\\<<=1 }',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -348,6 +355,8 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'N=${GIT_CONFIG_COUNT:-0} env > /tmp/env.txt',
     'let "n = ${#GIT_CONFIG_COUNT} + 1" > /dev/null',
     'declare -i n=${GIT_CONFIG_COUNT[0]:-1} 2>/dev/null',
+    // `let` with spaces inside a `${ }` that closes and holds no write: a read
+    'let ${X:- GIT_CONFIG_COUNT }',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
