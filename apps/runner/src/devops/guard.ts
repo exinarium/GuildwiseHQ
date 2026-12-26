@@ -5484,8 +5484,9 @@ const ARITH_COMPARE = /^(?:==|!=|<=|>=)$/;
  * (`"$X"GIT_CONFIG_COUNT`), so a protected name that ends the text after a `$` counts as a name glued to an expansion.
  *
  * With `expansions` false (a value that is only maybe arithmetic, such as `ARGS="$ARGS --x"`), no expansion is ever a
- * target, and a protected name next to an expansion counts only when the value holds a write operator: only a write to a
- * protected name the text shows is refused.
+ * target, and a protected name next to an expansion, or one that may stand inside an expansion (a `)`, `}` or backtick
+ * after it: `${X:-GIT_CONFIG_COUNT}=5`), counts only when the value holds a write operator: only a write to a protected
+ * name the text shows is refused. The parameter a `${ }` reads (`${GIT_CONFIG_COUNT}=x`) is not such a name.
  */
 function arithWrite(expr: string, expansions = true): string | null {
   // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted
@@ -5505,6 +5506,10 @@ function arithWrite(expr: string, expansions = true): string | null {
   /** A name starts at `i`: not inside another name or a `$NAME`, but right after `$1` or `$$` it does. */
   const nameStart = (i: number): boolean =>
     /[A-Za-z_]/.test(t[i] ?? '') && (!/[\w$]/.test(t[i - 1] ?? '') || shortParam(i - 1));
+  /** The name at `i` is the parameter a `${ }` reads (`${GIT_CONFIG_COUNT}`, `${#GIT_CONFIG_COUNT}`), not text it yields. */
+  const braceParam = (i: number): boolean =>
+    (t[i - 1] === '{' && t[i - 2] === '$') ||
+    (/[#!]/.test(t[i - 1] ?? '') && t[i - 2] === '{' && t[i - 3] === '$');
   const writeOps = [...t.matchAll(ARITH_OPS)].filter((m) => !ARITH_COMPARE.test(m[0]));
   /** The protected name at `[i, e)` is written, or may be (it stands next to an expansion). */
   const nameWritten = (i: number, e: number): boolean => {
@@ -5519,11 +5524,20 @@ function arithWrite(expr: string, expansions = true): string | null {
       while (space(a)) a++;
     }
     if (ARITH_WRITE.test(t.slice(a))) return true;
+    // `${X:-GIT_CONFIG_COUNT}=5`, `$(echo GIT_CONFIG_COUNT) = 5`: a `}` or `)` after the name may end an expansion whose
+    // text ends with the name, which then stands right before what follows (not the `}` of `${GIT_CONFIG_COUNT}`)
+    let c = a;
+    if (!braceParam(i)) while (t[c] === '}' || t[c] === ')' || space(c)) c++;
+    if (c > a && ARITH_WRITE.test(t.slice(c))) return true;
     let b = i;
     while (b > 0 && space(b - 1)) b--;
     const two = t.slice(Math.max(0, b - 2), b);
     if (two === '++' || two === '--') return true;
-    const glued = t[a] === '$' || t[a] === '`' || (b > 0 && expansionEnd(b - 1));
+    // in a value, a name with a `)`, `}` or backtick after it may stand inside an expansion (`$(echo GIT_CONFIG_COUNT;
+    // true)=5`, `++${X:-GIT_CONFIG_COUNT}`) whose text the guard cannot cut out; in arithmetic those are mostly grouping
+    // parentheses, and a write operator after them is judged below
+    const inside = !expansions && !braceParam(i) && /[)}`]/.test(t.slice(a));
+    const glued = t[c] === '$' || t[c] === '`' || (b > 0 && expansionEnd(b - 1)) || inside;
     return glued && (expansions || writeOps.length > 0);
   };
   for (let i = 0; i < t.length; i++) {
@@ -5594,6 +5608,20 @@ const subscriptOf = (w: string): string | null => {
 };
 
 /**
+ * GWP-723: the word at `from`, joined again with the words after it while it holds a `${` the shell has not closed yet:
+ * the guard splits words at unquoted spaces, but bash reads `n=${X:- GIT_CONFIG_COUNT = 5 }` as one word. Returns the
+ * word and the index of the last word it took.
+ */
+function braceJoined(words: readonly string[], from: number): [string, number] {
+  const open = (w: string): boolean =>
+    [...w.matchAll(/\$\{/g)].some((m) => matchClose(w, (m.index ?? 0) + 1, '{', '}') >= w.length);
+  let w = words[from] as string;
+  let k = from;
+  while (k + 1 < words.length && open(w)) w += ` ${words[++k] as string}`;
+  return [w, k];
+}
+
+/**
  * GWP-723: `NAME[sub]=value` (in front of a command or as an argument of declare): the subscript is arithmetic, and so
  * may the value be (an integer variable, or a variable later used in arithmetic: `y=GIT_CONFIG_COUNT=0; (( y ))`).
  * `integer`: the value is surely arithmetic (`declare -i`), so an expansion as its target counts too; otherwise only a
@@ -5615,11 +5643,17 @@ function arithAssign(w: string, how: string, integer = false): GuardVerdict | nu
 function gitSessionArithArgs(cmd: string, args: readonly string[]): GuardVerdict | null {
   if (/^(declare|typeset|local|export|readonly)$/.test(cmd)) {
     const integer = args.some((a) => /^-[a-zA-Z]*i/.test(a));
-    for (const a of args) {
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k] as string;
       if (a.startsWith('-') || a.startsWith('+')) continue;
       if (integer && arithProtected(a.replace(/[[=+][\s\S]*$/, '')))
         return gitSessionArith(a.replace(/[[=+][\s\S]*$/, ''), 'An integer declaration (`declare -i`)');
-      const r = isAssign(a) ? arithAssign(a, 'A value for an integer variable', integer) : null;
+      let r: GuardVerdict | null = null;
+      if (isAssign(a)) {
+        const [w, last] = braceJoined(args, k);
+        r = arithAssign(w, 'A value for an integer variable', integer);
+        k = last;
+      }
       if (r) return r;
       const sub = isAssign(a) ? null : subscriptOf(a);
       const inSub = sub === null ? null : arithWrite(sub);
@@ -5665,10 +5699,11 @@ function gitSessionArithSeg(seg: MaybeShellSegment): GuardVerdict | null {
     if (name !== null)
       return gitSessionArith(name, 'Arithmetic (`(( ))`, `$(( ))`, a `for (( ))` header or `${ }`)');
   }
-  for (const w of seg.words) {
-    if (!isAssign(w)) break;
+  for (let k = 0; k < seg.words.length && isAssign(seg.words[k] as string); k++) {
+    const [w, last] = braceJoined(seg.words, k);
     const r = arithAssign(w, 'A value that may be evaluated as arithmetic');
     if (r) return r;
+    k = last;
   }
   return null;
 }

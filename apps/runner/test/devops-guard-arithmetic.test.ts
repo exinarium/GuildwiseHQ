@@ -112,6 +112,24 @@ const REFUSED: string[] = [
   'X=++; (( $X"GIT_CONFIG_COUNT" ))',
   'X=++; echo $(( $X\\GIT_CONFIG_COUNT ))',
   'let "$X"GIT_CONFIG_COUNT=0',
+  // a value: a `}` or `)` after the name may end an expansion whose text ends with the name
+  'y=${X:-GIT_CONFIG_COUNT}=5; : $((y))',
+  'declare -i n; n=${X:-GIT_CONFIG_COUNT}=5',
+  'export y=${X:-GIT_CONFIG_COUNT}=5; echo $((y))',
+  'y=${X:-GIT_CONFIG_COUNT}++; echo $((y))',
+  'y=$(echo GIT_CONFIG_COUNT)=5; echo $((y))',
+  'y="${X:-GIT_CONFIG_COUNT} = 5"; echo $((y))',
+  'declare -i n; n=${X:-${Z:-GIT_EXEC_PATH}}=5',
+  // a value: the name stands inside an expansion, not right before its end, with a write operator around it
+  'y=$(echo GIT_CONFIG_COUNT; true)=5; echo $((y))',
+  'y=`echo GIT_CONFIG_COUNT; true`=5; echo $((y))',
+  'y=++${X:-GIT_CONFIG_COUNT}; echo $((y))',
+  'y=++$(echo GIT_CONFIG_COUNT; true); echo $((y))',
+  // a value: unquoted spaces inside `${ }`, which bash keeps in one word
+  'declare -i n; n=${X:- GIT_CONFIG_COUNT = 5 }',
+  'y=${X:- GIT_CONFIG_COUNT = 5 }; echo $((y))',
+  'export y=${X:- GIT_CONFIG_COUNT = 5 }; echo $((y))',
+  'local y=${X:- GIT_CONFIG_COUNT++ }',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -167,6 +185,31 @@ describe('GWP-723: arithmetic that writes a session git variable is refused', ()
     }
     // a value without a write operator stays a plain string
     expect(judge('MSG="$PREFIX"GIT_CONFIG_COUNT; echo "$MSG"').decision).toBe('allowed');
+  });
+
+  it('a protected name the default word of `${ }` or a command substitution yields is named as the target', () => {
+    for (const line of [
+      'y=${X:-GIT_CONFIG_COUNT}=5; : $((y))',
+      'declare -i n; n=${X:-GIT_CONFIG_COUNT}=5',
+      'export y=${X:-GIT_CONFIG_COUNT}=5; echo $((y))',
+      'y=${X:-GIT_CONFIG_COUNT}++; echo $((y))',
+      'y=$(echo GIT_CONFIG_COUNT)=5; echo $((y))',
+      'declare -i n; n=${X:- GIT_CONFIG_COUNT = 5 }',
+    ]) {
+      const v = judge(line);
+      expect(v.decision, line).toBe('refused');
+      expect(v.reason, line).toContain('`GIT_CONFIG_COUNT`');
+      expect(v.reason, line).toMatch(/arithmetic may not change them/);
+    }
+    // without a write operator the value stays a plain string
+    expect(judge('y=${X:-GIT_CONFIG_COUNT}; echo "$y"').decision).toBe('allowed');
+    expect(judge('X="$(env | grep GIT_CONFIG_COUNT)"; echo "$X"').decision).toBe('allowed');
+  });
+
+  it('the parameter `${ }` reads is not a target: a refusal of `$(( ${GIT_CONFIG_COUNT} + 1 ))` is not this rule', () => {
+    // refused on the base commit already, by the older subshell reading of `$(( ))`; the arithmetic rule must not add one
+    const v = judge('echo $(( ${GIT_CONFIG_COUNT} + 1 ))');
+    expect(v.rule, v.reason).not.toBe('loads_code');
   });
 
   it('an expansion as the target is refused: the guard cannot tell which variable it is', () => {
@@ -262,6 +305,16 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'declare -i n=$GIT_CONFIG_COUNT+1',
     'let "n = $GIT_CONFIG_COUNT + 1"',
     'echo $(( GIT_CONFIG_COUNT + $GIT_CONFIG_COUNT ))',
+    // reading a protected name through `${NAME}`: the parameter of the braces, not text they yield
+    'V=${GIT_CONFIG_COUNT}=x',
+    'V=${#GIT_CONFIG_COUNT}=x',
+    'V=${GIT_CONFIG_COUNT:-0}=x',
+    'let "n = ${GIT_CONFIG_COUNT} + 1"',
+    'echo $[ ${GIT_CONFIG_COUNT} + 1 ]',
+    'declare -i n=${GIT_CONFIG_COUNT}+1',
+    // a value with unquoted spaces inside `${ }` and no protected write
+    'V=${X:- a b }; echo "$V"',
+    'n=${X:- 1 + 2 }; echo "$n"',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
