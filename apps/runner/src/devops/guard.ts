@@ -7457,8 +7457,9 @@ function namerefRefusal(
     }
     const target = a.slice(a.indexOf('=') + 1);
     if (dyn) {
-      // a target built at run time after a literal `-n` is refused by stringCommandVerdict
-      if (unknown.length === 0 && args.some(({ word }) => /^-[a-zA-Z]*n/.test(word))) continue;
+      // a target built at run time after a written-out `-n` is refused by stringCommandVerdict, which reads only the
+      // words as written: after a `-n` from a run-time word (`F=n; declare -$F r=$T`) it is refused here
+      if (unknown.length === 0 && args.some(({ word, run }) => !run && /^-[a-zA-Z]*n/.test(word))) continue;
       return loadsCode(
         `A name reference to the run-time target \`${target.slice(0, 80)}\``,
         'may point at a variable the guard protects',
