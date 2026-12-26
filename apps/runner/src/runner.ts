@@ -212,6 +212,7 @@ import {
 } from './adapters/login-accounts.ts';
 import { buildAdapters } from './adapters/registry.ts';
 import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
+import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
 import type { RuntimeAdapter } from './adapters/types.ts';
 import { appTokenProbe, checkAppAccess } from './apps/access-check.ts';
 import { AppTokenBroker } from './apps/broker.ts';
@@ -570,7 +571,6 @@ import {
 import { safetyState } from './setup/safety-rows.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
-import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
   devopsRequestDir,

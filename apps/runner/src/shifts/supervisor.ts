@@ -1807,13 +1807,16 @@ export class ShiftSupervisor {
         shift.session.stop('teardown'),
         this.deps.teardownStopMs ?? TEARDOWN_STOP_MS,
       );
-      if (w.kind === 'rejected') this.log.warn(`shift ${id}: stopping its session failed: ${String(w.error)}`);
+      if (w.kind === 'rejected')
+        this.log.warn(`shift ${id}: stopping its session failed: ${String(w.error)}`);
     }
     try {
       const r = await (this.deps.killShiftProcesses ?? killShiftProcesses)(id, envDir);
       if (r && r.found > 0) this.log.info(`shift ${id.slice(0, 8)}: stopped ${r.found} leftover process(es)`);
       if (r?.survivors.length)
-        this.log.warn(`shift ${id.slice(0, 8)}: leftover process(es) still running: ${r.survivors.slice(0, 10).join(', ')}`);
+        this.log.warn(
+          `shift ${id.slice(0, 8)}: leftover process(es) still running: ${r.survivors.slice(0, 10).join(', ')}`,
+        );
     } catch (err) {
       this.log.warn(`shift ${id}: could not stop its leftover processes: ${String(err)}`);
     }

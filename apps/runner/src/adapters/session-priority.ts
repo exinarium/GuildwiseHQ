@@ -110,10 +110,7 @@ function autogroupOn(): boolean {
 export function hardNiceLimit(limits: string | undefined): number | undefined {
   const line = limits?.split('\n').find((l) => l.startsWith('Max nice priority'));
   if (!line) return undefined;
-  const parts = line
-    .slice('Max nice priority'.length)
-    .trim()
-    .split(/\s+/);
+  const parts = line.slice('Max nice priority'.length).trim().split(/\s+/);
   const hard = parts[1];
   if (hard === undefined) return undefined;
   if (hard === 'unlimited') return 40;
@@ -147,7 +144,9 @@ function decide(cfg: SessionPriorityConfig, deps: SessionPriorityDeps): SessionP
   const target = Math.min(MAX_NICE, own + cfg.nice);
   const niceBin = deps.niceBin === undefined ? findNice() : (deps.niceBin ?? undefined);
   if (!niceBin) {
-    log.warn("session priority could not be lowered (no 'nice' program found); sessions run at the runner's priority");
+    log.warn(
+      "session priority could not be lowered (no 'nice' program found); sessions run at the runner's priority",
+    );
     return OFF;
   }
   const prefix = [niceBin, '-n', String(cfg.nice)];

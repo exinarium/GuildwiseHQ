@@ -167,7 +167,11 @@ const isAlive = (pid: number): boolean => {
 };
 
 /** The processes of shift `shiftId` on this platform; null where they cannot be found. */
-export function sweepTargets(shiftId: string, envDir: string | undefined, deps: ShiftSweepDeps = {}): number[] | null {
+export function sweepTargets(
+  shiftId: string,
+  envDir: string | undefined,
+  deps: ShiftSweepDeps = {},
+): number[] | null {
   const platform = deps.platform ?? process.platform;
   const self = deps.self ?? process.pid;
   if (platform === 'linux')

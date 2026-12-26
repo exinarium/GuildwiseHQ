@@ -97,7 +97,12 @@ describe('wrapArgv', () => {
     const bin = join(dir, 'agent');
     writeFileSync(bin, '#!/bin/sh\n');
     chmodSync(bin, 0o755);
-    const r = wrapArgv('agent', ['-p', 'x'], { env: { PATH: dir }, inheritEnv: false, cwd: dir, priority: pr });
+    const r = wrapArgv('agent', ['-p', 'x'], {
+      env: { PATH: dir },
+      inheritEnv: false,
+      cwd: dir,
+      priority: pr,
+    });
     expect(r).toEqual({ bin: '/usr/bin/nice', args: ['-n', '10', bin, '-p', 'x'], wrapped: true });
   });
 
@@ -109,7 +114,9 @@ describe('wrapArgv', () => {
       priority: pr,
     });
     expect(r).toEqual({ bin: 'no-such-agent-743', args: ['a'], wrapped: false });
-    expect(wrapArgv('/nope/agent', [], { env: {}, inheritEnv: true, cwd: '/', priority: pr }).wrapped).toBe(false);
+    expect(wrapArgv('/nope/agent', [], { env: {}, inheritEnv: true, cwd: '/', priority: pr }).wrapped).toBe(
+      false,
+    );
   });
 
   it('does not wrap when the priority is off', () => {
@@ -164,7 +171,8 @@ describe('configureSessionPriority', () => {
     const { warns, log } = logged();
     expect(configureSessionPriority({ nice: 0, autogroup: true }, { log }).prefix).toEqual([]);
     expect(
-      configureSessionPriority({ nice: 10, autogroup: true }, { log, ownNice: () => 19, niceBin: '/x' }).prefix,
+      configureSessionPriority({ nice: 10, autogroup: true }, { log, ownNice: () => 19, niceBin: '/x' })
+        .prefix,
     ).toEqual([]);
     expect(warns).toEqual([]);
   });
@@ -214,7 +222,11 @@ describe.skipIf(!POSIX)('a session and everything it starts run niced', () => {
       const l = lines.find((x) => x.startsWith(`${k} `));
       return l ? Number(l.slice(2)) : undefined;
     };
-    const [s, c, g] = [await waitFor(() => pidOf('s')), await waitFor(() => pidOf('c')), await waitFor(() => pidOf('g'))];
+    const [s, c, g] = [
+      await waitFor(() => pidOf('s')),
+      await waitFor(() => pidOf('c')),
+      await waitFor(() => pidOf('g')),
+    ];
     started.push(s, c, g);
     for (const p of [s, c, g]) {
       expect(getPriority(p)).toBe(target());
@@ -251,7 +263,7 @@ describe.skipIf(!POSIX)('a session and everything it starts run niced', () => {
 
   const limits = LINUX ? hardNiceLimit(readFileSync('/proc/self/limits', 'utf8')) : undefined;
   it.skipIf(!LINUX || limits === undefined || 20 - (limits ?? 0) <= own())(
-    'a process inside the session cannot raise its priority back to the runner\'s',
+    "a process inside the session cannot raise its priority back to the runner's",
     async () => {
       configureSessionPriority(DEFAULT_SESSION_PRIORITY, { log: { warn: () => {} } });
       const lines: string[] = [];
@@ -277,7 +289,10 @@ describe.skipIf(!POSIX)('a session and everything it starts run niced', () => {
 
   it('a refusing platform: the session still starts, runs at the runner priority, and one warning is logged', async () => {
     const warns: string[] = [];
-    configureSessionPriority(DEFAULT_SESSION_PRIORITY, { log: { warn: (m) => warns.push(m) }, probe: () => undefined });
+    configureSessionPriority(DEFAULT_SESSION_PRIORITY, {
+      log: { warn: (m) => warns.push(m) },
+      probe: () => undefined,
+    });
     for (let i = 0; i < 2; i++) {
       const { session, lines } = shSession('echo $$');
       const ev = await drain(session);
@@ -299,7 +314,14 @@ describe.skipIf(!POSIX)('a session and everything it starts run niced', () => {
   it('a missing program is still a start failure', async () => {
     configureSessionPriority(DEFAULT_SESSION_PRIORITY, { log: { warn: () => {} } });
     const ev = await drain(
-      spawnSession({ bin: 'no-such-agent-743', args: [], cwd: tmp(), env: {}, parseLine: () => [], usage: zero }),
+      spawnSession({
+        bin: 'no-such-agent-743',
+        args: [],
+        cwd: tmp(),
+        env: {},
+        parseLine: () => [],
+        usage: zero,
+      }),
     );
     expect(ev.at(-1)).toMatchObject({ kind: 'exit', startFailed: true });
   });
