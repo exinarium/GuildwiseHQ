@@ -212,6 +212,7 @@ import {
 } from './adapters/login-accounts.ts';
 import { buildAdapters } from './adapters/registry.ts';
 import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
+import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
 import type { RuntimeAdapter } from './adapters/types.ts';
 import { appTokenProbe, checkAppAccess } from './apps/access-check.ts';
 import { AppTokenBroker } from './apps/broker.ts';
@@ -2644,6 +2645,10 @@ export class Runner {
       this.timers.push(t);
       return;
     }
+    // GWP-743: agent sessions run at a lower CPU priority than the runner and its checks (decided once, before any session)
+    configureSessionPriority(this.opts.config.sessionPriority ?? DEFAULT_SESSION_PRIORITY, {
+      log: this.log,
+    });
     this.adoptPolicySeal();
     this.adoptTreePins();
     // the first check of the tool folder after this start: sessions wait for it (never awaited here, the heartbeat runs)
