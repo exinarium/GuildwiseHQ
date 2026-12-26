@@ -78,7 +78,7 @@ export interface World {
   workstationId: string;
   runnerToken: string;
   baseUrl: string;
-  /** Connect a fake runner with hello (repos matching the toy repo) and wait for welcome + reconcile. */
+  /** Connect a fake runner with hello (repos matching the toy repo) and wait for welcome only; reconcile (and the project's local vault) may still be in progress. */
   connectRunner(opts?: {
     hello?: boolean;
     capabilities?: string[];
