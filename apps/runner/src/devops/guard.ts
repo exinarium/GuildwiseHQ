@@ -7365,7 +7365,10 @@ function bareExportRefusal(words: readonly string[], c: Ctx, seg: Segment): Guar
  * GWP-750: every variable the segments write, in any order (subshells and groups included: more can only refuse more),
  * into `into`. Returns whether a segment turns on `set -a`.
  */
-function recordLineWrites(segs: readonly MaybeShellSegment[], into: Map<string, Array<string | null>>): boolean {
+function recordLineWrites(
+  segs: readonly MaybeShellSegment[],
+  into: Map<string, Array<string | null>>,
+): boolean {
   let allExport = false;
   const add = (name: string, value: string | null) => {
     const base = name.replace(/\[[\s\S]*$/, '').replace(/\+$/, '');
@@ -8532,7 +8535,9 @@ function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boo
     traps: c.traps ?? [],
   };
   // GWP-750: what the line writes, in any order, for a bare `export NAME` and `set -a`
-  const writes = new Map([...(c.lineWrites ?? [])].map(([n, v]) => [n, [...v]] as const));
+  const writes = new Map<string, Array<string | null>>(
+    [...(c.lineWrites ?? [])].map(([n, v]): [string, Array<string | null>] => [n, [...v]]),
+  );
   here.allExport = recordLineWrites(parsed.segments, writes) || c.allExport === true;
   here.lineWrites = writes;
   here.lone = parsed.segments.length === 1 && c.lone !== false;

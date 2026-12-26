@@ -101,7 +101,7 @@ const WRITERS = [
   'printf -v N %s "$V"',
   'printf -vN "$V"',
   'printf -v "N" "$V"',
-  "printf -v 'N[0]' \"$V\"",
+  'printf -v \'N[0]\' "$V"',
   'builtin printf -v N "$V"',
   "printf -v N %s 'ssh -o ProxyCommand=x host'",
   'sleep 0 & wait -n -p N',
