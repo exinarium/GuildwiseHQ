@@ -16,11 +16,28 @@ import { homeTemp } from './bin-home.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 /**
- * Opt-in: runs the REAL opencode binary (AOM_OPENCODE_REAL_BIN=/path/to/opencode, 1.19.4) through the adapter, inside the runner's
+ * Opt-in: runs the REAL opencode binary (AOM_OPENCODE_REAL_BIN=/path/to/opencode) through the adapter, inside the runner's
  * real bubblewrap sandbox, against fake provider APIs on localhost. No tokens, no login. Checks the permission rules, the
- * instructions and skills, the routes that carry the keys, the model list, and what the sandbox hides.
+ * instructions and skills, the routes that carry the keys, the model list, and what the sandbox hides. The models a test
+ * uses come from the list the installed opencode reports, never from a fixed name.
  */
 const ORG = '11111111-1111-4111-8111-111111111111';
+/** A plain chat model of each provider: no tts, embedding, image, deep-research, dated, fast or flex variant. */
+const CHAT_MODEL = {
+  openai: /^openai\/gpt-\d+(\.\d+)?$/,
+  anthropic: /^anthropic\/claude-(sonnet|opus|haiku)-\d+(-\d+)?$/,
+  google: /^google\/gemini-\d+(\.\d+)?-(pro|flash)$/,
+} as const;
+/** The first plain chat model of `provider` that the installed opencode lists for the provider held for ORG. */
+async function listedModel(adapter: OpencodeAdapter, provider: keyof typeof CHAT_MODEL): Promise<string> {
+  const ids = await adapter.listModels(adapter.providers(ORG));
+  const pick = ids.filter((m) => CHAT_MODEL[provider].test(m)).sort()[0];
+  if (pick === undefined)
+    throw new Error(
+      `${provider}: the installed opencode lists no plain chat model matching ${CHAT_MODEL[provider]} (it lists: ${ids.join(', ') || 'nothing'})`,
+    );
+  return pick;
+}
 /** An organization's endpoint on loopback or plain http is refused unless its host:port is listed, as the owner does. */
 const hostPort = (u: string) => new URL(u).host;
 const BIN = process.env.AOM_OPENCODE_REAL_BIN;
@@ -414,12 +431,7 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
       const api = await fakeApi([{ text: 'hi' }]);
       const w = await setup(`p-${id}`, [{ id, key: `real-${id}-key`, org: true }]);
       const adapter = w.make({ routeUpstream: () => api.url });
-      const model =
-        id === 'openai'
-          ? 'openai/gpt-5'
-          : id === 'anthropic'
-            ? 'anthropic/claude-sonnet-4-5'
-            : 'google/gemini-2.5-pro';
+      const model = await listedModel(adapter, id);
       const agent = {
         agentId: 'a',
         name: 'Oc',

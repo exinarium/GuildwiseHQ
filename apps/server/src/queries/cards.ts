@@ -518,7 +518,8 @@ export async function boardNotices(
   if (blockedIds.length > 0) {
     const held = await rows(
       ctx.pool,
-      `SELECT cb.card_id, d.id, d.kind, d.title FROM card_blockers cb JOIN desk_items d ON d.id = cb.desk_item_id
+      `SELECT cb.card_id, d.id, d.kind, d.title, d.status, d.routed_to, d.wait_reason, d.wait_since
+         FROM card_blockers cb JOIN desk_items d ON d.id = cb.desk_item_id
         WHERE cb.card_id = ANY($1::uuid[]) AND (d.status = 'open' OR d.keep_blocked_until IS NOT NULL)
         ORDER BY d.created_at`,
       [blockedIds],
@@ -526,7 +527,20 @@ export async function boardNotices(
     for (const h of held) {
       const prev = blocked.get(h.card_id);
       if (prev) prev.others += 1;
-      else blocked.set(h.card_id, { deskItemId: h.id, kind: h.kind, title: h.title, others: 0 });
+      else
+        blocked.set(h.card_id, {
+          deskItemId: h.id,
+          kind: h.kind,
+          title: h.title,
+          others: 0,
+          // The question is with an agent whose workstation is at its shift limit.
+          ...(h.status === 'open' &&
+          h.routed_to === 'agent' &&
+          h.wait_reason === 'shift_limit' &&
+          h.wait_since
+            ? { wait: { reason: 'shift_limit' as const, since: new Date(h.wait_since).toISOString() } }
+            : {}),
+        });
     }
   }
   const reserved = await groupReservations(

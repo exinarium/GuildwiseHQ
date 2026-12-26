@@ -21,6 +21,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
 import { canAnswerItem, levelOf as deskItemLevel } from '../queries/desk.ts';
+import { sweepWatchKeys } from '../watch/keys.ts';
 import { answerSettingFor } from './answer-setting.ts';
 import { CEO_NAME_SQL } from './ceo-name.ts';
 import { safeBody } from './text.ts';
@@ -75,7 +76,7 @@ export const isRoutine = (item: Row): boolean => {
 };
 
 /** Defence in depth, independent of the level: anything that needs a fresh sign-in to approve is never answered from a notification. */
-const needsStepUpToApprove = (item: Row, action: DeskActionKind): boolean =>
+export const needsStepUpToApprove = (item: Row, action: DeskActionKind): boolean =>
   action === 'approve' && item.kind === 'approval' && !!item.subkind && STEP_UP_APPROVALS.has(item.subkind);
 
 /**
@@ -335,9 +336,12 @@ export async function sweepDeskActionTokens(ctx: Ctx): Promise<number> {
   const r = await ctx.pool.query(`DELETE FROM desk_action_tokens WHERE expires_at < $1`, [
     new Date(now - 24 * 3600_000),
   ]);
-  await ctx.pool.query(`DELETE FROM desk_pending_answers WHERE state <> 'pending' AND settled_at < $1`, [
-    new Date(now - 30 * 24 * 3600_000),
-  ]);
+  // A watch answer's held row is its trace (the history line): kept.
+  await ctx.pool.query(
+    `DELETE FROM desk_pending_answers WHERE state <> 'pending' AND settled_at < $1 AND device_key_id IS NULL`,
+    [new Date(now - 30 * 24 * 3600_000)],
+  );
   await sweepDeskPasskeyChallenges(ctx);
+  await sweepWatchKeys(ctx);
   return r.rowCount ?? 0;
 }

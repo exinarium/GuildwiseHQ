@@ -187,6 +187,7 @@ import { toolRoutes } from './routes/tools.ts';
 import { twoFactorRecoveryRoutes } from './routes/two-factor-recovery.ts';
 import { vaultRoutes } from './routes/vaults.ts';
 import { videoPlatformRoutes } from './routes/video-platform.ts';
+import { watchRoutes } from './routes/watch.ts';
 import { workstationServingRoutes } from './routes/workstation-serving.ts';
 import { workstationRoutes } from './routes/workstations.ts';
 import { RunnerGateway } from './runner-gateway/gateway.ts';
@@ -754,6 +755,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
   await app.register(deviceRoutes(ctx));
+  await app.register(watchRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));

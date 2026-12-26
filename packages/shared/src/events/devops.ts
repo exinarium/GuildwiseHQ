@@ -225,6 +225,14 @@ export const devopsEvents = [
   defineEvent('DevOpsApprovalItemMoved', z.object({ requestId: Id, deskItemId: Id })),
   /** The shift never started or was lost: back to the queue. */
   defineEvent('DevOpsRequestRequeued', z.object({ requestId: Id, reason: z.string() })),
+  /**
+   * Why a queued request waits ('shift_limit': next to start, its workstation is at its shift limit); null clears it.
+   * Appended by the dispatcher only on a change.
+   */
+  defineEvent(
+    'DevOpsRequestWaiting',
+    z.object({ requestId: Id, reason: z.enum(['shift_limit']).nullable() }),
+  ),
   /** A20: a DevOps shift was refused for a missing grant or box setup: the work of that (workstation, org, agent) waits. */
   defineEvent(
     'DevOpsWorkParked',

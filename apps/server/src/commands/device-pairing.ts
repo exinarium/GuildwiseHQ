@@ -27,6 +27,7 @@ import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, gone, notFound, unauthorized } from '../errors.ts';
 import { answerSettingFor } from '../push/answer-setting.ts';
 import { deviceLabel, kindOf } from '../push/sender.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 import { myApprovalPasskeys } from './desk-passkey.ts';
 import { coseToSpki, passkeyRp } from './passkeys.ts';
 
@@ -357,4 +358,6 @@ export async function revokeDevicePasskey(db: Queryable, userId: string, passkey
     at,
   ]);
   await exec(db, 'DELETE FROM auth_sessions WHERE user_id=$1 AND passkey_id=$2', [userId, passkeyId]);
+  // A watch key issued with this passkey ends with it.
+  await revokeWatchKeysOf(db, userId, { passkeyId, passkeyKind: 'sign_in' }, 'passkey_removed', at);
 }

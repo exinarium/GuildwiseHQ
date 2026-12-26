@@ -594,6 +594,50 @@ describe('review benchmark: the output copy runs off the event loop', () => {
     await t.svc.idle();
     expect(t.spawned).toHaveLength(1);
   });
+
+  it('status says ended: false while the run or its end steps still run, and ended: true with the final values after', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const t = setup({
+      copyTree: async (from, to) => {
+        await gate;
+        await copyTree(from, to);
+      },
+    });
+    const reqDir = join(t.root, 'req');
+    mkdirSync(reqDir, { recursive: true });
+    t.state.requestDir = reqDir;
+    const res = await t.start({ model: ['sonnet'] });
+    const { runId } = (res as { result: { runId: string } }).result;
+    const status = () => t.svc.status({ orgId: ORG, shiftId: SHIFT, params: { runId } });
+    expect(await status()).toMatchObject({ ok: true, result: { state: 'running', ended: false } });
+    (t.children[0] as FakeChild).emit('exit', 0, null);
+    await new Promise((r) => setImmediate(r));
+    // completed already, but the copy is still running: not ended, no copy named yet
+    expect(await status()).toMatchObject({
+      ok: true,
+      result: { state: 'completed', ended: false, copiedTo: null },
+    });
+    release();
+    await t.svc.idle();
+    const last = await status();
+    expect(last).toMatchObject({ ok: true, result: { state: 'completed', ended: true, exit: 0 } });
+    expect((last as { result: { copiedTo: string | null } }).result.copiedTo).toContain(`benchmark-${runId}`);
+  });
+
+  it('a stopped run is not ended until its process has exited and its end steps ran', async () => {
+    const t = setup();
+    const res = await t.start({ model: ['sonnet'] });
+    const { runId } = (res as { result: { runId: string } }).result;
+    const status = () => t.svc.status({ orgId: ORG, shiftId: SHIFT, params: { runId } });
+    t.state.on = false;
+    t.svc.enforceGrant();
+    expect(await status()).toMatchObject({ ok: true, result: { state: 'stopped', ended: false } });
+    await t.svc.idle();
+    expect(await status()).toMatchObject({ ok: true, result: { state: 'stopped', ended: true } });
+  });
 });
 
 describe('review benchmark: the working branch', () => {

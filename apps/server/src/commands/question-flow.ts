@@ -515,7 +515,11 @@ export async function convertWaitingQuestion(
       message:
         'Recorded. The DevOps engineer has not finished yet; the card is not parked. Carry on without those tests, do not record them as passed, and say in your handoff note that they were not run.',
     };
-  const queue = await devopsQueueSentence(tx, req.id, { asWaited: true, now: ctx.clock.now() });
+  const queue = await devopsQueueSentence(tx, req.id, {
+    asWaited: true,
+    now: ctx.clock.now(),
+    runners: ctx.services.runners,
+  });
   await ctx.store.append(
     await releaseClaimEvents(
       tx,

@@ -1,4 +1,5 @@
 import { exec, type Queryable } from '../db/sql.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 
 /**
  * Ends every sign-in passkey of a person (the ones a phone made by scanning a code), except `keep`. Called wherever the
@@ -12,4 +13,6 @@ export async function revokeUserPasskeys(db: Queryable, userId: string, keep?: s
       WHERE user_id=$1 AND removed_at IS NULL AND ($2::uuid IS NULL OR id <> $2::uuid)`,
     [userId, keep ?? null],
   );
+  // Every watch answer key of the person ends too, whatever `keep` says.
+  await revokeWatchKeysOf(db, userId, {}, 'account_locked');
 }

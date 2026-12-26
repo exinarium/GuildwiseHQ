@@ -600,6 +600,8 @@ export class BenchmarkService {
     return ok({
       runId: job.runId,
       state: job.state,
+      // false while the run's process or its end steps (the output copy and scan) still run; the final values follow
+      ended: !own,
       exit: job.exit,
       result: job.result ?? null,
       out: job.out,

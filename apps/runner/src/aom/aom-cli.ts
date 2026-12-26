@@ -135,7 +135,7 @@ export interface AomContext {
   now?: () => number;
 }
 
-interface Parsed {
+export interface Parsed {
   flags: Map<string, string[]>;
   positionals: string[];
 }
@@ -191,9 +191,13 @@ const TIMED_WAIT_VERBS = new Set(['question', 'ceo', 'consult', 'repair', 'maint
 const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
   (verb === 'card' && (argv[0] === 'create' || argv[0] === 'update')) || verb === 'org';
 
-/** Flags that are switches for other verbs but take a value for this one (`aom doc file --tags a,b`; `aom git push --tags` stays a switch). */
+/**
+ * Flags that are switches for other verbs but take a value for this one (`aom doc file --tags a,b`; `aom git push --tags`
+ * stays a switch; `aom ceo act approve-step --decision approve`, while `aom investigation record --decision` is a switch).
+ */
 const takesValue = (verb: string | undefined, key: string): boolean =>
-  (verb === 'doc' || verb === 'ceo' || verb === 'maintenance') && key === 'tags';
+  ((verb === 'doc' || verb === 'ceo' || verb === 'maintenance') && key === 'tags') ||
+  (verb === 'ceo' && key === 'decision');
 
 /** What `aom sudo` answers since 1.10.0. */
 export const SUDO_REMOVED =
@@ -244,7 +248,15 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
         } else value = 'true';
       } else if (BOOLEAN_FLAGS.has(key) && !(inlineJson && key === 'json') && !takesValue(verb, key))
         value = 'true';
-      else {
+      // `aom consult answer --order FIRST THEN`: both cards are the flag's value (FIRST,THEN), never a loose word
+      else if (verb === 'consult' && (key === 'order' || key === 'propose-order')) {
+        const first = argv[i + 1];
+        if (first === undefined) throw new UsageError(`--${key} needs a value`);
+        const then = argv[i + 2];
+        const two = !first.includes(',') && then !== undefined && !then.startsWith('--');
+        value = two ? `${first},${then}` : first;
+        i += two ? 2 : 1;
+      } else {
         const next = argv[i + 1];
         if (next === undefined) throw new UsageError(`--${key} needs a value`);
         value = next;
@@ -364,6 +376,12 @@ class NotAvailable extends Error {}
 const one = (p: Parsed, key: string): string | undefined => p.flags.get(key)?.at(-1);
 const many = (p: Parsed, key: string): string[] => p.flags.get(key) ?? [];
 const has = (p: Parsed, key: string): boolean => p.flags.has(key);
+/**
+ * The free words of a command from positional `from` on, joined with single spaces (`aom ledger search a b` -> "a b").
+ * One quoted word comes back exactly as given. Undefined when there is none. Flags are never part of it (parseArgs).
+ */
+export const freeText = (p: Pick<Parsed, 'positionals'>, from: number): string | undefined =>
+  p.positionals.length > from ? p.positionals.slice(from).join(' ') : undefined;
 
 /** `--why "<one line>"` of a question: why the recommended option (at most 200 characters, one line). */
 function recommendWhy(p: Parsed): string | undefined {
@@ -411,6 +429,284 @@ function noLooseWords(p: Parsed, command: string, takes: number): void {
     );
 }
 
+/** Loose words a command takes after its command words: at most n, or 'free' (it joins or forwards them). */
+export type LooseWords = number | 'free';
+
+/**
+ * Every aom command and sub-command: the loose words it takes after its command words. Keys are command paths:
+ * 'verb', 'verb sub', 'verb sub sub'. 'verb *' matches any one sub-command word (its actions are defined elsewhere: the
+ * runner's repair actions; `run` keeps naming an unknown sub-command). A word too many is a usage error before anything
+ * is sent. Flags and their values are never loose words.
+ */
+export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
+  'file read': 1,
+  'file list': 1,
+  'deploy run': 1,
+  'deploy trial': 1,
+  'deploy status': 1,
+  'deploy probe': 0,
+  'recipe save': 0,
+  'setup propose': 0,
+  'runner restart': 0,
+  'runner status': 0,
+  'runner logs': 0,
+  'ceo-permission-mcp': 'free', // internal hook: never refused
+  'browser-mcp': 'free', // internal hook: never refused
+  'doc file': 0,
+  card: 1, // `aom card <REF>` (a BA task)
+  'card create': 0,
+  'card update': 1,
+  'card specify': 1,
+  'card facts': 1,
+  'card show': 1,
+  'card comment': 1,
+  'card attach': 1,
+  'card attachments': 1,
+  'bug triage': 0,
+  'ledger search': 'free', // the query
+  'ledger retire': 1,
+  comment: 0,
+  question: 0,
+  block: 1,
+  handoff: 0,
+  plan: 0,
+  'group set': 1,
+  'group clear': 0,
+  brief: 0,
+  'e2e-change': 0,
+  publish: 0,
+  digest: 0,
+  'review approve': 0,
+  'review changes': 0,
+  'design-review approve': 0,
+  'design-review send-back': 0,
+  'test pass': 0,
+  'test fail': 0,
+  'test suite': 0,
+  'test run': 'free', // the test files
+  'test runs': 1,
+  'env info': 0,
+  'env restart': 0,
+  'env suites': 0,
+  'env suites propose': 0,
+  'env logs': 1,
+  devops: 'free', // the request text
+  'devops install': 'free', // the tool, add|remove and the packages
+  'repo create': 0,
+  'git push': 'free', // forwards the refspecs
+  'git fetch': 'free', // forwards the refspecs
+  'git merge-main': 0,
+  'git verify-merge': 0,
+  'git status': 1,
+  'git connect': 1,
+  'devops-approval': 0,
+  'devops-outside': 0,
+  'test-services up': 1,
+  'devops-question': 0,
+  'devops-guard': 'free', // internal hook: never refused
+  'skill-guard': 'free', // internal hook: never refused
+  'subagent-guard': 'free', // internal hook: never refused
+  'subagent-deadline': 'free', // internal hook: never refused
+  'subagent-done': 'free', // internal hook: never refused
+  'devops-done': 0,
+  'devops-not-needed': 0,
+  'devops-still-needed': 0,
+  answer: 0,
+  'consult answer': 0,
+  'consult decide': 0,
+  'consult no-answer': 0,
+  'consult clarify': 0,
+  'consult agree': 0,
+  'consult reply': 0,
+  'consult ask': 0,
+  'consult show': 1,
+  escalate: 0,
+  finalize: 0,
+  'batch done': 0,
+  'batch ask': 0,
+  'batch skip': 0,
+  'batch fail': 0,
+  'intake map': 0,
+  'intake unmapped': 0,
+  design: 0,
+  'design confirm': 0,
+  'design revise': 0,
+  investigate: 0,
+  'investigation record': 0,
+  'outbound draft': 0,
+  risk: 1,
+  'org catalogue': 0,
+  'org department': 0,
+  'org role draft': 0,
+  'org workflow draft': 0,
+  'org workflow variant': 0,
+  'org validate': 1,
+  'org submit': 1,
+  'phase list': 0,
+  'phase propose': 0,
+  'phase ready': 0,
+  'phase report': 0,
+  'phase results': 0,
+  'phase assign': 1,
+  'phase submit': 1,
+  'phase followup brief': 1,
+  'phase followup done': 1,
+  'phase followup fail': 1,
+  'prep done': 0,
+  'prep fail': 0,
+  'report brief': 0,
+  'report mail-draft': 0,
+  'report mail-draft-fail': 0,
+  'report spec-card': 0,
+  'report spec-card-fail': 0,
+  'report triage': 0,
+  'report notes': 0,
+  'report signals': 0,
+  'report floor': 0,
+  sudo: 'free', // removed: answers the same text for anything
+  'run info': 0,
+  'run status': 0,
+  'run step': 0,
+  'run service': 0,
+  'run ready': 0,
+  'run fail': 0,
+  'run logs': 1,
+  'run *': 0, // an unknown sub-command keeps its own `run <sub> does not take` error
+  'fetch-pinned': 0,
+  'maintenance containers': 0,
+  'maintenance ci-rerun': 0,
+  'maintenance vault-file': 0,
+  'maintenance benchmark': 0,
+  'maintenance benchmark-status': 1,
+  'maintenance restore-points': 0,
+  'maintenance restore': 0,
+  'repair *': 0, // the actions are the runner's: every action is `repair <action>`
+  'toolchain list': 0,
+  'toolchain ensure': 1,
+  'toolchain add': 1,
+  'toolchain remove': 1,
+  'graph query': 'free', // the words of the query
+  'graph path': 2,
+  'graph explain': 1,
+  'graph impact': 1,
+  transcript: 0,
+  'source read': 0,
+  'source attachments': 1,
+  'source attachment': 2,
+  'ceo snapshot': 0,
+  'ceo costs': 0,
+  'ceo recommend': 0,
+  'ceo owner-word': 0,
+  'ceo notify': 0,
+  'ceo review-reply': 0,
+  'ceo devops': 0,
+  'ceo delegate': 0,
+  'ceo draft-cards': 0,
+  'ceo done': 0,
+  'ceo report': 0,
+  'ceo show': 'free', // the kind and the ref words
+  'ceo search': 'free', // where and the query words
+  'ceo route': 'free', // the query words
+  'ceo act': 1,
+  'ceo desk present': 0,
+  'ceo desk waiting': 0,
+  'ceo desk decide': 0,
+  'ceo desk clarify': 0,
+  'ceo desk leave': 0,
+  'ceo task create': 0,
+  'ceo task update': 0,
+  'ceo task list': 0,
+  'ceo memory propose': 0,
+  'ceo memory confirm': 0,
+  'ceo correction record': 0,
+  'ceo job start': 0,
+  'ceo job log': 0,
+  'ceo job repeats': 0,
+  'ceo backlog add': 0,
+  'ceo backlog list': 0,
+  'ceo backlog update': 1,
+  'ceo backlog send': 1,
+  'ceo topic list': 0,
+  'ceo topic propose': 0,
+  'ceo order invoke': 1,
+  'ceo order decline': 0,
+  'ceo order done': 0,
+  'ceo diag server': 0,
+  'ceo diag workstation': 'free', // the workstation name words
+  'ceo dir add': 'free', // the path words
+  'ceo guard': 'free', // internal hook: never refused
+  'browser open': 1,
+  'browser click': 1,
+  'browser wait': 1,
+  'browser press': 1,
+  'browser fill': 'free', // the selector and the value words
+  'browser type': 'free', // the selector and the text words
+  'browser snapshot': 0,
+  'browser screenshot': 0,
+  'browser console': 0,
+  'browser status': 0,
+  'browser close': 0,
+  'backlog suggest': 0,
+  'skill show': 1,
+  'skill list': 0,
+  delegate: 'free', // the target and the task words
+  'session show': 0,
+  'session ask': 0,
+  'session answer': 0,
+  'session propose': 0,
+  'session phase': 0,
+  'session draft': 0,
+  'session validate': 0,
+  'session note add': 0,
+  'session note update': 1,
+  'session note remove': 1,
+  'session step': 1,
+  'playbook run': 1,
+  'board show': 0,
+  'board add': 0,
+  'board next': 0,
+  'board pause': 0,
+  'board converge': 0,
+  'board cast': 0,
+  'board score': 0,
+  'board minutes': 0,
+  'board disagreement add': 0,
+  outcome: 1,
+};
+
+/** The table entry of a command line: the key's command words, how many of them were used and what it takes after them. */
+export function looseWordsEntry(
+  verb: string,
+  positionals: readonly string[],
+): { command: string; used: number; takes: LooseWords } | undefined {
+  const [p0, p1] = positionals;
+  const candidates: Array<[string | undefined, number]> = [
+    [p0 !== undefined && p1 !== undefined ? `${verb} ${p0} ${p1}` : undefined, 2],
+    [p0 !== undefined ? `${verb} ${p0}` : undefined, 1],
+    [p0 !== undefined ? `${verb} *` : undefined, 1],
+    [verb, 0],
+  ];
+  for (const [key, used] of candidates) {
+    if (key === undefined || !Object.hasOwn(AOM_LOOSE_WORDS, key)) continue;
+    return {
+      command: [verb, ...positionals.slice(0, used)].join(' '),
+      used,
+      takes: AOM_LOOSE_WORDS[key] as LooseWords,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * A word too many for the command (by `AOM_LOOSE_WORDS`) is a usage error naming it and the command, before anything is
+ * sent. A command line with no entry (an unknown sub-command) is left to its handler, which refuses it with its usage.
+ */
+export function checkLooseWords(verb: string, p: Parsed): void {
+  const e = looseWordsEntry(verb, p.positionals);
+  if (!e || e.takes === 'free') return;
+  noLooseWords(p, e.command, e.used + e.takes);
+}
+
 function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): string | undefined {
   const inline = one(p, key);
   const file = one(p, `${key}-file`);
@@ -423,13 +719,13 @@ function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): s
 }
 
 /**
- * A card order given as `--<key> FIRST THEN` (the second ref is the next positional) or `--<key> FIRST,THEN`:
+ * A card order given as `--<key> FIRST THEN` or `--<key> FIRST,THEN` (`parseArgs` stores both as FIRST,THEN):
  * `first` goes before `after`.
  */
 function consultOrderOf(p: Parsed, key: string, usage: string): { first: string; after: string } | undefined {
   const v = one(p, key);
   if (v === undefined) return undefined;
-  const [first, after] = v.includes(',') ? v.split(',', 2) : [v, p.positionals[1]];
+  const [first, after] = v.split(',', 2);
   if (!first?.trim() || !after?.trim() || v === 'true') throw new UsageError(usage);
   return { first: first.trim(), after: after.trim() };
 }
@@ -1595,6 +1891,9 @@ function readCommands(text: string): string[] {
 const sleepOf = (ctx: AomContext) =>
   ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
+/** How often `aom maintenance benchmark-status --wait` asks for the run's state (each call answers at once). */
+const BENCHMARK_POLL_MS = 10_000;
+
 /** The flags of `aom ceo delegate` itself; every other flag is a param of the route's action. */
 const DELEGATE_FLAGS = new Set(['task', 'title', 'request', 'route', 'who', 'why', 'text-file']);
 
@@ -1649,7 +1948,6 @@ async function ceoDelegate(ctx: AomContext, p: Parsed): Promise<number> {
  * the DevOps summary, or after the timeout "still running" (a task watch wakes the CEO when it finishes).
  */
 async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
-  noLooseWords(p, 'ceo devops', 1);
   // checked before the request is filed: a bad --wait files nothing
   const waitMs = waitMsOf(p, { unit: 'seconds', dflt: 600, zeroOk: true });
   const text = textFlag(ctx, p, 'text', true) as string;
@@ -2253,9 +2551,8 @@ const VERBS: Record<string, Verb> = {
    * every command in the box with the shell limited to aom (the Codex CEO read box); everywhere else exit 2. Writes nothing.
    */
   file: async (ctx, p) => {
-    const [sub, target, ...extra] = p.positionals;
-    if ((sub !== 'read' && sub !== 'list') || extra.length > 0 || (sub === 'read' && !target))
-      throw new UsageError(FILE_USAGE);
+    const [sub, target] = p.positionals;
+    if ((sub !== 'read' && sub !== 'list') || (sub === 'read' && !target)) throw new UsageError(FILE_USAGE);
     if (sub === 'list' && (has(p, 'from') || has(p, 'lines'))) throw new UsageError(FILE_USAGE);
     const o =
       sub === 'read'
@@ -2556,7 +2853,7 @@ const VERBS: Record<string, Verb> = {
         'usage: aom ledger search "<query>" [--scope all|feature|decision|standing_order]',
       );
     const result = await rpc(ctx, 'ledger.search', {
-      query: p.positionals[1],
+      query: freeText(p, 1),
       scope: one(p, 'scope') ?? 'all',
     });
     const entries = (result as { entries?: LedgerMatch[] } | null)?.entries;
@@ -2573,7 +2870,6 @@ const VERBS: Record<string, Verb> = {
   },
   comment: async (ctx, p) => report(ctx, { kind: 'comment', note: textFlag(ctx, p, 'note', true) as string }),
   question: async (ctx, p) => {
-    noLooseWords(p, 'question', 0);
     const rec = one(p, 'recommend');
     const why = recommendWhy(p);
     const topic = one(p, 'topic');
@@ -2925,7 +3221,7 @@ const VERBS: Record<string, Verb> = {
       ctx.io.out(`${r.message ?? 'Done.'}\n`);
       return 0;
     }
-    const text = p.positionals[0] ?? one(p, 'text');
+    const text = freeText(p, 0) ?? one(p, 'text');
     if (!text?.trim())
       throw new UsageError(
         'usage: aom devops "<what you need from the DevOps engineer>" [--repair <action> [--to <sha>] [--path <p>]... [--lock <name>] [--ref <ref>]]',
@@ -3063,7 +3359,6 @@ const VERBS: Record<string, Verb> = {
   },
   'devops-question': async (ctx, p) => {
     const Q = SCAN_CLI_FLAGS['devops-question'].values;
-    noLooseWords(p, 'devops-question', 0);
     const text = one(p, Q.text);
     const reason = one(p, Q.reason);
     if (!text || !reason)
@@ -3222,7 +3517,6 @@ const VERBS: Record<string, Verb> = {
   },
   'devops-done': async (ctx, p) => {
     const D = SCAN_CLI_FLAGS['devops-done'].values;
-    noLooseWords(p, 'devops-done', 0);
     const summary = textFlag(ctx, p, D.summary, true) as string;
     // File form: a close line that names only files in the scratch folder is not asked about by a box shift in
     // don't-ask mode (paths, $HOME, ~ and backticks on the line are).
@@ -3313,8 +3607,6 @@ const VERBS: Record<string, Verb> = {
       if (agent && withNames.length > 0)
         throw new UsageError('name the colleagues with --with or one with --agent, not both');
       const proposeOrder = consultOrderOf(p, 'propose-order', usage);
-      // `--propose-order FIRST THEN` takes the second card as a loose word; `FIRST,THEN` does not
-      noLooseWords(p, 'consult ask', proposeOrder && !one(p, 'propose-order')?.includes(',') ? 2 : 1);
       const waitMs = waitMsOf(p, {
         unit: 'minutes',
         dflt: QUESTION_WAIT.defaultMinutes,
@@ -3482,8 +3774,6 @@ const VERBS: Record<string, Verb> = {
     const usage =
       'usage: aom run info | status | logs <service|step> [--lines N] | step --name "<n>" [--repo <r>] [--cwd <dir>] [--timeout <s>] [--env K=V]... -- <cmd...> | step --name "<n>" --wait | service --name <n> [--repo <r>] [--cwd <dir>] [--port name:default[:ENV_VAR]]... [--health <url|tcp:port|log:regex|none[:s]>] [--env-file <abs path>] [--env K=V]... [--after <svc>]... [--start-timeout <s>] [--stop-cmd "<cmd>"] -- <cmd...> | ready [--notes "<t>"] | fail --reason "<why>"   (add --env-id <id> only to name another environment)';
     if (!sub) throw new UsageError(usage);
-    // `--wait` is a switch here; the command after `--` is not a loose word
-    noLooseWords(p, `run ${sub}`, sub === 'logs' ? 2 : 1);
     const cmd = p.flags.get(RUN_CMD_FLAG);
     const base: Record<string, unknown> = one(p, 'env-id') ? { env: one(p, 'env-id') } : {};
     const kv = (list: string[]): Record<string, string> => {
@@ -3559,7 +3849,7 @@ const VERBS: Record<string, Verb> = {
     const usage =
       'usage: aom fetch-pinned --url <https file URL> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file name>] [--checksums-sig <URL> [--key <name|fingerprint>]] | --mirror <the same file on a second host>) [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]';
     const url = one(p, 'url');
-    if (!url || p.positionals.length > 0) throw new UsageError(usage);
+    if (!url) throw new UsageError(usage);
     const num = (key: string, scale: number): number | undefined => {
       const v = one(p, key);
       if (v === undefined) return undefined;
@@ -3645,12 +3935,19 @@ const VERBS: Record<string, Verb> = {
         ...(has(p, 'dry-run') ? { dryRun: true } : {}),
       });
     } else if (sub === 'benchmark-status' && p.positionals[1]) {
-      noLooseWords(p, 'maintenance benchmark-status', 2);
+      const runId = p.positionals[1];
       const waitMs = waitMsOf(p, { unit: 'minutes', max: 30, zeroOk: true });
-      r = await rpc(ctx, 'maintenance.benchmark.status', {
-        runId: p.positionals[1],
-        ...(waitMs !== undefined ? { wait: waitMs / 60_000 } : {}),
-      });
+      const now = ctx.now ?? Date.now;
+      const until = now() + (waitMs ?? 0);
+      // short calls only: a status that waits inside one call outlasts the 300 s header limit of the loopback fallback
+      for (;;) {
+        r = await rpc(ctx, 'maintenance.benchmark.status', { runId });
+        const left = until - now();
+        // the run is over only when its end steps (copy, scan) ran too: `ended: false` while they still run
+        const s = r as { state?: string; ended?: boolean } | null;
+        if ((s?.state !== 'running' && s?.ended !== false) || left <= 0) break;
+        await sleepOf(ctx)(Math.min(BENCHMARK_POLL_MS, left));
+      }
     } else if (sub === 'restore-points') r = await rpc(ctx, 'maintenance.restore.list');
     else if (sub === 'restore' && one(p, 'folder'))
       r = await rpc(ctx, 'maintenance.restore', {
@@ -3669,7 +3966,6 @@ const VERBS: Record<string, Verb> = {
     const R = SCAN_CLI_FLAGS.repair;
     const action = p.positionals[0];
     if (!action) throw new UsageError(REPAIR_USAGE);
-    noLooseWords(p, `repair ${action}`, 1);
     if (action === 'status') {
       const id = one(p, R.values.id);
       if (!id) throw new UsageError(REPAIR_USAGE);
@@ -4213,6 +4509,9 @@ export const USAGE = `usage: aom <verb> [options]
   run info | status | logs <svc> | step --name <n> -- <cmd> | service --name <n> --port http:5000:ENV_VAR --health <url> -- <cmd> | ready | fail --reason <t>   DevOps engineer of a "run this branch" request: the runner starts and supervises the services (see your instructions)
 `;
 
+/** Every verb `runAom` dispatches (each needs its `AOM_LOOSE_WORDS` entries). */
+export const AOM_VERBS: readonly string[] = Object.keys(VERBS);
+
 /** Runs the CLI; returns the exit code (0 ok, 1 error or rejected report, 2 not available). */
 export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
   const [verb, ...rest] = argv;
@@ -4226,7 +4525,9 @@ export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
     return 2;
   }
   try {
-    return await handler(ctx, parseArgs(rest, verb));
+    const parsed = parseArgs(rest, verb);
+    checkLooseWords(verb, parsed);
+    return await handler(ctx, parsed);
   } catch (err) {
     if (err instanceof NotAvailable) {
       ctx.io.err(`aom ${verb}: ${err.message}\n`);

@@ -628,7 +628,7 @@ export function renderDevopsPrompt(
       : devops.run
         ? 'This is a run request: bring the environment up with `aom run` as described above, then report with `aom devops-done`.'
         : devops.hygiene
-          ? 'This is a repository hygiene request. Run `aom hygiene run`: it fetches, commits uncommitted changes to the confirmed working branch, pulls, pushes and deletes merged agent branches in the repositories above, tells you what it could not resolve and ends the request. Do not run the git commands yourself, and never commit or push to a repository whose working branch is not confirmed: the command already refuses and asks the manager.'
+          ? 'This is a repository hygiene request. The runner does the tidy-up on its own (a fixed routine with its own approval on this computer), so there is nothing for you to run: do not run git commands for it, and end the request with `aom devops-done --summary "<what you saw>"`.'
           : 'Do the request within your granted access, then report with `aom devops-done` or `aom devops-approval` (approval) / `aom devops-question` (a question).',
   );
   // One notice for every ORG TEXT block, right after the request's head.
