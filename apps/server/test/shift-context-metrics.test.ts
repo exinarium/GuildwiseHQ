@@ -14,6 +14,12 @@ let r: FakeRunner;
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_PROJECT_GRAPHS: 'true', AOM_FIRST_RUN_HIRE_CAP: 'false' } });
   r = await w.connectRunner();
+  // connectRunner returns at welcome; the server creates the project's local vault later, in the runner's reconcile
+  await until(
+    async () => (await q('SELECT 1 FROM vaults WHERE project_id=$1', [w.projectId])).length === 1,
+    4000,
+    'project vault',
+  );
   await w.hire('Ben', 'builder', 'junior', { capacity: 4 });
 });
 afterAll(async () => {
@@ -60,11 +66,13 @@ describe('the holdout (design section 11)', () => {
 
   it('the scope a shift gets says off for a holdout card, and a project without an index gets no scope at all', async () => {
     const probe = Array.from({ length: 50 }, () => randomUUID()).find(graphHoldout) as string;
-    expect(await graphScopeFor(ctx(), w.projectId, probe)).toMatchObject({
-      arm: 'off',
+    const [vault] = await q('SELECT id FROM vaults WHERE project_id=$1', [w.projectId]);
+    expect(await graphScopeFor(ctx(), w.projectId, probe)).toEqual({
+      vaultId: vault.id,
       folder: 'projects/toy',
+      arm: 'off',
     });
-    await q('DELETE FROM project_graphs');
+    await q('DELETE FROM project_graphs WHERE project_id=$1', [w.projectId]);
     expect(await graphScopeFor(ctx(), w.projectId, probe)).toBeUndefined();
     await indexNow();
   });
