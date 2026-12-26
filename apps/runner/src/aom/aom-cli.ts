@@ -96,7 +96,14 @@ import {
   SHIFT_ENV_POINTER,
   type ShiftEnvAttempt,
 } from '../session/shift-credential.ts';
-import { FILE_READ_MAX_LINES, FILE_ROOTS_UNAVAILABLE, FILE_USAGE, listDir, readWindow } from './file-read.ts';
+import {
+  FILE_READ_MAX_LINES,
+  FILE_ROOTS_UNAVAILABLE,
+  FILE_USAGE,
+  listDir,
+  nameRefusal,
+  readWindow,
+} from './file-read.ts';
 
 /** The parameters of a named repair from the command line (`--to`, `--lock`, `--ref`, `--id`, `--path`...). */
 function repairParamsOf(p: Parsed): Record<string, unknown> {
@@ -722,6 +729,49 @@ function textFlag(ctx: AomContext, p: Parsed, key: string, required: boolean): s
   if (required && (text === undefined || !text.trim()))
     throw new UsageError(`--${key} "<text>" or --${key}-file <path> is required`);
   return text;
+}
+
+/** `--<name>-file` -> `<name>`; undefined for any other flag (and for a bare `--file`, which is not a text flag). */
+const fileFlagBase = (k: string): string | undefined =>
+  k.endsWith('-file') && k.length > '-file'.length ? k.slice(0, -'-file'.length) : undefined;
+
+/** Standard input can be read once: two `--<name>-file -` in one command are a usage error, before anything is read. */
+function oneStdinFile(p: Parsed): void {
+  const stdin = [...p.flags].filter(([k, v]) => fileFlagBase(k) !== undefined && v.at(-1) === '-');
+  if (stdin.length > 1) throw new UsageError('only one --<name>-file can read standard input (-)');
+}
+
+/**
+ * `--reason-file <path|->`: the reason is read through textFlag, the same reader and rules as `--reason`, and the command
+ * goes on as if `--reason` had been given. Returns a new Parsed; the one given to the verb is not changed.
+ */
+function withReasonFile(ctx: AomContext, p: Parsed): Parsed {
+  if (!has(p, 'reason-file')) return p;
+  const reason = textFlag(ctx, p, 'reason', false) as string;
+  const flags = new Map(p.flags);
+  flags.delete('reason-file');
+  flags.set('reason', [reason]);
+  return { flags, positionals: p.positionals };
+}
+
+/**
+ * The params of an action (`ceo act`, `ceo recommend --action`): every flag that is not in `skip` is a param, and
+ * `--<param>-file <path|->` reads that param from a file through textFlag, exactly as written (no trim; the server's own
+ * limits apply to both forms). A `-file` flag whose base is in `skip` (a control flag such as `--key-file`) is a usage
+ * error. No action has a parameter named `...File`, so this cannot take a param from a file by mistake.
+ */
+function ceoActionParams(ctx: AomContext, p: Parsed, skip: Set<string>): Record<string, unknown> {
+  const fileKeys = [...p.flags.keys()].filter((k) => fileFlagBase(k) !== undefined);
+  for (const k of fileKeys) {
+    const base = fileFlagBase(k) as string;
+    if (skip.has(base)) throw new UsageError(`--${k} is not a parameter of this action`);
+  }
+  const out = ceoParams(p, new Set([...skip, ...fileKeys]));
+  for (const k of fileKeys) {
+    const base = fileFlagBase(k) as string;
+    out[camel(base)] = textFlag(ctx, p, base, false);
+  }
+  return out;
 }
 
 /**
@@ -1830,6 +1880,8 @@ async function browserVerb(ctx: AomContext, p: Parsed): Promise<number> {
 
 const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation|decision|ci <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
        aom ceo act <action> [--<param> <value>]... --reason "<why>" --confidence 0.0-1.0 [--evidence ledger:<id>|memory:<id>|signal:<id>|hr:<id>]... [--dry-run] [--key <k>]
+       aom ceo act <action> [--<param> <value>]... [--<param>-file <path>]... [--reason-file <path>] --confidence 0.0-1.0 ...   (any text param from a file, sent exactly as written: --text-file, --note-file, --question-file, ...; - reads standard input; write a long text or one with shell examples to your scratch folder first)
+       e.g. aom ceo act intake --project KEY --text-file <scratch>/item.md --reason-file <scratch>/why.md --confidence 0.8
        aom ceo act move-workstation --agent <name|id> --to <workstation>  |  act move-agents-off --from <workstation> --to <workstation>   (+ --reason "..." --confidence ...)
        aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)
        aom ceo recommend --item <desk id> [--option <o1>|--text "..."] --reason "..." --confidence 0.0-1.0  |  --action <name> [--<param> <value>]... --reason "..." --confidence ...
@@ -2142,7 +2194,10 @@ async function backlogVerb(ctx: AomContext, p: Parsed): Promise<number> {
 }
 
 /** `aom ceo ...`: the CEO agent's management verbs. The server decides what the CEO may do; a refusal is a normal answer. */
-async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
+async function ceoVerb(ctx: AomContext, input: Parsed): Promise<number> {
+  // `--reason-file` is resolved once here, so every verb below takes `--reason-file` wherever it takes `--reason`
+  oneStdinFile(input);
+  const p = withReasonFile(ctx, input);
   const sub = p.positionals[0];
   const args = p.positionals.slice(1);
   switch (sub) {
@@ -2215,7 +2270,7 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       const r = (await rpc(ctx, 'ceo', {
         op: 'act',
         action,
-        params: ceoParams(p, CEO_CONTROL_FLAGS),
+        params: ceoActionParams(ctx, p, CEO_CONTROL_FLAGS),
         ...ceoReasoned(p),
         ...(one(p, 'key') ? { key: one(p, 'key') } : {}),
         dryRun: has(p, 'dry-run'),
@@ -2227,11 +2282,12 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       const item = one(p, 'item');
       const base = { op: 'recommend', ...ceoReasoned(p), ...(one(p, 'key') ? { key: one(p, 'key') } : {}) };
       if (item) {
+        const text = textFlag(ctx, p, 'text', false);
         const r = await rpc(ctx, 'ceo', {
           ...base,
           item,
           ...(one(p, 'option') ? { option: one(p, 'option') } : {}),
-          ...(one(p, 'text') ? { text: one(p, 'text') } : {}),
+          ...(text ? { text } : {}),
         });
         ceoPrint(ctx, p, r);
         return (r as { status?: string }).status === 'refused' ? 1 : 0;
@@ -2241,7 +2297,7 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       const r = await rpc(ctx, 'ceo', {
         ...base,
         action,
-        params: ceoParams(p, new Set([...CEO_CONTROL_FLAGS, 'action'])),
+        params: ceoActionParams(ctx, p, new Set([...CEO_CONTROL_FLAGS, 'action'])),
       });
       ceoPrint(ctx, p, r);
       return (r as { status?: string }).status === 'refused' ? 1 : 0;
@@ -4785,7 +4841,8 @@ export function ipcFetch(env: Record<string, string | undefined>, base: typeof f
  * `--file`, `--text-file`, `--content-file` and the like read a file for the agent, but `aom` runs outside the agent's sandbox:
  * without a limit an agent could have it read `~/.ssh/id_rsa` or a runtime's auth file and post the text into a session
  * document. A path is read only when its real location (symbolic links followed) is under the shift's worktree
- * (`AOM_WORKDIR`), the agent's scratch folder (`AOM_SCRATCH`) or its temporary folder (`TMPDIR`). `-` is standard input.
+ * (`AOM_WORKDIR`), the session's scratch folder (`AOM_SCRATCH`) or its temporary folder (`TMPDIR`), and its name is not a
+ * secret one (`nameRefusal`: `.env`, keys, certificates, sign-in folders). `-` is standard input.
  */
 export function confinedReader(
   env: Record<string, string | undefined>,
@@ -4806,16 +4863,21 @@ export function confinedReader(
   const roots = (named.length ? named : [cwd]).map((r) => real(r)).filter((r): r is string => !!r);
   return (p) => {
     if (p === '-') return readFileSync(0, 'utf8');
-    const abs = real(resolvePath(cwd, p));
-    if (!abs) return readFileSync(resolvePath(cwd, p), 'utf8'); // not there: the usual error
-    const inside = roots.some((r) => {
+    const lexical = resolvePath(cwd, p);
+    const abs = real(lexical);
+    if (!abs) return readFileSync(lexical, 'utf8'); // not there: the usual error
+    const within = roots.find((r) => {
       const rel = relative(r, abs);
       return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
     });
-    if (!inside)
+    if (!within)
       throw new Error(
         `${p} is outside this shift's working folder and temporary folder; copy it there first (files elsewhere are not read)`,
       );
+    // a secret file name (.env, keys, certificates, sign-in folders) is refused the same way for every --<name>-file flag,
+    // checked on the real location and on the name given (a link named like a secret, or a secret behind a harmless name)
+    const refusal = nameRefusal(abs, within, p) ?? (lexical !== abs ? nameRefusal(lexical, within, p) : null);
+    if (refusal) throw new Error(refusal);
     return readFileSync(abs, 'utf8');
   };
 }

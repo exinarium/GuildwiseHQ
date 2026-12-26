@@ -349,4 +349,26 @@ describe('files `aom` reads for the agent', () => {
     expect(() => read(join(work, '..', 'home', '.ssh', 'id_rsa'))).toThrow(/outside/);
     expect(() => read('/etc/passwd')).toThrow(/outside/);
   });
+
+  it('refuses a secret file name inside the allowed folders, for every --<name>-file flag (the same reader)', () => {
+    const root = tmp('aom-read-secret-');
+    const work = join(root, 'work');
+    const scratch = join(root, 'scratch');
+    for (const d of [work, scratch, join(root, 'tmp')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(scratch, '.env'), 'TOKEN=1');
+    writeFileSync(join(scratch, 'prod.env'), 'TOKEN=2');
+    writeFileSync(join(scratch, 'item.md'), 'an item text');
+    // a link named like a note that points at a secret, and a secret name that points at a harmless file
+    symlinkSync(join(scratch, '.env'), join(scratch, 'notes.md'));
+    symlinkSync(join(scratch, 'item.md'), join(scratch, 'key.pem'));
+    const env = { AOM_WORKDIR: work, AOM_SCRATCH: scratch, TMPDIR: join(root, 'tmp') };
+    const read = confinedReader(env, work);
+    expect(read(join(scratch, 'item.md'))).toBe('an item text');
+    expect(() => read(join(scratch, '.env'))).toThrow(/secret file/);
+    expect(() => read(join(scratch, 'prod.env'))).toThrow(/secret file/);
+    expect(() => read(join(scratch, 'notes.md'))).toThrow(/secret file/);
+    expect(() => read(join(scratch, 'key.pem'))).toThrow(/secret file/);
+    // a missing file keeps the usual error (nothing is sent by the caller)
+    expect(() => read(join(scratch, 'missing.md'))).toThrow(/ENOENT/);
+  });
 });
