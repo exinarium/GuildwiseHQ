@@ -1760,7 +1760,11 @@ export class Runner {
         appTokens: this.appTokenSource,
       });
     this.restartAfterReply = new RestartAfterReply({
-      replyAcked: (frame) => !frame || !this.outbox.has(frame),
+      replyAcked: (frame) => {
+        if (!frame) return true;
+        const s = this.outbox.lookup(frame);
+        return s === 'unreadable' ? 'unknown' : s === 'gone';
+      },
       isIdle: () => this.isIdle(),
       restart: () => opts.requestRestart?.(),
       log: this.log,
@@ -2901,6 +2905,8 @@ export class Runner {
   }
 
   async stop(): Promise<void> {
+    // First: a restart asked for before the stop must never be carried out after it.
+    this.restartAfterReply.stop();
     for (const t of this.timers) clearInterval(t);
     this.preflight.stop();
     this.approvals.stop();
