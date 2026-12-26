@@ -263,3 +263,58 @@ describe("GWP-750: Ada's notes: a command in an array subscript", () => {
   refused(forms);
   allowed(['x=a[$i]', 'x=a[0]', 'x=a[i]', "printf -v 'a[0]' %s 1", "read 'a[i]'", ': ${x:=a[0]}']);
 });
+
+describe("GWP-750: Ada's review notes", () => {
+  // 1. a here-string or quoted heredoc bash does not expand: read or mapfile can cut the `${` off `${a[$(cmd)]}`
+  describe('a literal here-string or quoted heredoc that starts with ${a[ and a command', () => {
+    const text = "'${a[$(ssh h)]}'";
+    refusedEverywhere([
+      `{ read -n 2 z; read q; } <<< ${text}; (( q ))`,
+      `{ IFS='{' read z q; } <<< ${text}; (( q ))`,
+      `{ read -d '{' z; read q; } <<< ${text}; (( q ))`,
+      `{ mapfile -d '{' m; q=\${m[1]}; } <<< ${text}; (( q ))`,
+    ]);
+    refused([
+      `read -n 2 z <<< ${text}`,
+      `while read -n 2 z; do :; done <<< ${text}`,
+      "{ read -n 2 z; read q; } <<'EOF'\n${a[$(id)]}\nEOF",
+    ]);
+    allowed(["read x <<< '${a[1]}'", "read x <<'EOF'\nhello ${HOME}\nEOF", 'read q <<< "${a[$i]}"']);
+  });
+
+  // 2. bash 5.3's `${ cmd; }` and `${| cmd; }` in an argument a function reads as a number
+  describe('a current-shell command substitution in a subscript of a function argument', () => {
+    refused([
+      "f() { [[ $1 -eq 0 ]]; }; f 'a[${ ssh h; }]'",
+      "f() { [[ $1 -eq 0 ]]; }; f 'a[${| ssh h; }]'",
+      "f() { [[ $1 -eq 0 ]]; }; f 'a[$(ssh h)]'",
+      "f() { [[ $1 -eq 0 ]]; }; f 'a[`ssh h`]'",
+      "f 'a[${ id; }]'",
+    ]);
+    allowed(["f() { [[ $1 -eq 0 ]]; }; f 'a[1]'", 'f() { echo "$1"; }; f \'${HOME}\'']);
+  });
+
+  // 3. a name operand bash brace-expands into several names
+  describe('a brace expansion among the name operands', () => {
+    refusedEverywhere([
+      "read {a,GIT_EXEC_PATH} <<< 'x /tmp/x'; export GIT_EXEC_PATH; git status",
+      'printf -v {a,GIT_EXEC_PATH} %s /tmp/x; export GIT_EXEC_PATH; git status',
+      'unset {a,GIT_CONFIG_COUNT}; git status',
+    ]);
+    refused([
+      "read -r {a,PAGER} <<< 'x ssh'; export PAGER; git log",
+      'read GIT_{EXEC_PATH,x} <<< /tmp/x; git status',
+      'mapfile {a,GIT_EXEC_PATH} < f; git status',
+      'unset GIT_CONFIG_KEY_{0..2}; git status',
+      'unset GIT_CONFIG_{COUNT,x}; git status',
+      'local {a,GIT_CONFIG_COUNT}',
+    ]);
+    allowed([
+      "read {a,b} <<< 'x y'",
+      "read a b <<< 'x y'",
+      'unset {a,b}',
+      "unset 'x{' y",
+      'printf -v {a,b} %s 1',
+    ]);
+  });
+});

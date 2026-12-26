@@ -3392,10 +3392,12 @@ function codeAssign(w: string, dyn: boolean): GuardVerdict | null {
  * `a[b[$(cmd)]]`). bash evaluates a variable's value as arithmetic wherever it is used as a number and expands such a
  * subscript, which runs the command. A name right after `${`, `${!` or `${#` is skipped: as a value bash stops at its
  * `$`; as an expansion it is the element, not the text. An unterminated subscript with a command counts (fail closed).
+ * GWP-750: `skipExpansionName` false for text bash never expands (a here-string without an expansion, a quoted heredoc
+ * body): `read -n 2 z; read q` takes `a[$(cmd)]}` out of `${a[$(cmd)]}`, so that name counts too.
  */
-function subscriptRunsCode(text: string): boolean {
+function subscriptRunsCode(text: string, skipExpansionName = true): boolean {
   for (const m of text.matchAll(/[A-Za-z_]\w*\[/g)) {
-    if (/\$\{[!#]?$/.test(text.slice(0, m.index))) continue;
+    if (skipExpansionName && /\$\{[!#]?$/.test(text.slice(0, m.index))) continue;
     let depth = 1;
     for (let j = m.index + m[0].length; j < text.length && depth > 0; j++) {
       const ch = text[j];
@@ -3429,6 +3431,15 @@ function currentShellSubAt(t: string, i: number): CurrentShellSub | null {
   const c = t[j];
   if (c === '|') return '${| cmd; }';
   return c === ' ' || c === '\t' || c === '\n' ? '${ cmd; }' : null;
+}
+
+/** GWP-750: the first bash 5.3 command substitution in the current shell anywhere in `t`, or null. */
+function currentShellSubIn(t: string): CurrentShellSub | null {
+  for (let i = t.indexOf('$'); i >= 0; i = t.indexOf('$', i + 1)) {
+    const form = currentShellSubAt(t, i);
+    if (form !== null) return form;
+  }
+  return null;
 }
 
 /** GWP-737: bash 5.3 runs the command inside `${ cmd; }` / `${| cmd; }`; the guard does not read it. */
@@ -3534,11 +3545,17 @@ function subscriptAssign(w: string): GuardVerdict | null {
  * drops every backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`) and joins a line that ends in a
  * backslash with the next one (`a[$\<newline>(id)]` is stored as `a[$(id)]`), so the text is also read without them;
  * dropping a backslash or a backslash-newline only adds matches. A heredoc body is also judged as command lines, but a
- * line with several fields (`0 a[$\(cmd\)]` for `read n y`) passes there as data.
+ * line with several fields (`0 a[$\(cmd\)]` for `read n y`) passes there as data. GWP-750: text bash does not expand
+ * (a here-string without an expansion, a quoted heredoc body) is read whole: `read -n 2`, `read -d '{'`, `IFS='{'` or
+ * `mapfile -d '{'` cut the `${` off `${a[$(cmd)]}`.
  */
 const subscriptHerestring = (seg: MaybeShellSegment): boolean =>
-  [...(seg.herestrings ?? []).map((h) => h.text), ...(seg.heredocs ?? []).map((h) => h.body)].some(
-    (t) => subscriptRunsCode(t) || subscriptRunsCode(t.replace(/\\\n?/g, '')),
+  [
+    ...(seg.herestrings ?? []).map((h) => ({ text: h.text, literal: !h.dyn })),
+    ...(seg.heredocs ?? []).map((h) => ({ text: h.body, literal: h.quoted })),
+  ].some(
+    ({ text, literal }) =>
+      subscriptRunsCode(text, !literal) || subscriptRunsCode(text.replace(/\\\n?/g, ''), !literal),
   );
 
 /**
@@ -3586,7 +3603,7 @@ function stringCommandVerdict(
       return stringCommand(`A \`${cmd}\` loop over \`${args[0]}\``);
     // GWP-732: `for v in 'a[$(cmd)]'`: each value is assigned to the loop variable
     const at = args.indexOf('in');
-    if (at >= 0 && args.slice(at + 1).some(subscriptRunsCode))
+    if (at >= 0 && args.slice(at + 1).some((a) => subscriptRunsCode(a)))
       return subscriptCode(`A \`${cmd}\` loop setting \`${args[0]}\``);
   }
   // GWP-683: `getopts OPTS BASH_ENV`, `let BASH_ENV=...` (only for these two names)
@@ -6492,6 +6509,69 @@ function protectedNameIn(text: string): string | null {
   return null;
 }
 
+/** GWP-750: at most this many words from one brace expansion; more is not read (fail closed). */
+const MAX_BRACE_WORDS = 1024;
+
+/**
+ * GWP-750: the words bash makes of a quote-removed name operand by brace expansion (`{a,GIT_EXEC_PATH}`,
+ * `GIT_CONFIG_KEY_{0..3}`, nested), leftmost first like bash. Quotes are not read here: the caller asks `braceExpands`
+ * on the word as written first, and a quoted brace only adds words that are no variable name. Null when there are more
+ * than `MAX_BRACE_WORDS` words.
+ */
+function braceWords(w: string): string[] | null {
+  const out: string[] = [];
+  const expand = (s: string): boolean => {
+    for (let i = s.indexOf('{'); i >= 0; i = s.indexOf('{', i + 1)) {
+      if (s[i - 1] === '$') continue;
+      let depth = 0;
+      let close = -1;
+      const commas: number[] = [];
+      for (let j = i; j < s.length; j++) {
+        if (s[j] === '\\') j++;
+        else if (s[j] === '{') depth++;
+        else if (s[j] === '}' && --depth === 0) {
+          close = j;
+          break;
+        } else if (s[j] === ',' && depth === 1) commas.push(j);
+      }
+      if (close < 0) continue; // an unmatched `{` is plain text
+      const body = s.slice(i + 1, close);
+      const alts =
+        commas.length > 0
+          ? [i, ...commas].map((at, n) => s.slice(at + 1, n < commas.length ? commas[n] : close))
+          : braceSequence(body);
+      if (alts === null) continue;
+      const pre = s.slice(0, i);
+      const post = s.slice(close + 1);
+      for (const a of alts) if (!expand(pre + a + post)) return false;
+      return true;
+    }
+    out.push(s);
+    return out.length <= MAX_BRACE_WORDS;
+  };
+  return expand(w) ? out : null;
+}
+
+/** GWP-750: the words of a `{x..y[..step]}` body (numbers, zero-padded like bash, or single letters); null if none. */
+function braceSequence(body: string): string[] | null {
+  const num = /^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$/.exec(body);
+  const chr = /^([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?\d+))?$/.exec(body);
+  const m = num ?? chr;
+  if (!m) return null;
+  const from = num ? Number(m[1]) : (m[1] as string).charCodeAt(0);
+  const to = num ? Number(m[2]) : (m[2] as string).charCodeAt(0);
+  const step = Math.abs(Number(m[3] ?? 1)) || 1;
+  const [a, b] = [m[1] as string, m[2] as string];
+  const pad = num && (/^-?0\d/.test(a) || /^-?0\d/.test(b)) ? Math.max(a.length, b.length) : 0;
+  const words: string[] = [];
+  for (let v = from; from <= to ? v <= to : v >= to; v += from <= to ? step : -step) {
+    if (!num) words.push(String.fromCharCode(v));
+    else words.push((v < 0 ? '-' : '') + String(Math.abs(v)).padStart(pad - (v < 0 ? 1 : 0), '0'));
+    if (words.length > MAX_BRACE_WORDS) break;
+  }
+  return words;
+}
+
 /**
  * GWP-723: a word as written (quotes kept) that bash makes into several words by brace expansion before the command
  * reads them (`let GIT_CONFIG_COUNT{,' =0'}` runs `let GIT_CONFIG_COUNT 'GIT_CONFIG_COUNT =0'`): an unquoted `{` that is
@@ -6989,9 +7069,16 @@ function gitSessionUnset(words: readonly string[]): GuardVerdict | null {
     a.includes('$')
       ? [...a.matchAll(/[A-Za-z_]\w*/g)].flatMap((m) => m[0].split('').map((_, s) => m[0].slice(s)))
       : [];
+  // GWP-750: `unset {a,GIT_CONFIG_COUNT}`: every name the brace expansion makes; a bare name among them (no `=`) is
+  // one `local` hides too. A word with more words than the guard reads counts as a session variable (fail closed).
+  const braced = args.flatMap((a) => (a.includes('{') ? (braceWords(a) ?? [a]) : []));
+  const bareBraced = braced.filter((n) => !n.includes('='));
+  const overflow = args.find((a) => a.includes('{') && braceWords(a) === null);
   const names = args
     .flatMap((a) => [a.replace(/[=+[{][\s\S]*$/, ''), ...glued(a)])
-    .filter((n) => GIT_SESSION_VARS.test(n));
+    .concat(braced.map((n) => n.replace(/[=+[][\s\S]*$/, '')))
+    .filter((n) => GIT_SESSION_VARS.test(n))
+    .concat(overflow === undefined ? [] : [overflow]);
   if (names.length === 0) return null;
   const opts = args.filter((a) => /^[-+]/.test(a));
   const drops =
@@ -7001,7 +7088,9 @@ function gitSessionUnset(words: readonly string[]): GuardVerdict | null {
     (/^(declare|typeset)$/.test(cmd) && opts.some((o) => /^\+[a-z]*x/.test(o)));
   if (!drops) return null;
   // `local X=1` is an assignment, judged by the assignment rules; a bare `local X` hides the session's value
-  const name = names.find((n) => cmd !== 'local' || args.includes(n));
+  const name = names.find(
+    (n) => cmd !== 'local' || args.includes(n) || bareBraced.includes(n) || n === overflow,
+  );
   return name === undefined ? null : gitSessionDropped(name, `\`${cmd}\` of`);
 }
 
@@ -7268,6 +7357,16 @@ function varWriterRefusal(
   for (const t of targets) {
     if (t.dyn) {
       if (t.raw === null) return dynNameRefusal(t.target);
+      // `read {a,GIT_EXEC_PATH}`: bash makes two names of the word and sets both
+      if (braceExpands(t.raw)) {
+        const names = braceWords(t.target);
+        if (names === null) return dynNameRefusal(t.raw);
+        for (const name of names) {
+          if (!VAR_NAME.test(name)) continue;
+          const v = varWriteRefusal(name, null, c, seg, 'An array subscript');
+          if (v) return v;
+        }
+      }
       const r = resolveCommandWord(t.raw, false, c);
       if (r.unknown) return dynNameRefusal(t.raw);
       for (const name of r.cands.flat()) {
@@ -7878,6 +7977,10 @@ function generalVerdict(seg: MaybeShellSegment, k: number, words: string[], c: C
   if ((c.argDepth ?? 0) >= MAX_ARG_DEPTH) return tooManyArgs(prog, c);
   for (const t of texts) {
     if (!spendArg(c)) return tooManyArgs(prog, c);
+    // GWP-750: `f 'a[${ cmd; }]'`: a function that reads its argument as a number runs the command; the text as a
+    // command line reads as a name it cannot resolve, which does not count, so the form is refused here
+    const form = currentShellSubIn(t);
+    if (form !== null) return launched(prog, t, currentShellSubRefusal(form));
     const v = judgeLine(t, { ...childShell(c), argDepth: (c.argDepth ?? 0) + 1 });
     if (c.argBudget?.exceeded && v.decision === 'refused') return v;
     if (counts(v)) return launched(prog, t, v);
