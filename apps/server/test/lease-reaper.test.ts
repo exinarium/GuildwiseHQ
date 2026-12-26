@@ -20,9 +20,8 @@ const reaper = () => w.t.app.ctx.services.reaper;
 const leaseRenewed = (shiftId: string) =>
   until(
     async () => {
-      const card = (
-        await q('SELECT lease_expires_at FROM cards WHERE claim_shift_id=$1 AND claim_id IS NOT NULL', [shiftId])
-      )[0];
+      const sql = 'SELECT lease_expires_at FROM cards WHERE claim_shift_id=$1 AND claim_id IS NOT NULL';
+      const card = (await q(sql, [shiftId]))[0];
       return !!card && new Date(card.lease_expires_at).getTime() > w.t.clock.now().getTime() + 59 * 60_000;
     },
     5000,
