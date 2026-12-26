@@ -165,6 +165,15 @@ const REFUSED: string[] = [
   'let ++GIT_CONFIG_{COUNT,X}',
   'let GIT_CONFIG_COUNT*',
   'N=GIT_CONFIG_COUNT; let ${N}{,=0}',
+  // a brace expansion whose items hold a quoted or escaped space, a quoted `}`, a `${ }` or a `$( )`: still several words
+  "let GIT_CONFIG_COUNT{,' =0'}",
+  'let GIT_CONFIG_COUNT{,\\ =0}',
+  'let GIT_CONFIG_COUNT{,=\\ 0}',
+  'let GIT_CONFIG_COUNT{,"= 0"}',
+  "let GIT_CONFIG_COUNT{'}',=0}",
+  'let GIT_CONFIG_COUNT{${X},=0}',
+  'let GIT_CONFIG_COUNT{${X:- a},=0}',
+  'let GIT_CONFIG_COUNT{$(echo a),=0}',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -368,6 +377,10 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'let i=i*2',
     'let a[0]=1',
     'let "x = GIT_CONFIG_COUNT * 2"',
+    // a `${ }` in an unquoted argument with a pattern character is not a brace expansion
+    'let n=${#arr[@]}',
+    'let x=${count}*2',
+    'let n=${#arr[@]}-1 i=${i}+1',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

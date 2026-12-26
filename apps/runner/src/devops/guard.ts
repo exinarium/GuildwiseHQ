@@ -5442,15 +5442,15 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
     // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`); on its own, and joined with the
     // words a `${ }` may take in (`let ${X:- GIT_CONFIG_COUNT|=8 }`)
     for (let k = 0; k < args.length; k++) {
-      // an unquoted argument bash expands into other words first: brace expansion (`GIT_CONFIG_COUNT{,=0}` is two
-      // arguments, the second a write) or a pattern a file name may match (`GIT_CONFIG_COUNT*`); the guard cannot tell
-      // the words, so a protected name in it counts as written, and a brace as a target it cannot read
-      const at = seg.words.length - args.length + k;
-      if (seg.glob?.[at]) {
-        const hit = (args[k] as string).includes('{') ? '$' : protectedNameIn(args[k] as string);
-        if (hit !== null) return gitSessionArith(hit, '`let`');
-      }
       const [w, last] = braceJoined(args, k);
+      // an unquoted argument bash expands into other words first; the guard cannot tell the words: a brace expansion
+      // (`GIT_CONFIG_COUNT{,=0}` is two arguments, the second a write) counts as a target it cannot read, a pattern a
+      // file name may match (`GIT_CONFIG_COUNT*`) as a write to the protected name in it
+      const at = seg.words.length - args.length + k;
+      const raws = seg.rawWords?.slice(at, at + last - k + 1) ?? [];
+      const raw = raws.length === last - k + 1 ? raws.join(' ') : w;
+      const expanded = braceExpands(raw) ? '$' : seg.glob?.[at] ? protectedNameIn(args[k] as string) : null;
+      if (expanded !== null) return gitSessionArith(expanded, '`let`');
       const name =
         arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
       if (name !== null) return gitSessionArith(name, '`let`');
@@ -5504,6 +5504,55 @@ function protectedNameIn(text: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * GWP-723: a word as written (quotes kept) that bash makes into several words by brace expansion before the command
+ * reads them (`let GIT_CONFIG_COUNT{,' =0'}` runs `let GIT_CONFIG_COUNT 'GIT_CONFIG_COUNT =0'`): an unquoted `{` that is
+ * not the `{` of a `${`, then an unquoted `,` or `..`, then an unquoted `}`. Quoted and escaped text neither counts nor
+ * cancels it (the lexer's brace mark of a word misses `{,' =0'}`, `{,\ =0}` and `{${X},=0}`), and the commands of `$( )`,
+ * `<( )`, `>( )` and backticks are skipped (they are judged on their own). A superset, so it fails closed: the braces are
+ * not paired, a `{` inside a `${ }` counts too, and text it cannot read to its end counts as a brace expansion.
+ */
+function braceExpands(raw: string): boolean {
+  // the index of the `)` of a substitution whose `(` is at `open`, -1 when the guard cannot read it to its end
+  const subEnd = (open: number): number => {
+    const inner = lexShell(raw, open + 1, true, false, 1);
+    return inner.error || inner.end >= raw.length ? -1 : inner.end;
+  };
+  // the index of the quote or backtick that closes the one at `open` (backslash pairs skipped), -1 when none does
+  const closeAt = (open: number, escapes: boolean): number => {
+    for (let j = open + 1; j < raw.length; j++) {
+      if (escapes && raw[j] === '\\') j++;
+      else if (raw[j] === raw[open]) return j;
+    }
+    return -1;
+  };
+  let stage = 0; // 1: an unquoted `{` seen; 2: then an unquoted `,` or `..`
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i] as string;
+    const next = raw[i + 1];
+    if (c === '\\') i++;
+    else if (c === "'") i = closeAt(i, false);
+    else if (c === '$' && next === "'") i = closeAt(++i, true);
+    else if (c === '`') i = closeAt(i, true);
+    else if ((c === '$' || c === '<' || c === '>') && next === '(') i = subEnd(i + 1);
+    else if (c === '$' && next === '{') i++;
+    else if (c === '"') {
+      // inside double quotes only a substitution or a backtick is read, to find the quote that ends them
+      for (i++; i < raw.length && raw[i] !== '"'; i++) {
+        if (raw[i] === '\\') i++;
+        else if (raw[i] === '`') i = closeAt(i, true);
+        else if (raw[i] === '$' && raw[i + 1] === '(') i = subEnd(i + 1);
+        if (i < 0) return true;
+      }
+      if (i >= raw.length) return true;
+    } else if (c === '{') stage = Math.max(stage, 1);
+    else if (stage >= 1 && (c === ',' || (c === '.' && next === '.'))) stage = 2;
+    else if (c === '}' && stage === 2) return true;
+    if (i < 0) return true;
+  }
+  return false;
 }
 
 /**
