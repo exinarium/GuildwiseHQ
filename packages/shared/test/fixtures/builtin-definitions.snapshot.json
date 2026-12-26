@@ -26,8 +26,8 @@
   {
     "kind": "role",
     "key": "builder",
-    "version": 14,
-    "sha256": "9aeef81ba01826888e936f7ce5180a446811d6c5b252959d2a24f7a0b28ea82e"
+    "version": 15,
+    "sha256": "ab754c3311420c7b4866b38c424c6cada007754661d7ed6a307d17353d5740ce"
   },
   {
     "kind": "role",
@@ -122,8 +122,8 @@
   {
     "kind": "role",
     "key": "tester",
-    "version": 18,
-    "sha256": "134bd1b857868690bbe8e653e1bab3c734f7bea552bca42e8eae3ffb06e5a497"
+    "version": 19,
+    "sha256": "3a39f18442f8f5171aff564e8e3ec62a47312efe08465ce5a845440a487108f7"
   },
   {
     "kind": "role",

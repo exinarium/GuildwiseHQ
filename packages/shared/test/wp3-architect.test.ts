@@ -122,7 +122,7 @@ describe('the architect role', () => {
     // agents never choose the completion action (#52): not even `none` for an investigation-only card
     expect(ba?.instructions).not.toMatch(/--action (pr|merge|push_branch|none)/);
     const builder = getBuiltinRole('builder');
-    expect(builder?.version).toBe(14);
+    expect(builder?.version).toBe(15);
     expect(builder?.instructions).toMatch(/lists overlaps[\s\S]*--about-card <REF> --propose-order/);
     expect(architect?.instructions).toMatch(/lists overlaps[\s\S]*--about-card <REF> --propose-order/);
     expect(builder?.instructions).toMatch(/design report/i);
