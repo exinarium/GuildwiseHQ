@@ -6,6 +6,7 @@ import {
   capOwnerNotes,
   OWNER_NOTE_MAX_BYTES,
   OWNER_NOTES_MAX_BYTES,
+  type OwnerNote,
   readCardThread,
   THREAD_MAX_BYTES,
   THREAD_MAX_MESSAGES,
@@ -102,9 +103,9 @@ const owner = () => ({ user: w.owner.id });
 const briefOf = async (shift: any) => (await buildBrief(ctx(), shift))!;
 
 describe('capOwnerNotes', () => {
-  const note = (body: string, i = 0) => ({
+  const note = (body: string, i = 0): OwnerNote => ({
     authorName: 'Owner',
-    role: 'owner' as const,
+    role: 'owner',
     body,
     at: new Date(Date.UTC(2026, 11, 25, 20, i)).toISOString(),
   });
