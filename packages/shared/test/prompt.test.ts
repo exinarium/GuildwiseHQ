@@ -253,6 +253,7 @@ describe('renderInstructions', () => {
 
       Other commands:
       - \`aom card [--json]\`: print this card and brief again.
+      - \`aom thread read\`: the whole card thread, read live from the server (notes posted after this shift started too).
       - \`aom ledger search "<query>"\`: search decisions and standing orders. Do this before asking a question.
       - Run every \`aom\` command on its own: no pipes, redirects, \`;\`, \`&&\`, \`cd\` or \`$(...)\` around it (for example \`aom ledger search "tech stack"\`, not \`aom ledger search "tech stack" | head\`), or it runs inside the shell sandbox and cannot reach the runner.
       - \`aom comment --note "<text>"\`: post a note on the card thread without ending the shift.
@@ -328,6 +329,7 @@ describe('renderInstructions', () => {
 
       Other commands:
       - \`aom card [--json]\`: print this card and brief again.
+      - \`aom thread read\`: the whole card thread, read live from the server (notes posted after this shift started too).
       - \`aom ledger search "<query>"\`: search decisions and standing orders. Do this before asking a question.
       - Run every \`aom\` command on its own: no pipes, redirects, \`;\`, \`&&\`, \`cd\` or \`$(...)\` around it (for example \`aom ledger search "tech stack"\`, not \`aom ledger search "tech stack" | head\`), or it runs inside the shell sandbox and cannot reach the runner.
       - \`aom comment --note "<text>"\`: post a note on the card thread without ending the shift.

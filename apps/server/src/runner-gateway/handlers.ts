@@ -232,7 +232,7 @@ import { onForgeHint } from '../review/forge-hints.ts';
 import { delegateRpc } from '../sessions/delegate.ts';
 import { playbookRunRpc } from '../sessions/playbooks.ts';
 import type { SessionTerminal } from '../sessions/turns.ts';
-import { buildBrief } from './brief.ts';
+import { buildBrief, readCardThread } from './brief.ts';
 import {
   claimPendingCommands,
   completeCommand,
@@ -272,7 +272,7 @@ const INTAKE_METHODS = new Set([
   'phase.submit',
 ]);
 /** What a DevOps shift may do with the card of its request. */
-const DEVOPS_CARD_METHODS = new Set(['card.get', 'card.comment', 'card.update']);
+const DEVOPS_CARD_METHODS = new Set(['card.get', 'thread.read', 'card.comment', 'card.update']);
 /** M10: what the BA does in a design chat. */
 const DESIGN_METHODS = new Set([
   'org.catalogue',
@@ -2377,8 +2377,7 @@ export class RunnerHandlers {
           return reply(!!brief, brief ?? undefined, brief ? undefined : 'card unavailable');
         }
         case 'thread.read': {
-          const brief = await buildBrief(ctx, shift, { fullThread: true });
-          return reply(true, { messages: brief?.thread ?? [] });
+          return reply(true, await readCardThread(ctx.pool, shift.card_id));
         }
         case 'thread.post': {
           const body = String(msg.params.body ?? msg.params.note ?? '').trim();

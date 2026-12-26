@@ -5,6 +5,7 @@ import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { guardTestPath, HANDOFF_GUARDS } from '../runs/handoff-guards.ts';
 import { commandForOutcome } from './commands.ts';
+import { renderOwnerNotes, renderThreadMessage, SEE_THREAD_READ, threadMoreLine } from './thread-notes.ts';
 import {
   hasOrgTextBlock,
   ORG_TEXT_NOTICE,
@@ -643,6 +644,13 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   if (brief.investigation) parts.push(section('Investigation', investigationContext(brief)));
+  if (brief.ownerNotes && (brief.ownerNotes.notes.length || brief.ownerNotes.omitted))
+    parts.push(
+      section(
+        'Notes from the owner and Ada',
+        renderOwnerNotes(brief.ownerNotes.notes, brief.ownerNotes.omitted),
+      ),
+    );
   parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs)));
   if (brief.reviewRisk) parts.push(section("Reviewer's risk analysis", renderReviewRisk(brief)));
   if (brief.e2eChanges?.length)
@@ -672,25 +680,18 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   }
-  parts.push(
-    section(
-      'Recent thread',
-      brief.thread
-        .map((m) =>
-          m.untrusted
-            ? `- ${m.authorName} (${m.kind}, ${m.at}):\n${renderUntrusted(
-                m.untrustedSource === 'api_key'
-                  ? `API key comment by ${oneLineText(m.authorName, 80)}`
-                  : m.untrustedSource === 'email'
-                    ? `E-mail reply from ${m.authorName}`
-                    : `Outside message from ${oneLineText(m.authorName, 80)}`,
-                m.body,
-              )}`
-            : `- ${oneLineText(m.authorName, 80)} (${m.kind}, ${m.at}):\n${renderOrgText(`Message from ${oneLineText(m.authorName, 80)}`, m.body)}`,
-        )
-        .join('\n'),
-    ),
-  );
+  {
+    const more =
+      brief.threadTotal === undefined
+        ? null
+        : threadMoreLine(brief.threadTotal, brief.thread.length + (brief.ownerNotes?.notes.length ?? 0));
+    const lines = [
+      brief.thread.map(renderThreadMessage).join('\n'),
+      ...(brief.thread.some((m) => m.cut) ? [`Some messages above are cut. ${SEE_THREAD_READ}`] : []),
+      ...(more ? [more] : []),
+    ].filter((l) => l !== '');
+    parts.push(section('Recent thread', lines.join('\n')));
+  }
 
   parts.push(
     [

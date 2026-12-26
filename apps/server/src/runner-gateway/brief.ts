@@ -317,20 +317,186 @@ function reviewCommentsOf(
 export const THREAD_MAX_MESSAGES = 3;
 export const THREAD_MAX_BYTES = 3072;
 
+/** Owner and Ada notes since the stage last ran: each in full up to 4 KB, the whole section within 12 KB. */
+export const OWNER_NOTE_MAX_BYTES = 4096;
+export const OWNER_NOTES_MAX_BYTES = 12288;
+/** What `aom thread read` returns: the newest messages of the card thread, bodies in full. */
+export const THREAD_READ_MAX_MESSAGES = 200;
+
 /** Pure: keeps the newest messages that fit the byte budget (input oldest first, output oldest first); long bodies are cut. */
-export function capThread<T extends { body?: unknown }>(oldestFirst: T[], full = false): T[] {
+export function capThread<T extends { body?: unknown }>(
+  oldestFirst: T[],
+  full = false,
+): (T & { cut?: boolean })[] {
   if (full) return oldestFirst;
-  const out: T[] = [];
+  const out: (T & { cut?: boolean })[] = [];
   let bytes = 0;
   for (const m of [...oldestFirst].reverse().slice(0, THREAD_MAX_MESSAGES)) {
     const room = THREAD_MAX_BYTES - bytes;
     if (room <= 0) break;
     const text = String(m.body ?? '');
-    const body = Buffer.byteLength(text) > room ? `${text.slice(0, Math.max(0, room - 3))}...` : text;
+    const cut = Buffer.byteLength(text) > room;
+    const body = cut ? `${text.slice(0, Math.max(0, room - 3))}...` : text;
     bytes += Buffer.byteLength(body);
-    out.unshift({ ...m, body });
+    out.unshift({ ...m, body, ...(cut ? { cut: true } : {}) });
   }
   return out;
+}
+
+export interface OwnerNote {
+  authorName: string;
+  role: 'owner' | 'ada';
+  body: string;
+  at: string;
+  cut?: boolean;
+}
+
+/** Cuts text to at most `maxBytes` UTF-8 bytes without splitting a character. */
+function cutBytes(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch);
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
+/**
+ * Pure: each note cut at OWNER_NOTE_MAX_BYTES, then the newest contiguous run that fits OWNER_NOTES_MAX_BYTES (input and
+ * output oldest first). `omitted` counts the older notes left out.
+ */
+export function capOwnerNotes<T extends OwnerNote>(oldestFirst: T[]): { notes: T[]; omitted: number } {
+  const cutNotes = oldestFirst.map((n) => {
+    const body = cutBytes(n.body, OWNER_NOTE_MAX_BYTES);
+    return body === n.body ? n : { ...n, body, cut: true };
+  });
+  const kept: T[] = [];
+  let bytes = 0;
+  for (const n of [...cutNotes].reverse()) {
+    const size = Buffer.byteLength(n.body);
+    if (bytes + size > OWNER_NOTES_MAX_BYTES) break;
+    bytes += size;
+    kept.unshift(n);
+  }
+  return { notes: kept, omitted: cutNotes.length - kept.length };
+}
+
+/**
+ * The start of the window of owner/Ada notes for a card shift: null when the stage never handed off (every note on the
+ * card counts), else the earliest of the stage's last handoff, the previous shift start and the previous shift of the
+ * same stage start (a note written while a shift ran never reached that shift's own brief).
+ */
+export async function ownerNotesSince(
+  db: Queryable,
+  cardId: string,
+  shift: Row,
+  stageId: string,
+  handoffs: Row[],
+): Promise<Date | null> {
+  const last = [...handoffs].reverse().find((h) => h.stage === stageId);
+  if (!last) return null;
+  const startedAt = shift.started_at ?? new Date();
+  const prev = await one(
+    db,
+    `SELECT started_at FROM shifts WHERE card_id=$1 AND kind='card' AND id<>$2 AND started_at < $3
+      ORDER BY started_at DESC LIMIT 1`,
+    [cardId, shift.id, startedAt],
+  );
+  const prevSame = await one(
+    db,
+    `SELECT started_at FROM shifts WHERE card_id=$1 AND kind='card' AND id<>$2 AND started_at < $3 AND stage=$4
+      ORDER BY started_at DESC LIMIT 1`,
+    [cardId, shift.id, startedAt, stageId],
+  );
+  const times = [last.created_at, prev?.started_at, prevSame?.started_at]
+    .filter((t) => t != null)
+    .map((t) => new Date(t as string | Date));
+  return new Date(Math.min(...times.map((t) => t.getTime())));
+}
+
+/** True when a stored message row carries any outside mark (e-mail, API key, webhook): never an owner note. */
+function fromOutside(data: unknown): boolean {
+  const d = data as { source?: unknown; outside?: unknown; untrusted?: unknown } | null | undefined;
+  return outsideLabelOf(data) !== null || Boolean(d?.outside) || Boolean(d?.source) || d?.untrusted === true;
+}
+
+/**
+ * Comments by the project owner, an organisation Owner/Admin (never an operator user) or the CEO agent (Ada) after
+ * `since`, oldest first. Decided by the stored author and the message's marks, never by name or text.
+ */
+export async function ownerNotesOf(
+  db: Queryable,
+  card: Row,
+  since: Date | null,
+): Promise<(OwnerNote & { id: string })[]> {
+  const found = await rows(
+    db,
+    `SELECT m.id, m.body, m.data, m.created_at, m.author_kind, u.display_name AS user_name, a.name AS agent_name
+       FROM thread_messages m
+       LEFT JOIN users u ON u.id = m.author_user_id
+       LEFT JOIN agents a ON a.id = m.author_agent_id
+      WHERE m.thread_id=$1 AND m.kind='comment'
+        AND ($2::timestamptz IS NULL OR m.created_at > $2)
+        AND (
+          (m.author_kind='user' AND u.kind IS DISTINCT FROM 'operator' AND (
+             EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=$3 AND pm.user_id=m.author_user_id
+                       AND pm.status='active' AND pm.role='owner')
+             OR EXISTS (SELECT 1 FROM org_members om WHERE om.org_id=$4 AND om.user_id=m.author_user_id
+                       AND om.status='active' AND om.role IN ('owner','admin'))))
+          OR (m.author_kind='agent' AND a.role_key='ceo' AND a.org_id=$4))
+      ORDER BY m.created_at, m.event_seq`,
+    [card.id, since, card.project_id, card.org_id],
+  );
+  return found
+    .filter((m) => !fromOutside(m.data))
+    .map((m) => ({
+      id: m.id as string,
+      authorName: (m.user_name ?? m.agent_name ?? 'unknown') as string,
+      role: m.author_kind === 'agent' ? ('ada' as const) : ('owner' as const),
+      body: m.body as string,
+      at: iso(m.created_at) as string,
+    }));
+}
+
+export async function threadTotalOf(db: Queryable, cardId: string): Promise<number> {
+  const r = await one(db, 'SELECT count(*)::int AS n FROM thread_messages WHERE thread_id=$1', [cardId]);
+  return Number(r?.n ?? 0);
+}
+
+/** A thread row as the brief carries it: outside text (e-mail, API key) is marked, its author name is not trusted. */
+export function briefThreadMessage(m: Row) {
+  // Replies that came in by e-mail are outside text: their name is not the sender's to choose either. A key's
+  // comment is outside text too; its author is the key's operator, named by the owner.
+  const label = outsideLabelOf(m.data);
+  const outside = label !== null;
+  // A Desk answer written through a public API key also names its source.
+  const byMail = m.data?.source === 'email';
+  const byKey = label !== null && !byMail;
+  return {
+    authorName: m.data?.source === 'email' ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
+    kind: m.kind as string,
+    body: m.body as string,
+    at: iso(m.created_at) as string,
+    ...(outside ? { untrusted: true } : {}),
+    ...(byMail ? { untrustedSource: 'email' as const } : {}),
+    ...(byKey ? { untrusted: true, untrustedSource: 'api_key' as const } : {}),
+  };
+}
+
+/** `aom thread read`: the newest messages of the card thread (oldest first), bodies in full, and how many the thread holds. */
+export async function readCardThread(db: Queryable, cardId: string) {
+  const found = await rows(
+    db,
+    `SELECT m.*, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
+       LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN agents a ON a.id = m.author_agent_id
+      WHERE m.thread_id=$1 ORDER BY m.created_at DESC, m.event_seq DESC LIMIT $2`,
+    [cardId, THREAD_READ_MAX_MESSAGES],
+  );
+  return { messages: found.reverse().map(briefThreadMessage), total: await threadTotalOf(db, cardId) };
 }
 
 /** The label of an untrusted block for card text written through an API key. */
@@ -458,12 +624,24 @@ export async function buildBrief(
   const lastChanges = [...handoffs]
     .reverse()
     .find((h) => h.outcome === 'changes' || h.outcome === 'unsupported');
+  // Card shifts only: notes from the owner and Ada get their own section, and are not counted in the last messages.
+  const ownerNotes =
+    shift.kind === 'card'
+      ? capOwnerNotes(
+          await ownerNotesOf(
+            ctx.pool,
+            card,
+            await ownerNotesSince(ctx.pool, card.id, shift, stage.id, handoffs),
+          ),
+        )
+      : undefined;
+  const shownIds = (ownerNotes?.notes ?? []).map((n) => n.id);
   const thread = await rows(
     ctx.pool,
     `SELECT m.*, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
        LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN agents a ON a.id = m.author_agent_id
-      WHERE m.thread_id=$1 ORDER BY m.created_at DESC, m.event_seq DESC LIMIT $2`,
-    [card.id, opts.fullThread ? 30 : THREAD_MAX_MESSAGES],
+      WHERE m.thread_id=$1 AND NOT (m.id = ANY($3::uuid[])) ORDER BY m.created_at DESC, m.event_seq DESC LIMIT $2`,
+    [card.id, opts.fullThread ? 30 : THREAD_MAX_MESSAGES, shownIds],
   );
   const deps = await dependencyStates(ctx.pool, card.id);
   const cardLedger = await cardLedgerEntries(ctx.pool, card.id);
@@ -591,24 +769,16 @@ export async function buildBrief(
       await personSendBack(ctx.pool, card),
       await lastTestRework(ctx.pool, card.id),
     ),
-    thread: capThread(thread.reverse(), opts.fullThread).map((m) => {
-      // Replies that came in by e-mail are outside text: their name is not the sender's to choose either. A key's
-      // comment is outside text too; its author is the key's operator, named by the owner.
-      const label = outsideLabelOf(m.data);
-      const outside = label !== null;
-      // A Desk answer written through a public API key also names its source.
-      const byMail = m.data?.source === 'email';
-      const byKey = label !== null && !byMail;
-      return {
-        authorName: m.data?.source === 'email' ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
-        kind: m.kind,
-        body: m.body,
-        at: iso(m.created_at) as string,
-        ...(outside ? { untrusted: true } : {}),
-        ...(byMail ? { untrustedSource: 'email' as const } : {}),
-        ...(byKey ? { untrusted: true, untrustedSource: 'api_key' as const } : {}),
-      };
-    }),
+    thread: capThread(thread.reverse().map(briefThreadMessage), opts.fullThread),
+    ...(ownerNotes && (ownerNotes.notes.length || ownerNotes.omitted)
+      ? {
+          ownerNotes: {
+            notes: ownerNotes.notes.map(({ id: _id, ...n }) => n),
+            omitted: ownerNotes.omitted,
+          },
+        }
+      : {}),
+    ...(shift.kind === 'card' ? { threadTotal: await threadTotalOf(ctx.pool, card.id) } : {}),
     standingOrders: [
       ...(await standingOrdersFor(ctx.pool, card.org_id, card.project_id)),
       ...(extension?.standingOrders ?? []).map((body, i) => ({
@@ -1429,6 +1599,7 @@ export async function devopsCardBrief(
       body: outsideLabelOf(m.data) ? renderUntrusted(outsideLabelOf(m.data) as string, m.body) : m.body,
       at: iso(m.created_at) as string,
     })),
+    commentsTotal: await threadTotalOf(ctx.pool, card.id),
   };
 }
 

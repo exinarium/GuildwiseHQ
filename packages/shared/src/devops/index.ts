@@ -278,6 +278,8 @@ export const DevopsShiftSchema = z.object({
       comments: z
         .array(z.object({ authorName: z.string(), kind: z.string(), body: z.string(), at: z.iso.datetime() }))
         .optional(),
+      /** How many comments the card holds in all (the CLI says when it prints fewer). */
+      commentsTotal: z.number().int().nonnegative().optional(),
     })
     .optional(),
   workstationName: z.string(),

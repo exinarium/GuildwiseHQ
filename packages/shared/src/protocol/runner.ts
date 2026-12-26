@@ -698,8 +698,29 @@ export const ShiftBriefSchema = z.object({
       untrusted: z.boolean().optional(),
       /** Where untrusted text came from: an e-mail (the default) or a public API key. */
       untrustedSource: z.enum(['email', 'api_key']).optional(),
+      /** The body was shortened to fit the thread window. */
+      cut: z.boolean().optional(),
     }),
   ),
+  /** Notes from the owner (project owner, organisation Owner/Admin) and Ada since this stage last ran. */
+  ownerNotes: z
+    .object({
+      notes: z.array(
+        z.object({
+          authorName: z.string(),
+          role: z.enum(['owner', 'ada']),
+          body: z.string(),
+          at: z.iso.datetime(),
+          /** The body was cut at the per-note limit. */
+          cut: z.boolean().optional(),
+        }),
+      ),
+      /** Older notes left out by the section limit. */
+      omitted: z.number().int().nonnegative(),
+    })
+    .optional(),
+  /** How many messages the whole card thread holds (the prompt says when it shows fewer). */
+  threadTotal: z.number().int().nonnegative().optional(),
   /** Ledger standing orders (M2), org + project. */
   standingOrders: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
   /** Ledger entries linked to the card. */

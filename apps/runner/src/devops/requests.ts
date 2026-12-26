@@ -248,6 +248,7 @@ export type DevopsMode = 'box' | 'outside' | 'hygiene';
  */
 export const INSIDE_BOX_RPC: ReadonlySet<string> = new Set([
   'card.get',
+  'thread.read',
   'card.attachments',
   'skill.list',
   'skill.show',
