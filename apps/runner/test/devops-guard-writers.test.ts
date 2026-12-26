@@ -318,3 +318,43 @@ describe("GWP-750: Ada's review notes", () => {
     ]);
   });
 });
+
+describe('GWP-750: a nameref made with an option word built at run time', () => {
+  // in real bash each of these sets (and the export lines export) the protected variable through r
+  refusedEverywhere([
+    'F=n; declare -$F r=GIT_EXEC_PATH; r=/tmp/x; export GIT_EXEC_PATH; git status',
+    'F=n; typeset -$F r=GIT_EXEC_PATH; r=/tmp/x; export GIT_EXEC_PATH; git status',
+    'O=-n; declare $O r=GIT_EXEC_PATH; r=/tmp/x; export GIT_EXEC_PATH; git status',
+    'f() { F=n; local -$F r=GIT_EXEC_PATH; r=/tmp/x; export GIT_EXEC_PATH; git status; }; f',
+    'F=n; declare -$F r=GIT_EXEC_PATH; r=/tmp/x; git status',
+    'F=n; declare -$F r=PAGER; r="ssh host"; export PAGER; git log',
+  ]);
+  refused([
+    'F=n; declare -$F r=GIT_CONFIG_COUNT; r=1; git status',
+    'F=n; declare -$F r=BASH_ENV',
+    'F=n; builtin declare -$F r=GIT_EXEC_PATH; r=/tmp/x; git status',
+    'F=n; command typeset -$F r=GIT_SSH_COMMAND; r=x; export GIT_SSH_COMMAND; git fetch',
+    'F=n; eval "declare -$F r=GIT_EXEC_PATH"; r=/tmp/x; git status',
+    'O="-n r=GIT_EXEC_PATH"; declare $O; r=/tmp/x; git status',
+    'F=n; declare -$F r; r=GIT_EXEC_PATH; r=/tmp/x; git status',
+    // the guard cannot know the option: it may be -n, and unquoted it may hold a whole `-n r=TARGET`
+    'declare -$F r=GIT_EXEC_PATH; r=/tmp/x; git status',
+    'declare "${O[@]}" r=GIT_EXEC_PATH; r=/tmp/x; git status',
+    'declare -$F r=$T; r=/tmp/x; git status',
+    'declare $O; r=/tmp/x; git status',
+    'local "$x" y',
+    // after a written-out -n a run-time word stays refused, as before
+    'X=-a; declare -n $X r=foo',
+    'O=r=GIT_EXEC_PATH; declare -n $O; r=/tmp/x; git status',
+  ]);
+  allowed([
+    'F=a; declare -$F r=GIT_EXEC_PATH',
+    'F=x; declare -$F r=GIT_EXEC_PATH',
+    'F=n; declare -$F r=foo; r=1',
+    'F=a; declare -$F arr=foo',
+    'local "$x"',
+    'declare -a "$x"',
+    'declare -i n=$(wc -l < f)',
+    'f() { local out=$(echo a); echo "$out"; }; f',
+  ]);
+});

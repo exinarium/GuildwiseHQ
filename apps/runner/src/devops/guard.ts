@@ -7389,7 +7389,9 @@ function varWriterRefusal(
 
 /**
  * GWP-750: `declare -n r=GIT_EXEC_PATH` (also `typeset -n`, `local -n`): every later write to r writes the target. Refused
- * when the target is protected, and when there is none (`declare -n r`: the first write chooses the target).
+ * when the target is protected, and when there is none (`declare -n r`: the first write chooses the target). An option
+ * built at run time (`declare -$F r=…`) is read with the values the line gave it; one the guard cannot know counts as
+ * `-n`, and unquoted it may hold a whole `-n r=TARGET`, so it is refused.
  */
 function namerefRefusal(
   words: readonly string[],
@@ -7398,18 +7400,50 @@ function namerefRefusal(
   c: Ctx,
 ): GuardVerdict | null {
   if (!DECLARERS.test(baseName(words[0] ?? ''))) return null;
-  const args = words.slice(1);
-  let nameref = false;
-  for (const a of args) {
-    if (/^-[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = true;
-    else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = false;
+  // `F=n; declare -$F r=GIT_EXEC_PATH`, `O='-n r=PAGER'; declare $O`: a word built at run time is read as the words
+  // bash makes of it; one the guard cannot know may be `-n` (and, unquoted, a whole `-n r=TARGET`)
+  const args: Array<{ word: string; dyn: boolean }> = [];
+  const unknown: string[] = [];
+  // after a written-out `-n`, a word built at run time stays refused as it was before, whatever it resolves to
+  let literal = false;
+  for (const a of words.slice(1)) {
+    if (/^-[a-zA-Z]+$/.test(a) && a.includes('n')) literal = true;
+    else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n')) literal = false;
   }
-  if (!nameref) return null;
   for (let i = 1; i < words.length; i++) {
     const a = words[i] as string;
+    const raw = seg.rawWords?.[k + i];
+    if (!seg.dyn?.[k + i] || isAssign(a) || (raw === undefined && !literal)) {
+      args.push({ word: a, dyn: seg.dyn?.[k + i] === true });
+      continue;
+    }
+    if (literal || raw === undefined)
+      return loadsCode(
+        `A name reference without a target (\`${a.slice(0, 80)}\`)`,
+        'takes its target from the first write, which may be a variable the guard protects',
+        'Give the name reference its target, or use the variable itself.',
+      );
+    const r = resolveCommandWord(raw, false, c);
+    if (r.unknown) unknown.push(raw);
+    for (const w of r.cands.flat()) args.push({ word: w, dyn: false });
+  }
+  let nameref = unknown.length > 0;
+  for (const { word: a } of args) {
+    if (/^-[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = true;
+    else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n') && unknown.length === 0) nameref = false;
+  }
+  if (!nameref) return null;
+  const split = unknown.find((raw) => !/^"[^"]*"$/.test(raw));
+  if (split !== undefined)
+    return loadsCode(
+      `A \`${baseName(words[0] ?? '')}\` with the run-time word \`${split.slice(0, 80)}\``,
+      'may make a name reference (`-n r=TARGET`) to a variable the guard protects',
+      'Write the options and names of the declaration out.',
+    );
+  for (const { word: a, dyn } of args) {
     if (/^[-+][a-zA-Z]*$/.test(a) || a === '--') continue;
     if (!isAssign(a)) {
-      if (seg.dyn?.[k + i] || VAR_NAME.test(a))
+      if (dyn || VAR_NAME.test(a))
         return loadsCode(
           `A name reference without a target (\`${a.slice(0, 80)}\`)`,
           'takes its target from the first write, which may be a variable the guard protects',
@@ -7418,8 +7452,15 @@ function namerefRefusal(
       continue;
     }
     const target = a.slice(a.indexOf('=') + 1);
-    // a target built at run time is refused by stringCommandVerdict
-    if (seg.dyn?.[k + i]) continue;
+    if (dyn) {
+      // a target built at run time after a literal `-n` is refused by stringCommandVerdict
+      if (unknown.length === 0 && args.some(({ word }) => /^-[a-zA-Z]*n/.test(word))) continue;
+      return loadsCode(
+        `A name reference to the run-time target \`${target.slice(0, 80)}\``,
+        'may point at a variable the guard protects',
+        'Write the target of the name reference out.',
+      );
+    }
     const v = varWriteRefusal(target, null, c, seg, 'A subscript of a name reference target');
     if (v) return v;
   }
