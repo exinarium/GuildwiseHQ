@@ -9,6 +9,7 @@ import {
   codexVersionToken,
 } from '../src/adapters/codex.ts';
 import {
+  GEMINI_NO_MCP_SERVER,
   GeminiAdapter,
   geminiBoxPolicy,
   geminiBoxSettings,
@@ -326,6 +327,9 @@ describe.each(['gemini', 'codex'] as const)(
           expect(user).toEqual(geminiBoxSettings({ auth: 'gemini-api-key' }));
           expect(user).toMatchObject(geminiBoxSystemSettings());
           expect(user).toMatchObject(geminiSettings({ auth: 'gemini-api-key' }));
+          // GWP-720: no admin pin (ignored by the CLI from files) and never an empty allow-list
+          expect(user.admin).toBeUndefined();
+          expect(user.mcp.allowed).toEqual([GEMINI_NO_MCP_SERVER]);
           expect(JSON.stringify(user)).not.toContain(marker);
           expect(l2.cmd.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(join(roDir, 'gemini-system.json'));
           // GWP-665: the system file holds the same merged settings as the user file (the pins on top)
@@ -362,6 +366,33 @@ describe.each(['gemini', 'codex'] as const)(
         expect(l.cmd.env.CODEX_API_KEY).toBe(route?.bearer);
       }
     });
+
+    it.runIf(runtime === 'gemini')(
+      'GWP-720: every box level starts the CLI with -e none and a non-empty MCP allow-list; the written settings have no admin key',
+      async () => {
+        const w = await world(runtime);
+        const id = '0b3d6a3e-1c2f-4a5b-8c9d-0e1f2a3b4c5d';
+        const levels: [string, () => Promise<unknown>][] = [
+          ['inner', () => w.start({ boxRequestId: 'req1', devopsBox: true })],
+          ['outer', () => w.start({ boxRequestId: 'req1', devopsBox: false })],
+          ['chat', () => w.chat({ devopsBox: true })],
+          ['resume', () => w.start({ boxRequestId: 'req1', devopsBox: true, resumeSessionId: id })],
+        ];
+        for (const [level, go] of levels) {
+          await go();
+          const a = (w.launches.at(-1) as HarnessLaunch).cmd.args;
+          expect(a[a.indexOf('-e') + 1], level).toBe('none');
+          expect(a).toContain('--allowed-mcp-server-names');
+          const names = a[a.indexOf('--allowed-mcp-server-names') + 1] as string;
+          expect(names, level).toBe(GEMINI_NO_MCP_SERVER);
+          expect(names.split(',').every((n) => n.trim().length > 0)).toBe(true);
+          const system = w.atLaunch.at(-1)?.system as Record<string, any>;
+          expect(system.admin, level).toBeUndefined();
+          expect(system.mcp.allowed, level).toEqual([GEMINI_NO_MCP_SERVER]);
+          if (level === 'resume') expect(a.slice(-2)).toEqual(['--resume', id]);
+        }
+      },
+    );
 
     it('a DevOps chat turn runs in the inner box; outside the box it is refused', async () => {
       const w = await world(runtime);
