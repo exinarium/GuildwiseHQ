@@ -1,5 +1,14 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  type Stats,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
@@ -122,12 +131,16 @@ import type {
  *   `OPENCODE_CONFIG_CONTENT` (inline config, the highest-priority layer: providers, permissions, instructions),
  *   `OPENCODE_DISABLE_PROJECT_CONFIG` (a repository's `opencode.json`, `.opencode/` and AGENTS.md are not read; the repository's
  *   AGENTS.md is added by path), `OPENCODE_DISABLE_CLAUDE_CODE`, `OPENCODE_DISABLE_EXTERNAL_SKILLS`, `OPENCODE_DISABLE_MODELS_FETCH`,
- *   `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_PURE` (no plugins), and the XDG folders (private per agent).
+ *   `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_PURE` (no plugins), and the XDG folders: the config and cache folders are the
+ *   session's own (GWP-719: opencode imports the tool files of every config folder it reads), the data folder (the session
+ *   store, for resume) and state folder are shared by the agent's sessions. `$HOME/.opencode`, `data/opencode/auth.json` and
+ *   `data/opencode/bin` are the runner's and read-only in the box; snapshots are off.
  * - Permissions are rules per tool, the last matching rule wins: `bash: {"*": "deny", "aom *": "allow"}` is the shell of a role
  *   without one. Its own `opencode` provider (hosted free models) is not enabled: `enabled_providers` lists only the keys held here.
  * - The keys never enter the sandbox. Each provider's `baseURL` is a route on the runner's egress proxy
  *   (`http://127.0.0.1:3128/<provider>`) with a dummy key; the proxy adds the real key to the request.
- * - Global instructions are `<XDG_CONFIG_HOME>/opencode/AGENTS.md`, user skills `<XDG_CONFIG_HOME>/opencode/skills/<name>/SKILL.md`.
+ * - Global instructions are the session's own `AGENTS.md` (named in `instructions`), user skills
+ *   `<XDG_CONFIG_HOME>/opencode/skills/<name>/SKILL.md` in the session's own config folder.
  */
 export const OPENCODE_VERIFIED_VERSION = '1.19.4';
 export const OPENCODE_MIN_VERSION: readonly [number, number, number] = [1, 19, 4];
@@ -146,49 +159,126 @@ export function detectOpencode(
   return findBinary(cfg?.bin ?? 'opencode', opts.pathVar, opts.home);
 }
 
-/** The agent's private opencode root: `agents/<id>/opencode` with `config`, `data`, `cache` and `state` (the XDG folders). */
+/**
+ * The agent's private opencode root: `agents/<id>/opencode`. Its `data` (the session store `opencode.db`, so a session can
+ * be resumed) and `state` folders are shared by the agent's sessions; the config and cache folders are per session
+ * ({@link opencodeSessionDirs}).
+ */
 export const opencodeHomeOf = (sandbox: Pick<SandboxInfo, 'configDir'>): string =>
   join(dirname(sandbox.configDir), 'opencode');
 
 /**
- * GWP-710: what opencode loads from its global config folder at start and runs or obeys: tool files (imported into the
- * opencode process whatever `OPENCODE_PURE` says), plugins, commands, agents, modes, the global config files (merged under
- * the runner's inline config, so a key the runner does not set survives; `config` is the legacy TOML file, merged the same
- * way) and the package files of the folder (opencode installs the dependencies of a `package.json` there at start, and its
- * tools and plugins import from `node_modules`; opencode writes its own again when it needs them). None of them is the
- * runner's.
+ * GWP-719: the session's own XDG config and cache folders, inside its own session folder. opencode imports the tool files of
+ * every config folder it reads (whatever `OPENCODE_PURE` says) and runs the binaries of its cache `bin`, so no other session
+ * of the agent may write them: only this session's box binds `xdg` writable, the folder of all sessions stays read-only.
  */
-export const OPENCODE_CONFIG_LOADED = [
-  'tool',
-  'tools',
-  'plugin',
-  'plugins',
-  'command',
-  'agent',
-  'mode',
-  'opencode.json',
-  'opencode.jsonc',
-  'config.json',
-  'config',
-  'package.json',
-  'bun.lock',
-  'package-lock.json',
-  'node_modules',
-] as const;
+export function opencodeSessionDirs(ownDir: string): {
+  xdg: string;
+  configHome: string;
+  confDir: string;
+  cacheHome: string;
+} {
+  const xdg = join(ownDir, 'xdg');
+  return {
+    xdg,
+    configHome: join(xdg, 'config'),
+    confDir: join(xdg, 'config', 'opencode'),
+    cacheHome: join(xdg, 'cache'),
+  };
+}
 
 /**
- * GWP-710: removes, before a normal session starts, what an earlier session could leave for opencode to load and run: the
- * {@link OPENCODE_CONFIG_LOADED} names in `<ohome>/config/opencode`, the `$HOME/.opencode` config folder (always searched) and
- * the binaries in `<ohome>/cache/opencode/bin` (put on PATH) and `<ohome>/data/opencode/bin` (where opencode looks up the
- * tools it runs itself, such as ripgrep; the DevOps box overlays the same folder). Synchronous; the instructions and skills
- * stay to their owners.
+ * GWP-719: the config folders opencode 1.19.4 reads for an environment (`config/paths.ts`): the global folder
+ * (`$XDG_CONFIG_HOME/opencode`, else `$HOME/.config/opencode`), `$HOME/.opencode` (always; `OPENCODE_TEST_HOME` moves it) and
+ * `OPENCODE_CONFIG_DIR` when set. The project's `.opencode` folders are off (`OPENCODE_DISABLE_PROJECT_CONFIG`).
  */
-export function resetOpencodeHome(ohome: string, home: string): void {
-  const confDir = join(ohome, 'config', 'opencode');
-  for (const n of OPENCODE_CONFIG_LOADED) rmSync(join(confDir, n), { recursive: true, force: true });
-  rmSync(join(home, '.opencode'), { recursive: true, force: true });
-  resetBoxDir(join(ohome, 'cache', 'opencode', 'bin'), KEEP_NOTHING);
-  resetBoxDir(join(ohome, 'data', 'opencode', 'bin'), KEEP_NOTHING);
+export function opencodeConfigDirs(env: Record<string, string | undefined>): string[] {
+  const home = env.HOME ?? '';
+  const global = env.XDG_CONFIG_HOME
+    ? join(env.XDG_CONFIG_HOME, 'opencode')
+    : join(home, '.config', 'opencode');
+  return [
+    global,
+    join(env.OPENCODE_TEST_HOME ?? home, '.opencode'),
+    ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : []),
+  ];
+}
+
+/** GWP-719: opencode's sign-in file, written by the runner: no entry (the keys stay in the proxy; no well-known remote config). */
+export const OPENCODE_AUTH_STANDIN = '{}\n';
+
+/** GWP-719: the runner-owned paths of the agent's opencode home, read-only in every normal session's box. */
+export function opencodeRunnerOwned(
+  ohome: string,
+  home: string,
+): { dotOpencode: string; auth: string; dataBin: string } {
+  return {
+    dotOpencode: join(home, '.opencode'),
+    auth: join(ohome, 'data', 'opencode', 'auth.json'),
+    dataBin: join(ohome, 'data', 'opencode', 'bin'),
+  };
+}
+
+const lstatOf = (p: string): Stats | undefined => {
+  try {
+    return lstatSync(p);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The folders between the writable opencode home and the read-only `auth.json` and `bin`. They are bound (writable) in
+ * every box so that each is a mount point: Linux refuses to rename a mount point, so a session cannot move one aside and
+ * recreate `auth.json` or `bin` at the same path, writable, where another session reads them.
+ */
+export const opencodeRunnerOwnedParents = (ohome: string): string[] => [
+  join(ohome, 'data'),
+  join(ohome, 'data', 'opencode'),
+];
+
+/** A folder the runner owns that is a mount point in live boxes: a link or a non-folder is replaced, a folder kept as it is. */
+function ensureRunnerDir(dir: string): void {
+  const st = lstatOf(dir);
+  if (st && !st.isDirectory()) rmSync(dir, { recursive: true, force: true });
+  if (!st || !st.isDirectory()) mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
+/** A file the runner owns that is a mount point in live boxes: written in place (never renamed), a link or non-file replaced. */
+function ensureRunnerFile(file: string, content: string): void {
+  const st = lstatOf(file);
+  if (st && !st.isFile()) rmSync(file, { recursive: true, force: true });
+  if (st?.isFile() && readFileSync(file, 'utf8') === content) return;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, content, { mode: 0o600 });
+}
+
+/**
+ * GWP-719 (replaces GWP-710's start reset): readies the agent's shared opencode home before a normal session starts.
+ * - The legacy shared `<ohome>/config` and `<ohome>/cache` go whole: every session now has its own
+ *   ({@link opencodeSessionDirs}), and nothing an earlier session left there (tools, plugins, commands, agents, modes, config
+ *   and package files, `node_modules`, binaries) is read again.
+ * - `<ohome>/data/opencode/snapshot` goes: snapshots are off (`snapshot: false`), and opencode runs git in those repositories.
+ * - `$HOME/.opencode` (a config folder opencode always reads) holds only the runner's `.gitignore`, `data/opencode/bin`
+ *   (where opencode looks up the tools it runs itself, such as ripgrep) is empty and `data/opencode/auth.json` (a well-known
+ *   entry there adds a remote config layer) is `{}`. All three are read-only in every box, so they are mount points in live
+ *   boxes: they are emptied and written in place, never removed or renamed (a link is replaced and never followed).
+ * Fully synchronous and called before any `await` in `run()`: two starts in the runner process cannot interleave, so no lock
+ * is needed. Put a per-home lock in front of it before adding an `await` ahead of it.
+ */
+export function prepareOpencodeHome(ohome: string, home: string): void {
+  rmSync(join(ohome, 'config'), { recursive: true, force: true });
+  rmSync(join(ohome, 'cache'), { recursive: true, force: true });
+  rmSync(join(ohome, 'data', 'opencode', 'snapshot'), { recursive: true, force: true });
+  const own = opencodeRunnerOwned(ohome, home);
+  // the parents are mount points in live boxes too: a link there is replaced, never followed
+  for (const dir of opencodeRunnerOwnedParents(ohome)) ensureRunnerDir(dir);
+  ensureRunnerDir(own.dataBin);
+  resetBoxDir(own.dataBin, KEEP_NOTHING);
+  ensureRunnerFile(own.auth, OPENCODE_AUTH_STANDIN);
+  ensureRunnerDir(own.dotOpencode);
+  resetBoxDir(own.dotOpencode, (rel, isFile) => isFile && rel.length === 1 && rel[0] === '.gitignore');
+  ensureRunnerFile(join(own.dotOpencode, '.gitignore'), OPENCODE_CONFIG_GITIGNORE);
 }
 
 export const opencodeInstallDirs = (bin: string): string[] =>
@@ -429,8 +519,13 @@ export interface OpencodeCommandInput {
   /** The inline config (`OPENCODE_CONFIG_CONTENT`). */
   configContent: Record<string, unknown>;
   ohome: string;
-  /** GWP-654 (DevOps box): `XDG_CONFIG_HOME` in the runner's read-only folder (absent: `<ohome>/config`). */
+  /**
+   * `XDG_CONFIG_HOME`: the session's own folder (GWP-719), the runner's read-only folder in the DevOps box (GWP-654); absent:
+   * `<ohome>/config`.
+   */
   configHome?: string;
+  /** GWP-719: `XDG_CACHE_HOME`, the session's own folder (absent: `<ohome>/cache`). */
+  cacheHome?: string;
 }
 
 /** An opencode session id: `ses_` and letters and digits. */
@@ -448,7 +543,7 @@ export function buildOpencodeCommand(
   const env = agentEnv(i.sessionEnv, {}, parent, {
     XDG_CONFIG_HOME: i.configHome ?? join(i.ohome, 'config'),
     XDG_DATA_HOME: join(i.ohome, 'data'),
-    XDG_CACHE_HOME: join(i.ohome, 'cache'),
+    XDG_CACHE_HOME: i.cacheHome ?? join(i.ohome, 'cache'),
     XDG_STATE_HOME: join(i.ohome, 'state'),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(i.configContent),
     OPENCODE_DISABLE_PROJECT_CONFIG: '1',
@@ -492,8 +587,12 @@ export function opencodeBoxKeepState(resume?: string): KeepRule {
 
 /**
  * GWP-654: the keys of the box's inline config (the highest layer the runner controls) that close what could make opencode
- * run a command of its own: the bash tool's shell is the box's bash (the guard shell where the box has one), no MCP server,
- * formatter, language server or plugin, and no snapshot git repos. Each key is checked against opencode's config schema.
+ * run a command of its own. Each key is checked against opencode's config schema. `shell` (the bash tool's shell is the box's
+ * bash, the guard shell where the box has one), `formatter: false`, `lsp: false` and `snapshot: false` (no snapshot git
+ * repos) hold whatever a lower layer says. `mcp: {}` and `plugin: []` remove nothing from a lower layer (GWP-719: opencode
+ * merges the layers deeply and adds the plugin lists up): the box has no MCP server or plugin because its lower layers are
+ * empty at every start (the runner's read-only global config folder, the reset box home and data folder, no `auth.json`) and
+ * because of `OPENCODE_PURE`.
  */
 export function opencodeBoxPins(shell: string): Record<string, unknown> {
   return { shell, mcp: {}, formatter: false, lsp: false, plugin: [], snapshot: false };
@@ -825,15 +924,18 @@ export class OpencodeAdapter implements RuntimeAdapter {
       account: input.account,
     });
     const ohome = opencodeHomeOf(input.sandbox);
-    const confDir = join(ohome, 'config', 'opencode');
-    for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
+    for (const d of ['data', 'state'].map((x) => join(ohome, x)))
       mkdirSync(d, { recursive: true, mode: 0o700 });
-    mkdirSync(confDir, { recursive: true, mode: 0o700 });
-    resetOpencodeHome(ohome, input.sandbox.home);
+    // synchronous, before any await (see prepareOpencodeHome)
+    prepareOpencodeHome(ohome, input.sandbox.home);
     const opened = openSessionDir(
       join(ohome, AOM_SESSIONS_DIR),
       'shiftId' in input ? input.shiftId : input.chatId,
     );
+    // GWP-719: the session's own config and cache folders (its session folder is new, so they start empty)
+    const dirs = opencodeSessionDirs(opened.dir);
+    mkdirSync(dirs.confDir, { recursive: true, mode: 0o700 });
+    mkdirSync(dirs.cacheHome, { recursive: true, mode: 0o700 });
     let lease: SkillLease | undefined;
     // remove() releases the session's skills after its own dir (and manifest) is gone
     const own: OwnSessionDir = {
@@ -844,17 +946,16 @@ export class OpencodeAdapter implements RuntimeAdapter {
       },
     };
     try {
-      // the granted skills (a folder shared by the agent's sessions): the live sessions' grants, nothing from the owner or an
-      // earlier shift, and never a change to another live session's skill
+      // the granted skills, in the session's own config folder (GWP-719): no other session holds a skill there
       lease = leaseSkills({
-        destRoot: join(confDir, 'skills'),
+        destRoot: join(dirs.confDir, 'skills'),
         trustedRoot: ohome,
-        sessionsRoot: join(ohome, AOM_SESSIONS_DIR),
+        sessionsRoot: [],
         ownDir: own.dir,
         skills: input.grantedSkills ?? [],
         warn: (m) => process.stderr.write(`WARN opencode skills: ${m}\n`),
       });
-      return await this.runIn(input, opts, used, all, ohome, confDir, own);
+      return await this.runIn(input, opts, used, all, ohome, own);
     } catch (err) {
       own.remove();
       throw err;
@@ -879,12 +980,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
     used: ProviderConfig,
     all: ProviderConfig[],
     ohome: string,
-    confDir: string,
     own: OwnSessionDir,
   ): Promise<RuntimeSession> {
-    rmSync(join(confDir, 'skill'), { recursive: true, force: true });
-    // GWP-77: the session's own global instructions; an earlier version's shared file would be read by every session
-    rmSync(join(confDir, 'AGENTS.md'), { force: true });
+    const dirs = opencodeSessionDirs(own.dir);
+    const runnerOwned = opencodeRunnerOwned(ohome, input.sandbox.home);
+    // GWP-77: the session's own global instructions
     let ownAgents: string | undefined;
     // (no text, no file: an empty AGENTS.md added nothing before either)
     if (input.instructionsMarkdown) {
@@ -922,8 +1022,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
             // the session's own instructions first (as the global file was), then the repository's own AGENTS.md, read as the
             // other runtimes read theirs (its opencode.json and `.opencode/` are not)
             ...(instructions.length ? { instructions } : {}),
+            // GWP-719: no snapshot git repositories (opencode runs git in them under the shared data folder). The product
+            // uses none of what they serve (undo, revert, opencode's own diffs): it runs `opencode run` headless only.
+            snapshot: false,
           },
           ohome,
+          configHome: dirs.configHome,
+          cacheHome: dirs.cacheHome,
         },
         this.cfg,
         this.parentEnv(),
@@ -957,7 +1062,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
         scratch: input.sandbox.scratch,
         tmp: input.sandbox.tmp,
         ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
-        writable: [ohome],
+        // GWP-719: the session's own config and cache folders (inside its read-only session folder) are writable here only
+        // `data` and `data/opencode` are binds of their own (writable as before) so the parents of the read-only
+        // auth.json and bin are mount points too: rename(2) refuses a mount point, so no session can move them aside
+        // and put its own auth.json or bin at the same path for another session
+        writable: [ohome, ...opencodeRunnerOwnedParents(ohome), dirs.xdg],
         readonly: [
           ...toolchainReadPaths(
             [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
@@ -972,6 +1081,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
           join(ohome, AOM_SESSIONS_DIR),
           // GWP-77: the session's own files, a read-only bind inside the writable home
           own.dir,
+          // GWP-719: what every session reads and none may change: written by the runner at each start
+          runnerOwned.dotOpencode,
+          runnerOwned.auth,
+          runnerOwned.dataBin,
         ],
         readDirs: input.readDirs ?? [],
         // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
