@@ -391,3 +391,27 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
   });
 });
+
+describe('GWP-726: an operator split by an expansion still writes a session git variable', () => {
+  for (const form of [
+    'let GIT_CONFIG_COUNT+$X+',
+    'P=+; let GIT_CONFIG_COUNT+$P',
+    '(( GIT_CONFIG_COUNT +$X+ ))',
+    'declare -i n=GIT_CONFIG_COUNT+$X+',
+  ])
+    describe(form, () => {
+      for (const [where, wrap] of WRAPPERS)
+        it(where, () => {
+          const line = wrap(form);
+          const v = judge(line);
+          expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+          expect(v.rule, `${line}: ${v.reason}`).toBe('loads_code');
+          expect(v.reason).toMatch(/GIT_CONFIG_/);
+        });
+    });
+
+  it('a space between the operator and the expansion stays a read', () => {
+    const v = judge('let "GIT_CONFIG_COUNT + $X"');
+    expect(v.decision, v.reason).toBe('allowed');
+  });
+});
