@@ -96,6 +96,7 @@ export function renderInstructions(brief: ShiftBrief): string {
       '',
       'Other commands:',
       '- `aom card [--json]`: print this card and brief again.',
+      '- `aom thread read`: the whole card thread, read live from the server (notes posted after this shift started too).',
       '- `aom ledger search "<query>"`: search decisions and standing orders. Do this before asking a question.',
       `- ${AOM_NO_PIPES_NOTE}`,
       '- `aom comment --note "<text>"`: post a note on the card thread without ending the shift.',

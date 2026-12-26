@@ -3,7 +3,7 @@ import { loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
-import { devopsCardBrief } from '../runner-gateway/brief.ts';
+import { devopsCardBrief, readCardThread } from '../runner-gateway/brief.ts';
 import { assertNoMockFields } from './cards.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';
 
@@ -42,6 +42,8 @@ export async function devopsCardRpc(
       const view = await devopsCardBrief(ctx, card.id, req.org_id);
       return view ? [true, view] : [false, undefined, 'card unavailable'];
     }
+    case 'thread.read':
+      return [true, await readCardThread(ctx.pool, card.id)];
     case 'card.comment': {
       const body = String(params.body ?? params.note ?? '').trim();
       if (!body) return [false, undefined, 'a comment text is required'];

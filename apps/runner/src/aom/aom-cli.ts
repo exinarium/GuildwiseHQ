@@ -55,10 +55,12 @@ import {
   renderOrgText,
   renderQuestionPrompt,
   renderShiftPrompt,
+  renderThreadMessage,
   SCAN_CLI_FLAGS,
   type ShiftBrief,
   type ShiftReport,
   TEST_FAIL_OUTPUT_MAX,
+  threadMoreLine,
 } from '@aom/shared';
 import { z } from 'zod';
 import { BrowserMcpServer } from '../browser/mcp.ts';
@@ -465,6 +467,7 @@ export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
   'card comment': 1,
   'card attach': 1,
   'card attachments': 1,
+  'thread read': 0,
   'bug triage': 0,
   'ledger search': 'free', // the query
   'ledger retire': 1,
@@ -2776,8 +2779,20 @@ const VERBS: Record<string, Verb> = {
         ctx,
         'card.get',
         p.positionals[1] ? { ref: p.positionals[1] } : { linked: true },
-      )) as NonNullable<DevopsShift['card']> | undefined;
+      )) as
+        | (NonNullable<DevopsShift['card']> &
+            Partial<Pick<ShiftBrief, 'thread' | 'ownerNotes' | 'threadTotal'>>)
+        | undefined;
       ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      // Name `aom thread read` when the thread holds more than this prints (nothing when the server sent no total).
+      const more = r?.comments
+        ? r.commentsTotal === undefined
+          ? null
+          : threadMoreLine(r.commentsTotal, r.comments.length)
+        : r?.threadTotal === undefined
+          ? null
+          : threadMoreLine(r.threadTotal, (r.thread?.length ?? 0) + (r.ownerNotes?.notes.length ?? 0));
+      if (more) ctx.io.out(`${more}\n`);
       return 0;
     }
     if (sub === 'comment') {
@@ -2828,6 +2843,23 @@ const VERBS: Record<string, Verb> = {
                 : renderShiftPrompt(brief)
         }\n`,
       );
+    return 0;
+  },
+  // `aom thread read [--json]`: the card thread, read live from the server (newest messages, bodies in full).
+  thread: async (ctx, p) => {
+    if (p.positionals[0] !== 'read') throw new UsageError('usage: aom thread read [--json]');
+    const r = (await rpc(ctx, 'thread.read')) as {
+      messages: Parameters<typeof renderThreadMessage>[0][];
+      total?: number;
+    };
+    if (has(p, 'json')) {
+      ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+      return 0;
+    }
+    const lines = r.messages.map(renderThreadMessage);
+    if (r.total !== undefined && r.total > r.messages.length)
+      lines.unshift(`The newest ${r.messages.length} of ${r.total} messages of the card thread:`);
+    ctx.io.out(`${lines.join('\n')}\n`);
     return 0;
   },
   // The platform architect triages a platform bug card: close it as invalid, or set the severity and the fix size.
@@ -4474,6 +4506,7 @@ export const USAGE = `usage: aom <verb> [options]
   repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host <h>] --name <owner/repo | group/project | org/project/repo | workspace/repo> --private|--public --project <KEY> [--description "<t>"]   BA chat / DevOps: ask the project owner to create a repository on a git host (they approve on the desk; the runner creates it)
   git status [<provider>] | git connect <provider> [--host <h>]   DevOps: check or start this workstation's git host login (a browser login prints a URL and code for the user; a token is never typed by the agent)
   intake map --project <KEY> | intake unmapped --note "<why>"   BA intake: map the ticket, or ask the manager
+  thread read [--json]   the whole card thread, read live from the server (newest 200 messages)
   card show | card comment --note "<t>" | card update <REF> --json '{"fields":{...}}'   DevOps request filed for a card: read, comment on and update the fields of that one card (no other card)
   card create --json '<json>' | --file <draft.json|-> | card update <REF> --json '<json>' | --file <patch.json> | card specify <REF>   BA intake: draft cards
   outbound draft --kind <comment|resolution|decision> --body "<text>"   BA: draft the update for the card's ticket (the manager approves it)
