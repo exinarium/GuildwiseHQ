@@ -91,6 +91,9 @@ const config = defineConfig({
     { name: 'devops-runtimes', testMatch: 'devops-runtimes.spec.ts', dependencies: ['auth'] },
     // DevOps on Codex stays refused (the exec tool form): its own Owner and a paired mock workstation with a runner process.
     { name: 'devops-codex-refused', testMatch: 'devops-codex-refused.spec.ts', dependencies: ['auth'] },
+    // The DevOps guard and arithmetic that changes the session's git variables: the built hook and guard shell, and real
+    // bash; no server or browser.
+    { name: 'devops-guard-arithmetic', testMatch: 'devops-guard-arithmetic.spec.ts' },
     { name: 'sharing', testMatch: 'sharing.spec.ts', dependencies: ['devops'] },
     { name: 'test-loop', testMatch: 'test-loop.spec.ts', dependencies: ['sharing'] },
     { name: 'research', testMatch: 'research.spec.ts', dependencies: ['sharing'] },
