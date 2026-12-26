@@ -109,3 +109,10 @@ echo "half: $(( ${#list[@]} / 2 ))"
 (( $? == 0 )) && echo ok
 echo "bytes: $(( 2**10 ))"
 while (( $# > 0 )); do shift; done
+let 'i += 2'
+declare -a a=(1 2); i=1; echo "${a[i]} ${a[$i]} ${a[@]:1}"
+s=abcdef; echo "${s:0:3}"
+test -v a[0] && unset 'a[0]'
+printf -v out '%s' x
+read -r line < notes.md
+[[ ${#a[@]} -gt 0 ]] && echo some
