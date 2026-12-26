@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { availableParallelism, loadavg } from 'node:os';
 import type { BusyShift, MachineLoad } from '@aom/shared';
 import { envOf } from '../shifts/orphans.ts';
+import { psLines } from '../shifts/ps-procs.ts';
 
 /**
  * The machine load at a handoff check timeout (GWP-744): the load average, the cores and which shifts used the processors.
@@ -93,20 +94,16 @@ export function sharesFromSamples(
 
 /** macOS `ps -A -ww -E -o pid=,ppid=,%cpu=,command=`: share = %cpu / (100 x cores); the shift id from the environment text. */
 export function parsePsE(text: string, cores: number): ProcCpu[] {
-  const out: ProcCpu[] = [];
-  for (const line of text.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+([\d.,]+)\s?(.*)$/.exec(line);
-    if (!m) continue;
-    const pct = Number((m[3] ?? '0').replace(',', '.'));
-    const shift = SHIFT_ID.exec(m[4] ?? '')?.[1];
-    out.push({
-      pid: Number(m[1]),
-      ppid: Number(m[2]),
+  return psLines(text, [/^\d+$/, /^\d+$/, /^[\d.,]+$/]).map(({ cols, command }) => {
+    const pct = Number((cols[2] ?? '0').replace(',', '.'));
+    const shift = SHIFT_ID.exec(command)?.[1];
+    return {
+      pid: Number(cols[0]),
+      ppid: Number(cols[1]),
       share: Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100 / Math.max(1, cores))) : 0,
       ...(shift ? { shiftId: shift.toLowerCase() } : {}),
-    });
-  }
-  return out;
+    };
+  });
 }
 
 const shiftIdOfEnv = (lines: readonly string[]): string | undefined => {

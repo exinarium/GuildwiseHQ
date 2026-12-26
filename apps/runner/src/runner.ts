@@ -2701,10 +2701,20 @@ export class Runner {
         .catch((err) => this.log.warn(`could not install GitHub's sign-in tool: ${String(err)}`));
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
+    // GWP-748: the start-up sweep runs twice below; a process list it cannot read is warned about once per start
+    let sweepWarned = false;
+    const sweepDeps = {
+      warn: (m: string) => {
+        if (sweepWarned) return;
+        sweepWarned = true;
+        this.log.warn(m);
+      },
+    };
     if (!this.office)
       await sweepThenScan({
         repoRoots: this.opts.config.repoRoots,
-        killOrphans: () => killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids),
+        killOrphans: () =>
+          killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids, sweepDeps),
         scan: () => this.scan(),
         log: this.log,
       });
@@ -2715,7 +2725,7 @@ export class Runner {
       if (store) {
         // R3-B1: sessions an earlier runner process left running are killed first, so none writes after the recovery
         // a running review benchmark's own session is not an orphan (its lease names its process)
-        const killed = killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids);
+        const killed = killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids, sweepDeps);
         if (killed === null)
           this.log.warn('push records: orphaned agent sessions cannot be looked for on this platform');
         else if (killed > 0)
