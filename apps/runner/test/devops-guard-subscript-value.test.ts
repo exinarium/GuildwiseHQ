@@ -152,7 +152,8 @@ describe('GWP-732 AC4: inside a subshell and after another command', () => {
     "echo hi && read x <<< 'a[$(id)]'",
   ])('after a command: %s is refused', (line) => expectSubscriptRefused(line));
 
-  it("the whole line x='a[$(id)]'; (( x )) is refused", () => expectSubscriptRefused("x='a[$(id)]'; (( x ))"));
+  it("the whole line x='a[$(id)]'; (( x )) is refused", () =>
+    expectSubscriptRefused("x='a[$(id)]'; (( x ))"));
 });
 
 describe('GWP-732: a command substitution in a subscript inside $(( )) as a value (deliberate, fail closed)', () => {
@@ -187,7 +188,7 @@ describe('GWP-732 AC5: normal values stay allowed', () => {
 
 describe('GWP-732 AC6: the everyday commands fixture still passes', () => {
   it('no fixture line is refused by the subscript rule', () => {
-    const lines = readFileSync(join(import.meta.dirname,'fixtures', 'devops-normal-commands.txt'), 'utf8')
+    const lines = readFileSync(join(import.meta.dirname, 'fixtures', 'devops-normal-commands.txt'), 'utf8')
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l !== '' && !l.startsWith('#'));

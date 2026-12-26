@@ -6709,7 +6709,8 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   }
   if (k >= seg.words.length) {
     // GWP-732: `while read x; do …; done <<< 'a[$(cmd)]'`, `{ read x; } <<< …`: the here-string feeds the compound
-    if (subscriptHerestring(seg)) return subscriptCode('A here-string setting a variable in a compound command');
+    if (subscriptHerestring(seg))
+      return subscriptCode('A here-string setting a variable in a compound command');
     if (seg.redirects.length === 0) return ok();
     // GWP-636: `(echo x) > f`, `} > f`, `> f`: the redirects are judged like those of the no-op command `:`
     return judgeSegment({ ...seg, words: [':'], rawWords: [':'], dyn: [false], glob: [false] }, c);
