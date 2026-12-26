@@ -5642,7 +5642,8 @@ const subscriptOf = (w: string): string | null => {
 /**
  * GWP-723: `declare -i n=${X:- GIT_CONFIG_COUNT\<<=1 }`: the guard reads `<`, `>` and `<<` as redirects even inside
  * `${ }`, where bash keeps them as text, so the write operator is not in the words. When the segment has a redirect, a
- * protected name inside a `${ }` of a value or operand that may be arithmetic counts as written; null otherwise.
+ * protected name inside a `${ }` of a value or operand that may be arithmetic counts as written; null otherwise. The
+ * parameter a `${ }` reads (`${GIT_CONFIG_COUNT}`, `${#GIT_CONFIG_COUNT}`, `${!GIT_CONFIG_COUNT}`) is not such a name.
  */
 function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
   const redirected =
@@ -5652,7 +5653,23 @@ function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
       (seg.herestrings?.length ?? 0) >
     0;
   const at = w.indexOf('${');
-  return redirected && at >= 0 ? protectedNameIn(w.slice(at).replace(/["'\\]/g, '')) : null;
+  if (!redirected || at < 0) return null;
+  // drop each parameter a `${` reads before the quotes go: `\${`, `$${` and `$"{` are text, not a `${`
+  let text = '';
+  for (let i = at; i < w.length; i++) {
+    const c = w[i] as string;
+    if (c === '\\' || (c === '$' && w[i + 1] === '$')) {
+      text += w.slice(i, i + 2);
+      i++;
+      continue;
+    }
+    text += c;
+    if (c !== '$' || w[i + 1] !== '{') continue;
+    const param = /^[#!]?([A-Za-z_]\w*)/.exec(w.slice(i + 2));
+    text += '{' + (param ? (param[0] as string).slice(0, -(param[1] as string).length) : '');
+    i += 1 + (param ? (param[0] as string).length : 0);
+  }
+  return protectedNameIn(text.replace(/["'\\]/g, ''));
 }
 
 /**

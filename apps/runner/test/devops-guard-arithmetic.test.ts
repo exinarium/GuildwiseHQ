@@ -134,6 +134,7 @@ const REFUSED: string[] = [
   'N=GIT_CONFIG_COUNT; y=${X:-{} a[$N=0]=1',
   'X=1; declare -i y=${X:-{} z=1 GIT_CONFIG_COUNT',
   `N=GIT_CONFIG_COUNT; y="\${X:-'}" a[$N=0]=1`,
+  'N=GIT_CONFIG_COUNT; declare y=${X:-{} a[$N=0]=1',
   // a `${ }` default word as an operand of an arithmetic test in `[[ ]]`
   '[[ ${X:-++GIT_CONFIG_COUNT$X|=8} -eq 1 ]]',
   '[[ --${X:-GIT_CONFIG_COUNT = 5 } -eq 1 ]]',
@@ -147,6 +148,9 @@ const REFUSED: string[] = [
   'y=${X:-GIT_CONFIG_COUNT|=8}; (( y ))',
   'declare -i n=1 m=${X:- GIT_CONFIG_COUNT\\<<=1 }',
   'let ${X:- GIT_CONFIG_COUNT\\<<=1 }',
+  // with a redirect, only the parameter a `${ }` reads is skipped: a protected name in its other word still counts
+  'declare -i n=${GIT_CONFIG_COUNT:+ GIT_CONFIG_COUNT\\<<=1 }',
+  'let ${GIT_CONFIG_COUNT:+ GIT_CONFIG_COUNT\\<<=1 }',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -337,6 +341,13 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     '[[ ${X:-GIT_CONFIG_COUNT} -eq 1 ]]',
     '[[ $GIT_CONFIG_COUNT -eq 0 ]] && echo none',
     '[[ ${X:-a|b} == x ]]',
+    // a redirect in the command: the parameter a `${ }` reads is still a read
+    'let "n = ${GIT_CONFIG_COUNT} + 1" > /dev/null',
+    'declare -i n=${GIT_CONFIG_COUNT}+1 2>/dev/null',
+    '[[ ${GIT_CONFIG_COUNT:-0} -gt 0 ]] 2>/dev/null',
+    'N=${GIT_CONFIG_COUNT:-0} env > /tmp/env.txt',
+    'let "n = ${#GIT_CONFIG_COUNT} + 1" > /dev/null',
+    'declare -i n=${GIT_CONFIG_COUNT[0]:-1} 2>/dev/null',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
