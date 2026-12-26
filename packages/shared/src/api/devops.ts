@@ -6,6 +6,7 @@ import {
   DevOpsRequestOrigin,
   DevOpsRequestStatus,
 } from '../events/devops.ts';
+import { BaWaitSchema } from './board.ts';
 import { IsoTime } from './common.ts';
 
 export const DevOpsRequestDtoSchema = z.object({
@@ -73,6 +74,8 @@ export const DevOpsRequestDtoSchema = z.object({
     .optional(),
   /** The runner reports this request as held for a local yes right now. */
   held: z.boolean().optional(),
+  /** Queued and next to start, but its workstation is at its shift limit, and since when. Absent otherwise. */
+  wait: BaWaitSchema.optional(),
   /** What the viewer may do (computed by the server from the status and the viewer's rights). */
   actions: z
     .object({ cancel: z.boolean(), retry: z.boolean(), retryBlocked: z.string().nullable() })

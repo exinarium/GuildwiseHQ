@@ -466,7 +466,8 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     blockers: (
       await rows(
         ctx.pool,
-        `SELECT d.id, d.title, d.keep_blocked_until FROM card_blockers b JOIN desk_items d ON d.id = b.desk_item_id
+        `SELECT d.id, d.title, d.keep_blocked_until, d.status, d.routed_to, d.wait_reason, d.wait_since
+           FROM card_blockers b JOIN desk_items d ON d.id = b.desk_item_id
           WHERE b.card_id=$1 AND (d.status='open' OR d.keep_blocked_until IS NOT NULL) ORDER BY d.created_at`,
         [card.id],
       )
@@ -474,6 +475,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
       deskItemId: b.id,
       title: b.title,
       ...(b.keep_blocked_until ? { keepBlockedUntil: b.keep_blocked_until as string } : {}),
+      ...waitOf(questionWaitOf(b)),
     })),
     waitingOnWorkstations: await waitingOnWorkstations(ctx, userId, card.id),
     publication: await publicationOfCard(ctx.pool, card.id),
@@ -494,6 +496,20 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
       : {}),
   };
 }
+
+/**
+ * The wait for a free shift of a desk item (a `desk_items` row): only an open question routed to an agent whose
+ * workstation is at its shift limit waits. The board's Blocked notice, the card page's blockers and `question.status`
+ * all use this one condition.
+ */
+export function questionWaitOf(d: Row): BaWait | undefined {
+  return d.status === 'open' && d.routed_to === 'agent' && d.wait_reason === 'shift_limit' && d.wait_since
+    ? { reason: 'shift_limit', since: new Date(d.wait_since).toISOString() }
+    : undefined;
+}
+
+/** `{ wait }` when there is a wait, else nothing (the key stays absent). */
+const waitOf = (wait: BaWait | undefined): { wait?: BaWait } => (wait ? { wait } : {});
 
 /**
  * What the board cards say beyond workability and back-off (T1): the reason behind "Blocked" (the desk item holding
@@ -533,13 +549,7 @@ export async function boardNotices(
           kind: h.kind,
           title: h.title,
           others: 0,
-          // The question is with an agent whose workstation is at its shift limit.
-          ...(h.status === 'open' &&
-          h.routed_to === 'agent' &&
-          h.wait_reason === 'shift_limit' &&
-          h.wait_since
-            ? { wait: { reason: 'shift_limit' as const, since: new Date(h.wait_since).toISOString() } }
-            : {}),
+          ...waitOf(questionWaitOf(h)),
         });
     }
   }

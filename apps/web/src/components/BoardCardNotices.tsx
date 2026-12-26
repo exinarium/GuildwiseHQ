@@ -1,4 +1,10 @@
-import { type BoardCard, HYGIENE_PROBLEM_LABEL, type HygieneProblemKind } from '@aom/shared';
+import {
+  type BoardCard,
+  FREE_SHIFT_WAIT_QUESTION_DETAIL,
+  freeShiftWaitSince,
+  HYGIENE_PROBLEM_LABEL,
+  type HygieneProblemKind,
+} from '@aom/shared';
 import { Link } from 'react-router';
 import { formatClockTime, formatDateTime } from '../lib/time.ts';
 import { CardNotice } from './CardNotice.tsx';
@@ -48,8 +54,8 @@ export function BlockedReasonNotice({
       <CardNotice
         testId="blocked-reason"
         level="danger"
-        summary={`Blocked: ${reason.title}${more} (waits for a free shift since ${formatClockTime(reason.wait.since)})`}
-        detail="The question is with an agent whose workstation is at its shift limit. It starts when a shift is free there."
+        summary={`Blocked: ${reason.title}${more} (${freeShiftWaitSince(formatClockTime(reason.wait.since))})`}
+        detail={FREE_SHIFT_WAIT_QUESTION_DETAIL}
       />
     );
   const summary = `Blocked: ${reason.title}${more}`;
@@ -98,7 +104,7 @@ export function BaWaitNotice({ wait }: { wait: BoardCard['baWait'] }) {
     <CardNotice
       testId="ba-wait"
       level="warning"
-      summary={`BA task waits for a free shift since ${formatClockTime(wait.since)}`}
+      summary={`BA task ${freeShiftWaitSince(formatClockTime(wait.since))}`}
       detail="The workstation of the BA is at its shift limit. Once the task has waited two minutes, it gets the next free shift before a new card."
     />
   );

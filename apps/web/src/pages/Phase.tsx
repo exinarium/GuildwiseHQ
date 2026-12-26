@@ -1,4 +1,4 @@
-import type { FollowupSpec, PhaseDetailDto } from '@aom/shared';
+import { type FollowupSpec, freeShiftWaitSince, type PhaseDetailDto } from '@aom/shared';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useBoard } from '../api/queries/board.ts';
@@ -415,7 +415,7 @@ export function PhaseTaskList({ tasks }: { tasks: PhaseDetailDto['tasks'] }) {
             {t.status === 'fallback' ? ' (the server wrote a template: no BA took it)' : ''}
             {t.waitReason === 'shift_limit' && t.waitSince ? (
               <span className="text-warning" data-testid="ba-task-wait">
-                {` (waits for a free shift since ${formatClockTime(t.waitSince)})`}
+                {` (${freeShiftWaitSince(formatClockTime(t.waitSince))})`}
               </span>
             ) : null}
           </li>

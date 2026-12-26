@@ -765,6 +765,10 @@ function toRequestDto(r: Row, held = false): DevOpsRequestDto {
         }
       : {}),
     held,
+    // Queued and next to start, but its workstation is at its shift limit (absent otherwise, never null).
+    ...(r.status === 'queued' && r.wait_reason === 'shift_limit' && r.wait_since
+      ? { wait: { reason: 'shift_limit' as const, since: iso(r.wait_since) as string } }
+      : {}),
     actions: {
       cancel: (DEVOPS_REQUEST_OPEN as readonly string[]).includes(r.status),
       retry: (r.status === 'failed' || r.status === 'cancelled') && retryBlockedReason(r) === null,

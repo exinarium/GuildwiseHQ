@@ -359,7 +359,15 @@ export const CardDetailResponseSchema = z.object({
   diffStats: DiffStats.nullable().optional(),
   /** Open desk items blocking this card (M2). */
   blockers: z
-    .array(z.object({ deskItemId: z.uuid(), title: z.string(), keepBlockedUntil: z.string().optional() }))
+    .array(
+      z.object({
+        deskItemId: z.uuid(),
+        title: z.string(),
+        keepBlockedUntil: z.string().optional(),
+        /** The question is routed to an agent whose workstation is at its shift limit: it waits for a free shift. */
+        wait: BaWaitSchema.optional(),
+      }),
+    )
     .default([]),
   /** A24: workstations this card waits on for an approval. */
   waitingOnWorkstations: z.array(WaitingOnWorkstationSchema).optional(),
