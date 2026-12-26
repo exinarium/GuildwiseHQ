@@ -171,7 +171,7 @@ describe.skipIf(!LINUX)('every way a shift ends stops what it left running', () 
       h.server.send('shift.stop', { shiftId: msg.shiftId, reason: 'manager' });
     }
     await h.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
-    await h.runner.supervisor.whenSettled(msg.shiftId);
+    await h.runner.supervisor.whenSettled(msg.shiftId as string);
     expect(leftover).toBeGreaterThan(0);
     return { leftover, other };
   }
