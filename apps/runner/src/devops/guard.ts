@@ -3109,6 +3109,71 @@ function codeAssign(w: string, dyn: boolean): GuardVerdict | null {
 }
 
 /**
+ * GWP-732: `text` holds an array subscript with a command substitution (`a[$(cmd)]`, `` a[`cmd`] ``, also deeper:
+ * `a[b[$(cmd)]]`). bash evaluates a variable's value as arithmetic wherever it is used as a number and expands such a
+ * subscript, which runs the command. A name right after `${`, `${!` or `${#` is skipped: as a value bash stops at its
+ * `$`; as an expansion it is the element, not the text. An unterminated subscript with a command counts (fail closed).
+ */
+function subscriptRunsCode(text: string): boolean {
+  for (const m of text.matchAll(/[A-Za-z_]\w*\[/g)) {
+    if (/\$\{[!#]?$/.test(text.slice(0, m.index))) continue;
+    let depth = 1;
+    for (let j = m.index + m[0].length; j < text.length && depth > 0; j++) {
+      const ch = text[j];
+      if (ch === '`' || (ch === '$' && text[j + 1] === '(')) return true;
+      if (ch === '[') depth++;
+      else if (ch === ']') depth--;
+    }
+  }
+  return false;
+}
+
+/** GWP-732: the value of `NAME=V`, `NAME+=V`, `NAME[i]=V`, or null. A `NAME=(…)` literal is also read without quotes. */
+function assignValue(w: string): string | null {
+  const m = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=([\s\S]*)$/.exec(w);
+  if (!m) return null;
+  const v = m[2] as string;
+  // an array literal keeps its raw text: `(a\[\$\(id\)\])` and `('a'"[\$(id)]")` hold the same value as `a[$(id)]`
+  return v.startsWith('(') ? `${v} ${v.replace(/['"\\]/g, '')}` : v;
+}
+
+/** GWP-732: a value with a command in an array subscript, written by `how` (`Setting \`x\``). Never echoes the value. */
+const subscriptCode = (how: string): GuardVerdict =>
+  loadsCode(
+    `${how} to a value with a command in an array subscript (\`a[$(…)]\`)`,
+    'runs that command whenever the shell reads the value as a number (`(( ))`, `$(( ))`, `[[ -eq ]]`, an index, `declare -i`)',
+    'Run the command on its own line and use a plain number or name as the index.',
+  );
+
+/** GWP-732: an assignment word whose value holds a command in an array subscript. */
+function subscriptAssign(w: string): GuardVerdict | null {
+  const v = assignValue(w);
+  if (v === null || !subscriptRunsCode(v)) return null;
+  return subscriptCode(`Setting \`${w.slice(0, w.search(/[[+=]/))}\``);
+}
+
+/**
+ * GWP-732: a here-string or heredoc body of the segment holds a command in an array subscript. `read` without `-r`
+ * drops every backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`) and joins a line that ends in a
+ * backslash with the next one (`a[$\<newline>(id)]` is stored as `a[$(id)]`), so the text is also read without them;
+ * dropping a backslash or a backslash-newline only adds matches. A heredoc body is also judged as command lines, but a
+ * line with several fields (`0 a[$\(cmd\)]` for `read n y`) passes there as data.
+ */
+const subscriptHerestring = (seg: MaybeShellSegment): boolean =>
+  [...(seg.herestrings ?? []).map((h) => h.text), ...(seg.heredocs ?? []).map((h) => h.body)].some(
+    (t) => subscriptRunsCode(t) || subscriptRunsCode(t.replace(/\\\n?/g, '')),
+  );
+
+/**
+ * GWP-732: a `printf` format or argument that holds a command in an array subscript once printf decodes its escapes
+ * (`a[\x24(id)]`, `a[\044(id)]` in the format, `a[\0044(id)]` for `%b`).
+ */
+const printfSubscript = (s: string): boolean =>
+  subscriptRunsCode(s) ||
+  subscriptRunsCode(decodeEscapes(s, 'printf')) ||
+  subscriptRunsCode(decodeEscapes(s, 'echo'));
+
+/**
  * GWP-671: the shell forms that turn a string or another name into a command: alias definitions, `shopt -s
  * expand_aliases`, `hash -p`, code in a prompt variable (also through export/declare/local, a nameref, read or printf -v).
  * `words` start at the command word, which is `seg.words[offset]`.
@@ -3132,6 +3197,9 @@ function stringCommandVerdict(
       if (nameref && SHELL_ENV_VARS.test(value)) return shellEnvBy('A name reference to', value);
       if (nameref && (CODE_VARS.test(value) || NAME_TABLES.test(value) || /[$`]/.test(value)))
         return stringCommand(`A name reference to \`${value}\``);
+      // GWP-732: `export x='a[$(cmd)]'`: the command runs when x is later read as a number
+      const sub = subscriptAssign(a);
+      if (sub) return sub;
     }
   }
   // `for PS4 in '$(ssh h)'; do ...`: the loop variable is assigned each value
@@ -3139,6 +3207,10 @@ function stringCommandVerdict(
     if (SHELL_ENV_VARS.test(args[0])) return shellEnvBy(`A \`${cmd}\` loop over`, args[0]);
     if (CODE_VARS.test(args[0]) || NAME_TABLES.test(args[0]))
       return stringCommand(`A \`${cmd}\` loop over \`${args[0]}\``);
+    // GWP-732: `for v in 'a[$(cmd)]'`: each value is assigned to the loop variable
+    const at = args.indexOf('in');
+    if (at >= 0 && args.slice(at + 1).some(subscriptRunsCode))
+      return subscriptCode(`A \`${cmd}\` loop setting \`${args[0]}\``);
   }
   // GWP-683: `getopts OPTS BASH_ENV`, `let BASH_ENV=...` (only for these two names)
   if (cmd === 'getopts') {
@@ -3177,6 +3249,9 @@ function stringCommandVerdict(
     if (env) return shellEnvBy(`\`${cmd}\` into`, env);
     const target = args.find((a) => CODE_VARS.test(a) || NAME_TABLES.test(a));
     if (target) return stringCommand(`\`${cmd}\` into \`${target}\``);
+    // GWP-732: `read x <<< 'a[$(cmd)]'`: the text becomes the value of x
+    if (subscriptHerestring(seg))
+      return subscriptCode(`\`${cmd}\` setting a variable from a here-string or heredoc`);
   }
   if (cmd === 'printf') {
     for (let i = 0; i < args.length; i++) {
@@ -3186,6 +3261,9 @@ function stringCommandVerdict(
         return shellEnvBy('`printf -v` into', name);
       if (name !== undefined && (CODE_VARS.test(name) || NAME_TABLES.test(name.replace(/\[.*$/, ''))))
         return stringCommand(`\`printf -v ${name}\``);
+      // GWP-732: `printf -v x '%s' 'a[$(cmd)]'`: the format and its arguments become the value of x
+      if (name !== undefined && args.slice(a === '-v' ? i + 2 : i + 1).some(printfSubscript))
+        return subscriptCode('`printf -v` setting a variable');
       if (!a.startsWith('-')) break;
     }
   }
@@ -3197,6 +3275,9 @@ function assignRefusal(w: string, c: Ctx, seg: Segment, dyn = false, beforeGit =
   // GWP-671: code in a prompt variable, or a name in the alias/command-hash tables
   const code = codeAssign(w, dyn);
   if (code) return code;
+  // GWP-732: `x='a[$(cmd)]'`: the command runs when x is later read as a number
+  const sub = subscriptAssign(w);
+  if (sub) return sub;
   // GWP-692: `PAGER='ssh h' git log`: a value a program runs as a command
   const runs = commandVarRefusal(w, c, dyn);
   if (runs) return runs;
@@ -6645,6 +6726,9 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
     if (refused) return refused;
   }
   if (k >= seg.words.length) {
+    // GWP-732: `while read x; do …; done <<< 'a[$(cmd)]'`, `{ read x; } <<EOF`: the input feeds the compound
+    if (subscriptHerestring(seg))
+      return subscriptCode('A here-string or heredoc setting a variable in a compound command');
     if (seg.redirects.length === 0) return ok();
     // GWP-636: `(echo x) > f`, `} > f`, `> f`: the redirects are judged like those of the no-op command `:`
     return judgeSegment({ ...seg, words: [':'], rawWords: [':'], dyn: [false], glob: [false] }, c);
