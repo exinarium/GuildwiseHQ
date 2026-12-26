@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type AomContext, runAom } from '../src/aom/aom-cli.ts';
 import { inProcessIndexLoader } from '../src/graph/index-host.ts';
 import { indexRepository } from '../src/graph/indexer.ts';
+import { GraphJobError, runGraphJob } from '../src/graph/job.ts';
 import { loadGraph } from '../src/graph/load.ts';
 import { GraphIndex } from '../src/graph/query.ts';
 import { fenceUntrusted } from '../src/graph/sanitize.ts';
@@ -272,6 +273,32 @@ describe('the graph job runs in a worker process (the runner stays free)', () =>
     expect(await svc.rpc('graph.explain', { node: 'extra' }, scope)).toMatchObject({ ok: true });
     expect(existsSync(join(vaultDir, 'projects/toy/graph/manifest.json'))).toBe(true);
   }, 120_000);
+
+  it('a worker that is gone before it takes its job is reported from its exit, not from the failed send', async (ctx) => {
+    if (skipReason) ctx.skip(skipReason);
+    if (process.platform !== 'linux') ctx.skip('needs /proc to see the worker gone');
+    // a zombie (or no entry at all) means the worker's end of the IPC channel is closed: the send fails with EPIPE
+    const gone = (pid: number) => {
+      try {
+        return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]?.[0] === 'Z';
+      } catch {
+        return true;
+      }
+    };
+    const job = runGraphJob({} as never, {
+      command: [process.execPath, '-e', 'setTimeout(() => {}, 30000)'],
+      onStart: (pid) => {
+        process.kill(pid, 'SIGKILL');
+        while (!gone(pid)) {
+          // spin until the kernel closed the worker's fds
+        }
+      },
+    });
+    await expect(job).rejects.toBeInstanceOf(GraphJobError);
+    await expect(job).rejects.toThrow(
+      /^ended without an answer \(code none, signal SIGKILL\); the job was not handed over: write EPIPE$/,
+    );
+  }, 30_000);
 
   it('aom graph query, impact, explain and path answer the same from a graph the worker built as from one built in process', async (ctx) => {
     if (skipReason) ctx.skip(skipReason);
