@@ -116,6 +116,24 @@ describe('GWP-732 AC3: read drops backslashes, so an escaped subscript command s
   ])('%s is refused', (line) => expectSubscriptRefused(line));
 });
 
+describe('GWP-732 AC3: read joins a line that ends in a backslash, so a split subscript command still counts', () => {
+  it.each([
+    "read x <<< 'a[$\\\n(id)]'",
+    "read x <<< 'a\\\n[$(id)]'",
+    "read x <<< 'a[\\\n`id`]'",
+    "read x <<< 'a\\\n[`id`]'",
+    "read -a arr <<< 'b a[$\\\n(id)]'",
+    "read n y <<'EOF'\n0 a[$\\\n(id)]\nEOF",
+    "read n y <<'EOF'\n0 a\\\n[`id`]\nEOF",
+    "while read x; do (( x )); done <<< 'a[$\\\n(id)]'",
+    "while read n y; do (( y )); done <<'EOF'\n0 a[$\\\n(id)]\nEOF",
+  ])('%j is refused', (line) => expectSubscriptRefused(line));
+
+  it.each(["read x <<< 'a[1\\\n2]'", "read n y <<'EOF'\n0 see\\\n[notes]\nEOF"])('%j is allowed', (line) =>
+    expectAllowed(line),
+  );
+});
+
 describe('GWP-732: printf -v decodes escapes in its format and %b arguments', () => {
   it.each([
     "printf -v x 'a[\\x24(id)]'",

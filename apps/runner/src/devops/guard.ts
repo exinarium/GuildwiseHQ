@@ -3154,13 +3154,14 @@ function subscriptAssign(w: string): GuardVerdict | null {
 
 /**
  * GWP-732: a here-string or heredoc body of the segment holds a command in an array subscript. `read` without `-r`
- * drops every backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`), so the text is also read without them;
- * dropping a backslash only adds matches. A heredoc body is also judged as command lines, but a line with several
- * fields (`0 a[$\(cmd\)]` for `read n y`) passes there as data.
+ * drops every backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`) and joins a line that ends in a
+ * backslash with the next one (`a[$\<newline>(id)]` is stored as `a[$(id)]`), so the text is also read without them;
+ * dropping a backslash or a backslash-newline only adds matches. A heredoc body is also judged as command lines, but a
+ * line with several fields (`0 a[$\(cmd\)]` for `read n y`) passes there as data.
  */
 const subscriptHerestring = (seg: MaybeShellSegment): boolean =>
   [...(seg.herestrings ?? []).map((h) => h.text), ...(seg.heredocs ?? []).map((h) => h.body)].some(
-    (t) => subscriptRunsCode(t) || subscriptRunsCode(t.replace(/\\/g, '')),
+    (t) => subscriptRunsCode(t) || subscriptRunsCode(t.replace(/\\\n?/g, '')),
   );
 
 /**
