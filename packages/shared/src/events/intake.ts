@@ -75,4 +75,9 @@ export const intakeEvents = [
       reserved: z.boolean().optional(),
     }),
   ),
+  /**
+   * Why an open question routed to an agent waits ('shift_limit': next to start, the agent's workstation is at its
+   * shift limit); null clears it. Appended by the dispatcher only on a change.
+   */
+  defineEvent('QuestionWaiting', z.object({ deskItemId: Id, reason: z.enum(['shift_limit']).nullable() })),
 ] as const;

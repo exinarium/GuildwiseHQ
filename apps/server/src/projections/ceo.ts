@@ -533,7 +533,7 @@ export const ceoProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
-              answered_by_agent_id=NULL, ceo_action_id=NULL, updated_at=$2 WHERE id=$1`,
+              answered_by_agent_id=NULL, ceo_action_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
       [p.deskItemId, e.createdAt],
     );
     for (const cardId of p.blockedCardIds) {

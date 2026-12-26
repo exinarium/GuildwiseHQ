@@ -42,6 +42,16 @@ export function BlockedReasonNotice({
 }) {
   if (!reason) return null;
   const more = reason.others > 0 ? ` (and ${reason.others} more)` : '';
+  if (reason.wait)
+    // The question is with an agent, not on the desk: say why it is not answered yet.
+    return (
+      <CardNotice
+        testId="blocked-reason"
+        level="danger"
+        summary={`Blocked: ${reason.title}${more} (waits for a free shift since ${formatClockTime(reason.wait.since)})`}
+        detail="The question is with an agent whose workstation is at its shift limit. It starts when a shift is free there."
+      />
+    );
   const summary = `Blocked: ${reason.title}${more}`;
   if (reason.deskItemId && waitingIds?.includes(reason.deskItemId))
     return <CardNotice testId="blocked-reason" level="danger" summary={summary} />;

@@ -74,6 +74,11 @@ export async function questionPass(
   const accounts = await loadProjectAccounts(ctx.pool);
   const capCache = new Map<string, ProviderCapState>();
   const busy = new Set<string>();
+  // The normal pass records why an item waits; the reserved call (`only`) never records nor clears.
+  const normal = only.length === 0;
+  // Items that would start now but for a full workstation (the first of each agent), and those agents.
+  const shiftWaits = new Set<string>();
+  const nextOf = new Set<string>();
   for (const r of queued) {
     // The account: the card's project's, when the question is about one of its tickets; else main. No usable account
     // (the project's is out and it does not fall back, or main is out) counts as not reachable: the item waits, and
@@ -104,7 +109,8 @@ export async function questionPass(
       );
       continue;
     }
-    if (!reachable || busy.has(r.routed_agent_id) || skipAgent(r.routed_agent_id) || workstationFull(r.ws_id))
+    const full = workstationFull(r.ws_id);
+    if (!reachable || busy.has(r.routed_agent_id) || skipAgent(r.routed_agent_id) || (full && !normal))
       continue;
     const ident = {
       runtime: agent.runtime,
@@ -117,6 +123,20 @@ export async function questionPass(
     if (await agentCapBlocked(ctx.pool, agent, now, capCache, account?.key)) continue;
     const conn = ctx.services.runners.get(r.ws_id);
     if (!conn || !conn.reconciled) continue;
+    // Every check above is read-only: a full workstation reaches here only to record the wait. An agent already in a
+    // question shift waits for that (the dispatch refuses it), not for a free shift.
+    if (full) {
+      if (!nextOf.has(r.routed_agent_id)) {
+        nextOf.add(r.routed_agent_id);
+        const inShift = await one(
+          ctx.pool,
+          `SELECT 1 FROM shifts WHERE agent_id=$1 AND kind='question' AND status <> 'ended' LIMIT 1`,
+          [r.routed_agent_id],
+        );
+        if (!inShift) shiftWaits.add(r.id as string);
+      }
+      continue;
+    }
     const shiftId = randomUUID();
     const ok = await withAppendTx(ctx.pool, async (tx) => {
       const item = await one(
@@ -162,7 +182,49 @@ export async function questionPass(
     if (built)
       await sendShiftStartMessage(ctx, r.ws_id, await withCommitAs(ctx, built, r.ws_id), ctx.clock.now());
   }
+  if (normal) await reconcileQuestionWaits(ctx, shiftWaits);
   return started;
+}
+
+/**
+ * Stores why open questions wait: `shift_limit` for `waits` (next to start, the agent's workstation full), none for
+ * every other open item that still has a reason (it started, moved on, or dropped out of the pass: offline, paused).
+ */
+async function reconcileQuestionWaits(ctx: Ctx, waits: Set<string>): Promise<void> {
+  const list = await rows(
+    ctx.pool,
+    `SELECT id, wait_reason FROM desk_items
+      WHERE status = 'open' AND (wait_reason IS NOT NULL OR id = ANY($1::uuid[]))`,
+    [[...waits]],
+  );
+  for (const r of list) {
+    const want = waits.has(r.id) ? 'shift_limit' : null;
+    if ((r.wait_reason ?? null) !== want) await recordQuestionWait(ctx, r.id, want);
+  }
+}
+
+/** Appends `QuestionWaiting` when the stored reason of an open item changes (never on a repeat). */
+async function recordQuestionWait(ctx: Ctx, deskItemId: string, reason: 'shift_limit' | null): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const cur = await one(
+      tx,
+      `SELECT org_id, routed_to, wait_reason FROM desk_items WHERE id=$1 AND status='open' FOR UPDATE`,
+      [deskItemId],
+    );
+    if (!cur || (cur.wait_reason ?? null) === reason) return;
+    if (reason && cur.routed_to !== 'agent') return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.desk(deskItemId),
+          event: { type: 'QuestionWaiting', payload: { deskItemId, reason } },
+          actor: SYSTEM_ACTOR,
+          scope: orgScope(cur.org_id),
+        },
+      ],
+      { tx },
+    );
+  });
 }
 
 /** A blocking question routed to an agent that is still open after this long goes on (to the CEO, then the owner). */

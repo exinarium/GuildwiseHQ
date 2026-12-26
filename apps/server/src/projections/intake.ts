@@ -8,6 +8,7 @@ const ev = <
     | 'IntakeStarted'
     | 'TicketMapped'
     | 'QuestionShiftDispatched'
+    | 'QuestionWaiting'
     | 'QuestionRaised'
     | 'QuestionEscalated'
     | 'QuestionMerged'
@@ -87,6 +88,8 @@ export const intakeProjectors: Record<string, Projector> = {
   // The shift row of a question shift (like a DevOps shift it has no card claim).
   QuestionShiftDispatched: async (tx, e) => {
     const p = ev<'QuestionShiftDispatched'>(e).payload;
+    // The question's shift started: it no longer waits for a free shift.
+    await exec(tx, `UPDATE desk_items SET wait_reason=NULL, wait_since=NULL WHERE id=$1`, [p.deskItemId]);
     const a = await one<{ org_id: string; runtime: string; model: string }>(
       tx,
       'SELECT org_id, runtime, model FROM agents WHERE id=$1',
@@ -110,6 +113,19 @@ export const intakeProjectors: Record<string, Projector> = {
         p.accountKey ?? null,
         p.reserved === true,
       ],
+    );
+  },
+
+  // Why an open question routed to an agent waits, and since when (kept while the reason stays the same). Only these
+  // two columns: updated_at is the question's stall clock.
+  QuestionWaiting: async (tx, e) => {
+    const p = ev<'QuestionWaiting'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE desk_items SET wait_reason=$2::text,
+              wait_since = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(wait_since, $3) END
+        WHERE id=$1`,
+      [p.deskItemId, p.reason, e.createdAt],
     );
   },
 
