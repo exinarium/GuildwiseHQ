@@ -17,6 +17,7 @@ import type { Tx } from '../db/tx.ts';
 import { devopsQueueSentence } from '../dispatcher/devops.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
+import { questionWaitOf } from '../queries/cards.ts';
 import { cardEscalationChoices } from './card-escalation.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
@@ -557,6 +558,8 @@ export interface QuestionStatus {
   answerOption?: string;
   keepBlockedUntil?: string;
   routedTo?: string;
+  /** The question (or the DevOps request it became) waits for a free shift, since when. Absent otherwise. */
+  wait?: { reason: 'shift_limit'; since: string };
 }
 
 /**
@@ -586,7 +589,7 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
     const req = card
       ? await one(
           ctx.pool,
-          `SELECT status, result_summary FROM devops_requests WHERE card_id=$1 AND requested_by_id=$2 AND created_at >= $3
+          `SELECT status, result_summary, wait_reason, wait_since FROM devops_requests WHERE card_id=$1 AND requested_by_id=$2 AND created_at >= $3
             ORDER BY created_at DESC LIMIT 1`,
           [card.id, shift.agent_id, shift.started_at],
         )
@@ -601,7 +604,13 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
             : `The DevOps engineer could not finish: ${req.result_summary ?? 'it failed'}`,
         ...base,
       };
-    return { state: 'open', ...base };
+    return {
+      state: 'open',
+      ...(req.status === 'queued' && req.wait_reason === 'shift_limit' && req.wait_since
+        ? { wait: { reason: 'shift_limit' as const, since: new Date(req.wait_since).toISOString() } }
+        : {}),
+      ...base,
+    };
   }
   const it =
     first.status === 'superseded' && first.merged_into
@@ -617,10 +626,12 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
     };
   }
   if (card && card.claim_shift_id !== shift.id) return { state: 'parked', ...base };
+  const wait = questionWaitOf(it);
   return {
     state: it.routed_to === 'manager' ? 'unattended' : 'open',
     text: it.title,
     routedTo: it.routed_to,
+    ...(wait ? { wait } : {}),
     ...base,
   };
 }

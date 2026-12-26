@@ -42,6 +42,23 @@ export type Workability = z.infer<typeof WorkabilitySchema>;
 export const BaWaitSchema = z.object({ reason: z.literal('shift_limit'), since: IsoTime });
 export type BaWait = z.infer<typeof BaWaitSchema>;
 
+/** The phrase of a wait for a free shift: the same on the board, the card page, the DevOps panel and `aom question --wait`. */
+export const FREE_SHIFT_WAIT = 'waits for a free shift';
+/** "waits for a free shift since 14:05" (`clock`: the time already formatted for the reader). */
+export const freeShiftWaitSince = (clock: string): string => `${FREE_SHIFT_WAIT} since ${clock}`;
+/** Why a question routed to an agent waits (the board's Blocked notice detail). */
+export const FREE_SHIFT_WAIT_QUESTION_DETAIL =
+  'The question is with an agent whose workstation is at its shift limit. It starts when a shift is free there.';
+
+/** The wait to show, or null: only a `shift_limit` wait with a valid time counts. */
+export function freeShiftWaitOf(
+  w: { reason?: string | null; since?: string | null } | null | undefined,
+): BaWait | null {
+  if (!w || w.reason !== 'shift_limit' || !w.since) return null;
+  if (Number.isNaN(Date.parse(w.since))) return null;
+  return { reason: 'shift_limit', since: w.since };
+}
+
 /** Why a `blocked` card is blocked: the open desk item holding it (the question or approval waiting on a manager). */
 export const BlockedReasonSchema = z.object({
   deskItemId: z.uuid(),
