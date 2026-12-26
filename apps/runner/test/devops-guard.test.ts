@@ -787,6 +787,103 @@ describe('GWP-737 AC5: a protected name glued to an expansion in a declare-famil
   });
 });
 
+/** A protected name written inside an expansion of a declare-family argument; `N` is the name. */
+const INSIDE_FORMS = (n: string): string[] => [
+  `export \${X:-${n}}=5`,
+  `export "\${X-${n}}"=5`,
+  `export \${X:+${n}}=5`,
+  `export $(echo ${n})=5`,
+  `export "$(echo ${n})"=5`,
+  `export \`echo ${n}\`=5`,
+  `export "\${X:-${n}=5}"`,
+  `export \${X:-${n}=5}`,
+  `export $(echo ${n}=5)`,
+  `export \${X:-${n}}"="5`,
+  `export $(echo '${n}')=5`,
+  `export \${ echo ${n}; }=5`,
+];
+
+describe('GWP-737 AC5: a protected name written inside an expansion of a declare-family argument', () => {
+  const NAMES = [
+    'GIT_CONFIG_PARAMETERS',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_KEY_0',
+    'GIT_CONFIG_VALUE_0',
+    'GIT_EXEC_PATH',
+    'GIT_TEMPLATE_DIR',
+  ];
+  const lines = [
+    ...new Set(NAMES.flatMap((n) => INSIDE_FORMS(n).flatMap((f) => GLUED_BUILTINS.map((b) => b(f))))),
+  ];
+  it.each(lines)('%j is refused', (line) => {
+    const v = judge737(line);
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('loads_code');
+  });
+
+  it.each([
+    'export ${X:-GIT_CONF}${Y:-IG_COUNT}=5',
+    'export ${X/a/GIT_CONF}IG_COUNT=5',
+    'export ${!GIT_C*}=5',
+    'export ${!GIT_CONFIG_@}=5',
+    'export $(echo GIT_CONFIG_""COUNT)=5',
+    "export $(echo GIT_CONFIG_''COUNT)=5",
+    'export $(echo GIT_CONFIG_\\COUNT)=5',
+    'export *=5',
+    'export ?=5',
+    'S=" "; export "a"=1${X:-${S}GIT_CONFIG_COUNT=5}',
+    'export "a"=1${X:- GIT_CONFIG_COUNT=5}',
+  ])('a name built from the text of expansions: %j is refused', (line) => {
+    expect(judge737(line).decision).toBe('refused');
+  });
+
+  it.each([
+    'export ${X}GIT_CONFIG_KEY_12=v',
+    'declare GIT_CONFIG_VALUE_345${X}"="v',
+    'export GIT_CONFIG_KEY_1`:`0=v',
+    'read GIT_CONFIG_KEY_12${X} <<< 5',
+    'printf -v GIT_CONFIG_VALUE_10$X 5',
+  ])('a numbered name with more than one digit: %j is refused', (line) => {
+    expect(judge737(line).decision).toBe('refused');
+  });
+
+  it('the reason names the builtin and the protected name', () => {
+    const v = judge737('declare ${X:-GIT_CONFIG_VALUE_7}=x');
+    expect(v.reason).toContain('`declare`');
+    expect(v.reason).toContain('GIT_CONFIG_VALUE_<n>');
+  });
+
+  it.each(
+    ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'].flatMap((n) => [
+      `read \${X:-${n}} <<< 5`,
+      `read -r "$(echo ${n})" <<< 5`,
+      `mapfile \`echo ${n}\` < /dev/null`,
+      `getopts ab \${X-${n}}`,
+      `for \${X:-${n}} in 1; do :; done`,
+      `printf -v "\${X:-${n}}" 5`,
+      `printf -v$(echo ${n}) 5`,
+      `declare -n r=\${X:-${n}}`,
+      `declare -n r=$(echo ${n})`,
+    ]),
+  )('the other writers of a name: %j is refused', (line) => {
+    expect(judge737(line).decision).toBe('refused');
+  });
+
+  it.each([
+    'export "A=${X:-GIT_CONFIG_COUNT}"',
+    'export A=${X:-GIT_CONFIG_COUNT}',
+    'export "A=$(git config --get x)"',
+    'export $(cat .env | xargs)',
+    'export "${prefix}_count=0"',
+    'export "$@"',
+    'declare -i n=${#a}',
+    'printf -v out "%s" "${X:-GIT_CONFIG_COUNT}"',
+    'read -r -p "Enter ${name:-x}: " v',
+  ])('a protected name or text in an expansion after the `=`, or a plain read, stays allowed: %j', (line) => {
+    expect(judge737(line).decision).toBe('allowed');
+  });
+});
+
 describe('GWP-737 AC6: normal use stays allowed', () => {
   it.each([
     'export A=$B',

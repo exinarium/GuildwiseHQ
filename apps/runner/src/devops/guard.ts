@@ -5862,8 +5862,8 @@ function exportedCommandVars(
 /** GWP-737: a word that is an assignment as written (`NAME=`, `NAME+=`, `NAME[sub]=`): its name is literal. */
 const RAW_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
 
-/** GWP-737: a word as literal text and holes (an expansion, a pattern or a brace expansion: any text). */
-type Piece = { lit: string } | { hole: true };
+/** GWP-737: a word as literal text and holes (an expansion, a pattern or a brace expansion: any text, kept as written). */
+type Piece = { lit: string } | { hole: string; quoted?: true };
 
 /**
  * GWP-737: reads a word as written into literal pieces and holes. Quotes are removed (quoted text is literal, also a
@@ -5873,10 +5873,10 @@ type Piece = { lit: string } | { hole: true };
 function wordPieces(w: string): Piece[] {
   const out: Piece[] = [];
   let lit = '';
-  const hole = () => {
+  const hole = (from: number, to: number, quoted = false) => {
     if (lit !== '') out.push({ lit });
     lit = '';
-    out.push({ hole: true });
+    out.push(quoted ? { hole: w.slice(from, to + 1), quoted } : { hole: w.slice(from, to + 1) });
   };
   /** A `$` expansion at `i`: returns the index of its last character, or -1 when `$` is literal there. */
   const dollar = (i: number): number => {
@@ -5907,7 +5907,7 @@ function wordPieces(w: string): Piece[] {
       i++;
     } else if (ch === "'") {
       const e = w.indexOf("'", i + 1);
-      if (e < 0) return [...out, ...(lit ? [{ lit }] : []), { hole: true }];
+      if (e < 0) return [...out, ...(lit ? [{ lit }] : []), { hole: w.slice(i) }];
       lit += w.slice(i + 1, e);
       i = e;
     } else if (ch === '$' && w[i + 1] === "'") {
@@ -5923,28 +5923,28 @@ function wordPieces(w: string): Piece[] {
           if (w[j + 1] !== '\n') lit += w[j + 1];
           j++;
         } else if (d === '$' && dollar(j) >= 0) {
-          hole();
+          hole(j, dollar(j), true);
           j = dollar(j);
         } else if (d === '`') {
-          hole();
+          hole(j, tick(j), true);
           j = tick(j);
         } else lit += d;
       }
       i = j;
     } else if (ch === '$' && dollar(i) >= 0) {
-      hole();
+      hole(i, dollar(i));
       i = dollar(i);
     } else if (ch === '`') {
-      hole();
+      hole(i, tick(i));
       i = tick(i);
-    } else if ('*?[]'.includes(ch)) hole();
+    } else if ('*?[]'.includes(ch)) hole(i, i);
     else if (ch === '{') {
       brace++;
-      hole();
+      hole(i, i);
     } else if (ch === '}') {
       if (brace > 0) brace--;
-      hole();
-    } else if (brace > 0 && (ch === ',' || ch === '=')) hole();
+      hole(i, i);
+    } else if (brace > 0 && (ch === ',' || ch === '=')) hole(i, i);
     else lit += ch;
   }
   if (lit !== '') out.push({ lit });
@@ -5954,7 +5954,8 @@ function wordPieces(w: string): Piece[] {
 /** GWP-737: a glob token: one literal character, one digit, or a run (maybe empty) of any characters or of digits. */
 type Tok = { kind: 'lit'; c: string } | { kind: 'digit' } | { kind: 'any' } | { kind: 'digits' };
 const isRun = (t: Tok): boolean => t.kind === 'any' || t.kind === 'digits';
-const isDigit = (t: Tok): boolean => t.kind === 'digit' || (t.kind === 'lit' && /[0-9]/.test(t.c));
+const isDigit = (t: Tok): boolean =>
+  t.kind === 'digit' || t.kind === 'digits' || (t.kind === 'lit' && /[0-9]/.test(t.c));
 /** One character both tokens can match. */
 const overlap = (a: Tok, b: Tok): boolean =>
   a.kind === 'any' ||
@@ -6001,9 +6002,37 @@ const nameGlob = (e: (typeof GIT_LOAD_NAMES)[number]): Tok[] => [
 const nameLabel = (e: (typeof GIT_LOAD_NAMES)[number]): string => (e.n ? `${e.stem}<n>` : e.stem);
 
 /**
+ * GWP-737: a protected name written inside a hole (`${X:-GIT_CONFIG_COUNT}`, `$(echo GIT_CONFIG_COUNT)`,
+ * `` `echo GIT_CONFIG_""COUNT` ``, `${!GIT_CONFIG_*}`): bash may put it into the word. Quotes and backslashes are left
+ * out first; a numbered family counts by its stem.
+ */
+function holeNamed(hole: string, names: typeof GIT_LOAD_NAMES): (typeof GIT_LOAD_NAMES)[number] | undefined {
+  const text = hole.replace(/["'\\]/g, '');
+  return names.find((e) => text.includes(e.stem));
+}
+
+/** GWP-737: the parameter a `${ }` reads (`${X`, `${#a`, `${a[i]`, `${1`, `${@`). */
+const PARAM_READ = /^\$\{#?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]]*\])?/;
+
+/**
+ * GWP-737: a hole that can put letters written on the line into the word: a `${ }` with text after the parameter it
+ * reads (`${X:-GIT_CONF}`, `${X/a/GIT}`), a `${!…}` (it gives the names or the value of another variable), a pattern
+ * (`*`, `?`, `[`: the names of files). A plain read (`$X`, `${X}`, `${#a}`), a command substitution and a brace mark do not.
+ */
+function holeLetters(hole: string): boolean {
+  if ('*?['.includes(hole)) return true;
+  if (!hole.startsWith('${')) return false;
+  if (hole.startsWith('${!')) return true;
+  const m = PARAM_READ.exec(hole);
+  return m === null || /[A-Za-z_]/.test(hole.slice(m[0].length));
+}
+
+/**
  * GWP-737: can bash make a protected name out of these pieces? A word bash makes from them starts at the start or at a
  * hole (word splitting), and ends at the cut (the first literal `=`, in `assign` mode) or at a hole (the hole can supply
- * the `=`). Returns the name, or null. Only windows with a literal letter count (`"$NAME=1"` stays allowed).
+ * the `=`). Returns the name, or null. Only windows with a letter written on the line count, in a literal piece or in a
+ * hole that can supply it (`holeLetters`); `"$NAME=1"` stays allowed. A protected name written inside a hole before the
+ * cut counts on its own (`holeNamed`).
  */
 function gluedProtectedName(
   pieces: readonly Piece[],
@@ -6012,19 +6041,33 @@ function gluedProtectedName(
 ): string | null {
   if (!pieces.some((p) => 'hole' in p)) return null; // no hole: the cooked word is exact, the existing rule sees it
   if (pieces.length > 64) return nameLabel(names[0] as (typeof GIT_LOAD_NAMES)[number]); // fail closed
+  for (const p of pieces) {
+    if ('lit' in p) {
+      if (mode === 'assign' && p.lit.includes('=')) break;
+      continue;
+    }
+    const named = holeNamed(p.hole, names);
+    if (named) return nameLabel(named);
+  }
   const hitOf = (glob: Tok[]) => {
     const e = names.find((n) => globsMeet(glob, nameGlob(n)));
     return e ? nameLabel(e) : null;
   };
-  const starts = [0, ...pieces.flatMap((p, k) => ('hole' in p ? [k] : []))];
+  // a hole in double quotes is not split by bash, so no word starts there (`"$@"` and `"${a[@]}"` are split)
+  const starts = [
+    0,
+    ...pieces.flatMap((p, k) => ('hole' in p && (!p.quoted || p.hole.includes('@')) ? [k] : [])),
+  ];
   for (const s of starts) {
-    const fromHole = 'hole' in (pieces[s] as Piece);
+    const first = pieces[s] as Piece;
+    const fromHole = 'hole' in first;
     let glob: Tok[] = fromHole ? [{ kind: 'any' }] : [];
-    let letters = false;
+    let letters = fromHole && holeLetters(first.hole);
     for (let k = fromHole ? s + 1 : s; k <= pieces.length; k++) {
       const p = pieces[k];
       if (p === undefined || 'hole' in p) {
         const window: Tok[] = p === undefined ? glob : [...glob, { kind: 'any' }];
+        if (p !== undefined) letters ||= holeLetters(p.hole);
         const hit = letters ? hitOf(window) : null;
         if (hit) return hit;
         if (p === undefined) break;
