@@ -207,6 +207,8 @@ export interface ShellSegment extends Segment {
    * subscripts and substring offsets of `${ }`. A superset: only writes to protected names are looked for in them.
    */
   arith: string[];
+  /** GWP-735: per `arith` entry, the construct it comes from (`$(( ))`, a substring offset in `${ }`, …). */
+  arithWhat?: string[];
   /**
    * GWP-726: the segment is a bash/zsh/ksh arithmetic command `(( E ))` read as arithmetic; this is E. Its only word is
    * `(( E ))`.
@@ -367,21 +369,27 @@ function matchClose(text: string, from: number, open: string, close: string): nu
   return text.length;
 }
 
+/** GWP-735: the construct each part of `braceArith` comes from, to name it in a refusal. */
+const BRACE_SUBSCRIPT = 'An array subscript in `${ }`';
+const BRACE_OFFSET = 'A substring offset or length in `${ }`';
+const BRACE_WHOLE = 'A `${ }` expansion';
+
 /**
  * GWP-723: the parts of a `${...}` (the text inside the braces) that the shell evaluates as arithmetic: each `[ ]`
  * subscript, and the offset and length after `NAME:` (not `:-`, `:=`, `:?`, `:+`). Text it cannot split is returned whole.
+ * GWP-735: each part with the construct it comes from.
  */
-function braceArith(inner: string): string[] {
+function braceArith(inner: string): Array<{ text: string; what: string }> {
   const m = /^[#!]?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])/.exec(inner);
-  if (!m) return [inner];
-  const out: string[] = [];
+  if (!m) return [{ text: inner, what: BRACE_WHOLE }];
+  const out: Array<{ text: string; what: string }> = [];
   let rest = inner.slice(m[0].length);
   if (rest.startsWith('[')) {
     const e = matchClose(rest, 0, '[', ']');
-    out.push(rest.slice(1, e));
+    out.push({ text: rest.slice(1, e), what: BRACE_SUBSCRIPT });
     rest = rest.slice(e + 1);
   }
-  if (rest.startsWith(':') && !/^:[-=?+]/.test(rest)) out.push(rest.slice(1));
+  if (rest.startsWith(':') && !/^:[-=?+]/.test(rest)) out.push({ text: rest.slice(1), what: BRACE_OFFSET });
   return out;
 }
 
@@ -593,6 +601,12 @@ function lexShell(
   let redirects: string[] = [];
   let subs: string[] = [];
   let arith: string[] = [];
+  let arithWhat: string[] = [];
+  /** GWP-735: records an arithmetic text with the construct it comes from. */
+  const pushArith = (text: string, what: string) => {
+    arith.push(text);
+    arithWhat.push(what);
+  };
   let arithCmd: string | undefined;
   let heredocs: ShellSegment['heredocs'] = [];
   let cur = '';
@@ -772,6 +786,7 @@ function lexShell(
         scopes: [...scopes],
         subs,
         arith,
+        arithWhat,
         ...(arithCmd !== undefined ? { arithCmd } : {}),
         heredocs,
         rawWords,
@@ -786,6 +801,7 @@ function lexShell(
       opBefore = null;
       // GWP-723: an `(( ))` text recorded at its `((` stays for the segment inside it until one is pushed
       arith = [];
+      arithWhat = [];
     }
     words = [];
     redirects = [];
@@ -867,15 +883,16 @@ function lexShell(
       subs.push(body);
     }
     // GWP-723: `$(( ))` is also arithmetic
-    if (text[open - 1] === '$' && text[open + 1] === '(') arith.push(body);
+    if (text[open - 1] === '$' && text[open + 1] === '(') pushArith(body, '`$(( ))`');
     return inner.end;
   };
   /** GWP-723: `$[ ]` and `${ }` at `dollar`: records the parts the shell evaluates as arithmetic. */
   const readDollarArith = (dollar: number) => {
     const open = text[dollar + 1];
-    if (open === '[') arith.push(text.slice(dollar + 2, matchClose(text, dollar + 1, '[', ']')));
+    if (open === '[') pushArith(text.slice(dollar + 2, matchClose(text, dollar + 1, '[', ']')), '`$[ ]`');
     else if (open === '{')
-      arith.push(...braceArith(text.slice(dollar + 2, matchClose(text, dollar + 1, '{', '}'))));
+      for (const p of braceArith(text.slice(dollar + 2, matchClose(text, dollar + 1, '{', '}'))))
+        pushArith(p.text, p.what);
   };
   /** A backtick substitution opened at `open`: records the inner command line, returns the index of the closing backtick. */
   const readTick = (open: number): number => {
@@ -1129,7 +1146,7 @@ function lexShell(
         endSeg();
         // GWP-723: `(( ))` is an arithmetic command; it is also read as subshells, which can only refuse more
         if (text[i + 1] === '(' && text[i - 1] !== '(')
-          arith.push(text.slice(i + 1, matchClose(text, i, '(', ')')));
+          pushArith(text.slice(i + 1, matchClose(text, i, '(', ')')), '`(( ))`');
         // GWP-726: in bash, zsh and ksh an `(( E ))` whose second `(` closes right before the last `)` is an arithmetic
         // command; it is one word, and only the command texts inside it run. Anything else stays subshells.
         if (arithCommand && text[i + 1] === '(' && text[i - 1] !== '(') {
@@ -1163,7 +1180,7 @@ function lexShell(
       if (!inWordOk && !spacedOk && !(first === '[[' && !words.includes(']]'))) fail('an unexpected (');
       const e = readGroupWord(i);
       // GWP-723: the `for (( ;; ))` header is arithmetic
-      if (spacedOk && first === 'for') arith.push(text.slice(i, e + 1));
+      if (spacedOk && first === 'for') pushArith(text.slice(i, e + 1), 'A `for (( ))` header');
       take(i, e);
       i = e;
       // `)` ends the word: `f ()(ssh h)` opens a new subshell after the header
@@ -3120,13 +3137,87 @@ function subscriptRunsCode(text: string): boolean {
     let depth = 1;
     for (let j = m.index + m[0].length; j < text.length && depth > 0; j++) {
       const ch = text[j];
-      if (ch === '`' || (ch === '$' && text[j + 1] === '(')) return true;
+      if (substitutionAt(text, j)) return true;
       if (ch === '[') depth++;
       else if (ch === ']') depth--;
     }
   }
   return false;
 }
+
+/**
+ * GWP-735: a command substitution starts at `i` of `t`: `$(` (also `$((`), a backtick, or bash 5.3's `${ cmd; }` and
+ * `${| cmd; }` (a `${` followed by a blank, a newline or `|`). A parameter expansion (`${x}`, `${#a[@]}`) is not one.
+ */
+const substitutionAt = (t: string, i: number): boolean =>
+  t[i] === '`' ||
+  (t[i] === '$' && (t[i + 1] === '(' || (t[i + 1] === '{' && /^[ \t\n|]$/.test(t[i + 2] ?? ''))));
+
+/** GWP-735: `t` holds a command substitution anywhere (every UTF-16 index, as `substitutionAt` reads them). */
+function holdsSubstitution(t: string): boolean {
+  for (let i = 0; i < t.length; i++) if (substitutionAt(t, i)) return true;
+  return false;
+}
+
+/**
+ * GWP-735: raw arithmetic text (quotes kept) with a command substitution inside single quotes, or in a `$'…'` whose
+ * decoded text holds one. bash expands raw arithmetic text as in double quotes, so single quotes do not stop it
+ * (`(( '$(cmd)' ))`, `${s:'$(cmd)'}`). A live substitution is not matched: the guard judges it as a command already.
+ */
+function quotedSubstitution(t: string): boolean {
+  let q: '"' | "'" | null = null;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i] as string;
+    if (q === "'") {
+      if (ch === "'") q = null;
+      else if (substitutionAt(t, i)) return true;
+      continue;
+    }
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (q === null && ch === '$' && t[i + 1] === "'") {
+      // `$'…'`: bash decodes it first
+      let j = i + 2;
+      for (; j < t.length && t[j] !== "'"; j++) if (t[j] === '\\') j++;
+      if (holdsSubstitution(decodeEscapes(t.slice(i + 2, j), 'ansi-c'))) return true;
+      i = j;
+      continue;
+    }
+    if (q === '"') {
+      if (ch === '"') q = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") q = ch;
+  }
+  return false;
+}
+
+/**
+ * GWP-735: arithmetic text that makes bash run a command the guard does not see as one. `raw`: the text as written
+ * (quotes kept): `(( ))`, `$(( ))`, `$[ ]`, `for (( ))`, `${ }` subscripts and offsets, the subscripts of assignments in
+ * front of a command and array-literal keys; a substitution in single quotes runs there (`quotedSubstitution`). Not
+ * `raw`: a quote-removed word that a builtin evaluates (`let`, `[[ -eq ]]`, a name given to `unset`, `test -v`,
+ * `printf -v`, `read`, `wait -p`, `declare`); there a substitution runs inside a subscript (`a[$(cmd)]`), also one
+ * that a live substitution printed.
+ */
+function arithRunsCode(text: string, raw: boolean): boolean {
+  const t = text.replace(/\\\n/g, '');
+  return raw ? quotedSubstitution(t) : subscriptRunsCode(t);
+}
+
+/** GWP-735: `how` names the construct (`` `let` ``, ``A substring offset or length in `${ }` ``). Never echoes the text. */
+const arithCode = (how: string): GuardVerdict =>
+  loadsCode(
+    `${how} holds a command in arithmetic text (\`a[$(…)]\`, or \`$(…)\` in single quotes),`,
+    'which bash runs as soon as it reads that text as a number',
+    'Run the command on its own line and use its result as a plain number or name.',
+  );
+
+/** GWP-735: the shared check of arithmetic text: refused, or null. */
+const arithTextRefusal = (text: string, how: string, raw: boolean): GuardVerdict | null =>
+  arithRunsCode(text, raw) ? arithCode(how) : null;
 
 /** GWP-732: the value of `NAME=V`, `NAME+=V`, `NAME[i]=V`, or null. A `NAME=(…)` literal is also read without quotes. */
 function assignValue(w: string): string | null {
@@ -5771,7 +5862,7 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
       .map((a) => a.slice(a.indexOf('=') + 1))
       .find((v) => GIT_SESSION_VARS.test(plain(v)));
   if (target !== undefined) return gitSessionDropped(plain(target), `\`${cmd}\` into`);
-  return gitSessionArithArgs(cmd, args, seg);
+  return gitSessionArithArgs(cmd, args, seg) ?? arithCodeArgs(cmd, args, seg);
 }
 
 /** GWP-723: an arithmetic write: `=`, `op=` (not `==`, `!=`, `<=`, `>=`), `++` or `--` right after the target. */
@@ -6165,7 +6256,182 @@ function gitSessionArithSeg(seg: MaybeShellSegment): GuardVerdict | null {
     if (hidden !== null) return gitSessionArith(hidden, how);
     joinedTo = Math.max(joinedTo, last);
   }
+  return arithCodeSeg(seg);
+}
+
+/** GWP-735: an arithmetic comparison of `[[ ]]`. */
+const ARITH_TEST_OP = /^-(eq|ne|lt|le|gt|ge)$/;
+const ARITH_TEST = 'An arithmetic test in `[[ ]]`';
+
+/**
+ * GWP-735: the end (the `]`) of the subscript of `NAME[sub]=…` or `NAME[sub]+=…`, with nested brackets and quoted runs
+ * skipped (`a['b[$(x)]']=v`); -1 when `w` is not such an assignment.
+ */
+function assignSubscriptEnd(w: string): number {
+  const m = /^[A-Za-z_]\w*\[/.exec(w);
+  if (!m) return -1;
+  const e = matchClose(w, m[0].length - 1, '[', ']');
+  return e < w.length && /^\+?=/.test(w.slice(e + 1)) ? e : -1;
+}
+
+/** GWP-735: the `[key]` of each element of an array literal `NAME=(…)` or `NAME+=(…)` (raw text, quotes kept). */
+function arrayLiteralKeys(raw: string): string[] {
+  const m = /^[A-Za-z_]\w*\+?=\(/.exec(raw);
+  if (!m) return [];
+  const keys: string[] = [];
+  for (let i = m[0].length; i < raw.length; i++) {
+    const ch = raw[i] as string;
+    if (ch === '\\') i++;
+    else if (ch === "'" || ch === '"') {
+      // a quoted run of an element value
+      const q = ch;
+      for (i++; i < raw.length && raw[i] !== q; i++) if (q === '"' && raw[i] === '\\') i++;
+    } else if (ch === '[' && /[(\s]/.test(raw[i - 1] as string)) {
+      const e = matchClose(raw, i, '[', ']');
+      if (/^\+?=/.test(raw.slice(e + 1))) keys.push(raw.slice(i, e + 1));
+      i = e;
+    }
+  }
+  return keys;
+}
+
+/** GWP-735: the raw text of word `i` of the segment, or null when the segment holds no raw words for its words. */
+const rawWordAt = (seg: MaybeShellSegment, i: number): string | null =>
+  seg.rawWords !== undefined && seg.rawWords.length === seg.words.length ? (seg.rawWords[i] ?? null) : null;
+
+/**
+ * GWP-735: a command's arguments that bash evaluates as arithmetic and that hold a command (`arithTextRefusal`): every
+ * `let` argument, the operands of the arithmetic tests of `[[ ]]` (also a `( … )` group word holding one) and the name
+ * after `-v` there and in `test`/`[`, the names given to `unset`, `read`, `mapfile`, `readarray`, `getopts`, `wait` and
+ * `printf -v`, and the subscripts and array-literal keys of `declare`/`typeset`/`local`/`export`/`readonly` arguments.
+ * Their values are GWP-732's. `args` start after the command word.
+ */
+function arithCodeArgs(cmd: string, args: readonly string[], seg: MaybeShellSegment): GuardVerdict | null {
+  const cooked = (t: string | undefined, how: string) =>
+    t === undefined ? null : arithTextRefusal(t, how, false);
+  if (cmd === 'let') {
+    for (let k = 0; k < args.length; k++) {
+      // on its own, and joined with the words a `${ }` may take in
+      const [w, last] = braceJoined(args, k);
+      const r = cooked(args[k], '`let`') ?? (last > k ? cooked(w, '`let`') : null);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (/^(declare|typeset|local|export|readonly)$/.test(cmd)) {
+    const at = seg.words.length - args.length;
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k] as string;
+      if (a.startsWith('-') || a.startsWith('+')) continue;
+      // `declare "a[\$(cmd)]=v"`: bash evaluates the subscript after quote removal, so the cooked left side counts
+      const m = /^[A-Za-z_]\w*\[/.exec(a);
+      const lhs = m ? a.slice(0, matchClose(a, m[0].length - 1, '[', ']') + 1) : undefined;
+      const r = cooked(lhs, `An array subscript in an argument of \`${cmd}\``);
+      if (r) return r;
+      for (const key of arrayLiteralKeys(rawWordAt(seg, at + k) ?? a)) {
+        const rk = arithTextRefusal(key, 'An array-literal key', true);
+        if (rk) return rk;
+      }
+    }
+    return null;
+  }
+  if (/^(unset|read|mapfile|readarray|getopts|wait)$/.test(cmd)) {
+    // every word that is not an option: a name bash may evaluate, or data around it (fail closed)
+    for (const a of args) {
+      if (a.startsWith('-')) continue;
+      const r = cooked(a, `A name given to \`${cmd}\``);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (cmd === 'printf') {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i] as string;
+      const name = a === '-v' ? args[i + 1] : /^-v./.test(a) ? a.slice(2) : undefined;
+      const r = cooked(name, 'A name given to `printf -v`');
+      if (r) return r;
+      if (!a.startsWith('-')) break;
+    }
+    return null;
+  }
+  if (cmd === 'test' || cmd === '[') {
+    for (let i = 0; i < args.length; i++) {
+      const r = args[i] === '-v' ? cooked(args[i + 1], `A name given to \`${cmd} -v\``) : null;
+      if (r) return r;
+    }
+    return null;
+  }
+  if (cmd === '[[') {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i] as string;
+      const r = ARITH_TEST_OP.test(a)
+        ? (cooked(args[i - 1], ARITH_TEST) ?? cooked(args[i + 1], ARITH_TEST))
+        : a === '-v'
+          ? cooked(args[i + 1], 'A name given to `[[ -v ]]`')
+          : // `[[ ( 'a[$(cmd)]' -eq 1 ) ]]`: the group is one word; only one with an arithmetic test counts
+            a.startsWith('(') && /(^|\s)-(eq|ne|lt|le|gt|ge)(\s|$)/.test(a)
+            ? cooked(a, ARITH_TEST)
+            : null;
+      if (r) return r;
+    }
+  }
   return null;
+}
+
+/**
+ * GWP-735: `[[ x && 1 -eq 'a[$(cmd)]' ]]`: the lexer splits `[[ ]]` at `&&` and `||`, so a part after them is a segment
+ * of its own whose command word is not `[[`. The operands next to each arithmetic test word are read as in `[[ ]]`
+ * (GWP-723's protected names first). Outside `[[ ]]` such a segment is a program called with `-eq`, and only an
+ * operand that holds a command in a subscript is refused there.
+ */
+function testPartArith(seg: MaybeShellSegment): GuardVerdict | null {
+  if ((seg.opBefore !== '&&' && seg.opBefore !== '||') || seg.words[0] === '[[') return null;
+  for (let i = 0; i < seg.words.length; i++) {
+    if (!ARITH_TEST_OP.test(seg.words[i] as string)) continue;
+    for (const o of [seg.words[i - 1], seg.words[i + 1]]) {
+      if (o === undefined) continue;
+      const name = arithWrite(o);
+      if (name !== null) return gitSessionArith(name, ARITH_TEST);
+      const r = arithTextRefusal(o, ARITH_TEST, false);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
+/**
+ * GWP-735: the arithmetic text a segment holds outside its command's arguments that holds a command: each `seg.arith`
+ * entry (raw), the raw subscripts and array-literal keys of the assignments in front of the command (or alone), and the
+ * parts of a `[[ ]]` after `&&`/`||`. A live substitution in raw text is judged as a command, not here.
+ */
+function arithCodeSeg(seg: MaybeShellSegment): GuardVerdict | null {
+  const arith = seg.arith ?? [];
+  for (let i = 0; i < arith.length; i++) {
+    const r = arithTextRefusal(
+      arith[i] as string,
+      seg.arithWhat?.[i] ?? 'Arithmetic (`(( ))`, `$(( ))`, a `for (( ))` header or `${ }`)',
+      true,
+    );
+    if (r) return r;
+  }
+  for (let k = 0; k < seg.words.length; k++) {
+    const w = seg.words[k] as string;
+    const raw = rawWordAt(seg, k);
+    const end = assignSubscriptEnd(raw ?? w);
+    if (!isAssign(w) && end < 0) break;
+    // `a['$(cmd)']=v` runs cmd; a live `a[$(date +%s)]=1` is judged as the command it is. Without the raw word the
+    // quotes are gone, so the cooked text is read instead (fail closed)
+    if (end >= 0) {
+      const lhs = (raw ?? w).slice(0, end + 1);
+      const r = arithTextRefusal(lhs, 'An array subscript', raw !== null);
+      if (r) return r;
+    }
+    for (const key of arrayLiteralKeys(raw ?? w)) {
+      const r = arithTextRefusal(key, 'An array-literal key', true);
+      if (r) return r;
+    }
+  }
+  return testPartArith(seg);
 }
 
 /**
