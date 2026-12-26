@@ -92,3 +92,13 @@ NODE_ENV=production pnpm build
 cd apps/runner && pnpm test
 bash -c 'echo ssh host'
 LD_PRELOAD= ls
+(( GIT_CONFIG_COUNT == 0 )) && echo "no session git settings"
+(( GIT_CONFIG_COUNT != 0 )) || echo none
+echo "next key: $((GIT_CONFIG_COUNT + 1))"
+for ((i=0; i<3; i++)); do echo "try $i"; done
+i=0; let i++; echo "$i"
+n=0; (( n += 1 )); echo "$n"
+declare -i retries=5; echo "$retries"
+total=$(( 3 * 4 )); echo "$total"
+ARGS="$ARGS --verbose"; echo "$ARGS"
+VERSION=$(grep "^version=" gradle.properties | cut -d= -f2)

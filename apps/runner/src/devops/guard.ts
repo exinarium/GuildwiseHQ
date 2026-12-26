@@ -202,6 +202,11 @@ export interface ShellSegment extends Segment {
   scopes: number[];
   /** Command lines this segment runs as substitutions: `$( )`, `$(( ))`, backticks, `<( )` and `>( )`. */
   subs: string[];
+  /**
+   * GWP-723: texts the shell may evaluate as arithmetic: `$(( ))`, `$[ ]`, `(( ))`, a `for (( ))` header, and the
+   * subscripts and substring offsets of `${ }`. A superset: only writes to protected names are looked for in them.
+   */
+  arith: string[];
   /** Heredoc bodies fed to this segment. */
   heredocs: Array<{ body: string; quoted: boolean }>;
   /** Per word: the word as written (quotes kept), for the variable expander. */
@@ -336,6 +341,46 @@ interface PendingHeredoc {
 }
 
 /**
+ * GWP-723: the index of the `close` that matches the `open` at `from` (nested pairs counted, backslash pairs and quoted
+ * runs skipped); `text.length` when there is none, so a caller takes the rest of the text (fail closed). No side effects.
+ */
+function matchClose(text: string, from: number, open: string, close: string): number {
+  let d = 0;
+  let q: string | null = null;
+  for (let j = from; j < text.length; j++) {
+    const ch = text[j] as string;
+    if (q !== null) {
+      if (ch === q) q = null;
+      else if (q === '"' && ch === '\\') j++;
+      continue;
+    }
+    if (ch === '\\') j++;
+    else if (ch === "'" || ch === '"') q = ch;
+    else if (ch === open) d++;
+    else if (ch === close && --d === 0) return j;
+  }
+  return text.length;
+}
+
+/**
+ * GWP-723: the parts of a `${...}` (the text inside the braces) that the shell evaluates as arithmetic: each `[ ]`
+ * subscript, and the offset and length after `NAME:` (not `:-`, `:=`, `:?`, `:+`). Text it cannot split is returned whole.
+ */
+function braceArith(inner: string): string[] {
+  const m = /^[#!]?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])/.exec(inner);
+  if (!m) return [inner];
+  const out: string[] = [];
+  let rest = inner.slice(m[0].length);
+  if (rest.startsWith('[')) {
+    const e = matchClose(rest, 0, '[', ']');
+    out.push(rest.slice(1, e));
+    rest = rest.slice(e + 1);
+  }
+  if (rest.startsWith(':') && !/^:[-=?+]/.test(rest)) out.push(rest.slice(1));
+  return out;
+}
+
+/**
  * The guard's shell lexer. Reads `text` from `start`; `nested` reads the inside of a `$( )` / `<( )` and stops at its
  * closing `)` (`end` is its index). Strict mode reports the first thing it cannot read in `error`; lenient mode never does.
  */
@@ -365,6 +410,7 @@ function lexShell(
   let words: string[] = [];
   let redirects: string[] = [];
   let subs: string[] = [];
+  let arith: string[] = [];
   let heredocs: ShellSegment['heredocs'] = [];
   let cur = '';
   let curQuoted = false;
@@ -400,6 +446,8 @@ function lexShell(
   let afterTime: 'time' | 'p' | false = false;
   /** After the `coproc` keyword: a NAME in front of `{` or `(` is the coprocess name, not the command. */
   let afterCoproc = false;
+  /** GWP-723: `endArith` is pushing a segment that holds only arithmetic texts. */
+  let flushArith = false;
   /** Index of the character being read (where the word that ends now ends). */
   let pos = start;
   let closeAfter = false;
@@ -525,7 +573,8 @@ function lexShell(
       heredocs.length > 0 ||
       inputs.length > 0 ||
       herestrings.length > 0 ||
-      pending.some((p) => p.into === heredocs)
+      pending.some((p) => p.into === heredocs) ||
+      (flushArith && arith.length > 0)
     ) {
       const pipeFrom =
         elemPiped !== null && segs.length === elemStart
@@ -539,6 +588,7 @@ function lexShell(
         redirects,
         scopes: [...scopes],
         subs,
+        arith,
         heredocs,
         rawWords,
         dyn,
@@ -550,6 +600,8 @@ function lexShell(
         opBefore,
       });
       opBefore = null;
+      // GWP-723: an `(( ))` text recorded at its `((` stays for the segment inside it until one is pushed
+      arith = [];
     }
     words = [];
     redirects = [];
@@ -608,12 +660,27 @@ function lexShell(
     endWord();
     pushSeg();
   };
+  /** GWP-723: at the end of the text, an arithmetic text no segment took gets a segment of its own (fail closed). */
+  const endArith = () => {
+    flushArith = true;
+    pushSeg();
+    flushArith = false;
+  };
   /** `$(`, `<(` or `>(` with `(` at `open`: records the inner command line, returns the index of its `)`. */
   const readSub = (open: number): number => {
     const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat);
     if (inner.error) fail(inner.error);
     subs.push(text.slice(open + 1, inner.end));
+    // GWP-723: `$(( ))` is also arithmetic
+    if (text[open - 1] === '$' && text[open + 1] === '(') arith.push(text.slice(open + 1, inner.end));
     return inner.end;
+  };
+  /** GWP-723: `$[ ]` and `${ }` at `dollar`: records the parts the shell evaluates as arithmetic. */
+  const readDollarArith = (dollar: number) => {
+    const open = text[dollar + 1];
+    if (open === '[') arith.push(text.slice(dollar + 2, matchClose(text, dollar + 1, '[', ']')));
+    else if (open === '{')
+      arith.push(...braceArith(text.slice(dollar + 2, matchClose(text, dollar + 1, '{', '}'))));
   };
   /** A backtick substitution opened at `open`: records the inner command line, returns the index of the closing backtick. */
   const readTick = (open: number): number => {
@@ -732,6 +799,7 @@ function lexShell(
         i = e;
       } else {
         if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
+        if (c === '$') readDollarArith(i);
         cur += c;
         raw += c;
       }
@@ -864,6 +932,9 @@ function lexShell(
       }
       if (atCommand()) {
         endSeg();
+        // GWP-723: `(( ))` is an arithmetic command; it is also read as subshells, which can only refuse more
+        if (text[i + 1] === '(' && text[i - 1] !== '(')
+          arith.push(text.slice(i + 1, matchClose(text, i, '(', ')')));
         openFrame(true);
         scopes.push(nextScope++);
         compound = true;
@@ -881,6 +952,8 @@ function lexShell(
       // `[[ ( -f a ) ]]`, `[[ $x == @(a|b) ]]`
       if (!inWordOk && !spacedOk && !(first === '[[' && !words.includes(']]'))) fail('an unexpected (');
       const e = readGroupWord(i);
+      // GWP-723: the `for (( ;; ))` header is arithmetic
+      if (spacedOk && first === 'for') arith.push(text.slice(i, e + 1));
       take(i, e);
       i = e;
       // `)` ends the word: `f ()(ssh h)` opens a new subshell after the header
@@ -896,6 +969,7 @@ function lexShell(
       }
       if (nested) {
         endSeg();
+        endArith();
         endElem();
         if (cases.length > 0) fail('an unterminated case');
         return { segments: segs, error, compound, wrapped, end: i };
@@ -1051,6 +1125,7 @@ function lexShell(
     }
     begin();
     if (c === '$' && /[\w{@*#?$!-]/.test(text[i + 1] ?? '')) curDyn = true;
+    if (c === '$') readDollarArith(i);
     if (c === '*' || c === '?' || c === '[') curGlob = true;
     if (c === '{') {
       const close = text.indexOf('}', i);
@@ -1063,6 +1138,7 @@ function lexShell(
   if (q) fail('an unterminated quote');
   pos = text.length;
   endSeg();
+  endArith();
   endElem();
   if (nested) fail('an unterminated $(');
   if (scopes.length > 0) fail('an unbalanced (');
@@ -5327,8 +5403,6 @@ const GIT_SESSION_VARS = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/;
 
 /** GWP-692: `${GIT_CONFIG_COUNT:=0}`, `${GIT_CONFIG_KEY_0=x}`: an expansion that sets one of them. */
 const GIT_SESSION_DEFAULT = /\$\{(GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+))(\[[^\]]*\])?:?=/;
-/** GWP-692: the same names at the start of a `let` expression. */
-const GIT_SESSION_LET = /^\s*(GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+))\b/;
 
 /** GWP-692: `GIT_CONFIG_COUNT=`, `unset GIT_CONFIG_COUNT`: the session's git settings taken away. */
 const gitSessionDropped = (name: string, how: string): GuardVerdict =>
@@ -5364,8 +5438,24 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
     target = args.find((a) => GIT_SESSION_VARS.test(plain(a)));
   else if ((cmd === 'for' || cmd === 'select') && args[0] !== undefined && GIT_SESSION_VARS.test(args[0]))
     target = args[0];
-  else if (cmd === 'let') target = args.map((a) => GIT_SESSION_LET.exec(a)?.[1]).find(Boolean);
-  else if (cmd === 'printf') {
+  else if (cmd === 'let') {
+    // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`); on its own, and joined with the
+    // words a `${ }` may take in (`let ${X:- GIT_CONFIG_COUNT|=8 }`)
+    for (let k = 0; k < args.length; k++) {
+      const [w, last] = braceJoined(args, k);
+      // an unquoted argument bash expands into other words first; the guard cannot tell the words: a brace expansion
+      // (`GIT_CONFIG_COUNT{,=0}` is two arguments, the second a write) counts as a target it cannot read, a pattern a
+      // file name may match (`GIT_CONFIG_COUNT*`) as a write to the protected name in it
+      const at = seg.words.length - args.length + k;
+      const raws = seg.rawWords?.slice(at, at + last - k + 1) ?? [];
+      const raw = raws.length === last - k + 1 ? raws.join(' ') : w;
+      const expanded = braceExpands(raw) ? '$' : seg.glob?.[at] ? protectedNameIn(args[k] as string) : null;
+      if (expanded !== null) return gitSessionArith(expanded, '`let`');
+      const name =
+        arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
+      if (name !== null) return gitSessionArith(name, '`let`');
+    }
+  } else if (cmd === 'printf') {
     for (let i = 0; i < args.length && target === undefined; i++) {
       const a = args[i] as string;
       const name = a === '-v' ? args[i + 1] : a.startsWith('-v') ? a.slice(2) : undefined;
@@ -5378,7 +5468,400 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
       .filter(isAssign)
       .map((a) => a.slice(a.indexOf('=') + 1))
       .find((v) => GIT_SESSION_VARS.test(plain(v)));
-  return target === undefined ? null : gitSessionDropped(plain(target), `\`${cmd}\` into`);
+  if (target !== undefined) return gitSessionDropped(plain(target), `\`${cmd}\` into`);
+  return gitSessionArithArgs(cmd, args, seg);
+}
+
+/** GWP-723: an arithmetic write: `=`, `op=` (not `==`, `!=`, `<=`, `>=`), `++` or `--` right after the target. */
+const ARITH_WRITE = /^(?:\+\+|--|<<=|>>=|\*\*=|[-+*/%&^|]?=(?!=))/;
+
+/** GWP-723: the variables arithmetic may not write: the git load variables of the plain-assignment rule. */
+const arithProtected = (name: string): boolean => GIT_LOAD_VARS.test(name);
+
+/** GWP-723: every arithmetic operator that holds `=`, `++` or `--`; the comparisons among them are not writes. */
+const ARITH_OPS = /<<=|>>=|\*\*=|==|!=|<=|>=|\+\+|--|[-+*/%&^|]=|=/g;
+const ARITH_COMPARE = /^(?:==|!=|<=|>=)$/;
+
+/** GWP-723: the index of the first `${` that the text does not close, -1 when every `${` closes in it. */
+function unclosedBrace(w: string): number {
+  for (const m of w.matchAll(/\$\{/g))
+    if (matchClose(w, (m.index ?? 0) + 1, '{', '}') >= w.length) return m.index ?? 0;
+  return -1;
+}
+
+/**
+ * GWP-723: the first protected name (`arithProtected`) in a text: a whole name, or the end of a `$NAME` run
+ * (`$XGIT_CONFIG_COUNT`, where a removed quote may have ended `$X`); null when there is none.
+ */
+function protectedNameIn(text: string): string | null {
+  for (const m of text.matchAll(/[A-Za-z_]\w*/g)) {
+    const name = m[0];
+    if (arithProtected(name)) return name;
+    if (text[(m.index ?? 0) - 1] !== '$') continue;
+    for (let s = 1; s < name.length; s++) {
+      const tail = name.slice(s);
+      if (/^[A-Za-z_]/.test(tail) && arithProtected(tail)) return tail;
+    }
+  }
+  return null;
+}
+
+/**
+ * GWP-723: a word as written (quotes kept) that bash makes into several words by brace expansion before the command
+ * reads them (`let GIT_CONFIG_COUNT{,' =0'}` runs `let GIT_CONFIG_COUNT 'GIT_CONFIG_COUNT =0'`): an unquoted `{` that is
+ * not the `{` of a `${`, then an unquoted `,` or `..`, then an unquoted `}`. Quoted and escaped text neither counts nor
+ * cancels it (the lexer's brace mark of a word misses `{,' =0'}`, `{,\ =0}` and `{${X},=0}`), and the commands of `$( )`,
+ * `<( )` and `>( )` are skipped (they are judged on their own), as are backticks outside double quotes. Inside double
+ * quotes bash reads only a backslash and a `$( )` here, so a backtick there is plain text and a `"` inside its run ends
+ * the quotes: the braces after it are unquoted. A superset, so it fails closed: the braces are not paired, a `{` inside
+ * a `${ }` counts too, and text it cannot read to its end counts as a brace expansion.
+ */
+function braceExpands(raw: string): boolean {
+  // the index of the `)` of a substitution whose `(` is at `open`, -1 when the guard cannot read it to its end
+  const subEnd = (open: number): number => {
+    const inner = lexShell(raw, open + 1, true, false, 1);
+    return inner.error || inner.end >= raw.length ? -1 : inner.end;
+  };
+  // the index of the quote or backtick that closes the one at `open` (backslash pairs skipped), -1 when none does
+  const closeAt = (open: number, escapes: boolean): number => {
+    for (let j = open + 1; j < raw.length; j++) {
+      if (escapes && raw[j] === '\\') j++;
+      else if (raw[j] === raw[open]) return j;
+    }
+    return -1;
+  };
+  let stage = 0; // 1: an unquoted `{` seen; 2: then an unquoted `,` or `..`
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i] as string;
+    const next = raw[i + 1];
+    if (c === '\\') i++;
+    else if (c === "'") i = closeAt(i, false);
+    else if (c === '$' && next === "'") i = closeAt(++i, true);
+    else if (c === '`') i = closeAt(i, true);
+    else if ((c === '$' || c === '<' || c === '>') && next === '(') i = subEnd(i + 1);
+    else if (c === '$' && next === '{') i++;
+    else if (c === '"') {
+      // inside double quotes only a backslash or a substitution is read, to find the quote that ends them (as bash
+      // does: a backtick there is plain text)
+      for (i++; i < raw.length && raw[i] !== '"'; i++) {
+        if (raw[i] === '\\') i++;
+        else if (raw[i] === '$' && raw[i + 1] === '(') i = subEnd(i + 1);
+        if (i < 0) return true;
+      }
+      if (i >= raw.length) return true;
+    } else if (c === '{') stage = Math.max(stage, 1);
+    else if (stage >= 1 && (c === ',' || (c === '.' && next === '.'))) stage = 2;
+    else if (c === '}' && stage === 2) return true;
+    if (i < 0) return true;
+  }
+  return false;
+}
+
+/**
+ * GWP-723: the first protected variable (`arithProtected`) an arithmetic expression assigns, increments or decrements;
+ * '$' when the target is an expansion (`$N=0`, `${N}++`, `GIT$(:)_CONFIG_COUNT++`: the guard cannot tell which variable
+ * it is); null when it writes none of them. Reads and comparisons never match, and names match whole.
+ *
+ * Fails closed. The guard cannot tell from the text where a command substitution ends (its quotes are gone, its comments
+ * and `case` patterns are not counted), so nothing here depends on that end: the text of every expansion is walked as
+ * well; a protected name next to an expansion (which may expand to nothing, or to an operator) counts as written; every
+ * write operator whose target is not a plain name counts as a write to an expansion; and an unbalanced `[` after a
+ * target counts as a write. Nor can it tell where `$NAME` ends once a quote or backslash after it is gone
+ * (`"$X"GIT_CONFIG_COUNT`), so a protected name that ends the text after a `$` counts as a name glued to an expansion.
+ *
+ * With `expansions` false (a value that is only maybe arithmetic, such as `ARGS="$ARGS --x"`), no expansion is ever a
+ * target, and a protected name next to an expansion, or one that may stand inside an expansion (a `)`, `}` or backtick
+ * after it: `${X:-GIT_CONFIG_COUNT}=5`), counts only when the value holds a write operator: only a write to a protected
+ * name the text shows is refused. The parameter a `${ }` reads (`${GIT_CONFIG_COUNT}=x`) is not such a name.
+ */
+function arithWrite(expr: string, expansions = true): string | null {
+  // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted
+  const t = expr.replace(/\\\n/g, '').replace(/["'\\]/g, '');
+  // `let ${X:-GIT_CONFIG_COUNT|=8}`: the guard ends a word at `|`, `&`, `;`, `<` or `>` even inside `${ }`, where bash
+  // does not, so the rest of the word (and its write operator) is not in this text: a protected name after a `${` the
+  // text does not close counts as written
+  const cut = unclosedBrace(t);
+  if (cut >= 0) {
+    const hidden = protectedNameIn(t.slice(cut));
+    if (hidden !== null) return hidden;
+  }
+  const space = (p: number): boolean => t[p] === ' ' || t[p] === '\t' || t[p] === '\n';
+  /** `$1`, `$$`, `$@`, ...: a parameter of one character ends at `p` (a name may start right after it). */
+  const shortParam = (p: number): boolean => t[p - 1] === '$' && /[\d$@*#?!-]/.test(t[p] ?? '');
+  /** The text that ends at `p` is (or is glued to) an expansion: `$N`, `${N}`, `$(cmd)`, a backtick run, `$1`, `$''`. */
+  const expansionEnd = (p: number): boolean => {
+    const c = t[p] ?? '';
+    if (/[)}`$]/.test(c) || shortParam(p)) return true;
+    if (!/\w/.test(c)) return false;
+    let r = p;
+    while (r > 0 && /\w/.test(t[r - 1] as string)) r--;
+    return /[)}`$]/.test(t[r - 1] ?? '');
+  };
+  /** A name starts at `i`: not inside another name or a `$NAME`, but right after `$1` or `$$` it does. */
+  const nameStart = (i: number): boolean =>
+    /[A-Za-z_]/.test(t[i] ?? '') && (!/[\w$]/.test(t[i - 1] ?? '') || shortParam(i - 1));
+  /** The name at `i` is the parameter a `${ }` reads (`${GIT_CONFIG_COUNT}`, `${#GIT_CONFIG_COUNT}`), not text it yields. */
+  const braceParam = (i: number): boolean =>
+    (t[i - 1] === '{' && t[i - 2] === '$') ||
+    (/[#!]/.test(t[i - 1] ?? '') && t[i - 2] === '{' && t[i - 3] === '$');
+  const writeOps = [...t.matchAll(ARITH_OPS)].filter((m) => !ARITH_COMPARE.test(m[0]));
+  /** The protected name at `[i, e)` is written, or may be (it stands next to an expansion). */
+  const nameWritten = (i: number, e: number): boolean => {
+    let a = e;
+    while (space(a)) a++;
+    if (t[a] === '[') {
+      const close = matchClose(t, a, '[', ']');
+      if (close >= t.length) return true;
+      // an expansion in the subscript: where it ends is not known, so any later write operator may be this one
+      if (/[$`]/.test(t.slice(a, close))) return writeOps.some((m) => (m.index ?? 0) > a);
+      a = close + 1;
+      while (space(a)) a++;
+    }
+    if (ARITH_WRITE.test(t.slice(a))) return true;
+    // `${X:-GIT_CONFIG_COUNT}=5`, `$(echo GIT_CONFIG_COUNT) = 5`: a `}` or `)` after the name may end an expansion whose
+    // text ends with the name, which then stands right before what follows (not the `}` of `${GIT_CONFIG_COUNT}`)
+    let c = a;
+    if (!braceParam(i)) while (t[c] === '}' || t[c] === ')' || space(c)) c++;
+    if (c > a && ARITH_WRITE.test(t.slice(c))) return true;
+    let b = i;
+    while (b > 0 && space(b - 1)) b--;
+    const two = t.slice(Math.max(0, b - 2), b);
+    if (two === '++' || two === '--') return true;
+    // in a value, a name with a `)`, `}` or backtick after it may stand inside an expansion (`$(echo GIT_CONFIG_COUNT;
+    // true)=5`, `++${X:-GIT_CONFIG_COUNT}`) whose text the guard cannot cut out; in arithmetic those are mostly grouping
+    // parentheses, and a write operator after them is judged below
+    const inside = !expansions && !braceParam(i) && /[)}`]/.test(t.slice(a));
+    const glued = t[c] === '$' || t[c] === '`' || (b > 0 && expansionEnd(b - 1)) || inside;
+    return glued && (expansions || writeOps.length > 0 || cut >= 0);
+  };
+  for (let i = 0; i < t.length; i++) {
+    const start = nameStart(i);
+    const param = t[i - 1] === '$' && /[A-Za-z_]/.test(t[i] ?? '');
+    if (!start && !param) continue;
+    const name = /^[A-Za-z_]\w*/.exec(t.slice(i))?.[0] as string;
+    const end = i + name.length;
+    if (start && arithProtected(name) && nameWritten(i, end)) return name;
+    // `"$X"GIT_CONFIG_COUNT=0` and `$X\GIT_CONFIG_COUNT=0` arrive here as `$XGIT_CONFIG_COUNT=0`: the quote or backslash
+    // that ended `$X` is gone, so where the parameter's name ends is not known; a protected name the run ends with may be
+    // a name of its own, glued to the expansion
+    if (param)
+      for (let s = i + 1; s < end; s++) {
+        const tail = t.slice(s, end);
+        if (/^[A-Za-z_]/.test(tail) && arithProtected(tail) && nameWritten(s, end)) return tail;
+      }
+    i = end - 1;
+  }
+  if (!expansions) return null;
+  // every write operator: its target is a plain name (judged above), or the guard cannot tell which variable it is
+  for (const m of writeOps) {
+    let p = m.index ?? 0;
+    while (p > 0 && space(p - 1)) p--;
+    if (t[p - 1] === ']') {
+      let d = 0;
+      let q = p - 1;
+      for (; q >= 0; q--) {
+        if (t[q] === ']') d++;
+        else if (t[q] === '[' && --d === 0) break;
+      }
+      if (q < 0) return '$';
+      p = q;
+      while (p > 0 && space(p - 1)) p--;
+    }
+    if (p > 0 && expansionEnd(p - 1)) return '$';
+    if (m[0] !== '++' && m[0] !== '--') continue;
+    // `++`/`--` may also be a prefix: its target is what follows
+    let n = (m.index ?? 0) + 2;
+    while (space(n)) n++;
+    if (t[n] === '$' || t[n] === '`') return '$';
+    const after = /^[A-Za-z_]\w*/.exec(t.slice(n))?.[0];
+    if (after !== undefined && /[$`]/.test(t[n + after.length] ?? '')) return '$';
+  }
+  return null;
+}
+
+/** GWP-723: arithmetic (let, (( )), $(( )), a subscript, an integer variable) that writes a protected git variable. */
+const gitSessionArith = (name: string, how: string): GuardVerdict =>
+  name === '$'
+    ? loadsCode(
+        `${how} that assigns to a variable named by an expansion`,
+        "may change the session's git variables, and arithmetic may not change them; the DevOps guard cannot tell which variable it is",
+        'Write the variable name out; leave the GIT_CONFIG_ variables as they are.',
+      )
+    : loadsCode(
+        `${how} that changes \`${name}\``,
+        "changes the session's git variables, and arithmetic may not change them: it takes away the git settings this session runs with (such as the protection of push), and git would then run with settings the guard did not see",
+        'Leave the GIT_CONFIG_ variables as they are; reading them is fine (`(( GIT_CONFIG_COUNT == 0 ))`). Pass a setting as `git -c key=value` so it can be judged.',
+      );
+
+/** GWP-723: the subscript of `NAME[...]` or `NAME[...]=value`, null without one. */
+const subscriptOf = (w: string): string | null => {
+  const m = /^[A-Za-z_]\w*\[/.exec(w);
+  if (!m) return null;
+  const e = matchClose(w, m[0].length - 1, '[', ']');
+  return w.slice(m[0].length, e);
+};
+
+/**
+ * GWP-723: `declare -i n=${X:- GIT_CONFIG_COUNT\<<=1 }`: the guard reads `<`, `>` and `<<` as redirects even inside
+ * `${ }`, where bash keeps them as text, so the write operator is not in the words. When the segment has a redirect, a
+ * protected name inside a `${ }` of a value or operand that may be arithmetic counts as written; null otherwise. The
+ * parameter a `${ }` reads (`${GIT_CONFIG_COUNT}`, `${#GIT_CONFIG_COUNT}`, `${!GIT_CONFIG_COUNT}`) is not such a name.
+ * A `<<` counts as a redirect too: read as a heredoc whose body never comes (`let ${X:- GIT_CONFIG_COUNT<<=1 }`), it
+ * leaves no heredoc in the segment.
+ */
+function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
+  const redirected =
+    seg.redirects.length +
+      (seg.inputs?.length ?? 0) +
+      (seg.heredocs?.length ?? 0) +
+      (seg.herestrings?.length ?? 0) >
+      0 || seg.raw.includes('<<');
+  const at = w.indexOf('${');
+  if (!redirected || at < 0) return null;
+  // drop each parameter a `${` reads before the quotes go: `\${`, `$${` and `$"{` are text, not a `${`
+  let text = '';
+  for (let i = at; i < w.length; i++) {
+    const c = w[i] as string;
+    if (c === '\\' || (c === '$' && w[i + 1] === '$')) {
+      text += w.slice(i, i + 2);
+      i++;
+      continue;
+    }
+    text += c;
+    if (c !== '$' || w[i + 1] !== '{') continue;
+    const param = /^[#!]?([A-Za-z_]\w*)/.exec(w.slice(i + 2));
+    text += '{' + (param ? (param[0] as string).slice(0, -(param[1] as string).length) : '');
+    i += 1 + (param ? (param[0] as string).length : 0);
+  }
+  return protectedNameIn(text.replace(/["'\\]/g, ''));
+}
+
+/**
+ * GWP-723: the word at `from`, joined again with the words after it while it holds a `${` the shell has not closed yet:
+ * the guard splits words at unquoted spaces, but bash reads `n=${X:- GIT_CONFIG_COUNT = 5 }` as one word. Returns the
+ * word and the index of the last word it took. Where `${` ends is only a guess (`${X:-{}` ends at the first `}` in bash),
+ * so the joined word is judged in addition to each word on its own, never instead of them.
+ */
+function braceJoined(words: readonly string[], from: number): [string, number] {
+  let w = words[from] as string;
+  let k = from;
+  while (k + 1 < words.length && unclosedBrace(w) >= 0) w += ` ${words[++k] as string}`;
+  return [w, k];
+}
+
+/**
+ * GWP-723: `NAME[sub]=value` (in front of a command or as an argument of declare): the subscript is arithmetic, and so
+ * may the value be (an integer variable, or a variable later used in arithmetic: `y=GIT_CONFIG_COUNT=0; (( y ))`).
+ * `integer`: the value is surely arithmetic (`declare -i`), so an expansion as its target counts too; otherwise only a
+ * named protected target does (`ARGS="$ARGS --verbose"` is a plain string).
+ */
+function arithAssign(w: string, how: string, integer = false): GuardVerdict | null {
+  const sub = subscriptOf(w);
+  const inSub = sub === null ? null : arithWrite(sub);
+  if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
+  const value = arithWrite(w.slice(w.indexOf('=') + 1), integer);
+  return value === null ? null : gitSessionArith(value, how);
+}
+
+/**
+ * GWP-723: the arithmetic in a command's arguments: declare/typeset/local/export/readonly values and `-i` of a protected
+ * name, the subscripts of the names unset, read, mapfile, getopts, wait or printf -v write, and the operands of `[[`
+ * that are evaluated as arithmetic (`-eq`-style tests, `-v`). `args` start after the command word.
+ */
+function gitSessionArithArgs(
+  cmd: string,
+  args: readonly string[],
+  seg: MaybeShellSegment,
+): GuardVerdict | null {
+  if (/^(declare|typeset|local|export|readonly)$/.test(cmd)) {
+    const integer = args.some((a) => /^-[a-zA-Z]*i/.test(a));
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k] as string;
+      if (a.startsWith('-') || a.startsWith('+')) continue;
+      if (integer && arithProtected(a.replace(/[[=+][\s\S]*$/, '')))
+        return gitSessionArith(a.replace(/[[=+][\s\S]*$/, ''), 'An integer declaration (`declare -i`)');
+      if (isAssign(a)) {
+        // the word on its own, and joined with the words a `${ }` may take in; every later word is still judged
+        const [w, last] = braceJoined(args, k);
+        const r =
+          arithAssign(a, 'A value for an integer variable', integer) ??
+          (last > k ? arithAssign(w, 'A value for an integer variable', integer) : null);
+        if (r) return r;
+        const hidden = redirectHidden(w, seg);
+        if (hidden !== null) return gitSessionArith(hidden, 'A value for an integer variable');
+      }
+      const sub = isAssign(a) ? null : subscriptOf(a);
+      const inSub = sub === null ? null : arithWrite(sub);
+      if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
+    }
+    return null;
+  }
+  if (/^(unset|read|mapfile|readarray|getopts|wait|printf)$/.test(cmd)) {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i] as string;
+      // printf: only the name after -v; its other arguments are data
+      if (cmd === 'printf' && args[i - 1] !== '-v' && !/^-v./.test(a)) continue;
+      const sub = subscriptOf(cmd === 'printf' && a.startsWith('-v') ? a.slice(2) : a);
+      const inSub = sub === null ? null : arithWrite(sub);
+      if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
+    }
+    return null;
+  }
+  if (cmd === '[[') {
+    const arithOp = (w: string | undefined): boolean => w !== undefined && /^-(eq|ne|lt|le|gt|ge)$/.test(w);
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i] as string;
+      const operands: (string | undefined)[] = arithOp(a)
+        ? [args[i - 1], args[i + 1]]
+        : a === '-v'
+          ? [args[i + 1]]
+          : [];
+      // `[[ --${X:-GIT_CONFIG_COUNT = 5 } -eq 1 ]]`: an operand is one word in bash, also when the guard split it inside
+      // `${ }`; joined again, it is judged when it stands next to an arithmetic test, or when its `${` does not close
+      // in this command (the guard ended it at `|`, `&` or `;`, so what it is compared with is not known)
+      const [w, last] = braceJoined(args, i);
+      if (last > i || unclosedBrace(w) >= 0) {
+        const next = args[last + 1];
+        if (arithOp(args[i - 1]) || args[i - 1] === '-v' || arithOp(next) || unclosedBrace(w) >= 0)
+          operands.push(w);
+      }
+      for (const o of operands) {
+        const name = o === undefined ? null : (arithWrite(o) ?? redirectHidden(o, seg));
+        if (name !== null) return gitSessionArith(name, 'An arithmetic test in `[[ ]]`');
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * GWP-723: the arithmetic a segment holds outside its command's arguments: `$(( ))`, `$[ ]`, `(( ))`, `for (( ))`, the
+ * arithmetic parts of `${ }`, and the subscripts and values of the assignments in front of the command.
+ */
+function gitSessionArithSeg(seg: MaybeShellSegment): GuardVerdict | null {
+  for (const a of seg.arith ?? []) {
+    const name = arithWrite(a);
+    if (name !== null)
+      return gitSessionArith(name, 'Arithmetic (`(( ))`, `$(( ))`, a `for (( ))` header or `${ }`)');
+  }
+  // the assignments in front of the command: each word on its own, and joined with the words a `${ }` may take in
+  // (`n=${X:- GIT_CONFIG_COUNT = 5 }`); the words a join took in do not end the assignments, and are judged as well
+  const how = 'A value that may be evaluated as arithmetic';
+  let joinedTo = -1;
+  for (let k = 0; k < seg.words.length; k++) {
+    const a = seg.words[k] as string;
+    if (!isAssign(a)) {
+      if (k <= joinedTo) continue;
+      break;
+    }
+    const [w, last] = braceJoined(seg.words, k);
+    const r = arithAssign(a, how) ?? (last > k ? arithAssign(w, how) : null);
+    if (r) return r;
+    const hidden = redirectHidden(w, seg);
+    if (hidden !== null) return gitSessionArith(hidden, how);
+    joinedTo = Math.max(joinedTo, last);
+  }
+  return null;
 }
 
 /**
@@ -5906,7 +6389,7 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   const envDefault = [seg.raw, ...(seg.rawWords ?? [])].map((w) => SHELL_ENV_DEFAULT.exec(w)).find(Boolean);
   if (envDefault) return shellEnvBy('An expansion that sets', envDefault[1] as string);
   // GWP-692: `${GIT_CONFIG_COUNT:=0}` and the other writers of the session's git variables
-  const gitWriter = gitSessionWriter([], seg);
+  const gitWriter = gitSessionWriter([], seg) ?? gitSessionArithSeg(seg);
   if (gitWriter) return gitWriter;
   let k = 0;
   while (k < seg.words.length && isAssign(seg.words[k] as string)) k++;
@@ -6351,6 +6834,9 @@ function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boo
       open.length = keep;
     }
     for (const id of seg.scopes.slice(keep)) open.push({ id, state: saveCwd(here) });
+    // GWP-723: arithmetic that writes a session git variable, before `$(( ))` is judged again as a command line
+    const arith = gitSessionArithSeg(seg);
+    if (arith) return arith;
     // substitutions and heredoc bodies run where this segment runs
     for (const inner of seg.subs) {
       const v = judgeLine(inner, here, lenient);
