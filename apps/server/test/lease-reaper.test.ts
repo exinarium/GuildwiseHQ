@@ -13,6 +13,22 @@ afterAll(async () => {
 
 const reaper = () => w.t.app.ctx.services.reaper;
 
+/**
+ * The heartbeat renewed the claim's lease (now + 60 min). Only then may the reaper run: last_seen_at is written
+ * before the lease, and a reaper run in between rightly releases a lease that has ended.
+ */
+const leaseRenewed = (shiftId: string) =>
+  until(
+    async () => {
+      const card = (
+        await q('SELECT lease_expires_at FROM cards WHERE claim_shift_id=$1 AND claim_id IS NOT NULL', [shiftId])
+      )[0];
+      return !!card && new Date(card.lease_expires_at).getTime() > w.t.clock.now().getTime() + 59 * 60_000;
+    },
+    5000,
+    'lease renewal',
+  );
+
 describe('reaper', () => {
   it('marks a workstation disconnected after 45 s without a heartbeat and closes its socket', async () => {
     const r = await w.connectRunner();
@@ -37,20 +53,13 @@ describe('reaper', () => {
     );
     w.t.clock.advance(60 * 60_000 + 11 * 60_000 - 5 * 60_000);
     r.heartbeat([s.shiftId]); // keeps the lease alive
-    await until(
-      async () =>
-        new Date((await q('SELECT last_seen_at FROM workstations'))[0]!.last_seen_at).getTime() >
-        w.t.clock.now().getTime() - 5000,
-    );
+    await leaseRenewed(s.shiftId);
     await reaper().run();
+    await r.barrier(); // a stop sent meanwhile has arrived before we say there is none
     expect(r.of('shift.stop')).toHaveLength(0);
     w.t.clock.advance(6 * 60_000);
     r.heartbeat([s.shiftId]);
-    await until(
-      async () =>
-        new Date((await q('SELECT last_seen_at FROM workstations'))[0]!.last_seen_at).getTime() >
-        w.t.clock.now().getTime() - 5000,
-    );
+    await leaseRenewed(s.shiftId);
     await reaper().run();
     const stop = await r.waitFor('shift.stop');
     expect(stop).toMatchObject({ shiftId: s.shiftId, reason: 'timeout' });
