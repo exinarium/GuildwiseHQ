@@ -48,7 +48,7 @@ import { DOTNET_SHM_DIR, ensureSandbox, pnpmLockDirs, usablePnpmLockDirs } from 
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { binHome } from './bin-home.ts';
 import { configDirsOf, reachableConfigDirsOf, writableIn } from './helpers/opencode-reach.ts';
-import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
+import { cleanupTmp, makeConfig, readJsonLines, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
@@ -366,21 +366,11 @@ process.stdin.on('end', () => {
     set: (m: object) => writeFileSync(modeFile, JSON.stringify(m)),
     ends: () => {
       const f = join(dir, 'ends.jsonl');
-      return existsSync(f)
-        ? readFileSync(f, 'utf8')
-            .trim()
-            .split('\n')
-            .map((l) => JSON.parse(l))
-        : [];
+      return readJsonLines(f);
     },
     calls: () => {
       const f = join(dir, 'calls.jsonl');
-      return existsSync(f)
-        ? readFileSync(f, 'utf8')
-            .trim()
-            .split('\n')
-            .map((l) => JSON.parse(l))
-        : [];
+      return readJsonLines(f);
     },
   };
 }

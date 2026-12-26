@@ -15,7 +15,7 @@ import {
 import type { RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
 import { loadConfig, RunnerConfigSchema, saveConfig } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, readJsonLines, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -273,13 +273,7 @@ process.stdin.on('end', () => {
     bin,
     dir,
     mode: (m) => writeFileSync(join(dir, 'fake.json'), JSON.stringify(m)),
-    calls: () =>
-      existsSync(join(dir, 'calls.jsonl'))
-        ? readFileSync(join(dir, 'calls.jsonl'), 'utf8')
-            .trim()
-            .split('\n')
-            .map((l) => JSON.parse(l))
-        : [],
+    calls: () => readJsonLines(join(dir, 'calls.jsonl')),
   };
 }
 

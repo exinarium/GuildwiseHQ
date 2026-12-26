@@ -50,7 +50,7 @@ const seedOf = async (userId: string) =>
   String((await q(`SELECT secret_enc FROM user_totp WHERE user_id=$1`, [userId]))[0]?.secret_enc);
 let step = totpStep(new Date());
 const nextCode = (secret: string) => {
-  const s = Math.max(step + 1, totpStep(t.clock.now()) - 1);
+  const s = Math.max(step + 1, totpStep(t.clock.now()));
   while (s > totpStep(t.clock.now()) + 1) t.clock.advance(31_000);
   step = s;
   return totpCode(secret, s);
