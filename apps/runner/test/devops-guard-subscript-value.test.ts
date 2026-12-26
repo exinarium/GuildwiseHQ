@@ -152,6 +152,25 @@ describe('GWP-732: the other writers of a value', () => {
   });
 });
 
+describe('GWP-732 AC3: a heredoc body with several fields feeds read the same value', () => {
+  it.each([
+    "read n y <<'EOF'\n0 a[$\\(id\\)]\nEOF",
+    "read n y <<'EOF'\n0 a[$(id)]\nEOF",
+    "read n y <<'EOF'\n0 a[\\`id\\`]\nEOF",
+    "read -a arr <<'EOF'\n0 a[$\\(id\\)]\nEOF",
+    'read -a arr <<EOF\n0 a\\[\\$\\(id\\)\\]\nEOF',
+    "mapfile -t arr <<'EOF'\n0 a[$\\(id\\)]\nEOF",
+    "while read n y; do (( y )); done <<'EOF'\n0 a[$\\(id\\)]\nEOF",
+    "{ read n y; } <<'EOF'\n0 a[\\`id\\`]\nEOF",
+  ])('%s is refused', (line) => expectSubscriptRefused(line));
+
+  it.each([
+    "read n y <<'EOF'\n0 a[1]\nEOF",
+    "read n y <<'EOF'\n0 see [notes]\nEOF",
+    "while read n y; do echo $y; done <<'EOF'\n0 a[i]\nEOF",
+  ])('%s is allowed', (line) => expectAllowed(line));
+});
+
 describe('GWP-732 AC4: inside a subshell and after another command', () => {
   it.each([
     "( x='a[$(id)]' )",

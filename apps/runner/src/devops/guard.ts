@@ -3153,13 +3153,14 @@ function subscriptAssign(w: string): GuardVerdict | null {
 }
 
 /**
- * GWP-732: a here-string of the segment holds a command in an array subscript. `read` without `-r` drops every
- * backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`), so the text is also read without them; dropping a
- * backslash only adds matches.
+ * GWP-732: a here-string or heredoc body of the segment holds a command in an array subscript. `read` without `-r`
+ * drops every backslash (`a[$\(id)]`, `a\[$(id)\]` are stored as `a[$(id)]`), so the text is also read without them;
+ * dropping a backslash only adds matches. A heredoc body is also judged as command lines, but a line with several
+ * fields (`0 a[$\(cmd\)]` for `read n y`) passes there as data.
  */
 const subscriptHerestring = (seg: MaybeShellSegment): boolean =>
-  (seg.herestrings ?? []).some(
-    (h) => subscriptRunsCode(h.text) || subscriptRunsCode(h.text.replace(/\\/g, '')),
+  [...(seg.herestrings ?? []).map((h) => h.text), ...(seg.heredocs ?? []).map((h) => h.body)].some(
+    (t) => subscriptRunsCode(t) || subscriptRunsCode(t.replace(/\\/g, '')),
   );
 
 /**
@@ -3248,7 +3249,8 @@ function stringCommandVerdict(
     const target = args.find((a) => CODE_VARS.test(a) || NAME_TABLES.test(a));
     if (target) return stringCommand(`\`${cmd}\` into \`${target}\``);
     // GWP-732: `read x <<< 'a[$(cmd)]'`: the text becomes the value of x
-    if (subscriptHerestring(seg)) return subscriptCode(`\`${cmd}\` setting a variable from a here-string`);
+    if (subscriptHerestring(seg))
+      return subscriptCode(`\`${cmd}\` setting a variable from a here-string or heredoc`);
   }
   if (cmd === 'printf') {
     for (let i = 0; i < args.length; i++) {
@@ -6723,9 +6725,9 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
     if (refused) return refused;
   }
   if (k >= seg.words.length) {
-    // GWP-732: `while read x; do …; done <<< 'a[$(cmd)]'`, `{ read x; } <<< …`: the here-string feeds the compound
+    // GWP-732: `while read x; do …; done <<< 'a[$(cmd)]'`, `{ read x; } <<EOF`: the input feeds the compound
     if (subscriptHerestring(seg))
-      return subscriptCode('A here-string setting a variable in a compound command');
+      return subscriptCode('A here-string or heredoc setting a variable in a compound command');
     if (seg.redirects.length === 0) return ok();
     // GWP-636: `(echo x) > f`, `} > f`, `> f`: the redirects are judged like those of the no-op command `:`
     return judgeSegment({ ...seg, words: [':'], rawWords: [':'], dyn: [false], glob: [false] }, c);
