@@ -4,6 +4,7 @@ import {
   type CardDetailResponse,
   COMPLETION_ACTION_LABELS,
   fieldCatalogue,
+  freeShiftWaitSince,
   isBusinessView,
   isMockField,
   type SubworkflowChildDto,
@@ -56,6 +57,7 @@ import { E2eChangesPanel } from '../components/E2eChangesPanel.tsx';
 import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';
+import { FreeShiftWait } from '../components/FreeShiftWait.tsx';
 import { InvestigationPanel, MainSyncNote } from '../components/InvestigationPanel.tsx';
 import { CardMailReply } from '../components/MailThreadPanel.tsx';
 import { McpUsagePanel } from '../components/McpUsagePanel.tsx';
@@ -505,6 +507,12 @@ export function CardDetailView({
               <Link to={`/desk#desk-item-${b.deskItemId}`} className="font-medium underline">
                 {b.title}
               </Link>
+              {b.wait && (
+                <>
+                  {' ('}
+                  <FreeShiftWait wait={b.wait} testId={`card-blocker-wait-${b.deskItemId}`} />)
+                </>
+              )}
             </span>
           ))}
           . Answer it on the desk to put this card back in the queue.
@@ -513,7 +521,7 @@ export function CardDetailView({
 
       {data.baWait && (
         <Callout tone="warning" role="status" data-testid="card-ba-wait" className="mb-4">
-          BA task waits for a free shift since {formatClockTime(data.baWait.since)}. The workstation of the BA
+          BA task {freeShiftWaitSince(formatClockTime(data.baWait.since))}. The workstation of the BA
           is at its shift limit; once the task has waited two minutes, it gets the next free shift before a
           new card.
         </Callout>
