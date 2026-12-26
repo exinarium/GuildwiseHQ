@@ -590,6 +590,7 @@ const dialectOf = (prog: string): Ctx['dialect'] =>
  * The guard's shell lexer. Reads `text` from `start`; `nested` reads the inside of a `$( )` / `<( )` and stops at its
  * closing `)` (`end` is its index). Strict mode reports the first thing it cannot read in `error`; lenient mode never does.
  * GWP-726: `arithCommand` (the shell is known to be bash, zsh or ksh) reads a bare `(( E ))` as an arithmetic command.
+ * GWP-749: `arithTo`: the text up to this index is arithmetic (the inside of a `$(( ))`), where `#` starts no comment.
  */
 function lexShell(
   text: string,
@@ -599,6 +600,7 @@ function lexShell(
   depth: number,
   flat = false,
   arithCommand = false,
+  arithTo = -1,
 ): ParsedShellLine & { end: number } {
   if (depth > MAX_SHELL_NESTING)
     return {
@@ -670,6 +672,14 @@ function lexShell(
   let afterCoproc = false;
   /** GWP-723: `endArith` is pushing a segment that holds only arithmetic texts. */
   let flushArith = false;
+  /**
+   * GWP-749: the end of the arithmetic text being read (`(( ))`, `$[ ]`, `$(( ))`): a `#` before it is not a comment.
+   * When the text has no end, the rest of the line counts (fail closed: more is read, nothing is skipped).
+   */
+  let arithEnd = arithTo;
+  const inArith = (to: number) => {
+    arithEnd = Math.max(arithEnd, to);
+  };
   /** Index of the character being read (where the word that ends now ends). */
   let pos = start;
   let closeAfter = false;
@@ -898,6 +908,14 @@ function lexShell(
   };
   const endSeg = () => {
     endWord();
+    // GWP-749: `(( 1< )); ssh h`: a redirect whose target never came is a syntax error (or an arithmetic error that
+    // runs the next command); the next command's first word is not its target
+    if (redirectNext || inputNext || herestringNext) {
+      fail('a redirect without its target');
+      redirectNext = false;
+      inputNext = false;
+      herestringNext = false;
+    }
     pushSeg();
   };
   /** GWP-723: at the end of the text, an arithmetic text no segment took gets a segment of its own (fail closed). */
@@ -908,19 +926,21 @@ function lexShell(
   };
   /** `$(`, `<(` or `>(` with `(` at `open`: records the inner command line, returns the index of its `)`. */
   const readSub = (open: number): number => {
-    const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat, arithCommand);
+    const dollarArith = text[open - 1] === '$' && text[open + 1] === '(';
+    const close = dollarArith ? matchClose(text, open, '(', ')') : -1;
+    const inner = lexShell(text, open + 1, true, lenient, depth + 1, flat, arithCommand, close);
     shellSub ??= inner.shellSub ?? null;
     const body = text.slice(open + 1, inner.end);
     // GWP-726: `$(( E ))` is arithmetic expansion when bash reads it so (and the lexer and a plain count of the
     // parentheses agree where it ends): only the command texts inside it are judged, each as the line `: piece`
-    const pieces =
-      text[open - 1] === '$' && text[open + 1] === '(' && matchClose(text, open, '(', ')') === inner.end
-        ? arithOf(body)
-        : null;
+    const pieces = dollarArith && close === inner.end ? arithOf(body) : null;
     if (pieces) for (const p of pieces) subs.push(`: ${p}`);
     else {
       if (inner.error) fail(inner.error);
       subs.push(body);
+      // GWP-749: `$(( 1 # $(ssh h)\n))`: the body read on its own takes the `#` for a comment; the commands this
+      // reading found inside the arithmetic are judged too
+      if (dollarArith) for (const s of inner.segments) subs.push(...s.subs);
     }
     // GWP-723: `$(( ))` is also arithmetic
     if (text[open - 1] === '$' && text[open + 1] === '(') pushArith(body, '`$(( ))`');
@@ -929,8 +949,11 @@ function lexShell(
   /** GWP-723: `$[ ]` and `${ }` at `dollar`: records the parts the shell evaluates as arithmetic. */
   const readDollarArith = (dollar: number) => {
     const open = text[dollar + 1];
-    if (open === '[') pushArith(text.slice(dollar + 2, matchClose(text, dollar + 1, '[', ']')), '`$[ ]`');
-    else if (open === '{')
+    if (open === '[') {
+      const e = matchClose(text, dollar + 1, '[', ']');
+      pushArith(text.slice(dollar + 2, e), '`$[ ]`');
+      inArith(e);
+    } else if (open === '{')
       for (const p of braceArith(text.slice(dollar + 2, matchClose(text, dollar + 1, '{', '}'))))
         pushArith(p.text, p.what);
   };
@@ -1289,7 +1312,8 @@ function lexShell(
       i++;
       continue;
     }
-    if (c === '#' && !inWord) {
+    // GWP-749: inside `(( ))`, `$[ ]` and `$(( ))` a `#` is arithmetic text, not a comment
+    if (c === '#' && !inWord && i >= arithEnd) {
       // a comment never runs
       const nl = text.indexOf('\n', i);
       i = (nl < 0 ? text.length : nl) - 1;
@@ -1338,8 +1362,11 @@ function lexShell(
       if (atCommand()) {
         endSeg();
         // GWP-723: `(( ))` is an arithmetic command; it is also read as subshells, which can only refuse more
-        if (text[i + 1] === '(' && text[i - 1] !== '(')
-          pushArith(text.slice(i + 1, matchClose(text, i, '(', ')')), '`(( ))`');
+        if (text[i + 1] === '(' && text[i - 1] !== '(') {
+          const e = matchClose(text, i, '(', ')');
+          pushArith(text.slice(i + 1, e), '`(( ))`');
+          inArith(e);
+        }
         // GWP-726: in bash, zsh and ksh an `(( E ))` whose second `(` closes right before the last `)` is an arithmetic
         // command; it is one word, and only the command texts inside it run. Anything else stays subshells.
         if (arithCommand && text[i + 1] === '(' && text[i - 1] !== '(') {
@@ -1400,8 +1427,9 @@ function lexShell(
     }
     if (c === '\n') {
       endSeg();
-      // GWP-737: a newline right after `&&` or `||` continues the list (also over blank lines and comments)
-      if (opBefore === '&&' || opBefore === '||') {
+      // GWP-737: a newline right after `&&` or `||` continues the list (also over blank lines and comments);
+      // GWP-749: so does a newline right after `|` or `|&` (the pipeline goes on)
+      if (opBefore === '&&' || opBefore === '||' || opBefore === '|') {
         if (pending.length > 0) i = readBodies(i);
         continue;
       }
@@ -6658,9 +6686,9 @@ function arithAssign(w: string, how: string, integer = false): GuardVerdict | nu
   if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
   const value = arithWrite(w.slice(w.indexOf('=') + 1), integer);
   if (value !== null) return gitSessionArith(value, how);
-  // GWP-749: `y=${X:- $N|=0 }; (( y ))`: a write whose target is an expansion inside the default word of a `${ }` (a
-  // plain value of text, such as `ARGS="$ARGS --x"`, is still read as text)
-  if (!integer && /\$\{[^}]*?:?[-=?+]/.test(w)) {
+  // GWP-749: `y=${X:- $N|=0 }; (( y ))`, `y=${Y/y/ $N|=0}`: a write whose target is an expansion inside the default
+  // word or the replacement text of a `${ }` (a plain value of text, such as `ARGS="$ARGS --x"`, is still read as text)
+  if (!integer && /\$\{[^}]*?(?::?[-=?+]|\/)/.test(w)) {
     const fields = fieldsOf(w.slice(w.indexOf('=') + 1));
     if (fields !== null && arithWrite(fields.join(' ')) === '$') return gitSessionArith('$', how);
   }
@@ -7455,10 +7483,39 @@ function generalVerdict(seg: MaybeShellSegment, k: number, words: string[], c: C
 /** GWP-749: the operators of `${NAME op word}` that yield `word` when NAME is unset or empty. */
 const DEFAULT_OP = /^[#!]?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]]*\])?:?[-=?+]/;
 
+/** GWP-749: the start of `${NAME/pattern/replacement}` (also `//`, `/#` and `/%`), up to the pattern. */
+const REPLACE_OP = /^!?(?:[A-Za-z_]\w*|\d+|[@*])(?:\[[^\]]*\])?\/[/#%]?/;
+
+/**
+ * GWP-749: the replacement text of `${NAME/pattern/replacement}` (`inner` is the text between `${` and `}`): it is put
+ * into the result as a default word is. Null for another expansion or one without a replacement.
+ */
+function replacementOf(inner: string): string | null {
+  const m = REPLACE_OP.exec(inner);
+  if (!m) return null;
+  let q: string | null = null;
+  for (let i = m[0].length; i < inner.length; i++) {
+    const ch = inner[i] as string;
+    if (q !== null) {
+      if (ch === q) q = null;
+      else if (ch === '\\' && q === '"') i++;
+      continue;
+    }
+    if (ch === '\\') i++;
+    else if (ch === "'" || ch === '"') q = ch;
+    else if (ch === '$' && (inner[i + 1] === '{' || inner[i + 1] === '(')) {
+      const e = matchClose(inner, i + 1, inner[i + 1] as string, inner[i + 1] === '{' ? '}' : ')');
+      i = e;
+    } else if (ch === '/') return inner.slice(i + 1);
+  }
+  return null;
+}
+
 /**
  * GWP-749: the words bash may make of a word as written when each `${NAME op word}` in it yields its `word`: the default
- * words put in place (nested ones too), then split at the blanks that are not quoted. Null when the word holds no such
- * expansion. Quotes and backslashes are removed from the result.
+ * words (and the replacement texts of `${NAME/pattern/replacement}`) put in place (nested ones too), then split at the
+ * blanks that are not quoted. Null when the word holds no such expansion. Quotes and backslashes are removed from the
+ * result.
  */
 function fieldsOf(raw: string): string[] | null {
   let changed = false;
@@ -7504,13 +7561,14 @@ function fieldsOf(raw: string): string[] | null {
       }
       const inner = s.slice(i + 2, e);
       const m = DEFAULT_OP.exec(inner);
-      if (!m || e >= s.length) {
+      const word = e >= s.length ? null : m ? inner.slice(m[0].length) : replacementOf(inner);
+      if (word === null) {
         out += s.slice(i, e + 1);
         i = e;
         continue;
       }
       changed = true;
-      out += subst(inner.slice(m[0].length));
+      out += subst(word);
       i = e;
     }
     return out;

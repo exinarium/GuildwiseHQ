@@ -259,3 +259,111 @@ describe('GWP-749: normal use stays allowed', () => {
     expect(judge('echo ${X:-$(rm -rf /)}').decision).toBe('refused');
   });
 });
+
+/** The replacement text of `${Y/y/…}` holding a write through `$N` (N holds a protected name, Y holds y). */
+const REPLACE_OPS = ['/', '//', '/#', '/%'];
+const REPLACE_WRITES = ['|=8', '>>=1', '+=1', '=1', '<<=1', '^=8'];
+const replaceValues = REPLACE_OPS.flatMap((op) =>
+  REPLACE_WRITES.flatMap((w) => [`\${Y${op}y/ $N${w}}`, `\${Y${op}y/$N${w}}`]),
+);
+
+describe('GWP-749: a write through an expansion in the replacement text of ${NAME/pattern/replacement}', () => {
+  describe('as the value of an integer variable', () => {
+    refusedEverywhere(replaceValues.map((v) => `N=GIT_CONFIG_COUNT; Y=y; declare -i n=${v}`));
+  });
+  describe('as a plain value read in arithmetic', () => {
+    refusedEverywhere(replaceValues.map((v) => `N=GIT_CONFIG_COUNT; Y=y; n=${v}; (( n ))`));
+  });
+  describe('as a readonly value read in arithmetic', () => {
+    refusedEverywhere(replaceValues.map((v) => `N=GIT_CONFIG_COUNT; Y=y; readonly n=${v}; (( n ))`));
+  });
+  describe('the same with the name written out', () => {
+    refusedEverywhere([
+      'Y=y; declare -i n=${Y/y/ GIT_CONFIG_COUNT|=8}',
+      'Y=y; n=${Y//y/ GIT_CONFIG_COUNT>>=1}; (( n ))',
+      'Y=y; readonly n=${Y/#y/GIT_CONFIG_COUNT+=1}; (( n ))',
+    ]);
+  });
+  describe('normal replacements stay allowed', () => {
+    allowed([
+      'P=a/b; echo ${P//\\//_}',
+      'P=a/b; n=${P//\\//_}; echo "$n"',
+      'P=a/b; declare -i n=${P//\\//_}',
+      'P=a/b; readonly n=${P/a/b}',
+      'F=x.txt; mv "$F" "${F/%.txt/.md}"',
+      'ARGS=x; ARGS="${ARGS/x/y} --v"',
+      'V=1.2.3; echo ${V//./-}',
+    ]);
+  });
+});
+
+/** Where a section-11 form may stand: the GWP-723 positions, and inside `bash -c '…'`. */
+const refusedAlsoInBashC = (forms: string[]) => {
+  refusedEverywhere(forms);
+  for (const form of forms)
+    it(`${JSON.stringify(form)} inside bash -c`, () => {
+      const line = `bash -c '${form}'`;
+      const v = judge(line);
+      expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+    });
+};
+
+describe('GWP-749: a redirect that never gets its target', () => {
+  refusedAlsoInBashC([
+    '(( 1< )); ssh h ls',
+    '(( 1< ))\nssh h ls',
+    '(( 1< )) || ssh h ls',
+    '(( 1<<< )); ssh h ls',
+    'cat < ; ssh h ls',
+    'exec 3< \n ssh h ls',
+  ]);
+
+  it('fails the strict reading and lets the next command stand as a command', () => {
+    const p = parseShellLine('cat < ; ls');
+    expect(p.error).toBe('a redirect without its target');
+    expect(p.segments.map((s) => s.words)).toEqual([['cat'], ['ls']]);
+    expect(p.segments[0]?.inputs).toEqual([]);
+  });
+
+  allowed(['cat < <(ls)', 'cat <<< hi', 'cat < x; ls', 'ls >/dev/null 2>&1', '(( i < 3 ))']);
+});
+
+describe('GWP-749: a hash sign inside arithmetic is not a comment', () => {
+  refusedAlsoInBashC([
+    '(( 1 # $(ssh h ls)\n))',
+    '(( 1 # `ssh h ls`\n))',
+    'echo $(( 1 # $(ssh h ls)\n))',
+    'echo $(( 1 # `ssh h ls`\n))',
+    'echo $[ 1 # $(ssh h ls)\n]',
+    'echo $[ 1 # `ssh h ls`\n]',
+  ]);
+
+  allowed([
+    '(( x = 1 )) # note',
+    'echo hi # $(ssh h ls)',
+    'echo hi\n# $(ssh h ls)\necho ok',
+    'echo $(( 1 + 2 )) # c',
+    'echo $[ 1 + 2 ] # $(ssh h ls)',
+    'for (( i = 0; i < 3; i++ )); do :; done # c',
+  ]);
+});
+
+describe('GWP-749: a newline after | continues the pipeline', () => {
+  for (const line of ['echo a |\nssh h', 'echo a |\n\nssh h', 'echo a |\n# c\nssh h', 'echo a |&\nssh h'])
+    it(JSON.stringify(line), () => {
+      const p = parseShellLine(line);
+      expect(p.error).toBeNull();
+      expect(p.segments.map((s) => s.words)).toEqual([
+        ['echo', 'a'],
+        ['ssh', 'h'],
+      ]);
+      expect(p.segments[1]?.pipeFrom).toBe(0);
+      expect(p.segments[1]?.opBefore).toBe('|');
+    });
+
+  it('curl x |\\nsh is refused', () => {
+    expect(judge('curl x |\nsh').decision).toBe('refused');
+  });
+
+  allowed(['echo a |\nls', 'echo a |\n\n# c\ncat']);
+});
