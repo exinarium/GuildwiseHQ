@@ -19,8 +19,11 @@ import {
   type DesignSizeData,
   type DevopsShift,
   type E2eChangeClaim,
+  FREE_SHIFT_WAIT_QUESTION_DETAIL,
   formatCommandLine,
   formatLedgerMatches,
+  freeShiftWaitOf,
+  freeShiftWaitSince,
   type GroupApprovalState,
   groupApprovalLines,
   IPC_REPORT_PATH,
@@ -866,7 +869,12 @@ interface QuestionStatusReply {
   remainingMs: number;
   answer?: string;
   keepBlockedUntil?: string;
+  /** Newer servers: the question waits for a free shift, and since when. Older servers never send it. */
+  wait?: { reason?: string; since?: string };
 }
+
+/** "14:05 UTC": the clock time agents read (the server's agent texts use UTC too). */
+const utcClock = (isoTime: string): string => `${new Date(isoTime).toISOString().slice(11, 16)} UTC`;
 
 /** One consultation turn as the server sends it (`consult.show`). */
 interface ConsultTurnWire {
@@ -1055,6 +1063,8 @@ async function questionWait(
     return 1;
   };
   ctx.io.out('Question sent. Waiting for the answer (keep this command running; do not start other work).\n');
+  // The wait for a free shift last printed (reason|since): printed on first sight and on change only.
+  let shownWait: string | null = null;
   for (;;) {
     const s = (await rpc(ctx, 'question.status', {})) as QuestionStatusReply;
     if (s.state === 'answered') return answered(s);
@@ -1066,6 +1076,11 @@ async function questionWait(
       ctx.io.err('The server has no question of this shift: run the command again.\n');
       return 1;
     }
+    const w = s.state === 'open' ? freeShiftWaitOf(s.wait) : null;
+    const key = w ? `${w.reason}|${w.since}` : null;
+    if (w && key !== shownWait)
+      ctx.io.out(`The question ${freeShiftWaitSince(utcClock(w.since))}. ${FREE_SHIFT_WAIT_QUESTION_DETAIL}\n`);
+    shownWait = key;
     const left = Math.min(waitMs - (now() - started), s.remainingMs);
     // Only the manager's desk can answer (nobody up the chain is available), or time is up: park the card on it.
     if (s.state === 'unattended') return convert('owner_only');
