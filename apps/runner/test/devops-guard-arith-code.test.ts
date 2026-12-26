@@ -184,6 +184,18 @@ refusedEverywhere(
   ]).concat(["(( $'a[\\x24(id)]' ))"]),
 );
 
+/** Characters outside the BMP take two UTF-16 units each: the decoded `$'…'` text is scanned to its very end. */
+const ASTRAL = '\u{1F600}'.repeat(12);
+refusedEverywhere('GWP-735: astral characters before the substitution in an ANSI-C string', [
+  `(( $'a[${ASTRAL}\\x24(id)]' ))`,
+  `echo $(( $'a[${ASTRAL}\\x24(id)]' ))`,
+  `echo \${s:$'${ASTRAL}\\x24(id)'}`,
+  `echo \${s:0:$'a[${ASTRAL}\\x60id\\x60]'}`,
+  `a[$'${ASTRAL}\\x24(id)']=v`,
+  `a=([$'${ASTRAL}\\x24(id)']=v)`,
+  `echo \${a[$'b[${ASTRAL}\\x24(id)]']}`,
+]);
+
 describe('GWP-735 AC4 d: integer variables (the value check of GWP-732)', () => {
   it.each(
     each([

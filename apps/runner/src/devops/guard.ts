@@ -3153,8 +3153,11 @@ const substitutionAt = (t: string, i: number): boolean =>
   t[i] === '`' ||
   (t[i] === '$' && (t[i + 1] === '(' || (t[i + 1] === '{' && /^[ \t\n|]$/.test(t[i + 2] ?? ''))));
 
-/** GWP-735: `t` holds a command substitution anywhere. */
-const holdsSubstitution = (t: string): boolean => [...t].some((_, i) => substitutionAt(t, i));
+/** GWP-735: `t` holds a command substitution anywhere (every UTF-16 index, as `substitutionAt` reads them). */
+function holdsSubstitution(t: string): boolean {
+  for (let i = 0; i < t.length; i++) if (substitutionAt(t, i)) return true;
+  return false;
+}
 
 /**
  * GWP-735: raw arithmetic text (quotes kept) with a command substitution inside single quotes, or in a `$'…'` whose
