@@ -158,6 +158,13 @@ const REFUSED: string[] = [
   'declare -i n=${GIT_CONFIG_COUNT:+ GIT_CONFIG_COUNT\\<<=1 }',
   'let ${GIT_CONFIG_COUNT:+ GIT_CONFIG_COUNT\\<<=1 }',
   'declare -i n=1 m=${GIT_CONFIG_COUNT}${X:- GIT_CONFIG_COUNT\\<<=1 }',
+  // an unquoted `let` argument that bash expands into other words (brace expansion, a pattern that matches a file name)
+  'let GIT_CONFIG_COUNT{,=0}',
+  'let GIT_CONFIG_COUNT{,++}',
+  'let GIT_CONFIG_COUNT{=0,}',
+  'let ++GIT_CONFIG_{COUNT,X}',
+  'let GIT_CONFIG_COUNT*',
+  'N=GIT_CONFIG_COUNT; let ${N}{,=0}',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -357,6 +364,10 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'declare -i n=${GIT_CONFIG_COUNT[0]:-1} 2>/dev/null',
     // `let` with spaces inside a `${ }` that closes and holds no write: a read
     'let ${X:- GIT_CONFIG_COUNT }',
+    // a `let` argument with a pattern character and no protected name, or a quoted one: not expanded into a write
+    'let i=i*2',
+    'let a[0]=1',
+    'let "x = GIT_CONFIG_COUNT * 2"',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

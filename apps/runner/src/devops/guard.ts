@@ -5442,6 +5442,14 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
     // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`); on its own, and joined with the
     // words a `${ }` may take in (`let ${X:- GIT_CONFIG_COUNT|=8 }`)
     for (let k = 0; k < args.length; k++) {
+      // an unquoted argument bash expands into other words first: brace expansion (`GIT_CONFIG_COUNT{,=0}` is two
+      // arguments, the second a write) or a pattern a file name may match (`GIT_CONFIG_COUNT*`); the guard cannot tell
+      // the words, so a protected name in it counts as written, and a brace as a target it cannot read
+      const at = seg.words.length - args.length + k;
+      if (seg.glob?.[at]) {
+        const hit = (args[k] as string).includes('{') ? '$' : protectedNameIn(args[k] as string);
+        if (hit !== null) return gitSessionArith(hit, '`let`');
+      }
       const [w, last] = braceJoined(args, k);
       const name =
         arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
